@@ -33,7 +33,8 @@ const HOW: Record<NotifyHostId, string> = {
 
 const EventPicker = ({ kinds, value, onChange, disabled }: { kinds: PluginEventKind[]; value: string[]; onChange: (events: string[]) => void; disabled?: boolean }) => (
   <div className="event-picker">
-    {kinds.map((kind) => {
+    {kinds.map((kind) => 
+{
       const on = value.includes(kind.type)
       return (
         <label key={kind.type} className={`policy-option ${on ? "on" : ""}`} title={kind.description}>
@@ -48,7 +49,8 @@ const EventPicker = ({ kinds, value, onChange, disabled }: { kinds: PluginEventK
   </div>
 )
 
-export const NotifyPanel = ({ host, apiKey }: { host: NotifyHostId; apiKey: string }) => {
+export const NotifyPanel = ({ host, apiKey }: { host: NotifyHostId; apiKey: string }) => 
+{
   const base = `/twinny/v1/admin/plugins/${host}/api`
   const name = NAMES[host]
   const [overview, setOverview] = useState<Overview | null>(null)
@@ -61,56 +63,74 @@ export const NotifyPanel = ({ host, apiKey }: { host: NotifyHostId; apiKey: stri
   const [url, setUrl] = useState("")
   const [events, setEvents] = useState<string[]>([])
 
-  const load = useCallback(async () => {
-    try {
+  const load = useCallback(async () => 
+{
+    try 
+{
       const answer = await api<Overview>(`${base}/`, apiKey)
       setOverview(answer)
       setError(undefined)
       return answer
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
       return null
     }
   }, [apiKey])
 
-  useEffect(() => {
-    void load().then((answer) => {
+  useEffect(() => 
+{
+    void load().then((answer) => 
+{
       if (answer && events.length === 0 && editing === null) setEvents(answer.kinds.map((kind) => kind.type))
     })
-    const timer = setInterval(() => {
+    const timer = setInterval(() => 
+{
       if (document.visibilityState === "visible") void load()
     }, 30_000)
     return () => clearInterval(timer)
   }, [load])
 
-  const run = async (what: string, action: () => Promise<unknown>, done?: string) => {
+  const run = async (what: string, action: () => Promise<unknown>, done?: string) => 
+{
     setBusy(what)
     setError(undefined)
     setNotice(undefined)
-    try {
+    try 
+{
       await action()
       await load()
       if (done) setNotice(done)
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setBusy(null)
     }
   }
 
-  const reset = (kinds: PluginEventKind[]) => {
+  const reset = (kinds: PluginEventKind[]) => 
+{
     setEditing(null)
     setHookName("")
     setUrl("")
     setEvents(kinds.map((kind) => kind.type))
   }
 
-  const submit = (e: FormEvent) => {
+  const submit = (e: FormEvent) => 
+{
     e.preventDefault()
     if (!overview) return
-    if (editing) {
+    if (editing) 
+{
       void run("save", () => api(`${base}/webhooks/${editing}`, apiKey, { method: "PUT", body: { name: hookName, ...(url.trim() ? { url } : {}), events } }).then(() => reset(overview.kinds)), "Webhook saved.")
-    } else {
+    }
+ else 
+{
       void run("save", () => api(`${base}/webhooks`, apiKey, { method: "POST", body: { name: hookName, url, events } }).then(() => reset(overview.kinds)), "Webhook added. Send a test to see it in the channel.")
     }
   }
@@ -215,7 +235,8 @@ export const NotifyPanel = ({ host, apiKey }: { host: NotifyHostId; apiKey: stri
                         type="button"
                         className="ghost mini"
                         disabled={busy !== null}
-                        onClick={() => {
+                        onClick={() => 
+{
                           setEditing(webhook.id)
                           setHookName(webhook.name)
                           setUrl("")

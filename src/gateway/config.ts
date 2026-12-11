@@ -33,11 +33,13 @@ export type GatewayConfigProblem =
   | "missing-env"
   | "unsupported-provider"
 
-export class GatewayConfigError extends Error {
+export class GatewayConfigError extends Error 
+{
   constructor(
     public readonly code: GatewayConfigProblem,
     public readonly problems: string[]
-  ) {
+  ) 
+{
     super(problems.join("\n"))
     this.name = "GatewayConfigError"
   }
@@ -198,7 +200,8 @@ export interface GatewayPolicy extends TeamPolicy {
 export const SECRET_SHIELD_MODES: SecretShieldMode[] = ["offMachine", "always", "off"]
 
 /** The part of the policy connected extensions are told; routing stays on the gateway. */
-export const policyForExtensions = (policy: GatewayPolicy | undefined): TeamPolicy | undefined => {
+export const policyForExtensions = (policy: GatewayPolicy | undefined): TeamPolicy | undefined => 
+{
   if (!policy) return undefined
   const { routing: _routing, secretShield: _secretShield, ...shared } = policy
   void _routing
@@ -246,15 +249,19 @@ const ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
 const PROVIDER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
-class Problems {
+class Problems 
+{
   public readonly list: string[] = []
 
-  public add(message: string) {
+  public add(message: string) 
+{
     this.list.push(message)
   }
 
-  public unknownKeys(where: string, value: Record<string, unknown>, allowed: string[]) {
-    for (const key of Object.keys(value)) {
+  public unknownKeys(where: string, value: Record<string, unknown>, allowed: string[]) 
+{
+    for (const key of Object.keys(value)) 
+{
       if (!allowed.includes(key)) this.add(`${where}: unknown field "${key}".`)
     }
   }
@@ -265,18 +272,22 @@ class Problems {
     fallback: number,
     min: number,
     max = Number.MAX_SAFE_INTEGER
-  ): number {
+  ): number 
+{
     if (value === undefined) return fallback
-    if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) 
+{
       this.add(`${where} must be a whole number between ${min} and ${max}.`)
       return fallback
     }
     return value
   }
 
-  public string(where: string, value: unknown, fallback = ""): string {
+  public string(where: string, value: unknown, fallback = ""): string 
+{
     if (value === undefined) return fallback
-    if (typeof value !== "string") {
+    if (typeof value !== "string") 
+{
       this.add(`${where} must be a string.`)
       return fallback
     }
@@ -293,9 +304,11 @@ class Problems {
 export const parseGatewayConfig = (
   input: unknown,
   knownProviders: string[]
-): GatewayConfig => {
+): GatewayConfig => 
+{
   const problems = new Problems()
-  if (!isRecord(input)) {
+  if (!isRecord(input)) 
+{
     throw new GatewayConfigError("invalid-config", ["The configuration must be a JSON object."])
   }
   problems.unknownKeys("config", input, ["listen", "auth", "providers", "models", "limits", "usage", "teamDefaults", "policy", "recording", "pricing"])
@@ -303,9 +316,12 @@ export const parseGatewayConfig = (
   /* listen */
   const listenIn = input.listen ?? {}
   const listen: GatewayListen = { ...DEFAULT_LISTEN }
-  if (!isRecord(listenIn)) {
+  if (!isRecord(listenIn)) 
+{
     problems.add("listen must be an object.")
-  } else {
+  }
+ else 
+{
     problems.unknownKeys("listen", listenIn, ["host", "port"])
     listen.host = problems.string("listen.host", listenIn.host, DEFAULT_LISTEN.host).trim()
     if (!listen.host) problems.add("listen.host must not be empty.")
@@ -316,15 +332,22 @@ export const parseGatewayConfig = (
   /* auth */
   const authIn = input.auth ?? {}
   const auth: GatewayAuth = { tokenEnv: DEFAULT_TOKEN_ENV, keysFile: DEFAULT_KEYS_FILE, licenseFile: DEFAULT_LICENSE_FILE }
-  if (!isRecord(authIn)) {
+  if (!isRecord(authIn)) 
+{
     problems.add("auth must be an object.")
-  } else {
+  }
+ else 
+{
     problems.unknownKeys("auth", authIn, ["tokenEnv", "keysFile", "licenseFile"])
-    if (authIn.tokenEnv === null) {
+    if (authIn.tokenEnv === null) 
+{
       auth.tokenEnv = null
-    } else {
+    }
+ else 
+{
       auth.tokenEnv = problems.string("auth.tokenEnv", authIn.tokenEnv, DEFAULT_TOKEN_ENV).trim()
-      if (!ENV_NAME_PATTERN.test(auth.tokenEnv)) {
+      if (!ENV_NAME_PATTERN.test(auth.tokenEnv)) 
+{
         problems.add(`auth.tokenEnv "${auth.tokenEnv}" is not an environment variable name (or null to disable the shared token).`)
       }
     }
@@ -339,9 +362,12 @@ export const parseGatewayConfig = (
   /* usage */
   const usageIn = input.usage ?? {}
   const usage: GatewayUsageConfig = { ...DEFAULT_USAGE }
-  if (!isRecord(usageIn)) {
+  if (!isRecord(usageIn)) 
+{
     problems.add("usage must be an object.")
-  } else {
+  }
+ else 
+{
     problems.unknownKeys("usage", usageIn, ["dir", "retentionDays"])
     const dir = problems.string("usage.dir", usageIn.dir, DEFAULT_USAGE.dir).trim()
     if (!dir) problems.add("usage.dir must not be empty.")
@@ -354,16 +380,22 @@ export const parseGatewayConfig = (
   /* providers */
   const providers: Record<string, GatewayProviderConfig> = {}
   const providersIn = input.providers
-  if (!isRecord(providersIn) || Object.keys(providersIn).length === 0) {
+  if (!isRecord(providersIn) || Object.keys(providersIn).length === 0) 
+{
     problems.add("providers must be an object with at least one entry.")
-  } else {
-    for (const [name, raw] of Object.entries(providersIn)) {
+  }
+ else 
+{
+    for (const [name, raw] of Object.entries(providersIn)) 
+{
       const where = `providers.${name}`
-      if (!PROVIDER_NAME_PATTERN.test(name)) {
+      if (!PROVIDER_NAME_PATTERN.test(name)) 
+{
         problems.add(`${where}: "${name}" is not a valid provider name.`)
         continue
       }
-      if (!isRecord(raw)) {
+      if (!isRecord(raw)) 
+{
         problems.add(`${where} must be an object.`)
         continue
       }
@@ -371,11 +403,13 @@ export const parseGatewayConfig = (
         "provider", "apiHostname", "apiPort", "apiProtocol", "apiKeyEnv", "paths"
       ])
       const kind = problems.string(`${where}.provider`, raw.provider).trim()
-      if (!kind) {
+      if (!kind) 
+{
         problems.add(`${where}.provider must name an adapter kind.`)
         continue
       }
-      if (!isGatewayServableProvider(kind) || (kind !== TEAM_PROVIDER_KIND && !knownProviders.includes(kind))) {
+      if (!isGatewayServableProvider(kind) || (kind !== TEAM_PROVIDER_KIND && !knownProviders.includes(kind))) 
+{
         throw new GatewayConfigError("unsupported-provider", [
           ...problems.list,
           `${where}.provider "${kind}" is not a provider kind this gateway can serve. ` +
@@ -383,9 +417,11 @@ export const parseGatewayConfig = (
         ])
       }
       const entry: GatewayProviderConfig = { provider: kind }
-      if (kind === TEAM_PROVIDER_KIND) {
+      if (kind === TEAM_PROVIDER_KIND) 
+{
         // The pool has no address: teammates' extensions dial the gateway.
-        for (const field of ENDPOINT_FIELDS) {
+        for (const field of ENDPOINT_FIELDS) 
+{
           if (raw[field] !== undefined) problems.add(`${where}.${field}: a "${TEAM_PROVIDER_KIND}" provider has no endpoint; teammates connect to the gateway.`)
         }
         const other = Object.entries(providers).find(([, existing]) => existing.provider === TEAM_PROVIDER_KIND)
@@ -395,30 +431,40 @@ export const parseGatewayConfig = (
       }
       const hostname = problems.string(`${where}.apiHostname`, raw.apiHostname).trim()
       if (hostname) entry.apiHostname = hostname
-      if (raw.apiPort !== undefined) {
+      if (raw.apiPort !== undefined) 
+{
         entry.apiPort = problems.integer(`${where}.apiPort`, raw.apiPort, 0, 1, 65535)
       }
       const protocol = problems.string(`${where}.apiProtocol`, raw.apiProtocol).trim()
-      if (protocol) {
+      if (protocol) 
+{
         if (!/^https?$/.test(protocol)) problems.add(`${where}.apiProtocol must be http or https.`)
         entry.apiProtocol = protocol
       }
       const keyEnv = problems.string(`${where}.apiKeyEnv`, raw.apiKeyEnv).trim()
-      if (keyEnv) {
-        if (!ENV_NAME_PATTERN.test(keyEnv)) {
+      if (keyEnv) 
+{
+        if (!ENV_NAME_PATTERN.test(keyEnv)) 
+{
           problems.add(`${where}.apiKeyEnv "${keyEnv}" is not an environment variable name.`)
         }
         entry.apiKeyEnv = keyEnv
       }
-      if (raw.paths !== undefined) {
-        if (!isRecord(raw.paths)) {
+      if (raw.paths !== undefined) 
+{
+        if (!isRecord(raw.paths)) 
+{
           problems.add(`${where}.paths must be an object.`)
-        } else {
+        }
+ else 
+{
           problems.unknownKeys(`${where}.paths`, raw.paths, ["fim", "chat", "embeddings"])
           entry.paths = {}
-          for (const [capability, path] of Object.entries(raw.paths)) {
+          for (const [capability, path] of Object.entries(raw.paths)) 
+{
             if (!isInferenceCapability(capability)) continue
-            if (typeof path !== "string" || (path && !path.startsWith("/")) || /\s/.test(path)) {
+            if (typeof path !== "string" || (path && !path.startsWith("/")) || /\s/.test(path)) 
+{
               problems.add(`${where}.paths.${capability} must be a path starting with /.`)
               continue
             }
@@ -433,56 +479,77 @@ export const parseGatewayConfig = (
   /* models */
   const models: GatewayModelConfig[] = []
   const modelsIn = input.models
-  if (!Array.isArray(modelsIn) || modelsIn.length === 0) {
+  if (!Array.isArray(modelsIn) || modelsIn.length === 0) 
+{
     problems.add("models must be a list with at least one entry.")
-  } else {
+  }
+ else 
+{
     const seen = new Map<string, number>()
-    modelsIn.forEach((raw, index) => {
+    modelsIn.forEach((raw, index) => 
+{
       const where = `models[${index}]`
-      if (!isRecord(raw)) {
+      if (!isRecord(raw)) 
+{
         problems.add(`${where} must be an object.`)
         return
       }
       problems.unknownKeys(where, raw, ["alias", "provider", "model", "capabilities", "contextWindow", "price"])
       const alias = problems.string(`${where}.alias`, raw.alias).trim()
-      if (!ALIAS_PATTERN.test(alias)) {
+      if (!ALIAS_PATTERN.test(alias)) 
+{
         problems.add(`${where}.alias "${alias}" is not a valid alias.`)
       }
       const lower = alias.toLowerCase()
       const earlier = seen.get(lower)
-      if (earlier !== undefined) {
+      if (earlier !== undefined) 
+{
         problems.add(`${where}.alias "${alias}" is already used by models[${earlier}].`)
-      } else {
+      }
+ else 
+{
         seen.set(lower, index)
       }
       const provider = problems.string(`${where}.provider`, raw.provider).trim()
-      if (!provider) {
+      if (!provider) 
+{
         problems.add(`${where}.provider must name an entry in providers.`)
-      } else if (isRecord(providersIn) && !(provider in providersIn)) {
+      }
+ else if (isRecord(providersIn) && !(provider in providersIn)) 
+{
         problems.add(`${where}.provider "${provider}" is not in providers.`)
       }
       const model = problems.string(`${where}.model`, raw.model).trim()
       if (!model) problems.add(`${where}.model must name the backend model.`)
       const caps = raw.capabilities
       const capabilities: InferenceCapability[] = []
-      if (!Array.isArray(caps) || caps.length === 0) {
+      if (!Array.isArray(caps) || caps.length === 0) 
+{
         problems.add(`${where}.capabilities must list at least one of fim, chat, embeddings.`)
-      } else {
-        for (const cap of caps) {
-          if (!isInferenceCapability(cap)) {
+      }
+ else 
+{
+        for (const cap of caps) 
+{
+          if (!isInferenceCapability(cap)) 
+{
             problems.add(`${where}.capabilities: "${String(cap)}" is not one of fim, chat, embeddings.`)
-          } else if (!capabilities.includes(cap)) {
+          }
+ else if (!capabilities.includes(cap)) 
+{
             capabilities.push(cap)
           }
         }
       }
       const entry: GatewayModelConfig = { alias, provider, model, capabilities }
-      if (raw.price !== undefined) {
+      if (raw.price !== undefined) 
+{
         if (!isRecord(raw.price) || typeof raw.price.input !== "number" || typeof raw.price.output !== "number" || raw.price.input < 0 || raw.price.output < 0)
           problems.add(`${where}.price must be { input, output }: the cost of a million tokens each, 0 or more.`)
         else entry.price = { input: raw.price.input, output: raw.price.output }
       }
-      if (raw.contextWindow !== undefined) {
+      if (raw.contextWindow !== undefined) 
+{
         entry.contextWindow = problems.integer(`${where}.contextWindow`, raw.contextWindow, 0, 1)
       }
       models.push(entry)
@@ -492,16 +559,23 @@ export const parseGatewayConfig = (
   /* limits */
   const limitsIn = input.limits ?? {}
   const limits: GatewayLimits = { ...DEFAULT_LIMITS, queue: { ...DEFAULT_QUEUE } }
-  if (!isRecord(limitsIn)) {
+  if (!isRecord(limitsIn)) 
+{
     problems.add("limits must be an object.")
-  } else {
+  }
+ else 
+{
     problems.unknownKeys("limits", limitsIn, [
       "maxActiveRequests", "queue", "requestDeadlineMs", "maxBodyBytes", "maxOutputTokens", "shutdownGraceMs", "perKey"
     ])
-    if (limitsIn.queue !== undefined) {
-      if (!isRecord(limitsIn.queue)) {
+    if (limitsIn.queue !== undefined) 
+{
+      if (!isRecord(limitsIn.queue)) 
+{
         problems.add("limits.queue must be an object.")
-      } else {
+      }
+ else 
+{
         problems.unknownKeys("limits.queue", limitsIn.queue, ["maxWaiting", "fimWaitMs", "chatWaitMs"])
         limits.queue = {
           maxWaiting: problems.integer("limits.queue.maxWaiting", limitsIn.queue.maxWaiting, DEFAULT_QUEUE.maxWaiting, 0, 10_000),
@@ -510,18 +584,24 @@ export const parseGatewayConfig = (
         }
       }
     }
-    if (limitsIn.perKey !== undefined) {
-      if (!isRecord(limitsIn.perKey)) {
+    if (limitsIn.perKey !== undefined) 
+{
+      if (!isRecord(limitsIn.perKey)) 
+{
         problems.add("limits.perKey must be an object.")
-      } else {
+      }
+ else 
+{
         problems.unknownKeys("limits.perKey", limitsIn.perKey, ["maxActiveRequests", "requestsPerMinute"])
         const perKey: PerKeyLimits = {}
-        if (limitsIn.perKey.maxActiveRequests !== undefined) {
+        if (limitsIn.perKey.maxActiveRequests !== undefined) 
+{
           perKey.maxActiveRequests = problems.integer(
             "limits.perKey.maxActiveRequests", limitsIn.perKey.maxActiveRequests, 1, 1, 10_000
           )
         }
-        if (limitsIn.perKey.requestsPerMinute !== undefined) {
+        if (limitsIn.perKey.requestsPerMinute !== undefined) 
+{
           perKey.requestsPerMinute = problems.integer(
             "limits.perKey.requestsPerMinute", limitsIn.perKey.requestsPerMinute, 1, 1, 1_000_000
           )
@@ -538,7 +618,8 @@ export const parseGatewayConfig = (
     limits.maxBodyBytes = problems.integer(
       "limits.maxBodyBytes", limitsIn.maxBodyBytes, DEFAULT_LIMITS.maxBodyBytes, 1024
     )
-    if (limitsIn.maxOutputTokens !== undefined) {
+    if (limitsIn.maxOutputTokens !== undefined) 
+{
       limits.maxOutputTokens = problems.integer(
         "limits.maxOutputTokens", limitsIn.maxOutputTokens, 1, 1, 1_000_000
       )
@@ -551,11 +632,15 @@ export const parseGatewayConfig = (
   /* recording */
   const recording: GatewayRecordingConfig = { ...DEFAULT_RECORDING }
   const recordingIn = input.recording ?? {}
-  if (!isRecord(recordingIn)) {
+  if (!isRecord(recordingIn)) 
+{
     problems.add("recording must be an object.")
-  } else {
+  }
+ else 
+{
     problems.unknownKeys("recording", recordingIn, ["chat", "fim", "embeddings", "retentionDays", "dir", "store"])
-    for (const route of ["chat", "fim", "embeddings"] as const) {
+    for (const route of ["chat", "fim", "embeddings"] as const) 
+{
       if (recordingIn[route] === undefined) continue
       if (typeof recordingIn[route] !== "boolean") problems.add(`recording.${route} must be true or false.`)
       else recording[route] = recordingIn[route] as boolean
@@ -570,25 +655,32 @@ export const parseGatewayConfig = (
   }
 
   const config: GatewayConfig = { listen, auth, providers, models, limits, usage, recording }
-  if (input.teamDefaults !== undefined) {
+  if (input.teamDefaults !== undefined) 
+{
     config.teamDefaults = {}
     if (!isRecord(input.teamDefaults)) problems.add("teamDefaults must be an object.")
-    else for (const [capability, alias] of Object.entries(input.teamDefaults)) {
-      if (!isInferenceCapability(capability)) {
+    else for (const [capability, alias] of Object.entries(input.teamDefaults)) 
+{
+      if (!isInferenceCapability(capability)) 
+{
         problems.add(`teamDefaults.${capability}: choose chat, fim or embeddings.`)
         continue
       }
       const model = typeof alias === "string" ? models.find((m) => m.alias.toLowerCase() === alias.trim().toLowerCase()) : undefined
-      if (!model || !model.capabilities.includes(capability)) {
+      if (!model || !model.capabilities.includes(capability)) 
+{
         problems.add(`teamDefaults.${capability} must name a model alias that supports ${capability}.`)
-      } else config.teamDefaults[capability] = model.alias
+      }
+ else config.teamDefaults[capability] = model.alias
     }
   }
 
   /* pricing */
-  if (input.pricing !== undefined) {
+  if (input.pricing !== undefined) 
+{
     if (!isRecord(input.pricing)) problems.add("pricing must be an object.")
-    else {
+    else 
+{
       problems.unknownKeys("pricing", input.pricing, ["currency"])
       const currency = typeof input.pricing.currency === "string" ? input.pricing.currency.trim().toUpperCase() : ""
       if (!/^[A-Z]{3}$/.test(currency)) problems.add("pricing.currency is a three-letter code such as USD.")
@@ -597,50 +689,68 @@ export const parseGatewayConfig = (
   }
 
   /* policy */
-  if (input.policy !== undefined) {
-    if (!isRecord(input.policy)) {
+  if (input.policy !== undefined) 
+{
+    if (!isRecord(input.policy)) 
+{
       problems.add("policy must be an object.")
-    } else {
+    }
+ else 
+{
       problems.unknownKeys("policy", input.policy, ["teamOnly", "lockDefaults", "systemPrompt", "routing", "secretShield", "agent"])
       const policy: GatewayPolicy = {}
-      if (input.policy.teamOnly !== undefined) {
+      if (input.policy.teamOnly !== undefined) 
+{
         if (typeof input.policy.teamOnly !== "boolean") problems.add("policy.teamOnly must be true or false.")
         else policy.teamOnly = input.policy.teamOnly
       }
-      if (input.policy.lockDefaults !== undefined) {
+      if (input.policy.lockDefaults !== undefined) 
+{
         if (typeof input.policy.lockDefaults !== "boolean") problems.add("policy.lockDefaults must be true or false.")
         else policy.lockDefaults = input.policy.lockDefaults
       }
-      if (input.policy.systemPrompt !== undefined) {
+      if (input.policy.systemPrompt !== undefined) 
+{
         if (typeof input.policy.systemPrompt !== "string") problems.add("policy.systemPrompt must be a string.")
         else if (input.policy.systemPrompt.length > 20_000) problems.add("policy.systemPrompt is longer than 20,000 characters.")
         else if (input.policy.systemPrompt.trim()) policy.systemPrompt = input.policy.systemPrompt
       }
-      if (input.policy.secretShield !== undefined) {
-        if (!SECRET_SHIELD_MODES.includes(input.policy.secretShield as SecretShieldMode)) {
+      if (input.policy.secretShield !== undefined) 
+{
+        if (!SECRET_SHIELD_MODES.includes(input.policy.secretShield as SecretShieldMode)) 
+{
           problems.add(`policy.secretShield must be one of ${SECRET_SHIELD_MODES.join(", ")}.`)
-        } else if (input.policy.secretShield !== "offMachine") {
+        }
+ else if (input.policy.secretShield !== "offMachine") 
+{
           policy.secretShield = input.policy.secretShield as SecretShieldMode
         }
       }
-      if (input.policy.routing !== undefined) {
+      if (input.policy.routing !== undefined) 
+{
         if (!Array.isArray(input.policy.routing)) problems.add("policy.routing must be a list of rules.")
-        else {
+        else 
+{
           const rules: RoutingRule[] = []
-          input.policy.routing.forEach((entry, i) => {
-            if (!isRecord(entry) || typeof entry.workspace !== "string" || !entry.workspace.trim()) {
+          input.policy.routing.forEach((entry, i) => 
+{
+            if (!isRecord(entry) || typeof entry.workspace !== "string" || !entry.workspace.trim()) 
+{
               problems.add(`policy.routing[${i}] needs a workspace pattern.`)
               return
             }
             problems.unknownKeys(`policy.routing[${i}]`, entry, ["workspace", "localOnly", "aliases"])
             const rule: RoutingRule = { workspace: entry.workspace.trim() }
-            if (entry.localOnly !== undefined) {
+            if (entry.localOnly !== undefined) 
+{
               if (typeof entry.localOnly !== "boolean") problems.add(`policy.routing[${i}].localOnly must be true or false.`)
               else if (entry.localOnly) rule.localOnly = true
             }
-            if (entry.aliases !== undefined) {
+            if (entry.aliases !== undefined) 
+{
               if (!Array.isArray(entry.aliases) || !entry.aliases.every((a) => typeof a === "string")) problems.add(`policy.routing[${i}].aliases must be a list of alias names.`)
-              else {
+              else 
+{
                 const unknown = (entry.aliases as string[]).find((a) => !models.some((m) => m.alias === a))
                 if (unknown) problems.add(`policy.routing[${i}].aliases names "${unknown}", which is not a configured alias.`)
                 else if (entry.aliases.length) rule.aliases = [...(entry.aliases as string[])]
@@ -652,38 +762,54 @@ export const parseGatewayConfig = (
           if (rules.length) policy.routing = rules
         }
       }
-      if (input.policy.agent !== undefined) {
+      if (input.policy.agent !== undefined) 
+{
         const agent = input.policy.agent
         if (!isRecord(agent)) problems.add("policy.agent must be an object.")
-        else {
+        else 
+{
           problems.unknownKeys("policy.agent", agent, ["off", "commands", "edits", "mcp", "blockedPaths"])
           const rules: TeamAgentPolicy = {}
-          if (agent.off !== undefined) {
+          if (agent.off !== undefined) 
+{
             if (typeof agent.off !== "boolean") problems.add("policy.agent.off must be true or false.")
             else if (agent.off) rules.off = true
           }
-          if (agent.commands !== undefined && agent.commands !== null) {
-            if (!TEAM_AGENT_COMMANDS.includes(agent.commands as TeamAgentCommands)) {
+          if (agent.commands !== undefined && agent.commands !== null) 
+{
+            if (!TEAM_AGENT_COMMANDS.includes(agent.commands as TeamAgentCommands)) 
+{
               problems.add(`policy.agent.commands must be one of ${TEAM_AGENT_COMMANDS.join(", ")}.`)
-            } else rules.commands = agent.commands as TeamAgentCommands
+            }
+ else rules.commands = agent.commands as TeamAgentCommands
           }
-          if (agent.edits !== undefined && agent.edits !== null) {
+          if (agent.edits !== undefined && agent.edits !== null) 
+{
             if (agent.edits !== "review") problems.add("policy.agent.edits must be review.")
             else rules.edits = "review"
           }
-          if (agent.mcp !== undefined && agent.mcp !== null) {
+          if (agent.mcp !== undefined && agent.mcp !== null) 
+{
             if (agent.mcp !== "off") problems.add("policy.agent.mcp must be off.")
             else rules.mcp = "off"
           }
-          if (agent.blockedPaths !== undefined) {
+          if (agent.blockedPaths !== undefined) 
+{
             const paths = agent.blockedPaths
-            if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string")) {
+            if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string")) 
+{
               problems.add("policy.agent.blockedPaths must be a list of paths or patterns.")
-            } else if (paths.length > MAX_BLOCKED_PATHS) {
+            }
+ else if (paths.length > MAX_BLOCKED_PATHS) 
+{
               problems.add(`policy.agent.blockedPaths holds more than ${MAX_BLOCKED_PATHS} entries.`)
-            } else if ((paths as string[]).some((p) => p.length > 500)) {
+            }
+ else if ((paths as string[]).some((p) => p.length > 500)) 
+{
               problems.add("policy.agent.blockedPaths has an entry longer than 500 characters.")
-            } else {
+            }
+ else 
+{
               const kept = [...new Set((paths as string[]).map((p) => p.trim()).filter(Boolean))]
               if (kept.length) rules.blockedPaths = kept
             }
@@ -696,13 +822,17 @@ export const parseGatewayConfig = (
   }
 
   /* Every route as the adapter will see it must be a valid provider. */
-  if (problems.list.length === 0) {
-    for (const model of models) {
+  if (problems.list.length === 0) 
+{
+    for (const model of models) 
+{
       if (isTeamProvider(config, model.provider)) continue
-      for (const capability of model.capabilities) {
+      for (const capability of model.capabilities) 
+{
         const built = providerForRoute(config, model, capability, undefined)
         const { errors } = validateProvider(built)
-        for (const [field, message] of Object.entries(errors)) {
+        for (const [field, message] of Object.entries(errors)) 
+{
           problems.add(`models "${model.alias}" (${capability}): ${field}: ${message}`)
         }
       }
@@ -756,11 +886,13 @@ export const readGatewaySecrets = (
   config: GatewayConfig,
   env: NodeJS.ProcessEnv,
   activeKeys = 0
-): GatewaySecrets => {
+): GatewaySecrets => 
+{
   const missing: string[] = []
   const tokenEnv = config.auth.tokenEnv
   const token = tokenEnv ? (env[tokenEnv] || "").trim() : ""
-  if (!token && activeKeys === 0) {
+  if (!token && activeKeys === 0) 
+{
     missing.push(
       tokenEnv
         ? `No way in: set the ${tokenEnv} environment variable to a shared token ` +
@@ -771,10 +903,12 @@ export const readGatewaySecrets = (
     )
   }
   const providerKeys: Record<string, string | undefined> = {}
-  for (const [name, backend] of Object.entries(config.providers)) {
+  for (const [name, backend] of Object.entries(config.providers)) 
+{
     if (!backend.apiKeyEnv) continue
     const key = env[backend.apiKeyEnv]
-    if (!key) {
+    if (!key) 
+{
       missing.push(
         `providers.${name} names ${backend.apiKeyEnv} for its API key, but that environment variable is not set.`
       )
@@ -789,19 +923,26 @@ export const readGatewaySecrets = (
 export const loadGatewayConfig = (
   file: string,
   knownProviders: string[]
-): GatewayConfig => {
+): GatewayConfig => 
+{
   let text: string
-  try {
+  try 
+{
     text = fs.readFileSync(file, "utf8")
-  } catch (error) {
+  }
+ catch (error) 
+{
     throw new GatewayConfigError("invalid-config", [
       `Could not read ${file}: ${messageOf(error)}`
     ])
   }
   let parsed: unknown
-  try {
+  try 
+{
     parsed = JSON.parse(text)
-  } catch (error) {
+  }
+ catch (error) 
+{
     throw new GatewayConfigError("invalid-config", [
       `${file} is not valid JSON: ${messageOf(error)}`
     ])

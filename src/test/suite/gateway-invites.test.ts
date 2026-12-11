@@ -23,8 +23,10 @@ import { gatewayPageLink, inviteLink, teamLink } from "../../protocol/types"
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-invites-test-"))
 
-suite("Invite store", () => {
-  test("an invite is a one-time code whose hash is all the file keeps", () => {
+suite("Invite store", () => 
+{
+  test("an invite is a one-time code whose hash is all the file keeps", () => 
+{
     let clock = Date.parse("2026-09-16T10:00:00Z")
     const file = path.join(scratch, "store", "invites.json")
     const store = InviteStore.open(file, () => clock)
@@ -49,7 +51,8 @@ suite("Invite store", () => {
     const again = InviteStore.open(file, () => clock)
     assert.strictEqual(again.pending().length, 2)
     let minted = 0
-    const opened = again.redeem(code, "alice-laptop", (invite) => {
+    const opened = again.redeem(code, "alice-laptop", (invite) => 
+{
       minted++
       assert.strictEqual(invite.name, "alice")
       return { key: "tsk_key", keyId: "k1" }
@@ -62,7 +65,8 @@ suite("Invite store", () => {
     // A refused mint leaves the invite open.
     assert.throws(
       () =>
-        store.redeem(replacing.code, undefined, () => {
+        store.redeem(replacing.code, undefined, () => 
+{
           throw new InviteError("no seat", 409)
         }),
       /no seat/
@@ -83,7 +87,8 @@ suite("Invite store", () => {
     assert.strictEqual(store.pending().length, 0)
   })
 
-  test("links carry the gateway address and the code, for VS Code and its forks", () => {
+  test("links carry the gateway address and the code, for VS Code and its forks", () => 
+{
     const link = inviteLink("https://ai.example.com/", "twi_00000000_" + "a".repeat(64))
     const parsed = new URL(link)
     assert.strictEqual(parsed.protocol, "vscode:")
@@ -105,18 +110,24 @@ const request = (
   token: string | undefined,
   body?: unknown
 ): Promise<{ status: number; body: Record<string, unknown> }> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const url = new URL(target)
     const req = http.request(
       { host: url.hostname, port: url.port, path: url.pathname + url.search, method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), "Content-Type": "application/json" } },
-      (res) => {
+      (res) => 
+{
         let text = ""
         res.setEncoding("utf8")
         res.on("data", (chunk: string) => (text += chunk))
-        res.on("end", () => {
-          try {
+        res.on("end", () => 
+{
+          try 
+{
             resolve({ status: res.statusCode ?? 0, body: text ? (JSON.parse(text) as Record<string, unknown>) : {} })
-          } catch (error) {
+          }
+ catch (error) 
+{
             reject(error)
           }
         })
@@ -129,7 +140,8 @@ const request = (
 const message = (response: { body: Record<string, unknown> }): string =>
   String((response.body.error as { message?: string } | undefined)?.message ?? "")
 
-suite("Gateway invites (in process)", function () {
+suite("Gateway invites (in process)", function () 
+{
   this.timeout(20_000)
   const dir = path.join(scratch, "gateway")
   let server: GatewayServer
@@ -138,7 +150,8 @@ suite("Gateway invites (in process)", function () {
   let admin: string
   let developer: string
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     const config = parseGatewayConfig(
       {
         listen: { host: "127.0.0.1", port: 0 },
@@ -159,11 +172,13 @@ suite("Gateway invites (in process)", function () {
     url = (await server.start()).url
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await server.stop()
   })
 
-  test("an admin makes an invite, a developer opens it once and gets a working key", async () => {
+  test("an admin makes an invite, a developer opens it once and gets a working key", async () => 
+{
     // Only admins make or see invites.
     assert.strictEqual((await request(`${url}/twinny/v1/admin/invites`, "GET", developer)).status, 403)
     assert.strictEqual((await request(`${url}/twinny/v1/admin/invites`, "GET", undefined)).status, 401)
@@ -203,7 +218,8 @@ suite("Gateway invites (in process)", function () {
     assert.strictEqual(((await request(`${url}/twinny/v1/admin/invites`, "GET", admin)).body.invites as unknown[]).length, 0)
   })
 
-  test("an admin invite makes an admin key; replace revokes the old key; withdrawn and unknown codes fail", async () => {
+  test("an admin invite makes an admin key; replace revokes the old key; withdrawn and unknown codes fail", async () => 
+{
     const made = await request(`${url}/twinny/v1/admin/invites`, "POST", admin, { name: "alice" })
     assert.strictEqual(made.status, 409, "alice already holds a key")
     assert.match(message(made), /already exists/)
@@ -233,7 +249,8 @@ suite("Gateway invites (in process)", function () {
     await assert.rejects(client.join({ code: `twi_${"0".repeat(8)}_${"0".repeat(64)}` }), /not known/)
   })
 
-  test("a full free plan refuses the invite when made and when opened", async () => {
+  test("a full free plan refuses the invite when made and when opened", async () => 
+{
     // operator, dev, alice exist; two more fill the free plan.
     const open = await request(`${url}/twinny/v1/admin/invites`, "POST", admin, { name: "erin" })
     assert.strictEqual(open.status, 201)

@@ -24,11 +24,14 @@ export interface PairingCode {
 
 export const createPairingSecret = (): Buffer => randomBytes(PAIRING_SECRET_BYTES)
 
-export const encodePairingCode = (publicKey: Buffer, secret: Buffer): string => {
-  if (publicKey.length !== PUBLIC_KEY_BYTES) {
+export const encodePairingCode = (publicKey: Buffer, secret: Buffer): string => 
+{
+  if (publicKey.length !== PUBLIC_KEY_BYTES) 
+{
     throw new Error(`A public key is ${PUBLIC_KEY_BYTES} bytes`)
   }
-  if (secret.length !== PAIRING_SECRET_BYTES) {
+  if (secret.length !== PAIRING_SECRET_BYTES) 
+{
     throw new Error(`A pairing secret is ${PAIRING_SECRET_BYTES} bytes`)
   }
   return Buffer.concat([publicKey, secret]).toString("base64url")
@@ -38,14 +41,17 @@ export const encodePairingCode = (publicKey: Buffer, secret: Buffer): string => 
  * Accepts what a person is likely to paste: surrounding whitespace, line
  * breaks from a terminal wrap, and standard base64 padding or alphabet.
  */
-export const decodePairingCode = (code: string): PairingCode => {
+export const decodePairingCode = (code: string): PairingCode => 
+{
   const cleaned = code.replace(/\s+/g, "").replace(/=+$/, "")
   if (!cleaned) throw new Error("Enter the pairing code shown by the node.")
-  if (!/^[A-Za-z0-9_+/-]+$/.test(cleaned)) {
+  if (!/^[A-Za-z0-9_+/-]+$/.test(cleaned)) 
+{
     throw new Error("That does not look like a Twinny pairing code.")
   }
   const bytes = Buffer.from(cleaned, "base64url")
-  if (bytes.length !== CODE_BYTES) {
+  if (bytes.length !== CODE_BYTES) 
+{
     throw new Error(
       "That pairing code is the wrong length. Copy the whole code from the node."
     )
@@ -61,22 +67,26 @@ export const decodePairingCode = (code: string): PairingCode => {
  * constant time and only once: a right guess pairs, a wrong guess closes the
  * window so the next attempt needs a freshly shown code.
  */
-export class PairingWindow {
+export class PairingWindow 
+{
   public readonly secret: Buffer
   public readonly expiresAt: number
   private _used = false
 
-  constructor(ttlMs = PAIRING_CODE_TTL_MS, now = Date.now()) {
+  constructor(ttlMs = PAIRING_CODE_TTL_MS, now = Date.now()) 
+{
     this.secret = createPairingSecret()
     this.expiresAt = now + ttlMs
   }
 
-  public isOpen(now = Date.now()): boolean {
+  public isOpen(now = Date.now()): boolean 
+{
     return !this._used && now < this.expiresAt
   }
 
   /** Spends the window whatever the outcome. */
-  public verify(secretHex: string, now = Date.now()): boolean {
+  public verify(secretHex: string, now = Date.now()): boolean 
+{
     if (!this.isOpen(now)) return false
     this._used = true
     const offered = Buffer.from(secretHex, "hex")
@@ -84,7 +94,8 @@ export class PairingWindow {
     return timingSafeEqual(offered, this.secret)
   }
 
-  public close() {
+  public close() 
+{
     this._used = true
   }
 }

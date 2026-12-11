@@ -28,7 +28,8 @@ export type ProviderFailureReason =
   | "bad-request"
   | "repetition-detected"
 
-export class InferenceError extends Error {
+export class InferenceError extends Error 
+{
   public readonly kind: InferenceErrorKind
   /** The HTTP status when the provider answered with one. */
   public readonly status?: number
@@ -40,7 +41,8 @@ export class InferenceError extends Error {
     kind: InferenceErrorKind,
     message: string,
     details: { status?: number; cause?: unknown; reason?: ProviderFailureReason } = {}
-  ) {
+  ) 
+{
     super(message)
     this.name = "InferenceError"
     this.kind = kind
@@ -52,6 +54,17 @@ export class InferenceError extends Error {
 
 export const isInferenceError = (error: unknown): error is InferenceError =>
   error instanceof InferenceError
+
+export const isStrataIllegalMemoryError = (error: unknown): boolean =>
+  isInferenceError(error) && /illegal memory access was encountered/i.test(error.message)
+
+export const isStrataEngineStoppedError = (error: unknown): boolean =>
+  isInferenceError(error) &&
+  /engine stopped unexpectedly/i.test(error.message) &&
+  /(?:running out of ram|out of memory|major faults)/i.test(error.message)
+
+export const isStrataRecoveryError = (error: unknown): boolean =>
+  isStrataIllegalMemoryError(error) || isStrataEngineStoppedError(error)
 
 export const isCancelled = (error: unknown): boolean =>
   isInferenceError(error) && error.kind === "cancelled"
@@ -90,7 +103,8 @@ const CONNECTION_HINTS = [
   "socket hang up"
 ]
 
-export const isAbortError = (error: unknown): boolean => {
+export const isAbortError = (error: unknown): boolean => 
+{
   const e = error as ErrorLike | undefined
   if (!e) return false
   if (isCancelled(e)) return true
@@ -99,12 +113,15 @@ export const isAbortError = (error: unknown): boolean => {
 }
 
 /** Every message in the cause chain, so nothing a server said is lost. */
-export const collectMessages = (error: unknown): string => {
+export const collectMessages = (error: unknown): string => 
+{
   const parts: string[] = []
   let current = error as ErrorLike | undefined
   let depth = 0
-  while (current && depth < 5) {
-    if (typeof current === "string") {
+  while (current && depth < 5) 
+{
+    if (typeof current === "string") 
+{
       parts.push(current)
       break
     }
@@ -122,7 +139,8 @@ export const collectMessages = (error: unknown): string => {
 const PARSER_FAILURE =
   /failed to parse|parse error|unable to parse|unexpected empty grammar|peg parser/i
 
-const findStatus = (error: unknown): number | undefined => {
+const findStatus = (error: unknown): number | undefined => 
+{
   const e = error as ErrorLike | undefined
   if (typeof e?.status === "number") return e.status
   const match = /\b(400|401|403|404|408|429|500|502|503|504)\b/.exec(
@@ -135,43 +153,50 @@ const classify = (
   error: unknown,
   raw: string,
   status: number | undefined
-): InferenceErrorKind => {
+): InferenceErrorKind => 
+{
   const lower = raw.toLowerCase()
   const name = (error as ErrorLike | undefined)?.name
   if (name === "TimeoutError") return "timeout"
   if (isAbortError(error)) return "cancelled"
-  if (CONNECTION_HINTS.some((hint) => lower.includes(hint))) {
+  if (CONNECTION_HINTS.some((hint) => lower.includes(hint))) 
+{
     return "provider-unavailable"
   }
   if (
     /subscription_sharing_unsupported_capability|subscription_sharing_route_not_supported/.test(
       lower
     )
-  ) {
+  ) 
+{
     return "unsupported-capability"
   }
   if (
     /subscription_sharing_usage_unavailable|subscription_sharing_user_unavailable/.test(
       lower
     )
-  ) {
+  ) 
+{
     return "provider-unavailable"
   }
   if (
     /subscription_sharing_user_not_eligible|subscription_sharing_invalid_user|chatpass_v2_scope_not_authorized|chatpass_v2_invalid_authorization_context/.test(
       lower
     )
-  ) {
+  ) 
+{
     return "authentication"
   }
   if (
     status === 401 ||
     status === 403 ||
     /api key|unauthori[sz]ed|authentication/.test(lower)
-  ) {
+  ) 
+{
     return "authentication"
   }
-  if ((status === 404 || /not found/.test(lower)) && /model/.test(lower)) {
+  if ((status === 404 || /not found/.test(lower)) && /model/.test(lower)) 
+{
     return "model-unavailable"
   }
   if (
@@ -179,10 +204,12 @@ const classify = (
     /rate limit|too many requests|subscription_sharing_usage_limit_exceeded/.test(
       lower
     )
-  ) {
+  ) 
+{
     return "rate-limited"
   }
-  if (/timed? ?out/.test(lower) || status === 408 || status === 504) {
+  if (/timed? ?out/.test(lower) || status === 408 || status === 504) 
+{
     return "timeout"
   }
   if (status && status >= 500) return "provider-unavailable"
@@ -193,7 +220,8 @@ const classify = (
  * The provider boundary: whatever a client threw, as an `InferenceError`.
  * One that already is passes through untouched.
  */
-export const toInferenceError = (error: unknown): InferenceError => {
+export const toInferenceError = (error: unknown): InferenceError => 
+{
   if (isInferenceError(error)) return error
   const raw = collectMessages(error) || "Unknown error"
   const status = findStatus(error)
@@ -218,7 +246,8 @@ export const toInferenceError = (error: unknown): InferenceError => {
  * Whether a retry is safe also depends on what the caller has shown, which
  * the caller decides.
  */
-export const isRetryableProviderFailure = (error: unknown): boolean => {
+export const isRetryableProviderFailure = (error: unknown): boolean => 
+{
   if (!isInferenceError(error)) return false
   // Pathological output is not something a plain resend fixes.
   if (error.reason === "repetition-detected") return false

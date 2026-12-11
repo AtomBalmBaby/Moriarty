@@ -53,7 +53,8 @@ export const answerToolStep = (step: ToolStepView, how: "run" | "session" | "pro
     ...(how === "project" && step.approval === "change" ? { project: true } : {})
   })
 
-const Step = ({ step }: { step: ToolStepView }) => {
+const Step = ({ step }: { step: ToolStepView }) => 
+{
   const { t } = useTranslation()
   const waiting = step.status === "waiting"
   const [open, setOpen] = useState(false)
@@ -223,7 +224,8 @@ const Step = ({ step }: { step: ToolStepView }) => {
 }
 
 /** A message the user sent while the reply worked, where the model read it. */
-const Said = ({ step }: { step: ToolStepView }) => {
+const Said = ({ step }: { step: ToolStepView }) => 
+{
   const { t } = useTranslation()
   return (
     <li className={styles.said} data-action-row="tool">
@@ -245,7 +247,8 @@ const Said = ({ step }: { step: ToolStepView }) => {
  * waiting for the user shows Run and Skip in place. What the user said
  * along the way sits among them, where the model read it.
  */
-export const ToolSteps = ({ steps }: { steps?: ToolStepView[] }) => {
+export const ToolSteps = ({ steps }: { steps?: ToolStepView[] }) => 
+{
   if (!steps?.length) return null
   return (
     <ol className={styles.panel}>

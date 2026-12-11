@@ -24,16 +24,20 @@ export interface SeatBookOptions {
   log: GatewayLog
 }
 
-export class SeatBook {
-  constructor(private readonly _options: SeatBookOptions) {}
+export class SeatBook 
+{
+  constructor(private readonly _options: SeatBookOptions) 
+{}
 
   /** A guest of the demo: holds no seat, expires on its own. */
-  public isGuest(name: string): boolean {
+  public isGuest(name: string): boolean 
+{
     return !!this._options.demo && isGuestName(name)
   }
 
   /** The active keys the plan counts. */
-  public holders(): KeyRecord[] {
+  public holders(): KeyRecord[] 
+{
     return this._options.keys
       .active()
       .filter((key) => !this.isGuest(key.name))
@@ -47,7 +51,8 @@ export class SeatBook {
   public refuse(
     name: string,
     options: { replace?: boolean } = {}
-  ): string | undefined {
+  ): string | undefined 
+{
     const license = this._options.license
     if (!license || this.isGuest(name)) return undefined
     const seated = this.holders().filter(
@@ -60,7 +65,8 @@ export class SeatBook {
    * Whether a key presenting itself may hold its seat: the reason it may
    * not, or nothing. Guests are always let through.
    */
-  public seat(record: KeyRecord): string | undefined {
+  public seat(record: KeyRecord): string | undefined 
+{
     const license = this._options.license
     if (!license || this.isGuest(record.name)) return undefined
     license.refresh()
@@ -68,12 +74,14 @@ export class SeatBook {
   }
 
   /** The plan as the licence describes it, or nothing without a licence. */
-  public summary(): LicenseSummary | undefined {
+  public summary(): LicenseSummary | undefined 
+{
     return this._options.license?.summary(this.holders())
   }
 
   /** Guest keys in use plus guest invites still open. */
-  public guests(invites: InviteStore): number {
+  public guests(invites: InviteStore): number 
+{
     return (
       this._options.keys.active().filter((key) => isGuestName(key.name))
         .length +
@@ -82,13 +90,16 @@ export class SeatBook {
   }
 
   /** Revokes guest keys past their hour and forgets the ones revoked long ago. */
-  public sweepGuests(now = Date.now()): void {
+  public sweepGuests(now = Date.now()): void 
+{
     const demo = this._options.demo
     if (!demo) return
     const { keys, log } = this._options
-    try {
+    try 
+{
       keys.reload()
-      for (const guest of keys.list()) {
+      for (const guest of keys.list()) 
+{
         if (!isGuestName(guest.name) || guest.revokedAt) continue
         if (now - Date.parse(guest.createdAt) < demo.guestTtlMs) continue
         keys.revoke(guest.id)
@@ -105,7 +116,9 @@ export class SeatBook {
           )
           .map((key) => key.id)
       )
-    } catch (error) {
+    }
+ catch (error) 
+{
       log.warn({
         event: "demo.sweep-failed",
         reason: messageOf(error)

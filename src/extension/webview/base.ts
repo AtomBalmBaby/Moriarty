@@ -10,7 +10,6 @@ import {
   TWINNY_COMMAND_NAME,
   WORKSPACE_STORAGE_KEY
 } from "../../common/constants"
-import { isPromptCompilerEnabled, PROMPT_COMPILER_ENABLED_KEY, readSettingWithLegacy } from "../../common/feedback-settings"
 import { logger, redact } from "../../common/logger"
 import {
   ContextValue,
@@ -19,6 +18,7 @@ import {
   PromptInstructionsResponse
 } from "../../common/messaging/protocol"
 import { SelectionDeduper } from "../../common/messaging/selection"
+import { isPromptCompilerEnabled, PROMPT_COMPILER_ENABLED_KEY, readSettingWithLegacy } from "../../common/role-settings"
 import {
   AnyContextItem,
   Conversation,
@@ -70,12 +70,14 @@ let legacyTodoRetirement: Promise<void> | undefined
  * boundary decides validity; this only tells it which version the editor holds, so a buffer reference is
  * judged against the buffer while it is open and against the saved file after it closes.
  */
-export const openEditorDocument = (absolutePath: string): { text: string; version?: number } | undefined => {
+export const openEditorDocument = (absolutePath: string): { text: string; version?: number } | undefined => 
+{
   const open = vscode.workspace.textDocuments.find((document) => document.uri.fsPath === absolutePath)
   return open === undefined ? undefined : { text: open.getText(), version: open.version }
 }
 
-export class BaseProvider {
+export class BaseProvider 
+{
   private readonly _selectionDeduper = new SelectionDeduper()
   private _workspaceIndex: WorkspaceIndex | undefined
   private _embeddingService: EmbeddingService | undefined
@@ -104,7 +106,8 @@ export class BaseProvider {
 
   private _sidebarReadyHandler?: () => void
 
-  public registerSidebarReadyHandler(handler: () => void) {
+  public registerSidebarReadyHandler(handler: () => void) 
+{
     this._sidebarReadyHandler = handler
   }
 
@@ -118,7 +121,8 @@ export class BaseProvider {
     teamShare?: TeamShare,
     teamPlugins?: TeamPlugins,
     workspaceSearch?: WorkspaceSearchProvider
-  ) {
+  ) 
+{
     this.context = context
     this._todoRepository = new TodoRepository(async () => prepareProjectTodoStorage(currentProjectTodoStorage()), DEFAULT_EVIDENCE_STORAGE_LIMITS, () => currentProjectTodoStorage().roots, { openDocument: openEditorDocument })
     this._agentRegistry = new AgentRegistry(context)
@@ -136,32 +140,40 @@ export class BaseProvider {
   }
 
   /** Runs the one-time removal of the old extension-global TODO database after the project database initializes. */
-  private retireLegacyTodoDatabaseOnce(): Promise<void> {
+  private retireLegacyTodoDatabaseOnce(): Promise<void> 
+{
     if (this.context.globalState.get<boolean>(LEGACY_TODO_RETIRED_KEY)) return Promise.resolve()
-    legacyTodoRetirement ??= this.runLegacyTodoRetirement().finally(() => {
+    legacyTodoRetirement ??= this.runLegacyTodoRetirement().finally(() => 
+{
       legacyTodoRetirement = undefined
     })
     return legacyTodoRetirement
   }
 
-  private async runLegacyTodoRetirement(): Promise<void> {
-    try {
+  private async runLegacyTodoRetirement(): Promise<void> 
+{
+    try 
+{
       await this._todoRepository.initialize()
       const storage = currentProjectTodoStorage()
       const outcome = await retireLegacyTodoDatabase(this.context.globalStorageUri.fsPath, storage.databasePath)
       logger.info(`Legacy TODO database ${outcome.legacyPath} -> project TODO database ${storage.databasePath}: ${outcome.status}`)
-      if (outcome.status === "blocked") {
+      if (outcome.status === "blocked") 
+{
         logger.warn(`Legacy TODO database kept: ${outcome.reason}`)
         return
       }
       if (outcome.status === "removed") logger.info(`Removed legacy TODO database files: ${outcome.removed.join(", ")}`)
       await this.context.globalState.update(LEGACY_TODO_RETIRED_KEY, true)
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.warn(`Legacy TODO database retirement deferred: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
-  public registerWebView(webView: vscode.Webview) {
+  public registerWebView(webView: vscode.Webview) 
+{
     if (this.webView === webView) return
     this.dispose()
     this.webView = webView
@@ -172,7 +184,8 @@ export class BaseProvider {
     logger.info("Webview registered successfully")
   }
 
-  public dispose() {
+  public dispose() 
+{
     this._selectionDeduper.reset()
     this.bridge?.dispose()
     this.bridge = undefined
@@ -194,16 +207,19 @@ export class BaseProvider {
    * Scope for mutations. The writer is the active conversation from host state, never the message payload,
    * and the repository rejects any write whose writer is not the target list's conversation.
    */
-  private todoScope(conversationId: string): TodoWriteRequest {
+  private todoScope(conversationId: string): TodoWriteRequest 
+{
     const writer = this.activeConversationId()
-    if (!conversationId || writer !== conversationId) {
+    if (!conversationId || writer !== conversationId) 
+{
       throw new Error("TODO operations are limited to the active conversation")
     }
     return { ...this.todoReadScope(conversationId), writer }
   }
 
   /** Scope for read-only access: any conversation in this workspace's project. Writes must use todoScope. */
-  private todoReadScope(conversationId: string) {
+  private todoReadScope(conversationId: string) 
+{
     if (!conversationId) throw new Error("A conversation is required")
     return {
       projectFingerprint: PROJECT_FINGERPRINT,
@@ -211,17 +227,20 @@ export class BaseProvider {
     }
   }
 
-  private activeConversationId(): string | undefined {
+  private activeConversationId(): string | undefined 
+{
     return this.context.globalState.get<Conversation>(ACTIVE_CONVERSATION_STORAGE_KEY)?.id
   }
 
-  private async emitTodoSnapshot(conversationId: string): Promise<TodoListSnapshot> {
+  private async emitTodoSnapshot(conversationId: string): Promise<TodoListSnapshot> 
+{
     const snapshot = await this._todoRepository.getList(this.todoScope(conversationId))
     this.bridge?.emit(TODO_EVENT_NAME.changed, snapshot)
     return snapshot
   }
 
-  private initializeServices(bridge: ExtensionBridge) {
+  private initializeServices(bridge: ExtensionBridge) 
+{
     this.chat = new Chat(
       this._generations,
       this._templateDir,
@@ -250,23 +269,28 @@ export class BaseProvider {
     const teamShare = this._teamShare
     const teamPlugins = this._teamPlugins
     const providerManager = new ProviderManager(this.context, bridge, {
-      teamChanged: async () => {
+      teamChanged: async () => 
+{
         await Promise.all([teamShare?.teamChanged(), teamPlugins?.teamChanged()])
       },
-      chatGPTPlanSigningOut: () => {
+      chatGPTPlanSigningOut: () => 
+{
         this._generations.stopAll("host")
         this.chat?.abortAll()
       }
     })
     this.providers = providerManager
     this.chat.refreshTeamPolicy = () => providerManager.refreshTeamPolicy()
-    if (this._p2p) {
+    if (this._p2p) 
+{
       this._p2pBridge = new P2pBridge(this._p2p, bridge, providerManager)
     }
-    if (teamShare) {
+    if (teamShare) 
+{
       this._teamShareBridge = new TeamShareBridge(teamShare, bridge)
     }
-    if (teamPlugins) {
+    if (teamPlugins) 
+{
       this._teamPluginsBridge = new TeamPluginsBridge(teamPlugins, bridge)
     }
     this._embeddingService = new EmbeddingService(
@@ -286,12 +310,15 @@ export class BaseProvider {
    * bridge routes it back to whoever asked (or broadcasts it if nobody is
    * waiting on a specific reply). Nothing here mentions `postMessage`.
    */
-  private async promptInstructions(request: PromptInstructionsRequest): Promise<PromptInstructionsResponse> {
-    if (request.action === "inspect") {
+  private async promptInstructions(request: PromptInstructionsRequest): Promise<PromptInstructionsResponse> 
+{
+    if (request.action === "inspect") 
+{
       if (!this.chat) throw new Error("Chat is not initialized; prompt preview is unavailable.")
       return this.chat.previewPromptInstructions(request.agentSelection)
     }
-    if (request.action === "pick") {
+    if (request.action === "pick") 
+{
       const files = await vscode.window.showOpenDialog({
         canSelectFiles: true,
         canSelectFolders: false,
@@ -309,14 +336,17 @@ export class BaseProvider {
     return {}
   }
 
-  private registerHandlers(bridge: ExtensionBridge) {
+  private registerHandlers(bridge: ExtensionBridge) 
+{
     bridge.handleAll({
       [EVENT_NAME.twinntGetLocale]: () => this.getLocale(),
       [EVENT_NAME.twinnyAcceptSolution]: (code) =>
         void vscode.commands.executeCommand(TWINNY_COMMAND_NAME.applyCode, code),
-      [EVENT_NAME.twinnyAgentRegistry]: async (request) => {
+      [EVENT_NAME.twinnyAgentRegistry]: async (request) => 
+{
         let profiles
-        switch (request.action) {
+        switch (request.action) 
+{
           case "list":
           case "refresh":
             profiles = await this._agentRegistry.list()
@@ -345,37 +375,45 @@ export class BaseProvider {
         return profiles
       },
       [EVENT_NAME.twinnyPromptInstructions]: (request) => this.promptInstructions(request),
-      [EVENT_NAME.twinnyChatMessage]: ({ messages, mentions, agentSelection, conversationId, continuation }) => {
-        if (!this.chat) {
+      [EVENT_NAME.twinnyChatMessage]: ({ messages, mentions, agentSelection, conversationId, continuation }) => 
+{
+        if (!this.chat) 
+{
           this.bridge?.emit(EVENT_NAME.twinnyNotification, "The chat is not ready. Reload the window and send again.")
           this.bridge?.emit(EVENT_NAME.twinnyStopGeneration, { cancelled: true })
           return
         }
-        void this.chat.completion(messages, mentions, agentSelection, conversationId, continuation).catch((error: unknown) => {
+        void this.chat.completion(messages, mentions, agentSelection, conversationId, continuation).catch((error: unknown) => 
+{
           logger.error(`[Chat] message failed conversation=${conversationId ?? "-"}: ${error instanceof Error ? error.message : String(error)}`)
           this.bridge?.emit(EVENT_NAME.twinnyNotification, "The message could not be sent. See the Twinny output log for details.")
         })
       },
-      [TODO_EVENT_NAME.getList]: async ({ conversationId }) => {
+      [TODO_EVENT_NAME.getList]: async ({ conversationId }) => 
+{
         if (this.activeConversationId() === conversationId) return this._todoRepository.getList(this.todoScope(conversationId))
         return this._todoRepository.readList(this.todoReadScope(conversationId))
       },
-      [TODO_EVENT_NAME.createItem]: async ({ conversationId, requestId, ...input }) => {
+      [TODO_EVENT_NAME.createItem]: async ({ conversationId, requestId, ...input }) => 
+{
         await this._todoRepository.createItem(this.todoScope(conversationId), input as CreateTodoInput, requestId, "user")
         return this.emitTodoSnapshot(conversationId)
       },
-      [TODO_EVENT_NAME.updateItem]: async ({ conversationId, ...input }) => {
+      [TODO_EVENT_NAME.updateItem]: async ({ conversationId, ...input }) => 
+{
         await this._todoRepository.updateItem(this.todoScope(conversationId), { ...input, actor: "user" } as UpdateTodoInput)
         return this.emitTodoSnapshot(conversationId)
       },
-      [TODO_EVENT_NAME.completeItem]: async ({ conversationId, itemId, expectedVersion, requestId }) => {
+      [TODO_EVENT_NAME.completeItem]: async ({ conversationId, itemId, expectedVersion, requestId }) => 
+{
         await this._todoRepository.completeByUser(
           this.todoScope(conversationId), itemId, expectedVersion,
           "Completed by an explicit action in the TODO checklist.", requestId, trustedTodoPanelApproval
         )
         return this.emitTodoSnapshot(conversationId)
       },
-      [TODO_EVENT_NAME.renewRequirement]: async ({ conversationId, itemId, requestId }) => {
+      [TODO_EVENT_NAME.renewRequirement]: async ({ conversationId, itemId, requestId }) => 
+{
         await this._todoRepository.renewRequirement(this.todoScope(conversationId), itemId, requestId)
         return this.emitTodoSnapshot(conversationId)
       },
@@ -441,10 +479,11 @@ export class BaseProvider {
       [EVENT_NAME.twinnyInsertAtCursor]: (code) => this.insertAtCursor(code),
       [EVENT_NAME.twinnySendLanguage]: () => getLanguage(),
       [EVENT_NAME.twinnySendTheme]: () => getTheme(),
-      [EVENT_NAME.twinnySetConfigValue]: async ({ key, value }) => {
+      [EVENT_NAME.twinnySetConfigValue]: async ({ key, value }) => 
+{
         const configuration = vscode.workspace.getConfiguration("twinny")
         // Written where the user already set it, so a workspace value is not left overriding the change.
-        const scopedSetting = key === "agents" || key.startsWith("agents.") || key.startsWith("chatBaseInstructions") || key.startsWith("promptCompiler.") || key.startsWith("feedback.")
+        const scopedSetting = key === "agents" || key.startsWith("agents.") || key.startsWith("chatBaseInstructions") || key.startsWith("promptCompiler.")
         const scope = scopedSetting ? configuration.inspect(key) : undefined
         const target = scope?.workspaceFolderValue !== undefined
           ? vscode.ConfigurationTarget.WorkspaceFolder
@@ -454,7 +493,8 @@ export class BaseProvider {
         await (key === "agents" ? writeAgentsSetting(value, target) : configuration.update(key, value, target))
         this.bridge?.emit(EVENT_NAME.twinnyConfigValueChanged, { key, value })
       },
-      [EVENT_NAME.twinnySidebarReady]: () => {
+      [EVENT_NAME.twinnySidebarReady]: () => 
+{
         this._sidebarReadyHandler?.()
         this.chat?.announceOperation()
       },
@@ -475,12 +515,15 @@ export class BaseProvider {
     })
   }
 
-  private registerEditorListeners(bridge: ExtensionBridge) {
+  private registerEditorListeners(bridge: ExtensionBridge) 
+{
     this._disposables.push(
-      vscode.window.onDidChangeActiveColorTheme(() => {
+      vscode.window.onDidChangeActiveColorTheme(() => 
+{
         bridge.emit(EVENT_NAME.twinnySendTheme, getTheme())
       }),
-      vscode.window.onDidChangeTextEditorSelection((event) => {
+      vscode.window.onDidChangeTextEditorSelection((event) => 
+{
         const text = event.textEditor.document.getText(event.selections[0])
         const selections = event.selections.map((selection) => ({
           anchor: {
@@ -499,34 +542,41 @@ export class BaseProvider {
         )) return
         bridge.emit(EVENT_NAME.twinnyTextSelection, text)
       }),
-      vscode.workspace.onDidChangeConfiguration((event) => {
+      vscode.workspace.onDidChangeConfiguration((event) => 
+{
         // Edits made in VS Code's Settings reach the composer without a reload.
-        if (event.affectsConfiguration("twinny.debug.webview")) {
+        if (event.affectsConfiguration("twinny.debug.webview")) 
+{
           const value = vscode.workspace.getConfiguration("twinny").get<boolean>("debug.webview", false)
           bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key: "debug.webview", value })
         }
-        for (const key of [PROMPT_COMPILER_ENABLED_KEY]) {
+        for (const key of [PROMPT_COMPILER_ENABLED_KEY]) 
+{
           if (!event.affectsConfiguration("twinny." + key)) continue
           const configuration = vscode.workspace.getConfiguration("twinny")
           const value = isPromptCompilerEnabled(configuration)
           bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key, value })
         }
-        for (const key of ["prefillProgressFillColor", "prefillProgressFillOpacity"]) {
+        for (const key of ["prefillProgressFillColor", "prefillProgressFillOpacity"]) 
+{
           if (!event.affectsConfiguration("twinny." + key)) continue
           const value = vscode.workspace.getConfiguration("twinny").get(key)
           bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key, value })
         }
-        if (event.affectsConfiguration("twinny.reasoningMaxHeight")) {
+        if (event.affectsConfiguration("twinny.reasoningMaxHeight")) 
+{
           const value = vscode.workspace.getConfiguration("twinny").get<number>("reasoningMaxHeight", 300)
           bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key: "reasoningMaxHeight", value })
         }
-        if (event.affectsConfiguration("twinny.agents")) {
+        if (event.affectsConfiguration("twinny.agents")) 
+{
           bridge.emit(EVENT_NAME.twinnyConfigValueChanged, {
             key: "agents",
             value: vscode.workspace.getConfiguration("twinny").get("agents")
           })
         }
-        if (event.affectsConfiguration("twinny." + AGENT_STARTUP_SELECTION_SETTING)) {
+        if (event.affectsConfiguration("twinny." + AGENT_STARTUP_SELECTION_SETTING)) 
+{
           bridge.emit(EVENT_NAME.twinnyConfigValueChanged, {
             key: AGENT_STARTUP_SELECTION_SETTING,
             value: vscode.workspace.getConfiguration("twinny").get(AGENT_STARTUP_SELECTION_SETTING)
@@ -539,17 +589,20 @@ export class BaseProvider {
     )
   }
 
-  private getLocale() {
+  private getLocale() 
+{
     return vscode.workspace.getConfiguration("twinny").get<string>("locale") || "en"
   }
 
-  public getFimProvider = () => {
+  public getFimProvider = () => 
+{
     return resolveProviderEndpoint(
       this.context.globalState.get<TwinnyProvider>(ACTIVE_FIM_PROVIDER_STORAGE_KEY)
     )
   }
 
-  public editDefaultTemplates = async () => {
+  public editDefaultTemplates = async () => 
+{
     if (!this._templateDir) return
     await vscode.commands.executeCommand(
       "vscode.openFolder",
@@ -558,12 +611,14 @@ export class BaseProvider {
     )
   }
 
-  public destroyStream = () => {
+  public destroyStream = () => 
+{
     this.chat?.abort()
     if (!this.chat) this.bridge?.emit(EVENT_NAME.twinnyStopGeneration, { cancelled: true })
   }
 
-  public async streamTemplateCompletion(template: string) {
+  public async streamTemplateCompletion(template: string) 
+{
     this.chat?.templateCompletion(template)
   }
 
@@ -576,7 +631,8 @@ export class BaseProvider {
       WORKSPACE_STORAGE_KEY.contextItems
     ) || []
 
-  addContextItem = (item: AnyContextItem) => {
+  addContextItem = (item: AnyContextItem) => 
+{
     const items = this.readContextItems()
     const index = items.findIndex((existing) => existing.id === item.id)
     const updated = [...items]
@@ -585,11 +641,13 @@ export class BaseProvider {
     this.saveContextItems(updated)
   }
 
-  removeContextItem = (id: string) => {
+  removeContextItem = (id: string) => 
+{
     this.saveContextItems(this.readContextItems().filter((i) => i.id !== id))
   }
 
-  private saveContextItems = (items: AnyContextItem[]) => {
+  private saveContextItems = (items: AnyContextItem[]) => 
+{
     this.context?.workspaceState.update(
       WORKSPACE_STORAGE_KEY.contextItems,
       items
@@ -597,7 +655,8 @@ export class BaseProvider {
     this.broadcastContextItems(items)
   }
 
-  private broadcastContextItems = (items: AnyContextItem[]) => {
+  private broadcastContextItems = (items: AnyContextItem[]) => 
+{
     this.bridge?.emit(EVENT_NAME.twinnyUpdateContextItems, items)
   }
 
@@ -612,7 +671,8 @@ export class BaseProvider {
     )
   })
 
-  private writeGlobalContext = ({ key, value }: ContextValue) => {
+  private writeGlobalContext = ({ key, value }: ContextValue) => 
+{
     this.context?.globalState.update(
       storageKeyFor(EVENT_NAME.twinnyGlobalContext, key),
       value
@@ -627,7 +687,8 @@ export class BaseProvider {
     )
   })
 
-  private writeWorkspaceContext = ({ key, value }: ContextValue) => {
+  private writeWorkspaceContext = ({ key, value }: ContextValue) => 
+{
     this.context?.workspaceState.update(
       storageKeyFor(EVENT_NAME.twinnyGetWorkspaceContext, key),
       value
@@ -640,7 +701,8 @@ export class BaseProvider {
     value: this._sessionManager?.get(key)
   })
 
-  private writeSessionContext = ({ key, value }: ContextValue) => {
+  private writeSessionContext = ({ key, value }: ContextValue) => 
+{
     this._sessionManager?.set(key, value)
     this.bridge?.emit(EVENT_NAME.twinnySessionContext, { key, value })
   }
@@ -648,7 +710,8 @@ export class BaseProvider {
   /* ---------------------------------------------------------------------- */
 
   /** From the chat's button or the command: both sides start over. */
-  public newConversation = () => {
+  public newConversation = () => 
+{
     this.conversationHistory?.resetConversation()
     this.chat?.resetConversation()
     this.bridge?.emit(EVENT_NAME.twinnyNewConversation)
@@ -660,7 +723,8 @@ export class BaseProvider {
   private createNewUntitledDocument = async ({
     content,
     language
-  }: NewDocumentRequest) => {
+  }: NewDocumentRequest) => 
+{
     const document = await vscode.workspace.openTextDocument({
       content,
       language: await resolveLanguageId(language, getLanguage().languageId)
@@ -670,10 +734,12 @@ export class BaseProvider {
 
   private entireChatExportDeps = (): EntireChatExportDeps => ({
     redact,
-    writeClipboard: async (text) => {
+    writeClipboard: async (text) => 
+{
       await vscode.env.clipboard.writeText(text)
     },
-    saveMarkdown: async (text) => {
+    saveMarkdown: async (text) => 
+{
       const folder = vscode.workspace.workspaceFolders?.[0]?.uri
       const target = await vscode.window.showSaveDialog({
         defaultUri: folder ? vscode.Uri.joinPath(folder, "twinny-chat.md") : undefined,
@@ -700,21 +766,25 @@ export class BaseProvider {
    * otherwise the code goes in at the cursor. Apply is for changes to
    * review; this is for a snippet that only adds.
    */
-  private insertAtCursor = async (code: string) => {
+  private insertAtCursor = async (code: string) => 
+{
     const editor = vscode.window.activeTextEditor
-    if (!editor) {
+    if (!editor) 
+{
       void vscode.window.showWarningMessage(
         "Open a file to insert the code into."
       )
       return
     }
     await vscode.window.showTextDocument(editor.document, editor.viewColumn)
-    await editor.edit((builder) => {
+    await editor.edit((builder) => 
+{
       for (const selection of editor.selections) builder.replace(selection, code)
     })
   }
 
-  private sendToTerminal = async (command: string) => {
+  private sendToTerminal = async (command: string) => 
+{
     const terminal = await getTerminal()
     if (!terminal) return
     terminal.show()

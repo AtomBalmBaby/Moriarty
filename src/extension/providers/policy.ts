@@ -26,12 +26,16 @@ export interface TeamPolicyStorage {
 }
 
 /** Global state backed; one team at a time. */
-export class TeamPolicyStore implements TeamPolicyStorage {
-  constructor(private readonly _state: Memento) {}
+export class TeamPolicyStore implements TeamPolicyStorage 
+{
+  constructor(private readonly _state: Memento) 
+{}
 
-  public get(): TeamPolicyState | undefined {
+  public get(): TeamPolicyState | undefined 
+{
     const stored = this._state.get<TeamPolicyState>(TEAM_POLICY_STORAGE_KEY)
-    if (!stored || typeof stored.url !== "string" || !Array.isArray(stored.providerIds) || typeof stored.policy !== "object") {
+    if (!stored || typeof stored.url !== "string" || !Array.isArray(stored.providerIds) || typeof stored.policy !== "object") 
+{
       rememberTeamPolicy(undefined)
       return undefined
     }
@@ -39,12 +43,14 @@ export class TeamPolicyStore implements TeamPolicyStorage {
     return stored
   }
 
-  public async set(state: TeamPolicyState): Promise<void> {
+  public async set(state: TeamPolicyState): Promise<void> 
+{
     await this._state.update(TEAM_POLICY_STORAGE_KEY, state)
     rememberTeamPolicy(state.policy, state)
   }
 
-  public async clear(): Promise<void> {
+  public async clear(): Promise<void> 
+{
     await this._state.update(TEAM_POLICY_STORAGE_KEY, undefined)
     rememberTeamPolicy(undefined)
   }

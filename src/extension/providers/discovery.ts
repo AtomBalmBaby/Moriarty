@@ -27,7 +27,8 @@ import { ProviderStore } from "./store"
  * just replaces the built-in Ollama candidate; a custom port gets tried in
  * addition to the usual one.
  */
-const configuredOllama = (): LocalServerCandidate => {
+const configuredOllama = (): LocalServerCandidate => 
+{
   const config = workspace.getConfiguration("twinny")
   const hostname = config.get<string>("ollamaHostname") || "localhost"
   return {
@@ -51,7 +52,8 @@ const asChatDraft = (candidate: LocalServerCandidate): TwinnyProvider => ({
 
 const probe = async (
   candidate: LocalServerCandidate
-): Promise<DiscoveredServer | undefined> => {
+): Promise<DiscoveredServer | undefined> => 
+{
   const { models } = await listProviderModels(asChatDraft(candidate))
   if (models.length === 0) return undefined
   return {
@@ -64,7 +66,8 @@ const probe = async (
 /** Every server that answered, best first. Never rejects. */
 export const discoverLocalServers = async (
   extras: LocalServerCandidate[] = [configuredOllama()]
-): Promise<DiscoveredServer[]> => {
+): Promise<DiscoveredServer[]> => 
+{
   const candidates = candidateList(extras)
   const results = await Promise.all(
     candidates.map((candidate) => probe(candidate).catch(() => undefined))
@@ -89,7 +92,8 @@ export const discoverLocalServers = async (
 export const applyDiscoveredServer = async (
   store: ProviderStore,
   server: DiscoveredServer
-): Promise<TwinnyProvider[]> => {
+): Promise<TwinnyProvider[]> => 
+{
   const providers = providersForServer(server, uuidv4)
   if (providers.length) await store.addAll(providers)
   return providers

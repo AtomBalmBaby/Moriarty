@@ -21,7 +21,8 @@ import { WorkspaceView } from "../../extension/tools/view"
 import { workspaceTools } from "../../extension/tools/workspace"
 import { WorkspaceIntelligenceIndex } from "../../extension/workspace-index"
 
-suite("Persistent workspace intelligence index", () => {
+suite("Persistent workspace intelligence index", () => 
+{
   let root: string
   let secondRoot: string
   let storage: string
@@ -37,14 +38,17 @@ suite("Persistent workspace intelligence index", () => {
   ): Promise<void> => (target as unknown as {
     synchronize: (clear?: boolean, followup?: boolean, source?: string, eventPath?: string) => Promise<void>
   }).synchronize(clear, followup, source, eventPath)
-  const waitUntil = async (condition: () => Promise<boolean>) => {
+  const waitUntil = async (condition: () => Promise<boolean>) => 
+{
     for (let attempt = 0; attempt < 50 && !(await condition()); attempt++) await new Promise((resolve) => setTimeout(resolve, 200))
   }
   // VS Code ignores workspace-folder updates while a previous one is still unconfirmed by the main thread,
   // so each change is awaited until onDidChangeWorkspaceFolders reports it.
-  const updateWorkspaceFolders = async (start: number, deleteCount: number, ...folders: Array<{ uri: vscode.Uri; name: string }>) => {
+  const updateWorkspaceFolders = async (start: number, deleteCount: number, ...folders: Array<{ uri: vscode.Uri; name: string }>) => 
+{
     let subscription: vscode.Disposable | undefined
-    const confirmed = new Promise<void>((resolve) => {
+    const confirmed = new Promise<void>((resolve) => 
+{
       subscription = vscode.workspace.onDidChangeWorkspaceFolders(() => resolve())
     })
     const changed = vscode.workspace.updateWorkspaceFolders(start, deleteCount, ...folders)
@@ -53,7 +57,8 @@ suite("Persistent workspace intelligence index", () => {
     return changed
   }
 
-  setup(async function () {
+  setup(async function () 
+{
     this.timeout(30000)
     root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-index-main-"))
     secondRoot = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-index-secondary-"))
@@ -85,12 +90,14 @@ suite("Persistent workspace intelligence index", () => {
     assert.equal(changed, true)
   })
 
-  teardown(async function () {
+  teardown(async function () 
+{
     this.timeout(30000)
     index?.dispose()
     const currentCount = vscode.workspace.workspaceFolders?.length ?? 0
     await updateWorkspaceFolders(0, currentCount, ...originalFolders)
-    for (const document of vscode.workspace.textDocuments.filter((entry) => entry.uri.fsPath.startsWith(root + path.sep) || entry.uri.fsPath.startsWith(secondRoot + path.sep))) {
+    for (const document of vscode.workspace.textDocuments.filter((entry) => entry.uri.fsPath.startsWith(root + path.sep) || entry.uri.fsPath.startsWith(secondRoot + path.sep))) 
+{
       await vscode.window.showTextDocument(document)
       await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor")
     }
@@ -99,7 +106,8 @@ suite("Persistent workspace intelligence index", () => {
   })
 
   // Disabled: VS Code test-host readiness and rename-hit timing are intermittent in this harness; repeated runs can miss a readiness or renamed-path result.
-  test.skip("indexes multiple roots, labels skips, finds read_file, and keeps explicit path searches path-only", async function () {
+  test.skip("indexes multiple roots, labels skips, finds read_file, and keeps explicit path searches path-only", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     await index.rebuild()
@@ -201,7 +209,8 @@ suite("Persistent workspace intelligence index", () => {
     assert.ok(renamed.results.some((hit) => hit.path.endsWith("src/renamed.ts")))
     const remove = new vscode.WorkspaceEdit()
     remove.deleteFile(renamedUri)
-    if (!(await vscode.workspace.applyEdit(remove))) {
+    if (!(await vscode.workspace.applyEdit(remove))) 
+{
       await vscode.workspace.fs.delete(renamedUri)
       await index.rebuild()
     }
@@ -255,14 +264,17 @@ suite("Persistent workspace intelligence index", () => {
     const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right)
     const globalState: vscode.Memento & { setKeysForSync(keys: readonly string[]): void } = {
       keys: () => [],
-      setKeysForSync: () => {},
+      setKeysForSync: () => 
+{},
       get: <T>(_key: string, defaultValue?: T) => defaultValue,
-      update: async () => {}
+      update: async () => 
+{}
     }
     const generations = new GenerationTracker()
     const statusBar = new TwinnyStatusBar(item, { globalState }, generations, index)
     const tooltip = () => typeof item.tooltip === "string" ? item.tooltip : item.tooltip?.value ?? ""
-    try {
+    try 
+{
       statusBar.refresh()
       assert.equal(item.command, undefined, "the status indicator is informational and has no click action")
       assert.match(tooltip(), /Workspace index: ready/)
@@ -287,14 +299,17 @@ suite("Persistent workspace intelligence index", () => {
       await index.pause()
       assert.equal(stateChanges, changesAfterPausing, "unchanged index state should not refresh the status item")
       stateSubscription.dispose()
-    const waitForState = (predicate: (state: WorkspaceIntelligenceIndex["snapshot"]) => boolean, description: string) => new Promise<void>((resolve, reject) => {
-      const finish = (error?: Error) => {
+    const waitForState = (predicate: (state: WorkspaceIntelligenceIndex["snapshot"]) => boolean, description: string) => new Promise<void>((resolve, reject) => 
+{
+      const finish = (error?: Error) => 
+{
         clearTimeout(timeout)
         subscription.dispose()
         if (error) reject(error)
         else resolve()
       }
-      const subscription = index.onDidChange((current) => {
+      const subscription = index.onDidChange((current) => 
+{
         if (predicate(current)) finish()
       })
       const timeout = setTimeout(() => finish(new Error(`Timed out waiting for ${description}`)), 15000)
@@ -311,12 +326,15 @@ suite("Persistent workspace intelligence index", () => {
     const resumed = waitForState((current) => current.status === "ready" && current.discoveryComplete, "resumed scan completion")
     await index.resume()
     await resumed
-    } finally {
+    }
+ finally 
+{
       statusBar.dispose()
     }
   })
 
-  test("a file outside the workspace folders is refused until its folder is allowed", async function () {
+  test("a file outside the workspace folders is refused until its folder is allowed", async function () 
+{
     this.timeout(120000)
     const target = path.join(storage, "outside.ts")
     const apply = editorEdits(new WorkspaceView(root), "apply", async () => true)
@@ -326,17 +344,21 @@ suite("Persistent workspace intelligence index", () => {
     assert.match(refused.message, /outside the workspace/)
 
     const previous = vscode.workspace.getConfiguration("twinny").get<string[]>("chatToolsAllowedPaths", [])
-    try {
+    try 
+{
       await vscode.workspace.getConfiguration("twinny").update("chatToolsAllowedPaths", [storage], vscode.ConfigurationTarget.Global)
       const created = await apply.create(target, "export const x = 1\n")
       assert.ok(created.ok, created.message)
       assert.equal(fs.readFileSync(target, "utf8"), "export const x = 1\n")
-    } finally {
+    }
+ finally 
+{
       await vscode.workspace.getConfiguration("twinny").update("chatToolsAllowedPaths", previous, vscode.ConfigurationTarget.Global)
     }
   })
 
-  test("the index lives in the project database: after rebuild the file holds indexed documents and PRAGMA user_version is the migrated version", async function () {
+  test("the index lives in the project database: after rebuild the file holds indexed documents and PRAGMA user_version is the migrated version", async function () 
+{
     this.timeout(120000)
     const databasePath = path.join(storage, "project.sqlite")
     index = new WorkspaceIntelligenceIndex(databasePath)
@@ -346,18 +368,22 @@ suite("Persistent workspace intelligence index", () => {
     // The index connection is closed first so the read-only open reads a checkpointed database.
     index.dispose()
     const database = new BetterSqlite(databasePath, { readonly: true, fileMustExist: true })
-    try {
+    try 
+{
       assert.equal(database.pragma("user_version", { simple: true }), GIT_SCHEMA_VERSION, "the schema version belongs to todos/sqlite.ts")
       const tables = new Set((database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name))
       assert.ok(tables.has("documents") && tables.has("todo_items"), "one database holds both table groups")
       assert.ok(tables.has("git_sessions") && tables.has("git_operations"), "and the additive Git tables are part of the same inventory")
       assert.ok((database.prepare("SELECT COUNT(*) AS n FROM documents").get() as { n: number }).n > 0, "the rebuilt file holds indexed documents")
-    } finally {
+    }
+ finally 
+{
       database.close()
     }
   })
 
-  test("deleting the database files and rebuilding recreates the index tables and the TODO tables", async function () {
+  test("deleting the database files and rebuilding recreates the index tables and the TODO tables", async function () 
+{
     this.timeout(120000)
     const databasePath = path.join(storage, "project.sqlite")
     index = new WorkspaceIntelligenceIndex(databasePath)
@@ -370,15 +396,19 @@ suite("Persistent workspace intelligence index", () => {
     await index.rebuild()
     assert.ok((await index.search({ query: "multiRootMarker", mode: "literal" }, secondRoot)).total > 0, "the index tables were recreated")
     const repository = new TodoRepository(databasePath)
-    try {
+    try 
+{
       const scope = { projectFingerprint: PROJECT_FINGERPRINT, conversationId: "index-suite-conversation", writer: "index-suite-conversation" }
       const created = await repository.createItem(scope, { title: "TODO work on the same file" }, "index-suite-create")
       assert.equal((await repository.getList(scope)).items[0]?.id, created.id, "a TodoRepository on the same path works afterwards")
-    } finally {
+    }
+ finally 
+{
       repository.close()
     }
   })
-  test("WorkspaceIndex routine diagnostics require twinny.debug.workspaceindex", async function () {
+  test("WorkspaceIndex routine diagnostics require twinny.debug.workspaceindex", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     const config = vscode.workspace.getConfiguration("twinny")
@@ -386,7 +416,8 @@ suite("Persistent workspace intelligence index", () => {
     const debug = logger.debug
     const messages: string[] = []
     logger.debug = (message) => messages.push(message)
-    try {
+    try 
+{
       await config.update("debug.workspaceindex", false, vscode.ConfigurationTarget.Global)
       await index.rebuild()
       assert.equal(messages.some((message) => message.includes("[WorkspaceIndex]")), false)
@@ -394,13 +425,16 @@ suite("Persistent workspace intelligence index", () => {
       await config.update("debug.workspaceindex", true, vscode.ConfigurationTarget.Global)
       await index.rebuild()
       assert.equal(messages.some((message) => message.includes("[WorkspaceIndex] operation=")), true)
-    } finally {
+    }
+ finally 
+{
       logger.debug = debug
       await config.update("debug.workspaceindex", previous, vscode.ConfigurationTarget.Global)
     }
   })
 
-  test("a burst of identical synchronization requests is one idle operation and one pass", async function () {
+  test("a burst of identical synchronization requests is one idle operation and one pass", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     await index.rebuild()
@@ -413,7 +447,8 @@ suite("Persistent workspace intelligence index", () => {
     assert.ok(index.snapshot.lastSynchronized && index.snapshot.lastSynchronized >= synchronized!)
   })
 
-  test("a burst during an active scan coalesces to at most one follow-up pass", async function () {
+  test("a burst during an active scan coalesces to at most one follow-up pass", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     const scan = index.rebuild()
@@ -425,7 +460,8 @@ suite("Persistent workspace intelligence index", () => {
     assert.equal(index.snapshot.syncScanPasses - passBefore, 1, "active burst produces at most one follow-up pass")
   })
 
-  test("a file change during a scan is reflected after the scan", async function () {
+  test("a file change during a scan is reflected after the scan", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     const file = path.join(root, "src", "arrives-during-scan.ts")
@@ -437,20 +473,25 @@ suite("Persistent workspace intelligence index", () => {
     assert.ok((await index.search({ query: "arrivesDuringScan", mode: "literal" }, root)).total > 0)
   })
 
-  test("internal SQLite WAL SHM and journal events do not queue synchronization", async function () {
+  test("internal SQLite WAL SHM and journal events do not queue synchronization", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     await index.rebuild()
     const before = index.snapshot.syncRequests
     const database = new BetterSqlite(path.join(storage, "project.sqlite"))
-    try {
+    try 
+{
       database.pragma("journal_mode = WAL")
       database.exec("CREATE TABLE IF NOT EXISTS workspace_index_watcher_probe(id INTEGER)")
       database.exec("INSERT INTO workspace_index_watcher_probe(id) VALUES (1)")
-    } finally {
+    }
+ finally 
+{
       database.close()
     }
-    for (const suffix of ["-wal", "-shm", "-journal", ".tmp", ".bak"]) {
+    for (const suffix of ["-wal", "-shm", "-journal", ".tmp", ".bak"]) 
+{
       const uri = vscode.Uri.file(path.join(storage, `project.sqlite${suffix}`))
       const isInternal = (index as unknown as { isInternalStorageArtifact: (uri: vscode.Uri) => boolean }).isInternalStorageArtifact(uri)
       assert.equal(isInternal, true, `internal artifact ${suffix} is recognized`)
@@ -459,7 +500,8 @@ suite("Persistent workspace intelligence index", () => {
     assert.equal(index.snapshot.syncRequests, before, "internal SQLite events add no synchronization requests")
   })
 
-  test("disposal cancels scheduling and starts no new synchronization", async function () {
+  test("disposal cancels scheduling and starts no new synchronization", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     await index.rebuild()
@@ -471,7 +513,8 @@ suite("Persistent workspace intelligence index", () => {
     assert.equal(index.snapshot.syncScanPasses, passCount)
   })
 
-  test("multiple independent file changes remain searchable after targeted refresh", async function () {
+  test("multiple independent file changes remain searchable after targeted refresh", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     await index.rebuild()
@@ -486,7 +529,8 @@ suite("Persistent workspace intelligence index", () => {
     assert.ok((await index.search({ query: "independentChangeB", mode: "literal" }, root)).total > 0)
   })
 
-  test("explicit clear rebuild retains clear semantics and searches rebuilt content", async function () {
+  test("explicit clear rebuild retains clear semantics and searches rebuilt content", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     await index.rebuild()
@@ -497,7 +541,8 @@ suite("Persistent workspace intelligence index", () => {
     assert.ok((await index.search({ query: "clearRebuildMarker", mode: "literal" }, root)).total > 0)
   })
 
-  test("refresh makes an edited file searchable immediately, with no polling", async function () {
+  test("refresh makes an edited file searchable immediately, with no polling", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     const file = path.join(root, "refresh-search.ts")
@@ -512,7 +557,8 @@ suite("Persistent workspace intelligence index", () => {
     assert.equal((await index.search({ query: "refreshToken = 'before'", mode: "literal" }, root)).total, 0, "the replaced token is gone at once, with no polling")
   })
 
-  test("refresh of a created file finds it at once and refresh of a deleted file removes it at once", async function () {
+  test("refresh of a created file finds it at once and refresh of a deleted file removes it at once", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     const file = path.join(root, "src", "created-by-refresh.ts")
@@ -527,13 +573,15 @@ suite("Persistent workspace intelligence index", () => {
     assert.deepEqual(await index.refresh([{ path: path.join(root, "src", "never-indexed.ts"), kind: "delete" }]), { status: "synced" }, "a delete with no row is a synced no-op")
   })
 
-  test("refresh does not wait for a running scan and a refreshed new file survives that scan's sweep", async function () {
+  test("refresh does not wait for a running scan and a refreshed new file survives that scan's sweep", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     const config = vscode.workspace.getConfiguration("twinny")
     const previousAuto = config.get<boolean>("indexing.auto", true)
     // The watchers are turned off for this test so the only row for the extra file is the one refresh writes.
-    try {
+    try 
+{
       await config.update("indexing.auto", false, vscode.ConfigurationTarget.Global)
       // Let the configuration event settle before the scan starts, so the change handler cannot cancel it.
       await new Promise((resolve) => setTimeout(resolve, 500))
@@ -551,26 +599,33 @@ suite("Persistent workspace intelligence index", () => {
       await scan
       assert.ok((await index.search({ query: "survivor.ts", mode: "path" }, root)).total > 0, "the refreshed row survived the end-of-scan sweep")
       assert.ok((await index.search({ query: "survivesTheSweep", mode: "literal" }, root)).total > 0)
-    } finally {
+    }
+ finally 
+{
       await config.update("indexing.auto", previousAuto, vscode.ConfigurationTarget.Global)
     }
   })
 
-  test("refresh is skipped with a reason outside the indexed workspace folders and when indexing is disabled", async function () {
+  test("refresh is skipped with a reason outside the indexed workspace folders and when indexing is disabled", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     assert.deepEqual(await index.refresh([{ path: path.join(storage, "outside.ts"), kind: "write" }]), { status: "skipped", reason: "outside the indexed workspace folders" })
     const config = vscode.workspace.getConfiguration("twinny")
     const previous = config.get<boolean>("indexing.enabled", true)
-    try {
+    try 
+{
       await config.update("indexing.enabled", false, vscode.ConfigurationTarget.Global)
       assert.deepEqual(await index.refresh([{ path: path.join(root, "src", "native.ts"), kind: "write" }]), { status: "skipped", reason: "indexing is disabled" })
-    } finally {
+    }
+ finally 
+{
       await config.update("indexing.enabled", previous, vscode.ConfigurationTarget.Global)
     }
   })
 
-  test("a refresh of a missing file written as \"write\" reports failed with a reason", async function () {
+  test("a refresh of a missing file written as \"write\" reports failed with a reason", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     const missing = path.join(root, "src", "missing-for-refresh.ts")
@@ -581,7 +636,8 @@ suite("Persistent workspace intelligence index", () => {
     assert.match(reason, /FileNotFound|ENOENT|could not be indexed/, "and says why")
   })
 
-  test("oversized, binary and non-UTF-8 files keep their skip rows after a full scan", async function () {
+  test("oversized, binary and non-UTF-8 files keep their skip rows after a full scan", async function () 
+{
     this.timeout(120000)
     const databasePath = path.join(storage, "project.sqlite")
     index = new WorkspaceIntelligenceIndex(databasePath)
@@ -594,19 +650,23 @@ suite("Persistent workspace intelligence index", () => {
     // The index connection is closed first so the read-only open reads a checkpointed database.
     index.dispose()
     const database = new BetterSqlite(databasePath, { readonly: true, fileMustExist: true })
-    try {
+    try 
+{
       const rows = database.prepare("SELECT filename, skip_reason FROM documents WHERE skip_reason IS NOT NULL ORDER BY filename").all() as Array<{ filename: string; skip_reason: string }>
       assert.equal(rows.length, reported, "the scan's sweep left every skip row alone")
       const reasons = new Map(rows.map((row) => [row.filename, row.skip_reason]))
       assert.equal(reasons.get("oversized.txt"), "file exceeds configured size limit")
       assert.equal(reasons.get("binary.bin"), "binary content")
       assert.equal(reasons.get("invalid-utf8.bin"), "file is not valid UTF-8 text")
-    } finally {
+    }
+ finally 
+{
       database.close()
     }
   })
 
-  test("a slower scan never overwrites a newer refreshed entry", async function () {
+  test("a slower scan never overwrites a newer refreshed entry", async function () 
+{
     this.timeout(120000)
     const databasePath = path.join(storage, "project.sqlite")
     index = new WorkspaceIntelligenceIndex(databasePath)
@@ -615,7 +675,8 @@ suite("Persistent workspace intelligence index", () => {
     assert.deepEqual(await index.refresh([{ path: file, kind: "write" }]), { status: "synced" })
     const uri = vscode.Uri.file(file).toString()
     const database = new BetterSqlite(databasePath)
-    try {
+    try 
+{
       database.pragma("busy_timeout = 5000")
       const select = "SELECT mtime_ms FROM documents WHERE uri = ?"
       const row = database.prepare(select).get(uri) as { mtime_ms: number | null } | undefined
@@ -624,12 +685,15 @@ suite("Persistent workspace intelligence index", () => {
       database.prepare("UPDATE documents SET mtime_ms = ? WHERE uri = ?").run(newer, uri)
       assert.deepEqual(await index.refresh([{ path: file, kind: "write" }]), { status: "synced" })
       assert.equal((database.prepare(select).get(uri) as { mtime_ms: number | null }).mtime_ms, newer, "the newer row was left alone")
-    } finally {
+    }
+ finally 
+{
       database.close()
     }
   })
 
-  test("edit_lines is visible to search_workspace immediately after it returns", async function () {
+  test("edit_lines is visible to search_workspace immediately after it returns", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     const target = path.join(root, "src", "immediate-visibility.ts")
@@ -666,20 +730,26 @@ suite("Persistent workspace intelligence index", () => {
     })
 
   /** The test host has no trash on this filesystem, so the editor deletes straight away. */
-  const withoutTrash = async (run: () => Promise<void>) => {
+  const withoutTrash = async (run: () => Promise<void>) => 
+{
     const filesConfig = vscode.workspace.getConfiguration("files")
     const original = filesConfig.inspect("enableTrash")?.globalValue
-    try {
+    try 
+{
       await filesConfig.update("enableTrash", false, vscode.ConfigurationTarget.Global)
       await run()
-    } finally {
+    }
+ finally 
+{
       await filesConfig.update("enableTrash", original, vscode.ConfigurationTarget.Global)
     }
   }
 
-  test("hash-only edit resolves uniquely from SQLite in a 786-file project during unrelated dirty activity", async function () {
+  test("hash-only edit resolves uniquely from SQLite in a 786-file project during unrelated dirty activity", async function () 
+{
     this.timeout(120000)
-    for (let i = 0; i < 786; i++) {
+    for (let i = 0; i < 786; i++) 
+{
       fs.writeFileSync(path.join(root, `hash-resolution-${i}.ts`), i === 500 ? "export const hashResolutionTarget = 'unique'\n" : `export const hashResolutionBody${i} = ${i}\n`)
     }
     const target = path.join(root, "hash-resolution-500.ts")
@@ -721,7 +791,8 @@ suite("Persistent workspace intelligence index", () => {
     assert.ok(resolutionMs >= 0)
   })
 
-  test("create_file is searchable at once, by path and by content, and returns the hash of the saved file", async function () {
+  test("create_file is searchable at once, by path and by content, and returns the hash of the saved file", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     const content = "export const stageNineCreatedMarker = 1\n"
@@ -735,14 +806,16 @@ suite("Persistent workspace intelligence index", () => {
     assert.ok(found.results.some((hit) => hit.path.endsWith("stage-nine-create.ts") && hit.source === "index"), "the content search finds it at once, from the index: " + JSON.stringify(found))
   })
 
-  test("delete_file removes the entry at once and no documents row remains", async function () {
+  test("delete_file removes the entry at once and no documents row remains", async function () 
+{
     this.timeout(120000)
     const databasePath = path.join(storage, "project.sqlite")
     index = new WorkspaceIntelligenceIndex(databasePath)
     const target = path.join(root, "src", "stage-nine-delete.ts")
     fs.writeFileSync(target, "export const stageNineDeletedMarker = 1\n")
     assert.deepEqual(await index.refresh([{ path: target, kind: "write" }]), { status: "synced" }, "the file starts in the index")
-    await withoutTrash(async () => {
+    await withoutTrash(async () => 
+{
       const deleted = await indexTools(index).run({ name: "delete_file", args: { path: "src/stage-nine-delete.ts" } })
       assert.ok(!deleted.failed, deleted.output)
     })
@@ -751,14 +824,18 @@ suite("Persistent workspace intelligence index", () => {
     // The index connection is closed first so the read-only open reads a checkpointed database.
     index.dispose()
     const database = new BetterSqlite(databasePath, { readonly: true, fileMustExist: true })
-    try {
+    try 
+{
       assert.equal((database.prepare("SELECT COUNT(*) AS n FROM documents WHERE uri = ?").get(vscode.Uri.file(target).toString()) as { n: number }).n, 0, "no documents row remains")
-    } finally {
+    }
+ finally 
+{
       database.close()
     }
   })
 
-  test("move_file: the old path and content are gone and the new path and content are found at once, and the returned hash equals the file's hash", async function () {
+  test("move_file: the old path and content are gone and the new path and content are found at once, and the returned hash equals the file's hash", async function () 
+{
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     const source = path.join(root, "src", "stage-nine-move.ts")
@@ -774,7 +851,8 @@ suite("Persistent workspace intelligence index", () => {
     assert.ok(found.results.length > 0 && found.results.every((hit) => hit.path.endsWith("stage-nine-moved.ts")), "the content is found at the new path and nowhere else: " + JSON.stringify(found))
   })
 
-  test("a move through the real index offers the new path as a relocation candidate while the recorded reference keeps its own", async function () {
+  test("a move through the real index offers the new path as a relocation candidate while the recorded reference keeps its own", async function () 
+{
     this.timeout(120000)
     const databasePath = path.join(root, ".twinny", "project.sqlite")
     index = new WorkspaceIntelligenceIndex(databasePath)
@@ -786,15 +864,19 @@ suite("Persistent workspace intelligence index", () => {
     const moved = await indexTools(index).run({ name: "move_file", args: { from, to } })
     assert.ok(!moved.failed, moved.output)
     const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
-    try {
+    try 
+{
       const candidates = await repository.findRelocationCandidates({ path: from, contentHash: await fingerprintContent(content) })
       assert.deepEqual(candidates, [{ path: to, source: "matching_hash" }], "the row the refresh wrote at the new path is offered, and the recorded path is not its own candidate")
-    } finally {
+    }
+ finally 
+{
       repository.close()
     }
   })
 
-  test("a rename reaches the dependency index with its link, and the index reports the new path through onDidRenameFiles", async function () {
+  test("a rename reaches the dependency index with its link, and the index reports the new path through onDidRenameFiles", async function () 
+{
     this.timeout(120000)
     const databasePath = path.join(root, ".twinny", "project.sqlite")
     const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
@@ -802,7 +884,8 @@ suite("Persistent workspace intelligence index", () => {
     const events: SourceEvent[] = []
     index = new WorkspaceIntelligenceIndex(databasePath)
     index.observeSourceEvents((event) => events.push(event))
-    try {
+    try 
+{
       await repository.initialize()
       await repository.getList(scope)
       const recorded = repository.dependencyIndex()
@@ -830,13 +913,16 @@ suite("Persistent workspace intelligence index", () => {
       assert.equal(recorded.recordsSource(path.posix.join(toPosixPath(root), "src/stage-four-unrecorded.ts")), false, "a file no record names is not a source")
       const unrecorded = recorded.noteEvent({ path: path.posix.join(toPosixPath(root), "src/stage-four-unrecorded.ts"), reason: "rename", origin: "recorded_operation" })
       assert.equal(unrecorded.event, undefined, "and no claim is invalidated by a change it does not depend on")
-    } finally {
+    }
+ finally 
+{
       repository.close()
       index.dispose()
     }
   })
 
-  test("a search hit from a second workspace folder can be read with read_file", async function () {
+  test("a search hit from a second workspace folder can be read with read_file", async function () 
+{
     this.timeout(120000)
     const databasePath = path.join(storage, "project.sqlite")
     index = new WorkspaceIntelligenceIndex(databasePath)
@@ -856,7 +942,8 @@ suite("Persistent workspace intelligence index", () => {
     assert.equal(read.output.match(/content_hash: ([^;]+);/)?.[1], await fingerprintContent(fs.readFileSync(path.join(secondRoot, "src", "other.ts"), "utf8")), "the hash is that same file's: " + read.output)
   })
 
-  test("reversing the workspace folder order leaves the project home, its database and the canonical hit path unchanged", async function () {
+  test("reversing the workspace folder order leaves the project home, its database and the canonical hit path unchanged", async function () 
+{
     this.timeout(120000)
     const databasePath = path.join(storage, "project.sqlite")
     index = new WorkspaceIntelligenceIndex(databasePath)
@@ -870,7 +957,8 @@ suite("Persistent workspace intelligence index", () => {
     assert.ok(before && before.path.startsWith("/"), JSON.stringify(before))
     const config = vscode.workspace.getConfiguration("twinny")
     const previousAuto = config.get<boolean>("indexing.auto", true)
-    try {
+    try 
+{
       await config.update("indexing.auto", false, vscode.ConfigurationTarget.Global)
       assert.equal(await updateWorkspaceFolders(0, folders.length, ...[...folders].reverse()), true, "the same folders in the opposite order")
       const file = path.join(secondRoot, "src", "other.ts")
@@ -878,7 +966,9 @@ suite("Persistent workspace intelligence index", () => {
       assert.equal(currentProjectTodoStorage().home, home, "the same folder set answers with the same project home")
       assert.equal(projectTodoStorageOf({ folders: [...locations].reverse(), projectHome: home }).databasePath, projectTodoStorageOf({ folders: locations, projectHome: home }).databasePath, "and the same project database")
       assert.equal((await index.search({ query: "other.ts", mode: "path" }, secondRoot)).results[0]?.path, before?.path, "and the hit shows the same canonical path")
-    } finally {
+    }
+ finally 
+{
       await config.update("indexing.auto", previousAuto, vscode.ConfigurationTarget.Global)
     }
   })

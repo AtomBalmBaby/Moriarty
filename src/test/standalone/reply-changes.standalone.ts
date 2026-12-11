@@ -19,16 +19,19 @@ import {
   viewOf
 } from "../../extension/chat/reply-changes"
 
-const workspace = (files: Record<string, string | Buffer>) => {
+const workspace = (files: Record<string, string | Buffer>) => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-changes-"))
-  for (const [file, content] of Object.entries(files)) {
+  for (const [file, content] of Object.entries(files)) 
+{
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
     fs.writeFileSync(path.join(root, file), content)
   }
   return root
 }
 
-test("a reply's changes are listed by what really changed, with git's line counts", async () => {
+test("a reply's changes are listed by what really changed, with git's line counts", async () => 
+{
   const root = workspace({
     "src/a.ts": "const a = 1\nconst b = 2\nconst c = 3\n",
     "src/same.ts": "export const same = 1\n",
@@ -64,7 +67,8 @@ test("a reply's changes are listed by what really changed, with git's line count
   assert.strictEqual(await new ReplyChanges(root).record(), undefined, "a reply that touched nothing changed nothing")
 })
 
-test("a file open in the editor is kept as the editor has it, unsaved changes included", async () => {
+test("a file open in the editor is kept as the editor has it, unsaved changes included", async () => 
+{
   const root = workspace({ "a.ts": "on disk\n" })
   const file = path.join(root, "a.ts")
   let editor = "in the editor, unsaved\n"
@@ -75,7 +79,8 @@ test("a file open in the editor is kept as the editor has it, unsaved changes in
   assert.strictEqual(record?.files[0].before, "in the editor, unsaved\n")
 })
 
-test("a byte-order mark is kept apart, as the editor keeps it, so undo does not add a second", async () => {
+test("a byte-order mark is kept apart, as the editor keeps it, so undo does not add a second", async () => 
+{
   const root = workspace({ "bom.ts": "\uFEFFexport const a = 1\n" })
   const file = path.join(root, "bom.ts")
   const changes = new ReplyChanges(root)
@@ -87,12 +92,14 @@ test("a byte-order mark is kept apart, as the editor keeps it, so undo does not 
   assert.strictEqual((await planUndo(record, undefined))[0].drifted, false)
 })
 
-test("a change still landing when the reply ends is waited for and listed", async () => {
+test("a change still landing when the reply ends is waited for and listed", async () => 
+{
   const root = workspace({ "slow.ts": "before\n" })
   const file = path.join(root, "slow.ts")
   const changes = new ReplyChanges(root)
   void changes.hold(
-    (async () => {
+    (async () => 
+{
       await changes.touch(file)
       await new Promise((resolve) => setTimeout(resolve, 200))
       fs.writeFileSync(file, "after\n")
@@ -102,7 +109,8 @@ test("a change still landing when the reply ends is waited for and listed", asyn
   assert.deepStrictEqual(record?.files.map((f) => [f.path, f.status]), [["slow.ts", "modified"]])
 })
 
-test("a file too large or binary to copy is listed, and not offered for undo", async () => {
+test("a file too large or binary to copy is listed, and not offered for undo", async () => 
+{
   const root = workspace({ "big.txt": "x".repeat(MAX_KEPT_FILE_BYTES + 1), "logo.png": Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 1]) })
   const changes = new ReplyChanges(root)
   await changes.touch(path.join(root, "big.txt"))
@@ -120,7 +128,8 @@ test("a file too large or binary to copy is listed, and not offered for undo", a
   assert.deepStrictEqual(await planUndo(record!, undefined), [], "nothing to put back without a copy")
 })
 
-test("undo puts each file back, and says which changed after the reply", async () => {
+test("undo puts each file back, and says which changed after the reply", async () => 
+{
   const root = workspace({ "a.ts": "before a\n", "b.ts": "before b\n" })
   const changes = new ReplyChanges(root)
   for (const file of ["a.ts", "b.ts", "c.ts"]) await changes.touch(path.join(root, file))
@@ -142,12 +151,14 @@ test("undo puts each file back, and says which changed after the reply", async (
   assert.deepStrictEqual((await planUndo(record, ["c.ts"])).map((step) => step.path), ["c.ts"], "one file, when asked for one")
 })
 
-test("the store keeps the newest replies, marks what was undone, and reads only its own ids", async () => {
+test("the store keeps the newest replies, marks what was undone, and reads only its own ids", async () => 
+{
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-change-store-"))
   const store = new ChangeStore(dir, 2)
   const root = workspace({ "a.ts": "x\n" })
   const ids: string[] = []
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 3; i++) 
+{
     const changes = new ReplyChanges(root)
     await changes.touch(path.join(root, "a.ts"))
     fs.writeFileSync(path.join(root, "a.ts"), `x${i}\n`)
@@ -169,7 +180,8 @@ test("the store keeps the newest replies, marks what was undone, and reads only 
   assert.strictEqual(store.markUndone("missing", ["a.ts"]), undefined)
 })
 
-test("acceptance persists, survives reload, and keeps accepted files out of undo all", async () => {
+test("acceptance persists, survives reload, and keeps accepted files out of undo all", async () => 
+{
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-change-acceptance-"))
   const store = new ChangeStore(dir)
   const root = workspace({ "a.ts": "before a\n", "b.ts": "before b\n" })
@@ -197,7 +209,8 @@ test("acceptance persists, survives reload, and keeps accepted files out of undo
   assert.strictEqual(viewOf(store.load(record.id)!).files.length, 2)
 })
 
-test("historical conversation hydration replaces serialized views from the persisted record", () => {
+test("historical conversation hydration replaces serialized views from the persisted record", () => 
+{
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-change-hydration-"))
   const store = new ChangeStore(dir)
   const root = workspace({ "a.ts": "before\n" })
@@ -221,7 +234,8 @@ test("historical conversation hydration replaces serialized views from the persi
   assert.strictEqual(hydrated.messages[0].changes?.files[0].accepted, true)
 })
 
-test("acceptance does not change working-tree or staged Git state", async () => {
+test("acceptance does not change working-tree or staged Git state", async () => 
+{
   const root = workspace({ "tracked.ts": "before\n" })
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" }).toString()
   git("init")

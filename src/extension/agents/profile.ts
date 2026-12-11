@@ -25,20 +25,24 @@ const SUPPORTED_FIELDS = new Set([
   "mcp-servers"
 ])
 
-const stringList = (value: unknown, key: string): string[] | undefined => {
+const stringList = (value: unknown, key: string): string[] | undefined => 
+{
   if (value === undefined) return undefined
-  if (!Array.isArray(value) || !value.every((item) => typeof item === "string" && item.trim())) {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string" && item.trim())) 
+{
     throw new Error(`The '${key}' field must be a list of non-empty strings.`)
   }
   return value.map((item) => item.trim())
 }
 
-const booleanField = (value: unknown, key: string, fallback: boolean): boolean => {
+const booleanField = (value: unknown, key: string, fallback: boolean): boolean => 
+{
   if (value === undefined) return fallback
   if (typeof value !== "boolean") throw new Error(`The '${key}' field must be true or false.`)
   return value
 }
-export const writeAgentProfile = (filePath: string, profile: ParsedAgentProfile) => {
+export const writeAgentProfile = (filePath: string, profile: ParsedAgentProfile) => 
+{
   // Reconstruct YAML frontmatter from the profile object
   const frontmatter: Record<string, unknown> = { ...profile.frontmatter }
   // Ensure tools field mirrors profile.tools if defined
@@ -50,29 +54,36 @@ export const writeAgentProfile = (filePath: string, profile: ParsedAgentProfile)
 }
 
 export const parseAgentProfile
- = (content: string, filePath: string): ParsedAgentProfile => {
+ = (content: string, filePath: string): ParsedAgentProfile => 
+{
   if (!filePath.endsWith(".agent.md")) throw new Error("Selectable agent files must end in '.agent.md'.")
   if (content.length > 1_000_000) throw new Error("Agent profile files must be smaller than 1 MB.")
   const source = content.replace(/^\uFEFF/, "")
   const match = source.match(/^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)([\s\S]*)$/)
   if (!match) throw new Error("The file must start with YAML frontmatter between '---' lines.")
   let parsed: unknown
-  try {
+  try 
+{
     parsed = load(match[1], { schema: JSON_SCHEMA })
-  } catch (error) {
+  }
+ catch (error) 
+{
     throw new Error(`Invalid YAML frontmatter: ${error instanceof Error ? error.message : String(error)}`)
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) 
+{
     throw new Error("YAML frontmatter must be a mapping of metadata fields.")
   }
   const frontmatter = parsed as Record<string, unknown>
   const name = typeof frontmatter.name === "string" && frontmatter.name.trim()
     ? frontmatter.name.trim()
     : path.basename(filePath).replace(/\.agent\.md$/i, "")
-  if (frontmatter.description !== undefined && typeof frontmatter.description !== "string") {
+  if (frontmatter.description !== undefined && typeof frontmatter.description !== "string") 
+{
     throw new Error("The 'description' field must be a string.")
   }
-  if (frontmatter.model !== undefined && typeof frontmatter.model !== "string") {
+  if (frontmatter.model !== undefined && typeof frontmatter.model !== "string") 
+{
     throw new Error("The 'model' field must be a string.")
   }
   const tools = stringList(frontmatter.tools, "tools")

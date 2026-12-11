@@ -55,13 +55,16 @@ export interface AccessPreflight {
 export type AccessView = Pick<WorkspaceView, "outsideLexical" | "preauthorized" | "refusal">
 
 /** The paths a native tool call will use, and how. Tools whose `path` is a glob or a prefix are not listed. */
-export const accessTargetsOf = (tool: string, args: Record<string, unknown>, root?: string, decision?: GitHostCallDecision): AccessTarget[] => {
+export const accessTargetsOf = (tool: string, args: Record<string, unknown>, root?: string, decision?: GitHostCallDecision): AccessTarget[] => 
+{
   const text = (value: unknown) => (typeof value === "string" && value.trim() ? value : undefined)
-  const pick = (access: AccessClass, key: string, operation?: WriteOperation): AccessTarget[] => {
+  const pick = (access: AccessClass, key: string, operation?: WriteOperation): AccessTarget[] => 
+{
     const target = text(args[key])
     return target ? [{ path: target, access, ...(operation ? { operation } : {}) }] : []
   }
-  switch (tool) {
+  switch (tool) 
+{
     case "read_file":
     case "list_dir":
     case "grep":
@@ -101,25 +104,32 @@ export const accessTargetsOf = (tool: string, args: Record<string, unknown>, roo
   }
 }
 
-const isDirectoryPath = (absolute: string): boolean => {
-  try {
+const isDirectoryPath = (absolute: string): boolean => 
+{
+  try 
+{
     return fs.statSync(canonicalPath(absolute)).isDirectory()
-  } catch {
+  }
+ catch 
+{
     return false
   }
 }
 
 /** The folder a folder choice would grant: the one holding the path, when the path really lies in it and it is not a disk root. */
-const folderOf = (absolute: string): string | undefined => {
+const folderOf = (absolute: string): string | undefined => 
+{
   const folder = path.dirname(absolute)
   const realFolder = canonicalPath(folder)
   if (isFilesystemRoot(realFolder)) return undefined
   return isWithin(realFolder, canonicalPath(absolute)) ? folder : undefined
 }
 
-const grantFor = (prompt: AccessPrompt, choice: AccessChoice, host: string): AccessGrant | undefined => {
+const grantFor = (prompt: AccessPrompt, choice: AccessChoice, host: string): AccessGrant | undefined => 
+{
   if (choice === "deny") return undefined
-  if (choice.target === "folder") {
+  if (choice.target === "folder") 
+{
     return prompt.folder ? makeGrant(prompt.folder, "folder", prompt.access, choice.lifetime, host) : undefined
   }
   return makeGrant(prompt.path, prompt.isDirectory ? "folder" : "file", prompt.access, choice.lifetime, host)
@@ -133,17 +143,20 @@ export const createAccessPreflight = ({
   store: AccessStore
   view: AccessView
   approve?: AccessApprover
-}): AccessPreflight => {
+}): AccessPreflight => 
+{
   const denied = (absolute: string, access: AccessClass) =>
     ({ ok: false, message: `${absolute} is outside the workspace and access to ${access === "write" ? "change" : "read"} it was not granted.` }) as const
 
   return {
-    async authorize(targets, tool, signal) {
+    async authorize(targets, tool, signal) 
+{
       const pending: { absolute: string; access: AccessClass; operation?: WriteOperation }[] = []
       // A typed Git request is part of what this call is approved for even when the repository it names is
       // inside the workspace: it is the request the operation spends, not a path grant.
       const requests: AuthorizedRequest[] = []
-      for (const target of targets) {
+      for (const target of targets) 
+{
         if (target.git) requests.push(target.git)
         const absolute = view.outsideLexical(target.path, target.creates)
         if (!absolute || view.preauthorized(absolute)) continue
@@ -152,7 +165,8 @@ export const createAccessPreflight = ({
         pending.push({ absolute, access: target.access, operation: target.operation })
       }
 
-      for (const item of pending) {
+      for (const item of pending) 
+{
         if (store.covering(item.absolute, item.access)) continue
         if (!approve || signal?.aborted) return denied(item.absolute, item.access)
         const real = canonicalPath(item.absolute)
@@ -165,9 +179,12 @@ export const createAccessPreflight = ({
           folder: folderOf(item.absolute),
         }
         let choice: AccessChoice | undefined
-        try {
+        try 
+{
           choice = await approve(prompt, signal)
-        } catch {
+        }
+ catch 
+{
           choice = undefined
         }
         if (signal?.aborted) return denied(item.absolute, item.access)
@@ -179,7 +196,8 @@ export const createAccessPreflight = ({
       const covered = [...requests, ...writes]
       return covered.length > 0 ? { ok: true, write: OperationAuthorization.issue(store.host, covered), requests: covered } : { ok: true }
     },
-    endCall() {
+    endCall() 
+{
       store.endCall()
     },
   }

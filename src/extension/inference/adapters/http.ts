@@ -66,8 +66,10 @@ const OPENWEBUI_MODELS: ListRoute = {
 }
 
 /** Which listing routes to try, most likely first. */
-const listRoutesFor = (provider: string): ListRoute[] => {
-  switch (provider) {
+const listRoutesFor = (provider: string): ListRoute[] => 
+{
+  switch (provider) 
+{
     case API_PROVIDERS.Ollama:
     case API_PROVIDERS.TwinnyP2P:
       return [OLLAMA_TAGS, OPENAI_MODELS]
@@ -78,19 +80,23 @@ const listRoutesFor = (provider: string): ListRoute[] => {
   }
 }
 
-export class HttpInferenceProvider implements InferenceProvider {
+export class HttpInferenceProvider implements InferenceProvider 
+{
   public readonly id: string
 
-  constructor(private readonly _config: TwinnyProvider) {
+  constructor(private readonly _config: TwinnyProvider) 
+{
     this.id = _config.provider
   }
 
-  public capabilities(): InferenceCapability[] {
+  public capabilities(): InferenceCapability[] 
+{
     return ["fim", "chat", "embeddings"]
   }
 
   /** The base address; an unset host means the machine this runs on. */
-  private origin() {
+  private origin() 
+{
     return getProviderOrigin({
       ...this._config,
       apiHostname: this._config.apiHostname || "localhost"
@@ -98,11 +104,13 @@ export class HttpInferenceProvider implements InferenceProvider {
   }
 
   /** The route the configured job is served at. */
-  private url() {
+  private url() 
+{
     return `${this.origin()}${this._config.apiPath || ""}`
   }
 
-  private headers(): Record<string, string> {
+  private headers(): Record<string, string> 
+{
     const { apiKey } = this._config
     return {
       "Content-Type": "application/json",
@@ -113,7 +121,8 @@ export class HttpInferenceProvider implements InferenceProvider {
   public async *fim(
     request: FimRequest,
     options?: InferenceOptions
-  ): AsyncGenerator<FimChunk> {
+  ): AsyncGenerator<FimChunk> 
+{
     const kind = this._config.provider
     const body = createStreamRequestBodyFim(kind, request.prompt, {
       model: request.model,
@@ -132,7 +141,8 @@ export class HttpInferenceProvider implements InferenceProvider {
       provider: this._config.provider,
       model: request.model
     })
-    for await (const line of lines) {
+    for await (const line of lines) 
+{
       const text = getFimDataFromProvider(kind, line)
       const usage = usageFromResponse(line)
       if (usage) yield { text: text ?? "", usage }
@@ -140,7 +150,8 @@ export class HttpInferenceProvider implements InferenceProvider {
     }
   }
 
-  public chat(request: ChatRequest, options?: InferenceOptions) {
+  public chat(request: ChatRequest, options?: InferenceOptions) 
+{
     const client = new TokenJS({
       baseURL: this.url(),
       apiKey: this._config.apiKey
@@ -151,7 +162,8 @@ export class HttpInferenceProvider implements InferenceProvider {
   public async embeddings(
     request: EmbeddingRequest,
     options?: InferenceOptions
-  ): Promise<EmbeddingResponse> {
+  ): Promise<EmbeddingResponse> 
+{
     const url = this.url()
     const body = { model: request.model, input: request.input, stream: false }
     logRequest(url, body)
@@ -163,7 +175,8 @@ export class HttpInferenceProvider implements InferenceProvider {
     })
     let state = "failed"
     let failure: unknown
-    try {
+    try 
+{
       const response = await fetch(url, {
         method: "POST",
         headers: this.headers(),
@@ -175,17 +188,22 @@ export class HttpInferenceProvider implements InferenceProvider {
       if (!response.ok) throw await responseError(response)
       const reply = await response.json()
       const vectors = vectorsFromResponse(reply)
-      if (!vectors.length) {
+      if (!vectors.length) 
+{
         throw new Error("The server answered but returned no embedding vector.")
       }
       const usage = usageFromEmbeddingResponse(reply)
       state = "completed"
       return usage ? { vectors, usage } : { vectors }
-    } catch (error) {
+    }
+ catch (error) 
+{
       state = options?.signal?.aborted ? "cancelled" : "failed"
       failure = error
       throw error
-    } finally {
+    }
+ finally 
+{
       attempt.finish(state, failure)
     }
   }
@@ -195,15 +213,18 @@ export class HttpInferenceProvider implements InferenceProvider {
    * the first (by preference) that answers with a list wins, so an Ollama
    * behind a proxy that only speaks `/v1/models` still gets a dropdown.
    */
-  public async models(options?: InferenceOptions): Promise<InferenceModel[]> {
+  public async models(options?: InferenceOptions): Promise<InferenceModel[]> 
+{
     const base = `${this.origin()}${p2pListingBase(this._config)}`
     const attempts = await Promise.allSettled(
       listRoutesFor(this._config.provider).map((route) =>
         this.fetchList(`${base}${route.path}`, route, options?.signal)
       )
     )
-    for (const attempt of attempts) {
-      if (attempt.status === "fulfilled" && attempt.value.length > 0) {
+    for (const attempt of attempts) 
+{
+      if (attempt.status === "fulfilled" && attempt.value.length > 0) 
+{
         return [...new Set(attempt.value)].sort().map((name) => ({
           id: name,
           name,
@@ -223,13 +244,17 @@ export class HttpInferenceProvider implements InferenceProvider {
     url: string,
     route: ListRoute,
     outer?: AbortSignal
-  ): Promise<string[]> {
+  ): Promise<string[]> 
+{
     const { signal, done } = deadline(LIST_TIMEOUT_MS, { parent: outer })
-    try {
+    try 
+{
       const response = await fetch(url, { headers: this.headers(), signal })
       if (!response.ok) throw await responseError(response)
       return route.parse(await response.json())
-    } finally {
+    }
+ finally 
+{
       done()
     }
   }

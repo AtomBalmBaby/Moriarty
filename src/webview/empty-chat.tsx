@@ -15,7 +15,8 @@ import styles from "./styles/chat.module.css"
  * then the line naming the provider and model fades in. It says where a
  * reply will come from; or, with nothing set, where to fix that.
  */
-export const EmptyChat = () => {
+export const EmptyChat = () => 
+{
   const { t } = useTranslation()
   const { chatProvider, ready } = useProviders()
   const title = t("empty-chat-title")

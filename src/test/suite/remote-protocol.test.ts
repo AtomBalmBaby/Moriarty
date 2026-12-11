@@ -39,7 +39,8 @@ import {
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Streams what it is told, slowly enough to be cancelled, and remembers everything. */
-class ScriptedProvider implements InferenceProvider {
+class ScriptedProvider implements InferenceProvider 
+{
   public readonly id = "scripted"
   public fimRequests: FimRequest[] = []
   public chatRequests: ChatRequest[] = []
@@ -52,44 +53,55 @@ class ScriptedProvider implements InferenceProvider {
     public chunks: string[] = ["a", "b", "c"],
     public delayMs = 0,
     public failWith?: InferenceError
-  ) {}
+  ) 
+{}
 
-  capabilities(): InferenceCapability[] {
+  capabilities(): InferenceCapability[] 
+{
     return ["fim", "chat", "embeddings"]
   }
 
-  async models() {
+  async models() 
+{
     return [{ id: "backend-model", name: "backend-model", capabilities: this.capabilities() }]
   }
 
-  private async *emit(kind: string, signal?: AbortSignal) {
+  private async *emit(kind: string, signal?: AbortSignal) 
+{
     this.started++
     const onAbort = () => this.aborted.push(kind)
     signal?.addEventListener("abort", onAbort, { once: true })
-    try {
+    try 
+{
       if (this.failWith) throw this.failWith
-      for (const text of this.chunks) {
+      for (const text of this.chunks) 
+{
         if (this.delayMs) await wait(this.delayMs)
         if (signal?.aborted) return
         yield text
       }
-    } finally {
+    }
+ finally 
+{
       this.finished++
       signal?.removeEventListener("abort", onAbort)
     }
   }
 
-  async *fim(request: FimRequest, options?: { signal?: AbortSignal }) {
+  async *fim(request: FimRequest, options?: { signal?: AbortSignal }) 
+{
     this.fimRequests.push(request)
     for await (const text of this.emit("fim", options?.signal)) yield { text }
   }
 
-  async *chat(request: ChatRequest, options?: { signal?: AbortSignal }) {
+  async *chat(request: ChatRequest, options?: { signal?: AbortSignal }) 
+{
     this.chatRequests.push(request)
     for await (const text of this.emit("chat", options?.signal)) yield { content: text }
   }
 
-  async embeddings(request: EmbeddingRequest) {
+  async embeddings(request: EmbeddingRequest) 
+{
     this.embeddingRequests.push(request)
     if (this.failWith) throw this.failWith
     const inputs = Array.isArray(request.input) ? request.input : [request.input]
@@ -115,12 +127,15 @@ const startGateway = (
   client: InferenceClient,
   options: { hostSignal?: AbortSignal; maxBodyBytes?: number } = {}
 ): Promise<Gateway> =>
-  new Promise((resolve) => {
+  new Promise((resolve) => 
+{
     const outcomes: RemoteRequestOutcome[] = []
-    const server = http.createServer((req, res) => {
+    const server = http.createServer((req, res) => 
+{
       const url = new URL(req.url || "/", "http://x")
       const match = matchRemoteRoute(url.pathname)
-      if (!match) {
+      if (!match) 
+{
         res.writeHead(404).end()
         return
       }
@@ -131,10 +146,12 @@ const startGateway = (
             name: id,
             capabilities: entry.capabilities
           })),
-        route: (alias, capability) => {
+        route: (alias, capability) => 
+{
           const entry = ALIASES[alias as keyof typeof ALIASES]
           if (!entry) throw new InferenceError("model-unavailable", `No model "${alias}".`)
-          if (!entry.capabilities.includes(capability)) {
+          if (!entry.capabilities.includes(capability)) 
+{
             throw new InferenceError("unsupported-capability", `${alias} cannot ${capability}.`)
           }
           return { client, model: entry.model }
@@ -143,13 +160,15 @@ const startGateway = (
         maxBodyBytes: options.maxBodyBytes
       }).then((outcome) => outcomes.push(outcome))
     })
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(0, "127.0.0.1", () => 
+{
       const { port } = server.address() as AddressInfo
       resolve({
         port,
         outcomes,
         close: () =>
-          new Promise((done) => {
+          new Promise((done) => 
+{
             const closable = server as unknown as { closeAllConnections?: () => void }
             closable.closeAllConnections?.()
             server.close(() => done())
@@ -180,10 +199,14 @@ const fimRequest: FimRequest = {
   temperature: 0
 }
 
-const expectKind = async (run: () => Promise<unknown>, kind: string) => {
-  try {
+const expectKind = async (run: () => Promise<unknown>, kind: string) => 
+{
+  try 
+{
     await run()
-  } catch (error) {
+  }
+ catch (error) 
+{
     assert.ok(isInferenceError(error), `expected an InferenceError, got ${String(error)}`)
     assert.strictEqual(error.kind, kind, error.message)
     return error
@@ -193,8 +216,10 @@ const expectKind = async (run: () => Promise<unknown>, kind: string) => {
 
 /* -------------------------------------------------------------------------- */
 
-suite("Remote protocol: wire", () => {
-  test("routes are matched below the protocol base, with any prefix", () => {
+suite("Remote protocol: wire", () => 
+{
+  test("routes are matched below the protocol base, with any prefix", () => 
+{
     assert.strictEqual(matchRemoteRoute("/twinny/v1/models")?.route, "models")
     assert.strictEqual(matchRemoteRoute("/twinny/v1/fim")?.method, "POST")
     assert.strictEqual(matchRemoteRoute("/ai/twinny/v1/chat", "/ai")?.route, "chat")
@@ -203,7 +228,8 @@ suite("Remote protocol: wire", () => {
     assert.strictEqual(matchRemoteRoute("/twinny/v1/embeddings/")?.route, "embeddings")
   })
 
-  test("every error kind has a status and comes back from it", () => {
+  test("every error kind has a status and comes back from it", () => 
+{
     assert.strictEqual(statusForKind("authentication"), 401)
     assert.strictEqual(statusForKind("rate-limited"), 429)
     assert.strictEqual(statusForKind("timeout"), 504)
@@ -212,7 +238,8 @@ suite("Remote protocol: wire", () => {
     assert.strictEqual(kindForStatus(418), "inference-failure")
   })
 
-  test("request bodies are allow-listed", () => {
+  test("request bodies are allow-listed", () => 
+{
     assert.throws(
       () => parseFimRequest({ model: "m", prompt: "p", apiHostname: "evil" }),
       /unknown field "apiHostname"/
@@ -224,7 +251,8 @@ suite("Remote protocol: wire", () => {
     assert.strictEqual(parsed.maxTokens, 3)
   })
 
-  test("a chat-only FIM model's prompt carries its chat", () => {
+  test("a chat-only FIM model's prompt carries its chat", () => 
+{
     const messages = [
       { role: "system", content: "You are a code completion assistant." },
       { role: "user", content: "<|fim_prefix|>a<|fim_suffix|>b<|fim_middle|>" }
@@ -239,24 +267,28 @@ suite("Remote protocol: wire", () => {
   })
 })
 
-suite("Remote protocol: round trip", () => {
+suite("Remote protocol: round trip", () => 
+{
   let backend: ScriptedProvider
   let gateway: Gateway
 
-  setup(async () => {
+  setup(async () => 
+{
     backend = new ScriptedProvider(["def", " add", "(a, b)"])
     gateway = await startGateway(guard(backend))
   })
 
   teardown(() => gateway.close())
 
-  test("the remote provider is resolved through the registry", () => {
+  test("the remote provider is resolved through the registry", () => 
+{
     const client = resolveInferenceProvider(remoteConfig(gateway.port))
     assert.strictEqual(client.id, API_PROVIDERS.TwinnyRemote)
     assert.deepStrictEqual(client.capabilities(), ["fim", "chat", "embeddings"])
   })
 
-  test("discovery lists only what the gateway advertises", async () => {
+  test("discovery lists only what the gateway advertises", async () => 
+{
     const models = await resolveInferenceProvider(remoteConfig(gateway.port)).models()
     assert.deepStrictEqual(
       models.map((m) => [m.id, m.capabilities]),
@@ -269,7 +301,8 @@ suite("Remote protocol: round trip", () => {
     assert.ok(!models.some((m) => m.id === "backend-model"))
   })
 
-  test("FIM streams chunk by chunk and reaches the mapped backend model", async () => {
+  test("FIM streams chunk by chunk and reaches the mapped backend model", async () => 
+{
     const client = resolveInferenceProvider(remoteConfig(gateway.port))
     const seen: string[] = []
     for await (const chunk of client.fim({
@@ -279,7 +312,8 @@ suite("Remote protocol: round trip", () => {
         prefix: "def add(a, b):\n    return",
         suffix: ""
       }
-    })) {
+    })) 
+{
       seen.push(chunk.text)
     }
     assert.deepStrictEqual(seen, ["def", " add", "(a, b)"])
@@ -291,7 +325,8 @@ suite("Remote protocol: round trip", () => {
     assert.strictEqual(gateway.outcomes[0].alias, "coder")
   })
 
-  test("chat streams and carries only role and content", async () => {
+  test("chat streams and carries only role and content", async () => 
+{
     const client = resolveInferenceProvider(remoteConfig(gateway.port, { type: "chat" }))
     const text = await readText(
       client.chat({
@@ -311,7 +346,8 @@ suite("Remote protocol: round trip", () => {
     ])
   })
 
-  test("embeddings come back as vectors in input order", async () => {
+  test("embeddings come back as vectors in input order", async () => 
+{
     const client = resolveInferenceProvider(remoteConfig(gateway.port, { type: "embedding" }))
     const { vectors } = await client.embeddings({ model: "embed", input: ["ab", "abcd"] })
     assert.deepStrictEqual(vectors, [
@@ -321,7 +357,8 @@ suite("Remote protocol: round trip", () => {
     assert.strictEqual(backend.embeddingRequests[0].model, "backend-embed")
   })
 
-  test("an unknown alias and a forbidden capability are normalized errors", async () => {
+  test("an unknown alias and a forbidden capability are normalized errors", async () => 
+{
     const client = resolveInferenceProvider(remoteConfig(gateway.port))
     const missing = await expectKind(
       () => readText(client.fim({ ...fimRequest, model: "nope" })),
@@ -336,7 +373,8 @@ suite("Remote protocol: round trip", () => {
     assert.strictEqual(backend.started, 0)
   })
 
-  test("a request that tries to carry provider settings is refused before any provider work", async () => {
+  test("a request that tries to carry provider settings is refused before any provider work", async () => 
+{
     const response = await fetch(`http://127.0.0.1:${gateway.port}/twinny/v1/fim`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -349,13 +387,15 @@ suite("Remote protocol: round trip", () => {
     assert.strictEqual(backend.started, 0)
   })
 
-  test("a backend failure arrives as the same kind, after the stream started", async () => {
+  test("a backend failure arrives as the same kind, after the stream started", async () => 
+{
     backend.failWith = new InferenceError("model-unavailable", "backend has no such model")
     const client = resolveInferenceProvider(remoteConfig(gateway.port))
     await expectKind(() => readText(client.fim(fimRequest)), "model-unavailable")
   })
 
-  test("a wrong method is 405, not a provider call", async () => {
+  test("a wrong method is 405, not a provider call", async () => 
+{
     const response = await fetch(`http://127.0.0.1:${gateway.port}/twinny/v1/models`, {
       method: "POST"
     })
@@ -364,16 +404,21 @@ suite("Remote protocol: round trip", () => {
   })
 })
 
-suite("Remote protocol: cancellation and limits", () => {
-  test("aborting the consumer's signal aborts the backend", async () => {
+suite("Remote protocol: cancellation and limits", () => 
+{
+  test("aborting the consumer's signal aborts the backend", async () => 
+{
     const backend = new ScriptedProvider(["1", "2", "3", "4", "5", "6"], 60)
     const gateway = await startGateway(guard(backend))
-    try {
+    try 
+{
       const client = resolveInferenceProvider(remoteConfig(gateway.port))
       const controller = new AbortController()
       const seen: string[] = []
-      await expectKind(async () => {
-        for await (const chunk of client.fim(fimRequest, { signal: controller.signal })) {
+      await expectKind(async () => 
+{
+        for await (const chunk of client.fim(fimRequest, { signal: controller.signal })) 
+{
           seen.push(chunk.text)
           if (seen.length === 2) controller.abort()
         }
@@ -386,20 +431,26 @@ suite("Remote protocol: cancellation and limits", () => {
       assert.strictEqual(gateway.outcomes[0].outcome, "ok")
       assert.strictEqual(gateway.outcomes[0].chunks, 2)
       assert.strictEqual(gateway.outcomes[0].status, 200)
-    } finally {
+    }
+ finally 
+{
       await gateway.close()
     }
   })
 
-  test("hanging up before the first chunk is a cancellation", async () => {
+  test("hanging up before the first chunk is a cancellation", async () => 
+{
     const backend = new ScriptedProvider(["1", "2", "3"], 200)
     const gateway = await startGateway(guard(backend))
-    try {
+    try 
+{
       const client = resolveInferenceProvider(remoteConfig(gateway.port))
       const controller = new AbortController()
       setTimeout(() => controller.abort(), 40)
-      await expectKind(async () => {
-        for await (const chunk of client.fim(fimRequest, { signal: controller.signal })) {
+      await expectKind(async () => 
+{
+        for await (const chunk of client.fim(fimRequest, { signal: controller.signal })) 
+{
           assert.fail(`unexpected chunk ${chunk.text}`)
         }
       }, "cancelled")
@@ -407,37 +458,49 @@ suite("Remote protocol: cancellation and limits", () => {
       assert.strictEqual(gateway.outcomes[0].outcome, "cancelled")
       assert.strictEqual(gateway.outcomes[0].chunks, 0)
       assert.strictEqual(gateway.outcomes[0].status, 499)
-    } finally {
+    }
+ finally 
+{
       await gateway.close()
     }
   })
 
-  test("leaving the loop early cancels the backend too", async () => {
+  test("leaving the loop early cancels the backend too", async () => 
+{
     const backend = new ScriptedProvider(["1", "2", "3", "4", "5", "6"], 60)
     const gateway = await startGateway(guard(backend))
-    try {
+    try 
+{
       const client = resolveInferenceProvider(remoteConfig(gateway.port))
-      for await (const chunk of client.fim(fimRequest)) {
+      for await (const chunk of client.fim(fimRequest)) 
+{
         if (chunk.text === "2") break
       }
       for (let i = 0; i < 40 && backend.aborted.length === 0; i++) await wait(25)
       assert.deepStrictEqual(backend.aborted, ["fim"])
-    } finally {
+    }
+ finally 
+{
       await gateway.close()
     }
   })
 
-  test("the host's signal ends a stream with the reason it gives", async () => {
+  test("the host's signal ends a stream with the reason it gives", async () => 
+{
     const backend = new ScriptedProvider(["1", "2", "3", "4", "5", "6"], 60)
     const host = new AbortController()
     const gateway = await startGateway(guard(backend), { hostSignal: host.signal })
-    try {
+    try 
+{
       const client = resolveInferenceProvider(remoteConfig(gateway.port))
       const seen: string[] = []
-      const failure = await expectKind(async () => {
-        for await (const chunk of client.fim(fimRequest)) {
+      const failure = await expectKind(async () => 
+{
+        for await (const chunk of client.fim(fimRequest)) 
+{
           seen.push(chunk.text)
-          if (seen.length === 1) {
+          if (seen.length === 1) 
+{
             host.abort(new InferenceError("timeout", "deadline"))
           }
         }
@@ -445,15 +508,19 @@ suite("Remote protocol: cancellation and limits", () => {
       assert.strictEqual(failure?.message, "deadline")
       assert.ok(seen.length >= 1)
       assert.deepStrictEqual(backend.aborted, ["fim"])
-    } finally {
+    }
+ finally 
+{
       await gateway.close()
     }
   })
 
-  test("a body over the limit is refused with 413", async () => {
+  test("a body over the limit is refused with 413", async () => 
+{
     const backend = new ScriptedProvider()
     const gateway = await startGateway(guard(backend), { maxBodyBytes: 2048 })
-    try {
+    try 
+{
       const client = resolveInferenceProvider(remoteConfig(gateway.port))
       const failure = await expectKind(
         () => readText(client.fim({ ...fimRequest, prompt: "x".repeat(4096) })),
@@ -461,51 +528,65 @@ suite("Remote protocol: cancellation and limits", () => {
       )
       assert.strictEqual(failure?.status, 413)
       assert.strictEqual(backend.started, 0)
-    } finally {
+    }
+ finally 
+{
       await gateway.close()
     }
   })
 })
 
-suite("Remote protocol: authentication and redirects", () => {
-  test("a 401 without a protocol body is still an authentication error", async () => {
-    const server = http.createServer((_, res) => {
+suite("Remote protocol: authentication and redirects", () => 
+{
+  test("a 401 without a protocol body is still an authentication error", async () => 
+{
+    const server = http.createServer((_, res) => 
+{
       res.writeHead(401, { "Content-Type": "text/plain" }).end("nope")
     })
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
     const { port } = server.address() as AddressInfo
-    try {
+    try 
+{
       const client = resolveInferenceProvider(remoteConfig(port))
       const failure = await expectKind(() => client.models(), "authentication")
       assert.strictEqual(failure?.status, 401)
       await expectKind(() => readText(client.fim(fimRequest)), "authentication")
-    } finally {
+    }
+ finally 
+{
       server.close()
     }
   })
 
-  test("a redirect is not followed, so the token never reaches another origin", async () => {
+  test("a redirect is not followed, so the token never reaches another origin", async () => 
+{
     const received: http.IncomingHttpHeaders[] = []
-    const other = http.createServer((req, res) => {
+    const other = http.createServer((req, res) => 
+{
       received.push(req.headers)
       res.writeHead(200, { "Content-Type": "application/json" })
       res.end(JSON.stringify({ protocol: REMOTE_PROTOCOL_VERSION, models: [] }))
     })
     await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", () => resolve()))
     const otherPort = (other.address() as AddressInfo).port
-    const redirecting = http.createServer((req, res) => {
+    const redirecting = http.createServer((req, res) => 
+{
       res.writeHead(307, { Location: `http://127.0.0.1:${otherPort}${req.url}` }).end()
     })
     await new Promise<void>((resolve) => redirecting.listen(0, "127.0.0.1", () => resolve()))
     const { port } = redirecting.address() as AddressInfo
-    try {
+    try 
+{
       const client = resolveInferenceProvider(remoteConfig(port))
       const failure = await expectKind(() => client.models(), "provider-unavailable")
       assert.match(failure?.message || "", /redirect/i)
       await expectKind(() => readText(client.fim(fimRequest)), "provider-unavailable")
       await wait(50)
       assert.strictEqual(received.length, 0, "the redirected origin must see no request at all")
-    } finally {
+    }
+ finally 
+{
       redirecting.close()
       other.close()
     }

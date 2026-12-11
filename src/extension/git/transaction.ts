@@ -92,6 +92,8 @@ export interface GitCommitRecord {
   model?: { provider?: string; name?: string }
   headBefore: string | null
   branchBefore: string | null
+  /** Merge parents beyond HEAD, captured from MERGE_HEAD at preparation. */
+  mergeParents?: string[]
   realIndexDigest: string
   /** Exact copy of the user's real index at preparation, replayed atomically after a successful local commit. */
   realIndexSnapshot: string
@@ -174,7 +176,8 @@ export const pushFingerprint = (record: Pick<GitPushRecord, "projectKey" | "repo
   createHash("sha256").update([record.projectKey, record.repositoryTop, record.remote, record.branch, record.commitSha].join("\u0001")).digest("hex")
 
 /** The fields the intent is hashed over: where, from what, in what scope, with what message. */
-export const commitFingerprint = (record: Pick<GitCommitRecord, "projectKey" | "repositoryTop" | "headBefore" | "alternateTree" | "message" | "entries">): string => {
+export const commitFingerprint = (record: Pick<GitCommitRecord, "projectKey" | "repositoryTop" | "headBefore" | "alternateTree" | "message" | "entries">): string => 
+{
   const scope = [...record.entries].sort((a, b) => a.path.localeCompare(b.path)).map((entry) => `${entry.path}:${entry.mode}:${entry.blob}`).join("\n")
   return createHash("sha256").update([record.projectKey, record.repositoryTop, record.headBefore ?? "unborn", record.alternateTree, record.message, scope].join("\u0001")).digest("hex")
 }
@@ -195,14 +198,19 @@ const messageMatches = (record: GitCommitRecord, candidate: GitCommitCandidate):
   candidate.message.trim() === record.message.trim()
 
 const parentMatches = (record: GitCommitRecord, candidate: GitCommitCandidate): boolean =>
-  candidate.parents.length === 0 ? record.headBefore === null : candidate.parents[0] === record.headBefore
+  candidate.parents.length === 0
+    ? record.headBefore === null
+    : candidate.parents[0] === record.headBefore &&
+      candidate.parents.slice(1).join("\n") === (record.mergeParents ?? []).join("\n")
 
 /**
  * Recovery reads the repository, never an exit code or a timeout: a matching commit is reused, a verified
  * absence is a failure, and what still cannot be proved stays uncertain. No second commit is created here.
  */
-export const reconcileCommit = (record: GitCommitRecord, headNow: string | null, candidates: GitCommitCandidate[]): CommitReconciliation => {
-  for (const candidate of candidates) {
+export const reconcileCommit = (record: GitCommitRecord, headNow: string | null, candidates: GitCommitCandidate[]): CommitReconciliation => 
+{
+  for (const candidate of candidates) 
+{
     if (!parentMatches(record, candidate) || candidate.tree !== record.alternateTree) continue
     const exact = messageMatches(record, candidate)
     if (!exact && firstLine(candidate.message) !== firstLine(record.message)) continue
@@ -224,7 +232,8 @@ export type PushReconciliation =
  * commit and has moved on; it changed away from what was expected; or it is still what it was, which proves
  * nothing landed. What cannot be proved stays uncertain, and no second send is decided from that.
  */
-export const reconcilePush = (record: GitPushRecord, remoteSha: string | null, holdsCommit?: boolean): PushReconciliation => {
+export const reconcilePush = (record: GitPushRecord, remoteSha: string | null, holdsCommit?: boolean): PushReconciliation => 
+{
   if (remoteSha === null)
     return { state: "uncertain", remoteSha: null, reason: `the ref on ${record.remote} could not be read, so nothing here can say what this push did` }
   if (remoteSha === record.commitSha)
@@ -263,7 +272,8 @@ export interface GitTransactionStore {
   describe(id: string): string
 }
 
-export const createGitTransactionStore = (projectKey = ""): GitTransactionStore => {
+export const createGitTransactionStore = (projectKey = ""): GitTransactionStore => 
+{
   const operations = new Map<string, GitOperationRecord>()
 
   const kindWord = (record: GitOperationRecord): string => (record.kind === "commit" ? "Commit" : "Push")
@@ -271,31 +281,36 @@ export const createGitTransactionStore = (projectKey = ""): GitTransactionStore 
 
   // One invocation owns one operation and its terminal state: another conversation may read a project
   // operation, but it cannot replay or re-own a record this invocation prepared.
-  const ownedBy = <T extends GitOperationRecord>(record: T, byInvocationId: string): T | GitRefusal => {
+  const ownedBy = <T extends GitOperationRecord>(record: T, byInvocationId: string): T | GitRefusal => 
+{
     if (record.invocationId !== byInvocationId)
       return refuse("git_transaction_other_conversation", `${kindWord(record)} refused: operation ${record.id} belongs to ${record.invocationId}`, "A conversation may inspect a project operation; it may not replay or re-own the prepared operation of another conversation.")
     return record
   }
 
-  const put = <T extends GitOperationRecord>(record: T, patch: Partial<T>): T => {
+  const put = <T extends GitOperationRecord>(record: T, patch: Partial<T>): T => 
+{
     const moved: T = { ...record, ...patch, updatedAt: Date.now() }
     operations.set(record.id, moved)
     return moved
   }
 
-  const commitOf = (id: string): GitCommitRecord | undefined => {
+  const commitOf = (id: string): GitCommitRecord | undefined => 
+{
     const found = operations.get(id)
     return found && found.kind === "commit" ? found : undefined
   }
 
-  const pushOf = (id: string): GitPushRecord | undefined => {
+  const pushOf = (id: string): GitPushRecord | undefined => 
+{
     const found = operations.get(id)
     return found && found.kind === "push" ? found : undefined
   }
 
   return {
     projectKey: () => projectKey,
-    prepare: (input) => {
+    prepare: (input) => 
+{
       const existing = commitOf(input.id)
       if (existing) return existing
       const now = Date.now()
@@ -303,7 +318,8 @@ export const createGitTransactionStore = (projectKey = ""): GitTransactionStore 
       operations.set(record.id, record)
       return record
     },
-    preparePush: (input) => {
+    preparePush: (input) => 
+{
       const existing = pushOf(input.id)
       if (existing) return existing
       const now = Date.now()
@@ -319,7 +335,8 @@ export const createGitTransactionStore = (projectKey = ""): GitTransactionStore 
       : operationKeyOf(record.invocationId, record.kind, record.id) === operationKeyOf(invocationId, kind, record.id)),
     byFingerprint: (fingerprint, exceptId) => [...operations.values()].filter((record): record is GitCommitRecord => record.kind === "commit" && record.fingerprint === fingerprint && record.id !== exceptId)[0],
     byPushFingerprint: (fingerprint, exceptId) => [...operations.values()].filter((record): record is GitPushRecord => record.kind === "push" && record.fingerprint === fingerprint && record.id !== exceptId)[0],
-    transition: (id, to, byInvocationId, outcome) => {
+    transition: (id, to, byInvocationId, outcome) => 
+{
       const found = operations.get(id)
       if (!found) return refuse("git_transaction_unknown", `Operation ${id} is not one this store prepared`, "Nothing ran. Prepare the operation first, then settle it by its own id.")
       const held = ownedBy(found, byInvocationId)
@@ -328,14 +345,16 @@ export const createGitTransactionStore = (projectKey = ""): GitTransactionStore 
         return refuse("git_transaction_bad_transition", `${kindWord(held)} refused: ${held.state} cannot move to ${to}`, `A ${held.kind} record moves through ${tableOf(held).join(", ")}. Nothing ran.`)
       return put(held, { state: to, ...(outcome === undefined ? {} : { outcome }) })
     },
-    setCommitSha: (id, sha, byInvocationId) => {
+    setCommitSha: (id, sha, byInvocationId) => 
+{
       const found = commitOf(id)
       if (!found) return refuse("git_transaction_unknown", `Commit refused: ${id} is not a commit this store prepared`, "Nothing ran.")
       const held = ownedBy(found, byInvocationId)
       if ("code" in held) return held
       return put(held, { commitSha: sha })
     },
-    setRemoteSha: (id, remoteSha, byInvocationId) => {
+    setRemoteSha: (id, remoteSha, byInvocationId) => 
+{
       const found = pushOf(id)
       if (!found) return refuse("git_transaction_unknown", `Push refused: ${id} is not a push this store prepared`, "Nothing ran.")
       const held = ownedBy(found, byInvocationId)
@@ -343,7 +362,8 @@ export const createGitTransactionStore = (projectKey = ""): GitTransactionStore 
       return put(held, { actualRemoteSha: remoteSha })
     },
     records: () => [...operations.values()],
-    describe: (id) => {
+    describe: (id) => 
+{
       const record = operations.get(id)
       if (!record) return `${id}: no prepared operation was recorded`
       const who = [
@@ -353,7 +373,8 @@ export const createGitTransactionStore = (projectKey = ""): GitTransactionStore 
         `model=${record.model ? `${record.model.provider ?? "?"}/${record.model.name ?? "?"}` : "not named by the host"}`,
         `head=${record.headBefore ?? "unborn"}`, `branch=${record.branchBefore ?? "detached"}`
       ]
-      if (record.kind === "commit") {
+      if (record.kind === "commit") 
+{
         const scope = `${record.entries.length} ${record.entries.length === 1 ? "file" : "files"}`
         return [...who, `scope=${scope}`, `diff=${record.selectedDiffSha256}`, `tree=${record.alternateTree}`, `index=${record.realIndexDigest}`, record.attribution.basis].join(" ")
       }
@@ -395,6 +416,11 @@ export interface GitCommitReading {
     message: string
     files: string[]
   }
+  /** Exact intended and committed inventories, with explicit omissions if they differ. */
+  intendedFiles?: string[]
+  committedFiles?: string[]
+  omittedFiles?: string[]
+  discrepancies?: string[]
   /** A duplicate call answers with the state it already had; it never creates a second commit. */
   duplicate?: boolean
   basis?: string
@@ -442,7 +468,8 @@ export const operationIdOf = (named?: string): string => (typeof named === "stri
  * records no source event and marks nothing stale. Only an operation the host can prove actually changed a file
  * may report one, and then it names the path as the repository names it. What cannot be proved is not reported.
  */
-export const gitSourceEventFor = (input: { path: string; changedWorkingTree: boolean }): SourceEvent | undefined => {
+export const gitSourceEventFor = (input: { path: string; changedWorkingTree: boolean }): SourceEvent | undefined => 
+{
   if (!input.changedWorkingTree) return undefined
   const path = input.path.trim()
   if (path === "") return undefined

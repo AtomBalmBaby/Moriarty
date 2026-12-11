@@ -36,7 +36,8 @@ const lifecycle = (type: ExecutionLifecycleEvent["type"], sequence: number, extr
   at: `2026-11-30T00:01:0${sequence}.000Z`, ...extra
 })
 
-test("events are recorded in arrival order with exact half-open ranges per stream", async () => {
+test("events are recorded in arrival order with exact half-open ranges per stream", async () => 
+{
   const writer = memoryEvidenceWriter()
   const adapter = new CommandEvidenceAdapter({ writer, toolName: "run_command" })
   await adapter.recordStarted(execution("npm test"))
@@ -61,10 +62,14 @@ test("events are recorded in arrival order with exact half-open ranges per strea
   assert.equal(record.status, "exited")
 })
 
-test("a duplicate event is suppressed rather than written twice", async () => {
+test("a duplicate event is suppressed rather than written twice", async () => 
+{
   const calls: CommandEvidenceEvent[] = []
   const base = memoryEvidenceWriter()
-  const writer = { ...base, event: async (event: CommandEvidenceEvent) => { calls.push(event); await base.event(event, { invocationId: "inv-1", toolName: "run_command", args: {}, executed: true, status: "running", streams: {}, captureMode: "pipes", chunks: [], startedAt: "2026-11-30T00:00:00.000Z", capture: { originalBytes: 0, capturedBytes: 0, storedBytes: 0, redaction: "none", encoding: "bytes" } }, { projectId: "p1" }) } }
+  const writer = { ...base, event: async (event: CommandEvidenceEvent) => 
+{
+ calls.push(event); await base.event(event, { invocationId: "inv-1", toolName: "run_command", args: {}, executed: true, status: "running", streams: {}, captureMode: "pipes", chunks: [], startedAt: "2026-11-30T00:00:00.000Z", capture: { originalBytes: 0, capturedBytes: 0, storedBytes: 0, redaction: "none", encoding: "bytes" } }, { projectId: "p1" }) 
+} }
   const adapter = new CommandEvidenceAdapter({ writer })
   await adapter.recordStarted(execution("npm test"))
   await adapter.appendChunk("exec-1" as ExecutionId, chunk("stdout", 4, Buffer.from("x"), 0))
@@ -72,7 +77,8 @@ test("a duplicate event is suppressed rather than written twice", async () => {
   assert.equal(calls.length, 1)
 })
 
-test("a byte range that does not match the arrival order is reported, not repaired", async () => {
+test("a byte range that does not match the arrival order is reported, not repaired", async () => 
+{
   const writer = memoryEvidenceWriter()
   const adapter = new CommandEvidenceAdapter({ writer })
   await adapter.recordStarted(execution("npm test"))
@@ -84,7 +90,8 @@ test("a byte range that does not match the arrival order is reported, not repair
   assert.equal(record?.streams.find((stream) => stream.stream === "stdout")?.chunks, 1, "the mismatched chunk was not written")
 })
 
-test("what arrived and what the store kept are reported separately", async () => {
+test("what arrived and what the store kept are reported separately", async () => 
+{
   const writer = memoryEvidenceWriter({ policy: { maxProjectBytes: 100, maxBlobBytes: 5, evictionOrder: "oldest_first", redactionMode: "presentation_only", enabled: true } })
   const adapter = new CommandEvidenceAdapter({ writer, maxCaptureBytes: 5 })
   await adapter.recordStarted(execution("npm test"))
@@ -99,7 +106,8 @@ test("what arrived and what the store kept are reported separately", async () =>
   assert.equal(stdout?.storageComplete, "partial")
   assert.ok(record.failures.some((failure) => failure.stage === "append_chunk"), "the limit is reported, not quietly applied")
 })
-test("an empty stream and an uncaptured stream are different facts", async () => {
+test("an empty stream and an uncaptured stream are different facts", async () => 
+{
   const writer = memoryEvidenceWriter({ policy: { maxProjectBytes: 100, maxBlobBytes: 50, evictionOrder: "oldest_first", redactionMode: "presentation_only", enabled: true } })
   const adapter = new CommandEvidenceAdapter({ writer })
   await adapter.recordStarted(execution("grep foo src"))
@@ -114,7 +122,8 @@ test("an empty stream and an uncaptured stream are different facts", async () =>
   assert.equal(record.streams.find((stream) => stream.stream === "stderr"), undefined, "stderr never arrived, so no record is invented for it")
 })
 
-test("a signal death is not turned into a successful exit code", async () => {
+test("a signal death is not turned into a successful exit code", async () => 
+{
   const writer = memoryEvidenceWriter()
   const adapter = new CommandEvidenceAdapter({ writer })
   await adapter.recordStarted(execution("sleep 30"))
@@ -128,7 +137,8 @@ test("a signal death is not turned into a successful exit code", async () => {
   assert.equal(record.executed, true, "the process ran; its end is what was lost, not the fact that it ran")
 })
 
-test("a write that could not happen is reported as storage_error with no invented IDs", async () => {
+test("a write that could not happen is reported as storage_error with no invented IDs", async () => 
+{
   const writer = memoryEvidenceWriter({ failOn: (stage) => stage === "settle" ? new Error("the disk refused the write") : undefined })
   const adapter = new CommandEvidenceAdapter({ writer })
   await adapter.recordStarted(execution("npm test"))
@@ -140,16 +150,25 @@ test("a write that could not happen is reported as storage_error with no invente
   assert.match(record.reason ?? "", /refused the write/)
 })
 
-test("against the project store, the pending record is written first and retrieval reads what it holds", async () => {
+test("against the project store, the pending record is written first and retrieval reads what it holds", async () => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "managed-command-evidence-"))
   const root = path.join(directory, "project")
   fs.mkdirSync(path.join(root, "src"), { recursive: true })
   const storage = resolveProjectTodoStorage([{ scheme: "file", fsPath: root }])
   const databasePath = await prepareProjectTodoStorage(storage)
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
-  const read = (sql: string) => {
+  const read = (sql: string) => 
+{
     const database = new BetterSqlite(databasePath, { fileMustExist: true })
-    try { return database.prepare(sql).get() as { id: string } } finally { database.close() }
+    try 
+{
+ return database.prepare(sql).get() as { id: string } 
+}
+ finally 
+{
+ database.close() 
+}
   }
   await repository.initialize()
   const repoScope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "c1", writer: "c1" }
@@ -179,7 +198,8 @@ test("against the project store, the pending record is written first and retriev
   fs.rmSync(directory, { recursive: true, force: true })
 })
 
-test("a refused call is recorded as an attempt that never ran", async () => {
+test("a refused call is recorded as an attempt that never ran", async () => 
+{
   const writer = memoryEvidenceWriter()
   const adapter = new CommandEvidenceAdapter({ writer })
   const record = await adapter.recordRefusal({ executionId: "exec-2" as ExecutionId, invocationId: "inv-2" as InvocationId, sessionId: "ses-1" as SessionId, scope, command: "cat src/a.ts", cwd: "/workspace/project", captureMode: "not_applicable", startedAt: "2026-11-30T00:03:00.000Z" }, "the native reader answers this equivalently")
@@ -189,7 +209,8 @@ test("a refused call is recorded as an attempt that never ran", async () => {
   assert.match(record.reason ?? "", /equivalently/)
 })
 
-test("an output event delivered through the lifecycle is journaled once", async () => {
+test("an output event delivered through the lifecycle is journaled once", async () => 
+{
   const writer = memoryEvidenceWriter()
   const adapter = new CommandEvidenceAdapter({ writer })
   await adapter.recordStarted(execution("npm test"))
@@ -203,7 +224,8 @@ test("an output event delivered through the lifecycle is journaled once", async 
   assert.equal(record.streams.find((stream) => stream.stream === "stdout")?.chunks, 1)
 })
 
-test("an event that arrived out of order is recorded in the order it arrived, and the disorder is reported", async () => {
+test("an event that arrived out of order is recorded in the order it arrived, and the disorder is reported", async () => 
+{
   const writer = memoryEvidenceWriter()
   const adapter = new CommandEvidenceAdapter({ writer })
   await adapter.recordStarted(execution("npm test"))
@@ -214,7 +236,8 @@ test("an event that arrived out of order is recorded in the order it arrived, an
   assert.ok(record?.failures.some((failure) => /arrived after sequence 5/.test(failure.reason ?? "")), "the late arrival is reported as a problem, not repaired")
 })
 
-test("a negative or non-integer event sequence is refused rather than journalled", async () => {
+test("a negative or non-integer event sequence is refused rather than journalled", async () => 
+{
   const writer = memoryEvidenceWriter()
   const adapter = new CommandEvidenceAdapter({ writer })
   await adapter.recordStarted(execution("npm test"))
@@ -226,7 +249,8 @@ test("a negative or non-integer event sequence is refused rather than journalled
   assert.ok(writer.events.length === 0, "the store was never written for them")
 })
 
-test("an event naming an execution this adapter never recorded is refused without inventing a record", async () => {
+test("an event naming an execution this adapter never recorded is refused without inventing a record", async () => 
+{
   const writer = memoryEvidenceWriter()
   const adapter = new CommandEvidenceAdapter({ writer })
   await assert.rejects(() => adapter.appendChunk("exec-9" as ExecutionId, chunk("stdout", 1, Buffer.from("x"), 0)))
@@ -234,14 +258,16 @@ test("an event naming an execution this adapter never recorded is refused withou
   assert.equal(writer.events.length, 0, "and nothing was written under an invented one")
 })
 
-test("retention reported as evicted comes from the store's fact, not from the adapter's guess", async () => {
+test("retention reported as evicted comes from the store's fact, not from the adapter's guess", async () => 
+{
   const base = memoryEvidenceWriter()
   const writer: CommandEvidenceWriter = {
     mode: "per_event",
     pending: base.pending,
     event: base.event,
     settle: base.settle,
-    read: async (scope, invocationId): Promise<StoredOutcome | undefined> => {
+    read: async (scope, invocationId): Promise<StoredOutcome | undefined> => 
+{
       const outcome = await base.read(scope, invocationId)
       if (!outcome) return undefined
       return { ...outcome, storageComplete: "evicted", streams: outcome.streams.map((stream) => stream.stream === "stdout" && stream.storedBytes > 0 ? { ...stream, gapReason: "eviction", storageComplete: "evicted" } : stream) }
@@ -255,14 +281,18 @@ test("retention reported as evicted comes from the store's fact, not from the ad
   assert.ok(record?.evidenceRefs.some((ref) => ref.kind === "stdout"), "the content the store still names is referenced")
 })
 
-test("repeated finalization settles once and returns the original evidence record", async () => {
+test("repeated finalization settles once and returns the original evidence record", async () => 
+{
   const base = memoryEvidenceWriter()
   let settleCalls = 0
   const writer: CommandEvidenceWriter = {
     mode: "per_event",
     pending: base.pending,
     event: base.event,
-    settle: async (captured, scope) => { settleCalls += 1; return base.settle(captured, scope) },
+    settle: async (captured, scope) => 
+{
+ settleCalls += 1; return base.settle(captured, scope) 
+},
     read: base.read
   }
   const adapter = new CommandEvidenceAdapter({ writer })
@@ -284,7 +314,8 @@ test("repeated finalization settles once and returns the original evidence recor
   assert.equal(first.outcomeId, second.outcomeId)
 })
 
-test("an invalid chunk does not poison a later valid chunk with the same sequence", async () => {
+test("an invalid chunk does not poison a later valid chunk with the same sequence", async () => 
+{
   const writer = memoryEvidenceWriter()
   const adapter = new CommandEvidenceAdapter({ writer })
   await adapter.recordStarted(execution("npm test"))
@@ -294,7 +325,8 @@ test("an invalid chunk does not poison a later valid chunk with the same sequenc
   assert.equal(record?.streams.find((stream) => stream.stream === "stdout")?.storedBytes, 5)
 })
 
-test("partial capture remains partial in the store projection", async () => {
+test("partial capture remains partial in the store projection", async () => 
+{
   const writer = memoryEvidenceWriter()
   const adapter = new CommandEvidenceAdapter({ writer })
   await adapter.recordStarted(execution("npm test"))
@@ -308,7 +340,8 @@ test("partial capture remains partial in the store projection", async () => {
   assert.equal(record.streams.find((stream) => stream.stream === "stdout")?.capturedComplete, "partial")
 })
 
-test("a chunk whose own byte length does not match what it carries is refused", async () => {
+test("a chunk whose own byte length does not match what it carries is refused", async () => 
+{
   const writer = memoryEvidenceWriter()
   const adapter = new CommandEvidenceAdapter({ writer })
   await adapter.recordStarted(execution("npm test"))

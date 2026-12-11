@@ -35,7 +35,8 @@ export const noAnswer = (ms: number): Error =>
  * caller sees: `answered()` once the first byte is in, `done()` in a
  * `finally`.
  */
-export const deadline = (ms: number, options: DeadlineOptions = {}): Deadline => {
+export const deadline = (ms: number, options: DeadlineOptions = {}): Deadline => 
+{
   const { parent, reason } = options
   const controller = new AbortController()
   const forward = () => controller.abort(parent?.reason)
@@ -48,7 +49,8 @@ export const deadline = (ms: number, options: DeadlineOptions = {}): Deadline =>
   return {
     signal: controller.signal,
     answered,
-    done: () => {
+    done: () => 
+{
       answered()
       parent?.removeEventListener("abort", forward)
     }
@@ -59,7 +61,8 @@ export const deadline = (ms: number, options: DeadlineOptions = {}): Deadline =>
  * A signal for work the caller does not follow to the end. It tidies up
  * after itself when it fires, or when the parent does.
  */
-export const timeoutSignal = (ms: number, options: DeadlineOptions = {}): AbortSignal => {
+export const timeoutSignal = (ms: number, options: DeadlineOptions = {}): AbortSignal => 
+{
   const made = deadline(ms, options)
   made.signal.addEventListener("abort", made.done, { once: true })
   return made.signal

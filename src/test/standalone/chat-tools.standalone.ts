@@ -14,7 +14,7 @@ import { SelectionDeduper, selectionSignature } from "../../common/messaging/sel
 import { replyParts } from "../../common/reply-parts"
 import { toolActivityDescription } from "../../common/tool-activity"
 import { ToolStepView } from "../../common/types"
-import { isRecordableToolResult, recordToolResult } from "../../extension/chat/tool-evidence"
+import { isRecordableToolResult, recordToolResult, toolObservationInput } from "../../extension/chat/tool-evidence"
 import { ToolSteps } from "../../extension/chat/tool-steps"
 import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
@@ -24,6 +24,7 @@ import { prepareProjectTodoStorage, resolveProjectTodoStorage } from "../../exte
 import { type AbePolicy,parseAbeDocument } from "../../extension/tools/abe"
 import { normalizeDeclaredArguments, prepareTargetedArgumentRepair, recoverEncodedArgument, ToolArgumentError } from "../../extension/tools/arguments"
 import { fitResult } from "../../extension/tools/budget"
+import { CommandCapture } from "../../extension/tools/command-evidence"
 import { planReplacement } from "../../extension/tools/edit"
 import { fingerprintContent } from "../../extension/tools/fingerprint"
 import { patchedText, planLineEdits } from "../../extension/tools/line-edit"
@@ -32,7 +33,8 @@ import { displayableLength, findToolCall, nameArguments, normalizeToolArgumentsF
 import { WorkspaceView } from "../../extension/tools/view"
 import { CommandSink, EditOutcome, EditSink, IndexRefreshOutcome, workspaceTools } from "../../extension/tools/workspace"
 
-test("friendly tool activity descriptions are centralized and argument-aware", () => {
+test("friendly tool activity descriptions are centralized and argument-aware", () => 
+{
   assert.equal(
     toolActivityDescription("read_file", { path: "src/example.ts" }, "preparation"),
     "Preparing file read: src/example.ts"
@@ -51,7 +53,8 @@ test("friendly tool activity descriptions are centralized and argument-aware", (
   )
 })
 
-test("schema-aware argument normalization decodes arrays and objects without changing strings", () => {
+test("schema-aware argument normalization decodes arrays and objects without changing strings", () => 
+{
   const parameters = [
     { name: "ids", type: "array" as const, schema: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } } },
     { name: "cursor", type: "object" as const, schema: { type: "object", properties: { stdout: { type: "integer", minimum: 0 } }, additionalProperties: false } },
@@ -102,7 +105,8 @@ test("schema-aware argument normalization decodes arrays and objects without cha
   )
 })
 
-test("malformed nested edit arrays recover only when one schema-valid interpretation exists", () => {
+test("malformed nested edit arrays recover only when one schema-valid interpretation exists", () => 
+{
   const schema = {
     type: "array",
     minItems: 1,
@@ -121,7 +125,8 @@ test("malformed nested edit arrays recover only when one schema-valid interpreta
   const malformed = "[{\"operation\":\"replace_text\",\"line\":2,\"old_text\":\"old\",\"content\":\"const value = \"bad\";\" trailing}]"
   const recovery = recoverEncodedArgument("edit_lines", "edits", malformed, schema)
   assert.equal(recovery.recovered, false)
-  if (!recovery.recovered) {
+  if (!recovery.recovered) 
+{
     assert.ok(recovery.location.position > 0)
     assert.ok(recovery.excerpt.length < 180)
   }
@@ -129,7 +134,8 @@ test("malformed nested edit arrays recover only when one schema-valid interpreta
   const quoted = "[{\"operation\":\"replace_text\",\"line\":2,\"old_text\":\"old\",\"content\":\"const value = \"bad\";\"}]"
   const recovered = recoverEncodedArgument("edit_lines", "edits", quoted, schema)
   assert.equal(recovered.recovered, true)
-  if (recovered.recovered) {
+  if (recovered.recovered) 
+{
     const value = recovered.value as { content: string }[]
     assert.equal(value[0].content, "const value = \"bad\";")
   }
@@ -144,7 +150,8 @@ test("malformed nested edit arrays recover only when one schema-valid interpreta
   assert.equal(trailingRecovery.recovered, true)
 })
 
-test("targeted argument repair reconstructs one field and revalidates the complete invocation", () => {
+test("targeted argument repair reconstructs one field and revalidates the complete invocation", () => 
+{
   const parameters = [
     { name: "edits", type: "array" as const, schema: { type: "array", minItems: 1, items: { type: "object", required: ["operation"], properties: { operation: { type: "string", enum: ["replace_text"] } }, additionalProperties: false } } }
   ]
@@ -159,7 +166,8 @@ test("targeted argument repair reconstructs one field and revalidates the comple
   if ("repaired" in repaired) assert.equal(Array.isArray(repaired.repaired.edits), true)
 })
 
-test("ABE native arguments reach the same schema-aware array normalization", () => {
+test("ABE native arguments reach the same schema-aware array normalization", () => 
+{
   const policy: AbePolicy = { enabled: true, preferred: "square", accepted: ["square"] }
   const parsed = parseAbeDocument(
     "{\"execution_ids\":⟦[\"execution-1\"]⟧,\"condition\":\"one\"}",
@@ -177,7 +185,8 @@ test("ABE native arguments reach the same schema-aware array normalization", () 
   assert.deepStrictEqual(normalized, { execution_ids: ["execution-1"], condition: "one" })
 })
 
-test("reads the JSON form as soon as its object closes, and not before", () => {
+test("reads the JSON form as soon as its object closes, and not before", () => 
+{
   const text = "Let me look.\n<tool_call>\n{\"name\": \"grep\", \"arguments\": {\"pattern\": \"foo\"}}\n</tool_call>"
   const objectEnd = text.indexOf("}}") + 2
   assert.strictEqual(findToolCall(text.slice(0, objectEnd - 1)), undefined, "the object is still open")
@@ -191,9 +200,11 @@ test("reads the JSON form as soon as its object closes, and not before", () => {
   assert.deepStrictEqual([found?.end, found?.unclosed], [text.length, undefined])
 })
 
-test("a call's arguments may quote the closing marker without ending the call", () => {
+test("a call's arguments may quote the closing marker without ending the call", () => 
+{
   const content = "# Demo\n\n```js\nconsole.log(1)\n```\n\nSee </tool_call> and {braces}.\n"
-  for (const [open, close] of [["```tool\n", "\n```"], ["<tool_call>\n", "\n</tool_call>"]]) {
+  for (const [open, close] of [["```tool\n", "\n```"], ["<tool_call>\n", "\n</tool_call>"]]) 
+{
     const text = `${open}${JSON.stringify({ name: "create_file", arguments: { path: "README.md", content } })}${close}`
     const found = findToolCall(text)
     assert.deepStrictEqual(found?.call, { name: "create_file", args: { path: "README.md", content } }, open)
@@ -205,7 +216,8 @@ test("a call's arguments may quote the closing marker without ending the call", 
   assert.match(findToolCall(cut, true)?.error ?? "", /cut off/)
 })
 
-test("reads Qwen's function form, wrapped or bare, and an unclosed one at the end", () => {
+test("reads Qwen's function form, wrapped or bare, and an unclosed one at the end", () => 
+{
   const qwen = "<tool_call>\n<function=read_file>\n<parameter=path>\nsrc/a.ts\n</parameter>\n<parameter=start_line>\n10\n</parameter>\n</function>\n</tool_call>"
   assert.deepStrictEqual(findToolCall(qwen)?.call, {
     name: "read_file",
@@ -220,7 +232,8 @@ test("reads Qwen's function form, wrapped or bare, and an unclosed one at the en
   assert.deepStrictEqual(findToolCall(stringArgs)?.call, { name: "find_symbol", args: { name: "Chat" } })
 })
 
-test("reads the fenced form, and bare JSON only when it ends the reply with arguments", () => {
+test("reads the fenced form, and bare JSON only when it ends the reply with arguments", () => 
+{
   const fenced = "Checking.\n```tool\n{\"name\": \"list_dir\", \"arguments\": {\"path\": \"src\"}}\n```\n"
   assert.deepStrictEqual(findToolCall(fenced)?.call, { name: "list_dir", args: { path: "src" } })
   assert.strictEqual(findToolCall("```typescript\nconst a = 1\n```"), undefined)
@@ -234,13 +247,15 @@ test("reads the fenced form, and bare JSON only when it ends the reply with argu
   assert.strictEqual(findToolCall("{\"name\": \"grep\", \"arguments\": {}} and more", true), undefined)
 })
 
-test("a call that cannot be read says why", () => {
+test("a call that cannot be read says why", () => 
+{
   const found = findToolCall("<tool_call>{name: grep}</tool_call>")
   assert.match(found?.error ?? "", /not valid JSON/)
   assert.ok(found?.detail, "with what the parser said")
 })
 
-test("JSON written loosely is mended before it is refused", () => {
+test("JSON written loosely is mended before it is refused", () => 
+{
   // A whole file's content with its line breaks and tabs left raw, the way small models write it.
   const raw = "```tool\n{\"name\": \"create_file\", \"arguments\": {\"path\": \"a.ts\", \"content\": \"export const a = 1\n\tconst re = /\\d+/\n\"}}\n```"
   assert.deepStrictEqual(findToolCall(raw)?.call, {
@@ -257,7 +272,8 @@ test("JSON written loosely is mended before it is refused", () => {
   assert.match(findToolCall("```tool\n{\"name\": \"grep\", \"arguments\": {\"pattern\": 'x'}}\n```")?.error ?? "", /not valid JSON/)
 })
 
-test("mixed edit_lines ranges default implicit end_line before validation", async () => {
+test("mixed edit_lines ranges default implicit end_line before validation", async () => 
+{
   const normalized = normalizeDeclaredArguments(
     "edit_lines",
     [{ name: "edits", type: "array", schema: { type: "array", items: { type: "object" } } }],
@@ -293,7 +309,8 @@ test("mixed edit_lines ranges default implicit end_line before validation", asyn
   ])
 })
 
-test("schema-aware native dispatch and planning rewrites only edit_lines path quotes", async () => {
+test("schema-aware native dispatch and planning rewrites only edit_lines path quotes", async () => 
+{
   const normalized = normalizeToolArgumentsForName("edit_lines", { "path\"": "src/a.ts", edits: [] })
   assert.deepStrictEqual(normalized, { args: { path: "src/a.ts", edits: [] } })
   assert.deepStrictEqual(normalizeToolArgumentsForName("grep", { "path\"": "literal" }), { args: { "path\"": "literal" } })
@@ -309,7 +326,8 @@ test("schema-aware native dispatch and planning rewrites only edit_lines path qu
     read: async () => text,
     edit: async () => ({ ok: true, message: "legacy" }),
     create: async () => ({ ok: true, message: "created" }),
-    editLines: async (_file, request) => {
+    editLines: async (_file, request) => 
+{
       text = patchedText(text, await planLineEdits(text, request))
       return { ok: true, message: "planned", contentHash: await fingerprintContent(text), persisted: false }
     }
@@ -336,7 +354,8 @@ test("schema-aware native dispatch and planning rewrites only edit_lines path qu
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-test("native edit_lines rejects duplicate keys and lenient repairable malformed arguments before dispatch", async () => {
+test("native edit_lines rejects duplicate keys and lenient repairable malformed arguments before dispatch", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-native-strict-args-"))
   fs.mkdirSync(path.join(root, "src"))
   fs.writeFileSync(path.join(root, "src", "a.ts"), "a\n")
@@ -348,7 +367,8 @@ test("native edit_lines rejects duplicate keys and lenient repairable malformed 
     read: async () => text,
     edit: async () => ({ ok: true, message: "legacy" }),
     create: async () => ({ ok: true, message: "created" }),
-    editLines: async (_file, request) => {
+    editLines: async (_file, request) => 
+{
       sinkCalls++
       text = patchedText(text, await planLineEdits(text, request))
       return { ok: true, message: "applied", contentHash: await fingerprintContent(text), persisted: true }
@@ -357,7 +377,8 @@ test("native edit_lines rejects duplicate keys and lenient repairable malformed 
   const tools = workspaceTools(root, [], { edits, git: false, instructions: false })
   const duplicate = `{ "path":"src/a.ts","expected_hash":"${hashValue}","edits":[{"operation":"replace","line":1,"content":["B"],"content":["C"]}] }`
   const loose = `{path:"src/a.ts",expected_hash:"${hashValue}",edits:[{operation:"replace",line:1,content:["B"]}]}`
-  for (const argumentsText of [duplicate, loose]) {
+  for (const argumentsText of [duplicate, loose]) 
+{
     const script = scripted([
       { calls: [{ id: "native-rejected", name: "edit_lines", arguments: argumentsText }] },
       "Done."
@@ -372,7 +393,8 @@ test("native edit_lines rejects duplicate keys and lenient repairable malformed 
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-test("standard JSON, decoded property names and duplicate keys remain distinct", () => {
+test("standard JSON, decoded property names and duplicate keys remain distinct", () => 
+{
   assert.deepStrictEqual(parseLenientJson("{\"a\":\"\",\"b\":\"\\\"\\\\\",\"nested\":{\"x\":1},\"regex\":\"/\\\\d+/u\",\"unicode\":\"😀𠜎\"}"), {
     value: { a: "", b: "\"\\", nested: { x: 1 }, regex: "/\\d+/u", unicode: "😀𠜎" }
   })
@@ -392,7 +414,8 @@ test("standard JSON, decoded property names and duplicate keys remain distinct",
   }, "syntactically malformed extra quote is a separate repair class")
 })
 
-test("edit_lines repairs only a unique extra quote on path and rejects duplicate keys", () => {
+test("edit_lines repairs only a unique extra quote on path and rejects duplicate keys", () => 
+{
   const repaired = findToolCall("```tool\n" + "{\"name\":\"edit_lines\",\"arguments\":{\"path\"\": \"src/a.ts\",\"expected_hash\":\"xxh64:0000000000000000\",\"edits\":[]}}" + "\n```")
   assert.deepStrictEqual(repaired?.call, {
     name: "edit_lines",
@@ -412,7 +435,8 @@ test("edit_lines repairs only a unique extra quote on path and rejects duplicate
   assert.match(duplicate?.detail ?? "", /Duplicate JSON object key.*path/)
 })
 
-test("streamed text calls remain incomplete until a valid JSON boundary closes", () => {
+test("streamed text calls remain incomplete until a valid JSON boundary closes", () => 
+{
   const call = "```tool\n" + JSON.stringify({
     name: "edit_lines",
     arguments: {
@@ -422,7 +446,8 @@ test("streamed text calls remain incomplete until a valid JSON boundary closes",
     }
   }) + "\n```"
   const escapedBoundary = call.indexOf("\\n")
-  for (const boundary of [escapedBoundary, escapedBoundary + 1, call.indexOf("\\\\"), call.indexOf("hello")]) {
+  for (const boundary of [escapedBoundary, escapedBoundary + 1, call.indexOf("\\\\"), call.indexOf("hello")]) 
+{
     assert.strictEqual(findToolCall(call.slice(0, boundary), false), undefined, `unexpected complete call at fragment ${boundary}`)
   }
   assert.deepStrictEqual(findToolCall(call)?.call?.name, "edit_lines")
@@ -432,7 +457,8 @@ test("streamed text calls remain incomplete until a valid JSON boundary closes",
   assert.deepStrictEqual(args.edits[0].content[0], "const s = \"hello\";\\nconst p = \"C:\\\\tmp\\\\x\";")
 })
 
-test("holds back a tail that may become a call, and nothing else", () => {
+test("holds back a tail that may become a call, and nothing else", () => 
+{
   assert.strictEqual(displayableLength("The answer is <"), "The answer is ".length)
   assert.strictEqual(displayableLength("See <tool_ca"), "See ".length)
   assert.strictEqual(displayableLength("See <func"), "See ".length)
@@ -441,7 +467,8 @@ test("holds back a tail that may become a call, and nothing else", () => {
   assert.strictEqual(displayableLength("x <tool_call>{}"), 2)
 })
 
-const makeWorkspace = () => {
+const makeWorkspace = () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-tools-"))
   fs.mkdirSync(path.join(root, "src"))
   fs.writeFileSync(path.join(root, ".gitignore"), ".env\nbuild/\n")
@@ -459,7 +486,8 @@ const makeWorkspace = () => {
   return root
 }
 
-test("tools find, read and search, and stay inside the workspace", async () => {
+test("tools find, read and search, and stay inside the workspace", async () => 
+{
   const tools = workspaceTools(makeWorkspace())
 
   const symbol = await tools.run({ name: "find_symbol", args: { name: "ModelWarmer" } })
@@ -487,15 +515,19 @@ test("tools find, read and search, and stay inside the workspace", async () => {
   const listing = await tools.run({ name: "list_dir", args: {} })
   assert.deepStrictEqual(listing.output.split("\n").sort(), [".gitignore", "link", "src/"].sort())
 
-  for (const bad of ["../", ".env", "build/out.js", "link/private.txt", "/etc/passwd"]) {
+  for (const bad of ["../", "link/private.txt", "/etc/passwd"]) 
+{
     const refused = await tools.run({ name: "read_file", args: { path: bad } })
     assert.match(refused.output, /outside the workspace|ignored by \.gitignore|does not exist/, bad)
     assert.doesNotMatch(refused.output, /secret|nope|root:/)
   }
+  const ignoredRead = await tools.run({ name: "read_file", args: { path: ".env" } })
+  assert.doesNotMatch(ignoredRead.output, /ignored by \.gitignore/)
 })
 
 type Reply = string | { text?: string; calls?: ChatChunk["toolCalls"]; refuse?: string }
-test("a folder the user granted outside the workspace is read and listed by its own name, and nothing else is", async () => {
+test("a folder the user granted outside the workspace is read and listed by its own name, and nothing else is", async () => 
+{
   const root = makeWorkspace()
   const allowed = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-allowed-"))
   const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-elsewhere-"))
@@ -524,20 +556,23 @@ test("a folder the user granted outside the workspace is read and listed by its 
     /outside the workspace/,
     "a folder nobody granted is still refused"
   )
-  assert.match((await tools.run({ name: "read_file", args: { path: ".env" } })).output, /ignored by \.gitignore/, "the old refusals still hold")
+  assert.doesNotMatch((await tools.run({ name: "read_file", args: { path: ".env" } })).output, /ignored by \.gitignore/, "explicit ignored reads remain readable")
 })
 
 
 /** A client that replies with the scripted texts in turn, in small chunks, and records what it was sent. */
-const scripted = (replies: Reply[]) => {
+const scripted = (replies: Reply[]) => 
+{
   const requests: ChatRequest[] = []
   const client = {
     id: "scripted",
-    chat(request: ChatRequest) {
+    chat(request: ChatRequest) 
+{
       requests.push(structuredClone(request))
       const next = replies.shift() ?? ""
       const reply = typeof next === "string" ? { text: next } : next
-      return (async function* (): AsyncGenerator<ChatChunk> {
+      return (async function* (): AsyncGenerator<ChatChunk> 
+{
         if (reply.refuse) throw new Error(reply.refuse)
         const text = reply.text ?? ""
         for (let i = 0; i < text.length; i += 7) yield { content: text.slice(i, i + 7) }
@@ -548,13 +583,15 @@ const scripted = (replies: Reply[]) => {
   return { client, requests }
 }
 
-const collect = async (stream: AsyncIterable<ChatChunk>) => {
+const collect = async (stream: AsyncIterable<ChatChunk>) => 
+{
   let text = ""
   for await (const chunk of stream) text += chunk.content
   return text
 }
 
-test("the loop runs a call, sends the result back and shows only prose, steps and the answer", async () => {
+test("the loop runs a call, sends the result back and shows only prose, steps and the answer", async () => 
+{
   const { client, requests } = scripted([
     "Looking.\n<tool_call>\n{\"name\": \"find_symbol\", \"arguments\": {\"name\": \"ModelWarmer\"}}\n</tool_call>\nIGNORED",
     "It is defined in src/warmer.ts:1."
@@ -575,7 +612,8 @@ test("the loop runs a call, sends the result back and shows only prose, steps an
   assert.strictEqual(result.content, "<tool_result name=\"find_symbol\">\nsrc/warmer.ts:1: export class ModelWarmer {\n</tool_result>")
 })
 
-test("after the last step the model is told to answer, and a stray call is not run", async () => {
+test("after the last step the model is told to answer, and a stray call is not run", async () => 
+{
   const call = "<tool_call>{\"name\": \"list_dir\", \"arguments\": {}}</tool_call>"
   const { client, requests } = scripted([call, call, "Done."])
   const shown = await collect(
@@ -589,7 +627,8 @@ test("after the last step the model is told to answer, and a stray call is not r
   assert.ok(shown.endsWith("Done."))
 })
 
-test("native calls go out as tools and come back as tool messages; the last request offers none", async () => {
+test("native calls go out as tools and come back as tool messages; the last request offers none", async () => 
+{
   const { client, requests } = scripted([
     {
       calls: [
@@ -624,7 +663,8 @@ test("native calls go out as tools and come back as tool messages; the last requ
   assert.strictEqual(requests[2].tools, undefined)
 })
 
-test("a server that refuses tools gets the text protocol instead", async () => {
+test("a server that refuses tools gets the text protocol instead", async () => 
+{
   const { client, requests } = scripted([
     { refuse: "registry.ollama.ai/library/tiny does not support tools" },
     "```tool\n{\"name\": \"list_dir\", \"arguments\": {}}\n```",
@@ -643,7 +683,8 @@ test("a server that refuses tools gets the text protocol instead", async () => {
   assert.strictEqual(shown, "> listed the workspace root · 3 entries\n\nThree entries.")
 })
 
-test("llama.cpp tool grammar errors retry with the text protocol", async () => {
+test("llama.cpp tool grammar errors retry with the text protocol", async () => 
+{
   const { client, requests } = scripted([
     { refuse: "llama.cpp returned an error. 400 Failed to initialize samplers: failed to parse grammar | 400" },
     "```tool\n{\"name\": \"list_dir\", \"arguments\": {}}\n```",
@@ -661,7 +702,8 @@ test("llama.cpp tool grammar errors retry with the text protocol", async () => {
   assert.strictEqual(shown, "> listed the workspace root · 3 entries\n\nThree entries.")
 })
 
-test("in native mode a call written as text still runs, and goes back as a native call", async () => {
+test("in native mode a call written as text still runs, and goes back as a native call", async () => 
+{
   const { client, requests } = scripted([
     "I'll search.\n<function=grep>\n<parameter=pattern>\nModelWarmer\n</parameter>\n</function>\n</tool_call>",
     "Found it."
@@ -681,7 +723,8 @@ test("in native mode a call written as text still runs, and goes back as a nativ
   assert.strictEqual(tool.tool_call_id, "call_text_0")
 })
 
-test("planReplacement finds text once, tolerates pasted line numbers and indentation, refuses ambiguity", () => {
+test("planReplacement finds text once, tolerates pasted line numbers and indentation, refuses ambiguity", () => 
+{
   const file = "class A {\n  run() {\n    return 1\n  }\n  stop() {\n    return 1\n  }\n}\n"
   assert.deepStrictEqual(planReplacement(file, "run() {\n    return 1", "run() {\n    return 2"), {
     startLine: 1,
@@ -717,13 +760,15 @@ test("planReplacement finds text once, tolerates pasted line numbers and indenta
   )
 })
 
-test("edit_file plans against the open buffer and hands the change to the sink", async () => {
+test("edit_file plans against the open buffer and hands the change to the sink", async () => 
+{
   const root = makeWorkspace()
   const edited: Array<{ file: string; startLine: number; text: string }> = []
   const tools = workspaceTools(root, [], { legacyEditFile: true, edits: {
     mode: "apply",
     read: async (file) => (file.endsWith("warmer.ts") ? "export class ModelWarmer {\n  unsaved() {}\n}\n" : undefined),
-    edit: async (file, replacement) => {
+    edit: async (file, replacement) => 
+{
       edited.push({ file, startLine: replacement.startLine, text: replacement.text })
       return { ok: true, message: "Applied." }
     },
@@ -749,7 +794,8 @@ test("edit_file plans against the open buffer and hands the change to the sink",
 
 const warmerText = "export class ModelWarmer {\n  public async warm() {\n    return 1\n  }\n}\n"
 
-test("edit_lines reports an index refresh failure as a completed edit and tells the model not to repeat it", async () => {
+test("edit_lines reports an index refresh failure as a completed edit and tells the model not to repeat it", async () => 
+{
   const root = makeWorkspace()
   const hash = await fingerprintContent(warmerText)
   const reason = "src/warmer.ts: could not be indexed"
@@ -768,7 +814,8 @@ test("edit_lines reports an index refresh failure as a completed edit and tells 
   assert.strictEqual(result.summary, "edited `src/warmer.ts` by lines", "the step line does not claim the index agreed")
 })
 
-test("a synced or skipped refresh leaves the edit_lines output unchanged", async () => {
+test("a synced or skipped refresh leaves the edit_lines output unchanged", async () => 
+{
   const root = makeWorkspace()
   const hash = await fingerprintContent(warmerText)
   const run = async (indexRefresh?: IndexRefreshOutcome) => workspaceTools(root, [], { edits: {
@@ -784,7 +831,8 @@ test("a synced or skipped refresh leaves the edit_lines output unchanged", async
   assert.strictEqual((await run({ status: "synced" })).output, plain.output, "byte for byte, with no index_refresh key")
   assert.strictEqual((await run({ status: "skipped", reason: "indexing is disabled" })).summary, plain.summary)
 })
-test("edit_file appends the same sentence on a failed refresh", async () => {
+test("edit_file appends the same sentence on a failed refresh", async () => 
+{
   const root = makeWorkspace()
   const reason = "src/warmer.ts: the database is busy"
   const tools = workspaceTools(root, [], { legacyEditFile: true, edits: {
@@ -798,7 +846,8 @@ test("edit_file appends the same sentence on a failed refresh", async () => {
   assert.strictEqual(result.summary, "edited `src/warmer.ts:3`")
 })
 
-test("the reply's notes keep each call and what it returned for the next turn", async () => {
+test("the reply's notes keep each call and what it returned for the next turn", async () => 
+{
   const { client } = scripted([
     { calls: [{ id: "a", name: "find_symbol", arguments: "{\"name\":\"ModelWarmer\"}" }] },
     "In src/warmer.ts."
@@ -825,15 +874,18 @@ test("the reply's notes keep each call and what it returned for the next turn", 
   assert.deepStrictEqual(plain, [undefined], "a reply that used no tool has nothing to carry over")
 })
 
-test("create_file creates and replaces untracked and existing files inside the workspace", async () => {
+test("create_file creates and replaces untracked and existing files inside the workspace", async () => 
+{
   const root = makeWorkspace()
   const created: Array<[string, string]> = []
   const tools = workspaceTools(root, [], {
     edits: {
       mode: "apply",
       edit: async () => ({ ok: true, message: "" }),
-      create: async (file, content) => {
-        if (fs.existsSync(file)) {
+      create: async (file, content) => 
+{
+        if (fs.existsSync(file)) 
+{
           fs.writeFileSync(file, content)
           return { ok: true, message: "File was not created. Existing file contents have been replaced instead.", createStatus: "replaced" as const }
         }
@@ -855,7 +907,8 @@ test("create_file creates and replaces untracked and existing files inside the w
     ["link/sneaky.ts", /outside the workspace/],
     ["build/gen.js", /ignored by \.gitignore/],
     ["src/", /file path is needed/]
-  ] as const) {
+  ] as const) 
+{
     const refused = await tools.run({ name: "create_file", args: { path: bad, content: "x" } })
     assert.match(refused.output, why, bad)
   }
@@ -872,7 +925,8 @@ test("create_file creates and replaces untracked and existing files inside the w
   assert.strictEqual(fs.readFileSync(path.join(root, "src", "warmer.ts"), "utf8"), "export const warm = true\n")
 })
 
-test("create_file prints the hash of the file it made only when the sink gives one", async () => {
+test("create_file prints the hash of the file it made only when the sink gives one", async () => 
+{
   const root = makeWorkspace()
   const content = "export const a = 1\nexport const b = 2\n"
   const hash = await fingerprintContent(content)
@@ -887,7 +941,8 @@ test("create_file prints the hash of the file it made only when the sink gives o
   assert.strictEqual((await run({})).output, "Created.", "a create whose saved file cannot be read back prints no hash line")
 })
 
-test("create_file reports a failed index refresh as a completed change and tells the model not to repeat it", async () => {
+test("create_file reports a failed index refresh as a completed change and tells the model not to repeat it", async () => 
+{
   const root = makeWorkspace()
   const content = "export const a = 1\n"
   const hash = await fingerprintContent(content)
@@ -903,7 +958,8 @@ test("create_file reports a failed index refresh as a completed change and tells
   assert.strictEqual(result.summary, "created `src/new/util.ts` · 1 line", "the step line does not claim the index agreed")
 })
 
-test("a synced or skipped refresh leaves create_file output unchanged", async () => {
+test("a synced or skipped refresh leaves create_file output unchanged", async () => 
+{
   const root = makeWorkspace()
   const content = "export const a = 1\n"
   const hash = await fingerprintContent(content)
@@ -919,7 +975,8 @@ test("a synced or skipped refresh leaves create_file output unchanged", async ()
   assert.strictEqual((await run({ status: "skipped", reason: "indexing is disabled" })).summary, plain.summary)
 })
 
-test("native managed status wait read cancel session and batch operations use the engine", async () => {
+test("native managed status wait read cancel session and batch operations use the engine", async () => 
+{
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "managed-native-tools-"))
   const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
   const authorization: AuthorizationSnapshot = { ticketId: "ticket", scope, mode: "allow", workspaceRoots: [cwd], grantedAt: new Date().toISOString() }
@@ -929,14 +986,17 @@ test("native managed status wait read cancel session and batch operations use th
     maxOutputCaptureBytesPerExecution: 1024 * 1024, maxOutputPreviewChars: 4000,
     executionTimeoutMs: 3000, toolCallWaitMs: 1500, hostWaitTimeoutMs: 1000,
     mutationConcurrency: "serialize_mutating", nativeToolPreference: "off",
-    terminalPresentation: "none", recovery: "host_restart_lost", platformTarget: "linux"
+    terminalPresentation: "none", recovery: "host_restart_lost", platformTarget: "linux",
+    synchronousWait: { allowanceMs: 1500, enforce: false }, pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false }
   }
   const engine = new ManagedExecutionEngine({ config })
   const tools = workspaceTools(cwd, [], { managedCommands: { engine, config, scope: () => scope, authorization: () => authorization } })
-  try {
+  try 
+{
     const execution = await engine.start({
       invocationId: "inv-native-tools" as never,
       scope,
+      cwd,
       command: "printf 'native-✓-東京'",
       mode: "foreground",
       toolCallWaitMs: 1500,
@@ -965,6 +1025,7 @@ test("native managed status wait read cancel session and batch operations use th
     const cancellable = await engine.start({
       invocationId: "inv-native-cancel" as never,
       scope,
+      cwd,
       command: "sleep 30",
       mode: "foreground",
       toolCallWaitMs: 0,
@@ -975,16 +1036,19 @@ test("native managed status wait read cancel session and batch operations use th
     const cancelResult = await cancel.run({ execution_id: cancellable.executionId })
     assert.match(cancelResult.output, /cancelled/)
     const batch = tools.tools.find((tool) => tool.name === "run_command_batch")!
-    const batchResult = await batch.run({ commands: ["printf b1", "sh -c 'exit 7'"], stop_on_failure: false })
+    const batchResult = await batch.run({ commands: ["printf b1", "sh -c 'exit 7'"], stop_on_failure: false, cwd })
     const batchPage = JSON.parse(batchResult.output)
     assert.equal(batchPage.executions.length, 2)
-  } finally {
+  }
+ finally 
+{
     for (const session of await engine.sessions.list(scope)) await engine.sessions.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })
 
-test("run_command busy recovery includes IDs, operations and an independent execution example", async () => {
+test("run_command busy recovery includes IDs, operations and an independent execution example", async () => 
+{
   const tools = workspaceTools(makeWorkspace(), [], {
     commands: {
       mode: "allow",
@@ -1009,7 +1073,8 @@ test("run_command busy recovery includes IDs, operations and an independent exec
   assert.deepStrictEqual(recovery.operations.independent_execution.arguments, { command: "npm test", mode: "background", temporary: true })
 })
 
-test("run_command reports the exit code and output, or that the user skipped it", async () => {
+test("run_command reports the exit code and output, or that the user skipped it", async () => 
+{
   const outcomes = [
     { ran: true, output: "3 passing\n", exitCode: 0 },
     { ran: false, output: "" },
@@ -1034,12 +1099,14 @@ test("run_command reports the exit code and output, or that the user skipped it"
   assert.match((await tools.run({ name: "run_command", args: {} })).output, /needs a command/)
 })
 
-test("run_command exposes cwd and temporary session parameters to the managed sink", async () => {
+test("run_command exposes cwd and temporary session parameters to the managed sink", async () => 
+{
   let received: { mode?: "foreground" | "background"; sessionId?: string; cwd?: string; temporary?: boolean } | undefined
   const tools = workspaceTools(makeWorkspace(), [], {
     commands: {
       mode: "allow",
-      run: async (_command, _signal, options) => {
+      run: async (_command, _signal, options) => 
+{
         received = options
         return { ran: true, output: "ok", exitCode: 0, cwd: "/tmp/twinny-work" }
       }
@@ -1054,7 +1121,8 @@ test("run_command exposes cwd and temporary session parameters to the managed si
   assert.strictEqual(result.failed, undefined)
 })
 
-test("search_code lists index hits within a budget, first among the tools", async () => {
+test("search_code lists index hits within a budget, first among the tools", async () => 
+{
   const root = makeWorkspace()
   const tools = workspaceTools(root, [], {
     codeSearch: {
@@ -1078,7 +1146,8 @@ test("search_code lists index hits within a budget, first among the tools", asyn
   assert.ok(!workspaceTools(root).tools.some((t) => t.name === "search_code" || t.name === "run_command"))
 })
 
-test("unchanged text-selection state does not repeat webview traffic", () => {
+test("unchanged text-selection state does not repeat webview traffic", () => 
+{
   const deduper = new SelectionDeduper()
   const first = {
     anchor: { line: 4, character: 2 },
@@ -1097,7 +1166,8 @@ test("unchanged text-selection state does not repeat webview traffic", () => {
   )
 })
 
-test("webview payload diagnostics aggregate repeated payload types", () => {
+test("webview payload diagnostics aggregate repeated payload types", () => 
+{
   const diagnostics = new WebviewPayloadDiagnostics()
   diagnostics.record("twinny-text-selection", "const a")
   diagnostics.record("twinny-text-selection", "const a")
@@ -1109,9 +1179,13 @@ test("webview payload diagnostics aggregate repeated payload types", () => {
   assert.ok(snapshot["twinny-tool-steps"].bytes > 0)
 })
 
-test("ToolSteps suppresses duplicate unchanged snapshots", () => {
+test("ToolSteps suppresses duplicate unchanged snapshots", () => 
+{
   let emissions = 0
-  const steps = new ToolSteps(() => { emissions++ })
+  const steps = new ToolSteps(() => 
+{
+ emissions++ 
+})
   steps.start({ id: "0.0", name: "read_file", args: { path: "src/a.ts" } })
   assert.equal(emissions, 1)
   const finish = {
@@ -1129,7 +1203,8 @@ test("ToolSteps suppresses duplicate unchanged snapshots", () => {
   assert.equal(emissions, 2)
 })
 
-test("ToolSteps shows each call as it starts and ends, and holds a command for Run or Skip", async () => {
+test("ToolSteps shows each call as it starts and ends, and holds a command for Run or Skip", async () => 
+{
   const sent: string[][] = []
   const steps = new ToolSteps((all) => sent.push(all.map((s) => `${s.id}:${s.status}:${s.summary}`)))
   steps.start({ id: "0.0", name: "grep", args: { pattern: "foo" } })
@@ -1163,8 +1238,10 @@ test("ToolSteps shows each call as it starts and ends, and holds a command for R
   assert.deepStrictEqual(steps.steps, [])
 })
 
-test("ToolSteps registers the approval resolver before a waiting update can answer immediately", async () => {
-  const steps = new ToolSteps((all) => {
+test("ToolSteps registers the approval resolver before a waiting update can answer immediately", async () => 
+{
+  const steps = new ToolSteps((all) => 
+{
     const waiting = all.find((step) => step.status === "waiting")
     if (waiting) steps.answer(waiting.id, true)
   })
@@ -1176,7 +1253,8 @@ test("ToolSteps registers the approval resolver before a waiting update can answ
   assert.strictEqual(answer, true, "an immediate response is resolved through the registered approval")
 })
 
-test("partial native tool arguments remain inspectable during preparation", () => {
+test("partial native tool arguments remain inspectable during preparation", () => 
+{
   const steps = new ToolSteps(() => undefined)
   steps.prepare("read_file", undefined, undefined, "{\"path\":\"src/", "call-read")
   assert.equal(steps.steps[0].status, "preparing")
@@ -1189,7 +1267,8 @@ test("partial native tool arguments remain inspectable during preparation", () =
   assert.equal(steps.steps[0].preparation?.arguments, "{\"path\":\"src/example.ts\"}")
 })
 
-test("tool-call preparation is attached by name to the matching historical tool step", () => {
+test("tool-call preparation is attached by name to the matching historical tool step", () => 
+{
   const steps = new ToolSteps(() => undefined)
   steps.prepare("create_file", 2066, 14.8)
   steps.prepare("edit_file", 900, 12.0)
@@ -1216,7 +1295,8 @@ test("tool-call preparation is attached by name to the matching historical tool 
   assert.equal(steps.steps[2].preparation?.toolCallTokens, 120)
 })
 
-test("a running command can be stopped on its own: its step says stopped and the model is told", async () => {
+test("a running command can be stopped on its own: its step says stopped and the model is told", async () => 
+{
   const sent: string[][] = []
   const steps = new ToolSteps((all) => sent.push(all.map((s) => `${s.id}:${s.status}:${s.stoppable ? "stop" : "-"}`)))
   let stops = 0
@@ -1238,7 +1318,8 @@ test("a running command can be stopped on its own: its step says stopped and the
   assert.ok(!result.failed)
 })
 
-test("reasoning rounds and tool steps interleave in the order they happened", () => {
+test("reasoning rounds and tool steps interleave in the order they happened", () => 
+{
   const round = (id: string, at: number, order: number) => ({ id, text: id, complete: true, at, order })
   const step = (id: string, at: number, order: number) => ({ id, name: "grep", summary: id, status: "done" as const, at, order })
   const text = "Looked.\n\nFound it."
@@ -1267,7 +1348,8 @@ test("reasoning rounds and tool steps interleave in the order they happened", ()
   ])
 })
 
-test("activity saved without an order goes before ordered activity, as it always did", () => {
+test("activity saved without an order goes before ordered activity, as it always did", () => 
+{
   const text = "abc"
   const shape = (parts: ReturnType<typeof replyParts>) =>
     parts.map((part) => ("steps" in part ? `[${part.steps.map((s) => s.id).join(",")}]` : "round" in part ? `<${part.round.id}>` : JSON.stringify(part.text)))
@@ -1280,13 +1362,15 @@ test("activity saved without an order goes before ordered activity, as it always
   ])
 })
 
-test("a round written inside a code block moves to where the block closes", () => {
+test("a round written inside a code block moves to where the block closes", () => 
+{
   const text = "Look.\n```ts\nconst a = 1\n```\nDone."
   const parts = replyParts(text, [], [{ id: "r", text: "t", complete: true, at: text.indexOf("const") }])
   assert.deepStrictEqual(parts, [{ text: "Look.\n```ts\nconst a = 1\n```" }, { round: { id: "r", text: "t", complete: true, at: text.indexOf("const") } }, { text: "\nDone." }])
 })
 
-test("a reply's text is cut where its tools ran, never inside a code block", () => {
+test("a reply's text is cut where its tools ran, never inside a code block", () => 
+{
   const step = (id: string, at?: number) => ({ id, name: "grep", summary: id, status: "done" as const, ...(at === undefined ? {} : { at }) })
   const text = "Looking.\n\nFound it:\n```ts\nconst a = 1\n```\nDone."
   const shape = (parts: ReturnType<typeof replyParts>) =>
@@ -1315,7 +1399,8 @@ test("a reply's text is cut where its tools ran, never inside a code block", () 
   assert.deepStrictEqual(shape(replyParts(text, [])), [JSON.stringify(text)])
 })
 
-test("the loop reports each call before and after it runs, and can leave step lines out of the text", async () => {
+test("the loop reports each call before and after it runs, and can leave step lines out of the text", async () => 
+{
   const { client } = scripted([
     { calls: [{ id: "a", name: "find_symbol", arguments: "{\"name\":\"ModelWarmer\"}" }, { id: "b", name: "read_file", arguments: "{\"path\":\"nope.ts\"}" }] },
     "Answer."
@@ -1338,7 +1423,8 @@ test("the loop reports each call before and after it runs, and can leave step li
   ])
 })
 
-test("hosted providers use native tools when supported; Perplexity and QVAC use text", () => {
+test("hosted providers use native tools when supported; Perplexity and QVAC use text", () => 
+{
   const modes = Object.fromEntries(
     ["anthropic", "gemini", "mistral", "groq", "openrouter", "openai", "openai-chatgpt-plan", "copilot", "ollama", "lmstudio", "perplexity", "qvac", "twinny-remote", "twinny-p2p"].map((kind) => [kind, toolModeFor(kind)])
   )
@@ -1360,12 +1446,14 @@ test("hosted providers use native tools when supported; Perplexity and QVAC use 
   })
 })
 
-test("a call written as code calls a function is read too, its arguments matched to the tool's", () => {
+test("a call written as code calls a function is read too, its arguments matched to the tool's", () => 
+{
   const tools = [
     { name: "read_file", description: "", parameters: [{ name: "path", description: "" }, { name: "start_line", description: "", optional: true }] },
     { name: "grep", description: "", parameters: [{ name: "pattern", description: "" }, { name: "path", description: "", optional: true }] }
   ]
-  const read = (text: string) => {
+  const read = (text: string) => 
+{
     const found = findToolCall(text, true)
     return found?.call ? nameArguments(found.call, tools) : found?.error
   }
@@ -1379,7 +1467,8 @@ test("a call written as code calls a function is read too, its arguments matched
   assert.strictEqual(read("```tool\nplease read the file\n```"), "the call was not valid JSON")
 })
 
-test("the text protocol lists tools without the parentheses that invite function calls", async () => {
+test("the text protocol lists tools without the parentheses that invite function calls", async () => 
+{
   const { client, requests } = scripted(["Hi."])
   await collect(withTools(client, workspaceTools(makeWorkspace())).chat({ model: "m", messages: [{ role: "user", content: "Hi" }] }))
   const system = requests[0].messages[0].content as string
@@ -1387,7 +1476,8 @@ test("the text protocol lists tools without the parentheses that invite function
   assert.doesNotMatch(system, /\n- \w+\(/)
 })
 
-test("a line that only looks numbered is code: find is tried as written first", () => {
+test("a line that only looks numbered is code: find is tried as written first", () => 
+{
   const status = "const STATUS = {\n  200: \"OK\",\n  404: \"Missing\",\n}\n"
   const plan = planReplacement(status, "  404: \"Missing\",", "  404: \"Not Found\",\n  410: \"Gone\",")
   assert.ok(typeof plan !== "string", String(plan))
@@ -1410,10 +1500,12 @@ test("a line that only looks numbered is code: find is tried as written first", 
   assert.deepStrictEqual([pasted.startLine, pasted.text], [1, "B\nC"])
 })
 
-test("a step is never put inside a code block, and a stray fence does not move it", () => {
+test("a step is never put inside a code block, and a stray fence does not move it", () => 
+{
   const step = (id: string, at: number) =>
     ({ id, name: "read_file", summary: id, status: "done", at }) as ToolStepView
-  const where = (text: string, at: number) => {
+  const where = (text: string, at: number) => 
+{
     const parts = replyParts(text, [step("s", at)])
     const first = parts[0]
     return "text" in first ? first.text.length : 0
@@ -1432,7 +1524,8 @@ test("a step is never put inside a code block, and a stray fence does not move i
   assert.strictEqual(where("Plain text. More text.", 11), 11)
 })
 
-test("a find that misses shows the nearest lines as they are now, and where they differ", async () => {
+test("a find that misses shows the nearest lines as they are now, and where they differ", async () => 
+{
   const file = [
     "import { a } from \"./a\"",
     "",
@@ -1478,7 +1571,8 @@ test("a find that misses shows the nearest lines as they are now, and where they
   assert.strictEqual(result.summary, "edit_file failed · sum.ts: find is not in the file. The nearest match is line 4, where line 4 is `let sum = 0` but find has `let sum = 1`. As they are now:")
 })
 
-test("a message the user sent mid-reply shows among the steps where the model read it", () => {
+test("a message the user sent mid-reply shows among the steps where the model read it", () => 
+{
   const sent: ToolStepView[][] = []
   const steps = new ToolSteps((list) => sent.push(list))
   steps.start({ id: "0.0", name: "read_file", args: { path: "a.ts" } })
@@ -1494,21 +1588,23 @@ test("a message the user sent mid-reply shows among the steps where the model re
   assert.strictEqual(steps.steps[1].status, "done", "settling a stopped reply leaves what was said alone")
 })
 
-test("handing off a saved reply's steps leaves the next steps to show alone, with no resend of the reply", () => {
+test("handing off a saved reply's steps leaves the next steps to show alone, with no resend of the reply", () => 
+{
   const sent: ToolStepView[][] = []
   const steps = new ToolSteps((list) => sent.push(list))
   steps.start({ id: "0.0", name: "search_workspace", args: { query: "read_file" } })
   steps.finish({ id: "0.0", index: 0, mode: "native", summary: "searched", output: "hits", promptChars: 0 })
   steps.handOff()
   assert.deepStrictEqual(steps.steps, [], "the saved reply's steps are not kept for the next emission")
-  steps.review("review.1", "Reviewing the task", "running")
+  steps.start({ id: "review.1", name: "read_file", args: { path: "src/a.ts" } })
   assert.deepStrictEqual(sent[sent.length - 1].map((step) => step.id), ["review.1"])
   steps.handOff()
   steps.start({ id: "1.0", name: "read_file", args: { path: "src/a.ts" } })
   assert.deepStrictEqual(sent[sent.length - 1].map((step) => step.id), ["1.0"], "a continuation's first call shows without the review")
 })
 
-test("the hook stores the bytes a real tool produced before fitting, and counts characters and bytes apart", async () => {
+test("the hook stores the bytes a real tool produced before fitting, and counts characters and bytes apart", async () => 
+{
   const root = makeWorkspace()
   const body = Array.from({ length: 300 }, (_, index) => `export const value${index} = "éééé${"y".repeat(36)}"`).join("\n")
   fs.writeFileSync(path.join(root, "src", "big.ts"), body)
@@ -1517,7 +1613,8 @@ test("the hook stores the bytes a real tool produced before fitting, and counts 
   const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage1-hook", writer: "stage1-hook" }
   await repository.initialize()
   await repository.getList(scope)
-  try {
+  try 
+{
     const call = { name: "read_file", args: { path: "src/big.ts", start_line: 1, end_line: 300 } }
     const result = await workspaceTools(root).run(call)
     assert.strictEqual(result.integrity?.status, "complete", "the tool delivered the whole range it was asked for")
@@ -1537,13 +1634,16 @@ test("the hook stores the bytes a real tool produced before fitting, and counts 
     assert.ok(payload.storedBytes > stored!.originalChars, "four multibyte characters make four extra bytes, so the two are measured apart")
     assert.ok(payload.storedBytes > delivered.length, "storage is not the display copy")
     assert.strictEqual(payload.storageComplete, "complete", "no cap was reached at this size")
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("command stream Buffers are decoded for the model while raw bytes remain durable", async () => {
+test("command stream Buffers are decoded for the model while raw bytes remain durable", async () => 
+{
   const root = makeWorkspace()
   const utf8 = "héllo ✓ 東京\n"
   const stdout = Buffer.from(utf8, "utf8")
@@ -1577,14 +1677,16 @@ test("command stream Buffers are decoded for the model while raw bytes remain du
   assert.equal(result.output.includes("session_id=session-utf8"), true)
 })
 
-test("a command result keeps the stream references its sink named and invents no stream for them", async () => {
+test("a command result keeps the stream references its sink named and invents no stream for them", async () => 
+{
   const root = makeWorkspace()
   const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
   const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage1-stream-refs", writer: "stage1-stream-refs" }
   await repository.initialize()
   await repository.getList(scope)
-  try {
+  try 
+{
     const stdout = Buffer.from("stdout-✓-東京", "utf8")
     const stderr = Buffer.from("stderr-⚠", "utf8")
     const sink: CommandSink = { mode: "allow", run: async () => ({ ran: true, output: "printed on fd 1\n", exitCode: 0, streams: { stdout, stderr } as never, captureMode: "pipes" }) }
@@ -1604,20 +1706,24 @@ test("a command result keeps the stream references its sink named and invents no
     assert.strictEqual(outcome!.streams.find(stream => stream.stream === "stdout")?.storedBytes, stdout.length)
     assert.strictEqual(outcome!.streams.find(stream => stream.stream === "stderr")?.storedBytes, stderr.length)
     assert.strictEqual(outcome!.captureMode, "pipes", "the mode is what the tool saw, not what the store assumed")
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("the hook hands back the observation it recorded, and a retrieval is not stored as evidence content again", async () => {
+test("the hook hands back the observation it recorded, and a retrieval is not stored as evidence content again", async () => 
+{
   const root = makeWorkspace()
   const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
   const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage3-hook", writer: "stage3-hook" }
   await repository.initialize()
   await repository.getList(scope)
-  try {
+  try 
+{
     const access = await repository.evidenceAccess(scope)
     const tools = workspaceTools(root, [], { evidence: { access } })
     const read = { name: "read_file", args: { path: "src/warmer.ts" } }
@@ -1638,7 +1744,159 @@ test("the hook hands back the observation it recorded, and a retrieval is not st
     steps.start({ id: "1.0", name: "grep", args: { pattern: "foo" } })
     steps.finish({ id: "1.0", index: 1, mode: "native", name: "grep", summary: "searched for `foo`", output: "a:1", promptChars: 0 })
     assert.equal(steps.steps[1].observationId, undefined, "and none is invented for a step that has none")
-  } finally {
+  }
+ finally 
+{
+    repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("Stage 6's single-item preference is offered only when the host holds the project scope, and a refused call is recorded as an attempt", async () => 
+{
+  const root = makeWorkspace()
+  const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
+  const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage6-chat-tools", writer: "stage6-chat-tools" }
+  await repository.initialize()
+  await repository.getList(scope)
+  try 
+{
+    const access = await repository.evidenceAccess(scope)
+    assert.strictEqual(workspaceTools(root, [], { evidence: { access } }).tools.some((tool) => tool.name === "set_evidence_favourite"), false,
+      "without the project scope the preference tool is not offered, so no message can recommend it")
+    const tools = workspaceTools(root, [], { evidence: { access, favourites: await repository.favourites(scope) } })
+    assert.ok(tools.tools.some((tool) => tool.name === "set_evidence_favourite"), "with it, the tool runs on the same dispatch path as `query_evidence`")
+
+    const read = { name: "read_file", args: { path: "src/warmer.ts" } }
+    const produced = await tools.run(read)
+    const recorded = await recordToolResult({ repository, scope }, read, produced, { invocationId: "stage6-chat-read" })
+    const marked = await tools.run({ name: "set_evidence_favourite", args: { observation_id: recorded.id, favourite: true, request_id: "stage6-chat-mark" } })
+    assert.ok(marked.output.startsWith("{"), `the answer for one record is an object: ${marked.output}`)
+    assert.deepStrictEqual(JSON.parse(marked.output), { state: "changed", observation_id: recorded.id }, "the state, and nothing the model was not given")
+
+    const refused = await tools.run({ name: "set_evidence_favourite", args: { observation_id: [recorded.id], favourite: true, request_id: "stage6-chat-refused" } }, { diagnostic: { operationId: "stage6-chat-refusal" } })
+    assert.ok(refused.failed)
+    assert.strictEqual(refused.error?.executed, false, "a refused call never claims it executed")
+    const attempt = await recordToolResult({ repository, scope }, { name: "set_evidence_favourite", args: { observation_id: [recorded.id], favourite: true, request_id: "stage6-chat-refused" } }, refused, { invocationId: "stage6-chat-attempt" })
+    const storedAttempt = (await repository.projectObservations(scope, { toolName: "set_evidence_favourite" })).find((entry) => entry.observationId === attempt.id)
+    assert.ok(storedAttempt?.outcome !== undefined, "the refusal is recorded as a real attempt")
+    assert.strictEqual(storedAttempt!.outcome!.executed, false, "and as an attempt that never ran")
+  }
+ finally 
+{
+    repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+test("Stage 6's answer for one record never sends the default back", async () => 
+{
+  const root = makeWorkspace()
+  const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
+  const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage6-sparse", writer: "stage6-sparse" }
+  await repository.initialize()
+  await repository.getList(scope)
+  try 
+{
+    const access = await repository.evidenceAccess(scope)
+    const tools = workspaceTools(root, [], { evidence: { access, favourites: await repository.favourites(scope) } })
+    // A short read answers as plain text; the envelope is what carries the fields, so this record needs one.
+    fs.writeFileSync(path.join(root, "src", "big.ts"), "x".repeat(2000))
+    const read = { name: "read_file", args: { path: "src/big.ts" } }
+    const produced = await tools.run(read)
+    const recorded = await recordToolResult({ repository, scope }, read, produced, { invocationId: "stage6-sparse-read" })
+    const before = JSON.parse((await tools.run({ name: "query_evidence", args: { observation_id: recorded.id } })).output) as Record<string, unknown>
+    assert.ok(!JSON.stringify(before).includes("favourite"), "no preference is reported as a default")
+    await tools.run({ name: "set_evidence_favourite", args: { observation_id: recorded.id, favourite: true, request_id: "stage6-sparse-mark" } })
+    const held = JSON.parse((await tools.run({ name: "query_evidence", args: { observation_id: recorded.id } })).output) as Record<string, unknown>
+    assert.strictEqual(held.favourite, true, "a preference that exists is reported")
+    const released = JSON.parse((await tools.run({ name: "set_evidence_favourite", args: { observation_id: recorded.id, favourite: false, request_id: "stage6-sparse-release" } })).output) as Record<string, unknown>
+    assert.deepStrictEqual(released, { state: "changed", observation_id: recorded.id })
+    assert.ok(!JSON.stringify(released).includes("false"), "releasing it is answered with the state, not by sending `favourite: false`")
+  }
+ finally 
+{
+    repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("a command hands the hook its streams in arrival order, not as one merged tail", async () => 
+{
+  const root = makeWorkspace()
+  const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
+  const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage10-order", writer: "stage10-order" }
+  await repository.initialize()
+  await repository.getList(scope)
+  try 
+{
+    const capture = new CommandCapture({ command: "npm test", cwd: root, executionId: "exec-order", captureMode: "pipes", maxCaptureBytes: 200 })
+    capture.launch()
+    capture.record("stdout", Buffer.from("first\n"), "2026-12-06T00:00:01.000Z")
+    capture.record("stderr", Buffer.from("second\n"), "2026-12-06T00:00:02.000Z")
+    capture.record("stdout", Buffer.from("third\n"), "2026-12-06T00:00:03.000Z")
+    capture.settle({ exitCode: 0, terminationReason: "exit" })
+    const call = { name: "run_command", args: { command: "npm test" } }
+    const result = await workspaceTools(root, [], { commands: { mode: "allow", run: async () => ({ ran: true, output: "", capture: capture.facts() }) } }).run(call)
+    assert.equal(isRecordableToolResult(call, result), true, "a real run stays recordable by the hook")
+    const input = toolObservationInput({ repository, scope }, call, result, "stage10-order-1", "exec-order")
+    assert.ok(input.capture, "the hook records the capture, not a count-only summary")
+    assert.deepEqual(input.capture!.chunks.map((chunk) => [chunk.stream, chunk.seq, chunk.bytes.toString(), chunk.receivedAt]), [
+      ["stdout", 0, "first\n", "2026-12-06T00:00:01.000Z"],
+      ["stdout", 1, "third\n", "2026-12-06T00:00:03.000Z"],
+      ["stderr", 0, "second\n", "2026-12-06T00:00:02.000Z"]
+    ], "each stream keeps the order its bytes arrived in, with the time it arrived")
+    assert.equal(input.capture!.captureMode, "pipes")
+    assert.equal(input.capture!.capture.originalBytes, 19, "what arrived is recorded, apart from what the display copy shows")
+    assert.equal(input.capture!.capture.capturedBytes, 19, "the capture took every arrival it received")
+  }
+ finally 
+{
+    repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("Stage 11: the lookup counts accepted facts and recorded observations apart, and names a retrieval tool only when this reply has one", async () => 
+{
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-stage11-lookup-"))
+  fs.mkdirSync(path.join(root, "src"), { recursive: true })
+  fs.writeFileSync(path.join(root, "src", "known.ts"), "one\ntwo\nthree\n")
+  const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
+  const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage11-lookup", writer: "stage11-lookup" }
+  await repository.initialize()
+  await repository.getList(scope)
+  try 
+{
+    const access = await repository.evidenceAccess(scope)
+    const tools = workspaceTools(root, [], { todos: { repository, scope, onChanged: () => undefined, options: { registeredTools: () => ["query_evidence"] } } })
+    const read = { name: "read_file", args: { path: "src/known.ts" } }
+    const produced = await tools.run(read)
+    const recorded = await recordToolResult({ repository, scope }, read, produced, { invocationId: "stage11-lookup-read" })
+
+    const answer = JSON.parse((await tools.run({ name: "twinny_evidence_lookup", args: { path: "src/known.ts" } })).output) as Record<string, unknown>
+    assert.equal((answer.accepted_facts as { count: number }).count, 0, "no fact was proven for this path")
+    const observations = answer.recorded_observations as { count: number; items: { observationId: string; retained: string; coverage: { fromLine: number }[]; gaps: unknown[]; retrievable: boolean }[] }
+    assert.equal(observations.count, 1, "the recorded observation is still reported when facts are absent")
+    assert.ok(String(answer.statement).includes("accepted facts are absent"), "zero facts is not read as no evidence")
+    assert.equal(observations.items[0].observationId, recorded.id)
+    assert.deepEqual(observations.items[0].coverage, [{ fromLine: 1, toLine: 3 }], "the coverage reported is what the store holds")
+    assert.equal(answer.retrievable_through, "query_evidence", "named because this reply has it registered")
+
+    const second = JSON.parse((await tools.run({ name: "twinny_evidence_lookup", args: { path: "src/known.ts" } })).output) as Record<string, unknown>
+    assert.deepEqual(second.recorded_observations, answer.recorded_observations, "a repeated lookup answers from the same stored record")
+
+    // With no retrieval tool registered for the reply, the answer must not recommend one.
+    const bare = workspaceTools(root, [], { todos: { repository, scope, onChanged: () => undefined, options: { registeredTools: () => [] } } })
+    const withoutTool = JSON.parse((await bare.run({ name: "twinny_evidence_lookup", args: { path: "src/known.ts" } })).output) as Record<string, unknown>
+    assert.ok(!JSON.stringify(withoutTool).includes("query_evidence"), "no unregistered tool is named")
+    assert.equal(withoutTool.retrievable_through, undefined)
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(root, { recursive: true, force: true })
   }

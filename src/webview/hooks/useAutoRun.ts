@@ -12,7 +12,8 @@ import { StorageType, useStorageContext } from "./useStorageContext"
  * `twinny.chatToolsCommands` decides (`allow` is on). `available` is false
  * when that setting is `off`: there are no commands to run.
  */
-export const useAutoRun = (team?: TeamAgentPolicy) => {
+export const useAutoRun = (team?: TeamAgentPolicy) => 
+{
   const { context, setContext, loaded } = useStorageContext<boolean>(
     StorageType.Global,
     GLOBAL_STORAGE_KEY.autoRunCommands
@@ -20,7 +21,8 @@ export const useAutoRun = (team?: TeamAgentPolicy) => {
   const [setting, setSetting] = useState<string>("ask")
   const onRef = useRef(false)
 
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!loaded) return
     bridge
       .request(EVENT_NAME.twinnyGetConfigValue, { key: "chatToolsCommands" })
@@ -32,7 +34,8 @@ export const useAutoRun = (team?: TeamAgentPolicy) => {
   const on = available && (context ?? setting === "allow")
   onRef.current = on
 
-  const toggle = useCallback(() => {
+  const toggle = useCallback(() => 
+{
     setContext(!onRef.current)
   }, [setContext])
 

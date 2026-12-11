@@ -65,7 +65,8 @@ export const statusForKind = (kind: InferenceErrorKind): number =>
   STATUS_FOR_KIND[kind]
 
 /** What a status alone says, for a reply whose body is not the protocol's. */
-export const kindForStatus = (status: number): InferenceErrorKind => {
+export const kindForStatus = (status: number): InferenceErrorKind => 
+{
   if (status === 401 || status === 403) return "authentication"
   if (status === 404) return "model-unavailable"
   if (status === 429) return "rate-limited"
@@ -129,10 +130,13 @@ export const remoteRoutePath = (route: RemoteRoute, basePath = ""): string =>
 export const matchRemoteRoute = (
   pathname: string,
   basePath = ""
-): RemoteRouteMatch | undefined => {
+): RemoteRouteMatch | undefined => 
+{
   const clean = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname
-  for (const route of REMOTE_ROUTES) {
-    if (clean === remoteRoutePath(route, basePath)) {
+  for (const route of REMOTE_ROUTES) 
+{
+    if (clean === remoteRoutePath(route, basePath)) 
+{
       return { route, method: methodForRoute(route) }
     }
   }
@@ -148,9 +152,11 @@ export const matchRemoteRoute = (
  * fields the protocol has no place for. Reported as `inference-failure`
  * with a 4xx status so a client can tell it from a backend problem.
  */
-export class RemoteRequestError extends InferenceError {
+export class RemoteRequestError extends InferenceError 
+{
   /** `plain`: the message is the whole sentence, not a fault in the request's shape. */
-  constructor(message: string, status = 400, plain = false) {
+  constructor(message: string, status = 400, plain = false) 
+{
     super("inference-failure", plain ? message : `Invalid request: ${message}`, { status })
     this.name = "RemoteRequestError"
   }
@@ -164,7 +170,8 @@ export const isRemoteRequestError = (
 
 const MAX_ALIAS_CHARS = 128
 
-const requireRecord = (body: unknown): Record<string, unknown> => {
+const requireRecord = (body: unknown): Record<string, unknown> => 
+{
   if (!isRecord(body))
     throw new RemoteRequestError("the body must be a JSON object.")
   return body
@@ -174,21 +181,26 @@ const requireRecord = (body: unknown): Record<string, unknown> => {
 const rejectUnknownFields = (
   body: Record<string, unknown>,
   allowed: string[]
-) => {
+) => 
+{
   const unknown = Object.keys(body).filter((key) => !allowed.includes(key))
-  if (unknown.length) {
+  if (unknown.length) 
+{
     throw new RemoteRequestError(
       `unknown field${unknown.length > 1 ? "s" : ""} ${unknown.map((k) => `"${k}"`).join(", ")}.`
     )
   }
 }
 
-const requireModel = (body: Record<string, unknown>): string => {
+const requireModel = (body: Record<string, unknown>): string => 
+{
   const model = body.model
-  if (typeof model !== "string" || !model.trim()) {
+  if (typeof model !== "string" || !model.trim()) 
+{
     throw new RemoteRequestError("\"model\" must name a model alias.")
   }
-  if (model.length > MAX_ALIAS_CHARS) {
+  if (model.length > MAX_ALIAS_CHARS) 
+{
     throw new RemoteRequestError("\"model\" is too long.")
   }
   return model
@@ -197,7 +209,8 @@ const requireModel = (body: Record<string, unknown>): string => {
 const optionalString = (
   body: Record<string, unknown>,
   key: string
-): string | undefined => {
+): string | undefined => 
+{
   const value = body[key]
   if (value === undefined || value === null) return undefined
   if (typeof value !== "string")
@@ -208,10 +221,12 @@ const optionalString = (
 const optionalNumber = (
   body: Record<string, unknown>,
   key: string
-): number | undefined => {
+): number | undefined => 
+{
   const value = body[key]
   if (value === undefined || value === null) return undefined
-  if (typeof value !== "number" || !Number.isFinite(value)) {
+  if (typeof value !== "number" || !Number.isFinite(value)) 
+{
     throw new RemoteRequestError(`"${key}" must be a number.`)
   }
   return value
@@ -220,10 +235,12 @@ const optionalNumber = (
 const optionalStringList = (
   body: Record<string, unknown>,
   key: string
-): string[] | undefined => {
+): string[] | undefined => 
+{
   const value = body[key]
   if (value === undefined || value === null) return undefined
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) 
+{
     throw new RemoteRequestError(`"${key}" must be a list of strings.`)
   }
   return value as string[]
@@ -236,19 +253,24 @@ const MAX_TOOL_NAME_CHARS = 64
 const TOOL_NAME = /^[A-Za-z0-9_-]+$/
 
 /** The calls an assistant turn made, in the OpenAI shape the tool loop writes. */
-const parseMessageToolCalls = (value: unknown, index: number) => {
-  if (!Array.isArray(value)) {
+const parseMessageToolCalls = (value: unknown, index: number) => 
+{
+  if (!Array.isArray(value)) 
+{
     throw new RemoteRequestError(`message ${index}: "tool_calls" must be a list.`)
   }
-  return value.map((call) => {
-    if (!isRecord(call) || !isRecord(call.function)) {
+  return value.map((call) => 
+{
+    if (!isRecord(call) || !isRecord(call.function)) 
+{
       throw new RemoteRequestError(`message ${index} has a tool call that is not an object.`)
     }
     rejectUnknownFields(call, ["id", "type", "function"])
     rejectUnknownFields(call.function, ["name", "arguments"])
     const { id } = call
     const { name, arguments: args } = call.function
-    if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof args !== "string") {
+    if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof args !== "string") 
+{
       throw new RemoteRequestError(`message ${index} has a tool call without an id, a name or arguments.`)
     }
     return { id, type: "function" as const, function: { name, arguments: args } }
@@ -259,16 +281,21 @@ const parseMessageToolCalls = (value: unknown, index: number) => {
  * A conversation. `tools` admits what a tool conversation adds (chat
  * only): tool results, and the calls on an assistant's turn.
  */
-const parseMessages = (messages: unknown, tools = false): ChatRequest["messages"] => {
-  if (!Array.isArray(messages) || messages.length === 0) {
+const parseMessages = (messages: unknown, tools = false): ChatRequest["messages"] => 
+{
+  if (!Array.isArray(messages) || messages.length === 0) 
+{
     throw new RemoteRequestError("\"messages\" must be a non-empty list.")
   }
-  return messages.map((message, index) => {
-    if (!isRecord(message)) {
+  return messages.map((message, index) => 
+{
+    if (!isRecord(message)) 
+{
       throw new RemoteRequestError(`message ${index} must be an object.`)
     }
     const { role, content } = message
-    if (typeof role !== "string" || !ROLES.includes(role) || (role === "tool" && !tools)) {
+    if (typeof role !== "string" || !ROLES.includes(role) || (role === "tool" && !tools)) 
+{
       throw new RemoteRequestError(`message ${index} has no valid role.`)
     }
     // What a tool conversation adds, each on the one role that carries it:
@@ -279,11 +306,14 @@ const parseMessages = (messages: unknown, tools = false): ChatRequest["messages"
       ...(role === "assistant" && tools ? ["tool_calls"] : []),
       ...(role === "tool" ? ["tool_call_id"] : [])
     ])
-    if (role === "tool") {
-      if (typeof content !== "string") {
+    if (role === "tool") 
+{
+      if (typeof content !== "string") 
+{
         throw new RemoteRequestError(`message ${index} has no content.`)
       }
-      if (typeof message.tool_call_id !== "string" || !message.tool_call_id) {
+      if (typeof message.tool_call_id !== "string" || !message.tool_call_id) 
+{
         throw new RemoteRequestError(`message ${index} does not say which tool call it answers.`)
       }
       return { role, content, tool_call_id: message.tool_call_id } as unknown as ChatRequest["messages"][number]
@@ -294,7 +324,8 @@ const parseMessages = (messages: unknown, tools = false): ChatRequest["messages"
         : parseMessageToolCalls(message.tool_calls, index)
     // A turn that only made calls has nothing to say: its content is null.
     const empty = content === null || content === undefined
-    if (calls?.length ? !empty && typeof content !== "string" : typeof content !== "string" && !Array.isArray(content)) {
+    if (calls?.length ? !empty && typeof content !== "string" : typeof content !== "string" && !Array.isArray(content)) 
+{
       throw new RemoteRequestError(`message ${index} has no content.`)
     }
     return {
@@ -306,22 +337,28 @@ const parseMessages = (messages: unknown, tools = false): ChatRequest["messages"
 }
 
 /** The tools a request offers: a name, what it does, and a JSON schema for its arguments. */
-const parseTools = (value: unknown): ChatRequest["tools"] => {
+const parseTools = (value: unknown): ChatRequest["tools"] => 
+{
   if (value === undefined || value === null) return undefined
-  if (!Array.isArray(value) || value.length > MAX_TOOLS) {
+  if (!Array.isArray(value) || value.length > MAX_TOOLS) 
+{
     throw new RemoteRequestError(`"tools" must be a list of at most ${MAX_TOOLS} tools.`)
   }
-  const tools = value.map((tool, index) => {
+  const tools = value.map((tool, index) => 
+{
     if (!isRecord(tool)) throw new RemoteRequestError(`tool ${index} must be an object.`)
     rejectUnknownFields(tool, ["name", "description", "parameters"])
     const { name, description, parameters } = tool
-    if (typeof name !== "string" || !TOOL_NAME.test(name) || name.length > MAX_TOOL_NAME_CHARS) {
+    if (typeof name !== "string" || !TOOL_NAME.test(name) || name.length > MAX_TOOL_NAME_CHARS) 
+{
       throw new RemoteRequestError(`tool ${index} has no valid name.`)
     }
-    if (typeof description !== "string") {
+    if (typeof description !== "string") 
+{
       throw new RemoteRequestError(`tool "${name}" has no description.`)
     }
-    if (!isRecord(parameters)) {
+    if (!isRecord(parameters)) 
+{
       throw new RemoteRequestError(`tool "${name}" has no parameters schema.`)
     }
     return { name, description, parameters }
@@ -331,7 +368,8 @@ const parseTools = (value: unknown): ChatRequest["tools"] => {
 
 const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
-export const parseFimRequest = (input: unknown): FimRequest => {
+export const parseFimRequest = (input: unknown): FimRequest => 
+{
   const body = requireRecord(input)
   rejectUnknownFields(body, [
     "model",
@@ -353,7 +391,8 @@ export const parseFimRequest = (input: unknown): FimRequest => {
     keepAlive !== null &&
     typeof keepAlive !== "string" &&
     typeof keepAlive !== "number"
-  ) {
+  ) 
+{
     throw new RemoteRequestError("\"keepAlive\" must be a string or a number.")
   }
   return {
@@ -377,14 +416,17 @@ export const parseFimRequest = (input: unknown): FimRequest => {
   }
 }
 
-export const parseChatRequest = (input: unknown): ChatRequest => {
+export const parseChatRequest = (input: unknown): ChatRequest => 
+{
   const body = requireRecord(input)
   rejectUnknownFields(body, ["model", "messages", "strataPrefix", "maxTokens", "temperature", "tools", "think", "reasoningEffort"])
   const { think, reasoningEffort } = body
-  if (think !== undefined && think !== null && typeof think !== "boolean") {
+  if (think !== undefined && think !== null && typeof think !== "boolean") 
+{
     throw new RemoteRequestError("\"think\" must be true or false.")
   }
-  if (reasoningEffort !== undefined && reasoningEffort !== null && !REASONING_EFFORTS.includes(reasoningEffort as string)) {
+  if (reasoningEffort !== undefined && reasoningEffort !== null && !REASONING_EFFORTS.includes(reasoningEffort as string)) 
+{
     throw new RemoteRequestError(`"reasoningEffort" must be one of ${REASONING_EFFORTS.join(", ")}.`)
   }
   const strataPrefix = body.strataPrefix
@@ -394,7 +436,8 @@ export const parseChatRequest = (input: unknown): ChatRequest => {
       strataPrefix === null ||
       !Number.isInteger((strataPrefix as { messages?: unknown }).messages) ||
       ((strataPrefix as { messages: number }).messages <= 0))
-  ) {
+  ) 
+{
     throw new RemoteRequestError("\"strataPrefix.messages\" must be a positive whole number.")
   }
   const tools = parseTools(body.tools)
@@ -413,7 +456,8 @@ export const parseChatRequest = (input: unknown): ChatRequest => {
   }
 }
 
-export const parseEmbeddingRequest = (input: unknown): EmbeddingRequest => {
+export const parseEmbeddingRequest = (input: unknown): EmbeddingRequest => 
+{
   const body = requireRecord(input)
   rejectUnknownFields(body, ["model", "input"])
   const value = body.input
@@ -422,7 +466,8 @@ export const parseEmbeddingRequest = (input: unknown): EmbeddingRequest => {
     (Array.isArray(value) &&
       value.length > 0 &&
       value.every((item) => typeof item === "string"))
-  if (!valid) {
+  if (!valid) 
+{
     throw new RemoteRequestError(
       "\"input\" must be a string or a list of strings."
     )
@@ -433,8 +478,10 @@ export const parseEmbeddingRequest = (input: unknown): EmbeddingRequest => {
 export const parseRequest = (
   capability: InferenceCapability,
   input: unknown
-): FimRequest | ChatRequest | EmbeddingRequest => {
-  switch (capability) {
+): FimRequest | ChatRequest | EmbeddingRequest => 
+{
+  switch (capability) 
+{
     case "fim":
       return parseFimRequest(input)
     case "chat":
@@ -462,8 +509,10 @@ const isTeamDefaultCapability = (
   typeof value === "string" &&
   (TEAM_DEFAULT_CAPABILITIES as readonly string[]).includes(value)
 
-export const parseIdentity = (input: unknown): RemoteIdentity => {
-  if (!isRecord(input) || typeof input.key !== "string") {
+export const parseIdentity = (input: unknown): RemoteIdentity => 
+{
+  if (!isRecord(input) || typeof input.key !== "string") 
+{
     throw new InferenceError(
       "inference-failure",
       "The gateway sent no identity."
@@ -477,12 +526,15 @@ export const parseIdentity = (input: unknown): RemoteIdentity => {
   }
 }
 
-export const parseStatus = (input: unknown): RemoteStatus => {
-  if (!isRecord(input) || !Array.isArray(input.backends)) {
+export const parseStatus = (input: unknown): RemoteStatus => 
+{
+  if (!isRecord(input) || !Array.isArray(input.backends)) 
+{
     throw new InferenceError("inference-failure", "The gateway sent no status.")
   }
   const backends: RemoteBackendStatus[] = []
-  for (const entry of input.backends) {
+  for (const entry of input.backends) 
+{
     if (!isRecord(entry) || typeof entry.provider !== "string") continue
     backends.push({
       provider: entry.provider,
@@ -493,7 +545,8 @@ export const parseStatus = (input: unknown): RemoteStatus => {
     })
   }
   const models: RemoteStatus["models"] = []
-  for (const entry of Array.isArray(input.models) ? input.models : []) {
+  for (const entry of Array.isArray(input.models) ? input.models : []) 
+{
     if (
       !isRecord(entry) ||
       typeof entry.id !== "string" ||
@@ -514,11 +567,13 @@ export const parseStatus = (input: unknown): RemoteStatus => {
 }
 
 /** Only what the protocol defines survives the trip; nothing else is trusted. */
-export const parseModels = (input: unknown): InferenceModel[] => {
+export const parseModels = (input: unknown): InferenceModel[] => 
+{
   const models = isRecord(input) ? input.models : undefined
   if (!Array.isArray(models)) return []
   const parsed: InferenceModel[] = []
-  for (const entry of models) {
+  for (const entry of models) 
+{
     if (!isRecord(entry) || typeof entry.id !== "string" || !entry.id) continue
     const capabilities = Array.isArray(entry.capabilities)
       ? entry.capabilities.filter(isInferenceCapability)
@@ -547,30 +602,37 @@ export const MAX_BLOCKED_PATHS = 200
  * (ask before commands, review edits), so a newer gateway's additions
  * neither cut the developer off from their team nor loosen anything.
  */
-export const parseTeamAgentPolicy = (input: unknown): TeamAgentPolicy | undefined => {
+export const parseTeamAgentPolicy = (input: unknown): TeamAgentPolicy | undefined => 
+{
   if (!isRecord(input)) return undefined
   const agent: TeamAgentPolicy = {}
-  if (input.off !== undefined) {
+  if (input.off !== undefined) 
+{
     if (typeof input.off !== "boolean") return undefined
     if (input.off) agent.off = true
   }
-  if (input.commands !== undefined && input.commands !== null) {
+  if (input.commands !== undefined && input.commands !== null) 
+{
     if (typeof input.commands !== "string") return undefined
     agent.commands = TEAM_AGENT_COMMANDS.includes(input.commands as TeamAgentCommands)
       ? (input.commands as TeamAgentCommands)
       : "ask"
   }
-  if (input.edits !== undefined && input.edits !== null) {
+  if (input.edits !== undefined && input.edits !== null) 
+{
     if (typeof input.edits !== "string") return undefined
     agent.edits = "review"
   }
-  if (input.mcp !== undefined && input.mcp !== null) {
+  if (input.mcp !== undefined && input.mcp !== null) 
+{
     if (typeof input.mcp !== "string") return undefined
     agent.mcp = "off"
   }
-  if (input.blockedPaths !== undefined) {
+  if (input.blockedPaths !== undefined) 
+{
     const paths = input.blockedPaths
-    if (!Array.isArray(paths) || paths.length > MAX_BLOCKED_PATHS || !paths.every((p) => typeof p === "string")) {
+    if (!Array.isArray(paths) || paths.length > MAX_BLOCKED_PATHS || !paths.every((p) => typeof p === "string")) 
+{
       return undefined
     }
     const kept = [...new Set((paths as string[]).map((p) => p.trim()).filter(Boolean))]
@@ -579,13 +641,15 @@ export const parseTeamAgentPolicy = (input: unknown): TeamAgentPolicy | undefine
   return agent
 }
 
-export const parseTeam = (input: unknown): RemoteTeam => {
+export const parseTeam = (input: unknown): RemoteTeam => 
+{
   if (
     !isRecord(input) ||
     input.protocol !== 1 ||
     !isRecord(input.defaults) ||
     !Array.isArray(input.models)
-  ) {
+  ) 
+{
     throw new InferenceError(
       "inference-failure",
       "This gateway does not publish compatible team defaults. Ask your admin to update it."
@@ -593,7 +657,8 @@ export const parseTeam = (input: unknown): RemoteTeam => {
   }
   const models = parseModels(input)
   const defaults: RemoteTeam["defaults"] = {}
-  for (const [capability, alias] of Object.entries(input.defaults)) {
+  for (const [capability, alias] of Object.entries(input.defaults)) 
+{
     const validCapability =
       capability === "intent"
         ? (value: string) =>
@@ -613,7 +678,8 @@ export const parseTeam = (input: unknown): RemoteTeam => {
       !isTeamDefaultCapability(capability) ||
       typeof alias !== "string" ||
       !validCapability?.(alias)
-    ) {
+    ) 
+{
       throw new InferenceError(
         "inference-failure",
         "The gateway published an invalid team default. Ask your admin to check its configuration."
@@ -622,16 +688,20 @@ export const parseTeam = (input: unknown): RemoteTeam => {
     defaults[capability] = alias
   }
   const team: RemoteTeam = { protocol: 1, defaults, models }
-  if (input.policy !== undefined) {
-    if (!isRecord(input.policy)) {
+  if (input.policy !== undefined) 
+{
+    if (!isRecord(input.policy)) 
+{
       throw new InferenceError(
         "inference-failure",
         "The gateway published an invalid team policy. Ask your admin to check its configuration."
       )
     }
     const policy: TeamPolicy = {}
-    if (input.policy.teamOnly !== undefined) {
-      if (typeof input.policy.teamOnly !== "boolean") {
+    if (input.policy.teamOnly !== undefined) 
+{
+      if (typeof input.policy.teamOnly !== "boolean") 
+{
         throw new InferenceError(
           "inference-failure",
           "The gateway published an invalid team policy. Ask your admin to check its configuration."
@@ -639,8 +709,10 @@ export const parseTeam = (input: unknown): RemoteTeam => {
       }
       policy.teamOnly = input.policy.teamOnly
     }
-    if (input.policy.lockDefaults !== undefined) {
-      if (typeof input.policy.lockDefaults !== "boolean") {
+    if (input.policy.lockDefaults !== undefined) 
+{
+      if (typeof input.policy.lockDefaults !== "boolean") 
+{
         throw new InferenceError(
           "inference-failure",
           "The gateway published an invalid team policy. Ask your admin to check its configuration."
@@ -648,9 +720,11 @@ export const parseTeam = (input: unknown): RemoteTeam => {
       }
       policy.lockDefaults = input.policy.lockDefaults
     }
-    if (input.policy.recording !== undefined) {
+    if (input.policy.recording !== undefined) 
+{
       const routes = input.policy.recording
-      if (!Array.isArray(routes) || !routes.every(isInferenceCapability)) {
+      if (!Array.isArray(routes) || !routes.every(isInferenceCapability)) 
+{
         throw new InferenceError(
           "inference-failure",
           "The gateway published an invalid team policy. Ask your admin to check its configuration."
@@ -658,9 +732,11 @@ export const parseTeam = (input: unknown): RemoteTeam => {
       }
       if (routes.length) policy.recording = [...new Set(routes)]
     }
-    if (input.policy.peers !== undefined) {
+    if (input.policy.peers !== undefined) 
+{
       const aliases = input.policy.peers
-      if (!Array.isArray(aliases) || !aliases.every((alias) => typeof alias === "string")) {
+      if (!Array.isArray(aliases) || !aliases.every((alias) => typeof alias === "string")) 
+{
         throw new InferenceError(
           "inference-failure",
           "The gateway published an invalid team policy. Ask your admin to check its configuration."
@@ -668,8 +744,10 @@ export const parseTeam = (input: unknown): RemoteTeam => {
       }
       if (aliases.length) policy.peers = [...new Set(aliases as string[])]
     }
-    if (input.policy.systemPrompt !== undefined) {
-      if (typeof input.policy.systemPrompt !== "string") {
+    if (input.policy.systemPrompt !== undefined) 
+{
+      if (typeof input.policy.systemPrompt !== "string") 
+{
         throw new InferenceError(
           "inference-failure",
           "The gateway published an invalid team policy. Ask your admin to check its configuration."
@@ -677,9 +755,11 @@ export const parseTeam = (input: unknown): RemoteTeam => {
       }
       if (input.policy.systemPrompt.trim()) policy.systemPrompt = input.policy.systemPrompt.slice(0, 20_000)
     }
-    if (input.policy.agent !== undefined) {
+    if (input.policy.agent !== undefined) 
+{
       const agent = parseTeamAgentPolicy(input.policy.agent)
-      if (!agent) {
+      if (!agent) 
+{
         throw new InferenceError(
           "inference-failure",
           "The gateway published an invalid team policy. Ask your admin to check its configuration."
@@ -689,8 +769,10 @@ export const parseTeam = (input: unknown): RemoteTeam => {
     }
     team.policy = policy
   }
-  if (input.sharing !== undefined) {
-    if (!isRecord(input.sharing) || !Array.isArray(input.sharing.wanted) || !input.sharing.wanted.every((m) => typeof m === "string")) {
+  if (input.sharing !== undefined) 
+{
+    if (!isRecord(input.sharing) || !Array.isArray(input.sharing.wanted) || !input.sharing.wanted.every((m) => typeof m === "string")) 
+{
       throw new InferenceError(
         "inference-failure",
         "The gateway published invalid sharing details. Ask your admin to check its configuration."
@@ -702,12 +784,16 @@ export const parseTeam = (input: unknown): RemoteTeam => {
 }
 
 /** One stream line, parsed. Blank lines are skipped; junk is a protocol error. */
-export const parseFrame = (line: string): unknown | undefined => {
+export const parseFrame = (line: string): unknown | undefined => 
+{
   const trimmed = line.trim()
   if (!trimmed) return undefined
-  try {
+  try 
+{
     return JSON.parse(trimmed)
-  } catch {
+  }
+ catch 
+{
     throw new InferenceError(
       "inference-failure",
       "The gateway sent a line that is not JSON."

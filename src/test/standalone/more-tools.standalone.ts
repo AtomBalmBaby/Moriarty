@@ -14,7 +14,8 @@ import { globToRegExp, locateSymbol, readOnlyGitArgs, splitArgs } from "../../ex
 import { FileOpsSink } from "../../extension/tools/more"
 import { EditOutcome, IndexRefreshOutcome, workspaceTools } from "../../extension/tools/workspace"
 
-test("globs match relative paths; a bare pattern matches the name anywhere", () => {
+test("globs match relative paths; a bare pattern matches the name anywhere", () => 
+{
   const match = (glob: string, file: string) => globToRegExp(glob).test(file)
   assert.ok(match("*.test.ts", "src/a/b.test.ts"))
   assert.ok(match("**/*.test.ts", "b.test.ts"))
@@ -25,7 +26,8 @@ test("globs match relative paths; a bare pattern matches the name anywhere", () 
   assert.ok(match("package.json", "package.json"))
 })
 
-test("a symbol is found on the line asked for, nearby, or where it is declared", () => {
+test("a symbol is found on the line asked for, nearby, or where it is declared", () => 
+{
   const text = "import { warm } from './w'\n\nexport function warmUp() {\n  return warm()\n}\nconst warm = 1"
   assert.deepStrictEqual(locateSymbol(text, "warm", 4), { line: 3, character: 9 })
   assert.deepStrictEqual(locateSymbol(text, "warm", 2), { line: 0, character: 9 }, "nearest line when not on the one asked")
@@ -34,7 +36,8 @@ test("a symbol is found on the line asked for, nearby, or where it is declared",
   assert.strictEqual(locateSymbol(text, "cold"), undefined)
 })
 
-test("git arguments: read-only subcommands only, and settings cannot run programs", () => {
+test("git arguments: read-only subcommands only, and settings cannot run programs", () => 
+{
   assert.deepStrictEqual(splitArgs("log -3 --format=\"%h %s\" -- 'a b.ts'"), ["log", "-3", "--format=%h %s", "--", "a b.ts"])
   assert.deepStrictEqual(readOnlyGitArgs("git diff --stat"), ["diff", "--no-ext-diff", "--no-textconv", "--stat"])
   assert.deepStrictEqual(readOnlyGitArgs("status -u"), ["status", "-u"])
@@ -68,12 +71,14 @@ test("git arguments: read-only subcommands only, and settings cannot run program
     "blame --contents /etc/passwd README.md",
     "log --oneline | head -5",
     "status > out.txt"
-  ]) {
+  ]) 
+{
     assert.strictEqual(typeof readOnlyGitArgs(bad), "string", bad)
   }
 })
 
-const repo = () => {
+const repo = () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-git-"))
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" })
   git("init", "-q")
@@ -89,7 +94,8 @@ const repo = () => {
   return root
 }
 
-test("the git tool reads a real repository and refuses to change it", async () => {
+test("the git tool reads a real repository and refuses to change it", async () => 
+{
   const tools = workspaceTools(repo())
   const diff = await tools.run({ name: "git", args: { args: "diff" } })
   assert.match(diff.output, /^\$ git diff\n\(exit code 0\)\ndiff --git a\/src\/a.ts b\/src\/a.ts[\s\S]*-export const a = 1\n\+export const a = 2/)
@@ -101,7 +107,8 @@ test("the git tool reads a real repository and refuses to change it", async () =
   assert.ok(refused.failed)
 })
 
-test("find_files finds every file by glob, binaries included", async () => {
+test("find_files finds every file by glob, binaries included", async () => 
+{
   const tools = workspaceTools(repo())
   assert.strictEqual((await tools.run({ name: "find_files", args: { pattern: "*.test.ts" } })).output, "src/a.test.ts")
   assert.strictEqual((await tools.run({ name: "find_files", args: { pattern: "*.png" } })).output, "logo.png")
@@ -109,7 +116,8 @@ test("find_files finds every file by glob, binaries included", async () => {
   assert.strictEqual((await tools.run({ name: "find_files", args: { pattern: "*.rs" } })).output, "No files match.")
 })
 
-test("editor tools, rename, delete and move are offered only when there is an editor and somewhere for edits to go", () => {
+test("editor tools, rename, delete and move are offered only when there is an editor and somewhere for edits to go", () => 
+{
   const names = (tools: ReturnType<typeof workspaceTools>) => tools.tools.map((t) => t.name)
   const root = repo()
   assert.deepStrictEqual(names(workspaceTools(root)), ["list_dir", "find_files", "read_file", "grep", "find_symbol", "git", "repair_tool_call"])
@@ -129,7 +137,8 @@ test("editor tools, rename, delete and move are offered only when there is an ed
   ])
 })
 
-test("edit_file is not offered; a call to it is refused with the tools that are, and edit_lines is among them", async () => {
+test("edit_file is not offered; a call to it is refused with the tools that are, and edit_lines is among them", async () => 
+{
   const root = repo()
   const noop = async () => ({ ok: true, message: "" })
   const tools = workspaceTools(root, [], {
@@ -142,7 +151,8 @@ test("edit_file is not offered; a call to it is refused with the tools that are,
   assert.match(refused.output, /edit_lines/)
 })
 
-test("read_file obeys the configured line cap and advertises it", async () => {
+test("read_file obeys the configured line cap and advertises it", async () => 
+{
   const root = repo()
   const file = path.join(root, "src", "many-lines.ts")
   fs.writeFileSync(file, Array.from({ length: 250 }, (_, i) => `line ${i + 1}`).join("\n") + "\n")
@@ -158,7 +168,8 @@ test("read_file obeys the configured line cap and advertises it", async () => {
   assert.doesNotMatch(desc ?? "", /refused|longer than/)
 })
 
-test("grep tries the pattern as plain text when it matches nothing as a regex", async () => {
+test("grep tries the pattern as plain text when it matches nothing as a regex", async () => 
+{
   const root = repo()
   fs.writeFileSync(path.join(root, "keys.json"), "{ \"key\": \"ctrl+i\", \"call\": \"f(x)\" }\n")
   const tools = workspaceTools(root)
@@ -183,7 +194,8 @@ const fileOpsTools = (root: string, ops: FileOpsSink) =>
 const failureNote = (reason: string) =>
   ` Saved, but the search index could not be refreshed (${reason}); the change is complete and must not be repeated.`
 
-test("move_file prints the moved file's hash only when the sink gives one", async () => {
+test("move_file prints the moved file's hash only when the sink gives one", async () => 
+{
   const root = repo()
   const hash = await fingerprintContent(fs.readFileSync(path.join(root, "src", "a.ts"), "utf8"))
   const run = async (extra: Partial<EditOutcome>) => (await fileOpsTools(root, {
@@ -194,7 +206,8 @@ test("move_file prints the moved file's hash only when the sink gives one", asyn
   assert.strictEqual((await run({})).output, "Moved src/a.ts to src/b.ts.", "a sink that read nothing back leaves the line out")
 })
 
-test("delete_file reports a failed index refresh as a completed change and tells the model not to repeat it", async () => {
+test("delete_file reports a failed index refresh as a completed change and tells the model not to repeat it", async () => 
+{
   const root = repo()
   const reason = "src/a.ts: could not be indexed"
   const tools = fileOpsTools(root, {
@@ -207,7 +220,8 @@ test("delete_file reports a failed index refresh as a completed change and tells
   assert.strictEqual(deleted.summary, "deleted `src/a.ts`", "the step line does not claim the index agreed")
 })
 
-test("move_file reports a failed index refresh the same way", async () => {
+test("move_file reports a failed index refresh the same way", async () => 
+{
   const root = repo()
   const reason = "the database is busy"
   const tools = fileOpsTools(root, {
@@ -220,9 +234,11 @@ test("move_file reports a failed index refresh the same way", async () => {
   assert.strictEqual(moved.summary, "moved `src/a.ts` → `src/b.ts`", "the step line does not claim the index agreed")
 })
 
-test("a synced or skipped refresh leaves delete_file and move_file output as it was", async () => {
+test("a synced or skipped refresh leaves delete_file and move_file output as it was", async () => 
+{
   const root = repo()
-  const run = async (indexRefresh?: IndexRefreshOutcome) => {
+  const run = async (indexRefresh?: IndexRefreshOutcome) => 
+{
     const tools = fileOpsTools(root, {
       remove: async () => ({ ok: true, message: "Deleted src/a.ts.", indexRefresh }),
       move: async () => ({ ok: true, message: "Moved src/a.ts to src/b.ts.", indexRefresh })
@@ -264,7 +280,8 @@ const renameTools = (
 
 const renamedMessage = "Renamed to b: 3 changes in src/a.ts, src/b.ts, saved."
 
-test("rename_symbol prints the whole-file hash of every file the rename reached", async () => {
+test("rename_symbol prints the whole-file hash of every file the rename reached", async () => 
+{
   const root = repo()
   const hashA = await fingerprintContent(fs.readFileSync(path.join(root, "src", "a.ts"), "utf8"))
   const hashB = await fingerprintContent("renamed b\n")
@@ -282,12 +299,14 @@ test("rename_symbol prints the whole-file hash of every file the rename reached"
   assert.strictEqual(renamed.summary, "renamed `a` → `b` · 2 files", "the step line is as it was")
 })
 
-test("the rename hash lines stop at 20 files and say how many more there are", async () => {
+test("the rename hash lines stop at 20 files and say how many more there are", async () => 
+{
   const root = repo()
   const hash = await fingerprintContent("renamed\n")
   const files: string[] = []
   const fileHashes: Record<string, string> = {}
-  for (let i = 0; i < 25; i++) {
+  for (let i = 0; i < 25; i++) 
+{
     const name = `src/f${i}.ts`
     files.push(name)
     fileHashes[name] = hash
@@ -301,7 +320,8 @@ test("the rename hash lines stop at 20 files and say how many more there are", a
   assert.strictEqual(lines[21], "… and 5 more files")
 })
 
-test("a rename whose refresh failed is still the change, with the failure sentence after its hashes", async () => {
+test("a rename whose refresh failed is still the change, with the failure sentence after its hashes", async () => 
+{
   const root = repo()
   const hash = await fingerprintContent("renamed\n")
   const reason = "src/a.ts: could not be indexed"
@@ -316,7 +336,8 @@ test("a rename whose refresh failed is still the change, with the failure senten
   assert.strictEqual(renamed.output, `${renamedMessage}\ncontent_hash(src/a.ts): ${hash}${failureNote(reason)}`)
 })
 
-test("a rename with no hashes and no failed refresh answers exactly as it did before", async () => {
+test("a rename with no hashes and no failed refresh answers exactly as it did before", async () => 
+{
   const root = repo()
   const run = async (extra: Partial<EditOutcome & { files?: string[]; fileHashes?: Record<string, string> }>) =>
     (await renameTools(root, { ok: true, message: renamedMessage, ...extra })

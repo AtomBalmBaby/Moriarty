@@ -25,21 +25,26 @@ const server = (
 let nextId = 0
 const makeId = () => `id-${++nextId}`
 
-suite("Provider discovery", () => {
-  suite("candidates", () => {
-    test("covers every local server, Ollama first", () => {
+suite("Provider discovery", () => 
+{
+  suite("candidates", () => 
+{
+    test("covers every local server, Ollama first", () => 
+{
       const providers = DEFAULT_LOCAL_CANDIDATES.map((c) => c.provider)
       assert.strictEqual(providers[0], API_PROVIDERS.Ollama)
       for (const p of [
         API_PROVIDERS.LMStudio,
         API_PROVIDERS.LlamaCpp,
         API_PROVIDERS.OpenAICompatible
-      ]) {
+      ]) 
+{
         assert.ok(providers.includes(p), `missing ${p}`)
       }
     })
 
-    test("a configured Ollama on a custom port is tried in addition", () => {
+    test("a configured Ollama on a custom port is tried in addition", () => 
+{
       const extra = {
         provider: API_PROVIDERS.Ollama,
         apiHostname: "localhost",
@@ -51,7 +56,8 @@ suite("Provider discovery", () => {
       assert.strictEqual(list.length, DEFAULT_LOCAL_CANDIDATES.length + 1)
     })
 
-    test("a configured Ollama on the default port replaces the default", () => {
+    test("a configured Ollama on the default port replaces the default", () => 
+{
       const extra = {
         provider: API_PROVIDERS.Ollama,
         apiHostname: "localhost",
@@ -63,7 +69,8 @@ suite("Provider discovery", () => {
       assert.strictEqual(list[0].provider, API_PROVIDERS.Ollama)
     })
 
-    test("two entries on the same port collapse to the preferred one", () => {
+    test("two entries on the same port collapse to the preferred one", () => 
+{
       const llama = server({
         provider: API_PROVIDERS.LlamaCpp,
         label: "llama.cpp",
@@ -78,8 +85,10 @@ suite("Provider discovery", () => {
     })
   })
 
-  suite("providersForServer", () => {
-    test("makes one provider per job the server has a model for", () => {
+  suite("providersForServer", () => 
+{
+    test("makes one provider per job the server has a model for", () => 
+{
       const providers = providersForServer(server(), makeId)
       assert.deepStrictEqual(
         providers.map((p) => [p.type, p.modelName]),
@@ -92,7 +101,8 @@ suite("Provider discovery", () => {
       )
     })
 
-    test("uses the server's own routes for each job", () => {
+    test("uses the server's own routes for each job", () => 
+{
       const providers = providersForServer(server(), makeId)
       const byType = Object.fromEntries(providers.map((p) => [p.type, p]))
       assert.strictEqual(byType.chat.apiPath, "/v1")
@@ -103,7 +113,8 @@ suite("Provider discovery", () => {
       assert.strictEqual(byType.fim.label, "Ollama FIM")
     })
 
-    test("LM Studio gets OpenAI-style routes", () => {
+    test("LM Studio gets OpenAI-style routes", () => 
+{
       const providers = providersForServer(
         server({
           provider: API_PROVIDERS.LMStudio,
@@ -117,7 +128,8 @@ suite("Provider discovery", () => {
       assert.strictEqual(fim?.apiPort, 1234)
     })
 
-    test("leaves a job out rather than guess a wrong model", () => {
+    test("leaves a job out rather than guess a wrong model", () => 
+{
       const providers = providersForServer(
         server({ models: ["llama3:latest"] }),
         makeId
@@ -128,7 +140,8 @@ suite("Provider discovery", () => {
       )
     })
 
-    test("an embedding-only server backs only embeddings", () => {
+    test("an embedding-only server backs only embeddings", () => 
+{
       const providers = providersForServer(
         server({ models: ["nomic-embed-text:latest"] }),
         makeId
@@ -139,16 +152,19 @@ suite("Provider discovery", () => {
       )
     })
 
-    test("every provider gets a distinct id", () => {
+    test("every provider gets a distinct id", () => 
+{
       const ids = providersForServer(server(), makeId).map((p) => p.id)
       assert.strictEqual(new Set(ids).size, ids.length)
     })
   })
 
-  suite("pickModel", () => {
+  suite("pickModel", () => 
+{
     const models = ["nomic-embed-text", "llama3", "codellama:7b-code"]
 
-    test("lenient picking always returns something for a job", () => {
+    test("lenient picking always returns something for a job", () => 
+{
       assert.strictEqual(pickModel(models, "chat"), "llama3")
       assert.strictEqual(pickModel(models, "fim"), "codellama:7b-code")
       assert.strictEqual(pickModel(models, "embedding"), "nomic-embed-text")
@@ -156,7 +172,8 @@ suite("Provider discovery", () => {
       assert.strictEqual(pickModel(["llama3"], "embedding"), "llama3")
     })
 
-    test("chat prefers an instruct model over a base code model", () => {
+    test("chat prefers an instruct model over a base code model", () => 
+{
       const list = ["codellama:7b-code", "llama3.2:latest", "codellama:7b-instruct"]
       assert.strictEqual(pickModel(list, "chat"), "codellama:7b-instruct")
       assert.strictEqual(pickModelStrict(list, "chat"), "codellama:7b-instruct")
@@ -167,7 +184,8 @@ suite("Provider discovery", () => {
       assert.strictEqual(pickModel(["codellama:7b-code"], "chat"), "codellama:7b-code")
     })
 
-    test("strict picking returns nothing when no model fits", () => {
+    test("strict picking returns nothing when no model fits", () => 
+{
       assert.strictEqual(pickModelStrict(["llama3"], "fim"), undefined)
       assert.strictEqual(pickModelStrict(["llama3"], "embedding"), undefined)
       assert.strictEqual(pickModelStrict(["nomic-embed-text"], "chat"), undefined)

@@ -39,7 +39,8 @@ interface PairFormProps {
   onCancel: () => void
 }
 
-const PairForm = ({ onDone, onCancel }: PairFormProps) => {
+const PairForm = ({ onDone, onCancel }: PairFormProps) => 
+{
   const { t } = useTranslation()
   const { pairDevice } = useDevices()
   const [code, setCode] = useState("")
@@ -47,16 +48,20 @@ const PairForm = ({ onDone, onCancel }: PairFormProps) => {
   const [pairing, setPairing] = useState(false)
   const [error, setError] = useState<string | undefined>()
 
-  const submit = async (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => 
+{
     e.preventDefault()
     if (!code.trim() || pairing) return
     setPairing(true)
     setError(undefined)
     const result = await pairDevice(code, name.trim() || undefined)
     setPairing(false)
-    if (result.success) {
+    if (result.success) 
+{
       onDone(result.device)
-    } else {
+    }
+ else 
+{
       setError(result.error || t("unknown-error"))
     }
   }
@@ -71,7 +76,8 @@ const PairForm = ({ onDone, onCancel }: PairFormProps) => {
           value={code}
           placeholder={t("pairing-code-placeholder")}
           autofocus
-          onInput={(e) => {
+          onInput={(e) => 
+{
             setError(undefined)
             setCode(valueOf(e))
           }}
@@ -122,7 +128,8 @@ interface DeviceCardProps {
  * you: a job it is set up for, the job it is active for, and the ones it
  * could take on. Providers behind them are created and switched from here.
  */
-const DeviceCard = ({ device, jobs, onUse, onRefresh, onRemove }: DeviceCardProps) => {
+const DeviceCard = ({ device, jobs, onUse, onRefresh, onRemove }: DeviceCardProps) => 
+{
   const { t } = useTranslation()
   const [confirming, setConfirming] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
@@ -141,13 +148,15 @@ const DeviceCard = ({ device, jobs, onUse, onRefresh, onRemove }: DeviceCardProp
         .join(" · ")
     : device.error || t(`device-${device.state}`)
 
-  const refresh = async () => {
+  const refresh = async () => 
+{
     setRefreshing(true)
     await onRefresh()
     setRefreshing(false)
   }
 
-  const chipTitle = (type: ProviderType) => {
+  const chipTitle = (type: ProviderType) => 
+{
     const job = jobs[type]
     const name = t(`type-${type}`)
     if (job.state === "active") return t("device-job-active", { job: name })
@@ -204,7 +213,8 @@ const DeviceCard = ({ device, jobs, onUse, onRefresh, onRemove }: DeviceCardProp
       </div>
 
       <div className={styles.jobChips}>
-        {PROVIDER_TYPES.map((type) => {
+        {PROVIDER_TYPES.map((type) => 
+{
           const job = jobs[type]
           return (
             <button
@@ -233,7 +243,8 @@ const DeviceCard = ({ device, jobs, onUse, onRefresh, onRemove }: DeviceCardProp
           </VSCodeButton>
           <VSCodeButton
             appearance="primary"
-            onClick={() => {
+            onClick={() => 
+{
               setConfirming(false)
               onRemove()
             }}
@@ -246,7 +257,8 @@ const DeviceCard = ({ device, jobs, onUse, onRefresh, onRemove }: DeviceCardProp
   )
 }
 
-const formatCountdown = (expiresAt: number, now: number) => {
+const formatCountdown = (expiresAt: number, now: number) => 
+{
   const seconds = Math.max(0, Math.round((expiresAt - now) / 1000))
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
 }
@@ -255,7 +267,8 @@ const formatCountdown = (expiresAt: number, now: number) => {
  * This computer as a node. Start sharing, hand out a pairing code, see who
  * is paired; all without leaving the editor.
  */
-const HostCard = () => {
+const HostCard = () => 
+{
   const { t } = useTranslation()
   const { host, startHost, stopHost, newPairingCode, removeTrustedPeer } =
     useHost()
@@ -265,7 +278,8 @@ const HostCard = () => {
   const [now, setNow] = useState(Date.now())
 
   // A ticking countdown while a code is showing.
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!host?.pairingExpiresAt) return
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
@@ -273,19 +287,24 @@ const HostCard = () => {
 
   if (!host) return null
 
-  const run = async (action: () => Promise<P2pHostStatus | undefined>) => {
+  const run = async (action: () => Promise<P2pHostStatus | undefined>) => 
+{
     setBusy(true)
     await action()
     setBusy(false)
   }
 
-  const copy = async () => {
+  const copy = async () => 
+{
     if (!host.pairingCode) return
-    try {
+    try 
+{
       await navigator.clipboard.writeText(host.pairingCode)
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
-    } catch {
+    }
+ catch 
+{
       // Selecting the code by hand still works.
     }
   }
@@ -451,7 +470,8 @@ interface DevicesSectionProps {
  * away until it is in use, so people who never pair anything do not scroll
  * past it.
  */
-export const DevicesSection = ({ onUse, jobsFor }: DevicesSectionProps) => {
+export const DevicesSection = ({ onUse, jobsFor }: DevicesSectionProps) => 
+{
   const { t } = useTranslation()
   const { devices, refreshDevice, removeDevice } = useDevices()
   const { host } = useHost()
@@ -479,7 +499,8 @@ export const DevicesSection = ({ onUse, jobsFor }: DevicesSectionProps) => {
           appearance="icon"
           title={t("add-device")}
           aria-label={t("add-device")}
-          onClick={() => {
+          onClick={() => 
+{
             setToggled(true)
             setAdding(true)
           }}

@@ -29,7 +29,8 @@ export type SendAction = "send" | "compile" | "ignore"
 export const sendButtonAction = (
   event: PointerModifiers,
   options: { mac: boolean; compilerEnabled: boolean; compiling: boolean }
-): SendAction => {
+): SendAction => 
+{
   if (!isCompileGesture(event, options.mac) || !options.compilerEnabled) return "send"
   return options.compiling ? "ignore" : "compile"
 }
@@ -62,7 +63,8 @@ export type CompiledDraftDecision =
 export const decideCompiledDraft = (
   pending: PendingCompilation,
   composer: ComposerState
-): CompiledDraftDecision => {
+): CompiledDraftDecision => 
+{
   if (composer.latestRequestId !== pending.requestId) return { action: "discard", reason: "superseded" }
   if (composer.conversationId !== pending.conversationId) return { action: "discard", reason: "conversation-changed" }
   if (!composer.text.trim()) return { action: "discard", reason: "cleared" }
@@ -71,7 +73,8 @@ export const decideCompiledDraft = (
 }
 
 /** Plain text as composer paragraphs, escaped for the editor's HTML input. */
-export const textToComposerHtml = (text: string): string => {
+export const textToComposerHtml = (text: string): string => 
+{
   const escape = (value: string) =>
     value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
   return text

@@ -14,7 +14,8 @@ export interface SigningKeys {
   publicKeyRaw: string
 }
 
-export const generateSigningKeys = (): SigningKeys => {
+export const generateSigningKeys = (): SigningKeys => 
+{
   const { privateKey, publicKey } = generateKeyPairSync("ed25519")
   const spki = publicKey.export({ format: "der", type: "spki" }) as Buffer
   return {
@@ -38,7 +39,8 @@ export interface IssueRequest {
 let counter = 0
 const newId = () => `lic_${(++counter).toString(16).padStart(16, "0")}`
 
-export const buildClaims = (request: IssueRequest): LicenseClaims => {
+export const buildClaims = (request: IssueRequest): LicenseClaims => 
+{
   const issuedAt = request.issuedAt ?? new Date()
   const expiresAt = request.expiresAt ?? new Date(issuedAt.getTime() + (request.validDays ?? 365) * 86_400_000)
   return parseLicenseClaims({
@@ -53,13 +55,15 @@ export const buildClaims = (request: IssueRequest): LicenseClaims => {
   })
 }
 
-export const signLicense = (claims: LicenseClaims, privateKeyPem: string): string => {
+export const signLicense = (claims: LicenseClaims, privateKeyPem: string): string => 
+{
   const payload = Buffer.from(JSON.stringify(claims), "utf8")
   const signature = sign(null, payload as NodeJS.ArrayBufferView, privateKeyPem)
   return `${LICENSE_TOKEN_PREFIX}.${base64url.encode(payload)}.${base64url.encode(signature)}`
 }
 
-export const issueLicense = (request: IssueRequest, privateKeyPem: string): { token: string; claims: LicenseClaims } => {
+export const issueLicense = (request: IssueRequest, privateKeyPem: string): { token: string; claims: LicenseClaims } => 
+{
   const claims = buildClaims(request)
   return { token: signLicense(claims, privateKeyPem), claims }
 }

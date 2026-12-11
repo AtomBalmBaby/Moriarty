@@ -10,7 +10,8 @@ import { bridge, emit, useServerState } from "../messaging"
 const EMPTY: P2pDeviceStatus[] = []
 
 /** The paired P2P devices, kept fresh by the extension's status pushes. */
-export const useDevices = () => {
+export const useDevices = () => 
+{
   const { data, isLoading, refetch } = useServerState(
     P2P_EVENT_NAME.getDevices,
     EMPTY
@@ -34,7 +35,8 @@ export const useDevices = () => {
 }
 
 /** This machine as a node, and the switches that drive it. */
-export const useHost = () => {
+export const useHost = () => 
+{
   const { data, isLoading, refetch } = useServerState(P2P_EVENT_NAME.getHost)
   const call = (
     request: () => Promise<P2pHostStatus>

@@ -10,8 +10,10 @@ import { MAX_FRAME_BYTES } from "./protocol"
 
 export const FRAME_DELIMITER = "\n"
 
-export class FrameTooLargeError extends Error {
-  constructor(limit: number) {
+export class FrameTooLargeError extends Error 
+{
+  constructor(limit: number) 
+{
     super(`Peer sent a frame larger than ${limit} bytes`)
     this.name = "FrameTooLargeError"
   }
@@ -20,34 +22,40 @@ export class FrameTooLargeError extends Error {
 export const encodeFrame = (frame: unknown): string =>
   JSON.stringify(frame) + FRAME_DELIMITER
 
-export class FrameDecoder {
+export class FrameDecoder 
+{
   private _pending: Buffer[] = []
   private _pendingBytes = 0
 
-  constructor(private readonly _maxBytes = MAX_FRAME_BYTES) {}
+  constructor(private readonly _maxBytes = MAX_FRAME_BYTES) 
+{}
 
   /**
    * Feed bytes in; get every complete frame out, parsed. Lines that are not
    * JSON objects are skipped rather than thrown, since one bad line from a
    * peer should not take the connection down.
    */
-  public push(chunk: Buffer | string): unknown[] {
+  public push(chunk: Buffer | string): unknown[] 
+{
     const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk
     const frames: unknown[] = []
 
     let start = 0
     let newline = bytes.indexOf(FRAME_DELIMITER, start)
-    while (newline !== -1) {
+    while (newline !== -1) 
+{
       const line = this.take(bytes.subarray(start, newline))
       if (line !== undefined) frames.push(line)
       start = newline + 1
       newline = bytes.indexOf(FRAME_DELIMITER, start)
     }
 
-    if (start < bytes.length) {
+    if (start < bytes.length) 
+{
       const rest = bytes.subarray(start)
       this._pendingBytes += rest.length
-      if (this._pendingBytes > this._maxBytes) {
+      if (this._pendingBytes > this._maxBytes) 
+{
         this.reset()
         throw new FrameTooLargeError(this._maxBytes)
       }
@@ -57,14 +65,17 @@ export class FrameDecoder {
     return frames
   }
 
-  public reset() {
+  public reset() 
+{
     this._pending = []
     this._pendingBytes = 0
   }
 
-  private take(tail: Buffer): unknown | undefined {
+  private take(tail: Buffer): unknown | undefined 
+{
     const total = this._pendingBytes + tail.length
-    if (total > this._maxBytes) {
+    if (total > this._maxBytes) 
+{
       this.reset()
       throw new FrameTooLargeError(this._maxBytes)
     }
@@ -75,12 +86,15 @@ export class FrameDecoder {
 
     const trimmed = line.trim()
     if (!trimmed) return undefined
-    try {
+    try 
+{
       const parsed: unknown = JSON.parse(trimmed)
       return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
         ? parsed
         : undefined
-    } catch {
+    }
+ catch 
+{
       return undefined
     }
   }

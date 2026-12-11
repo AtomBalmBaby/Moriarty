@@ -13,7 +13,8 @@ export interface ScrollGeometry {
 export const geometryOf = (
   scroller: HTMLElement,
   subject: Element | null = scroller.querySelector("[data-live-operation-id]")
-): ScrollGeometry => {
+): ScrollGeometry => 
+{
   const viewport = scroller.getBoundingClientRect()
   const measured = subject?.getBoundingClientRect()
   return {

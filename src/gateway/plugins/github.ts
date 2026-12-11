@@ -102,7 +102,8 @@ export const appJwt = (
   appId: string,
   privateKey: string,
   nowMs: number
-): string => {
+): string => 
+{
   const now = Math.floor(nowMs / 1000)
   const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }))
   const payload = base64url(
@@ -111,9 +112,12 @@ export const appJwt = (
   const signer = createSign("RSA-SHA256")
   signer.update(`${header}.${payload}`)
   let signature: Buffer
-  try {
+  try 
+{
     signature = signer.sign(privateKey)
-  } catch (error) {
+  }
+ catch (error) 
+{
     throw new PluginError(
       `The private key cannot sign: ${messageOf(error)}`,
       400
@@ -122,7 +126,8 @@ export const appJwt = (
   return `${header}.${payload}.${base64url(signature)}`
 }
 
-const checkStateOfRun = (status: string, conclusion: string): CheckState => {
+const checkStateOfRun = (status: string, conclusion: string): CheckState => 
+{
   if (status !== "COMPLETED") return "pending"
   return conclusion === "SUCCESS" ||
     conclusion === "NEUTRAL" ||
@@ -164,11 +169,13 @@ const fileStatus = (value: string): PullFile["status"] =>
         : "modified"
 
 /** One pull from the GraphQL answer. Missing fields degrade to "unknown", never throw. */
-const toPull = (repo: string, node: Record<string, unknown>): PullSummary => {
+const toPull = (repo: string, node: Record<string, unknown>): PullSummary => 
+{
   const commit = rec(rec(arr(rec(node.commits).nodes)[0]).commit)
   const rollupNode = rec(commit.statusCheckRollup)
   const checkRuns: PullCheck[] = arr(rec(rollupNode.contexts).nodes).map(
-    (entry) => {
+    (entry) => 
+{
       const context = rec(entry)
       return context.__typename === "CheckRun"
         ? {
@@ -208,10 +215,12 @@ const toPull = (repo: string, node: Record<string, unknown>): PullSummary => {
 }
 
 /** Each reviewer's latest approve/request-changes, whoever is still asked, and the branch's rule. */
-const approvalsOf = (node: Record<string, unknown>): PullApprovals => {
+const approvalsOf = (node: Record<string, unknown>): PullApprovals => 
+{
   const approved: string[] = []
   const changes: string[] = []
-  for (const entry of arr(rec(node.latestOpinionatedReviews).nodes)) {
+  for (const entry of arr(rec(node.latestOpinionatedReviews).nodes)) 
+{
     const review = rec(entry)
     const login = str(rec(review.author).login)
     if (!login) continue
@@ -219,7 +228,8 @@ const approvalsOf = (node: Record<string, unknown>): PullApprovals => {
     else if (review.state === "CHANGES_REQUESTED") changes.push(login)
   }
   const pending = arr(rec(node.reviewRequests).nodes)
-    .map((entry) => {
+    .map((entry) => 
+{
       const who = rec(rec(entry).requestedReviewer)
       return who.__typename === "Team" ? "a team" : str(who.login)
     })
@@ -233,7 +243,8 @@ interface CachedToken {
   expiresAt: number
 }
 
-export class GitHubForge implements Forge {
+export class GitHubForge implements Forge 
+{
   private readonly _installations = new Map<string, number>()
   private readonly _tokens = new Map<number, CachedToken>()
   /** Repositories whose host refused the reviewer detail; listed plainly from then on. */
@@ -244,30 +255,36 @@ export class GitHubForge implements Forge {
   constructor(
     private readonly _store: RepoStore,
     private readonly _context: PluginContext
-  ) {}
+  ) 
+{}
 
-  private get baseUrl(): string {
+  private get baseUrl(): string 
+{
     return baseUrlOf(this._store, GITHUB_URL)
   }
 
   /** api.github.com for the public site; `<host>/api/v3` on GitHub Enterprise. */
-  private get restUrl(): string {
+  private get restUrl(): string 
+{
     return this.baseUrl === GITHUB_URL
       ? "https://api.github.com"
       : `${this.baseUrl}/api/v3`
   }
 
-  private get graphqlUrl(): string {
+  private get graphqlUrl(): string 
+{
     return this.baseUrl === GITHUB_URL
       ? "https://api.github.com/graphql"
       : `${this.baseUrl}/api/graphql`
   }
 
-  public repoUrl(fullName: string): string {
+  public repoUrl(fullName: string): string 
+{
     return `${this.baseUrl}/${fullName}`
   }
 
-  private app(): AppSettings | undefined {
+  private app(): AppSettings | undefined 
+{
     const app = rec(this._store.settings().app)
     return typeof app.appId === "string" && typeof app.privateKey === "string"
       ? {
@@ -279,11 +296,13 @@ export class GitHubForge implements Forge {
       : undefined
   }
 
-  public hasAppAuth(): boolean {
+  public hasAppAuth(): boolean 
+{
     return this.app() !== undefined
   }
 
-  public status(): GitHubStatus {
+  public status(): GitHubStatus 
+{
     const app = this.app()
     return {
       baseUrl: this.baseUrl,
@@ -306,7 +325,8 @@ export class GitHubForge implements Forge {
     signal: AbortSignal,
     what: string,
     init: { method?: string } = {}
-  ): Promise<Record<string, unknown>> {
+  ): Promise<Record<string, unknown>> 
+{
     const response = await this._context.fetch(`${this.restUrl}${route}`, {
       method: init.method ?? "GET",
       headers: {
@@ -326,7 +346,8 @@ export class GitHubForge implements Forge {
     token: string,
     signal: AbortSignal,
     what: string
-  ): Promise<Record<string, unknown>> {
+  ): Promise<Record<string, unknown>> 
+{
     const response = await this._context.fetch(this.graphqlUrl, {
       method: "POST",
       headers: {
@@ -352,8 +373,10 @@ export class GitHubForge implements Forge {
   }
 
   /** The token to read a repository with: its own, or the App's for its installation. */
-  private async tokenFor(repo: RepoRecord, signal: AbortSignal): Promise<string> {
-    if (repo.auth === "token") {
+  private async tokenFor(repo: RepoRecord, signal: AbortSignal): Promise<string> 
+{
+    if (repo.auth === "token") 
+{
       if (!repo.token)
         throw new PluginError(`${repo.fullName} has no token.`, 409)
       return repo.token
@@ -365,7 +388,8 @@ export class GitHubForge implements Forge {
         409
       )
     let installation = this._installations.get(repo.fullName.toLowerCase())
-    if (installation === undefined) {
+    if (installation === undefined) 
+{
       const answer = await this.rest(
         `/repos/${repo.fullName}/installation`,
         appJwt(app.appId, app.privateKey, this._context.now()),
@@ -387,7 +411,8 @@ export class GitHubForge implements Forge {
     app: AppSettings,
     installation: number,
     signal: AbortSignal
-  ): Promise<string> {
+  ): Promise<string> 
+{
     const cached = this._tokens.get(installation)
     if (cached && cached.expiresAt - TOKEN_MARGIN_MS > this._context.now())
       return cached.token
@@ -411,14 +436,17 @@ export class GitHubForge implements Forge {
     return token
   }
 
-  public async whoAmI(repo: RepoRecord, signal: AbortSignal): Promise<string | undefined> {
+  public async whoAmI(repo: RepoRecord, signal: AbortSignal): Promise<string | undefined> 
+{
     if (repo.auth !== "token" || !repo.token) return undefined
     return str(rec(await this.rest("/user", repo.token, signal, "Asking GitHub who the token is")).login) || undefined
   }
 
-  public async listRepos(token: string, signal: AbortSignal): Promise<string[]> {
+  public async listRepos(token: string, signal: AbortSignal): Promise<string[]> 
+{
     const names: string[] = []
-    for (let page = 1; names.length < MAX_LISTED_REPOS; page++) {
+    for (let page = 1; names.length < MAX_LISTED_REPOS; page++) 
+{
       const answer = arr(await this.rest(`/user/repos?per_page=100&sort=updated&page=${page}`, token, signal, "Listing what the token can read"))
       names.push(...answer.map((entry) => str(rec(entry).full_name)).filter(Boolean))
       if (answer.length < 100) break
@@ -426,14 +454,16 @@ export class GitHubForge implements Forge {
     return names.slice(0, MAX_LISTED_REPOS)
   }
 
-  public tokenKind(token: string): string | undefined {
+  public tokenKind(token: string): string | undefined 
+{
     if (token.startsWith("github_pat_")) return "fine-grained"
     if (token.startsWith("ghp_")) return "classic"
     if (token.startsWith("gho_") || token.startsWith("ghu_")) return "OAuth"
     return undefined
   }
 
-  public async checkRepo(repo: RepoRecord, signal: AbortSignal): Promise<string> {
+  public async checkRepo(repo: RepoRecord, signal: AbortSignal): Promise<string> 
+{
     const token = await this.tokenFor(repo, signal)
     const answer = await this.rest(
       `/repos/${repo.fullName}`,
@@ -447,18 +477,25 @@ export class GitHubForge implements Forge {
   public async listPulls(
     repo: RepoRecord,
     signal: AbortSignal
-  ): Promise<PullSummary[]> {
+  ): Promise<PullSummary[]> 
+{
     const [owner, ...rest] = repo.fullName.split("/")
     const token = await this.tokenFor(repo, signal)
     const what = `Listing pulls of ${repo.fullName}`
     const variables = { owner, name: rest.join("/"), first: MAX_PULLS_PER_REPO }
     let data: Record<string, unknown>
-    if (this._plainListing.has(repo.id)) {
+    if (this._plainListing.has(repo.id)) 
+{
       data = await this.graphql(pullsQuery(false), variables, token, signal, what)
-    } else {
-      try {
+    }
+ else 
+{
+      try 
+{
         data = await this.graphql(pullsQuery(true), variables, token, signal, what)
-      } catch (error) {
+      }
+ catch (error) 
+{
         if (signal.aborted || !(error instanceof PluginError) || error.status !== 502) throw error
         // The host would not answer the richer query (scopes, an older
         // Enterprise); take what it gives and stop asking for more.
@@ -482,7 +519,8 @@ export class GitHubForge implements Forge {
     repo: RepoRecord,
     number: number,
     signal: AbortSignal
-  ): Promise<PullContent> {
+  ): Promise<PullContent> 
+{
     const token = await this.tokenFor(repo, signal)
     const what = `Reading ${repo.fullName}#${number}`
     const pull = await this.rest(
@@ -493,7 +531,8 @@ export class GitHubForge implements Forge {
     )
     const files: PullFile[] = []
     let moreFiles = 0
-    for (let page = 1; page <= Math.ceil(MAX_FILES / 100); page++) {
+    for (let page = 1; page <= Math.ceil(MAX_FILES / 100); page++) 
+{
       const answer = await this._context.fetch(
         `${this.restUrl}/repos/${repo.fullName}/pulls/${number}/files?per_page=100&page=${page}`,
         {
@@ -507,9 +546,11 @@ export class GitHubForge implements Forge {
         }
       )
       const entries = arr(await readJson(answer, `${what} (files)`))
-      for (const entry of entries) {
+      for (const entry of entries) 
+{
         const file = rec(entry)
-        if (files.length >= MAX_FILES) {
+        if (files.length >= MAX_FILES) 
+{
           moreFiles++
           continue
         }
@@ -532,7 +573,8 @@ export class GitHubForge implements Forge {
     return { body: str(pull.body), files, moreFiles }
   }
 
-  public async listIssues(repo: RepoRecord, signal: AbortSignal): Promise<IssueSummary[]> {
+  public async listIssues(repo: RepoRecord, signal: AbortSignal): Promise<IssueSummary[]> 
+{
     const token = await this.tokenFor(repo, signal)
     const answer = await this._context.fetch(`${this.restUrl}/repos/${repo.fullName}/issues?state=open&per_page=${MAX_PULLS_PER_REPO}&sort=updated`, {
       headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": USER_AGENT },
@@ -554,13 +596,15 @@ export class GitHubForge implements Forge {
       }))
   }
 
-  public async issueBody(repo: RepoRecord, number: number, signal: AbortSignal): Promise<string> {
+  public async issueBody(repo: RepoRecord, number: number, signal: AbortSignal): Promise<string> 
+{
     const token = await this.tokenFor(repo, signal)
     const issue = await this.rest(`/repos/${repo.fullName}/issues/${number}`, token, signal, `Reading ${repo.fullName}#${number}`)
     return str(issue.body)
   }
 
-  public async listLabels(repo: RepoRecord, signal: AbortSignal): Promise<string[]> {
+  public async listLabels(repo: RepoRecord, signal: AbortSignal): Promise<string[]> 
+{
     const token = await this.tokenFor(repo, signal)
     const answer = await this._context.fetch(`${this.restUrl}/repos/${repo.fullName}/labels?per_page=100`, {
       headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": USER_AGENT },
@@ -569,7 +613,8 @@ export class GitHubForge implements Forge {
     return arr(await readJson(answer, `Listing labels of ${repo.fullName}`)).map((label) => str(rec(label).name)).filter(Boolean)
   }
 
-  public async commentIssue(repo: RepoRecord, number: number, body: string, signal: AbortSignal): Promise<{ url?: string }> {
+  public async commentIssue(repo: RepoRecord, number: number, body: string, signal: AbortSignal): Promise<{ url?: string }> 
+{
     const token = await this.tokenFor(repo, signal)
     const answer = await readJson(
       await this._context.fetch(`${this.restUrl}/repos/${repo.fullName}/issues/${number}/comments`, {
@@ -583,7 +628,8 @@ export class GitHubForge implements Forge {
     return { url: str(answer.html_url) || undefined }
   }
 
-  public async labelIssue(repo: RepoRecord, number: number, labels: string[], signal: AbortSignal): Promise<void> {
+  public async labelIssue(repo: RepoRecord, number: number, labels: string[], signal: AbortSignal): Promise<void> 
+{
     const token = await this.tokenFor(repo, signal)
     await readJson(
       await this._context.fetch(`${this.restUrl}/repos/${repo.fullName}/issues/${number}/labels`, {
@@ -596,7 +642,8 @@ export class GitHubForge implements Forge {
     )
   }
 
-  public async postReview(repo: RepoRecord, pull: PullSummary, body: string, as: ReviewPostAs, signal: AbortSignal): Promise<{ url?: string }> {
+  public async postReview(repo: RepoRecord, pull: PullSummary, body: string, as: ReviewPostAs, signal: AbortSignal): Promise<{ url?: string }> 
+{
     const token = await this.tokenFor(repo, signal)
     const response = await this._context.fetch(`${this.restUrl}/repos/${repo.fullName}/pulls/${pull.number}/reviews`, {
       method: "POST",
@@ -608,7 +655,8 @@ export class GitHubForge implements Forge {
     return { url: str(answer.html_url, pull.url) }
   }
 
-  public async approvePull(repo: RepoRecord, pull: PullSummary, signal: AbortSignal): Promise<void> {
+  public async approvePull(repo: RepoRecord, pull: PullSummary, signal: AbortSignal): Promise<void> 
+{
     const token = await this.tokenFor(repo, signal)
     const response = await this._context.fetch(`${this.restUrl}/repos/${repo.fullName}/pulls/${pull.number}/reviews`, {
       method: "POST",
@@ -621,9 +669,11 @@ export class GitHubForge implements Forge {
 
   public async handle(
     request: PluginRequest
-  ): Promise<PluginResponse | undefined> {
+  ): Promise<PluginResponse | undefined> 
+{
     const { method, path } = request
-    if (path === "app" && method === "PUT") {
+    if (path === "app" && method === "PUT") 
+{
       const body = await request.body()
       const appId = str(body.appId).trim()
       const privateKey = str(body.privateKey).trim()
@@ -657,7 +707,8 @@ export class GitHubForge implements Forge {
       })
       return json({ host: this.status() })
     }
-    if (path === "app" && method === "DELETE") {
+    if (path === "app" && method === "DELETE") 
+{
       const settings = this._store.settings()
       delete settings.app
       this._store.setSettings(settings)
@@ -669,7 +720,8 @@ export class GitHubForge implements Forge {
       })
       return json({ host: this.status() })
     }
-    if (path === "app/repositories" && method === "GET") {
+    if (path === "app/repositories" && method === "GET") 
+{
       const app = this.app()
       if (!app) throw new PluginError("No GitHub App is set up.", 409)
       const signal = timeoutSignal(20_000, { reason: () => noAnswer(20_000) })
@@ -682,7 +734,8 @@ export class GitHubForge implements Forge {
         )
       )
       const repositories: Array<{ fullName: string; account: string }> = []
-      for (const entry of installations) {
+      for (const entry of installations) 
+{
         const installation = rec(entry)
         const id = num(installation.id)
         if (id === undefined) continue
@@ -693,7 +746,8 @@ export class GitHubForge implements Forge {
           signal,
           "Listing the App's repositories"
         )
-        for (const repo of arr(answer.repositories)) {
+        for (const repo of arr(answer.repositories)) 
+{
           const fullName = str(rec(repo).full_name)
           if (fullName)
             repositories.push({

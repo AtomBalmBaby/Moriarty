@@ -21,7 +21,8 @@ const EXTENSION_LANGUAGES: Record<string, string> = {
 }
 
 /** The Prism language for a file, or "text". */
-export const languageForPath = (path: string): string => {
+export const languageForPath = (path: string): string => 
+{
   const name = path.split("/").pop()?.toLowerCase() ?? ""
   if (name === "dockerfile") return "docker"
   if (name === "makefile") return "makefile"
@@ -39,19 +40,24 @@ export interface FileSlice {
 }
 
 /** `read_file` output: `path (lines a–b of n)`, then `N: line` for each line. */
-export const parseReadFile = (output: string): FileSlice | undefined => {
+export const parseReadFile = (output: string): FileSlice | undefined => 
+{
   const [header, ...rest] = output.split("\n")
   const match = header.match(/^(.+) \(lines (\d+)–(\d+) of \d+\)$/)
   if (!match) return undefined
   const code: string[] = []
   let note: string | undefined
   let expected = Number(match[2])
-  for (const line of rest) {
+  for (const line of rest) 
+{
     const numbered = line.match(/^(\d+): ?(.*)$/)
-    if (numbered && Number(numbered[1]) === expected) {
+    if (numbered && Number(numbered[1]) === expected) 
+{
       code.push(numbered[2])
       expected++
-    } else if (line.startsWith("… ")) {
+    }
+ else if (line.startsWith("… ")) 
+{
       note = line.slice(2)
     }
   }
@@ -68,7 +74,8 @@ export interface CommandRun {
 }
 
 /** `run_command` output: `$ command`, `(status)`, then what it printed. */
-export const parseCommandRun = (output: string): CommandRun | undefined => {
+export const parseCommandRun = (output: string): CommandRun | undefined => 
+{
   const match = output.match(/^\$ (.*)\n\(([^)\n]*)\)\n?([\s\S]*)$/)
   if (!match) return undefined
   const printed = match[3]
@@ -89,8 +96,10 @@ export interface DiffLine {
 
 /** Each line of a unified diff with what it is. */
 export const classifyDiff = (diff: string): DiffLine[] =>
-  diff.replace(/\n$/, "").split("\n").map((text) => {
-    if (/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode|similarity index|rename (from|to) )/.test(text)) {
+  diff.replace(/\n$/, "").split("\n").map((text) => 
+{
+    if (/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode|similarity index|rename (from|to) )/.test(text)) 
+{
       return { kind: "meta", text }
     }
     if (text.startsWith("@@")) return { kind: "hunk", text }
@@ -115,19 +124,25 @@ export interface CodeHitBlock {
 }
 
 /** `search_code` output: blocks of `path:a-b (relevance x)` and the code under it. */
-export const parseSearchHits = (output: string): CodeHitBlock[] => {
+export const parseSearchHits = (output: string): CodeHitBlock[] => 
+{
   const blocks: CodeHitBlock[] = []
   const header = /^(.+):(\d+)-(\d+) \(relevance ([\d.]+)\)$/
-  for (const line of output.split("\n")) {
+  for (const line of output.split("\n")) 
+{
     const match = line.match(header)
-    if (match) {
+    if (match) 
+{
       blocks.push({ path: match[1], startLine: Number(match[2]), endLine: Number(match[3]), relevance: match[4], code: "" })
-    } else if (blocks.length) {
+    }
+ else if (blocks.length) 
+{
       const block = blocks[blocks.length - 1]
       block.code = block.code ? `${block.code}\n${line}` : line
     }
   }
-  return blocks.map((block) => {
+  return blocks.map((block) => 
+{
     const code = block.code?.replace(/\n+$/, "")
     return { ...block, code: !code || code.startsWith("… (not shown") ? undefined : code }
   })
@@ -148,33 +163,40 @@ export interface LocatedLine {
  * with `line: text` under it, and `line- text` for the lines beside a
  * match.
  */
-export const parseLocatedLines = (output: string): LocatedLine[] | undefined => {
+export const parseLocatedLines = (output: string): LocatedLine[] | undefined => 
+{
   const located: LocatedLine[] = []
   let file: string | undefined
-  for (const line of output.split("\n")) {
+  for (const line of output.split("\n")) 
+{
     if (!line.trim() || line === "--" || line.startsWith("… ") || line.startsWith("(")) continue
     const flat = line.match(/^([^:\n]+):(\d+): (.*)$/)
-    if (flat) {
+    if (flat) 
+{
       located.push({ path: flat[1], line: Number(flat[2]), text: flat[3] })
       continue
     }
     const numbered = line.match(/^(\d+)([:-]) ?(.*)$/)
-    if (numbered && file) {
+    if (numbered && file) 
+{
       located.push({
         path: file,
         line: Number(numbered[1]),
         text: numbered[3],
         ...(numbered[2] === "-" ? { context: true } : {})
       })
-    } else if (!numbered) file = line
+    }
+ else if (!numbered) file = line
   }
   return located.some((line) => !line.context) ? located : undefined
 }
 
 /** Located lines gathered under their file, in the order the files first appear. */
-export const groupByFile = (lines: LocatedLine[]): { path: string; lines: LocatedLine[] }[] => {
+export const groupByFile = (lines: LocatedLine[]): { path: string; lines: LocatedLine[] }[] => 
+{
   const groups: { path: string; lines: LocatedLine[] }[] = []
-  for (const line of lines) {
+  for (const line of lines) 
+{
     const last = groups[groups.length - 1]
     if (last?.path === line.path) last.lines.push(line)
     else groups.push({ path: line.path, lines: [line] })

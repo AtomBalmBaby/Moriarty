@@ -26,17 +26,20 @@ export type { DiscoveredServer, LocalServerCandidate }
  * `llamacpp=http://gpu-box:8080`. Without a kind, the port says which
  * server is usual there; failing that it is an OpenAI-compatible server.
  */
-export const parseBackendOption = (value: string, defaultKind?: string): LocalServerCandidate => {
+export const parseBackendOption = (value: string, defaultKind?: string): LocalServerCandidate => 
+{
   let kind = defaultKind
   let rest = value.trim()
   const named = /^([a-z][a-z0-9-]*)=(.+)$/i.exec(rest)
-  if (named) {
+  if (named) 
+{
     kind = named[1].toLowerCase()
     rest = named[2]
   }
   let protocol = "http"
   const url = /^(https?):\/\/(.+?)\/*$/i.exec(rest)
-  if (url) {
+  if (url) 
+{
     protocol = url[1].toLowerCase()
     rest = url[2]
   }
@@ -47,7 +50,8 @@ export const parseBackendOption = (value: string, defaultKind?: string): LocalSe
   if (!host || (port !== undefined && (port < 1 || port > 65535))) throw new Error(`"${value}" is not a host, host:port or URL.`)
   if (!kind) kind = port ? kindForPort(port) : API_PROVIDERS.Ollama
   const known = providerRegistry.providerIds().filter(isGatewayServableProvider)
-  if (!known.includes(kind)) {
+  if (!known.includes(kind)) 
+{
     throw new Error(`"${kind}" is not a provider kind the gateway can serve. Known: ${known.join(", ")}.`)
   }
   const defaults = getEndpointDefaults(kind, "chat")
@@ -60,8 +64,10 @@ export const parseBackendOption = (value: string, defaultKind?: string): LocalSe
 }
 
 /** The server that usually listens on a port, from the extension's defaults. */
-const kindForPort = (port: number): string => {
-  for (const provider of LOCAL_KINDS) {
+const kindForPort = (port: number): string => 
+{
+  for (const provider of LOCAL_KINDS) 
+{
     if (getEndpointDefaults(provider, "chat")?.apiPort === port) return provider
   }
   return API_PROVIDERS.OpenAICompatible
@@ -80,10 +86,12 @@ const LOCAL_KINDS: string[] = [
 ]
 
 /** Every usual local address, as the extension tries them on first run. */
-export const localCandidates = (): LocalServerCandidate[] => {
+export const localCandidates = (): LocalServerCandidate[] => 
+{
   const usual = candidateList()
   const qvac = getEndpointDefaults(API_PROVIDERS.Qvac, "chat")
-  if (qvac?.apiHostname && qvac.apiPort && !usual.some((c) => c.apiPort === qvac.apiPort)) {
+  if (qvac?.apiHostname && qvac.apiPort && !usual.some((c) => c.apiPort === qvac.apiPort)) 
+{
     usual.splice(3, 0, { provider: API_PROVIDERS.Qvac, apiHostname: qvac.apiHostname, apiPort: qvac.apiPort, apiProtocol: qvac.apiProtocol || "http" })
   }
   return usual
@@ -103,17 +111,23 @@ const asChatDraft = (candidate: LocalServerCandidate): TwinnyProvider => ({
 })
 
 /** One candidate, asked for its models through its adapter; nothing on failure. */
-const probe = async (candidate: LocalServerCandidate, timeoutMs: number): Promise<DiscoveredServer | undefined> => {
+const probe = async (candidate: LocalServerCandidate, timeoutMs: number): Promise<DiscoveredServer | undefined> => 
+{
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
+  try 
+{
     const models = await providerRegistry.resolve(asChatDraft(candidate)).models({ signal: controller.signal })
     const names = models.map((m) => m.id).filter((id) => !!id)
     if (!names.length) return undefined
     return { ...candidate, label: PROVIDER_DISPLAY_NAMES[candidate.provider] || candidate.provider, models: names }
-  } catch {
+  }
+ catch 
+{
     return undefined
-  } finally {
+  }
+ finally 
+{
     clearTimeout(timer)
   }
 }
@@ -127,7 +141,8 @@ export interface DiscoveryResult {
  * Asks every candidate at once; whoever answers with models is in, best
  * first. Never rejects: an empty list is the answer when nothing is running.
  */
-export const discoverServers = async (candidates: LocalServerCandidate[], timeoutMs = 3_000): Promise<DiscoveryResult> => {
+export const discoverServers = async (candidates: LocalServerCandidate[], timeoutMs = 3_000): Promise<DiscoveryResult> => 
+{
   const started = Date.now()
   const answers = await Promise.all(candidates.map((candidate) => probe(candidate, timeoutMs)))
   const servers = dedupeServers(answers.filter((server): server is DiscoveredServer => !!server))
@@ -147,9 +162,11 @@ const INSTRUCT = /instruct|chat|-it\b/i
 
 export type Role = "chat" | "fim" | "embeddings"
 
-const score = (name: string, role: Role): number => {
+const score = (name: string, role: Role): number => 
+{
   const embedding = EMBEDDING.test(name)
-  switch (role) {
+  switch (role) 
+{
     case "embeddings":
       return embedding ? 10 : -1
     case "fim":
@@ -184,7 +201,8 @@ export const pickModels = (models: string[]): ModelPick => ({
 })
 
 /** Roughly what the name says, for a hint next to a choice. */
-export const describeModel = (name: string): string => {
+export const describeModel = (name: string): string => 
+{
   if (EMBEDDING.test(name)) return "embeddings"
   if (BASE.test(name)) return "completion only"
   if (CODE.test(name)) return "code"

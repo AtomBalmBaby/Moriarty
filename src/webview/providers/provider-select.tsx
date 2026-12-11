@@ -6,28 +6,31 @@ import {
   VSCodeTextField} from "@vscode/webview-ui-toolkit/react"
 
 import { EVENT_NAME } from "../../common/constants"
-import { ContextWindowStatus } from "../../common/messaging/protocol"
-import { usesEndpoint } from "../../common/provider-validation"
-import { useModels } from "../hooks/useModels"
-import { useProviders } from "../hooks/useProviders"
-import { emit } from "../messaging"
-import { compactCount } from "../utils"
-import type { CopilotModelBilling } from "../../extension/inference/types"
 import {
   copilotCompactCost,
   copilotPricingTooltip,
   sortCopilotModels
 } from "../../common/copilot-model-pricing"
+import { ContextUsageStatus, ContextWindowStatus } from "../../common/messaging/protocol"
+import { usesEndpoint } from "../../common/provider-validation"
+import type { CopilotModelBilling } from "../../extension/inference/types"
+import { useModels } from "../hooks/useModels"
+import { useProviders } from "../hooks/useProviders"
+import { emit } from "../messaging"
+import { compactCount } from "../utils"
 
 import styles from "../styles/providers.module.css"
 
 export const ProviderSelect = ({
   contextWindow,
-  conversationModelName
+  conversationModelName,
+  contextUsage,
 }: {
   contextWindow?: ContextWindowStatus | null
   conversationModelName?: string
-}) => {
+    contextUsage?: ContextUsageStatus | null
+}) => 
+{
   const { t } = useTranslation()
   const { models } = useModels()
   const {
@@ -50,8 +53,10 @@ export const ProviderSelect = ({
     models[provider.provider as keyof typeof models]?.models?.[0] ||
     ""
 
-  React.useEffect(() => {
-    if (chatProvider && !isActiveProviderInList && chatProviders.length > 0) {
+  React.useEffect(() => 
+{
+    if (chatProvider && !isActiveProviderInList && chatProviders.length > 0) 
+{
       const firstProvider = chatProviders[0]
       setActiveChatProvider({
         ...firstProvider,
@@ -84,8 +89,10 @@ export const ProviderSelect = ({
             effectiveProvider.copilotAutoLowestCost ? "auto" : "manual"
       ].join("|")
     : ""
-  React.useEffect(() => {
-    if (!effectiveProvider || !servesModels) {
+  React.useEffect(() => 
+{
+    if (!effectiveProvider || !servesModels) 
+{
       setEndpointModels([])
       setEndpointLabels({})
       setEndpointBilling({})
@@ -93,7 +100,8 @@ export const ProviderSelect = ({
       return
     }
     let cancelled = false
-    listModels(effectiveProvider).then((result) => {
+    listModels(effectiveProvider).then((result) => 
+{
       if (cancelled) return
       setEndpointLabels(result.labels || {})
       setEndpointBilling(result.billing || {})
@@ -113,7 +121,8 @@ export const ProviderSelect = ({
         : result.models
       setEndpointModels(nextModels)
     })
-    return () => {
+    return () => 
+{
       cancelled = true
     }
   }, [endpointKey])
@@ -131,7 +140,8 @@ export const ProviderSelect = ({
     effectiveProvider?.modelName ||
     ""
 
-  const handleChangeChatProvider = (e: unknown): void => {
+  const handleChangeChatProvider = (e: unknown): void => 
+{
     const event = e as React.ChangeEvent<HTMLSelectElement>
     const value = event.target.value
     const provider = providers[value]
@@ -141,19 +151,40 @@ export const ProviderSelect = ({
     })
   }
 
-  // The line shows the size itself; the tooltip explains what it means.
+  // The line shows the size planning uses; the tooltip says what that number is a claim about.
   const contextSizeText = contextWindow
-    ? t(contextWindow.confirmed ? "context-size-value" : "context-size-approx-value", {
+    ? t(contextWindow.basis === "assumed-default" ? "context-size-approx-value" : "context-size-value", {
         size: compactCount(contextWindow.tokens)
       })
     : undefined
   const contextSizeTitle = contextWindow
-    ? contextWindow.confirmed
-      ? t("context-size-title", { size: compactCount(contextWindow.tokens) })
-      : t("context-size-unconfirmed-title", { size: compactCount(contextWindow.tokens) })
+    ? [
+        contextWindow.basis === "user-setting"
+          ? t("context-size-user-title", { size: compactCount(contextWindow.tokens) })
+          : contextWindow.confirmed
+            ? t("context-size-title", { size: compactCount(contextWindow.tokens) })
+            : t("context-size-unconfirmed-title", { size: compactCount(contextWindow.tokens) }),
+        contextWindow.advertised === undefined
+          ? ""
+          : t("context-size-advertised", { advertised: compactCount(contextWindow.advertised) }),
+                contextWindow.slots === undefined ? "" : t("context-size-slots", { slots: contextWindow.slots }),
+        ...(contextUsage ? [t("context-projection-display", {
+            capacity: compactCount(contextUsage.capacity ?? contextWindow?.tokens ?? 0),
+            planningBudget: compactCount(contextUsage.planningBudget ?? 0),
+            used: compactCount(contextUsage.tokens),
+            projectedThreshold: compactCount(contextUsage.projectedThreshold ?? 0),
+            thresholdPercent: contextUsage.thresholdPercent ?? 0,
+            stale: contextUsage.removedStale ?? 0,
+            valid: contextUsage.removedValid ?? 0,
+            favourites: compactCount(contextUsage.compactedFavourites ?? 0)
+          })] : [])
+      ]
+        .filter(Boolean)
+        .join(" · ")
     : undefined
 
-  if (chatProviders.length === 0) {
+  if (chatProviders.length === 0) 
+{
     return (
       <div className={styles.noProviderNotice}>
         <i className="codicon codicon-warning" />
@@ -195,9 +226,11 @@ export const ProviderSelect = ({
             title={selectedModel || providerModels[0] || ""}
             name="model"
             disabled={effectiveProvider.copilotAutoLowestCost === true}
-            onChange={(e: unknown) => {
+            onChange={(e: unknown) => 
+{
               const event = e as React.ChangeEvent<HTMLSelectElement>
-              if (effectiveProvider && event.target.value !== selectedModel) {
+              if (effectiveProvider && event.target.value !== selectedModel) 
+{
                 setActiveChatProvider({
                   ...effectiveProvider,
                   modelName: event.target.value
@@ -226,11 +259,13 @@ export const ProviderSelect = ({
           <VSCodeTextField
             value={selectedModel}
             placeholder={t("enter-model-name")}
-            onChange={(e: unknown) => {
+            onChange={(e: unknown) => 
+{
               const event = e as React.ChangeEvent<HTMLInputElement>
               const value = event.target.value.trim()
               if (!value || value === selectedModel) return
-              if (effectiveProvider) {
+              if (effectiveProvider) 
+{
                 setActiveChatProvider({
                   ...effectiveProvider,
                   modelName: value

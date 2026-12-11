@@ -26,14 +26,17 @@ const hello = (extra: Record<string, unknown> = {}) =>
     ...extra
   })
 
-suite("Peer protocol", () => {
-  test("the route sits under the protocol base", () => {
+suite("Peer protocol", () => 
+{
+  test("the route sits under the protocol base", () => 
+{
     assert.strictEqual(peerRoutePath(), "/twinny/v1/peers")
     assert.strictEqual(peerRoutePath("/ai"), "/ai/twinny/v1/peers")
     assert.strictEqual(peerLabel("alice", "desktop"), "alice@desktop")
   })
 
-  test("hello is parsed, bounded and deduplicated", () => {
+  test("hello is parsed, bounded and deduplicated", () => 
+{
     const frame = parsePeerFrame(
       hello({
         name: "  desk\ntop  ",
@@ -56,7 +59,8 @@ suite("Peer protocol", () => {
     ])
   })
 
-  test("malformed peer frames are refused with a reason", () => {
+  test("malformed peer frames are refused with a reason", () => 
+{
     const bad: Array<[string, RegExp]> = [
       ["not json", /not JSON/],
       ["{}", /no type/],
@@ -71,12 +75,14 @@ suite("Peer protocol", () => {
       ["{\"type\":\"done\",\"id\":\"j1\",\"response\":{\"vectors\":[[1,\"x\"]]}}", /malformed vector/],
       ["{\"type\":\"error\",\"id\":\"j1\",\"error\":{\"kind\":\"bogus\",\"message\":\"m\"}}", /no error kind/]
     ]
-    for (const [text, pattern] of bad) {
+    for (const [text, pattern] of bad) 
+{
       assert.throws(() => parsePeerFrame(text), (e: Error) => e instanceof PeerProtocolError && pattern.test(e.message), text)
     }
   })
 
-  test("chunks, done and error frames keep only the protocol's fields", () => {
+  test("chunks, done and error frames keep only the protocol's fields", () => 
+{
     const chunk = parsePeerFrame(JSON.stringify({ type: "chunk", id: "j1", chunk: { text: "hi", usage: { promptTokens: 3, junk: 1 }, extra: true } }))
     assert.deepStrictEqual(chunk, { type: "chunk", id: "j1", chunk: { text: "hi", usage: { promptTokens: 3 } } })
     const done = parsePeerFrame(JSON.stringify({ type: "done", id: "j1", usage: { completionTokens: 2 }, response: { vectors: [[0.1, 0.2]] } }))
@@ -86,7 +92,8 @@ suite("Peer protocol", () => {
     if (error.type === "error") assert.strictEqual(error.error.message.length, 400)
   })
 
-  test("a job is re-validated in full on the sharer: unknown fields cannot ride along", () => {
+  test("a job is re-validated in full on the sharer: unknown fields cannot ride along", () => 
+{
     const good = parseGatewayFrame(
       JSON.stringify({ type: "job", id: "j1", capability: "fim", request: { model: "m", prompt: "p", maxTokens: 4 } })
     )
@@ -108,7 +115,8 @@ suite("Peer protocol", () => {
     assert.deepStrictEqual(parseGatewayFrame(JSON.stringify({ type: "ping" })), { type: "ping" })
   })
 
-  test("what one side encodes, the other parses", () => {
+  test("what one side encodes, the other parses", () => 
+{
     const text = encodePeerFrame({ type: "pong" })
     assert.deepStrictEqual(parsePeerFrame(text), { type: "pong" })
   })

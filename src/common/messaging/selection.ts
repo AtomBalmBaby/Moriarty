@@ -22,21 +22,24 @@ export const selectionSignature = (
     text
   })
 
-export class SelectionDeduper {
+export class SelectionDeduper 
+{
   private _signature: string | undefined
 
   public unchanged(
     documentUri: string,
     selections: readonly SelectionRangeValue[],
     text: string
-  ): boolean {
+  ): boolean 
+{
     const signature = selectionSignature(documentUri, selections, text)
     if (this._signature === signature) return true
     this._signature = signature
     return false
   }
 
-  public reset(): void {
+  public reset(): void 
+{
     this._signature = undefined
   }
 }

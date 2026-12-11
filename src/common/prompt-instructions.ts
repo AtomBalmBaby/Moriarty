@@ -22,19 +22,25 @@ export const resolveMarkdownInstructionSource = async (
   mode: PromptInstructionMode,
   file: string | undefined,
   bundledFile: string
-): Promise<MarkdownInstructionSource> => {
+): Promise<MarkdownInstructionSource> => 
+{
   if (mode === "none") return { content: "" }
-  if (mode === "custom") {
-    if (!file?.trim()) {
+  if (mode === "custom") 
+{
+    if (!file?.trim()) 
+{
       return {
         content: await fs.readFile(bundledFile, "utf8"),
         source: bundledFile,
         warning: "Custom " + routeLabel(route) + " base instructions are selected, but no Markdown file is configured. The built-in default is being used."
       }
     }
-    try {
+    try 
+{
       return { content: await fs.readFile(file, "utf8"), source: file }
-    } catch (error) {
+    }
+ catch (error) 
+{
       const detail = error instanceof Error ? error.message : String(error)
       return {
         content: await fs.readFile(bundledFile, "utf8"),

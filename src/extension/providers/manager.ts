@@ -21,9 +21,9 @@ import {
 import type { TeamOpen } from "../../common/team"
 import { TwinnyProvider } from "../../common/types"
 import { ChatGPTPlanSession } from "../chatgpt-plan/session"
-import { CopilotSdkAuth } from "./copilot-sdk"
 import { ExtensionBridge } from "../messaging/bridge"
 
+import { CopilotSdkAuth } from "./copilot-sdk"
 import { RemoteCredentials } from "./credentials"
 import { applyDiscoveredServer, discoverLocalServers } from "./discovery"
 import { resolveProviderEndpoint } from "./endpoint"
@@ -66,7 +66,8 @@ const sharedChatGPTPlanRequests = new WeakMap<
   Set<AbortController>
 >()
 
-const chatGPTPlanRequestsFor = (context: ExtensionContext) => {
+const chatGPTPlanRequestsFor = (context: ExtensionContext) => 
+{
   const existing = sharedChatGPTPlanRequests.get(context)
   if (existing) return existing
   const created = new Set<AbortController>()
@@ -74,9 +75,10 @@ const chatGPTPlanRequestsFor = (context: ExtensionContext) => {
   return created
 }
 
-const TEAM_FEATURE_LABEL: Record<ProviderType, string> = { chat: "chat", intent: "feedback", fim: "autocomplete", embedding: "embeddings" }
+const TEAM_FEATURE_LABEL: Record<ProviderType, string> = { chat: "chat", intent: "intent", fim: "autocomplete", embedding: "embeddings" }
 
-export class ProviderManager {
+export class ProviderManager 
+{
   private readonly _store: ProviderStore
   private readonly _bridge: ExtensionBridge
   private readonly _credentials: RemoteCredentials
@@ -92,7 +94,8 @@ export class ProviderManager {
     context: ExtensionContext,
     bridge: ExtensionBridge,
     private readonly _hooks: ProviderManagerHooks = {}
-  ) {
+  ) 
+{
     this._store = new ProviderStore(context)
     this._chatGPTPlanRequests = chatGPTPlanRequestsFor(context)
     this._bridge = bridge
@@ -110,7 +113,8 @@ export class ProviderManager {
     this._registerHandlers()
   }
 
-  private async _initialize(): Promise<void> {
+  private async _initialize(): Promise<void> 
+{
     // First-run discovery may still be probing; showing an empty list it
     // is about to fill would send the person off to configure by hand.
     await whenProviderSetupDone()
@@ -128,7 +132,8 @@ export class ProviderManager {
    * the fix, so the person does not discover it as a string of failed
    * requests and sign in again on a machine that will lose the key again.
    */
-  private async warnIfKeyMissing(): Promise<void> {
+  private async warnIfKeyMissing(): Promise<void> 
+{
     const status = await this._team.status()
     if (!status?.keyMissing) return
     const reconnect = "Open Providers"
@@ -152,7 +157,8 @@ export class ProviderManager {
   private _policyCheckedAt = 0
 
   /** Re-reads the team policy if it was last read over a minute ago. */
-  public refreshTeamPolicy(): Promise<void> {
+  public refreshTeamPolicy(): Promise<void> 
+{
     return this.refreshPolicy()
   }
 
@@ -160,7 +166,8 @@ export class ProviderManager {
    * Re-reads the team policy when it is stale, applies it to the active
    * providers, and says so when it appeared or changed.
    */
-  private async refreshPolicy(force = false): Promise<void> {
+  private async refreshPolicy(force = false): Promise<void> 
+{
     if (!force && Date.now() - this._policyCheckedAt < 60_000) return
     this._policyCheckedAt = Date.now()
     const before = this._policy.get()
@@ -171,12 +178,15 @@ export class ProviderManager {
     if (!changed) return
     await this.enforcePolicy()
     await this.broadcastPolicy()
-    if (after) {
+    if (after) 
+{
       const lines = describePolicy(after.policy)
       void window.showInformationMessage(
         `${before ? "Your team's policy changed" : "Your team now sets a policy"} (${after.url}): ${lines.join(" ")}`
       )
-    } else if (before) {
+    }
+ else if (before) 
+{
       void window.showInformationMessage(
         `Your team (${before.url}) no longer sets a policy.`
       )
@@ -188,11 +198,13 @@ export class ProviderManager {
    * does not is replaced by the team's own entry for the job, else by any
    * allowed provider, else by nothing.
    */
-  private async enforcePolicy(): Promise<void> {
+  private async enforcePolicy(): Promise<void> 
+{
     const state = this._policy.get()
     if (!state) return
     const providers = await this._store.getProviders()
-    for (const type of PROVIDER_TYPES) {
+    for (const type of PROVIDER_TYPES) 
+{
       const active = this._store.getActive(type)
       if (!active || !policyRefusal(state, "activate", active, type)) continue
       const teamId = teamProviderIdFor(state, type)
@@ -207,14 +219,16 @@ export class ProviderManager {
   }
 
   /** The team connection as the tab shows it: present with or without a policy. */
-  private async broadcastPolicy() {
+  private async broadcastPolicy() 
+{
     this._bridge.emit(
       PROVIDER_EVENT_NAME.getTeamPolicy,
       (await this._team.status()) ?? null
     )
   }
 
-  private _registerHandlers() {
+  private _registerHandlers() 
+{
     this._bridge.handleAll({
       [PROVIDER_EVENT_NAME.addProvider]: (p) => this.addProvider(p),
       [PROVIDER_EVENT_NAME.getChatGPTPlanStatus]: () =>
@@ -237,22 +251,26 @@ export class ProviderManager {
         this._copilotSdk.update(),
       [PROVIDER_EVENT_NAME.uninstallCopilotSdk]: () =>
         this._copilotSdk.uninstall(),
-      [PROVIDER_EVENT_NAME.signOutChatGPTPlan]: async () => {
+      [PROVIDER_EVENT_NAME.signOutChatGPTPlan]: async () => 
+{
         for (const controller of this._chatGPTPlanRequests) controller.abort()
         this._hooks.chatGPTPlanSigningOut?.()
         const revoked = await this._chatGPTPlan.signOut()
-        if (!revoked) {
+        if (!revoked) 
+{
           void window.showWarningMessage(
             "Signed out of ChatGPT locally, but remote session revocation could not be confirmed. You can disconnect Twinny from ChatGPT Settings."
           )
         }
         return this._chatGPTPlan.status()
       },
-      [PROVIDER_EVENT_NAME.previewTeam]: async (input) => {
+      [PROVIDER_EVENT_NAME.previewTeam]: async (input) => 
+{
         await whenProviderSetupDone()
         return this._team.preview(input)
       },
-      [PROVIDER_EVENT_NAME.applyTeam]: async (input) => {
+      [PROVIDER_EVENT_NAME.applyTeam]: async (input) => 
+{
         const result = await this._team.apply(input)
         await this.enforcePolicy()
         this.broadcastAllActive()
@@ -266,11 +284,13 @@ export class ProviderManager {
         return result
       },
       [PROVIDER_EVENT_NAME.cancelTeam]: () => this._team.cancel(),
-      [PROVIDER_EVENT_NAME.getTeamPolicy]: async () => {
+      [PROVIDER_EVENT_NAME.getTeamPolicy]: async () => 
+{
         await this.refreshPolicy()
         return (await this._team.status()) ?? null
       },
-      [PROVIDER_EVENT_NAME.leaveTeam]: async () => {
+      [PROVIDER_EVENT_NAME.leaveTeam]: async () => 
+{
         const result = await this._team.leave()
         this.broadcastAllActive()
         await this.broadcastProviders()
@@ -280,12 +300,14 @@ export class ProviderManager {
       },
       [PROVIDER_EVENT_NAME.startTeamSignIn]: (input) =>
         this._team.startSignIn(input),
-      [PROVIDER_EVENT_NAME.takeTeamOpen]: () => {
+      [PROVIDER_EVENT_NAME.takeTeamOpen]: () => 
+{
         const open = this._pendingOpen ?? null
         this._pendingOpen = undefined
         return open
       },
-      [PROVIDER_EVENT_NAME.pollTeamSignIn]: async (input) => {
+      [PROVIDER_EVENT_NAME.pollTeamSignIn]: async (input) => 
+{
         await whenProviderSetupDone()
         return this._team.pollSignIn(input)
       },
@@ -302,7 +324,8 @@ export class ProviderManager {
         void this.broadcastActive("fim"),
       [PROVIDER_EVENT_NAME.getAllProviders]: () => this.broadcastProviders(),
       [PROVIDER_EVENT_NAME.importProviders]: () => this.importProviders(),
-      [PROVIDER_EVENT_NAME.listProviderModels]: (p) => {
+      [PROVIDER_EVENT_NAME.listProviderModels]: (p) => 
+{
         const provider = resolveProviderEndpoint(normalizeProvider(p))
         return this.withChatGPTPlanSignal(provider, (signal) =>
           listProviderModels(provider, signal)
@@ -319,7 +342,8 @@ export class ProviderManager {
         this.setActiveProvider("embedding", p),
       [PROVIDER_EVENT_NAME.setActiveFimProvider]: (p) =>
         this.setActiveProvider("fim", p),
-      [PROVIDER_EVENT_NAME.testProvider]: (p) => {
+      [PROVIDER_EVENT_NAME.testProvider]: (p) => 
+{
         const provider = resolveProviderEndpoint(normalizeProvider(p))
         return this.withChatGPTPlanSignal(provider, (signal) =>
           testProvider(provider, undefined, signal)
@@ -334,11 +358,13 @@ export class ProviderManager {
   private withChatGPTPlanSignal<T>(
     provider: TwinnyProvider,
     run: (signal?: AbortSignal) => Promise<T>
-  ): Promise<T> {
+  ): Promise<T> 
+{
     if (provider.provider !== API_PROVIDERS.ChatGPTPlan) return run()
     const controller = new AbortController()
     this._chatGPTPlanRequests.add(controller)
-    return run(controller.signal).finally(() => {
+    return run(controller.signal).finally(() => 
+{
       this._chatGPTPlanRequests.delete(controller)
     })
   }
@@ -347,46 +373,56 @@ export class ProviderManager {
   /*  Reading                                                                  */
   /* ------------------------------------------------------------------------ */
 
-  public getProviders() {
+  public getProviders() 
+{
     return this._store.getProviders()
   }
 
-  public async broadcastProviders() {
+  public async broadcastProviders() 
+{
     this._bridge.emit(
       PROVIDER_EVENT_NAME.getAllProviders,
       await this._store.getProviders()
     )
   }
 
-  public getActiveProvider(type: ProviderType): TwinnyProvider | undefined {
+  public getActiveProvider(type: ProviderType): TwinnyProvider | undefined 
+{
     return this._store.getActive(type)
   }
 
-  public getActiveChatProvider() {
+  public getActiveChatProvider() 
+{
     return this.getActiveProvider("chat")
   }
 
-  public getActiveFimProvider() {
+  public getActiveFimProvider() 
+{
     return this.getActiveProvider("fim")
   }
 
-  public getActiveIntentProvider() {
+  public getActiveIntentProvider() 
+{
     return this.getActiveProvider("intent")
   }
 
-  public getActiveEmbeddingsProvider() {
+  public getActiveEmbeddingsProvider() 
+{
     return this.getActiveProvider("embedding")
   }
 
-  public broadcastActive(type: ProviderType) {
+  public broadcastActive(type: ProviderType) 
+{
     this._bridge.emit(ACTIVE_EVENTS[type], this._store.getActive(type))
   }
 
-  private broadcastAllActive() {
+  private broadcastAllActive() 
+{
     for (const type of PROVIDER_TYPES) this.broadcastActive(type)
   }
 
-  public focusProviderTab = () => {
+  public focusProviderTab = () => 
+{
     this._bridge.emit(
       PROVIDER_EVENT_NAME.focusProviderTab,
       WEBUI_TABS.providers
@@ -404,17 +440,22 @@ export class ProviderManager {
   public async openTeam(input: {
     url: string
     code?: string
-  }): Promise<TeamOpen> {
+  }): Promise<TeamOpen> 
+{
     let open: TeamOpen = { url: input.url }
-    if (input.code) {
-      try {
+    if (input.code) 
+{
+      try 
+{
         await whenProviderSetupDone()
         const opened = await this._team.redeemInvite({
           url: input.url,
           code: input.code
         })
         open = { url: opened.preview.url, invite: opened }
-      } catch (error) {
+      }
+ catch (error) 
+{
         open = {
           url: input.url,
           error: messageOf(error)
@@ -439,7 +480,8 @@ export class ProviderManager {
   public async setActiveProvider(
     type: ProviderType,
     provider?: TwinnyProvider
-  ) {
+  ) 
+{
     if (!provider) return
     const refusal = policyRefusal(
       this._policy.get(),
@@ -447,7 +489,8 @@ export class ProviderManager {
       provider,
       type
     )
-    if (refusal) {
+    if (refusal) 
+{
       void window.showWarningMessage(refusal)
       // The webview may have moved its selection; put it back.
       this.broadcastActive(type)
@@ -456,10 +499,12 @@ export class ProviderManager {
     const providers = await this._store.getProviders()
     const stored = providers[provider.id]
     let active = provider
-    if (stored) {
+    if (stored) 
+{
       const modelName = provider.modelName || stored.modelName
       active = { ...stored, modelName }
-      if (modelName !== stored.modelName) {
+      if (modelName !== stored.modelName) 
+{
         providers[provider.id] = active
         await this._store.saveProviders(providers)
         await this.broadcastProviders()
@@ -469,15 +514,18 @@ export class ProviderManager {
     this.broadcastActive(type)
   }
 
-  public setActiveChatProvider(provider?: TwinnyProvider) {
+  public setActiveChatProvider(provider?: TwinnyProvider) 
+{
     return this.setActiveProvider("chat", provider)
   }
 
-  public setActiveFimProvider(provider?: TwinnyProvider) {
+  public setActiveFimProvider(provider?: TwinnyProvider) 
+{
     return this.setActiveProvider("fim", provider)
   }
 
-  public setActiveEmbeddingsProvider(provider?: TwinnyProvider) {
+  public setActiveEmbeddingsProvider(provider?: TwinnyProvider) 
+{
     return this.setActiveProvider("embedding", provider)
   }
 
@@ -488,7 +536,8 @@ export class ProviderManager {
   /** The providers tab's "use this one" on a server discovery found. */
   public async useDiscoveredServer(
     server?: DiscoveredServer
-  ): Promise<TwinnyProvider[]> {
+  ): Promise<TwinnyProvider[]> 
+{
     if (!server) return []
     const providers = await applyDiscoveredServer(this._store, server)
     this.broadcastAllActive()
@@ -501,7 +550,8 @@ export class ProviderManager {
    * The welcome then searches for local servers and offers what it finds,
    * so a reset looks exactly like a first run.
    */
-  public async resetProvidersToDefaults(): Promise<void> {
+  public async resetProvidersToDefaults(): Promise<void> 
+{
     // The team connection is not the person's to lose by accident: its
     // entries (and their key) survive a reset. Leave team removes them.
     const all = await this._store.getProviders()
@@ -522,7 +572,8 @@ export class ProviderManager {
   /*  CRUD                                                                     */
   /* ------------------------------------------------------------------------ */
 
-  private _prepare(input?: TwinnyProvider): ProviderSaveResult {
+  private _prepare(input?: TwinnyProvider): ProviderSaveResult 
+{
     if (!input) return { success: false, errors: { id: "No provider given." } }
     const provider = normalizeProvider(input)
     const { valid, errors } = validateProvider(provider)
@@ -533,7 +584,8 @@ export class ProviderManager {
       isRemoteProvider(provider.provider) &&
       !provider.apiKey &&
       !(provider.id && this._credentials.has(provider.id))
-    ) {
+    ) 
+{
       errors.apiKey = "Enter the gateway access token."
       return { success: false, errors }
     }
@@ -544,7 +596,8 @@ export class ProviderManager {
    * A gateway token goes to secret storage and comes off the provider
    * before it is saved; a blank token on an edit keeps the stored one.
    */
-  private async _stashToken(provider: TwinnyProvider): Promise<TwinnyProvider> {
+  private async _stashToken(provider: TwinnyProvider): Promise<TwinnyProvider> 
+{
     if (!isRemoteProvider(provider.provider)) return provider
     if (provider.apiKey)
       await this._credentials.set(provider.id, provider.apiKey)
@@ -553,7 +606,8 @@ export class ProviderManager {
 
   public async addProvider(
     input?: TwinnyProvider
-  ): Promise<ProviderSaveResult> {
+  ): Promise<ProviderSaveResult> 
+{
     const result = this._prepare(input)
     if (!result.success || !result.provider) return result
     const provider = await this._stashToken({
@@ -569,10 +623,12 @@ export class ProviderManager {
 
   public async updateProvider(
     input?: TwinnyProvider
-  ): Promise<ProviderSaveResult> {
+  ): Promise<ProviderSaveResult> 
+{
     const result = this._prepare(input)
     if (!result.success || !result.provider) return result
-    if (!result.provider.id) {
+    if (!result.provider.id) 
+{
       return { success: false, errors: { id: "The provider has no id." } }
     }
     const provider = await this._stashToken(result.provider)
@@ -582,13 +638,17 @@ export class ProviderManager {
     providers[provider.id] = provider
     await this._store.saveProviders(providers)
 
-    for (const type of PROVIDER_TYPES) {
+    for (const type of PROVIDER_TYPES) 
+{
       if (this._store.getActive(type)?.id !== provider.id) continue
       // Changing a provider's type leaves its old role without an active
       // entry; the same rules as a delete apply there.
-      if (asType(provider.type) === type) {
+      if (asType(provider.type) === type) 
+{
         await this._store.setActive(type, provider)
-      } else {
+      }
+ else 
+{
         const replacement = Object.values(providers).find(
           (p) => p.type === type && p.id !== provider.id
         )
@@ -596,9 +656,11 @@ export class ProviderManager {
       }
       this.broadcastActive(type)
     }
-    if (previous?.type !== provider.type) {
+    if (previous?.type !== provider.type) 
+{
       const type = asType(provider.type)
-      if (!this._store.getActive(type)) {
+      if (!this._store.getActive(type)) 
+{
         await this._store.setActive(type, provider)
         this.broadcastActive(type)
       }
@@ -608,14 +670,16 @@ export class ProviderManager {
     return { success: true, provider }
   }
 
-  public async copyProvider(provider?: TwinnyProvider) {
+  public async copyProvider(provider?: TwinnyProvider) 
+{
     if (!provider) return
     await this.addProvider(
       resolveProviderEndpoint({ ...provider, label: `${provider.label} copy` })
     )
   }
 
-  public async removeProvider(provider?: TwinnyProvider) {
+  public async removeProvider(provider?: TwinnyProvider) 
+{
     if (!provider) return
     const providers = await this._store.getProviders()
     delete providers[provider.id]
@@ -623,7 +687,8 @@ export class ProviderManager {
     if (isRemoteProvider(provider.provider))
       await this._credentials.delete(provider.id)
 
-    for (const type of PROVIDER_TYPES) {
+    for (const type of PROVIDER_TYPES) 
+{
       if (this._store.getActive(type)?.id !== provider.id) continue
       const replacement = Object.values(providers).find((p) => p.type === type)
       await this._store.setActive(type, replacement)
@@ -633,7 +698,8 @@ export class ProviderManager {
   }
 
   /** A device that was unpaired takes its providers with it. */
-  public async removeProvidersForDevice(deviceId: string): Promise<void> {
+  public async removeProvidersForDevice(deviceId: string): Promise<void> 
+{
     const providers = await this._store.getProviders()
     const doomed = Object.values(providers).filter(
       (p) => p.provider === API_PROVIDERS.TwinnyP2P && p.deviceId === deviceId
@@ -645,7 +711,8 @@ export class ProviderManager {
   /*  Import / export                                                          */
   /* ------------------------------------------------------------------------ */
 
-  public async importProviders(): Promise<void> {
+  public async importProviders(): Promise<void> 
+{
     const fileUris = await window.showOpenDialog({
       canSelectMany: false,
       filters: { JSON: ["json"] },
@@ -654,10 +721,13 @@ export class ProviderManager {
     if (!fileUris?.length) return
 
     let parsed: unknown
-    try {
+    try 
+{
       const data = await workspace.fs.readFile(fileUris[0])
       parsed = JSON.parse(new TextDecoder().decode(data))
-    } catch (e) {
+    }
+ catch (e) 
+{
       window.showErrorMessage(
         `Could not read the provider file: ${
           messageOf(e)
@@ -677,14 +747,17 @@ export class ProviderManager {
     const problems: string[] = []
     let imported = 0
 
-    for (const entry of entries) {
-      if (!isProviderLike(entry)) {
+    for (const entry of entries) 
+{
+      if (!isProviderLike(entry)) 
+{
         problems.push("an entry that is not a provider")
         continue
       }
       const provider = normalizeProvider(entry)
       const { valid, errors } = validateProvider(provider)
-      if (!valid) {
+      if (!valid) 
+{
         problems.push(
           `${provider.label || "unnamed"}: ${Object.values(errors).join(" ")}`
         )
@@ -696,7 +769,8 @@ export class ProviderManager {
       imported++
     }
 
-    if (imported === 0) {
+    if (imported === 0) 
+{
       window.showErrorMessage(
         problems.length
           ? `No providers imported. ${problems[0]}`
@@ -715,9 +789,11 @@ export class ProviderManager {
     if (problems.length) console.warn("Skipped providers:", problems)
   }
 
-  public async exportProviders(): Promise<void> {
+  public async exportProviders(): Promise<void> 
+{
     const providers = await this._store.getProviders()
-    if (Object.keys(providers).length === 0) {
+    if (Object.keys(providers).length === 0) 
+{
       window.showInformationMessage("No providers to export.")
       return
     }
@@ -727,13 +803,16 @@ export class ProviderManager {
       saveLabel: "Export providers"
     })
     if (!fileUri) return
-    try {
+    try 
+{
       const content = JSON.stringify(providers, null, 2)
       await workspace.fs.writeFile(fileUri, new TextEncoder().encode(content))
       window.showInformationMessage(
         `Exported ${Object.keys(providers).length} provider(s).`
       )
-    } catch (e) {
+    }
+ catch (e) 
+{
       window.showErrorMessage(
         `Could not export providers: ${messageOf(e)}`
       )

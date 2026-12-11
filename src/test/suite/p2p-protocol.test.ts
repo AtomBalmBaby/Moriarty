@@ -13,8 +13,10 @@ import {
 } from "../../p2p/pairing"
 import { parseClientFrame, parseNodeFrame } from "../../p2p/protocol"
 
-suite("P2P framing", () => {
-  test("splits several frames in one chunk and joins one frame across chunks", () => {
+suite("P2P framing", () => 
+{
+  test("splits several frames in one chunk and joins one frame across chunks", () => 
+{
     const decoder = new FrameDecoder()
     const a = encodeFrame({ id: "1", type: "ping" })
     const b = encodeFrame({ id: "2", type: "models" })
@@ -33,7 +35,8 @@ suite("P2P framing", () => {
     ])
   })
 
-  test("skips lines that are not JSON objects", () => {
+  test("skips lines that are not JSON objects", () => 
+{
     const decoder = new FrameDecoder()
     assert.deepStrictEqual(
       decoder.push("not json\n[1,2]\n\n{\"id\":\"x\",\"type\":\"end\"}\n"),
@@ -41,7 +44,8 @@ suite("P2P framing", () => {
     )
   })
 
-  test("refuses a frame over the size limit", () => {
+  test("refuses a frame over the size limit", () => 
+{
     const decoder = new FrameDecoder(32)
     assert.throws(() => decoder.push("x".repeat(40)), FrameTooLargeError)
     // And it is usable again afterwards.
@@ -51,8 +55,10 @@ suite("P2P framing", () => {
   })
 })
 
-suite("P2P protocol parsing", () => {
-  test("accepts the client frames a node handles and nothing else", () => {
+suite("P2P protocol parsing", () => 
+{
+  test("accepts the client frames a node handles and nothing else", () => 
+{
     assert.deepStrictEqual(parseClientFrame({ id: "1", type: "ping" }), {
       id: "1",
       type: "ping"
@@ -84,7 +90,8 @@ suite("P2P protocol parsing", () => {
     assert.strictEqual(pair?.type === "pair" && pair.name?.length, 80)
   })
 
-  test("parses node frames and defaults missing fields", () => {
+  test("parses node frames and defaults missing fields", () => 
+{
     assert.deepStrictEqual(parseNodeFrame({ id: "1", type: "head" }), {
       id: "1",
       type: "head",
@@ -105,11 +112,13 @@ suite("P2P protocol parsing", () => {
   })
 })
 
-suite("P2P pairing codes", () => {
+suite("P2P pairing codes", () => 
+{
   const seed = createSeed()
   const { publicKey } = keyPairFromSeed(seed)
 
-  test("round-trips the node key and secret", () => {
+  test("round-trips the node key and secret", () => 
+{
     const window = new PairingWindow()
     const code = encodePairingCode(publicKey, window.secret)
     const decoded = decodePairingCode(code)
@@ -117,7 +126,8 @@ suite("P2P pairing codes", () => {
     assert.ok(decoded.secret.equals(window.secret as Uint8Array))
   })
 
-  test("tolerates whitespace from a wrapped terminal line", () => {
+  test("tolerates whitespace from a wrapped terminal line", () => 
+{
     const window = new PairingWindow()
     const code = encodePairingCode(publicKey, window.secret)
     const wrapped = `  ${code.slice(0, 20)}\n${code.slice(20)} \n`
@@ -126,13 +136,15 @@ suite("P2P pairing codes", () => {
     )
   })
 
-  test("rejects codes that are not codes", () => {
+  test("rejects codes that are not codes", () => 
+{
     assert.throws(() => decodePairingCode(""), /Enter the pairing code/)
     assert.throws(() => decodePairingCode("hello world!"), /does not look like/)
     assert.throws(() => decodePairingCode("YWJj"), /wrong length/)
   })
 
-  test("a window verifies once and a wrong guess spends it", () => {
+  test("a window verifies once and a wrong guess spends it", () => 
+{
     const window = new PairingWindow()
     assert.ok(window.isOpen())
     assert.strictEqual(window.verify("00".repeat(8)), false)
@@ -144,7 +156,8 @@ suite("P2P pairing codes", () => {
     assert.strictEqual(second.isOpen(), false, "used up by the successful pair")
   })
 
-  test("a window expires", () => {
+  test("a window expires", () => 
+{
     const now = Date.now()
     const window = new PairingWindow(1000, now)
     assert.ok(window.isOpen(now + 999))
@@ -155,7 +168,8 @@ suite("P2P pairing codes", () => {
     )
   })
 
-  test("identity is stable for a seed", () => {
+  test("identity is stable for a seed", () => 
+{
     assert.strictEqual(
       toHex(keyPairFromSeed(seed).publicKey),
       toHex(keyPairFromSeed(Buffer.from(seed as Uint8Array)).publicKey)

@@ -4,9 +4,9 @@ import { EVENT_NAME, PROVIDER_EVENT_NAME } from "../../common/constants"
 import { messageOf } from "../../common/errors"
 import {
   ChatGPTPlanStatus,
-  CopilotSdkStatus,
   ContextUsageStatus,
   ContextWindowStatus,
+  CopilotSdkStatus,
   ProviderModelList,
   ProviderSaveResult,
   ProviderTestResult
@@ -28,30 +28,41 @@ const failed = (error: unknown): ProviderTestResult => ({
 export const useContextWindow = (
   provider: TwinnyProvider | null,
   refreshKey: number
-): ContextWindowStatus | null => {
+): ContextWindowStatus | null => 
+{
   const [status, setStatus] = useState<ContextWindowStatus | null>(null)
+  const [recoveryRefresh, setRecoveryRefresh] = useState(0)
   const key = provider
     ? [provider.id, provider.provider, provider.modelName, provider.apiProtocol, provider.apiHostname, provider.apiPort, provider.apiPath, provider.deviceId].join("|")
     : ""
+  useServerEvent(EVENT_NAME.twinnyInferenceProgress, (update) => 
+{
+    if (update?.progress?.phase === "automatic-retry") setRecoveryRefresh((value) => value + 1)
+  })
 
-  useEffect(() => {
-    if (!provider) {
+  useEffect(() => 
+{
+    if (!provider) 
+{
       setStatus(null)
       return
     }
     let cancelled = false
     bridge
       .request(EVENT_NAME.twinnyGetContextWindow, provider)
-      .then((answer) => {
+      .then((answer) => 
+{
         if (!cancelled) setStatus(answer ?? null)
       })
-      .catch(() => {
+      .catch(() => 
+{
         if (!cancelled) setStatus(null)
       })
-    return () => {
+    return () => 
+{
       cancelled = true
     }
-  }, [key, refreshKey])
+  }, [key, refreshKey, recoveryRefresh])
 
   return status
 }
@@ -63,27 +74,33 @@ export const CONTEXT_USAGE_POLL_MS = 1000
  * The running conversation's live prompt usage, read on a timer. `null` until a
  * model request for this conversation has been made.
  */
-export const useContextUsage = (conversationId: string | undefined): ContextUsageStatus | null => {
+export const useContextUsage = (conversationId: string | undefined): ContextUsageStatus | null => 
+{
   const [usage, setUsage] = useState<ContextUsageStatus | null>(null)
 
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
-    const read = () => {
+    const read = () => 
+{
       bridge
         .request(EVENT_NAME.twinnyGetContextUsage, { conversationId })
-        .then((answer) => {
+        .then((answer) => 
+{
           if (cancelled) return
           setUsage((previous) =>
-            previous?.tokens === answer?.tokens && previous?.counted === answer?.counted ? previous : answer ?? null
+            previous?.tokens === answer?.tokens && previous?.counted === answer?.counted && previous?.projectedThreshold === answer?.projectedThreshold && previous?.reason === answer?.reason && previous?.removedStale === answer?.removedStale ? previous : answer ?? null
           )
         })
-        .catch(() => {
+        .catch(() => 
+{
           if (!cancelled) setUsage(null)
         })
     }
     read()
     const timer = setInterval(read, CONTEXT_USAGE_POLL_MS)
-    return () => {
+    return () => 
+{
       cancelled = true
       clearInterval(timer)
     }
@@ -92,7 +109,8 @@ export const useContextUsage = (conversationId: string | undefined): ContextUsag
   return usage
 }
 
-export const useProviders = () => {
+export const useProviders = () => 
+{
   const [providers, setProviders] = useState<Record<string, TwinnyProvider>>({})
   const [chatProvider, setChatProvider] = useState<TwinnyProvider | null>(null)
   const [intentProvider, setIntentProvider] = useState<TwinnyProvider | null>(null)
@@ -102,7 +120,8 @@ export const useProviders = () => {
   /** False until the extension has answered once; the list is unknown before. */
   const [ready, setReady] = useState(false)
 
-  useServerEvent(PROVIDER_EVENT_NAME.getAllProviders, (all) => {
+  useServerEvent(PROVIDER_EVENT_NAME.getAllProviders, (all) => 
+{
     setProviders(all || {})
     setReady(true)
   })
@@ -119,7 +138,8 @@ export const useProviders = () => {
     setEmbeddingProvider(provider || null)
   )
 
-  useEffect(() => {
+  useEffect(() => 
+{
     emit(PROVIDER_EVENT_NAME.getAllProviders)
     emit(PROVIDER_EVENT_NAME.getActiveChatProvider)
     emit(PROVIDER_EVENT_NAME.getActiveIntentProvider)
@@ -141,7 +161,8 @@ export const useProviders = () => {
   }
 
   const setActiveProvider = useCallback(
-    (type: ProviderType, provider: TwinnyProvider) => {
+    (type: ProviderType, provider: TwinnyProvider) => 
+{
       const channel = {
         chat: PROVIDER_EVENT_NAME.setActiveChatProvider,
         intent: PROVIDER_EVENT_NAME.setActiveIntentProvider,

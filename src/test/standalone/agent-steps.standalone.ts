@@ -26,15 +26,18 @@ type Call = { id: string; name: string; arguments: string }
 type Reply = string | { calls: Call[] }
 
 /** A client that plays the scripted replies in turn and records each request. */
-const scripted = (replies: Reply[]) => {
+const scripted = (replies: Reply[]) => 
+{
   const requests: ChatRequest[] = []
   const client = {
     id: "scripted",
-    chat(request: ChatRequest) {
+    chat(request: ChatRequest) 
+{
       requests.push(structuredClone(request))
       const next = replies.shift() ?? ""
       const reply = typeof next === "string" ? { text: next, calls: undefined } : { text: "", calls: next.calls }
-      return (async function* (): AsyncGenerator<ChatChunk> {
+      return (async function* (): AsyncGenerator<ChatChunk> 
+{
         for (let i = 0; i < reply.text.length; i += 7) yield { content: reply.text.slice(i, i + 7) }
         if (reply.calls) yield { content: "", toolCalls: reply.calls, finishReason: "stop" }
       })()
@@ -43,15 +46,18 @@ const scripted = (replies: Reply[]) => {
   return { client, requests }
 }
 
-const collect = async (stream: AsyncIterable<ChatChunk>) => {
+const collect = async (stream: AsyncIterable<ChatChunk>) => 
+{
   const chunks: ChatChunk[] = []
   for await (const chunk of stream) chunks.push(chunk)
   return { text: chunks.map((chunk) => chunk.content).join(""), chunks }
 }
 
-const workspace = (files: Record<string, string>) => {
+const workspace = (files: Record<string, string>) => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-step-limit-"))
-  for (const [file, content] of Object.entries(files)) {
+  for (const [file, content] of Object.entries(files)) 
+{
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
     fs.writeFileSync(path.join(root, file), content)
   }
@@ -61,7 +67,8 @@ const workspace = (files: Record<string, string>) => {
 const read = (id: string, file: string): Call => ({ id, name: "read_file", arguments: JSON.stringify({ path: file }) })
 const ask = (content: string): ChatRequest => ({ model: "m", messages: [{ role: "user", content }] })
 
-test("the emergency no-progress setting is bounded and independent of the normal step limit", () => {
+test("the emergency no-progress setting is bounded and independent of the normal step limit", () => 
+{
   const setting = properties["twinny.chatToolsMaxNoProgressSteps"]
   assert.equal(setting.type, "number")
   assert.equal(setting.minimum, 2)
@@ -70,7 +77,8 @@ test("the emergency no-progress setting is bounded and independent of the normal
   assert.equal(properties["twinny.chatToolsMaxSteps"].maximum, 1000)
 })
 
-test("the range the settings declare is the range the code uses", () => {
+test("the range the settings declare is the range the code uses", () => 
+{
   const setting = properties["twinny.chatToolsMaxSteps"]
   assert.equal(setting.type, "number")
   assert.equal(setting.minimum, MIN_STEPS_SETTING, "the code's minimum is the setting's")
@@ -78,11 +86,13 @@ test("the range the settings declare is the range the code uses", () => {
   assert.equal(setting.default, DEFAULT_AGENT_STEPS)
 })
 
-test("a configured step limit of 1000 is used as it was set", () => {
+test("a configured step limit of 1000 is used as it was set", () => 
+{
   assert.deepStrictEqual(agentStepLimit(1000, DEFAULT_AGENT_STEPS), { configured: 1000, effective: 1000 })
   assert.equal(agentStepLimitNotice(agentStepLimit(1000, DEFAULT_AGENT_STEPS)), undefined, "nothing to report when the two are the same number")
   // The ceiling of 100 imposed itself on every number above it; none of these is bounded now.
-  for (const steps of [MIN_STEPS_SETTING, 12, 30, 100, 101, 150, 500, 999, MAX_STEPS_SETTING]) {
+  for (const steps of [MIN_STEPS_SETTING, 12, 30, 100, 101, 150, 500, 999, MAX_STEPS_SETTING]) 
+{
     assert.equal(agentStepLimit(steps, DEFAULT_AGENT_STEPS).effective, steps, `${steps} tool steps`)
   }
   assert.equal(agentStepLimit(2, DEFAULT_AGENT_STEPS).effective, MIN_STEPS_SETTING, "below the declared minimum")
@@ -94,7 +104,8 @@ test("a configured step limit of 1000 is used as it was set", () => {
   assert.equal(agentStepLimit(1000.4, DEFAULT_AGENT_STEPS).effective, 1000, "rounded, as the other settings are")
 })
 
-test("when the reply cannot use the number the settings hold, the notice names both", () => {
+test("when the reply cannot use the number the settings hold, the notice names both", () => 
+{
   const high = agentStepLimit(2000, DEFAULT_AGENT_STEPS)
   const notice = agentStepLimitNotice(high) ?? ""
   assert.match(notice, /you set 2000/, notice)
@@ -109,10 +120,12 @@ test("when the reply cannot use the number the settings hold, the notice names b
   assert.equal(agentStepLimitNotice(agentStepLimit(40, DEFAULT_AGENT_STEPS)), undefined, "a value inside the range is not reported")
 })
 
-test("the tool loop runs to a limit of 1000, not to a ceiling of 100", async () => {
+test("the tool loop runs to a limit of 1000, not to a ceiling of 100", async () => 
+{
   const files = Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`a${i}.ts`, `line ${i}\n`]))
   const root = workspace(files)
-  try {
+  try 
+{
     const limit = agentStepLimit(1000, DEFAULT_AGENT_STEPS)
     const { client, requests } = scripted([
       ...Array.from({ length: 101 }, (_, i) => ({ calls: [read(String(i), `a${i}.ts`)] })),
@@ -125,12 +138,15 @@ test("the tool loop runs to a limit of 1000, not to a ceiling of 100", async () 
     assert.equal(requests.length, 102, "the reply went past the 100 the code used to impose")
     assert.equal(outOfSteps, 0, "1000 steps were available, so it did not run out")
     assert.equal(text, "Read them all.")
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("one step is one model request, whatever it carries, and running out is reported at the limit", async () => {
+test("one step is one model request, whatever it carries, and running out is reported at the limit", async () => 
+{
   const root = workspace({
     "a1.ts": "one\n",
     "a2.ts": "two\n",
@@ -141,7 +157,8 @@ test("one step is one model request, whatever it carries, and running out is rep
     "d1.ts": "seven\n",
     "d2.ts": "eight\n"
   })
-  try {
+  try 
+{
     const limit = agentStepLimit(4, DEFAULT_AGENT_STEPS)
     assert.equal(limit.effective, 4, "inside the range, so the number is used as it was set")
     const { client, requests } = scripted([
@@ -166,14 +183,17 @@ test("one step is one model request, whatever it carries, and running out is rep
     assert.equal(steps.length, 8, "each call is still shown as its own step")
     assert.equal(requests.length, 5, "the request that answers is not a step of its own")
     assert.equal(outOfSteps, 1, "the answer came on the request the limit ended, which offered no tools")
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("both agent-loop construction paths take the limit from the same place", () => {
+test("both agent-loop construction paths take the limit from the same place", () => 
+{
   const source = fs.readFileSync(path.join(process.cwd(), "src/extension/chat/index.ts"), "utf8")
   assert.equal((source.match(/maxSteps: this\.agentStepsForReply\(\)/g) ?? []).length, 2, "the native TODO tools path and the agent tools path")
-  assert.ok(/private agentStepsForReply\(\): number \{/.test(source), "the two paths share one resolution")
+  assert.ok(/private agentStepsForReply\(\): number\s*\{/.test(source), "the two paths share one resolution")
   assert.ok(!/Math\.min\(MAX_STEPS_SETTING/.test(source), "neither path applies a ceiling of its own")
 })

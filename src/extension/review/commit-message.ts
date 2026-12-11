@@ -37,7 +37,8 @@ interface GitExtension {
 export const truncateDiff = (
   diff: string,
   maxChars = COMMIT_DIFF_MAX_CHARS
-): string => {
+): string => 
+{
   if (diff.length <= maxChars) return diff
   const head = diff.slice(0, maxChars)
   const boundary = Math.max(
@@ -52,7 +53,8 @@ export const truncateDiff = (
  * Models wrap commit messages in fences or quotes no matter how firmly they
  * are told not to; strip that so the text can go straight into the commit.
  */
-export const cleanCommitMessage = (text: string): string => {
+export const cleanCommitMessage = (text: string): string => 
+{
   let message = text.trim()
   // A fenced block anywhere is the answer; whatever surrounds it is chatter.
   const fence = /```[a-z]*\n([\s\S]*?)\n?```/i.exec(message)
@@ -63,7 +65,8 @@ export const cleanCommitMessage = (text: string): string => {
   if (
     (message.startsWith("\"") && message.endsWith("\"")) ||
     (message.startsWith("'") && message.endsWith("'"))
-  ) {
+  ) 
+{
     message = message.slice(1, -1).trim()
   }
   return message.replace(/\n{3,}/g, "\n\n")
@@ -72,13 +75,15 @@ export const cleanCommitMessage = (text: string): string => {
 /** Staged changes if there are any, otherwise everything unstaged. */
 export const getCommitDiff = async (
   cwd: string
-): Promise<{ diff: string; staged: boolean }> => {
+): Promise<{ diff: string; staged: boolean }> => 
+{
   const staged = await runGit(cwd, "diff --cached")
   if (staged.trim()) return { diff: staged, staged: true }
   return { diff: await runGit(cwd, "diff"), staged: false }
 }
 
-const findRepository = (cwd: string): GitRepository | undefined => {
+const findRepository = (cwd: string): GitRepository | undefined => 
+{
   const git = extensions.getExtension<GitExtension>("vscode.git")?.exports
   const repositories = git?.getAPI(1).repositories || []
   return (
@@ -94,17 +99,22 @@ const findRepository = (cwd: string): GitRepository | undefined => {
 export const generateCommitMessage = async (
   chat: Chat,
   templateProvider: TemplateProvider
-): Promise<void> => {
+): Promise<void> => 
+{
   const cwd = workspace.workspaceFolders?.[0]?.uri.fsPath
-  if (!cwd) {
+  if (!cwd) 
+{
     window.showInformationMessage("Open a folder to generate a commit message.")
     return
   }
 
   let changes: { diff: string; staged: boolean }
-  try {
+  try 
+{
     changes = await getCommitDiff(cwd)
-  } catch (error) {
+  }
+ catch (error) 
+{
     logger.error(error instanceof Error ? error : String(error))
     window.showErrorMessage(
       "Twinny could not read the git diff. Is this folder a git repository?"
@@ -113,7 +123,8 @@ export const generateCommitMessage = async (
   }
 
   const { diff, staged } = changes
-  if (!diff.trim()) {
+  if (!diff.trim()) 
+{
     window.showInformationMessage("No changes to describe.")
     return
   }
@@ -122,7 +133,8 @@ export const generateCommitMessage = async (
     "commit-message",
     { code: truncateDiff(diff), language: "diff" }
   )
-  if (!prompt) {
+  if (!prompt) 
+{
     window.showErrorMessage("Twinny could not load the commit-message template.")
     return
   }
@@ -132,13 +144,15 @@ export const generateCommitMessage = async (
       location: ProgressLocation.SourceControl,
       title: "Twinny: writing commit message"
     },
-    async () => {
+    async () => 
+{
       const completion = await chat.generateSimpleCompletion(prompt)
       return completion ? cleanCommitMessage(completion) : ""
     }
   )
 
-  if (!message) {
+  if (!message) 
+{
     window.showErrorMessage(
       "Twinny could not generate a commit message. Check the chat provider and the Twinny output log."
     )
@@ -146,10 +160,12 @@ export const generateCommitMessage = async (
   }
 
   const repository = findRepository(cwd)
-  if (repository) {
+  if (repository) 
+{
     repository.inputBox.value = message
     await commands.executeCommand("workbench.view.scm")
-    if (!staged) {
+    if (!staged) 
+{
       window.setStatusBarMessage(
         "Twinny: commit message written from unstaged changes",
         5000

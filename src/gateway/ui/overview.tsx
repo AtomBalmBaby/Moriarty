@@ -19,14 +19,16 @@ export interface Series {
 
 export const OTHER = "var(--other)"
 
-const dayList = (since: string, until: string): string[] => {
+const dayList = (since: string, until: string): string[] => 
+{
   const days: string[] = []
   const end = new Date(until.slice(0, 10) + "T00:00:00Z").getTime()
   for (
     let t = new Date(since.slice(0, 10) + "T00:00:00Z").getTime();
     t <= end;
     t += 86_400_000
-  ) {
+  ) 
+{
     days.push(new Date(t).toISOString().slice(0, 10))
   }
   return days
@@ -39,11 +41,13 @@ export const RequestsChart = ({
 }: {
   summary: UsageSummary
   series: Series[]
-}) => {
+}) => 
+{
   const days = dayList(String(summary.since), String(summary.until))
   const byDay = new Map(summary.byDay.map((d) => [d.day, d]))
   const named = new Set(series.map((s) => s.name))
-  const columns = days.map((day) => {
+  const columns = days.map((day) => 
+{
     const entry = byDay.get(day)
     const counts = series.map((s) => entry?.byKey[s.name] ?? 0)
     const other = entry
@@ -94,7 +98,8 @@ export const RequestsChart = ({
             </text>
           </g>
         ))}
-        {columns.map((c, i) => {
+        {columns.map((c, i) => 
+{
           const x = left + i * slot + (slot - barW) / 2
           let acc = 0
           const segments = [
@@ -107,7 +112,8 @@ export const RequestsChart = ({
           ]
           return (
             <g key={c.day}>
-              {segments.map((seg) => {
+              {segments.map((seg) => 
+{
                 if (!seg.n) return null
                 const y1 = y(acc + seg.n)
                 const h = y(acc) - y1
@@ -179,7 +185,8 @@ export const Bars = ({
   limit?: number
   emptyText: string
   right?: (t: UsageTotals) => React.ReactNode
-}) => {
+}) => 
+{
   const sorted = [...rows].sort(
     (a, b) =>
       b.totals.requests - a.totals.requests || a.name.localeCompare(b.name)
@@ -249,7 +256,8 @@ export const OverviewPage = ({
   series,
   colorOf,
   onNavigate
-}: OverviewPageProps) => {
+}: OverviewPageProps) => 
+{
   const total = usage.total
   const activeKeys = keys.keys.filter((k) => !k.revokedAt)
   const busyKeys = Object.entries(usage.byKey).filter(
@@ -457,7 +465,8 @@ export const OverviewPage = ({
           </div>
         ) : (
           <div className="backends">
-            {status.backends.map((b) => {
+            {status.backends.map((b) => 
+{
               const models = status.models.filter(
                 (m) => m.provider === b.provider
               )

@@ -12,7 +12,8 @@ import { getNonce } from "../utils"
 
 import { BaseProvider } from "./base"
 
-export class SidebarProvider extends BaseProvider {
+export class SidebarProvider extends BaseProvider 
+{
   private _sidebarReadyResolver: (() => void) | null = null
   private _sidebarReadyPromise: Promise<void> = Promise.resolve()
 
@@ -26,36 +27,44 @@ export class SidebarProvider extends BaseProvider {
     teamShare?: TeamShare,
     teamPlugins?: TeamPlugins,
     workspaceSearch?: WorkspaceSearchProvider
-  ) {
+  ) 
+{
     super(context, templateDir, generations, index, sessionManager, p2p, teamShare, teamPlugins, workspaceSearch)
     this.context = context
     this.registerSidebarReadyHandler(this.handleSidebarReady)
   }
 
-  private resetSidebarReadyPromise() {
-    this._sidebarReadyPromise = new Promise<void>((resolve) => {
+  private resetSidebarReadyPromise() 
+{
+    this._sidebarReadyPromise = new Promise<void>((resolve) => 
+{
       this._sidebarReadyResolver = resolve
     })
   }
 
-  public handleSidebarReady = () => {
-    if (this._sidebarReadyResolver) {
+  public handleSidebarReady = () => 
+{
+    if (this._sidebarReadyResolver) 
+{
       this._sidebarReadyResolver()
       this._sidebarReadyResolver = null
     }
   }
 
-  public waitForSidebarReady(): Promise<void> {
+  public waitForSidebarReady(): Promise<void> 
+{
     return this._sidebarReadyPromise
   }
 
-  public override registerWebView(webView: vscode.Webview) {
+  public override registerWebView(webView: vscode.Webview) 
+{
     if (this.webView === webView) return
     this.resetSidebarReadyPromise()
     super.registerWebView(webView)
   }
 
-  public resolveWebviewView(webviewView: vscode.WebviewView) {
+  public resolveWebviewView(webviewView: vscode.WebviewView) 
+{
     if (!this.context) return
 
     webviewView.webview.options = {
@@ -71,7 +80,8 @@ export class SidebarProvider extends BaseProvider {
     this.registerWebView(webviewView.webview)
   }
 
-  private getHtmlForWebview(webview: vscode.Webview) {
+  private getHtmlForWebview(webview: vscode.Webview) 
+{
     const nonce = getNonce()
     const scriptUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.context.extensionUri, "out", "sidebar.js")
@@ -103,7 +113,7 @@ export class SidebarProvider extends BaseProvider {
             script-src 'nonce-${nonce}';style-src vscode-resource: 'unsafe-inline' http: https: data:;"
           >
           <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <title>twinny</title>
+          <title>Moriarty</title>
           <style>
             body { padding: 0 }
           </style>

@@ -13,10 +13,12 @@ interface Props {
 }
 
 /** The outcome of a live test, as a compact status line. */
-export const ProviderTestBadge = ({ result, pending, verbose }: Props) => {
+export const ProviderTestBadge = ({ result, pending, verbose }: Props) => 
+{
   const { t } = useTranslation()
 
-  if (pending) {
+  if (pending) 
+{
     return (
       <div className={`${styles.testResult} ${styles.testPending}`}>
         <i className="codicon codicon-loading codicon-modifier-spin" />
@@ -26,7 +28,8 @@ export const ProviderTestBadge = ({ result, pending, verbose }: Props) => {
   }
   if (!result) return null
 
-  if (result.success) {
+  if (result.success) 
+{
     const detail = [
       result.latencyMs !== undefined ? `${result.latencyMs} ms` : "",
       result.identity ? t("gateway-connected-as", { name: result.identity }) : "",

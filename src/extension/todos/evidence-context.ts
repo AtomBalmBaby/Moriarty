@@ -1,7 +1,7 @@
 import type { SourceIdentity, TodoToolObservation, TypedCriterion } from "../../common/types"
 
+import { type AcceptedFactStatus, assessAcceptedFacts, type CurrentSource, factMatchesSymbol, factNamedBy } from "./deterministic-verifier"
 import { codeIdentifiers } from "./evidence"
-import { type AcceptedFactStatus, assessAcceptedFacts, type CurrentSource, factMatchesSymbol, factNamedBy } from "./feedback"
 import { acceptedFactEntry } from "./plan-context"
 import type { AcceptedFact, AcceptedFactUsage } from "./types"
 
@@ -43,7 +43,8 @@ const namedInRequest = (requestText: string, subjects: Set<string>, fact: Accept
  * Live facts that a criterion names, or that the request names. Historical and unverifiable facts stay in the set, with their
  * status, so the implementer re-reads them rather than trusting them.
  */
-export const factsNamedByRequirement = (facts: AcceptedFact[], requirements: EvidenceRequirement[], requestText: string): AcceptedFact[] => {
+export const factsNamedByRequirement = (facts: AcceptedFact[], requirements: EvidenceRequirement[], requestText: string): AcceptedFact[] => 
+{
   const subjects = new Set(codeIdentifiers(requestText))
   return facts.filter((fact) => !fact.supersededBy && (
     requirements.some((requirement) => factNamedBy(requirement.identity, requirement.symbol, fact) && (requirement.path === undefined || requirement.path === fact.path))
@@ -62,11 +63,13 @@ const operationOf = (observation: TodoToolObservation): string =>
  * Failures from one execution that no later success of the same operation resolved. `observations` must be newest first.
  * Failures from other executions, and observations without an execution, never appear, so earlier executions cannot leak in.
  */
-export const unresolvedFailures = (observations: TodoToolObservation[], executionId: string | undefined): TodoToolObservation[] => {
+export const unresolvedFailures = (observations: TodoToolObservation[], executionId: string | undefined): TodoToolObservation[] => 
+{
   if (!executionId) return []
   const succeeded = new Set<string>()
   const failures: TodoToolObservation[] = []
-  for (const observation of observations) {
+  for (const observation of observations) 
+{
     if (observation.executionId !== executionId) continue
     const operation = operationOf(observation)
     if (!observation.failed) succeeded.add(operation)
@@ -79,7 +82,8 @@ export const unresolvedFailures = (observations: TodoToolObservation[], executio
  * Orders usage by meaningful independent use. Lifetime usage, then verification reuse, then relevance to this request and plan,
  * then acceptance time and ID, so the order is deterministic and explainable. This orders what is shown; it never changes verification.
  */
-export const rankPromotionCandidates = (usage: AcceptedFactUsage[], requestText: string, planItemIds: string[]): AcceptedFactUsage[] => {
+export const rankPromotionCandidates = (usage: AcceptedFactUsage[], requestText: string, planItemIds: string[]): AcceptedFactUsage[] => 
+{
   const subjects = new Set(codeIdentifiers(requestText))
   const planItems = new Set(planItemIds)
   return usage
@@ -97,10 +101,12 @@ export const rankPromotionCandidates = (usage: AcceptedFactUsage[], requestText:
 }
 
 /** How many leading texts fit in `budget` characters. The first misfit stops the count, so priority order is kept. */
-const countWithin = (texts: string[], budget: number): number => {
+const countWithin = (texts: string[], budget: number): number => 
+{
   let used = 0
   let count = 0
-  for (const text of texts) {
+  for (const text of texts) 
+{
     if (used + text.length + 1 > budget) break
     used += text.length + 1
     count++
@@ -109,7 +115,8 @@ const countWithin = (texts: string[], budget: number): number => {
 }
 
 /** The leading texts that fit a budget, with how many were left out. Used for both windows and for continuation. */
-export const fitTexts = (texts: string[], budget: number): { kept: string[]; omitted: number } => {
+export const fitTexts = (texts: string[], budget: number): { kept: string[]; omitted: number } => 
+{
   const count = countWithin(texts, budget)
   return { kept: texts.slice(0, count), omitted: texts.length - count }
 }
@@ -121,7 +128,8 @@ const SECTION_ENTRIES = 8
  * Fits continuation list entries to a budget and to the section's entry limit. Anything left out is named in the final entry,
  * so a continuation never presents a partial list as complete.
  */
-export const fitForSection = (texts: string[], budget: number, noun: string): string[] => {
+export const fitForSection = (texts: string[], budget: number, noun: string): string[] => 
+{
   const shown = fitTexts(texts, budget).kept.slice(0, SECTION_ENTRIES - 1)
   const hidden = texts.length - shown.length
   return hidden ? [...shown, `… ${hidden} more ${noun} not shown`] : shown
@@ -161,7 +169,8 @@ export interface EvidenceProjection {
  * then promoted facts that are not already shown, then recent observations that are not already shown or referenced by
  * a shown fact. Each window has its own budget, so one window cannot starve another.
  */
-export const projectEvidence = async (input: EvidenceInput): Promise<EvidenceProjection> => {
+export const projectEvidence = async (input: EvidenceInput): Promise<EvidenceProjection> => 
+{
   const budget = input.budget ?? EVIDENCE_BUDGET
   const failures = unresolvedFailures(input.observations, input.executionId)
   const failureLines = failures.map((observation) => `- unresolved failure: ${boundedText(input.observationText(observation))}`)
@@ -180,12 +189,15 @@ export const projectEvidence = async (input: EvidenceInput): Promise<EvidencePro
   const promoted: AcceptedFactStatus[] = []
   let promotedUsed = 0
   let full = false
-  for (let start = 0; !full && start < ranked.length; start += PROMOTION_BATCH) {
+  for (let start = 0; !full && start < ranked.length; start += PROMOTION_BATCH) 
+{
     const statuses = await assessAcceptedFacts(ranked.slice(start, start + PROMOTION_BATCH).map((entry) => entry.fact), input.readCurrent)
-    for (const status of statuses) {
+    for (const status of statuses) 
+{
       if (status.freshness !== "current") continue
       const size = acceptedFactEntry(status).length + 1
-      if (promotedUsed + size > budget.promoted) {
+      if (promotedUsed + size > budget.promoted) 
+{
         full = true
         break
       }
@@ -222,7 +234,8 @@ export const projectEvidence = async (input: EvidenceInput): Promise<EvidencePro
  * The required window: unresolved failures, then the facts that criteria or the request name. If any is left out, the text
  * says so, because a partial list must not read as proof that the rest does not exist.
  */
-export const renderRequiredEvidence = (projection: EvidenceProjection): string | undefined => {
+export const renderRequiredEvidence = (projection: EvidenceProjection): string | undefined => 
+{
   const lines = [...projection.requiredFailures, ...projection.requiredFacts.map(acceptedFactEntry)]
   if (!lines.length && !projection.omitted.required) return undefined
   return [
@@ -235,7 +248,8 @@ export const renderRequiredEvidence = (projection: EvidenceProjection): string |
 }
 
 /** The execution window: this execution's recent observations for the active task, newest first, with previews bounded. */
-export const renderRecentObservations = (projection: EvidenceProjection): string | undefined => {
+export const renderRecentObservations = (projection: EvidenceProjection): string | undefined => 
+{
   if (!projection.recent.length && !projection.omitted.recent) return undefined
   return [
     "Recent observations from this execution for the active task, newest first. Previews are bounded; full output is not shown here.",

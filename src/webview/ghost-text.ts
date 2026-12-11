@@ -34,21 +34,25 @@ export const GhostText = Extension.create({
   // Ahead of StarterKit's list keys, which also want Tab.
   priority: 1000,
 
-  addCommands() {
+  addCommands() 
+{
     return {
       setGhostText:
         (text) =>
-        ({ tr, dispatch }) => {
+        ({ tr, dispatch }) => 
+{
           dispatch?.(tr.setMeta(GhostTextKey, text).setMeta("addToHistory", false))
           return true
         },
       acceptGhostText:
         (part = "all") =>
-        ({ state, tr, dispatch }) => {
+        ({ state, tr, dispatch }) => 
+{
           const ghost = ghostTextOf(state)
           if (!ghost) return false
           const text = part === "word" ? firstWord(ghost) : ghost
-          if (dispatch) {
+          if (dispatch) 
+{
             tr.insertText(text, state.selection.from)
             // Accepting a word keeps the rest on show.
             tr.setMeta(GhostTextKey, ghost.slice(text.length))
@@ -59,7 +63,8 @@ export const GhostText = Extension.create({
     }
   },
 
-  addKeyboardShortcuts() {
+  addKeyboardShortcuts() 
+{
     return {
       Tab: () => this.editor.commands.acceptGhostText("all"),
       "Ctrl-ArrowRight": () => this.editor.commands.acceptGhostText("word"),
@@ -70,20 +75,23 @@ export const GhostText = Extension.create({
     }
   },
 
-  addProseMirrorPlugins() {
+  addProseMirrorPlugins() 
+{
     return [
       new Plugin<string>({
         key: GhostTextKey,
         state: {
           init: () => "",
-          apply(tr, ghost) {
+          apply(tr, ghost) 
+{
             const set = tr.getMeta(GhostTextKey)
             if (typeof set === "string") return set
             return tr.docChanged || tr.selectionSet ? "" : ghost
           }
         },
         props: {
-          decorations(state) {
+          decorations(state) 
+{
             const ghost = GhostTextKey.getState(state)
             const { selection, doc } = state
             if (!ghost || !selection.empty) return null
@@ -92,7 +100,8 @@ export const GhostText = Extension.create({
             if (selection.from !== end) return null
             const widget = Decoration.widget(
               selection.from,
-              () => {
+              () => 
+{
                 const span = document.createElement("span")
                 span.className = "ghostText"
                 span.textContent = ghost

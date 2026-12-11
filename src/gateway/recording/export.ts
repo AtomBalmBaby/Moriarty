@@ -29,7 +29,8 @@ interface ChatMessage {
 }
 
 /** A recorded message as a training message, or nothing when it has no text and made no calls. */
-const trainingMessage = (message: Record<string, unknown>): ChatMessage | undefined => {
+const trainingMessage = (message: Record<string, unknown>): ChatMessage | undefined => 
+{
   const { role, content } = message
   if (typeof role !== "string") return undefined
   const calls = Array.isArray(message.tool_calls) && message.tool_calls.length ? (message.tool_calls as ToolCallLine[]) : undefined
@@ -43,11 +44,13 @@ const trainingMessage = (message: Record<string, unknown>): ChatMessage | undefi
 }
 
 /** One export line for a record, or nothing when the record has no training value. */
-export const toTrainingLine = (record: RecordingRecord): Record<string, unknown> | undefined => {
+export const toTrainingLine = (record: RecordingRecord): Record<string, unknown> | undefined => 
+{
   if (record.outcome !== "ok") return undefined
   const request = (record.request ?? {}) as Record<string, unknown>
   const response = (record.response ?? {}) as Record<string, unknown>
-  switch (record.route) {
+  switch (record.route) 
+{
     case "chat": {
       const messages = Array.isArray(request.messages)
         ? (request.messages as Array<Record<string, unknown>>).flatMap((m) => trainingMessage(m) ?? [])
@@ -93,9 +96,12 @@ export const toTrainingLine = (record: RecordingRecord): Record<string, unknown>
   }
 }
 
-export function* exportLines(records: Iterable<RecordingRecord>, format: ExportFormat): Iterable<string> {
-  for (const record of records) {
-    if (format === "raw") {
+export function* exportLines(records: Iterable<RecordingRecord>, format: ExportFormat): Iterable<string> 
+{
+  for (const record of records) 
+{
+    if (format === "raw") 
+{
       yield JSON.stringify(record)
       continue
     }

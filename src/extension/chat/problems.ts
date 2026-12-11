@@ -7,7 +7,8 @@ const MAX_PROBLEMS = 50
  * The workspace's current diagnostics as one line of JSON each, errors first,
  * capped so one noisy file cannot flood the prompt.
  */
-export const getProblemsContext = (): string => {
+export const getProblemsContext = (): string => 
+{
   const problems = workspace.textDocuments
     .flatMap((document) =>
       languages.getDiagnostics(document.uri).map((diagnostic) => ({
@@ -25,13 +26,15 @@ export const getProblemsContext = (): string => {
     )
     .sort((a, b) => a.severityRank - b.severityRank)
 
-  const shown = problems.slice(0, MAX_PROBLEMS).map((problem) => {
+  const shown = problems.slice(0, MAX_PROBLEMS).map((problem) => 
+{
     const { severityRank, ...rest } = problem
     void severityRank
     return JSON.stringify(rest)
   })
 
-  if (problems.length > MAX_PROBLEMS) {
+  if (problems.length > MAX_PROBLEMS) 
+{
     shown.push(`... and ${problems.length - MAX_PROBLEMS} more problems`)
   }
 

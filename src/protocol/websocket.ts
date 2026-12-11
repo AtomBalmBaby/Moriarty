@@ -62,7 +62,8 @@ export const acceptKeyFor = (key: string): string =>
 export const newClientKey = (): string => randomBytes(16).toString("base64")
 
 /** Whether the headers ask for a WebSocket the way RFC 6455 wants. */
-export const isUpgradeRequest = (req: http.IncomingMessage): boolean => {
+export const isUpgradeRequest = (req: http.IncomingMessage): boolean => 
+{
   const upgrade = (req.headers.upgrade || "").toLowerCase()
   const connection = (req.headers.connection || "").toLowerCase()
   return (
@@ -88,21 +89,27 @@ export const encodeFrame = (
   opcode: Opcode,
   payload: Buffer | string,
   options: EncodeOptions = {}
-): Buffer => {
+): Buffer => 
+{
   const data =
     typeof payload === "string" ? Buffer.from(payload, "utf8") : payload
   const fin = options.fin !== false
   const masked = options.mask === true
   const length = data.length
   let header: Buffer
-  if (length < 126) {
+  if (length < 126) 
+{
     header = Buffer.alloc(2)
     header[1] = length
-  } else if (length < 65_536) {
+  }
+ else if (length < 65_536) 
+{
     header = Buffer.alloc(4)
     header[1] = 126
     header.writeUInt16BE(length, 2)
-  } else {
+  }
+ else 
+{
     header = Buffer.alloc(10)
     header[1] = 127
     header.writeBigUInt64BE(BigInt(length), 2)
@@ -124,11 +131,13 @@ export const encodeFrame = (
   ] as Uint8Array[])
 }
 
-export class FrameError extends Error {
+export class FrameError extends Error 
+{
   constructor(
     message: string,
     public readonly code: number = CLOSE_CODE.protocolError
-  ) {
+  ) 
+{
     super(message)
     this.name = "FrameError"
   }
@@ -139,7 +148,8 @@ export class FrameError extends Error {
  * here so consumers only ever see whole messages; control frames pass
  * straight through even mid-message, as the RFC allows.
  */
-export class FrameDecoder {
+export class FrameDecoder 
+{
   private _buffer: Buffer = Buffer.alloc(0)
   private fragments: Buffer[] = []
   private _fragmentOpcode?: Opcode
@@ -150,10 +160,12 @@ export class FrameDecoder {
       expectMasked: boolean
       maxMessageBytes?: number
     }
-  ) {}
+  ) 
+{}
 
   /** Every complete message and control frame the new bytes finish. */
-  public feed(chunk: Buffer): Frame[] {
+  public feed(chunk: Buffer): Frame[] 
+{
     this._buffer = this._buffer.length
       ? Buffer.concat([
           this._buffer,
@@ -161,7 +173,8 @@ export class FrameDecoder {
         ] as Uint8Array[])
       : chunk
     const out: Frame[] = []
-    for (;;) {
+    for (;;) 
+{
       const frame = this.next()
       if (!frame) break
       const assembled = this.assemble(frame)
@@ -170,7 +183,8 @@ export class FrameDecoder {
     return out
   }
 
-  private next(): Frame | undefined {
+  private next(): Frame | undefined 
+{
     const buffer = this._buffer
     if (buffer.length < 2) return undefined
     const first = buffer[0]
@@ -182,11 +196,14 @@ export class FrameDecoder {
     const masked = (second & 0x80) !== 0
     let length = second & 0x7f
     let offset = 2
-    if (length === 126) {
+    if (length === 126) 
+{
       if (buffer.length < 4) return undefined
       length = buffer.readUInt16BE(2)
       offset = 4
-    } else if (length === 127) {
+    }
+ else if (length === 127) 
+{
       if (buffer.length < 10) return undefined
       const big = buffer.readBigUInt64BE(2)
       if (big > BigInt(Number.MAX_SAFE_INTEGER))
@@ -194,7 +211,8 @@ export class FrameDecoder {
       length = Number(big)
       offset = 10
     }
-    if (masked !== this._options.expectMasked) {
+    if (masked !== this._options.expectMasked) 
+{
       throw new FrameError(
         masked
           ? "A server frame must not be masked."
@@ -210,12 +228,15 @@ export class FrameDecoder {
     if (masked) offset += 4
     if (buffer.length < offset + length) return undefined
     let payload = buffer.subarray(offset, offset + length)
-    if (masked) {
+    if (masked) 
+{
       const key = buffer.subarray(offset - 4, offset)
       const unmasked = Buffer.allocUnsafe(length)
       for (let i = 0; i < length; i++) unmasked[i] = payload[i] ^ key[i & 3]
       payload = unmasked
-    } else {
+    }
+ else 
+{
       payload = Buffer.from(payload as Uint8Array)
     }
     this._buffer = buffer.subarray(offset + length)
@@ -223,9 +244,11 @@ export class FrameDecoder {
     return { fin, opcode, payload }
   }
 
-  private assemble(frame: Frame): Frame | undefined {
+  private assemble(frame: Frame): Frame | undefined 
+{
     const control = frame.opcode >= 0x8
-    if (control) {
+    if (control) 
+{
       if (!frame.fin)
         throw new FrameError("A control frame must not be fragmented.")
       if (frame.payload.length > 125)
@@ -233,7 +256,8 @@ export class FrameDecoder {
       return frame
     }
     const max = this._options.maxMessageBytes ?? MAX_MESSAGE_BYTES
-    if (frame.opcode === OPCODE.continuation) {
+    if (frame.opcode === OPCODE.continuation) 
+{
       if (this._fragmentOpcode === undefined)
         throw new FrameError("Continuation without a start.")
       this._fragmentBytes += frame.payload.length
@@ -267,7 +291,8 @@ export class FrameDecoder {
 const isOpcode = (value: number): value is Opcode =>
   (Object.values(OPCODE) as number[]).includes(value)
 
-export const encodeClose = (code: number, reason = ""): Buffer => {
+export const encodeClose = (code: number, reason = ""): Buffer => 
+{
   const text = Buffer.from(reason, "utf8").subarray(0, 123)
   const payload = Buffer.alloc(2 + text.length)
   payload.writeUInt16BE(code, 0)
@@ -277,7 +302,8 @@ export const encodeClose = (code: number, reason = ""): Buffer => {
 
 export const decodeClose = (
   payload: Buffer
-): { code: number; reason: string } => {
+): { code: number; reason: string } => 
+{
   if (payload.length < 2) return { code: 1005, reason: "" }
   return {
     code: payload.readUInt16BE(0),
@@ -303,7 +329,8 @@ export interface WebSocketEvents {
  * here. `close()` runs the close handshake and ends the socket whether
  * or not the peer answers.
  */
-export class WebSocketConnection extends EventEmitter {
+export class WebSocketConnection extends EventEmitter 
+{
   private readonly _decoder: FrameDecoder
   private _closing = false
   private _closed = false
@@ -315,7 +342,8 @@ export class WebSocketConnection extends EventEmitter {
     private readonly _socket: Socket,
     private readonly _side: "client" | "server",
     options: { maxMessageBytes?: number } = {}
-  ) {
+  ) 
+{
     super()
     this._decoder = new FrameDecoder({
       expectMasked: _side === "server",
@@ -328,22 +356,26 @@ export class WebSocketConnection extends EventEmitter {
     _socket.on("end", () => _socket.end())
   }
 
-  public get closed(): boolean {
+  public get closed(): boolean 
+{
     return this._closed
   }
 
-  public get socket(): Socket {
+  public get socket(): Socket 
+{
     return this._socket
   }
 
   /** Queues a text message; resolves once the socket buffered or drained it. */
-  public send(text: string): Promise<void> {
+  public send(text: string): Promise<void> 
+{
     return this.write(
       encodeFrame(OPCODE.text, text, { mask: this._side === "client" })
     )
   }
 
-  public ping(payload: Buffer = Buffer.alloc(0)): void {
+  public ping(payload: Buffer = Buffer.alloc(0)): void 
+{
     void this.write(
       encodeFrame(OPCODE.ping, payload, { mask: this._side === "client" })
     )
@@ -353,7 +385,8 @@ export class WebSocketConnection extends EventEmitter {
    * Starts the close handshake. The socket ends when the peer's close
    * frame arrives, or after a moment if it never does.
    */
-  public close(code: number = CLOSE_CODE.normal, reason = ""): void {
+  public close(code: number = CLOSE_CODE.normal, reason = ""): void 
+{
     if (this._closing || this._closed) return
     this._closing = true
     this._closeSent = { code, reason }
@@ -367,12 +400,14 @@ export class WebSocketConnection extends EventEmitter {
   }
 
   /** An error is news only to a listener; an unhandled `error` event would throw. */
-  private fail(error: Error) {
+  private fail(error: Error) 
+{
     if (this.listenerCount("error") > 0) this.emit("error", error)
   }
 
   /** Drops the socket now. What the peer gets is a dropped connection. */
-  public destroy(code: number = CLOSE_CODE.abnormal, reason = ""): void {
+  public destroy(code: number = CLOSE_CODE.abnormal, reason = ""): void 
+{
     if (this._closed) return
     this._closed = true
     if (this._closeTimer) clearTimeout(this._closeTimer)
@@ -380,21 +415,26 @@ export class WebSocketConnection extends EventEmitter {
     this.emit("close", code, reason)
   }
 
-  private write(bytes: Buffer): Promise<void> {
-    return new Promise((resolve) => {
+  private write(bytes: Buffer): Promise<void> 
+{
+    return new Promise((resolve) => 
+{
       if (
         this._closed ||
         this._socket.destroyed ||
         this._socket.writableEnded
-      ) {
+      ) 
+{
         resolve()
         return
       }
-      if (this._socket.write(bytes as Uint8Array)) {
+      if (this._socket.write(bytes as Uint8Array)) 
+{
         resolve()
         return
       }
-      const done = () => {
+      const done = () => 
+{
         this._socket.removeListener("drain", done)
         this._socket.removeListener("close", done)
         resolve()
@@ -404,21 +444,27 @@ export class WebSocketConnection extends EventEmitter {
     })
   }
 
-  private onData(chunk: Buffer) {
+  private onData(chunk: Buffer) 
+{
     if (this._closed) return
     let frames: Frame[]
-    try {
+    try 
+{
       frames = this._decoder.feed(chunk)
-    } catch (error) {
+    }
+ catch (error) 
+{
       const failure =
         error instanceof FrameError ? error : new FrameError(String(error))
       this.fail(failure)
       this.close(failure.code, failure.message)
       return
     }
-    for (const frame of frames) {
+    for (const frame of frames) 
+{
       if (this._closed) return
-      switch (frame.opcode) {
+      switch (frame.opcode) 
+{
         case OPCODE.text:
           this.emit("message", frame.payload.toString("utf8"))
           break
@@ -438,7 +484,8 @@ export class WebSocketConnection extends EventEmitter {
           break
         case OPCODE.close: {
           const { code, reason } = decodeClose(frame.payload)
-          if (!this._closing) {
+          if (!this._closing) 
+{
             this._closing = true
             void this.write(
               encodeFrame(
@@ -463,7 +510,8 @@ export class WebSocketConnection extends EventEmitter {
     }
   }
 
-  private onSocketClosed() {
+  private onSocketClosed() 
+{
     if (this._closed) return
     this._closed = true
     if (this._closeTimer) clearTimeout(this._closeTimer)
@@ -484,7 +532,8 @@ export const acceptUpgrade = (
   socket: Socket,
   head: Buffer,
   options: { maxMessageBytes?: number } = {}
-): WebSocketConnection => {
+): WebSocketConnection => 
+{
   const key = req.headers["sec-websocket-key"] as string
   socket.write(
     [
@@ -507,7 +556,8 @@ export const refuseUpgrade = (
   status: number,
   body: unknown,
   headers: Record<string, string> = {}
-) => {
+) => 
+{
   const text = JSON.stringify(body)
   const reason = http.STATUS_CODES[status] ?? "Error"
   const lines = [
@@ -527,12 +577,14 @@ export const refuseUpgrade = (
 /* -------------------------------------------------------------------------- */
 
 /** A handshake the server refused; carries the status so the caller can explain. */
-export class WebSocketHandshakeError extends Error {
+export class WebSocketHandshakeError extends Error 
+{
   constructor(
     message: string,
     public readonly status?: number,
     public readonly body?: string
-  ) {
+  ) 
+{
     super(message)
     this.name = "WebSocketHandshakeError"
   }
@@ -553,10 +605,12 @@ export const dialWebSocket = (
     signal?: AbortSignal
   } = {}
 ): Promise<WebSocketConnection> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const target = new URL(url)
     const secure = target.protocol === "https:" || target.protocol === "wss:"
-    if (!secure && target.protocol !== "http:" && target.protocol !== "ws:") {
+    if (!secure && target.protocol !== "http:" && target.protocol !== "ws:") 
+{
       reject(
         new WebSocketHandshakeError(`Unsupported URL scheme ${target.protocol}`)
       )
@@ -579,7 +633,8 @@ export const dialWebSocket = (
       timeout: options.timeoutMs ?? 15_000
     })
     let settled = false
-    const fail = (error: Error) => {
+    const fail = (error: Error) => 
+{
       if (settled) return
       settled = true
       request.destroy()
@@ -588,9 +643,11 @@ export const dialWebSocket = (
     const onAbort = () =>
       fail(new WebSocketHandshakeError("The connection attempt was cancelled."))
     options.signal?.addEventListener("abort", onAbort, { once: true })
-    request.on("upgrade", (response, socket, head) => {
+    request.on("upgrade", (response, socket, head) => 
+{
       options.signal?.removeEventListener("abort", onAbort)
-      if (settled) {
+      if (settled) 
+{
         socket.destroy()
         return
       }
@@ -598,7 +655,8 @@ export const dialWebSocket = (
       if (
         response.statusCode !== 101 ||
         response.headers["sec-websocket-accept"] !== acceptKeyFor(key)
-      ) {
+      ) 
+{
         socket.destroy()
         reject(
           new WebSocketHandshakeError(
@@ -616,13 +674,16 @@ export const dialWebSocket = (
       )
       if (head.length) socket.emit("data", head)
     })
-    request.on("response", (response) => {
+    request.on("response", (response) => 
+{
       let body = ""
       response.setEncoding("utf8")
-      response.on("data", (chunk: string) => {
+      response.on("data", (chunk: string) => 
+{
         if (body.length < 2_000) body += chunk
       })
-      response.on("end", () => {
+      response.on("end", () => 
+{
         options.signal?.removeEventListener("abort", onAbort)
         fail(
           new WebSocketHandshakeError(
@@ -640,7 +701,8 @@ export const dialWebSocket = (
         )
       )
     )
-    request.on("error", (error) => {
+    request.on("error", (error) => 
+{
       options.signal?.removeEventListener("abort", onAbort)
       fail(error)
     })

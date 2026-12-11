@@ -58,19 +58,22 @@ export const DEFAULT_REVIEW_BUDGET: ReviewBudget = {
 
 const stripPrefix = (p: string) => p.replace(/^[ab]\//, "")
 
-const pathsFromHeader = (line: string): [string, string] | undefined => {
+const pathsFromHeader = (line: string): [string, string] | undefined => 
+{
   // diff --git a/old b/new  (paths with spaces are rare; quoted ones rarer)
   const match = /^diff --git (?:"?a\/(.+?)"?) (?:"?b\/(.+?)"?)$/.exec(line)
   return match ? [match[1], match[2]] : undefined
 }
 
-export const parseUnifiedDiff = (diff: string): DiffFile[] => {
+export const parseUnifiedDiff = (diff: string): DiffFile[] => 
+{
   const files: DiffFile[] = []
   const lines = diff.split("\n")
   let current: DiffFile | undefined
   let buffer: string[] = []
 
-  const flush = () => {
+  const flush = () => 
+{
     if (!current) return
     current.text = buffer.join("\n").trimEnd()
     files.push(current)
@@ -78,8 +81,10 @@ export const parseUnifiedDiff = (diff: string): DiffFile[] => {
     buffer = []
   }
 
-  for (const line of lines) {
-    if (line.startsWith("diff --git ")) {
+  for (const line of lines) 
+{
+    if (line.startsWith("diff --git ")) 
+{
       flush()
       const paths = pathsFromHeader(line)
       current = {
@@ -100,24 +105,38 @@ export const parseUnifiedDiff = (diff: string): DiffFile[] => {
 
     if (line.startsWith("new file mode")) current.status = "added"
     else if (line.startsWith("deleted file mode")) current.status = "deleted"
-    else if (line.startsWith("rename from ")) {
+    else if (line.startsWith("rename from ")) 
+{
       current.status = "renamed"
       current.oldPath = line.slice("rename from ".length)
-    } else if (line.startsWith("rename to ")) {
+    }
+ else if (line.startsWith("rename to ")) 
+{
       current.path = line.slice("rename to ".length)
-    } else if (line.startsWith("Binary files") || line === "GIT binary patch") {
+    }
+ else if (line.startsWith("Binary files") || line === "GIT binary patch") 
+{
       current.binary = true
-    } else if (line.startsWith("+++ ")) {
+    }
+ else if (line.startsWith("+++ ")) 
+{
       const target = line.slice(4).trim()
       if (target !== "/dev/null") current.path = stripPrefix(target)
-    } else if (line.startsWith("--- ")) {
+    }
+ else if (line.startsWith("--- ")) 
+{
       const source = line.slice(4).trim()
-      if (source !== "/dev/null" && current.status === "deleted") {
+      if (source !== "/dev/null" && current.status === "deleted") 
+{
         current.path = stripPrefix(source)
       }
-    } else if (line.startsWith("+") && !line.startsWith("+++")) {
+    }
+ else if (line.startsWith("+") && !line.startsWith("+++")) 
+{
       current.additions++
-    } else if (line.startsWith("-") && !line.startsWith("---")) {
+    }
+ else if (line.startsWith("-") && !line.startsWith("---")) 
+{
       current.deletions++
     }
   }
@@ -146,9 +165,11 @@ const NOISE_RULES: [RegExp, string][] = [
 ]
 
 /** Why a file is not worth the model's attention, or undefined if it is. */
-export const noiseReason = (file: DiffFile): string | undefined => {
+export const noiseReason = (file: DiffFile): string | undefined => 
+{
   if (file.binary) return "binary"
-  for (const [pattern, reason] of NOISE_RULES) {
+  for (const [pattern, reason] of NOISE_RULES) 
+{
     if (pattern.test(file.path)) return reason
   }
   // A file that only appears in the diff with no hunks (mode change, empty).
@@ -161,13 +182,15 @@ export const noiseReason = (file: DiffFile): string | undefined => {
 /* -------------------------------------------------------------------------- */
 
 /** Keep whole hunks up to the budget; say how many lines were dropped. */
-export const truncateFileDiff = (file: DiffFile, maxChars: number): DiffFile => {
+export const truncateFileDiff = (file: DiffFile, maxChars: number): DiffFile => 
+{
   if (file.text.length <= maxChars) return file
   const firstHunk = file.text.indexOf("\n@@ ")
   if (firstHunk === -1) return file
 
   let cutAt = file.text.slice(0, maxChars).lastIndexOf("\n@@ ")
-  if (cutAt <= firstHunk) {
+  if (cutAt <= firstHunk) 
+{
     // The first hunk alone is over budget: keep it whole anyway.
     cutAt = file.text.indexOf("\n@@ ", firstHunk + 1)
     if (cutAt === -1) return file
@@ -184,11 +207,13 @@ export const truncateFileDiff = (file: DiffFile, maxChars: number): DiffFile => 
 export const planReview = (
   files: DiffFile[],
   budget: ReviewBudget = DEFAULT_REVIEW_BUDGET
-): ReviewPlan => {
+): ReviewPlan => 
+{
   const skipped: SkippedFile[] = []
   const reviewable: DiffFile[] = []
 
-  for (const file of files) {
+  for (const file of files) 
+{
     const reason = noiseReason(file)
     if (reason) skipped.push({ file, reason })
     else reviewable.push(truncateFileDiff(file, budget.maxFileChars))
@@ -199,21 +224,25 @@ export const planReview = (
   let part: DiffFile[] = []
   let partChars = 0
 
-  for (const file of reviewable) {
+  for (const file of reviewable) 
+{
     const size = file.text.length + 1
-    if (part.length && partChars + size > budget.maxCharsPerRequest) {
+    if (part.length && partChars + size > budget.maxCharsPerRequest) 
+{
       parts.push(part)
       part = []
       partChars = 0
     }
-    if (parts.length >= budget.maxParts) {
+    if (parts.length >= budget.maxParts) 
+{
       unreviewed.push(file)
       continue
     }
     part.push(file)
     partChars += size
   }
-  if (part.length) {
+  if (part.length) 
+{
     if (parts.length >= budget.maxParts) unreviewed.push(...part)
     else parts.push(part)
   }
@@ -239,8 +268,10 @@ const MAX_TABLE_ROWS = 40
 
 const code = (text: string) => `\`${text.replace(/`/g, "")}\``
 
-const describeStatus = (file: DiffFile): string => {
-  if (file.status === "renamed" && file.oldPath) {
+const describeStatus = (file: DiffFile): string => 
+{
+  if (file.status === "renamed" && file.oldPath) 
+{
     return `renamed from ${code(file.oldPath)}`
   }
   return file.status
@@ -256,7 +287,8 @@ export const summarizeReview = (
   title: string,
   files: DiffFile[],
   plan: ReviewPlan
-): string => {
+): string => 
+{
   const lines: string[] = [`**Code review: ${title}**`, ""]
 
   const reviewedCount = plan.parts.reduce((sum, part) => sum + part.length, 0)
@@ -269,10 +301,12 @@ export const summarizeReview = (
     ""
   )
 
-  if (reviewedCount) {
+  if (reviewedCount) 
+{
     lines.push("| File | Status | Changes |", "|---|---|---|")
     const rows = plan.parts.flat()
-    for (const file of rows.slice(0, MAX_TABLE_ROWS)) {
+    for (const file of rows.slice(0, MAX_TABLE_ROWS)) 
+{
       const note = file.truncated ? " (trimmed)" : ""
       lines.push(
         `| ${code(file.path)} | ${describeStatus(file)} | +${file.additions} −${
@@ -280,13 +314,15 @@ export const summarizeReview = (
         }${note} |`
       )
     }
-    if (rows.length > MAX_TABLE_ROWS) {
+    if (rows.length > MAX_TABLE_ROWS) 
+{
       lines.push(`| … | and ${rows.length - MAX_TABLE_ROWS} more | |`)
     }
     lines.push("")
   }
 
-  if (plan.skipped.length) {
+  if (plan.skipped.length) 
+{
     const items = plan.skipped
       .slice(0, 12)
       .map(({ file, reason }) => `${code(file.path)} (${reason})`)
@@ -295,7 +331,8 @@ export const summarizeReview = (
     lines.push(`_Skipped: ${items.join(", ")}${more}_`, "")
   }
 
-  if (plan.unreviewed.length) {
+  if (plan.unreviewed.length) 
+{
     const items = plan.unreviewed.slice(0, 12).map((file) => code(file.path))
     const more =
       plan.unreviewed.length > 12
@@ -311,7 +348,8 @@ export const summarizeReview = (
 }
 
 /** Heading placed at the top of each streamed part when there are several. */
-export const partHeading = (index: number, total: number, part: DiffFile[]) => {
+export const partHeading = (index: number, total: number, part: DiffFile[]) => 
+{
   if (total <= 1) return ""
   const names = part.map((file) => code(file.path))
   const shown = names.slice(0, 6).join(", ")

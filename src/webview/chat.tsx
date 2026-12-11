@@ -14,7 +14,6 @@ import type { AgentProfileSummary, AgentSelection } from "../common/agents"
 import { nextAgentSelection, withAgentSelection } from "../common/agents"
 import { API_PROVIDERS, ASSISTANT, EVENT_NAME, TODO_EVENT_NAME, USER } from "../common/constants"
 import { exportEntireChat } from "../common/conversation-export"
-import { PROMPT_COMPILER_ENABLED_KEY } from "../common/feedback-settings"
 import { isStaleTodoSnapshot } from "../common/guards"
 import { CARRY_ON_PROMPT, CONTINUE_PROMPT } from "../common/messaging/chat-continuation"
 import { shouldResumeQueuedChat } from "../common/messaging/chat-stop"
@@ -22,6 +21,7 @@ import type { EntireChatAction, PromptCompileResult } from "../common/messaging/
 import { isChatGPTPlanProvider, supportsReasoningEffort } from "../common/provider-validation"
 import { buildChatRows, type ChatRow } from "../common/reply-parts"
 import { attachLateSteps } from "../common/reply-steps"
+import { PROMPT_COMPILER_ENABLED_KEY } from "../common/role-settings"
 import { messageText } from "../common/text"
 import {
   AnyContextItem,
@@ -99,11 +99,15 @@ const KEY_OWNERS =
   "input, textarea, select, .ProseMirror, [contenteditable='true'], " +
   "vscode-text-field, vscode-text-area, vscode-dropdown"
 
-const loadPromptHistory = (): string[] => {
-  try {
+const loadPromptHistory = (): string[] => 
+{
+  try 
+{
     const stored = JSON.parse(localStorage.getItem(PROMPT_HISTORY_KEY) || "[]")
     return Array.isArray(stored) ? stored.filter((p) => typeof p === "string") : []
-  } catch {
+  }
+ catch 
+{
     return []
   }
 }
@@ -144,7 +148,8 @@ interface ChatProps {
   active?: boolean
 }
 
-export const Chat = (props: ChatProps): JSX.Element => {
+export const Chat = (props: ChatProps): JSX.Element => 
+{
   const { fullScreen, active = true } = props
   const generatingRef = useRef(false)
   const editorRef = useRef<Editor | null>(null)
@@ -162,7 +167,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   const closedOperationsRef = useRef(new Set<string>())
   const isLoading = composerIsBusy(operationPhase)
   /** Stop and Send follow the host's operation events only; the ref keeps callbacks in step. */
-  const dispatchOperation = useCallback((event: ComposerOperationEvent) => {
+  const dispatchOperation = useCallback((event: ComposerOperationEvent) => 
+{
     const next = reduceComposerOperation(operationPhaseRef.current, event)
     operationPhaseRef.current = next
     generatingRef.current = composerIsBusy(next)
@@ -200,9 +206,11 @@ export const Chat = (props: ChatProps): JSX.Element => {
   // The extension's live usage for this conversation, polled from memory. A restored
   // conversation has none yet, so it shows its last reply's persisted prompt size.
   const liveContext = useContextUsage(conversation?.id)
-  const contextUsed = useMemo(() => {
+  const contextUsed = useMemo(() => 
+{
     if (liveContext) return liveContext.tokens
-    for (let i = messages.length - 1; i >= 0; i--) {
+    for (let i = messages.length - 1; i >= 0; i--) 
+{
       const tokens = messages[i].meta?.promptTokens
       if (tokens) return tokens
     }
@@ -212,7 +220,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
     ? Math.min(100, Math.round((contextUsed / contextWindow.tokens) * 100))
     : 0
   const contextTitle = contextWindow
-    ? t("context-used", {
+    ? t(liveContext?.counted ? "context-used-counted" : "context-used", {
         used: compactCount(contextUsed),
         window: compactCount(contextWindow.tokens),
         percent: contextPercent
@@ -241,34 +249,42 @@ export const Chat = (props: ChatProps): JSX.Element => {
   const [promptCompilerEnabled, setPromptCompilerEnabled] = useState(false)
   const promptCompilerEnabledRef = useRef(false)
   promptCompilerEnabledRef.current = promptCompilerEnabled
-  useEffect(() => {
+  useEffect(() => 
+{
     bridge
       .request(EVENT_NAME.twinnyGetConfigValue, { key: PROMPT_COMPILER_ENABLED_KEY })
       .then((answer) => setPromptCompilerEnabled(answer?.value === true))
       .catch(() => undefined)
   }, [])
-  useEffect(() => {
+  useEffect(() => 
+{
     bridge
       .request(EVENT_NAME.twinnyGetConfigValue, { key: "prefillProgressFillColor" })
-      .then(({ value }) => {
+      .then(({ value }) => 
+{
         if (typeof value === "string") setPrefillProgressConfig((current) => ({ ...current, fillColor: value }))
       })
       .catch(() => undefined)
     bridge
       .request(EVENT_NAME.twinnyGetConfigValue, { key: "prefillProgressFillOpacity" })
-      .then(({ value }) => {
-        if (typeof value === "number" && Number.isFinite(value)) {
+      .then(({ value }) => 
+{
+        if (typeof value === "number" && Number.isFinite(value)) 
+{
           setPrefillProgressConfig((current) => ({ ...current, fillOpacity: Math.max(0, Math.min(1, value)) }))
         }
       })
       .catch(() => undefined)
   }, [])
-  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => {
+  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => 
+{
     if (key === PROMPT_COMPILER_ENABLED_KEY && typeof value === "boolean") setPromptCompilerEnabled(value)
-    if (key === "prefillProgressFillColor" && typeof value === "string") {
+    if (key === "prefillProgressFillColor" && typeof value === "string") 
+{
       setPrefillProgressConfig((current) => ({ ...current, fillColor: value }))
     }
-    if (key === "prefillProgressFillOpacity" && typeof value === "number" && Number.isFinite(value)) {
+    if (key === "prefillProgressFillOpacity" && typeof value === "number" && Number.isFinite(value)) 
+{
       setPrefillProgressConfig((current) => ({ ...current, fillOpacity: Math.max(0, Math.min(1, value)) }))
     }
   })
@@ -291,7 +307,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
       .map((profile) => ({ value: profile.id as AgentSelection, label: profile.name }))
   ], [agentProfiles])
   const selectedAgentLabel = agentMenuOptions.find((option) => option.value === agentSelection)?.label ?? "Agent off"
-  const reasoningEffortOptions = useMemo(() => {
+  const reasoningEffortOptions = useMemo(() => 
+{
     if (!chatProvider) return []
     const options: Array<{ value: "" | TwinnyProvider["reasoningEffort"]; label: string }> = [
       { value: "", label: "Auto" }
@@ -300,10 +317,12 @@ export const Chat = (props: ChatProps): JSX.Element => {
       isChatGPTPlanProvider(chatProvider.provider) ||
       chatProvider.provider === API_PROVIDERS.OpenAI ||
       chatProvider.provider === API_PROVIDERS.Ollama
-    ) {
+    ) 
+{
       options.push({ value: "none", label: "Off" })
     }
-    if (isChatGPTPlanProvider(chatProvider.provider)) {
+    if (isChatGPTPlanProvider(chatProvider.provider)) 
+{
       options.push({ value: "minimal", label: "Minimal" })
     }
     options.push(
@@ -315,7 +334,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
       },
       { value: "xhigh", label: "Extra high / xhigh" }
     )
-    if (isChatGPTPlanProvider(chatProvider.provider)) {
+    if (isChatGPTPlanProvider(chatProvider.provider)) 
+{
       options.push({ value: "max", label: "Maximum" })
     }
     return options
@@ -326,22 +346,26 @@ export const Chat = (props: ChatProps): JSX.Element => {
         ? option.value === ""
         : option.value === (chatProvider?.reasoningEffort || "")
     )?.label ?? "Auto"
-  const focusAgentMenuItem = useCallback((index: number) => {
+  const focusAgentMenuItem = useCallback((index: number) => 
+{
     const count = agentMenuOptions.length + 1
     const next = (index + count) % count
     agentMenuItemsRef.current[next]?.focus()
   }, [agentMenuOptions.length])
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!agentMenuOpen) return
     const selectedIndex = agentMenuOptions.findIndex((option) => option.value === agentSelection)
     agentMenuItemsRef.current[selectedIndex >= 0 ? selectedIndex : 0]?.focus()
-    const closeOnOutsidePointer = (event: PointerEvent) => {
+    const closeOnOutsidePointer = (event: PointerEvent) => 
+{
       if (!agentPickerRef.current?.contains(event.target as Node)) setAgentMenuOpen(false)
     }
     document.addEventListener("pointerdown", closeOnOutsidePointer)
     return () => document.removeEventListener("pointerdown", closeOnOutsidePointer)
   }, [agentMenuOpen, agentMenuOptions, agentSelection])
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!reasoningMenuOpen) return
     const selectedIndex = reasoningEffortOptions.findIndex((option) =>
       chatProvider?.reasoningEffortAuto
@@ -349,70 +373,99 @@ export const Chat = (props: ChatProps): JSX.Element => {
         : option.value === (chatProvider?.reasoningEffort || "")
     )
     reasoningMenuItemsRef.current[selectedIndex >= 0 ? selectedIndex : 0]?.focus()
-    const closeOnOutsidePointer = (event: PointerEvent) => {
+    const closeOnOutsidePointer = (event: PointerEvent) => 
+{
       if (!reasoningPickerRef.current?.contains(event.target as Node)) setReasoningMenuOpen(false)
     }
     document.addEventListener("pointerdown", closeOnOutsidePointer)
     return () => document.removeEventListener("pointerdown", closeOnOutsidePointer)
   }, [reasoningMenuOpen, reasoningEffortOptions, chatProvider])
-  const handleAgentMenuKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => {
+  const handleAgentMenuKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => 
+{
     const currentIndex = Number(event.currentTarget.dataset.menuIndex)
-    if (event.key === "ArrowDown") {
+    if (event.key === "ArrowDown") 
+{
       event.preventDefault()
       focusAgentMenuItem(currentIndex + 1)
-    } else if (event.key === "ArrowUp") {
+    }
+ else if (event.key === "ArrowUp") 
+{
       event.preventDefault()
       focusAgentMenuItem(currentIndex - 1)
-    } else if (event.key === "Home") {
+    }
+ else if (event.key === "Home") 
+{
       event.preventDefault()
       focusAgentMenuItem(0)
-    } else if (event.key === "End") {
+    }
+ else if (event.key === "End") 
+{
       event.preventDefault()
       focusAgentMenuItem(agentMenuOptions.length)
-    } else if (event.key === "Escape") {
+    }
+ else if (event.key === "Escape") 
+{
       event.preventDefault()
       setAgentMenuOpen(false)
       agentPickerButtonRef.current?.focus()
-    } else if (event.key === "Tab") {
+    }
+ else if (event.key === "Tab") 
+{
       setAgentMenuOpen(false)
     }
   }, [agentMenuOptions.length, focusAgentMenuItem])
-  const focusReasoningMenuItem = useCallback((index: number) => {
+  const focusReasoningMenuItem = useCallback((index: number) => 
+{
     const count = reasoningEffortOptions.length
     const next = count ? (index + count) % count : 0
     reasoningMenuItemsRef.current[next]?.focus()
   }, [reasoningEffortOptions.length])
-  const handleReasoningMenuKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => {
+  const handleReasoningMenuKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => 
+{
     const currentIndex = Number(event.currentTarget.dataset.menuIndex)
-    if (event.key === "ArrowDown") {
+    if (event.key === "ArrowDown") 
+{
       event.preventDefault()
       focusReasoningMenuItem(currentIndex + 1)
-    } else if (event.key === "ArrowUp") {
+    }
+ else if (event.key === "ArrowUp") 
+{
       event.preventDefault()
       focusReasoningMenuItem(currentIndex - 1)
-    } else if (event.key === "Home") {
+    }
+ else if (event.key === "Home") 
+{
       event.preventDefault()
       focusReasoningMenuItem(0)
-    } else if (event.key === "End") {
+    }
+ else if (event.key === "End") 
+{
       event.preventDefault()
       focusReasoningMenuItem(reasoningEffortOptions.length - 1)
-    } else if (event.key === "Escape") {
+    }
+ else if (event.key === "Escape") 
+{
       event.preventDefault()
       setReasoningMenuOpen(false)
       reasoningPickerButtonRef.current?.focus()
-    } else if (event.key === "Tab") {
+    }
+ else if (event.key === "Tab") 
+{
       setReasoningMenuOpen(false)
     }
   }, [reasoningEffortOptions.length, focusReasoningMenuItem])
-  const chooseAgentSelection = useCallback((next: import("../common/agents").AgentSelection, source = "dropdown") => {
+  const chooseAgentSelection = useCallback((next: import("../common/agents").AgentSelection, source = "dropdown") => 
+{
     if (!setAgentSelection(next, source)) return
-    if (conversation?.id) {
+    if (conversation?.id) 
+{
       const updated = { ...conversation, agentSelection: next }
       saveLastConversation(updated)
       setActiveConversation(updated)
     }
   }, [conversation, saveLastConversation, setActiveConversation, setAgentSelection])
-  const toggleAgentForChat = useCallback(() => {
+  const toggleAgentForChat = useCallback(() => 
+{
     const available = new Set(agentProfiles.filter((profile) => profile.enabled && profile.valid && profile.userInvocable).map((profile) => profile.id))
     const next = nextAgentSelection(agentSelection, lastAgentSelection, available)
     chooseAgentSelection(next, "shift-tab")
@@ -422,28 +475,35 @@ export const Chat = (props: ChatProps): JSX.Element => {
   toggleAgentForChatRef.current = toggleAgentForChat
   const toggleAgentForEditor = useCallback(() => toggleAgentForChatRef.current(), [])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
     bridge.request(EVENT_NAME.twinnyAgentRegistry, { action: "list" })
-      .then((profiles) => {
+      .then((profiles) => 
+{
         if (cancelled) return
         setAgentProfiles(profiles)
         setAgentProfilesLoaded(true)
         setAgentProfilesSettled(true)
         setAgentPickerError("")
       })
-      .catch((error) => {
+      .catch((error) => 
+{
         if (cancelled) return
         setAgentPickerError(error instanceof Error ? error.message : String(error))
         setAgentProfilesLoaded(false)
         setAgentProfilesSettled(true)
       })
-    return () => { cancelled = true }
+    return () => 
+{
+ cancelled = true 
+}
   }, [])
 
   useServerEvent(EVENT_NAME.twinnyNotification, (message) => setAgentPickerError(message))
 
-  useEffect(() => {
+  useEffect(() => 
+{
     const conversationId = conversation?.id
     if (!conversationId || lastSyncedConversationId.current === conversationId) return
     lastSyncedConversationId.current = conversationId
@@ -452,14 +512,16 @@ export const Chat = (props: ChatProps): JSX.Element => {
 
   useServerEvent(EVENT_NAME.twinnyNewConversation, resetAgentSelectionForNewChat)
 
-  useServerEvent(EVENT_NAME.twinnyAgentRegistry, (profiles) => {
+  useServerEvent(EVENT_NAME.twinnyAgentRegistry, (profiles) => 
+{
     setAgentProfiles(profiles)
     setAgentProfilesLoaded(true)
     setAgentProfilesSettled(true)
     setAgentPickerError("")
   })
 
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!agentSessionReady || !agentProfilesLoaded || storedAgentSelection === "off" || storedAgentSelection === "default") return
     const selected = agentProfiles.find((profile) => profile.id === storedAgentSelection)
     if (selected?.valid && selected.enabled && selected.userInvocable) return
@@ -470,7 +532,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   // A compilation belongs to the conversation it started in.
   const conversationIdRef = useRef(conversation?.id)
   conversationIdRef.current = conversation?.id
-  useEffect(() => {
+  useEffect(() => 
+{
     const pending = pendingCompileRef.current
     if (pending) emit(EVENT_NAME.twinnyCancelPromptCompile, { requestId: pending.requestId })
     pendingCompileRef.current = null
@@ -498,7 +561,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   const lastEscapeRef = useRef(0)
   const hintTimerRef = useRef<ReturnType<typeof setTimeout>>()
   const [hint, setHint] = useState<string | null>(null)
-  const [composerHeight, setComposerHeight] = useState<number | null>(() => {
+  const [composerHeight, setComposerHeight] = useState<number | null>(() => 
+{
     const stored = Number(localStorage.getItem(COMPOSER_HEIGHT_KEY))
     return stored > 0 ? stored : null
   })
@@ -512,26 +576,31 @@ export const Chat = (props: ChatProps): JSX.Element => {
     [reasoningRounds.rounds]
   )
 
-  const acceptTodoSnapshot = (next: TodoListSnapshot) => {
+  const acceptTodoSnapshot = (next: TodoListSnapshot) => 
+{
     if (next.conversationId !== conversationIdRef.current) return
     if (isStaleTodoSnapshot(undefined, next)) return
     setTodoSnapshot(next)
   }
 
-  useEffect(() => {
+  useEffect(() => 
+{
     setTodoSnapshot(undefined)
     const conversationId = conversation?.id
     if (!conversationId) return
-    void bridge.request(TODO_EVENT_NAME.getList, { conversationId }).then((next) => {
+    void bridge.request(TODO_EVENT_NAME.getList, { conversationId }).then((next) => 
+{
       if (next) acceptTodoSnapshot(next)
     }).catch(() => undefined)
   }, [conversation?.id])
 
   useServerEvent(TODO_EVENT_NAME.changed, acceptTodoSnapshot)
 
-  const handleAddMessage = (added: ChatCompletionMessage | undefined) => {
+  const handleAddMessage = (added: ChatCompletionMessage | undefined) => 
+{
     // A reply message does not end the operation; the host's terminal event does.
-    if (!added) {
+    if (!added) 
+{
       setCompletion(null)
       return
     }
@@ -539,7 +608,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
     // A reply keeps the workspace search that fed it, so the sources stay
     // with the message once it is saved. A new user turn starts afresh.
     let incoming = added
-    if (added.role === ASSISTANT) {
+    if (added.role === ASSISTANT) 
+{
       const context = takeSearchReport()
       const steps = takeToolSteps()
       // A reply the user paused or stopped keeps the rounds it streamed; an unfinished round stays unfinished.
@@ -551,16 +621,21 @@ export const Chat = (props: ChatProps): JSX.Element => {
         ...(steps ? { toolSteps: steps } : {}),
         ...(rounds ? { reasoningRounds: rounds } : {})
       }
-    } else {
+    }
+ else 
+{
       clearSearchReport()
       clearToolSteps()
     }
 
-    setMessages((prev) => {
-      if (incoming.id) {
+    setMessages((prev) => 
+{
+      if (incoming.id) 
+{
         const existingIndex = prev?.findIndex((m) => m.id === incoming.id)
 
-        if (existingIndex !== -1) {
+        if (existingIndex !== -1) 
+{
           const updatedMessages = [...(prev || [])]
           const existing = updatedMessages[existingIndex || 0]
           updatedMessages[existingIndex || 0] = {
@@ -584,7 +659,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
       return messages
     })
 
-    setTimeout(() => {
+    setTimeout(() => 
+{
       editorRef.current?.commands.focus()
       stopRef.current = false
     }, 200)
@@ -592,11 +668,13 @@ export const Chat = (props: ChatProps): JSX.Element => {
     setCompletion(null)
   }
 
-  useServerEvent(EVENT_NAME.twinnyAddMessage, (incoming) => {
+  useServerEvent(EVENT_NAME.twinnyAddMessage, (incoming) => 
+{
     handleAddMessage(incoming)
   })
 
-  useServerEvent(EVENT_NAME.twinnyOnCompletion, (incoming) => {
+  useServerEvent(EVENT_NAME.twinnyOnCompletion, (incoming) => 
+{
     const previous = String(completionRef.current?.content ?? "")
     completionRef.current = incoming
     // The content is the whole reply so far, repeated on every reasoning delta. Only visible
@@ -605,13 +683,15 @@ export const Chat = (props: ChatProps): JSX.Element => {
       ? incoming.content
       : ""
     if (visible && visible !== previous) reasoningRounds.close(true)
-    if (activeOperationIdRef.current && activeOperationEndedAtRef.current === undefined) {
+    if (activeOperationIdRef.current && activeOperationEndedAtRef.current === undefined) 
+{
       activeOperationEndedAtRef.current = Date.now()
     }
     setCompletion(incoming)
   })
 
-  useServerEvent(EVENT_NAME.twinnyOnLoading, (turn) => {
+  useServerEvent(EVENT_NAME.twinnyOnLoading, (turn) => 
+{
     if (typeof turn === "object" && turn.operationId && closedOperationsRef.current.has(turn.operationId)) return
     const operationId = typeof turn === "object" ? turn.operationId : undefined
     const lifecycle = loadingOperationLifecycle(
@@ -620,37 +700,46 @@ export const Chat = (props: ChatProps): JSX.Element => {
       operationId,
       Date.now()
     )
-    if (lifecycle.isNewOperation) {
+    if (lifecycle.isNewOperation) 
+{
       reasoningRounds.clear()
       activeOperationStartedAtRef.current = lifecycle.startedAtMs
       activeOperationEndedAtRef.current = undefined
-    } else {
+    }
+ else 
+{
       activeOperationStartedAtRef.current = lifecycle.startedAtMs
       activeOperationEndedAtRef.current = undefined
     }
     const transition = transitionInferenceProgressOperation(activeOperationIdRef.current, operationId, inferenceProgress)
     const sameOperation = transition.sameOperation
     activeOperationIdRef.current = transition.activeOperationId
-    if (!sameOperation) {
+    if (!sameOperation) 
+{
       setInferenceProgress(undefined)
-    } else {
+    }
+ else 
+{
       setInferenceProgress(transition.progress)
     }
-    if (operationId) {
+    if (operationId) 
+{
       viewport.anchorOperation(operationId)
     }
     setContinuation(typeof turn === "object" ? turn.continuation ?? 0 : 0)
     dispatchOperation({ type: "started" })
   })
 
-  useServerEvent(EVENT_NAME.twinnyInferenceProgress, (update) => {
+  useServerEvent(EVENT_NAME.twinnyInferenceProgress, (update) => 
+{
     if (!update) return
     if (update.operationId && closedOperationsRef.current.has(update.operationId)) return
     if (!update.operationId || !activeOperationIdRef.current || update.operationId !== activeOperationIdRef.current) return
     setInferenceProgress(update.progress)
   })
 
-  useServerEvent(EVENT_NAME.twinnyNewConversation, () => {
+  useServerEvent(EVENT_NAME.twinnyNewConversation, () => 
+{
     updateQueue([])
     setMessages([])
     setCompletion(null)
@@ -666,20 +755,26 @@ export const Chat = (props: ChatProps): JSX.Element => {
       messages: []
     })
     chatRef.current?.focus()
-    setTimeout(() => {
+    setTimeout(() => 
+{
       stopRef.current = false
     }, 1000)
   })
 
-  useServerEvent(EVENT_NAME.twinnyStopGeneration, (stop) => {
+  useServerEvent(EVENT_NAME.twinnyStopGeneration, (stop) => 
+{
     // A terminal from an operation the webview is no longer tracking, or one whose task was stopped, changes nothing.
     if (stop?.operationId && closedOperationsRef.current.has(stop.operationId)) return
     if (stop?.operationId && activeOperationIdRef.current && stop.operationId !== activeOperationIdRef.current) return
-    if (stop?.paused === true) {
+    if (stop?.paused === true) 
+{
       if (stop.operationId) activeOperationIdRef.current = stop.operationId
       activeOperationEndedAtRef.current = undefined
-    } else {
-      if (activeOperationIdRef.current && activeOperationEndedAtRef.current === undefined) {
+    }
+ else 
+{
+      if (activeOperationIdRef.current && activeOperationEndedAtRef.current === undefined) 
+{
         activeOperationEndedAtRef.current = Date.now()
       }
       activeOperationIdRef.current = undefined
@@ -695,19 +790,22 @@ export const Chat = (props: ChatProps): JSX.Element => {
     // A paused task keeps its queue: Continue resumes it, Stop returns the queue to the composer.
     if (stop?.paused) return
     const [next, ...rest] = queuedRef.current
-    if (next && shouldResumeQueuedChat(stoppedByUser, stop?.cancelled === true)) {
+    if (next && shouldResumeQueuedChat(stoppedByUser, stop?.cancelled === true)) 
+{
       updateQueue(rest)
       // After this event's own state updates, so the reply is in the transcript first.
       setTimeout(() => sendRef.current(next), 0)
       return
     }
     if (next) restoreQueue()
-    setTimeout(() => {
+    setTimeout(() => 
+{
       chatRef.current?.focus()
     }, 200)
   })
 
-  const updateQueue = (next: QueuedMessage[]) => {
+  const updateQueue = (next: QueuedMessage[]) => 
+{
     queuedRef.current = next
     setQueued(next)
   }
@@ -715,7 +813,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   // A queued message the model has read is in the reply now, no longer
   // waiting. Taken as the steps arrive, ahead of the reply's end, which
   // sends what is still queued.
-  useServerEvent(EVENT_NAME.twinnyToolSteps, (incoming) => {
+  useServerEvent(EVENT_NAME.twinnyToolSteps, (incoming) => 
+{
     // Tool calls begin only after the reasoning that asked for them has ended.
     if (incoming?.length) reasoningRounds.close(true)
     const read = new Set((incoming ?? []).filter((step) => step.said).map((step) => step.id))
@@ -725,7 +824,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   })
 
   /* Queued messages back in the composer, after anything already typed there. */
-  const restoreQueue = () => {
+  const restoreQueue = () => 
+{
     const editor = editorRef.current
     const waiting = queuedRef.current
     updateQueue([])
@@ -741,12 +841,14 @@ export const Chat = (props: ChatProps): JSX.Element => {
    * host has nothing running for it, so no event is sent. A newer running operation is left alone,
    * and so is its queue; the queue returns to the composer only when nothing is running.
    */
-  const stopPausedTask = (index: number) => {
+  const stopPausedTask = (index: number) => 
+{
     if (!isPausedReply(messages, index)) return
     const operationId = messages[index].meta?.task?.operationId
     if (operationId) closedOperationsRef.current.add(operationId)
     dispatchOperation({ type: "stop-requested" })
-    setMessages((prev) => {
+    setMessages((prev) => 
+{
       const updatedMessages = stopPausedReply(prev || [], index)
       saveLastConversation({ ...conversation, messages: updatedMessages })
       return updatedMessages
@@ -758,7 +860,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   const handleStopPausedTask = useCallback((index: number) => stopPausedTaskRef.current(index), [])
 
   /** Pauses the running operation: its work is interrupted and its reply stays continuable. */
-  const pauseIfGenerating = useCallback(() => {
+  const pauseIfGenerating = useCallback(() => 
+{
     if (!generatingRef.current) return false
     dispatchOperation({ type: "pause-requested" })
     emit(EVENT_NAME.twinnyPauseGeneration, { operationId: activeOperationIdRef.current })
@@ -768,11 +871,13 @@ export const Chat = (props: ChatProps): JSX.Element => {
   const handleRegenerateMessage = (
     index: number,
     mentions: MentionType[] | undefined
-  ): void => {
+  ): void => 
+{
     dispatchOperation({ type: "submitted" })
     clearSearchReport()
     clearToolSteps()
-    setMessages((prev) => {
+    setMessages((prev) => 
+{
       if (!prev) return prev
       const updatedMessages = prev.slice(0, index)
 
@@ -786,8 +891,10 @@ export const Chat = (props: ChatProps): JSX.Element => {
     })
   }
 
-  const handleDeleteMessage = (index: number): void => {
-    setMessages((prev) => {
+  const handleDeleteMessage = (index: number): void => 
+{
+    setMessages((prev) => 
+{
       if (!prev || prev.length === 0) return prev
       if (prev.length === 2) return prev
 
@@ -807,8 +914,10 @@ export const Chat = (props: ChatProps): JSX.Element => {
 
   /** A reply's changed files after an undo: kept with the message and saved. */
   const handleChangesUpdate = useCallback(
-    (index: number, changes: ReplyChangesView) => {
-      setMessages((prev) => {
+    (index: number, changes: ReplyChangesView) => 
+{
+      setMessages((prev) => 
+{
         if (!prev?.[index] || prev[index].changes?.id !== changes.id) return prev
         const updatedMessages = prev.map((message, i) => (i === index ? { ...message, changes } : message))
         saveLastConversation({ ...conversation, messages: updatedMessages })
@@ -823,11 +932,13 @@ export const Chat = (props: ChatProps): JSX.Element => {
     index: number,
     mentions: MentionType[] | undefined,
     images?: ImageAttachment[]
-  ): void => {
+  ): void => 
+{
     dispatchOperation({ type: "submitted" })
     clearSearchReport()
     clearToolSteps()
-    setMessages((prev) => {
+    setMessages((prev) => 
+{
       if (!prev) return prev
 
       const updatedMessages = [
@@ -859,12 +970,17 @@ export const Chat = (props: ChatProps): JSX.Element => {
     })
   }
 
-  const getMentions = useCallback(() => {
+  const getMentions = useCallback(() => 
+{
     const mentions: MentionType[] = []
-    editorRef.current?.getJSON().content?.forEach((node) => {
-      if (node.type === "paragraph" && Array.isArray(node.content)) {
-        node.content.forEach((innerNode: JSONContent) => {
-          if (innerNode.type === "mention" && innerNode.attrs) {
+    editorRef.current?.getJSON().content?.forEach((node) => 
+{
+      if (node.type === "paragraph" && Array.isArray(node.content)) 
+{
+        node.content.forEach((innerNode: JSONContent) => 
+{
+          if (innerNode.type === "mention" && innerNode.attrs) 
+{
             mentions.push({
               name: innerNode.attrs.label,
               path: innerNode.attrs.id
@@ -878,25 +994,30 @@ export const Chat = (props: ChatProps): JSX.Element => {
   }, [])
 
   /* Images are left out: they are large and belong to the turn they were sent with. */
-  const rememberPrompt = (html: string) => {
+  const rememberPrompt = (html: string) => 
+{
     const prompt = html.replace(/<img[^>]*>/g, "").trim()
     recallIndexRef.current = -1
     if (!prompt) return
     const history = promptHistoryRef.current.filter((p) => p !== prompt)
     history.push(prompt)
     promptHistoryRef.current = history.slice(-PROMPT_HISTORY_LIMIT)
-    try {
+    try 
+{
       localStorage.setItem(
         PROMPT_HISTORY_KEY,
         JSON.stringify(promptHistoryRef.current)
       )
-    } catch {
+    }
+ catch 
+{
       // A full or blocked store only costs the history.
     }
   }
 
   /** Step through sent prompts; false leaves the key to the editor. */
-  const recallPrompt = useCallback((step: -1 | 1, isEmpty: boolean) => {
+  const recallPrompt = useCallback((step: -1 | 1, isEmpty: boolean) => 
+{
     const editor = editorRef.current
     const history = promptHistoryRef.current
     const index = recallIndexRef.current
@@ -915,17 +1036,20 @@ export const Chat = (props: ChatProps): JSX.Element => {
     return true
   }, [])
 
-  const clearEditor = useCallback(() => {
+  const clearEditor = useCallback(() => 
+{
     editorRef.current?.commands.clearContent()
   }, [])
 
-  const setShortcuts = useCallback((open: boolean) => {
+  const setShortcuts = useCallback((open: boolean) => 
+{
     showShortcutsRef.current = open
     setShowShortcuts(open)
   }, [])
 
   /* The draft goes into the prompt history, so the up arrow brings it back. */
-  const clearDraft = useCallback(() => {
+  const clearDraft = useCallback(() => 
+{
     const editor = editorRef.current
     if (!editor || editor.isEmpty) return false
     rememberPrompt(editor.getHTML())
@@ -937,7 +1061,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   /* A command or change waiting on the user, answered from the keys. */
   const waitingStepRef = useRef<ToolStepView>()
   waitingStepRef.current = toolSteps.find((step) => step.status === "waiting")
-  const approveWaiting = useCallback((how: "run" | "session" | "project" | "always" | "skip") => {
+  const approveWaiting = useCallback((how: "run" | "session" | "project" | "always" | "skip") => 
+{
     const step = waitingStepRef.current
     if (!step) return false
     // Shift+Enter means Always run, which only a command the team lets
@@ -947,7 +1072,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
     return true
   }, [])
 
-  const stopIfGenerating = useCallback(() => {
+  const stopIfGenerating = useCallback(() => 
+{
     if (!generatingRef.current) return false
     userStoppedRef.current = true
     dispatchOperation({ type: "stop-requested" })
@@ -960,8 +1086,10 @@ export const Chat = (props: ChatProps): JSX.Element => {
    * stops a reply, else clears the draft on the second press. False leaves
    * the key to the editor.
    */
-  const handleEscape = useCallback(() => {
-    if (showShortcutsRef.current) {
+  const handleEscape = useCallback(() => 
+{
+    if (showShortcutsRef.current) 
+{
       setShortcuts(false)
       return true
     }
@@ -971,7 +1099,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
     if (!editor || editor.isEmpty) return false
 
     clearTimeout(hintTimerRef.current)
-    if (Date.now() - lastEscapeRef.current < DOUBLE_ESCAPE_MS) {
+    if (Date.now() - lastEscapeRef.current < DOUBLE_ESCAPE_MS) 
+{
       lastEscapeRef.current = 0
       setHint(null)
       return clearDraft()
@@ -983,17 +1112,20 @@ export const Chat = (props: ChatProps): JSX.Element => {
   }, [approveWaiting, clearDraft, setShortcuts, pauseIfGenerating, t])
 
   /* Ctrl+C with nothing selected; with a selection it is still a copy. */
-  const handleInterrupt = useCallback(() => {
+  const handleInterrupt = useCallback(() => 
+{
     if (!window.getSelection()?.isCollapsed) return false
     return pauseIfGenerating() || clearDraft()
   }, [clearDraft, pauseIfGenerating])
 
-  const toggleShortcuts = useCallback(() => {
+  const toggleShortcuts = useCallback(() => 
+{
     setShortcuts(!showShortcutsRef.current)
     return true
   }, [setShortcuts])
 
-  const scrollTranscript = useCallback((direction: -1 | 1) => {
+  const scrollTranscript = useCallback((direction: -1 | 1) => 
+{
     if (direction < 0) viewport.scrolledAway()
     virtuosoRef.current?.scrollBy({
       top: direction * window.innerHeight * 0.6
@@ -1004,7 +1136,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   useEffect(() => () => clearTimeout(hintTimerRef.current), [])
 
   /** One message to the model: into the transcript and out to the extension. */
-  const sendMessage = (message: QueuedMessage) => {
+  const sendMessage = (message: QueuedMessage) => 
+{
     // A new message is independent work: a paused task stays paused for its own Continue or Stop.
     dispatchOperation({ type: "submitted" })
     viewport.resume()
@@ -1013,7 +1146,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
 
     const conversationId = message.conversationId || conversation?.id || uuidv4()
 
-    setMessages((prevMessages) => {
+    setMessages((prevMessages) => 
+{
       const executedPrompt = message.prompt ?? message.markdown
       const updatedMessages: ChatCompletionMessage[] = [
         ...(prevMessages || []),
@@ -1051,15 +1185,18 @@ export const Chat = (props: ChatProps): JSX.Element => {
   const sendRef = useRef(sendMessage)
   sendRef.current = sendMessage
 
-  const resolveCompilerHistory = useCallback(() => {
-    const asText = (value: unknown): string => {
+  const resolveCompilerHistory = useCallback(() => 
+{
+    const asText = (value: unknown): string => 
+{
       if (typeof value === "string") return value
       if (Array.isArray(value)) return value.map((item) => asText(item)).join(" ")
       if (value && typeof value === "object") return JSON.stringify(value)
       return String(value ?? "")
     }
 
-    const stableKey = (message: ChatCompletionMessage, fallbackIndex: number) => {
+    const stableKey = (message: ChatCompletionMessage, fallbackIndex: number) => 
+{
       const text = asText(message.prompt ?? message.originalPrompt ?? message.content ?? "")
       return message.id ?? `${message.role}:${fallbackIndex}:${text.slice(0, 80).replace(/\s+/g, " ").trim()}`
     }
@@ -1069,21 +1206,27 @@ export const Chat = (props: ChatProps): JSX.Element => {
     let pendingUser: ChatCompletionMessage | undefined
     const seen = new Set<string>()
 
-    for (const [index, message] of merged.entries()) {
-      if (message.role === "user") {
+    for (const [index, message] of merged.entries()) 
+{
+      if (message.role === "user") 
+{
         const key = stableKey(message, index)
-        if (!seen.has(key)) {
+        if (!seen.has(key)) 
+{
           seen.add(key)
           pendingUser = message
         }
         continue
       }
-      if (message.role === "assistant" && pendingUser) {
+      if (message.role === "assistant" && pendingUser) 
+{
         const promptText = asText(pendingUser.prompt ?? pendingUser.originalPrompt ?? pendingUser.content)
         const responseText = asText(message.content)
-        if (promptText.trim() || responseText.trim()) {
+        if (promptText.trim() || responseText.trim()) 
+{
           const pairKey = `${stableKey(pendingUser, index)}:${stableKey(message, index)}`
-          if (!seen.has(pairKey)) {
+          if (!seen.has(pairKey)) 
+{
             seen.add(pairKey)
             completed.push({
               ...pendingUser,
@@ -1109,7 +1252,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   }, [conversation?.messages, messages])
 
   /** Sends the composer's message, or queues it while a reply is running. */
-  const handleSubmitForm = useCallback(async () => {
+  const handleSubmitForm = useCallback(async () => 
+{
     const html = editorRef.current?.getHTML() || ""
     const input = html
       .replace(/<p>/g, "")
@@ -1142,7 +1286,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
     pendingCompileRef.current = null
     setCompileState(null)
 
-    if (generatingRef.current) {
+    if (generatingRef.current) 
+{
       // In agent mode the model can read it between steps; one that brings
       // files or images waits for a turn of its own, where those are added.
       const steer = agentModeRef.current && !message.mentions.length && !message.images.length
@@ -1159,7 +1304,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   const composerText = () => editorRef.current?.getText({ blockSeparator: "\n" }).trim() ?? ""
 
   /** Replaces the draft with compiled text the user can still edit. */
-  const replaceComposer = useCallback((prompt: string) => {
+  const replaceComposer = useCallback((prompt: string) => 
+{
     const current = editorRef.current
     if (!current) return
     current.commands.setContent(textToComposerHtml(prompt), true)
@@ -1170,7 +1316,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
    * Ctrl/Cmd+Click Send: compiles the draft into the composer. Nothing is
    * sent, and the result only replaces a draft nobody has touched since.
    */
-  const handleCompileDraft = useCallback(async () => {
+  const handleCompileDraft = useCallback(async () => 
+{
     if (pendingCompileRef.current) return
     const draft = composerText()
     if (!draft) return
@@ -1183,14 +1330,17 @@ export const Chat = (props: ChatProps): JSX.Element => {
     pendingCompileRef.current = pending
     setCompileState({ status: "running", requestId: pending.requestId })
     let result: PromptCompileResult
-    try {
+    try 
+{
       result = await bridge.request(EVENT_NAME.twinnyCompilePrompt, {
         requestId: pending.requestId,
         prompt: draft,
         history: resolveCompilerHistoryRef.current(),
         conversationId: pending.conversationId
       }, { timeoutMs: PROMPT_COMPILE_TIMEOUT_MS })
-    } catch (error) {
+    }
+ catch (error) 
+{
       emit(EVENT_NAME.twinnyCancelPromptCompile, { requestId: pending.requestId })
       result = { requestId: pending.requestId, status: "failed", error: error instanceof Error ? error.message : String(error) }
     }
@@ -1204,13 +1354,19 @@ export const Chat = (props: ChatProps): JSX.Element => {
     })
     // Sent, cancelled or replaced meanwhile: whatever replaced it owns the notice.
     if (decision.action === "discard" && decision.reason === "superseded") return
-    if (result.status === "compiled") {
-      if (decision.action === "apply") {
+    if (result.status === "compiled") 
+{
+      if (decision.action === "apply") 
+{
         replaceComposer(result.prompt)
         setCompileState(null)
-      } else if (decision.action === "offer") {
+      }
+ else if (decision.action === "offer") 
+{
         setCompileState({ status: "offer", requestId: pending.requestId, prompt: result.prompt })
-      } else {
+      }
+ else 
+{
         setCompileState(null)
       }
       return
@@ -1221,7 +1377,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
     editorRef.current?.commands.focus()
   }, [replaceComposer, t])
 
-  const cancelCompile = useCallback(() => {
+  const cancelCompile = useCallback(() => 
+{
     const pending = pendingCompileRef.current
     if (pending) emit(EVENT_NAME.twinnyCancelPromptCompile, { requestId: pending.requestId })
     pendingCompileRef.current = null
@@ -1230,14 +1387,16 @@ export const Chat = (props: ChatProps): JSX.Element => {
   }, [])
 
   /** The Send button: a plain click sends; the modifier gesture compiles when enabled. */
-  const handleSendClick = useCallback((event: React.MouseEvent) => {
+  const handleSendClick = useCallback((event: React.MouseEvent) => 
+{
     const action = sendButtonAction(event, {
       mac: IS_MAC,
       compilerEnabled: promptCompilerEnabledRef.current,
       compiling: !!pendingCompileRef.current
     })
     if (action === "ignore") return
-    if (action === "compile") {
+    if (action === "compile") 
+{
       event.preventDefault()
       event.stopPropagation()
       void handleCompileDraft()
@@ -1252,14 +1411,16 @@ export const Chat = (props: ChatProps): JSX.Element => {
    * ran out of tool steps goes back to the task, with what its tools did
    * in the notes this turn carries.
    */
-  const handleContinue = useCallback(() => {
+  const handleContinue = useCallback(() => 
+{
     // Without a bound conversation the continuation would have no owner, so it is not sent.
     if (generatingRef.current || chatDisabled || !conversation?.id) return
     dispatchOperation({ type: "continue-requested" })
     dispatchOperation({ type: "started" })
     clearSearchReport()
     clearToolSteps()
-    setMessages((prev) => {
+    setMessages((prev) => 
+{
       const last = prev?.[prev.length - 1]
       // Read before resuming: resuming clears the stopped mark this check depends on.
       const outOfSteps = !!last?.meta?.outOfSteps && !last.meta.stopped
@@ -1282,7 +1443,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
     })
   }, [conversation, chatDisabled, clearSearchReport, clearToolSteps, t])
 
-  const handleOpenAsMarkdown = useCallback(() => {
+  const handleOpenAsMarkdown = useCallback(() => 
+{
     if (!messages.length) return
     emit(EVENT_NAME.twinnyNewDocument, {
       content: conversationMarkdown(conversation?.title, messages),
@@ -1297,7 +1459,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
    * The whole chat as Markdown, from the conversation state: every saved
    * message, then the reply still streaming with the steps it has so far.
    */
-  const handleEntireChatExport = (action: EntireChatAction) => {
+  const handleEntireChatExport = (action: EntireChatAction) => 
+{
     const streaming = completionRef.current
     const markdown = exportEntireChat(
       messages,
@@ -1313,11 +1476,13 @@ export const Chat = (props: ChatProps): JSX.Element => {
 
   useServerEvent(EVENT_NAME.twinnyExportEntireChat, handleEntireChatExport)
 
-  // A feedback review finishes after its reply was saved, so it joins that reply.
-  useServerEvent(EVENT_NAME.twinnyReplySteps, (late) => {
+  // A review step that arrives after its reply was saved joins that reply.
+  useServerEvent(EVENT_NAME.twinnyReplySteps, (late) => 
+{
     const last = messages[messages.length - 1]
     if (!last || last.role !== ASSISTANT || !late?.length) return
-    setMessages((prev) => {
+    setMessages((prev) => 
+{
       const current = prev[prev.length - 1]
       if (!current || current.role !== ASSISTANT) return prev
       const updated = [...prev.slice(0, -1), attachLateSteps(current, late)]
@@ -1327,7 +1492,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
     clearToolSteps()
   })
 
-  const handleNewConversation = useCallback(() => {
+  const handleNewConversation = useCallback(() => 
+{
     setActiveConversation({
       id: uuidv4(),
       title: t("chat-new-conversation-title"),
@@ -1341,7 +1507,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   const newConversationRef = useRef(handleNewConversation)
   newConversationRef.current = handleNewConversation
 
-  const startNewConversation = useCallback(() => {
+  const startNewConversation = useCallback(() => 
+{
     stopIfGenerating()
     newConversationRef.current()
     return true
@@ -1353,28 +1520,41 @@ export const Chat = (props: ChatProps): JSX.Element => {
    * The same keys with the focus on the transcript rather than the composer.
    * Anything typed there goes to the composer.
    */
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!active) return
-    const onKeyDown = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyboardEvent) => 
+{
       if (e.defaultPrevented || e.metaKey || e.altKey) return
       const target = e.target instanceof Element ? e.target : null
       if (target?.closest(KEY_OWNERS)) return
 
       let handled = false
-      if (e.ctrlKey) {
+      if (e.ctrlKey) 
+{
         if (e.shiftKey) return
-        if (e.key === "c") {
+        if (e.key === "c") 
+{
           handled = handleInterrupt()
-        } else if (e.key === "l") {
+        }
+ else if (e.key === "l") 
+{
           handled = startNewConversation()
         }
-      } else if (e.key === "Escape") {
+      }
+ else if (e.key === "Escape") 
+{
         handled = handleEscape()
-      } else if (e.key === "?") {
+      }
+ else if (e.key === "?") 
+{
         handled = toggleShortcuts()
-      } else if (e.key.length === 1 && e.key !== " " && !chatDisabled) {
+      }
+ else if (e.key.length === 1 && e.key !== " " && !chatDisabled) 
+{
         // Not handled: the key itself lands in the composer.
-        if (!target?.closest("button, vscode-button, a, summary")) {
+        if (!target?.closest("button, vscode-button, a, summary")) 
+{
           editorRef.current?.commands.focus("end")
         }
       }
@@ -1391,32 +1571,40 @@ export const Chat = (props: ChatProps): JSX.Element => {
     toggleShortcuts
   ])
 
-  const handleOpenFile = useCallback((filePath: string) => {
+  const handleOpenFile = useCallback((filePath: string) => 
+{
     emit(EVENT_NAME.twinnyOpenFile, filePath)
   }, [])
 
   // Coming back to the chat hides the other tabs' back button and puts the
   // cursor in the composer, as opening it did when it was remounted.
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!active) return
     emit(EVENT_NAME.twinnyHideBackButton)
     editorRef.current?.commands.focus()
   }, [active])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     if (editorRef.current) emit(EVENT_NAME.twinnySidebarReady)
   }, [editorRef.current])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     editorRef.current?.commands.focus()
   }, [])
 
   // Switching conversation shows its messages, including none for a new one.
   // Messages queued in the one left belong to it, and are not sent here.
-  useEffect(() => {
-    if (conversation?.id) {
+  useEffect(() => 
+{
+    if (conversation?.id) 
+{
       setMessages(conversation.messages || [])
-    } else if (conversationLoaded) {
+    }
+ else if (conversationLoaded) 
+{
       setMessages([])
     }
     if (queuedRef.current.length) updateQueue([])
@@ -1440,7 +1628,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   const updateSuggestionRef = useRef(updateSuggestion)
   updateSuggestionRef.current = updateSuggestion
 
-  const CustomImageExtension = createCustomImageExtension((id: string) => {
+  const CustomImageExtension = createCustomImageExtension((id: string) => 
+{
     imagesRef.current = imagesRef.current.filter((img) => img.id !== id)
   })
 
@@ -1456,7 +1645,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
             class: "mention"
           },
           suggestion: memoizedSuggestion,
-          renderText({ node }) {
+          renderText({ node }) 
+{
             return node.attrs.label
           }
         }),
@@ -1489,7 +1679,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
           handleMarkdownPaste(view, event, editorRef.current?.storage.markdown?.parser)
       },
       // Typing into a recalled prompt makes it the draft.
-      onUpdate: () => {
+      onUpdate: () => 
+{
         composerRevisionRef.current++
         recallIndexRef.current = -1
         lastEscapeRef.current = 0
@@ -1510,14 +1701,17 @@ export const Chat = (props: ChatProps): JSX.Element => {
     ]
   )
 
-  useEffect(() => {
+  useEffect(() => 
+{
     editor?.setEditable(!chatDisabled)
   }, [editor, chatDisabled])
 
   const handleImageUpload = useCallback(
-    (file: File) => {
+    (file: File) => 
+{
       const reader = new FileReader()
-      reader.onload = (e) => {
+      reader.onload = (e) => 
+{
         const base64 = e.target?.result as string
         const imageData = base64.startsWith("data:")
           ? base64
@@ -1529,11 +1723,13 @@ export const Chat = (props: ChatProps): JSX.Element => {
 
         const { state } = editor?.view || {}
 
-        if (state) {
+        if (state) 
+{
           if (
             state.selection.empty &&
             state.selection.$head.pos === state.doc.content.size
-          ) {
+          ) 
+{
             editor?.chain().focus().createParagraphNear().run()
           }
 
@@ -1547,7 +1743,9 @@ export const Chat = (props: ChatProps): JSX.Element => {
             .run()
 
           editor?.chain().focus().createParagraphNear().run()
-        } else {
+        }
+ else 
+{
           editor
             ?.chain()
             .focus()
@@ -1564,7 +1762,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   )
 
   const handleDrop = useCallback(
-    (e: React.DragEvent) => {
+    (e: React.DragEvent) => 
+{
       e.preventDefault()
       const files = Array.from(e.dataTransfer.files).filter((file) =>
         file.type.startsWith("image/")
@@ -1575,11 +1774,13 @@ export const Chat = (props: ChatProps): JSX.Element => {
   )
 
   const handlePaste = useCallback(
-    (e: React.ClipboardEvent<HTMLFormElement>) => {
+    (e: React.ClipboardEvent<HTMLFormElement>) => 
+{
       const items = Array.from(e.clipboardData?.items || [])
       const imageItem = items.find((item) => item.type.startsWith("image/"))
 
-      if (imageItem) {
+      if (imageItem) 
+{
         e.preventDefault()
         const file = imageItem.getAsFile()
         if (file) handleImageUpload(file)
@@ -1589,12 +1790,14 @@ export const Chat = (props: ChatProps): JSX.Element => {
     [handleImageUpload]
   )
 
-  const handleFileSelect = useCallback(() => {
+  const handleFileSelect = useCallback(() => 
+{
     fileInputRef.current?.click()
   }, [])
 
   const handleFileChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
+    (e: React.ChangeEvent<HTMLInputElement>) => 
+{
       const files = Array.from(e.target.files || []).filter((file) =>
         file.type.startsWith("image/")
       )
@@ -1604,29 +1807,37 @@ export const Chat = (props: ChatProps): JSX.Element => {
     [handleImageUpload]
   )
 
-  const handleDeleteImage = (id: string) => {
+  const handleDeleteImage = (id: string) => 
+{
     imagesRef.current = imagesRef.current.filter((img) => img.id !== id)
   }
 
   useAutosizeTextArea(chatRef, editorRef.current?.getText() || "")
 
-  useEffect(() => {
+  useEffect(() => 
+{
     if (editor) editorRef.current = editor
     editorRef.current?.commands.focus()
   }, [editor])
 
-  useEffect(() => {
-    if (editorRef.current) {
-      editorRef.current.extensionManager.extensions.forEach((extension) => {
-        if (extension.name === "mention") {
+  useEffect(() => 
+{
+    if (editorRef.current) 
+{
+      editorRef.current.extensionManager.extensions.forEach((extension) => 
+{
+        if (extension.name === "mention") 
+{
           extension.options.suggestion = memoizedSuggestion
         }
       })
     }
   }, [memoizedSuggestion])
 
-  useEffect(() => {
-    if (composerHeight === null) {
+  useEffect(() => 
+{
+    if (composerHeight === null) 
+{
       localStorage.removeItem(COMPOSER_HEIGHT_KEY)
       return
     }
@@ -1638,7 +1849,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
    * so a long prompt can be written without the transcript being in the way.
    */
   const handleResizeStart = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
+    (e: React.PointerEvent<HTMLDivElement>) => 
+{
       const wrap = editorWrapRef.current
       if (!wrap) return
       e.preventDefault()
@@ -1652,7 +1864,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   )
 
   const handleResizeMove = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
+    (e: React.PointerEvent<HTMLDivElement>) => 
+{
       const resize = resizeRef.current
       if (!resize) return
       const max = Math.max(COMPOSER_MIN_HEIGHT, window.innerHeight - 140)
@@ -1664,7 +1877,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
 
   /* Anywhere in the box is fair game for a click: focus the editor at the end. */
   const handleComposerMouseDown = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
+    (e: React.MouseEvent<HTMLDivElement>) => 
+{
       const target = e.target as HTMLElement
       if (target.closest("button, input, a, .ProseMirror")) return
       e.preventDefault()
@@ -1674,7 +1888,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
   )
 
   const handleResizeEnd = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
+    (e: React.PointerEvent<HTMLDivElement>) => 
+{
       if (!resizeRef.current) return
       resizeRef.current = null
       e.currentTarget.releasePointerCapture(e.pointerId)
@@ -1684,7 +1899,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
 
 
   const renderContextItem = useCallback(
-    (item: AnyContextItem) => {
+    (item: AnyContextItem) => 
+{
       let codicon = ""
       const displayName = item.name
       const title =
@@ -1694,9 +1910,12 @@ export const Chat = (props: ChatProps): JSX.Element => {
             })`
           : item.path
 
-      if (item.category === "files") {
+      if (item.category === "files") 
+{
         codicon = "codicon codicon-file-code"
-      } else if (item.category === "selection") {
+      }
+ else if (item.category === "selection") 
+{
         codicon = "codicon codicon-symbol-snippet"
       }
 
@@ -1710,7 +1929,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
           <span className={`${codicon} ${styles.contextItemIcon}`}></span>
           <span className={styles.contextItemName}>{displayName}</span>
           <span
-            onClick={(e) => {
+            onClick={(e) => 
+{
               e.stopPropagation()
               removeContextItem(item.id)
             }}
@@ -1895,7 +2115,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
                   <button
                     type="button"
                     className={styles.queuedRemove}
-                    onClick={() => {
+                    onClick={() => 
+{
                       if (message.steer) emit(EVENT_NAME.twinnySteer, { id: message.id })
                       updateQueue(queuedRef.current.filter((entry) => entry.id !== message.id))
                     }}
@@ -1936,7 +2157,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
                   <button
                     type="button"
                     className={styles.compileNoticeAction}
-                    onClick={() => {
+                    onClick={() => 
+{
                       replaceComposer(compileState.prompt)
                       setCompileState(null)
                     }}
@@ -2023,8 +2245,10 @@ export const Chat = (props: ChatProps): JSX.Element => {
                     title={agentPickerError || agentPreferenceError || selectedAgentLabel}
                     aria-describedby={agentPickerError || agentPreferenceError ? "agent-picker-status" : undefined}
                     onClick={() => setAgentMenuOpen((open) => !open)}
-                    onKeyDown={(event) => {
-                      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                    onKeyDown={(event) => 
+{
+                      if (event.key === "ArrowDown" || event.key === "ArrowUp") 
+{
                         event.preventDefault()
                         setAgentMenuOpen(true)
                       }
@@ -2038,14 +2262,18 @@ export const Chat = (props: ChatProps): JSX.Element => {
                       {agentMenuOptions.map((option, index) => (
                         <button
                           key={option.value}
-                          ref={(element) => { agentMenuItemsRef.current[index] = element }}
+                          ref={(element) => 
+{
+ agentMenuItemsRef.current[index] = element 
+}}
                           type="button"
                           role="menuitemradio"
                           aria-checked={agentSelection === option.value}
                           data-menu-index={index}
                           className={styles.agentMenuOption}
                           onKeyDown={handleAgentMenuKeyDown}
-                          onClick={() => {
+                          onClick={() => 
+{
                             chooseAgentSelection(option.value)
                             setAgentMenuOpen(false)
                             setAgentSettingsOpen(false)
@@ -2056,13 +2284,17 @@ export const Chat = (props: ChatProps): JSX.Element => {
                       ))}
                       <div className={styles.agentMenuSeparator} role="separator" />
                       <button
-                        ref={(element) => { agentMenuItemsRef.current[agentMenuOptions.length] = element }}
+                        ref={(element) => 
+{
+ agentMenuItemsRef.current[agentMenuOptions.length] = element 
+}}
                         type="button"
                         role="menuitem"
                         data-menu-index={agentMenuOptions.length}
                         className={styles.agentMenuOption}
                         onKeyDown={handleAgentMenuKeyDown}
-                        onClick={() => {
+                        onClick={() => 
+{
                           setAgentMenuOpen(false)
                           setAgentSettingsOpen(true)
                         }}
@@ -2086,8 +2318,10 @@ export const Chat = (props: ChatProps): JSX.Element => {
                       aria-controls="twinny-reasoning-menu"
                       title={`Reasoning effort: ${selectedReasoningLabel}`}
                       onClick={() => setReasoningMenuOpen((open) => !open)}
-                      onKeyDown={(event) => {
-                        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                      onKeyDown={(event) => 
+{
+                        if (event.key === "ArrowDown" || event.key === "ArrowUp") 
+{
                           event.preventDefault()
                           setReasoningMenuOpen(true)
                         }
@@ -2101,7 +2335,10 @@ export const Chat = (props: ChatProps): JSX.Element => {
                         {reasoningEffortOptions.map((option, index) => (
                           <button
                             key={option.value || "auto"}
-                            ref={(element) => { reasoningMenuItemsRef.current[index] = element }}
+                            ref={(element) => 
+{
+ reasoningMenuItemsRef.current[index] = element 
+}}
                             type="button"
                             role="menuitemradio"
                             aria-checked={
@@ -2112,7 +2349,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
                             data-menu-index={index}
                             className={styles.agentMenuOption}
                             onKeyDown={handleReasoningMenuKeyDown}
-                            onClick={() => {
+                            onClick={() => 
+{
                               void updateProvider({
                                 ...chatProvider,
                                 reasoningEffort: option.value
@@ -2136,7 +2374,8 @@ export const Chat = (props: ChatProps): JSX.Element => {
                   className={styles.agentSettingsButton}
                   aria-label="Agent settings"
                   title="Agent settings"
-                  onClick={() => {
+                  onClick={() => 
+{
                     setAgentMenuOpen(false)
                     setReasoningMenuOpen(false)
                     setAgentSettingsOpen(true)
@@ -2201,6 +2440,7 @@ export const Chat = (props: ChatProps): JSX.Element => {
           <div className={styles.footer}>
             <ProviderSelect
               contextWindow={contextWindow}
+              contextUsage={liveContext}
               conversationModelName={conversation?.modelName}
             />
             <button

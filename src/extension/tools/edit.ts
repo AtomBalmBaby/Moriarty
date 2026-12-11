@@ -30,7 +30,8 @@ const NUMBERED = /^\s*\d+: ?/
  * on a blank line). Anything else that starts `404: ` is the code itself
  * (a status map, YAML) and is kept.
  */
-const withoutLineNumbers = (text: string) => {
+const withoutLineNumbers = (text: string) => 
+{
   const lines = text.split("\n")
   const filled = lines.filter((line) => line.trim())
   if (!filled.length || !filled.every((line) => NUMBERED.test(line))) return text
@@ -45,9 +46,11 @@ const looksNumbered = (text: string) => text.split("\n").some((line) => NUMBERED
 const trimBlankEdges = (text: string) =>
   text.replace(/^(?:[ \t]*\n)+/, "").replace(/(?:\n[ \t]*)+$/, "")
 
-const occurrences = (haystack: string, needle: string) => {
+const occurrences = (haystack: string, needle: string) => 
+{
   const found: number[] = []
-  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
+  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) 
+{
     found.push(at)
   }
   return found
@@ -56,7 +59,8 @@ const occurrences = (haystack: string, needle: string) => {
 const ELLIPSIS = "…"
 
 /** A line of `find` against a line of the file, whitespace around them aside; a cut-short line matches by its start. */
-const sameLine = (fileLine: string, wanted: string) => {
+const sameLine = (fileLine: string, wanted: string) => 
+{
   const have = fileLine.trim()
   const want = wanted.trim()
   if (!want.endsWith(ELLIPSIS)) return have === want
@@ -65,9 +69,11 @@ const sameLine = (fileLine: string, wanted: string) => {
 }
 
 /** Lines of `lines` where `wanted` starts, comparing each line without its surrounding whitespace. */
-const looseMatches = (lines: string[], wanted: string[]) => {
+const looseMatches = (lines: string[], wanted: string[]) => 
+{
   const found: number[] = []
-  for (let start = 0; start + wanted.length <= lines.length; start++) {
+  for (let start = 0; start + wanted.length <= lines.length; start++) 
+{
     if (wanted.every((line, i) => sameLine(lines[start + i], line))) found.push(start)
   }
   return found
@@ -78,9 +84,11 @@ const inText = (text: string, lines: string[], find: string) =>
   !!find.trim() && (text.includes(find) || looseMatches(lines, find.split("\n")).length > 0)
 
 /** Cut-short lines in `replace` put back as the original lines they stand for, or undefined if one stands for none. */
-const restoreCutLines = (replace: string, original: string[]): string | undefined => {
+const restoreCutLines = (replace: string, original: string[]): string | undefined => 
+{
   const lines = replace.split("\n")
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = 0; i < lines.length; i++) 
+{
     if (!lines[i].trim().endsWith(ELLIPSIS)) continue
     const full = original.find((line) => sameLine(line, lines[i]))
     if (full === undefined) return undefined
@@ -106,10 +114,12 @@ const MIN_LIKENESS = 0.6
 const MAX_HINT_LINE_CHARS = 200
 
 /** A line's character pairs, whitespace around it aside, counted: for a cheap measure of likeness. */
-const pairsOf = (line: string) => {
+const pairsOf = (line: string) => 
+{
   const text = line.trim()
   const pairs = new Map<string, number>()
-  for (let i = 0; i < text.length - 1; i++) {
+  for (let i = 0; i < text.length - 1; i++) 
+{
     const pair = text.slice(i, i + 2)
     pairs.set(pair, (pairs.get(pair) ?? 0) + 1)
   }
@@ -117,7 +127,8 @@ const pairsOf = (line: string) => {
 }
 
 /** How alike two lines are, from 0 to 1: the share of character pairs they have in common. */
-const likeness = (a: ReturnType<typeof pairsOf>, b: ReturnType<typeof pairsOf>) => {
+const likeness = (a: ReturnType<typeof pairsOf>, b: ReturnType<typeof pairsOf>) => 
+{
   if (a.text === b.text) return 1
   if (!a.size || !b.size) return 0
   const [small, large] = a.pairs.size <= b.pairs.size ? [a, b] : [b, a]
@@ -137,7 +148,8 @@ const hintLine = (number: number, line: string) => `${number}: ${clipped(line)}`
  * remembered wrong or the file changed under it, and this saves it reading
  * the file again. Undefined when nothing is near enough to help.
  */
-const nearestLines = (lines: string[], wanted: string[]): string | undefined => {
+const nearestLines = (lines: string[], wanted: string[]): string | undefined => 
+{
   const compared = wanted.slice(0, MAX_HINT_FIND_LINES)
   if (lines.length > MAX_HINT_FILE_LINES || wanted.length > lines.length) return undefined
   const want = compared.map(pairsOf)
@@ -145,9 +157,11 @@ const nearestLines = (lines: string[], wanted: string[]): string | undefined => 
   if (!filled.length) return undefined
   const have = lines.map(pairsOf)
   let best = { start: -1, score: 0 }
-  for (let start = 0; start + wanted.length <= lines.length; start++) {
+  for (let start = 0; start + wanted.length <= lines.length; start++) 
+{
     let total = 0
-    for (let i = 0; i < compared.length; i++) {
+    for (let i = 0; i < compared.length; i++) 
+{
       if (want[i].text) total += likeness(have[start + i], want[i])
     }
     const score = total / filled.length
@@ -181,7 +195,8 @@ export const planReplacement = (
   content: string,
   rawFind: string,
   rawReplace: string
-): Replacement | string => {
+): Replacement | string => 
+{
   const text = content.replace(/\r\n/g, "\n")
   const lines = text.split("\n")
   // `find` as written comes first: what looks like a line number may be
@@ -198,10 +213,12 @@ export const planReplacement = (
   if (!find.trim()) return "find is empty; it must be text already in the file"
 
   const exact = occurrences(text, find)
-  if (exact.length > 1) {
+  if (exact.length > 1) 
+{
     return `find matches ${exact.length} places; include more of the surrounding lines so it matches once`
   }
-  if (exact.length === 1) {
+  if (exact.length === 1) 
+{
     const start = exact[0]
     const startLine = text.slice(0, start).split("\n").length - 1
     const endLine = startLine + find.split("\n").length - 1
@@ -217,10 +234,12 @@ export const planReplacement = (
 
   const wanted = find.split("\n")
   const loose = looseMatches(lines, wanted)
-  if (loose.length > 1) {
+  if (loose.length > 1) 
+{
     return `find matches ${loose.length} places; include more of the surrounding lines so it matches once`
   }
-  if (!loose.length) {
+  if (!loose.length) 
+{
     const nearest = nearestLines(lines, wanted)
     if (!nearest) return `${NOT_FOUND}.`
     return `find is not in the file. ${nearest}\n${EDIT_LINES_HINT}`

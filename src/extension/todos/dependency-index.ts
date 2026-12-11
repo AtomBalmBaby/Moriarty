@@ -68,21 +68,25 @@ export interface RecordedEventOutcome {
  * The recorded dependency and event context for one project. Every method here answers from what was stored or
  * reported; none of them decides validity.
  */
-export class DependencyIndex {
+export class DependencyIndex 
+{
   private readonly events = new Map<string, ValidityEvent>()
+  private readonly renames = new Map<string, string>()
 
   constructor(
     private readonly database: Database,
     private readonly roots: SourceRoots,
     private readonly options: DependencyIndexOptions = {}
-  ) {}
+  ) 
+{}
 
   /**
    * Records one established relationship. The pair is refused when it names nothing this project recorded, names
    * the same record twice, or uses a kind the frozen schema does not allow - a dependency is never invented to
    * fill a gap, so a command run whose side effects are unknown leaves this table empty.
    */
-  recordEdge(edge: { derivedObservationId: string; sourceObservationId: string; kind: DependencyKind }, establishedAt: string): DependencyEdge | undefined {
+  recordEdge(edge: { derivedObservationId: string; sourceObservationId: string; kind: DependencyKind }, establishedAt: string): DependencyEdge | undefined 
+{
     const derived = edge.derivedObservationId.trim()
     const source = edge.sourceObservationId.trim()
     if (!derived || !source || derived === source) return undefined
@@ -93,7 +97,8 @@ export class DependencyIndex {
   }
 
   /** The edges that establish one record, in the order they were recorded. */
-  edgesFor(derivedObservationId: string): DependencyEdge[] {
+  edgesFor(derivedObservationId: string): DependencyEdge[] 
+{
     return rows<{ derived_observation_id: string; source_observation_id: string; kind: string; established_at: string }>(this.database,
       "SELECT derived_observation_id, source_observation_id, kind, established_at FROM evidence_dependencies WHERE derived_observation_id = ? ORDER BY established_at, source_observation_id",
       [derivedObservationId.trim()])
@@ -101,7 +106,8 @@ export class DependencyIndex {
   }
 
   /** The claims a change to one record touches: only the ones an operation recorded as depending on it. */
-  claimsDependingOn(sourceObservationId: string): DependencyEdge[] {
+  claimsDependingOn(sourceObservationId: string): DependencyEdge[] 
+{
     return rows<{ derived_observation_id: string; source_observation_id: string; kind: string; established_at: string }>(this.database,
       "SELECT derived_observation_id, source_observation_id, kind, established_at FROM evidence_dependencies WHERE source_observation_id = ? ORDER BY established_at, derived_observation_id",
       [sourceObservationId.trim()])
@@ -109,7 +115,8 @@ export class DependencyIndex {
   }
 
   /** The references this project recorded for one record, resolved the way the writer stored them. */
-  referencesFor(observationId: string): RecordedSourceReference[] {
+  referencesFor(observationId: string): RecordedSourceReference[] 
+{
     return rows<{ root_id: string; path: string; role: string; content_hash: string | null; observed_version: string; editor_version: number | null }>(this.database,
       "SELECT root_id, path, role, content_hash, observed_version, editor_version FROM observation_source WHERE observation_id = ? ORDER BY ordinal",
       [observationId.trim()])
@@ -123,7 +130,8 @@ export class DependencyIndex {
   }
 
   /** Whether this project has a record that names this path as a source. Identity, not content. */
-  recordsSource(path: string): boolean {
+  recordsSource(path: string): boolean 
+{
     const location = this.locationOf(path)
     if (location === undefined) return false
     return (row<{ n: number }>(this.database, "SELECT COUNT(*) AS n FROM observation_source WHERE root_id = ? AND path = ?", [location.rootId, location.path])?.n ?? 0) >= 1
@@ -134,7 +142,8 @@ export class DependencyIndex {
    * root, is refused: the event names nothing it cannot name, and no claim is invalidated by a change it does
    * not depend on.
    */
-  noteEvent(input: SourceEvent): RecordedEventOutcome {
+  noteEvent(input: SourceEvent): RecordedEventOutcome 
+{
     const canonical = toPosixPath(input.path.trim())
     if (!canonical) return { reason: "the event names no path" }
     const location = this.roots.fromCanonical(canonical)
@@ -147,25 +156,36 @@ export class DependencyIndex {
     if (!this.recordsSource(named)) return { reason: `${named} is not a source this project recorded, so no record depends on it` }
     const event = { path: canonical, reason: input.reason, origin: input.origin, observedAt: new Date().toISOString(), reconciled: false }
     const limit = this.options.limit ?? MAX_RECORDED_EVENTS
-    if (!this.events.has(canonical) && this.events.size >= limit) return { reason: `the event index is full at ${limit} paths, so this change was not recorded` }
+    if (!this.events.has(canonical) && this.events.size >= limit) return { reason: `the event index is full at ${limit} entries, so this change was not recorded` }
     this.events.set(canonical, event)
+    // A rename keeps the pair it named, so a later lookup can follow the link instead of guessing from content.
+    if (input.reason === "rename" && input.from !== undefined) this.renames.set(toPosixPath(input.from), canonical)
     return { event }
   }
 
   /** The last event recorded for a path, or nothing. */
-  eventFor(path: string): ValidityEvent | undefined {
+  eventFor(path: string): ValidityEvent | undefined 
+{
     const canonical = toPosixPath(path.trim())
     return canonical ? this.events.get(canonical) : undefined
   }
+  /** The path a recorded rename moved this source to. What an event reported is a link, not a state it decides. */
+  renamesFrom(path: string): string | undefined 
+{
+    const canonical = toPosixPath(path.trim())
+    return canonical === "" ? undefined : this.renames.get(canonical)
+  }
 
   /** A read through the boundary settled this path: what it showed is now the recorded state for it. */
-  reconcile(reference: RecordedSourceReference): void {
+  reconcile(reference: RecordedSourceReference): void 
+{
     const event = this.eventFor(reference.path)
     if (event) event.reconciled = true
   }
 
   /** What was recorded about one reference: an edge, an event, a supersession. Nothing is inferred here. */
-  context(reference: RecordedSourceReference, observationId?: string): ClassificationContext {
+  context(reference: RecordedSourceReference, observationId?: string): ClassificationContext 
+{
     const derived = observationId === undefined ? undefined : observationId.trim()
     const edge = derived ? this.edgesFor(derived)[0] : undefined
     const event = this.eventFor(reference.path)
@@ -177,7 +197,8 @@ export class DependencyIndex {
   }
 
   /** The claims a change to this path touches, from recorded edges only. */
-  affectedClaims(path: string): DependencyEdge[] {
+  affectedClaims(path: string): DependencyEdge[] 
+{
     const location = this.locationOf(path)
     if (location === undefined) return []
     const found = rows<{ observation_id: string }>(this.database, "SELECT DISTINCT observation_id FROM observation_source WHERE root_id = ? AND path = ?", [location.rootId, location.path])
@@ -188,7 +209,8 @@ export class DependencyIndex {
    * The rename link this project recorded for a path. An index row with the same content is a candidate hint, not
    * proof, so identical content at two paths stays two sources and nothing is chosen between them.
    */
-  recordedLinks(path: string): RecordedRenameLink[] {
+  recordedLinks(path: string): RecordedRenameLink[] 
+{
     const location = this.locationOf(path)
     if (location === undefined) return []
     const found = rows<{ from_root: string; from_path: string; to_root: string; to_path: string }>(this.database,
@@ -197,17 +219,22 @@ export class DependencyIndex {
     return found.map((record) => ({ from: this.roots.canonicalPath({ rootId: record.from_root, path: record.from_path }), to: this.roots.canonicalPath({ rootId: record.to_root, path: record.to_path }) }))
   }
 
-  private locationOf(path: string): SourceLocation | undefined {
+  private locationOf(path: string): SourceLocation | undefined 
+{
     const canonical = toPosixPath(path.trim())
     if (!canonical) return undefined
-    try {
+    try 
+{
       return this.roots.fromCanonical(canonical)
-    } catch {
+    }
+ catch 
+{
       return undefined
     }
   }
 
-  private observationExists(observationId: string): boolean {
+  private observationExists(observationId: string): boolean 
+{
     return row<{ id: string }>(this.database, "SELECT id FROM todo_tool_observations WHERE id = ?", [observationId]) !== undefined
   }
 }

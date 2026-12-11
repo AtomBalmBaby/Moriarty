@@ -34,7 +34,8 @@ const conversation = [
   { role: "tool", tool_call_id: "c1", content: "1: x" }
 ] as unknown as ChatMessage[]
 
-test("the conversation becomes instructions and input items", () => {
+test("the conversation becomes instructions and input items", () => 
+{
   assert.deepStrictEqual(toResponsesInput(conversation), {
     instructions: "Be brief.",
     input: [
@@ -75,12 +76,15 @@ const sse = (events: object[]) =>
 
 const serve = async (
   reply: (body: Record<string, unknown>) => { status: number; body: string }
-) => {
+) => 
+{
   const received: Record<string, unknown>[] = []
-  const server = http.createServer((req, res) => {
+  const server = http.createServer((req, res) => 
+{
     let raw = ""
     req.on("data", (chunk) => (raw += chunk))
-    req.on("end", () => {
+    req.on("end", () => 
+{
       const body = JSON.parse(raw)
       received.push({ ...body, url: req.url, auth: req.headers.authorization })
       const { status, body: text } = reply(body)
@@ -110,13 +114,15 @@ const serve = async (
   return { config, received, close: () => server.close() }
 }
 
-const collect = async (stream: AsyncIterable<ChatChunk>) => {
+const collect = async (stream: AsyncIterable<ChatChunk>) => 
+{
   const chunks: ChatChunk[] = []
   for await (const chunk of stream) chunks.push(chunk)
   return chunks
 }
 
-test("streams text, then the calls and usage when the response completes", async () => {
+test("streams text, then the calls and usage when the response completes", async () => 
+{
   const fake = await serve(() => ({
     status: 200,
     body: sse([
@@ -141,7 +147,8 @@ test("streams text, then the calls and usage when the response completes", async
       }
     ])
   }))
-  try {
+  try 
+{
     const records: string[] = []
     const { info, warn, debug, trace } = logger
     logger.info = (message) => records.push(message)
@@ -149,7 +156,8 @@ test("streams text, then the calls and usage when the response completes", async
     logger.debug = (message) => records.push(message)
     logger.trace = (message) => records.push(message)
     let chunks: ChatChunk[]
-    try {
+    try 
+{
       chunks = await collect(
         responsesChat(
           fake.config,
@@ -176,7 +184,9 @@ test("streams text, then the calls and usage when the response completes", async
           }
         )
       )
-    } finally {
+    }
+ finally 
+{
       logger.info = info
       logger.warn = warn
       logger.debug = debug
@@ -246,12 +256,15 @@ test("streams text, then the calls and usage when the response completes", async
         instructions: "Be brief."
       }
     )
-  } finally {
+  }
+ finally 
+{
     fake.close()
   }
 })
 
-test("a refusal keeps OpenAI's own words, so the loop can tell what to drop", async () => {
+test("a refusal keeps OpenAI's own words, so the loop can tell what to drop", async () => 
+{
   const fake = await serve(() => ({
     status: 400,
     body: JSON.stringify({
@@ -261,19 +274,23 @@ test("a refusal keeps OpenAI's own words, so the loop can tell what to drop", as
       }
     })
   }))
-  try {
+  try 
+{
     await assert.rejects(
       collect(
         responsesChat(fake.config, { model: "gpt-x", messages: conversation })
       ),
       /reasoning\.effort/
     )
-  } finally {
+  }
+ finally 
+{
     fake.close()
   }
 })
 
-test("incomplete, failed, error and unterminated responses reject buffered output", async () => {
+test("incomplete, failed, error and unterminated responses reject buffered output", async () => 
+{
   const terminals = [
     {
       event: {
@@ -298,7 +315,8 @@ test("incomplete, failed, error and unterminated responses reject buffered outpu
     },
     { event: undefined, message: /without response.completed/ }
   ]
-  for (const terminal of terminals) {
+  for (const terminal of terminals) 
+{
     const fake = await serve(() => ({
       status: 200,
       body: sse([
@@ -306,7 +324,8 @@ test("incomplete, failed, error and unterminated responses reject buffered outpu
         ...(terminal.event ? [terminal.event] : [])
       ])
     }))
-    try {
+    try 
+{
       await assert.rejects(
         collect(
           responsesChat(fake.config, {
@@ -316,7 +335,9 @@ test("incomplete, failed, error and unterminated responses reject buffered outpu
         ),
         terminal.message
       )
-    } finally {
+    }
+ finally 
+{
       fake.close()
     }
   }

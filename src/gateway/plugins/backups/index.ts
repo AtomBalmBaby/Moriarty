@@ -92,7 +92,8 @@ export interface Destination {
   delete(name: string): Promise<void>
 }
 
-const createdAtOf = (name: string): string => {
+const createdAtOf = (name: string): string => 
+{
   const match = /^twinny-backup-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/.exec(name)
   return match ? `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}Z` : ""
 }
@@ -106,17 +107,23 @@ const toInfo = (name: string, size: number): ArchiveInfo => ({
 
 export const pathDestination = (dir: string): Destination => ({
   describe: () => dir,
-  async put(name, data) {
+  async put(name, data) 
+{
     writePrivateFile(path.join(dir, name), data as Uint8Array)
   },
-  async get(name) {
+  async get(name) 
+{
     return fs.readFileSync(path.join(dir, name))
   },
-  async list() {
+  async list() 
+{
     let names: string[]
-    try {
+    try 
+{
       names = fs.readdirSync(dir)
-    } catch (error) {
+    }
+ catch (error) 
+{
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
       throw error
     }
@@ -125,22 +132,28 @@ export const pathDestination = (dir: string): Destination => ({
       .sort()
       .map((name) => toInfo(name, fs.statSync(path.join(dir, name)).size))
   },
-  async delete(name) {
-    try {
+  async delete(name) 
+{
+    try 
+{
       fs.unlinkSync(path.join(dir, name))
-    } catch (error) {
+    }
+ catch (error) 
+{
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
     }
   }
 })
 
-export const s3Destination = (settings: S3Settings, fetchImpl?: typeof fetch): Destination => {
+export const s3Destination = (settings: S3Settings, fetchImpl?: typeof fetch): Destination => 
+{
   const client = new S3Client(settings, fetchImpl)
   return {
     describe: () => `s3 ${settings.bucket}/${settings.prefix} at ${settings.endpoint}`,
     put: (name, data) => client.put(name, data),
     get: (name) => client.get(name),
-    async list() {
+    async list() 
+{
       return (await client.list())
         .filter((object) => ARCHIVE_PATTERN.test(object.key))
         .map((object) => toInfo(object.key, object.size))
@@ -150,11 +163,15 @@ export const s3Destination = (settings: S3Settings, fetchImpl?: typeof fetch): D
 }
 
 /** Reads the plugin's settings file; what the CLI and the plugin share. */
-export const readBackupSettings = (file: string): BackupSettings => {
+export const readBackupSettings = (file: string): BackupSettings => 
+{
   let parsed: unknown
-  try {
+  try 
+{
     parsed = JSON.parse(fs.readFileSync(file, "utf8"))
-  } catch (error) {
+  }
+ catch (error) 
+{
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ...DEFAULT_BACKUP_SETTINGS }
     throw error
   }
@@ -185,15 +202,18 @@ export const readBackupSettings = (file: string): BackupSettings => {
   }
 }
 
-export const writeBackupSettings = (file: string, settings: BackupSettings): void => {
+export const writeBackupSettings = (file: string, settings: BackupSettings): void => 
+{
   writePrivateJson(file, settings)
 }
 
 export const backupSettingsFile = (pluginDir: string): string => path.join(pluginDir, "settings.json")
 
 /** The destination the settings describe, or why there is none yet. */
-export const destinationFor = (settings: BackupSettings, fetchImpl?: typeof fetch): Destination => {
-  if (settings.destination === "s3") {
+export const destinationFor = (settings: BackupSettings, fetchImpl?: typeof fetch): Destination => 
+{
+  if (settings.destination === "s3") 
+{
     const s3 = settings.s3
     if (!s3 || !s3.endpoint || !s3.bucket || !s3.accessKeyId || !s3.secretAccessKey)
       throw new PluginError("The S3 destination needs an endpoint, a bucket, an access key id and a secret.", 400)
@@ -203,7 +223,8 @@ export const destinationFor = (settings: BackupSettings, fetchImpl?: typeof fetc
   return pathDestination(settings.path)
 }
 
-export const viewSettings = (settings: BackupSettings): BackupSettingsView => {
+export const viewSettings = (settings: BackupSettings): BackupSettingsView => 
+{
   const { passphrase, s3, ...rest } = settings
   return {
     ...rest,
@@ -226,7 +247,8 @@ export const viewSettings = (settings: BackupSettings): BackupSettingsView => {
 
 const TICK_MS = 30_000
 
-export class BackupsPlugin implements PluginInstance {
+export class BackupsPlugin implements PluginInstance 
+{
   private _settings: BackupSettings
   private _lastRun: BackupRun | undefined
   private _running: Promise<BackupRun> | undefined
@@ -241,29 +263,35 @@ export class BackupsPlugin implements PluginInstance {
   constructor(
     private readonly _context: PluginContext,
     private readonly _tickMs = TICK_MS
-  ) {
+  ) 
+{
     this._file = backupSettingsFile(_context.dataDir)
     this._settings = readBackupSettings(this._file)
   }
 
-  public get settings(): BackupSettings {
+  public get settings(): BackupSettings 
+{
     return { ...this._settings }
   }
 
-  public start(): void {
+  public start(): void 
+{
     void this.refreshArchives().catch(() => undefined)
-    if (this._tickMs > 0) {
+    if (this._tickMs > 0) 
+{
       this._timer = setInterval(() => void this.tick(), this._tickMs)
       this._timer.unref()
     }
   }
 
-  public async stop(): Promise<void> {
+  public async stop(): Promise<void> 
+{
     if (this._timer) clearInterval(this._timer)
     await this._running?.catch(() => undefined)
   }
 
-  private localDate(nowMs: number): { date: string; hour: number; minute: number } {
+  private localDate(nowMs: number): { date: string; hour: number; minute: number } 
+{
     const now = new Date(nowMs)
     return {
       date: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`,
@@ -273,7 +301,8 @@ export class BackupsPlugin implements PluginInstance {
   }
 
   /** When the schedule next fires, for the page. */
-  public nextRunAt(): string | undefined {
+  public nextRunAt(): string | undefined 
+{
     if (!this._settings.schedule) return undefined
     const now = new Date(this._context.now())
     const next = new Date(now)
@@ -284,7 +313,8 @@ export class BackupsPlugin implements PluginInstance {
   }
 
   /** Runs the nightly backup once the clock passes the set time, once per day. */
-  public async tick(): Promise<void> {
+  public async tick(): Promise<void> 
+{
     if (!this._settings.schedule || this._running) return
     const { date, hour, minute } = this.localDate(this._context.now())
     if (this._scheduledOn === date) return
@@ -293,12 +323,15 @@ export class BackupsPlugin implements PluginInstance {
     await this.run("schedule")
   }
 
-  public run(requestedBy: string): Promise<BackupRun> {
+  public run(requestedBy: string): Promise<BackupRun> 
+{
     if (this._running) return this._running
     const run: BackupRun = { startedAt: new Date(this._context.now()).toISOString(), requestedBy }
     this._lastRun = run
-    this._running = (async () => {
-      try {
+    this._running = (async () => 
+{
+      try 
+{
         const paths = this._context.paths
         if (!paths) throw new PluginError("This gateway did not tell the plugin where its files are.", 503)
         const destination = destinationFor(this._settings, this._context.fetch)
@@ -326,7 +359,9 @@ export class BackupsPlugin implements PluginInstance {
           title: `Backup made: ${built.name}`,
           text: `${built.manifest.files.length} files, ${Math.round(built.data.length / 1024)} KiB${built.encrypted ? ", encrypted" : ""}, to ${destination.describe()}.`
         })
-      } catch (error) {
+      }
+ catch (error) 
+{
         run.ok = false
         run.error = messageOf(error)
         this._context.log.warn({ event: "plugin.backup-failed", key: requestedBy, message: run.error })
@@ -337,21 +372,26 @@ export class BackupsPlugin implements PluginInstance {
           title: "Backup failed",
           text: run.error
         })
-      } finally {
+      }
+ finally 
+{
         run.finishedAt = new Date(this._context.now()).toISOString()
       }
       return run
-    })().finally(() => {
+    })().finally(() => 
+{
       this._running = undefined
     })
     return this._running
   }
 
   /** Lists the destination and deletes the archives beyond `keep`, oldest first. */
-  private async prune(destination: Destination): Promise<void> {
+  private async prune(destination: Destination): Promise<void> 
+{
     const archives = await destination.list()
     const excess = Math.max(0, archives.length - Math.max(1, this._settings.keep))
-    for (const archive of archives.slice(0, excess)) {
+    for (const archive of archives.slice(0, excess)) 
+{
       await destination.delete(archive.name)
       this._context.log.info({ event: "plugin.backup-pruned", reason: archive.name })
     }
@@ -360,12 +400,16 @@ export class BackupsPlugin implements PluginInstance {
     this._archivesError = undefined
   }
 
-  public async refreshArchives(): Promise<ArchiveInfo[]> {
-    try {
+  public async refreshArchives(): Promise<ArchiveInfo[]> 
+{
+    try 
+{
       const destination = destinationFor(this._settings, this._context.fetch)
       this._archives = await destination.list()
       this._archivesError = undefined
-    } catch (error) {
+    }
+ catch (error) 
+{
       this._archives = []
       this._archivesError = messageOf(error)
     }
@@ -373,21 +417,30 @@ export class BackupsPlugin implements PluginInstance {
     return this._archives
   }
 
-  private overview() {
+  private overview() 
+{
     return {
       settings: viewSettings(this._settings),
-      configured: (() => {
-        try {
+      configured: (() => 
+{
+        try 
+{
           destinationFor(this._settings)
           return true
-        } catch {
+        }
+ catch 
+{
           return false
         }
       })(),
-      destination: (() => {
-        try {
+      destination: (() => 
+{
+        try 
+{
           return destinationFor(this._settings).describe()
-        } catch {
+        }
+ catch 
+{
           return undefined
         }
       })(),
@@ -403,16 +456,19 @@ export class BackupsPlugin implements PluginInstance {
     }
   }
 
-  public async handle(request: PluginRequest): Promise<PluginResponse> {
+  public async handle(request: PluginRequest): Promise<PluginResponse> 
+{
     const { method, path: route } = request
     if (route === "" && method === "GET") return json(this.overview())
-    if (route === "settings" && method === "PUT") {
+    if (route === "settings" && method === "PUT") 
+{
       this.updateSettings(await request.body())
       this._context.log.info({ event: "plugin.backup-settings", key: request.principal })
       await this.refreshArchives()
       return json(this.overview())
     }
-    if (route === "check" && method === "POST") {
+    if (route === "check" && method === "POST") 
+{
       const destination = destinationFor(this._settings, this._context.fetch)
       const probe = `twinny-backup-probe-${this._context.now()}.txt`
       await destination.put(probe, Buffer.from("twinny-server can write here.\n"))
@@ -420,13 +476,15 @@ export class BackupsPlugin implements PluginInstance {
       await this.refreshArchives()
       return json({ ok: true, destination: destination.describe(), archives: this._archives })
     }
-    if (route === "run" && method === "POST") {
+    if (route === "run" && method === "POST") 
+{
       const run = await this.run(request.principal)
       return json({ run, ...this.overview() }, run.ok ? 200 : 502)
     }
     if (route === "archives" && method === "GET") return json({ archives: await this.refreshArchives(), error: this._archivesError })
     const one = /^archives\/(twinny-backup-[0-9-]+\.tar\.gz(?:\.enc)?)$/.exec(route)
-    if (one && method === "DELETE") {
+    if (one && method === "DELETE") 
+{
       const destination = destinationFor(this._settings, this._context.fetch)
       await destination.delete(one[1])
       this._context.log.info({ event: "plugin.backup-deleted", key: request.principal, reason: one[1] })
@@ -435,20 +493,24 @@ export class BackupsPlugin implements PluginInstance {
     return notFound()
   }
 
-  private updateSettings(body: Record<string, unknown>): void {
+  private updateSettings(body: Record<string, unknown>): void 
+{
     const next: BackupSettings = { ...this._settings }
-    if (body.destination !== undefined) {
+    if (body.destination !== undefined) 
+{
       if (body.destination !== "path" && body.destination !== "s3")
         throw new PluginError("destination is \"path\" or \"s3\".", 400)
       next.destination = body.destination
     }
-    if (body.path !== undefined) {
+    if (body.path !== undefined) 
+{
       const dir = typeof body.path === "string" ? body.path.trim() : ""
       if (dir && !path.isAbsolute(dir)) throw new PluginError("The backup directory must be an absolute path.", 400)
       if (dir) next.path = dir
       else delete next.path
     }
-    if (body.s3 !== undefined) {
+    if (body.s3 !== undefined) 
+{
       const s3 = isRecord(body.s3) ? body.s3 : {}
       const current = next.s3
       const endpoint = String(s3.endpoint ?? current?.endpoint ?? "").trim()
@@ -465,7 +527,8 @@ export class BackupsPlugin implements PluginInstance {
       }
       if (next.s3.prefix && !next.s3.prefix.endsWith("/")) next.s3.prefix += "/"
     }
-    if (body.hour !== undefined || body.minute !== undefined) {
+    if (body.hour !== undefined || body.minute !== undefined) 
+{
       const hour = body.hour === undefined ? next.hour : Number(body.hour)
       const minute = body.minute === undefined ? next.minute : Number(body.minute)
       if (!Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59)
@@ -474,14 +537,16 @@ export class BackupsPlugin implements PluginInstance {
       next.minute = minute
       this._scheduledOn = undefined
     }
-    if (body.keep !== undefined) {
+    if (body.keep !== undefined) 
+{
       const keep = Number(body.keep)
       if (!Number.isInteger(keep) || keep < 1 || keep > 1000) throw new PluginError("Keep between 1 and 1000 archives.", 400)
       next.keep = keep
     }
     if (body.includeRecordings !== undefined) next.includeRecordings = body.includeRecordings === true
     if (body.schedule !== undefined) next.schedule = body.schedule !== false
-    if (body.passphrase !== undefined) {
+    if (body.passphrase !== undefined) 
+{
       const passphrase = typeof body.passphrase === "string" ? body.passphrase : ""
       if (passphrase && passphrase.length < 12) throw new PluginError("Use a passphrase of at least 12 characters.", 400)
       if (passphrase) next.passphrase = passphrase

@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client"
 
 import { EVENT_NAME } from "../common/constants"
+
 import { setWebviewDebugEnabled } from "./debug"
 import { Main } from "./main"
 import { bridge } from "./messaging"
@@ -14,18 +15,22 @@ bridge
   .request(EVENT_NAME.twinnyGetConfigValue, { key: "debug.webview" })
   .then(({ value }) => setWebviewDebugEnabled(value === true))
   .catch(() => setWebviewDebugEnabled(false))
-bridge.on(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => {
-  if (key === "debug.webview" && typeof value === "boolean") {
+bridge.on(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => 
+{
+  if (key === "debug.webview" && typeof value === "boolean") 
+{
     setWebviewDebugEnabled(value)
   }
 })
 
-if (container) {
+if (container) 
+{
   const root = createRoot(container)
   root.render(<Main />)
 }
 
-if (panelContainer) {
+if (panelContainer) 
+{
   const root = createRoot(panelContainer)
   root.render(<Main fullScreen />)
 }

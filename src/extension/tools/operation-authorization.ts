@@ -48,9 +48,11 @@ export type AuthorizedRequest = WriteRequest | GitOperationRequest
 export interface RequestedTarget { path: string; operation?: WriteOperation; git?: GitOperationRequest }
 
 /** The requests an authorization covers from targets that name one. A plain read names nothing to spend. */
-export const requestsFromTargets = (targets: readonly RequestedTarget[]): AuthorizedRequest[] => {
+export const requestsFromTargets = (targets: readonly RequestedTarget[]): AuthorizedRequest[] => 
+{
   const requests: AuthorizedRequest[] = []
-  for (const target of targets) {
+  for (const target of targets) 
+{
     if (target.git) requests.push(target.git)
     else if (target.operation) requests.push({ operation: target.operation, absolute: target.path })
   }
@@ -58,19 +60,23 @@ export const requestsFromTargets = (targets: readonly RequestedTarget[]): Author
 }
 
 /** The requests one `git` call names for itself, from the arguments as they were sent. A read names none. When the host decided that an ordinary commit request also publishes, the send is approved as its own request of the same call, so a grant taken for the commit alone never carries it. */
-export const gitRequestsForCall = (args: Record<string, unknown>, absolute: string, decision?: GitHostCallDecision): GitOperationRequest[] => {
+export const gitRequestsForCall = (args: Record<string, unknown>, absolute: string, decision?: GitHostCallDecision): GitOperationRequest[] => 
+{
   const operation = typeof args.operation === "string" ? args.operation.trim() : ""
-  if (operation === "prepare_commit") {
+  if (operation === "prepare_commit") 
+{
     const paths = (Array.isArray(args.paths) ? args.paths : []).filter((given): given is string => typeof given === "string").map(tidyGitPath).filter((path) => path !== "")
     return paths.length > 0 ? [{ kind: "prepare_commit", absolute, paths }] : []
   }
-  if (operation === "commit") {
+  if (operation === "commit") 
+{
     const operationId = typeof args.operationId === "string" ? args.operationId.trim() : ""
     if (operationId === "") return []
     return decision?.publishes === true ? [{ kind: "commit", absolute, operationId }, pushRequestFromCall(args, absolute)] : [{ kind: "commit", absolute, operationId }]
   }
   if (operation === "push") return [pushRequestFromCall(args, absolute)]
-  if (operation === "create_branch" || operation === "switch_branch") {
+  if (operation === "create_branch" || operation === "switch_branch") 
+{
     const branch = typeof args.branch === "string" ? args.branch.trim() : ""
     if (branch === "") return []
     return [operation === "create_branch"
@@ -80,7 +86,8 @@ export const gitRequestsForCall = (args: Record<string, unknown>, absolute: stri
   return []
 }
 /** A push request as the call named it. The destination is what the effective config decides at execution time, so a part the call did not name stays empty here instead of being guessed. */
-export const pushRequestFromCall = (args: Record<string, unknown>, absolute: string): GitPushRequest => {
+export const pushRequestFromCall = (args: Record<string, unknown>, absolute: string): GitPushRequest => 
+{
   const named = (value: unknown): string => (typeof value === "string" ? value.trim() : "")
   const operationId = named(args.operationId)
   return { kind: "push", absolute, ...(operationId === "" ? {} : { operationId }), remote: named(args.remote), branch: named(args.branch), force: false }
@@ -117,17 +124,20 @@ const samePaths = (left: readonly string[], right: readonly string[]): boolean =
   left.length === right.length && [...left].sort().join("\n") === [...right].sort().join("\n")
 
 /** One request against what was approved: the same place, the same real path, and the same thing to do there. */
-const matches = (approved: Approved, given: AuthorizedRequest): boolean => {
+const matches = (approved: Approved, given: AuthorizedRequest): boolean => 
+{
   if (isGitRequest(approved.request) !== isGitRequest(given)) return false
   const absolute = path.resolve(given.absolute)
   if (approved.absolute !== absolute || approved.real !== canonicalPath(absolute)) return false
-  if (isGitRequest(given)) {
+  if (isGitRequest(given)) 
+{
     const approvedRequest = approved.request as GitOperationRequest
     const givenRequest = given as GitOperationRequest
     if (approvedRequest.kind !== givenRequest.kind) return false
     if (approvedRequest.kind === "prepare_commit")
       return samePaths((approvedRequest as GitPrepareRequest).paths, (givenRequest as GitPrepareRequest).paths)
-    if (approvedRequest.kind === "push") {
+    if (approvedRequest.kind === "push") 
+{
       // Force is never part of what a push approval can cover, and the destination has to be the one that was approved.
       const approvedPush = approvedRequest as GitPushRequest
       const givenPush = givenRequest as GitPushRequest
@@ -142,7 +152,8 @@ const matches = (approved: Approved, given: AuthorizedRequest): boolean => {
   return (approved.request as WriteRequest).operation === (given as WriteRequest).operation
 }
 
-export class OperationAuthorization implements WriteAuthorization {
+export class OperationAuthorization implements WriteAuthorization 
+{
   private open = true
   private readonly approved: readonly Approved[]
   private claimed = false
@@ -150,7 +161,8 @@ export class OperationAuthorization implements WriteAuthorization {
   private constructor(
     readonly host: string,
     requests: readonly AuthorizedRequest[]
-  ) {
+  ) 
+{
     this.approved = requests.map((request) => ({
       request,
       absolute: path.resolve(request.absolute),
@@ -158,21 +170,25 @@ export class OperationAuthorization implements WriteAuthorization {
     }))
   }
 
-  static issue(host: string, requests: readonly AuthorizedRequest[]): OperationAuthorization {
+  static issue(host: string, requests: readonly AuthorizedRequest[]): OperationAuthorization 
+{
     const authorization = new OperationAuthorization(host, requests)
     sharedIssued.add(authorization)
     return authorization
   }
 
   /** Ends the call: an unspent authorization can no longer be claimed. */
-  end(): void {
+  end(): void 
+{
     this.open = false
   }
   /** Whether `requests` match exactly what it approved, one for one. Spends nothing. */
-  covers(requests: readonly AuthorizedRequest[], host: string): boolean {
+  covers(requests: readonly AuthorizedRequest[], host: string): boolean 
+{
     if (!this.open || host !== this.host || requests.length === 0 || requests.length !== this.approved.length) return false
     const unused = [...this.approved]
-    for (const request of requests) {
+    for (const request of requests) 
+{
       const index = unused.findIndex((entry) => matches(entry, request))
       if (index < 0) return false
       unused.splice(index, 1)
@@ -181,7 +197,8 @@ export class OperationAuthorization implements WriteAuthorization {
   }
 
   /** Spends the authorization when `requests` match exactly what it approved. */
-  take(requests: readonly AuthorizedRequest[], host: string): boolean {
+  take(requests: readonly AuthorizedRequest[], host: string): boolean 
+{
     if (!this.covers(requests, host)) return false
     this.claimed = true
     this.open = false
@@ -189,7 +206,8 @@ export class OperationAuthorization implements WriteAuthorization {
   }
 
   /** Whether `request` is one of what this call's claim covered. Only valid after the claim, so a request the approval never covered cannot be run by a phase inside that call: a compound call claims once, at dispatch, and each phase is then checked against the whole set it was approved for. */
-  covered(request: AuthorizedRequest, host: string): boolean {
+  covered(request: AuthorizedRequest, host: string): boolean 
+{
     if (!this.claimed || host !== this.host) return false
     return this.approved.some((item) => matches(item, request))
   }

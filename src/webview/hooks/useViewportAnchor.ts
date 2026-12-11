@@ -9,8 +9,8 @@ import {
   followingViewport,
   followLatest,
   isAtTail,
-  lockLatest,
   lockedScrollTarget,
+  lockLatest,
   scrollAway,
   unlockLatest,
   type ViewportAnchor
@@ -36,7 +36,8 @@ const MANUAL_SCROLL_KEYS = new Set([
  * live tail or ask for it. A movement this hook made is never read back as the
  * reader's doing.
  */
-export function useViewportAnchor() {
+export function useViewportAnchor() 
+{
   const stateRef = useRef<ViewportAnchor>(followingViewport)
   const [following, setFollowing] = useState(true)
   const [locked, setLocked] = useState(false)
@@ -49,7 +50,8 @@ export function useViewportAnchor() {
   /** The position this authority last wrote, so its own movement is not mistaken for the reader's. */
   const writtenToRef = useRef<number | null>(null)
 
-  const commit = useCallback((next: ViewportAnchor) => {
+  const commit = useCallback((next: ViewportAnchor) => 
+{
     stateRef.current = next
     setFollowing(next.following)
     setLocked(next.locked === true)
@@ -64,7 +66,8 @@ export function useViewportAnchor() {
       ? scrollerElement.querySelector(`[data-index="${anchorRowRef.current}"]`)
       : scrollerElement.querySelector(LIVE_STATUS_SELECTOR)
 
-  const apply = useCallback((origin: ScrollOrigin) => {
+  const apply = useCallback((origin: ScrollOrigin) => 
+{
     const scrollerElement = scrollerRef.current
     if (!scrollerElement) return
 
@@ -94,8 +97,10 @@ export function useViewportAnchor() {
     writtenToRef.current = target
     scrollerElement.scrollTop = target
     let stableFrames = 0
-    const settle = () => {
-      if (!stateRef.current.following) {
+    const settle = () => 
+{
+      if (!stateRef.current.following) 
+{
         writtenToRef.current = null
         return
       }
@@ -106,14 +111,18 @@ export function useViewportAnchor() {
         : origin === "operation-anchor" && freshSubject
           ? anchorRowTarget(freshGeometry, freshSubject.getBoundingClientRect().top)
           : conversationScrollTarget(freshGeometry)
-      if (scrollerElement.scrollTop !== freshTarget) {
+      if (scrollerElement.scrollTop !== freshTarget) 
+{
         stableFrames = 0
         writtenToRef.current = freshTarget
         scrollerElement.scrollTop = freshTarget
-      } else {
+      }
+ else 
+{
         stableFrames++
       }
-      if (stableFrames >= 2) {
+      if (stableFrames >= 2) 
+{
         writtenToRef.current = null
         return
       }
@@ -123,30 +132,36 @@ export function useViewportAnchor() {
   }, [subjectFor])
 
   /** One decision per frame, however many measurements asked for it. */
-  const requestApply = useCallback((origin: ScrollOrigin) => {
+  const requestApply = useCallback((origin: ScrollOrigin) => 
+{
     pendingOriginRef.current = origin
     if (frameRef.current !== null) return
-    frameRef.current = requestAnimationFrame(() => {
+    frameRef.current = requestAnimationFrame(() => 
+{
       frameRef.current = null
       apply(pendingOriginRef.current ?? origin)
       pendingOriginRef.current = null
     })
   }, [apply])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!scroller) return
 
     // Browser scroll anchoring is a second hand on the same position; the view has one.
     scroller.style.overflowAnchor = "none"
     scroller.style.paddingBottom = "8px"
 
-    const onScroll = () => {
+    const onScroll = () => 
+{
       const position = scroller.scrollTop
-      if (writtenToRef.current !== null) {
+      if (writtenToRef.current !== null) 
+{
         if (writtenToRef.current === position) writtenToRef.current = null
         return
       }
-      if (stateRef.current.locked) {
+      if (stateRef.current.locked) 
+{
         commit(scrollAway(stateRef.current))
         return
       }
@@ -156,10 +171,12 @@ export function useViewportAnchor() {
         : scrollAway(stateRef.current))
     }
 
-    const onWheel = (event: WheelEvent) => {
+    const onWheel = (event: WheelEvent) => 
+{
       if (event.deltaY === 0) return
       writtenToRef.current = null
-      if (stateRef.current.locked) {
+      if (stateRef.current.locked) 
+{
         commit(scrollAway(stateRef.current))
         return
       }
@@ -168,9 +185,11 @@ export function useViewportAnchor() {
 
     // Manual keys unlock a temporary bottom lock; outside that state only upward
     // keys suspend following, while downward movement is read by the scroll event.
-    const onKeyDown = (event: KeyboardEvent) => {
+    const onKeyDown = (event: KeyboardEvent) => 
+{
       if (MANUAL_SCROLL_KEYS.has(event.key)) writtenToRef.current = null
-      if (stateRef.current.locked && MANUAL_SCROLL_KEYS.has(event.key)) {
+      if (stateRef.current.locked && MANUAL_SCROLL_KEYS.has(event.key)) 
+{
         commit(scrollAway(stateRef.current))
         return
       }
@@ -185,7 +204,8 @@ export function useViewportAnchor() {
     scroller.addEventListener("keydown", onKeyDown)
     window.addEventListener("resize", onResize)
 
-    return () => {
+    return () => 
+{
       scroller.removeEventListener("scroll", onScroll)
       scroller.removeEventListener("wheel", onWheel)
       scroller.removeEventListener("keydown", onKeyDown)
@@ -201,34 +221,40 @@ export function useViewportAnchor() {
    * window, and only one of them can actually move; the authority writes to the
    * surface that responds, not to whichever node it was handed.
    */
-  const attachScroller = useCallback((element: HTMLElement | Window | null) => {
+  const attachScroller = useCallback((element: HTMLElement | Window | null) => 
+{
     const next = element instanceof HTMLElement ? element : (document.scrollingElement as HTMLElement | null)
     scrollerRef.current = next
     setScroller(next)
   }, [])
 
-  const setLayout = useCallback((_rowCount: number, anchorRow: number) => {
+  const setLayout = useCallback((_rowCount: number, anchorRow: number) => 
+{
     anchorRowRef.current = anchorRow
   }, [])
 
   /** A new response is anchored to its top edge once; after that the view follows only when content would leave. */
-  const anchorOperation = useCallback((key: string) => {
+  const anchorOperation = useCallback((key: string) => 
+{
     const next = anchorResponse(stateRef.current, key)
     if (next === stateRef.current) return
     commit(next)
     requestApply("operation-anchor")
   }, [commit, requestApply])
 
-  const jumpToLatest = useCallback(() => {
+  const jumpToLatest = useCallback(() => 
+{
     commit(followLatest(stateRef.current))
     requestApply("jump-to-latest")
   }, [commit, requestApply])
 
-  const lockScroll = useCallback(() => {
+  const lockScroll = useCallback(() => 
+{
     commit(lockLatest(stateRef.current))
     requestApply("scroll-lock")
   }, [commit, requestApply])
-  const unlockScroll = useCallback(() => {
+  const unlockScroll = useCallback(() => 
+{
     commit(unlockLatest(stateRef.current))
   }, [commit])
   const resume = useCallback(() => commit(followLatest(stateRef.current)), [commit])
@@ -236,12 +262,14 @@ export function useViewportAnchor() {
   const reset = useCallback(() => commit(followingViewport), [commit])
 
   /** Measurements come from Virtuoso itself; they are not a second observer. */
-  const onTotalListHeightChanged = useCallback(() => {
+  const onTotalListHeightChanged = useCallback(() => 
+{
     if (!stateRef.current.following) return
     requestApply("conversation-measurement")
   }, [requestApply])
 
-  const onRangeChanged = useCallback(() => {
+  const onRangeChanged = useCallback(() => 
+{
     if (!stateRef.current.following) return
     requestApply("conversation-measurement")
   }, [requestApply])

@@ -27,17 +27,20 @@ import { RemoteInferenceProvider } from "../../protocol/client"
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-signin-test-"))
 
-suite("Sign-in requests", () => {
+suite("Sign-in requests", () => 
+{
   let now: number
   let requests: SignInRequests
   const mint = (name: string) => () => ({ key: `tsk_${name}`, name })
 
-  setup(() => {
+  setup(() => 
+{
     now = 1_000_000
     requests = new SignInRequests(() => now)
   })
 
-  test("a request gets a readable code, is listed for the admin, and hands over its key exactly once", () => {
+  test("a request gets a readable code, is listed for the admin, and hands over its key exactly once", () => 
+{
     const started = requests.start({ name: "alice", machine: "laptop", address: "10.0.0.1" })
     assert.match(started.userCode, /^[BCDFGHJKMNPQRSTVWXYZ23456789]{4}-[BCDFGHJKMNPQRSTVWXYZ23456789]{4}$/)
     assert.match(started.deviceCode, /^[0-9a-f]{64}$/)
@@ -66,7 +69,8 @@ suite("Sign-in requests", () => {
     assert.throws(() => requests.approve(started.userCode, mint("again")), /No sign-in request is waiting/)
   })
 
-  test("denied, expired, unknown and malformed codes; a failed mint leaves the request pending", () => {
+  test("denied, expired, unknown and malformed codes; a failed mint leaves the request pending", () => 
+{
     const denied = requests.start({ address: "a" })
     requests.deny(denied.userCode)
     assert.deepStrictEqual(requests.poll(denied.deviceCode), { status: "denied" })
@@ -84,7 +88,8 @@ suite("Sign-in requests", () => {
     const stuck = requests.start({ address: "a" })
     assert.throws(
       () =>
-        requests.approve(stuck.userCode, () => {
+        requests.approve(stuck.userCode, () => 
+{
           throw new Error("No seat")
         }),
       /No seat/
@@ -93,7 +98,8 @@ suite("Sign-in requests", () => {
     assert.deepStrictEqual(requests.poll(stuck.deviceCode), { status: "pending" })
   })
 
-  test("suggested names are cleaned, one address is capped, and the total is bounded", () => {
+  test("suggested names are cleaned, one address is capped, and the total is bounded", () => 
+{
     const odd = requests.start({ name: "  bob  ", machine: "<script>", address: "b" })
     const [row] = requests.pending()
     assert.strictEqual(row.name, "bob")
@@ -129,7 +135,8 @@ const request = (
   body?: unknown,
   headers: Record<string, string> = {}
 ): Promise<Reply> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const target = new URL(url)
     const payload = body === undefined ? undefined : JSON.stringify(body)
     const req = http.request(
@@ -144,7 +151,8 @@ const request = (
           ...headers
         }
       },
-      (res) => {
+      (res) => 
+{
         let text = ""
         res.setEncoding("utf8")
         res.on("data", (chunk: string) => (text += chunk))
@@ -157,7 +165,8 @@ const request = (
 
 const message = (reply: Reply) => String((reply.body.error as { message?: string } | undefined)?.message ?? "")
 
-suite("Gateway sign-in (in process)", function () {
+suite("Gateway sign-in (in process)", function () 
+{
   this.timeout(20_000)
   const dir = path.join(scratch, "gateway")
   let server: GatewayServer
@@ -168,7 +177,8 @@ suite("Gateway sign-in (in process)", function () {
   let clock = Date.now()
   const signIns = new SignInRequests(() => clock)
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     const config = parseGatewayConfig(
       {
         listen: { host: "127.0.0.1", port: 0 },
@@ -188,11 +198,13 @@ suite("Gateway sign-in (in process)", function () {
     url = (await server.start()).url
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await server.stop()
   })
 
-  test("a developer with no key gets a code, the admin approves it, and the key works once collected", async () => {
+  test("a developer with no key gets a code, the admin approves it, and the key works once collected", async () => 
+{
     const client = new RemoteInferenceProvider({ baseUrl: url })
     const started = await client.startSignIn({ name: "alice", machine: "alice-laptop" })
     assert.match(started.userCode, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/)
@@ -234,7 +246,8 @@ suite("Gateway sign-in (in process)", function () {
     assert.strictEqual(whoami.body.admin, undefined)
   })
 
-  test("approving a name that already has a key needs replace, which revokes the old key without taking a seat", async () => {
+  test("approving a name that already has a key needs replace, which revokes the old key without taking a seat", async () => 
+{
     const client = new RemoteInferenceProvider({ baseUrl: url })
     const before = keys.active().find((k) => k.name === "alice")
     assert.ok(before, "alice was made by the previous test")
@@ -253,7 +266,8 @@ suite("Gateway sign-in (in process)", function () {
     // Fill the plan first: replacing must not need a free seat.
     keys.create("d4")
     keys.create("d5")
-    try {
+    try 
+{
       assert.strictEqual(keys.active().length, 5)
       const replaced = await request(`${url}/twinny/v1/admin/signin/${again.userCode}/approve`, "POST", admin, { name: "alice", replace: true })
       assert.strictEqual(replaced.status, 201, JSON.stringify(replaced.body))
@@ -269,13 +283,16 @@ suite("Gateway sign-in (in process)", function () {
       assert.strictEqual(collected.status, "approved")
       if (collected.status !== "approved") return
       assert.strictEqual((await request(`${url}/twinny/v1/whoami`, "GET", collected.key)).status, 200)
-    } finally {
+    }
+ finally 
+{
       keys.revoke("d4")
       keys.revoke("d5")
     }
   })
 
-  test("deny, unknown codes, wrong methods, and a full free plan", async () => {
+  test("deny, unknown codes, wrong methods, and a full free plan", async () => 
+{
     const client = new RemoteInferenceProvider({ baseUrl: url })
     const started = await client.startSignIn({})
     const denied = await request(`${url}/twinny/v1/admin/signin/${started.userCode}/deny`, "POST", admin)
@@ -301,12 +318,14 @@ suite("Gateway sign-in (in process)", function () {
     assert.ok(!keys.active().some((k) => k.name === "frank"))
   })
 
-  test("behind a loopback reverse proxy the per-address cap counts the forwarded address, not the proxy", async () => {
+  test("behind a loopback reverse proxy the per-address cap counts the forwarded address, not the proxy", async () => 
+{
     // The in-process server is reached over loopback, exactly like a gateway
     // behind nginx or Caddy on the same machine: X-Forwarded-For is believed.
     const from = (address: string) =>
       request(`${url}/twinny/v1/signin`, "POST", undefined, { name: "proxied" }, { "X-Forwarded-For": address })
-    for (let i = 0; i < MAX_PENDING_PER_ADDRESS; i++) {
+    for (let i = 0; i < MAX_PENDING_PER_ADDRESS; i++) 
+{
       assert.strictEqual((await from("10.9.0.1")).status, 201)
     }
     const capped = await from("10.9.0.1")

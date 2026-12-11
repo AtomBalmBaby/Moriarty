@@ -218,27 +218,33 @@ export const supportsReasoningEffort = (providerName: string): boolean =>
 export const normalizeReasoningEffort = (
   providerName: string,
   value: unknown
-): TwinnyProvider["reasoningEffort"] => {
+): TwinnyProvider["reasoningEffort"] => 
+{
   const effort = trim(value)
-  if (!REASONING_EFFORTS.includes(effort as (typeof REASONING_EFFORTS)[number])) {
+  if (!REASONING_EFFORTS.includes(effort as (typeof REASONING_EFFORTS)[number])) 
+{
     return undefined
   }
 
-  if (providerName === API_PROVIDERS.ChatGPTPlan) {
+  if (providerName === API_PROVIDERS.ChatGPTPlan) 
+{
     return effort as TwinnyProvider["reasoningEffort"]
   }
-  if (providerName === API_PROVIDERS.OpenAI) {
+  if (providerName === API_PROVIDERS.OpenAI) 
+{
     return effort === "max"
       ? "xhigh"
       : effort as TwinnyProvider["reasoningEffort"]
   }
-  if (providerName === API_PROVIDERS.Ollama) {
+  if (providerName === API_PROVIDERS.Ollama) 
+{
     return ["none", "low", "medium", "high", "xhigh"].includes(effort)
       ? effort as TwinnyProvider["reasoningEffort"]
       : undefined
   }
   if (providerName === API_PROVIDERS.Qvac) return undefined
-  if (providerName === API_PROVIDERS.OpenAICompatible) {
+  if (providerName === API_PROVIDERS.OpenAICompatible) 
+{
     if (effort === "high") return "xhigh"
     return ["low", "medium", "xhigh"].includes(effort)
       ? effort as TwinnyProvider["reasoningEffort"]
@@ -250,7 +256,8 @@ export const normalizeReasoningEffort = (
 }
 
 /** Junk stays NaN rather than vanishing, so validation can point at it. */
-const parsePort = (value: unknown): number | undefined => {
+const parsePort = (value: unknown): number | undefined => 
+{
   if (value === undefined || value === null || value === "") return undefined
   return Number(String(value).trim())
 }
@@ -265,7 +272,8 @@ const stripTrailingSlash = (path: string) =>
  * People paste whole URLs into the hostname box. Rather than reject that,
  * take it apart: `https://my-box:8080/v1` fills the protocol, port and path.
  */
-const splitPastedUrl = (hostname: string) => {
+const splitPastedUrl = (hostname: string) => 
+{
   const match = /^(?:(https?):\/\/)?([^/:]+)(?::(\d+))?(\/.*)?$/i.exec(hostname)
   if (!match) return { hostname }
   const [, protocol, host, port, path] = match
@@ -283,7 +291,8 @@ const splitPastedUrl = (hostname: string) => {
  * make sense for another type. Never throws; `validateProvider` reports what
  * is still wrong afterwards.
  */
-export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider => {
+export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider => 
+{
   const type = (
     PROVIDER_TYPES.includes(trim(input.type) as ProviderType)
       ? trim(input.type)
@@ -302,7 +311,8 @@ export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider => {
   if (!path && pasted.path) path = pasted.path
   // fluency.js adds the route itself; a user following older docs will
   // have included it, which then 404s.
-  if ((type === "chat" || type === "intent") && isOpenAICompatibleProvider(providerName)) {
+  if ((type === "chat" || type === "intent") && isOpenAICompatibleProvider(providerName)) 
+{
     path = path.replace(/\/chat\/completions$/i, "")
   }
 
@@ -319,13 +329,15 @@ export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider => {
     apiKey: trim(input.apiKey)
   }
 
-  if (type === "fim") {
+  if (type === "fim") 
+{
     normalized.fimTemplate =
       trim(input.fimTemplate) || FIM_TEMPLATE_FORMAT.automatic
     if (input.repositoryLevel) normalized.repositoryLevel = true
   }
 
-  if (isP2pProvider(providerName)) {
+  if (isP2pProvider(providerName)) 
+{
     normalized.deviceId = trim(input.deviceId).toLowerCase()
     // The gateway address is filled in per request; nothing typed here
     // should survive, or it would be shown as if it mattered.
@@ -335,7 +347,8 @@ export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider => {
     normalized.apiKey = ""
   }
 
-  if (isChatGPTPlanProvider(providerName)) {
+  if (isChatGPTPlanProvider(providerName)) 
+{
     // This provider is a fixed OpenAI service authenticated through
     // Sign in with ChatGPT. Endpoint and bearer credentials never belong
     // in exported TwinnyProvider configuration.
@@ -347,7 +360,8 @@ export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider => {
     normalized.fimTemplate = undefined
   }
 
-  if (isCopilotProvider(providerName)) {
+  if (isCopilotProvider(providerName)) 
+{
     normalized.apiHostname = ""
     normalized.apiPort = undefined
     normalized.apiPath = ""
@@ -364,12 +378,14 @@ export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider => {
       (input as TwinnyProvider & { copilotAutoLowestCost?: unknown }).copilotAutoLowestCost === true
   }
 
-  if (supportsReasoningEffort(providerName)) {
+  if (supportsReasoningEffort(providerName)) 
+{
     normalized.reasoningEffort = normalizeReasoningEffort(
       providerName,
       input.reasoningEffort
     )
-    if (input.reasoningEffortAuto === true) {
+    if (input.reasoningEffortAuto === true) 
+{
       normalized.reasoningEffortAuto = true
       normalized.reasoningEffort = undefined
     }
@@ -404,7 +420,8 @@ const isValidHostname = (hostname: string) =>
  */
 export const validateProvider = (
   provider: TwinnyProvider
-): ProviderValidation => {
+): ProviderValidation => 
+{
   const errors: ProviderValidation["errors"] = {}
   const warnings: string[] = []
   const { type, provider: providerName } = provider
@@ -413,13 +430,17 @@ export const validateProvider = (
   if (!provider.label) errors.label = "Give the provider a name."
   if (!provider.modelName) errors.modelName = "Enter the model to use."
 
-  if (!PROVIDER_TYPES.includes(type as ProviderType)) {
+  if (!PROVIDER_TYPES.includes(type as ProviderType)) 
+{
     errors.type = "Type must be chat, intent, fim or embedding."
   }
 
-  if (!knownProviders.includes(providerName)) {
+  if (!knownProviders.includes(providerName)) 
+{
     errors.provider = `Unknown provider "${providerName}".`
-  } else if (!supportsType(providerName, type)) {
+  }
+ else if (!supportsType(providerName, type)) 
+{
     errors.provider = `${providerName} does not support ${type} in twinny.`
   }
 
@@ -427,39 +448,53 @@ export const validateProvider = (
     type === "fim" &&
     provider.fimTemplate &&
     !(Object.values(FIM_TEMPLATE_FORMAT) as string[]).includes(provider.fimTemplate)
-  ) {
+  ) 
+{
     errors.fimTemplate = `Unknown FIM template "${provider.fimTemplate}".`
   }
 
-  if (isP2pProvider(providerName) && !/^[0-9a-f]{64}$/.test(provider.deviceId || "")) {
+  if (isP2pProvider(providerName) && !/^[0-9a-f]{64}$/.test(provider.deviceId || "")) 
+{
     errors.deviceId = "Pair a device first, then create the provider from its card."
   }
 
-  if (hasConfigurableEndpoint(providerName, type)) {
+  if (hasConfigurableEndpoint(providerName, type)) 
+{
     const hostname = provider.apiHostname || ""
-    if (!hostname) {
+    if (!hostname) 
+{
       errors.apiHostname = "Enter the hostname of the server."
-    } else if (/:\/\//.test(hostname) || hostname.includes("/")) {
+    }
+ else if (/:\/\//.test(hostname) || hostname.includes("/")) 
+{
       errors.apiHostname = "Enter just the host, e.g. localhost — not a URL."
-    } else if (!isValidHostname(hostname)) {
+    }
+ else if (!isValidHostname(hostname)) 
+{
       errors.apiHostname = `"${hostname}" is not a valid hostname.`
     }
 
-    if (provider.apiPort !== undefined) {
+    if (provider.apiPort !== undefined) 
+{
       const port = Number(provider.apiPort)
-      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      if (!Number.isInteger(port) || port < 1 || port > 65535) 
+{
         errors.apiPort = "Port must be a whole number between 1 and 65535."
       }
     }
 
-    if (provider.apiProtocol && !/^https?$/.test(provider.apiProtocol)) {
+    if (provider.apiProtocol && !/^https?$/.test(provider.apiProtocol)) 
+{
       errors.apiProtocol = "Protocol must be http or https."
     }
 
     const path = provider.apiPath || ""
-    if (path && !path.startsWith("/")) {
+    if (path && !path.startsWith("/")) 
+{
       errors.apiPath = "The API path must start with /."
-    } else if (/\s/.test(path)) {
+    }
+ else if (/\s/.test(path)) 
+{
       errors.apiPath = "The API path must not contain spaces."
     }
 
@@ -467,13 +502,15 @@ export const validateProvider = (
       (type === "chat" || type === "intent") &&
       isOpenAICompatibleProvider(providerName) &&
       /\/chat\/completions$/i.test(path)
-    ) {
+    ) 
+{
       warnings.push(
         "twinny appends /chat/completions itself; the path will be shortened to the API base when saved."
       )
     }
 
-    if (!(type === "chat" || type === "intent") && !path && !isRemoteProvider(providerName)) {
+    if (!(type === "chat" || type === "intent") && !path && !isRemoteProvider(providerName)) 
+{
       const suggested = getEndpointDefaults(providerName, type)?.apiPath
       warnings.push(
         suggested
@@ -486,7 +523,8 @@ export const validateProvider = (
       (type === "chat" || type === "intent") &&
       providerName === API_PROVIDERS.Ollama &&
       /\/api\/(generate|chat)$/.test(path)
-    ) {
+    ) 
+{
       warnings.push(
         "Chat uses Ollama's OpenAI-compatible API. The path is normally /v1, not /api/generate."
       )
@@ -495,14 +533,16 @@ export const validateProvider = (
       type === "fim" &&
       providerName === API_PROVIDERS.Ollama &&
       /^\/v1\/?$/.test(path)
-    ) {
+    ) 
+{
       warnings.push(
         "FIM against Ollama normally uses /api/generate; /v1 is the chat base."
       )
     }
   }
 
-  if (expectsApiKey(providerName) && !provider.apiKey) {
+  if (expectsApiKey(providerName) && !provider.apiKey) 
+{
     warnings.push(
       `${providerName} needs an API key. Leave it blank only if the key is set in your environment.`
     )
@@ -516,7 +556,8 @@ export const validateProvider = (
 /* -------------------------------------------------------------------------- */
 
 /** The base address, without the route: `http://localhost:11434`. */
-export const getProviderOrigin = (provider: TwinnyProvider) => {
+export const getProviderOrigin = (provider: TwinnyProvider) => 
+{
   if (!provider.apiHostname) return ""
   const protocol = provider.apiProtocol || "http"
   const port = provider.apiPort ? `:${provider.apiPort}` : ""
@@ -527,7 +568,8 @@ export const getProviderOrigin = (provider: TwinnyProvider) => {
  * The URL a request will actually hit, for showing the user. Empty for a
  * hosted chat provider, which has no configurable address.
  */
-export const describeProviderEndpoint = (provider: TwinnyProvider) => {
+export const describeProviderEndpoint = (provider: TwinnyProvider) => 
+{
   if (!hasConfigurableEndpoint(provider.provider, provider.type)) return ""
   const origin = getProviderOrigin(provider)
   if (!origin) return ""
@@ -541,7 +583,8 @@ export const describeProviderEndpoint = (provider: TwinnyProvider) => {
 }
 
 /** A one-line human summary: `codellama:7b-code · localhost:11434`. */
-export const summarizeProvider = (provider: TwinnyProvider) => {
+export const summarizeProvider = (provider: TwinnyProvider) => 
+{
   const where = isP2pProvider(provider.provider)
     ? "P2P device"
     : isRemoteProvider(provider.provider)
@@ -553,7 +596,8 @@ export const summarizeProvider = (provider: TwinnyProvider) => {
 }
 
 /** Import files are user-supplied; only keep entries that are providers. */
-export const isProviderLike = (value: unknown): value is TwinnyProvider => {
+export const isProviderLike = (value: unknown): value is TwinnyProvider => 
+{
   if (typeof value !== "object" || value === null) return false
   const candidate = value as Record<string, unknown>
   return (

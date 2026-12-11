@@ -10,6 +10,7 @@ import * as path from "node:path"
 import { test } from "node:test"
 
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
+import { ContextDiagnostics, DEFAULT_CHARS_PER_TOKEN, planContext, TokenEstimator } from "../../extension/tools/budget"
 import {
   BreakdownRow,
   buildBreakdown,
@@ -29,15 +30,18 @@ type Call = { id: string; name: string; arguments: string }
 type Reply = string | { text?: string; calls?: Call[]; usage?: { promptTokens?: number } }
 
 /** A client that plays the scripted replies in turn and records each request. */
-const scripted = (replies: Reply[]) => {
+const scripted = (replies: Reply[]) => 
+{
   const requests: ChatRequest[] = []
   const client = {
     id: "scripted",
-    chat(request: ChatRequest) {
+    chat(request: ChatRequest) 
+{
       requests.push(structuredClone(request))
       const next = replies.shift() ?? ""
       const reply = typeof next === "string" ? { text: next } : next
-      return (async function* (): AsyncGenerator<ChatChunk> {
+      return (async function* (): AsyncGenerator<ChatChunk> 
+{
         if (reply.text) yield { content: reply.text }
         if (reply.calls) yield { content: "", toolCalls: reply.calls, finishReason: "stop" }
         if (reply.usage) yield { content: "", usage: reply.usage }
@@ -47,11 +51,13 @@ const scripted = (replies: Reply[]) => {
   return { client, requests }
 }
 
-const collect = async (stream: AsyncIterable<ChatChunk>) => {
+const collect = async (stream: AsyncIterable<ChatChunk>) => 
+{
   for await (const _ of stream) void _
 }
 
-const workspace = (files: Record<string, string>) => {
+const workspace = (files: Record<string, string>) => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-breakdown-"))
   for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(root, file), content)
   return root
@@ -68,7 +74,8 @@ const withSystem = (content: string, question: string): ChatRequest => ({
 })
 
 /** Every request's characters and breakdown, as the loop reports them. */
-const recorder = () => {
+const recorder = () => 
+{
   const seen: { chars: number; breakdown: RequestBreakdown }[] = []
   const counted: { step: number; tokens: number }[] = []
   return {
@@ -85,9 +92,11 @@ const recorder = () => {
 
 const chars = (breakdown: RequestBreakdown, row: BreakdownRow) => breakdown.rows.find((line) => line.row === row)!.chars
 
-const assertAddsUp = (seen: { chars: number; breakdown: RequestBreakdown }[]) => {
+const assertAddsUp = (seen: { chars: number; breakdown: RequestBreakdown }[]) => 
+{
   assert.ok(seen.length > 0, "the loop reported its requests")
-  for (const { chars: sent, breakdown } of seen) {
+  for (const { chars: sent, breakdown } of seen) 
+{
     assert.strictEqual(breakdown.chars, sent, "the rows add up to the characters sent")
     assert.ok(breakdown.rows.every((line) => line.chars >= 0), "no row is negative")
   }
@@ -106,7 +115,8 @@ const zeros = (over: Partial<RowChars>): RowChars => ({
   ...over
 })
 
-test("a native request names its system prompt, schemas, context, history, calls and results", async () => {
+test("a native request names its system prompt, schemas, context, history, calls and results", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
   const tools = workspaceTools(root)
   const context = "Task: read a.ts.\nTODO: 1 of 2 done."
@@ -134,7 +144,8 @@ test("a native request names its system prompt, schemas, context, history, calls
   assert.deepStrictEqual(rec.counted, [{ step: 1, tokens: 4321 }], "the server's count is set against the second request")
 })
 
-test("the closing request offers no schemas and carries the closing prompt", async () => {
+test("the closing request offers no schemas and carries the closing prompt", async () => 
+{
   const root = workspace({ "a.ts": "one\n" })
   const { client } = scripted([{ calls: [read("1", "a.ts")] }, "Done without a closing prompt."])
   const rec = recorder()
@@ -146,7 +157,8 @@ test("the closing request offers no schemas and carries the closing prompt", asy
   assert.strictEqual(chars(closing, "closing"), FINAL_ANSWER_PROMPT.length, "the closing prompt is its own turn after a native result")
 })
 
-test("text-mode steering counts as history, and the result it follows stays results", async () => {
+test("text-mode steering counts as history, and the result it follows stays results", async () => 
+{
   const root = workspace({ "a.ts": "one\n" })
   const steer = "Also check b.ts."
   const queue = [steer]
@@ -172,8 +184,10 @@ test("text-mode steering counts as history, and the result it follows stays resu
   assert.strictEqual(chars(second, "calls"), 0, "text-mode calls are in the reply text")
 })
 
-test("the rows add up when instructions and context end in whitespace, in both modes", async () => {
-  for (const mode of ["native", "text"] as const) {
+test("the rows add up when instructions and context end in whitespace, in both modes", async () => 
+{
+  for (const mode of ["native", "text"] as const) 
+{
     const root = workspace({ "a.ts": "one\n" })
     const tools = { ...workspaceTools(root), instructions: { path: "AGENTS.md", text: "Be brief.\n\n\n" } }
     const { client } = scripted([{ calls: [read("1", "a.ts")] }, "Done."])
@@ -188,7 +202,8 @@ test("the rows add up when instructions and context end in whitespace, in both m
   }
 })
 
-test("a request with no system message still adds up, with nothing in the system row", async () => {
+test("a request with no system message still adds up, with nothing in the system row", async () => 
+{
   const root = workspace({ "a.ts": "one\n" })
   const { client } = scripted(["Done."])
   const rec = recorder()
@@ -197,7 +212,8 @@ test("a request with no system message still adds up, with nothing in the system
   assert.strictEqual(chars(rec.seen[0].breakdown, "system"), 0)
 })
 
-test("the grouping of digits reads as people write numbers", () => {
+test("the grouping of digits reads as people write numbers", () => 
+{
   assert.strictEqual(groupDigits(0), "0")
   assert.strictEqual(groupDigits(999), "999")
   assert.strictEqual(groupDigits(1000), "1,000")
@@ -205,7 +221,8 @@ test("the grouping of digits reads as people write numbers", () => {
   assert.strictEqual(groupDigits(1234567), "1,234,567")
 })
 
-test("each row rounds up to tokens, and the total is the sum of the rows", () => {
+test("each row rounds up to tokens, and the total is the sum of the rows", () => 
+{
   const breakdown = buildBreakdown(zeros({ system: 10, schemas: 7 }), 3)
   assert.strictEqual(breakdown.rows.find((line) => line.row === "system")?.tokens, 4)
   assert.strictEqual(breakdown.rows.find((line) => line.row === "schemas")?.tokens, 3)
@@ -214,7 +231,8 @@ test("each row rounds up to tokens, and the total is the sum of the rows", () =>
   assert.strictEqual(breakdown.charsPerToken, 3)
 })
 
-test("the full request trace is the whole request, and says when it was cut", () => {
+test("the full request trace is the whole request, and says when it was cut", () => 
+{
   const payload = { mode: "native", messages: [{ role: "user", content: "Read a.ts." }], tools: [{ name: "read_file" }] }
   const text = formatFullRequestTrace(0, payload)
   assert.match(text, /^\[Context\] tool-loop request 1 full payload \(native; Twinny-side, not provider-serialized; \d+ chars\)$/m)
@@ -226,7 +244,8 @@ test("the full request trace is the whole request, and says when it was cut", ()
   assert.ok(cut.length < 300, "the cut keeps the log bounded")
 })
 
-test("the trace block lists each part with tokens and characters, then a total", () => {
+test("the trace block lists each part with tokens and characters, then a total", () => 
+{
   const breakdown = buildBreakdown(
     zeros({ system: 3600, schemas: 8400, context: 2700, history: 3000, results: 12600 }),
     3
@@ -241,7 +260,8 @@ test("the trace block lists each part with tokens and characters, then a total",
   assert.match(text, /^ {2}total\s+10,100 tokens\s+\(\s*30,300 chars\)$/m)
 })
 
-test("ordinary tool-loop requests preserve the provider-bound prefix and append changed state", async () => {
+test("ordinary tool-loop requests preserve the provider-bound prefix and append changed state", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
   const tools = workspaceTools(root)
   let plan = "[current_plan]\nstep 1"
@@ -280,7 +300,8 @@ test("ordinary tool-loop requests preserve the provider-bound prefix and append 
   assert.ok(changedFirst.some((message) => typeof message.content === "string" && message.content.includes("step 2")))
 })
 
-test("the server's count is set against the breakdown's estimate", () => {
+test("the server's count is set against the breakdown's estimate", () => 
+{
   const breakdown = buildBreakdown(zeros({ system: 30900 }), 3)
   assert.strictEqual(breakdown.tokens, 10300)
   assert.strictEqual(
@@ -291,4 +312,56 @@ test("the server's count is set against the breakdown's estimate", () => {
     formatCountedTokens(9, breakdown, 11000),
     "[Context] tool-loop request 9 · server counted 11,000 prompt tokens; breakdown estimated 10,300 (-6.4%)"
   )
+})
+
+test("the utilization the threshold compares against counts the tool definitions and the closing prompt", async () => 
+{
+  const window = 131_072
+  const plan = planContext(window, 131_072, 6144)
+  const estimator = new TokenEstimator()
+  const limits = () => ({ maxDurationSeconds: 0, noProgressSeconds: 0, maxOutputTokens: 6144 })
+  const root = workspace({ "a.ts": "one\n" })
+  const tools = workspaceTools(root)
+
+  // A conversation that fits its budget on its own and only crosses the threshold because the tool
+  // definitions are part of the request.
+  const schemasChars = JSON.stringify(tools.tools.map(toolDefinition)).length
+  const schemasHistory = Math.round((plan.threshold - Math.ceil(estimator.tokens(schemasChars) / 2)) * DEFAULT_CHARS_PER_TOKEN)
+  const toolDefs: ContextDiagnostics[] = []
+  const { client } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "a.ts")] }, "Done."])
+  await collect(
+    withTools(client, tools, {
+      mode: "native",
+      maxSteps: 3,
+      contextWindow: () => window,
+      generationLimits: limits,
+      requestContext: () => "",
+      onContext: (entry) => toolDefs.push(entry)
+    }).chat({ model: "m", messages: [{ role: "user", content: "x".repeat(schemasHistory) }, { role: "user", content: "Read a.ts." }] })
+  )
+  const counted = toolDefs[0]
+  assert.ok(counted !== undefined && counted.threshold > 0, "the first request was measured against its threshold")
+  assert.ok(estimator.tokens(schemasHistory) < counted.threshold, "the conversation alone fit inside the threshold")
+  assert.ok(counted.estimatedPromptTokens > counted.threshold, `${counted.estimatedPromptTokens} crossed only because the tool definitions are counted`)
+
+  // The same for the request that offers no schemas and carries the closing prompt.
+  const closingChars = FINAL_ANSWER_PROMPT.length
+  const closingHistory = Math.round((plan.threshold - Math.ceil(estimator.tokens(closingChars) / 2)) * DEFAULT_CHARS_PER_TOKEN)
+  const closingRun: ContextDiagnostics[] = []
+  const { client: closingClient } = scripted([{ calls: [read("3", "a.ts")] }, "Done."])
+  await collect(
+    withTools(closingClient, tools, {
+      mode: "native",
+      maxSteps: 1,
+      contextWindow: () => window,
+      generationLimits: limits,
+      requestContext: () => "",
+      onContext: (entry) => closingRun.push(entry)
+    }).chat({ model: "m", messages: [{ role: "user", content: "x".repeat(closingHistory) }, { role: "user", content: "Read a.ts." }] })
+  )
+  const last = closingRun[1]
+  assert.ok(last !== undefined, `the closing request was measured: ${JSON.stringify(closingRun.map((entry) => entry.request))}`)
+  assert.ok(last.estimatedPromptTokens > last.threshold, `${last.estimatedPromptTokens} is over the threshold of ${last.threshold}`)
+  assert.ok(estimator.tokens(closingHistory) < last.threshold, "the conversation alone fit inside the closing request's threshold")
+  assert.ok(last.threshold < last.capacity.tokens, "the threshold it crossed is the budget, not raw capacity")
 })

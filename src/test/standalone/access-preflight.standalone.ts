@@ -10,25 +10,31 @@ import { WorkspaceView } from "../../extension/tools/view"
 
 const HOST = "local|test"
 
-const memento = (): GrantMemento => {
+const memento = (): GrantMemento => 
+{
   const data: Record<string, unknown> = {}
   return {
     get: <T>(key: string) => data[key] as T | undefined,
-    update: async (key: string, value: unknown) => {
+    update: async (key: string, value: unknown) => 
+{
       data[key] = value
     },
   }
 }
 
-const withDirs = (run: (dirs: { root: string; outside: string; base: string }) => Promise<void>) => async () => {
+const withDirs = (run: (dirs: { root: string; outside: string; base: string }) => Promise<void>) => async () => 
+{
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "access-preflight-")))
   const root = path.join(base, "workspace")
   const outside = path.join(base, "outside")
   fs.mkdirSync(root)
   fs.mkdirSync(outside)
-  try {
+  try 
+{
     await run({ root, outside, base })
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(base, { recursive: true, force: true })
   }
 }
@@ -37,9 +43,11 @@ const viewFor = (root: string, store: AccessStore) =>
   new WorkspaceView(root, [], undefined, [], [], () => store.grants().map((grant: AccessGrant) => ({ root: grant.root, real: grant.real, scope: grant.scope })))
 
 /** An approver that records each prompt and answers with `choice`, or runs `act` first. */
-const answering = (choice: AccessChoice | undefined, act?: () => void) => {
+const answering = (choice: AccessChoice | undefined, act?: () => void) => 
+{
   const prompts: AccessPrompt[] = []
-  const approve: AccessApprover = async (prompt) => {
+  const approve: AccessApprover = async (prompt) => 
+{
     prompts.push(prompt)
     act?.()
     return choice
@@ -49,7 +57,8 @@ const answering = (choice: AccessChoice | undefined, act?: () => void) => {
 
 const refusalOf = (outcome: AccessOutcome) => (outcome.ok ? "" : outcome.message)
 
-test("accessTargetsOf reads, writes and both move paths", () => {
+test("accessTargetsOf reads, writes and both move paths", () => 
+{
   assert.deepStrictEqual(accessTargetsOf("read_file", { path: "/tmp/a" }), [{ path: "/tmp/a", access: "read" }])
   assert.deepStrictEqual(accessTargetsOf("grep", { path: "/tmp" }), [{ path: "/tmp", access: "read" }])
   assert.deepStrictEqual(accessTargetsOf("edit_lines", { path: "/tmp/a" }), [{ path: "/tmp/a", access: "write", operation: "edit" }])
@@ -61,7 +70,8 @@ test("accessTargetsOf reads, writes and both move paths", () => {
   assert.deepStrictEqual(accessTargetsOf("find_files", { path: "*.ts" }), [])
 })
 
-test("an approved once grant lets the call through and lasts one call", withDirs(async ({ root, outside }) => {
+test("an approved once grant lets the call through and lasts one call", withDirs(async ({ root, outside }) => 
+{
   const file = path.join(outside, "a.txt")
   fs.writeFileSync(file, "a")
   const store = new AccessStore(undefined, HOST)
@@ -77,7 +87,8 @@ test("an approved once grant lets the call through and lasts one call", withDirs
   assert.equal(answer.prompts.length, 2, "a once grant does not outlive its call")
 }))
 
-test("session grants stop asking within the host's life", withDirs(async ({ root, outside }) => {
+test("session grants stop asking within the host's life", withDirs(async ({ root, outside }) => 
+{
   const file = path.join(outside, "a.txt")
   fs.writeFileSync(file, "a")
   const store = new AccessStore(memento(), HOST)
@@ -89,7 +100,8 @@ test("session grants stop asking within the host's life", withDirs(async ({ root
   assert.equal(answer.prompts.length, 1, "a session grant survives the call")
 }))
 
-test("a denied prompt refuses the call", withDirs(async ({ root, outside }) => {
+test("a denied prompt refuses the call", withDirs(async ({ root, outside }) => 
+{
   const file = path.join(outside, "a.txt")
   fs.writeFileSync(file, "a")
   const store = new AccessStore(undefined, HOST)
@@ -101,7 +113,8 @@ test("a denied prompt refuses the call", withDirs(async ({ root, outside }) => {
   assert.equal(store.grants().length, 0)
 }))
 
-test("dismissing the prompt (undefined) refuses the call", withDirs(async ({ root, outside }) => {
+test("dismissing the prompt (undefined) refuses the call", withDirs(async ({ root, outside }) => 
+{
   const file = path.join(outside, "a.txt")
   fs.writeFileSync(file, "a")
   const store = new AccessStore(undefined, HOST)
@@ -112,7 +125,8 @@ test("dismissing the prompt (undefined) refuses the call", withDirs(async ({ roo
   assert.equal(outcome.ok, false)
 }))
 
-test("unavailable UI (no approver) refuses without prompting", withDirs(async ({ root, outside }) => {
+test("unavailable UI (no approver) refuses without prompting", withDirs(async ({ root, outside }) => 
+{
   const file = path.join(outside, "a.txt")
   fs.writeFileSync(file, "a")
   const store = new AccessStore(undefined, HOST)
@@ -121,11 +135,13 @@ test("unavailable UI (no approver) refuses without prompting", withDirs(async ({
   assert.equal(store.grants().length, 0)
 }))
 
-test("a throwing approver refuses", withDirs(async ({ root, outside }) => {
+test("a throwing approver refuses", withDirs(async ({ root, outside }) => 
+{
   const file = path.join(outside, "a.txt")
   fs.writeFileSync(file, "a")
   const store = new AccessStore(undefined, HOST)
-  const throwing: AccessApprover = async () => {
+  const throwing: AccessApprover = async () => 
+{
     throw new Error("no ui")
   }
   const outcome = await createAccessPreflight({ store, view: viewFor(root, store), approve: throwing }).authorize([{ path: file, access: "read" }], "read_file")
@@ -133,7 +149,8 @@ test("a throwing approver refuses", withDirs(async ({ root, outside }) => {
   assert.equal(store.grants().length, 0)
 }))
 
-test("a call cancelled before asking is refused without a prompt; one cancelled during a prompt is refused and keeps no grant", withDirs(async ({ root, outside }) => {
+test("a call cancelled before asking is refused without a prompt; one cancelled during a prompt is refused and keeps no grant", withDirs(async ({ root, outside }) => 
+{
   const file = path.join(outside, "a.txt")
   fs.writeFileSync(file, "a")
   const store = new AccessStore(undefined, HOST)
@@ -151,7 +168,8 @@ test("a call cancelled before asking is refused without a prompt; one cancelled 
   assert.equal(store.grants().length, 0, "a grant from a cancelled prompt is not kept")
 }))
 
-test("a folder choice covers the folder, and a directory target's exact choice means this directory", withDirs(async ({ root, outside }) => {
+test("a folder choice covers the folder, and a directory target's exact choice means this directory", withDirs(async ({ root, outside }) => 
+{
   const dir = path.join(outside, "proj")
   fs.mkdirSync(path.join(dir, "sub"), { recursive: true })
   fs.writeFileSync(path.join(dir, "sub", "x.txt"), "x")
@@ -169,7 +187,8 @@ test("a folder choice covers the folder, and a directory target's exact choice m
   assert.equal(exact.prompts[0].isDirectory, true)
 }))
 
-test("a file choice does not cover its siblings", withDirs(async ({ root, outside }) => {
+test("a file choice does not cover its siblings", withDirs(async ({ root, outside }) => 
+{
   const file = path.join(outside, "a.txt")
   const sibling = path.join(outside, "b.txt")
   fs.writeFileSync(file, "a")
@@ -182,7 +201,8 @@ test("a file choice does not cover its siblings", withDirs(async ({ root, outsid
   assert.equal(answer.prompts.length, 2)
 }))
 
-test("a read grant still prompts for a write", withDirs(async ({ root, outside }) => {
+test("a read grant still prompts for a write", withDirs(async ({ root, outside }) => 
+{
   const file = path.join(outside, "a.txt")
   fs.writeFileSync(file, "a")
   const store = new AccessStore(undefined, HOST)
@@ -193,7 +213,8 @@ test("a read grant still prompts for a write", withDirs(async ({ root, outside }
   assert.equal(answer.prompts.length, 2)
 }))
 
-test("a workspace path and a settings folder are never asked about", withDirs(async ({ root, outside }) => {
+test("a workspace path and a settings folder are never asked about", withDirs(async ({ root, outside }) => 
+{
   const inside = path.join(root, "a.ts")
   fs.writeFileSync(inside, "a")
   const allowedDir = path.join(outside, "allowed")
@@ -209,7 +230,8 @@ test("a workspace path and a settings folder are never asked about", withDirs(as
   assert.equal(answer.prompts.length, 0)
 }))
 
-test("a refused path refuses the whole call before any prompt", withDirs(async ({ root, outside }) => {
+test("a refused path refuses the whole call before any prompt", withDirs(async ({ root, outside }) => 
+{
   const source = path.join(outside, "a.txt")
   fs.writeFileSync(source, "a")
   const hidden = path.join(outside, "node_modules", "dep.js")
@@ -230,7 +252,8 @@ test("a refused path refuses the whole call before any prompt", withDirs(async (
   assert.equal(store.grants().length, 0)
 }))
 
-test("a filesystem root is never granted", withDirs(async ({ root }) => {
+test("a filesystem root is never granted", withDirs(async ({ root }) => 
+{
   const store = new AccessStore(undefined, HOST)
   const answer = answering({ target: "folder", lifetime: "session" })
   const outcome = await createAccessPreflight({ store, view: viewFor(root, store), approve: answer.approve }).authorize(
@@ -241,7 +264,8 @@ test("a filesystem root is never granted", withDirs(async ({ root }) => {
   assert.equal(answer.prompts.length, 0)
 }))
 
-test("an always grant is kept for this host across restarts and not shared with another host", withDirs(async ({ root, outside }) => {
+test("an always grant is kept for this host across restarts and not shared with another host", withDirs(async ({ root, outside }) => 
+{
   const file = path.join(outside, "a.txt")
   fs.writeFileSync(file, "a")
   const mem = memento()
@@ -260,7 +284,8 @@ test("an always grant is kept for this host across restarts and not shared with 
   assert.equal((await refused.authorize([{ path: file, access: "read" }], "read_file")).ok, false)
 }))
 
-test("an approved file is readable through the view, and nothing beside it", withDirs(async ({ root, outside }) => {
+test("an approved file is readable through the view, and nothing beside it", withDirs(async ({ root, outside }) => 
+{
   const file = path.join(outside, "a.txt")
   const sibling = path.join(outside, "b.txt")
   fs.writeFileSync(file, "a")
@@ -273,7 +298,8 @@ test("an approved file is readable through the view, and nothing beside it", wit
   assert.throws(() => view.resolve(sibling, "file"), /outside the workspace/)
 }))
 
-test("an approved new file is writable through the view only at its own path", withDirs(async ({ root, outside }) => {
+test("an approved new file is writable through the view only at its own path", withDirs(async ({ root, outside }) => 
+{
   const created = path.join(outside, "new.txt")
   const other = path.join(outside, "other.txt")
   const store = new AccessStore(undefined, HOST)
@@ -283,7 +309,8 @@ test("an approved new file is writable through the view only at its own path", w
   assert.throws(() => view.resolveNew(other), /outside the workspace/)
 }))
 
-test("a grant does not reach a path whose link was retargeted", withDirs(async ({ root, outside }) => {
+test("a grant does not reach a path whose link was retargeted", withDirs(async ({ root, outside }) => 
+{
   const first = path.join(outside, "first")
   const second = path.join(outside, "second")
   const link = path.join(outside, "link")
@@ -304,9 +331,11 @@ test("a grant does not reach a path whose link was retargeted", withDirs(async (
   assert.throws(() => view.resolve(path.join(link, "f.txt"), "file"), /outside the workspace/)
 }))
 
-test("a protected outside path is refused before any prompt, for every access", withDirs(async ({ root, outside }) => {
+test("a protected outside path is refused before any prompt, for every access", withDirs(async ({ root, outside }) => 
+{
   const files = [path.join(outside, ".git", "config"), path.join(outside, "node_modules", "pkg", "index.js"), path.join(outside, "deploy.pem")]
-  for (const file of files) {
+  for (const file of files) 
+{
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, "secret")
   }
@@ -314,8 +343,10 @@ test("a protected outside path is refused before any prompt, for every access", 
   const view = new WorkspaceView(root, [], undefined, ["*.pem"], [], () => store.grants().map((grant: AccessGrant) => ({ root: grant.root, real: grant.real, scope: grant.scope })))
   const { prompts, approve } = answering({ target: "exact", lifetime: "always" })
   const preflight = createAccessPreflight({ store, view, approve })
-  for (const file of files) {
-    for (const access of ["read", "write"] as const) {
+  for (const file of files) 
+{
+    for (const access of ["read", "write"] as const) 
+{
       const outcome = await preflight.authorize([{ path: file, access }], "read_file")
       assert.equal(outcome.ok, false, `${file} ${access}`)
     }
@@ -326,7 +357,8 @@ test("a protected outside path is refused before any prompt, for every access", 
   assert.deepEqual(store.grants(), [])
 }))
 
-test("an outside link into a protected path is refused before any prompt", withDirs(async ({ root, outside }) => {
+test("an outside link into a protected path is refused before any prompt", withDirs(async ({ root, outside }) => 
+{
   const config = path.join(outside, ".git", "config")
   fs.mkdirSync(path.dirname(config))
   fs.writeFileSync(config, "secret")
@@ -339,7 +371,8 @@ test("an outside link into a protected path is refused before any prompt", withD
   assert.equal(prompts.length, 0)
 }))
 
-test("a link inside a granted folder that leads out of it is refused before any prompt, and so is one retargeted out of it", withDirs(async ({ root, outside }) => {
+test("a link inside a granted folder that leads out of it is refused before any prompt, and so is one retargeted out of it", withDirs(async ({ root, outside }) => 
+{
   const granted = path.join(outside, "granted")
   const secret = path.join(outside, "secret")
   fs.mkdirSync(granted)
@@ -371,7 +404,8 @@ test("a link inside a granted folder that leads out of it is refused before any 
   assert.equal(prompts.length, 1)
 }))
 
-test("a path in a granted folder that the folder's own rules keep is refused before any prompt", withDirs(async ({ root, outside }) => {
+test("a path in a granted folder that the folder's own rules keep is refused before any prompt", withDirs(async ({ root, outside }) => 
+{
   const granted = path.join(outside, "granted")
   fs.mkdirSync(path.join(granted, "dist"), { recursive: true })
   fs.writeFileSync(path.join(granted, "dist", "bundle.js"), "x")
@@ -387,7 +421,8 @@ test("a path in a granted folder that the folder's own rules keep is refused bef
   assert.equal(prompts.length, 1)
 }))
 
-test("a prompt names the path and, when a link is involved, where it really leads", withDirs(async ({ root, outside }) => {
+test("a prompt names the path and, when a link is involved, where it really leads", withDirs(async ({ root, outside }) => 
+{
   const target = path.join(outside, "target.txt")
   const alias = path.join(outside, "alias.txt")
   fs.writeFileSync(target, "t")

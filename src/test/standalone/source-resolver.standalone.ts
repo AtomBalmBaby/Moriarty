@@ -1,5 +1,5 @@
-import * as assert from "node:assert/strict"
 import BetterSqlite from "better-sqlite3"
+import * as assert from "node:assert/strict"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -10,13 +10,16 @@ import { type FingerprintCandidates,normalizeFingerprint, resolveSourceTarget } 
 import { WorkspaceView } from "../../extension/tools/view"
 
 const roots: string[] = []
-process.once("exit", () => {
+process.once("exit", () => 
+{
   for (const root of roots) fs.rmSync(root, { recursive: true, force: true })
 })
 
-const fixture = (files: Record<string, string>) => {
+const fixture = (files: Record<string, string>) => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-source-resolver-"))
-  for (const [name, text] of Object.entries(files)) {
+  for (const [name, text] of Object.entries(files)) 
+{
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
     fs.writeFileSync(path.join(root, name), text)
   }
@@ -24,7 +27,8 @@ const fixture = (files: Record<string, string>) => {
   return { root, view: new WorkspaceView(root) }
 }
 
-test("normal path resolution stays available and stale hashes return stale_hash", async () => {
+test("normal path resolution stays available and stale hashes return stale_hash", async () => 
+{
   const { root, view } = fixture({ "a.ts": "same\n" })
   const hash = await fingerprintContent("same\n")
   const exact = await resolveSourceTarget({ view }, {
@@ -48,7 +52,8 @@ test("normal path resolution stays available and stale hashes return stale_hash"
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-test("missing, malformed and conflicting edit targets are rejected precisely", async () => {
+test("missing, malformed and conflicting edit targets are rejected precisely", async () => 
+{
   const { view } = fixture({ "a.ts": "a\n", "b.ts": "b\n" })
   const missing = await resolveSourceTarget({ view }, {
     tool: "edit_lines",
@@ -57,7 +62,8 @@ test("missing, malformed and conflicting edit targets are rejected precisely", a
     operation: "edit"
   })
   assert.equal(missing.ok, false)
-  if (!missing.ok) {
+  if (!missing.ok) 
+{
     assert.equal(missing.detail.code, "missing_target")
     assert.equal(missing.detail.required_argument, "expected_hash")
   }
@@ -81,7 +87,8 @@ test("missing, malformed and conflicting edit targets are rejected precisely", a
   if (!conflict.ok) assert.equal(conflict.detail.code, "stale_hash")
 })
 
-test("hash-only resolution requires exactly one current authorized match", async () => {
+test("hash-only resolution requires exactly one current authorized match", async () => 
+{
   const { view } = fixture({ "a.ts": "same\n", "b.ts": "other\n" })
   const hash = await fingerprintContent("same\n")
   const index: FingerprintCandidates = {
@@ -114,13 +121,15 @@ test("hash-only resolution requires exactly one current authorized match", async
     operation: "edit"
   })
   assert.equal(ambiguous.ok, false)
-  if (!ambiguous.ok) {
+  if (!ambiguous.ok) 
+{
     assert.equal(ambiguous.detail.code, "ambiguous_hash")
     assert.deepEqual(ambiguous.detail.candidates, ["a.ts", "b.ts"])
   }
 })
 
-test("genuinely incomplete database coverage reports affected records instead of workspace size", async () => {
+test("genuinely incomplete database coverage reports affected records instead of workspace size", async () => 
+{
   const { view } = fixture({ "a.ts": "same\n", "b.ts": "same\n" })
   const hash = await fingerprintContent("same\n")
   const index: FingerprintCandidates = {
@@ -142,7 +151,8 @@ test("genuinely incomplete database coverage reports affected records instead of
   if (!result.ok) assert.equal(result.detail.code, "hash_unproven")
 })
 
-test("database coverage resolves a unique hash in a 786-file project despite unrelated dirty activity", async () => {
+test("database coverage resolves a unique hash in a 786-file project despite unrelated dirty activity", async () => 
+{
   const files: Record<string, string> = {}
   for (let index = 0; index < 786; index++) files[`file-${index}.ts`] = index === 321 ? "unique-content\n" : `different-${index}\n`
   const { view } = fixture(files)
@@ -151,17 +161,20 @@ test("database coverage resolves a unique hash in a 786-file project despite unr
   let filesystemEnumerations = 0
   let contentReads = 0
   const originalFiles = view.files.bind(view)
-  view.files = async () => {
+  view.files = async () => 
+{
     filesystemEnumerations++
     return originalFiles()
   }
   const originalText = view.text.bind(view)
-  view.text = async (file: string) => {
+  view.text = async (file: string) => 
+{
     contentReads++
     return originalText(file)
   }
   const index: FingerprintCandidates = {
-    candidatesFor: async () => {
+    candidatesFor: async () => 
+{
       sqlLookups++
       return [path.join(view.root, "file-321.ts")]
     },
@@ -187,7 +200,8 @@ test("database coverage resolves a unique hash in a 786-file project despite unr
   assert.ok(Date.now() - started < 2000)
 })
 
-test("real unified SQLite lookup resolves a 786-file project without filesystem enumeration", async () => {
+test("real unified SQLite lookup resolves a 786-file project without filesystem enumeration", async () => 
+{
   const { root, view } = fixture({})
   const databasePath = path.join(root, "project.sqlite")
   const database = new BetterSqlite(databasePath)
@@ -207,20 +221,23 @@ test("real unified SQLite lookup resolves a 786-file project without filesystem 
   const targetHash = await fingerprintContent("target-786\n")
   let sqlLookupMs = 0
   const insert = database.prepare("INSERT INTO documents(uri,workspace_uri,relative_path,fingerprint,hash_algorithm,text,skip_reason,error) VALUES(?,?,?,?,?,?,NULL,NULL)")
-  for (let index = 0; index < 786; index++) {
+  for (let index = 0; index < 786; index++) 
+{
     const name = `file-${index}.ts`
     const content = index === 500 ? "target-786\n" : `body-${index}\n`
     fs.writeFileSync(path.join(root, name), content)
     insert.run(`file://${path.join(root, name)}`, `file://${root}`, name, index === 500 ? targetHash : await fingerprintContent(content), "xxh64", content)
   }
   const index: FingerprintCandidates = {
-    candidatesFor: async (fingerprint) => {
+    candidatesFor: async (fingerprint) => 
+{
       const sqlStart = Date.now()
       const rows = database.prepare("SELECT relative_path FROM documents WHERE fingerprint=? AND skip_reason IS NULL AND error IS NULL").all(fingerprint) as Array<{ relative_path: string }>
       sqlLookupMs = Date.now() - sqlStart
       return rows.map((row) => path.join(root, row.relative_path))
     },
-    coverage: async () => {
+    coverage: async () => 
+{
       const eligible = database.prepare("SELECT COUNT(*) AS count FROM documents WHERE skip_reason IS NULL AND error IS NULL").get() as { count: number }
       return {
         complete: true,
@@ -234,12 +251,14 @@ test("real unified SQLite lookup resolves a 786-file project without filesystem 
   let enumerations = 0
   let contentReads = 0
   const originalFiles = view.files.bind(view)
-  view.files = async () => {
+  view.files = async () => 
+{
     enumerations++
     return originalFiles()
   }
   const originalText = view.text.bind(view)
-  view.text = async (file: string) => {
+  view.text = async (file: string) => 
+{
     contentReads++
     return originalText(file)
   }
@@ -263,7 +282,8 @@ test("real unified SQLite lookup resolves a 786-file project without filesystem 
   database.close()
 })
 
-test("created deleted renamed and stale records reconcile before hash uniqueness", async () => {
+test("created deleted renamed and stale records reconcile before hash uniqueness", async () => 
+{
   const hash = await fingerprintContent("lifecycle-content\n")
 
   const createdFixture = fixture({ "created.ts": "lifecycle-content\n" })
@@ -324,7 +344,8 @@ test("created deleted renamed and stale records reconcile before hash uniqueness
   if (!stale.ok) assert.equal(stale.detail.code, "hash_not_found")
 })
 
-test("unsaved open content supersedes stale persisted fingerprint candidates", async () => {
+test("unsaved open content supersedes stale persisted fingerprint candidates", async () => 
+{
   const { view } = fixture({ "a.ts": "persisted-a\n", "b.ts": "persisted-b\n" })
   const unsaved = "live-unique\n"
   const hash = await fingerprintContent(unsaved)
@@ -354,7 +375,8 @@ test("unsaved open content supersedes stale persisted fingerprint candidates", a
   if (result.ok) assert.equal(result.path, "a.ts")
 })
 
-test("legacy bare SHA-256 fingerprints normalize correctly regardless of the configured algorithm", () => {
+test("legacy bare SHA-256 fingerprints normalize correctly regardless of the configured algorithm", () => 
+{
   setContentHashAlgorithmProvider(() => "xxh64")
   assert.equal(normalizeFingerprint("a".repeat(64)), `sha256:${"a".repeat(64)}`)
   assert.equal(normalizeFingerprint("b".repeat(16)), "xxh64:" + "b".repeat(16))

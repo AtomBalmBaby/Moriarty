@@ -51,20 +51,24 @@ deleted file mode 100644
 const listen = (server: http.Server): Promise<string> =>
   new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as { port: number }).port}`)))
 
-const json = (res: http.ServerResponse, status: number, body: unknown) => {
+const json = (res: http.ServerResponse, status: number, body: unknown) => 
+{
   res.writeHead(status, { "Content-Type": "application/json" })
   res.end(JSON.stringify(body))
 }
 
-const context = (name: string): PluginContext => {
+const context = (name: string): PluginContext => 
+{
   const dir = path.join(scratch, name)
   fs.mkdirSync(dir, { recursive: true })
   return { dataDir: dir, log: createGatewayLog(() => undefined), fetch, now: Date.now }
 }
 const req = (method: string, route: string, body: Record<string, unknown> = {}) => ({ method, path: route, query: new URLSearchParams(), body: async () => body, principal: "op" })
 
-suite("Unified diff splitter", () => {
-  test("one entry per file with status, rename and counts", () => {
+suite("Unified diff splitter", () => 
+{
+  test("one entry per file with status, rename and counts", () => 
+{
     const { files, moreFiles } = splitUnifiedDiff(DIFF)
     assert.strictEqual(moreFiles, 0)
     assert.deepStrictEqual(
@@ -77,11 +81,14 @@ suite("Unified diff splitter", () => {
   })
 })
 
-suite("Gitea forge", function () {
+suite("Gitea forge", function () 
+{
   this.timeout(20_000)
 
-  test("lists pulls with statuses and reviews, and reads a pull's diff", async () => {
-    const server = http.createServer(async (req, res) => {
+  test("lists pulls with statuses and reviews, and reads a pull's diff", async () => 
+{
+    const server = http.createServer(async (req, res) => 
+{
       const url = new URL(req.url ?? "/", "http://fake")
       if (req.headers.authorization !== "token gta_secret") return json(res, 401, { message: "token is required" })
       const route = `${req.method} ${url.pathname}`
@@ -94,7 +101,8 @@ suite("Gitea forge", function () {
       if (route === "GET /api/v1/repos/acme/tools/pulls/4/reviews") return json(res, 200, [{ user: { login: "eve" }, state: "REQUEST_CHANGES" }, { user: { login: "eve" }, state: "APPROVED" }])
       if (route === "GET /api/v1/repos/acme/tools/branch_protections/main") return json(res, 200, { branch_name: "main", required_approvals: 2 })
       if (route === "GET /api/v1/repos/acme/tools/pulls/4") return json(res, 200, { body: "Index in one pass." })
-      if (route === "GET /api/v1/repos/acme/tools/pulls/4.diff") {
+      if (route === "GET /api/v1/repos/acme/tools/pulls/4.diff") 
+{
         res.writeHead(200, { "Content-Type": "text/plain" })
         return res.end(DIFF)
       }
@@ -102,7 +110,8 @@ suite("Gitea forge", function () {
       return undefined
     })
     const url = await listen(server)
-    try {
+    try 
+{
       const plugin = new PullsPlugin(context("gitea"), (store, ctx) => new GiteaForge(store, ctx), 0, "gitea")
       plugin.start()
       await plugin.handle(req("PUT", "settings", { baseUrl: url }))
@@ -124,18 +133,23 @@ suite("Gitea forge", function () {
       assert.strictEqual(detail.body && (detail.body as { body: string }).body, "Index in one pass.")
       assert.strictEqual((detail.body as { files: unknown[] }).files.length, 4)
       await plugin.stop()
-    } finally {
+    }
+ finally 
+{
       server.close()
     }
   })
 })
 
-suite("Bitbucket forge", function () {
+suite("Bitbucket forge", function () 
+{
   this.timeout(20_000)
 
-  test("uses Basic auth for user:app-password, lists pulls with build statuses and approvals, and reads the diff", async () => {
+  test("uses Basic auth for user:app-password, lists pulls with build statuses and approvals, and reads the diff", async () => 
+{
     const expected = `Basic ${Buffer.from("rich:app-pass").toString("base64")}`
-    const server = http.createServer(async (req, res) => {
+    const server = http.createServer(async (req, res) => 
+{
       const url = new URL(req.url ?? "/", "http://fake")
       if (req.headers.authorization !== expected) return json(res, 401, { error: { message: "Access token expired." } })
       const route = `${req.method} ${url.pathname}`
@@ -148,7 +162,8 @@ suite("Bitbucket forge", function () {
         })
       if (route === "GET /2.0/repositories/acme/widgets/commit/abc/statuses") return json(res, 200, { values: [{ name: "Pipeline", state: "INPROGRESS", url: "https://bitbucket.org/p/1" }] })
       if (route === "GET /2.0/repositories/acme/widgets/pullrequests/12") return json(res, 200, { summary: { raw: "Retries once." } })
-      if (route === "GET /2.0/repositories/acme/widgets/pullrequests/12/diff") {
+      if (route === "GET /2.0/repositories/acme/widgets/pullrequests/12/diff") 
+{
         res.writeHead(200, { "Content-Type": "text/plain" })
         return res.end(DIFF)
       }
@@ -156,7 +171,8 @@ suite("Bitbucket forge", function () {
       return undefined
     })
     const url = await listen(server)
-    try {
+    try 
+{
       const plugin = new PullsPlugin(context("bitbucket"), (store, ctx) => new BitbucketForge(store, ctx), 0, "bitbucket")
       plugin.start()
       await plugin.handle(req("PUT", "settings", { baseUrl: url }))
@@ -175,16 +191,20 @@ suite("Bitbucket forge", function () {
       assert.strictEqual((detail.body as { body: string }).body, "Retries once.")
       assert.strictEqual((detail.body as { files: Array<{ path: string }> }).files[1].path, "src/new.ts")
       await plugin.stop()
-    } finally {
+    }
+ finally 
+{
       server.close()
     }
   })
 })
 
-suite("Notifier payloads", () => {
+suite("Notifier payloads", () => 
+{
   const event = { type: "review.changes", source: "github", at: "2026-09-20T00:00:00Z", level: "warn" as const, title: "Review of acme/widgets#7: request changes", text: "Retry is missing.", url: "https://github.com/acme/widgets/pull/7" }
 
-  test("Discord gets an embed with the level's colour and a link", () => {
+  test("Discord gets an embed with the level's colour and a link", () => 
+{
     const payload = discordPayload(event)
     assert.strictEqual(payload.embeds.length, 1)
     assert.strictEqual(payload.embeds[0].title, event.title)
@@ -194,7 +214,8 @@ suite("Notifier payloads", () => {
     assert.strictEqual(discordPayload({ ...event, url: undefined, text: "" }).embeds[0].url, undefined)
   })
 
-  test("Teams gets an Adaptive Card with an Open action", () => {
+  test("Teams gets an Adaptive Card with an Open action", () => 
+{
     const payload = teamsPayload(event)
     assert.strictEqual(payload.type, "message")
     const card = payload.attachments[0].content

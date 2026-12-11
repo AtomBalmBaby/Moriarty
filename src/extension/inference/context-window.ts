@@ -80,9 +80,11 @@ const originOf = (provider: TwinnyProvider) =>
   getProviderOrigin({ ...provider, apiHostname: provider.apiHostname || "localhost" })
 
 /** Every failed probe is logged with its URL and reason; the API key is never logged. */
-const ask = async (provider: TwinnyProvider, url: string, body?: unknown): Promise<unknown> => {
+const ask = async (provider: TwinnyProvider, url: string, body?: unknown): Promise<unknown> => 
+{
   const { signal, done } = deadline(ASK_TIMEOUT_MS)
-  try {
+  try 
+{
     const response = await fetch(url, {
       method: body === undefined ? "GET" : "POST",
       headers: {
@@ -93,26 +95,37 @@ const ask = async (provider: TwinnyProvider, url: string, body?: unknown): Promi
       signal
     })
     const text = await response.text()
-    if (!response.ok) {
+    if (!response.ok) 
+{
       const detail = text.trim().slice(0, PROBE_DETAIL_CHARS)
       logger.warn(`[Context] ${url} answered HTTP ${response.status}${detail ? `: ${detail}` : ""}`)
       return undefined
     }
-    try {
+    try 
+{
       return JSON.parse(text)
-    } catch {
+    }
+ catch 
+{
       logger.warn(`[Context] ${url} answered HTTP ${response.status} without JSON`)
       return undefined
     }
-  } catch (error) {
-    if (signal.aborted) {
+  }
+ catch (error) 
+{
+    if (signal.aborted) 
+{
       logger.warn(`[Context] ${url} gave no answer within ${ASK_TIMEOUT_MS} ms`)
-    } else {
+    }
+ else 
+{
       const reason = error instanceof Error ? error.message : String(error)
       logger.warn(`[Context] ${url} failed: ${reason}`)
     }
     return undefined
-  } finally {
+  }
+ finally 
+{
     done()
   }
 }
@@ -122,14 +135,18 @@ const positive = (value: unknown): number | undefined =>
     ? value
     : undefined
 
-const positiveAt = (record: Record<string, unknown> | undefined, keys: string[]): number | undefined => {
+const positiveAt = (record: Record<string, unknown> | undefined, keys: string[]): number | undefined => 
+{
   if (!record) return undefined
-  for (const key of keys) {
+  for (const key of keys) 
+{
     const value = positive(record[key])
     if (value !== undefined) return value
   }
-  for (const nested of Object.values(record)) {
-    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+  for (const nested of Object.values(record)) 
+{
+    if (nested && typeof nested === "object" && !Array.isArray(nested)) 
+{
       const value = positiveAt(nested as Record<string, unknown>, keys)
       if (value !== undefined) return value
     }
@@ -142,7 +159,8 @@ const sized = (source: ConfirmedCapacity["source"], tokens: number | undefined):
 
 type ReasoningEffort = NonNullable<ServerProbe["reasoningEfforts"]>[number]
 
-const addReasoningEffort = (efforts: ReasoningEffort[], value: string) => {
+const addReasoningEffort = (efforts: ReasoningEffort[], value: string) => 
+{
   const normalized = value.trim().toLowerCase()
   const effort: ReasoningEffort | undefined =
     normalized === "none" || normalized === "off" ? "none"
@@ -154,21 +172,27 @@ const addReasoningEffort = (efforts: ReasoningEffort[], value: string) => {
   if (effort && !efforts.includes(effort)) efforts.push(effort)
 }
 
-const reasoningEffortsOf = (value: unknown): ReasoningEffort[] => {
+const reasoningEffortsOf = (value: unknown): ReasoningEffort[] => 
+{
   const efforts: ReasoningEffort[] = []
-  const visit = (entry: unknown) => {
-    if (typeof entry === "string") {
-      for (const match of entry.matchAll(/\b(none|off|low|medium|high|xhigh|extra[_ -]?high)\b/gi)) {
+  const visit = (entry: unknown) => 
+{
+    if (typeof entry === "string") 
+{
+      for (const match of entry.matchAll(/\b(none|off|low|medium|high|xhigh|extra[_ -]?high)\b/gi)) 
+{
         addReasoningEffort(efforts, match[1])
       }
       return
     }
-    if (Array.isArray(entry)) {
+    if (Array.isArray(entry)) 
+{
       entry.forEach(visit)
       return
     }
     if (!entry || typeof entry !== "object") return
-    for (const [key, nested] of Object.entries(entry)) {
+    for (const [key, nested] of Object.entries(entry)) 
+{
       const normalizedKey = key.toLowerCase()
       if (
         normalizedKey.includes("reasoning") ||
@@ -184,7 +208,8 @@ const reasoningEffortsOf = (value: unknown): ReasoningEffort[] => {
 }
 
 /** `llama3` and `llama3:latest` are one model to Ollama. */
-const sameOllamaModel = (a: string, b: string) => {
+const sameOllamaModel = (a: string, b: string) => 
+{
   const tagged = (name: string) => (name.includes(":") ? name : `${name}:latest`)
   return tagged(a) === tagged(b)
 }
@@ -195,7 +220,8 @@ const sameOllamaModel = (a: string, b: string) => {
  * it with unless a request says otherwise. The model's own maximum is
  * advertised only, since Ollama may load it with less.
  */
-const fromOllama = async (provider: TwinnyProvider): Promise<ServerProbe> => {
+const fromOllama = async (provider: TwinnyProvider): Promise<ServerProbe> => 
+{
   const origin = originOf(provider)
   const loaded = (await ask(provider, `${origin}/api/ps`)) as
     | { models?: { name?: string; model?: string; context_length?: unknown }[] }
@@ -227,11 +253,13 @@ const fromOllama = async (provider: TwinnyProvider): Promise<ServerProbe> => {
  * again naming the model, with `autoload=false` so that asking never loads
  * anything.
  */
-const fromLlamaCpp = async (provider: TwinnyProvider): Promise<ServerProbe> => {
+const fromLlamaCpp = async (provider: TwinnyProvider): Promise<ServerProbe> => 
+{
   const origin = originOf(provider)
   type Props = { default_generation_settings?: { n_ctx?: unknown }; total_slots?: unknown }
   let props = (await ask(provider, `${origin}/props`)) as Props | undefined
-  if (!positive(props?.default_generation_settings?.n_ctx) && provider.modelName) {
+  if (!positive(props?.default_generation_settings?.n_ctx) && provider.modelName) 
+{
     props = (await ask(provider, `${origin}/props?model=${encodeURIComponent(provider.modelName)}&autoload=false`)) as Props | undefined
   }
   return {
@@ -242,7 +270,8 @@ const fromLlamaCpp = async (provider: TwinnyProvider): Promise<ServerProbe> => {
 }
 
 /** LM Studio: the loaded context is confirmed; the model's own maximum is advertised only. */
-const fromLmStudio = async (provider: TwinnyProvider): Promise<ServerProbe> => {
+const fromLmStudio = async (provider: TwinnyProvider): Promise<ServerProbe> => 
+{
   const listing = (await ask(provider, `${originOf(provider)}/api/v0/models`)) as
     | { data?: { id?: string; loaded_context_length?: unknown; max_context_length?: unknown }[] }
     | undefined
@@ -254,19 +283,25 @@ const fromLmStudio = async (provider: TwinnyProvider): Promise<ServerProbe> => {
 }
 
 /** A gateway lists each model's context when its admin set one. */
-const fromListing = async (provider: TwinnyProvider): Promise<ServerProbe> => {
-  try {
+const fromListing = async (provider: TwinnyProvider): Promise<ServerProbe> => 
+{
+  try 
+{
     const models = await providerRegistry.resolve(provider).models()
     const model = models.find((entry) => entry.id === provider.modelName)
     return { confirmed: sized("listing", positive(model?.contextWindow)) }
-  } catch {
+  }
+ catch 
+{
     return { confirmed: [] }
   }
 }
 
 /** Copilot exposes model limits through the SDK/LM model catalogue, without inference. */
-async function fromCopilotListing(provider: TwinnyProvider): Promise<ServerProbe> {
-  try {
+async function fromCopilotListing(provider: TwinnyProvider): Promise<ServerProbe> 
+{
+  try 
+{
     const models = await providerRegistry.resolve(provider).models()
     const model = models.find((entry) => entry.id === provider.modelName)
     if (!model) return { confirmed: [] }
@@ -282,7 +317,9 @@ async function fromCopilotListing(provider: TwinnyProvider): Promise<ServerProbe
         ? { supportedContextTiers: model.supportedContextTiers }
         : {})
     }
-  } catch {
+  }
+ catch 
+{
     return { confirmed: [] }
   }
 }
@@ -292,12 +329,14 @@ async function fromCopilotListing(provider: TwinnyProvider): Promise<ServerProbe
  * server loaded or serves are confirmed; fields that state a model's maximum
  * are advertised only. The standard list carries neither, and that is fine.
  */
-const fromModelList = async (provider: TwinnyProvider): Promise<ServerProbe> => {
+const fromModelList = async (provider: TwinnyProvider): Promise<ServerProbe> => 
+{
   const origin = originOf(provider)
   let props = (await ask(provider, `${origin}/props`)) as unknown
   let propsContext =
     positiveAt(props as Record<string, unknown> | undefined, ["n_ctx", "context_length", "context_window", "max_context_length"])
-  if (propsContext === undefined && provider.modelName) {
+  if (propsContext === undefined && provider.modelName) 
+{
     props = await ask(provider, `${origin}/props?model=${encodeURIComponent(provider.modelName)}&autoload=false`) as unknown
     propsContext =
       positiveAt(props as Record<string, unknown> | undefined, ["n_ctx", "context_length", "context_window", "max_context_length"])
@@ -325,8 +364,10 @@ const fromModelList = async (provider: TwinnyProvider): Promise<ServerProbe> => 
 }
 
 /** `undefined` for providers that are not asked at all (hosted APIs and anything unlisted). */
-const probeOf = (provider: TwinnyProvider): Promise<ServerProbe | undefined> => {
-  switch (provider.provider) {
+const probeOf = (provider: TwinnyProvider): Promise<ServerProbe | undefined> => 
+{
+  switch (provider.provider) 
+{
     case API_PROVIDERS.Copilot:
       return fromCopilotListing(provider)
     case API_PROVIDERS.Ollama:
@@ -336,10 +377,12 @@ const probeOf = (provider: TwinnyProvider): Promise<ServerProbe | undefined> => 
     case API_PROVIDERS.TwinnyRemote:
       return fromListing(provider)
     default:
-      if (provider.provider === API_PROVIDERS.LlamaCpp) {
+      if (provider.provider === API_PROVIDERS.LlamaCpp) 
+{
         return fromLlamaCpp(provider)
       }
-      if (isOpenAICompatibleProvider(provider.provider)) {
+      if (isOpenAICompatibleProvider(provider.provider)) 
+{
         return fromModelList(provider)
       }
       return Promise.resolve(undefined)
@@ -347,7 +390,8 @@ const probeOf = (provider: TwinnyProvider): Promise<ServerProbe | undefined> => 
 }
 
 /** What the server says, asked again only once the cached answer is stale. */
-export const serverProbeOf = async (provider: TwinnyProvider): Promise<ServerProbe> => {
+export const serverProbeOf = async (provider: TwinnyProvider): Promise<ServerProbe> => 
+{
   const key = keyOf(provider)
   const cached = known.get(key)
   const age = cached ? clock() - cached.at : Infinity
@@ -355,7 +399,8 @@ export const serverProbeOf = async (provider: TwinnyProvider): Promise<ServerPro
   if (cached && age < keep) return cached.probe
   const answer = await probeOf(provider)
   const probe = answer ?? { confirmed: [] }
-  if (answer && probe.confirmed.length === 0) {
+  if (answer && probe.confirmed.length === 0) 
+{
     logger.warn(
       `[Context] ${originOf(provider)} gave no context size for ${provider.modelName}; planning on the fallback`
     )
@@ -369,9 +414,11 @@ export const serverProbeOf = async (provider: TwinnyProvider): Promise<ServerPro
  * a positive whole number is the user's own figure. Anything else is invalid
  * and is treated as Auto by the caller, which reports it.
  */
-export const parseContextSetting = (value: unknown): ContextSetting => {
+export const parseContextSetting = (value: unknown): ContextSetting => 
+{
   if (value === undefined || value === null) return { mode: "auto" }
-  if (typeof value === "string" && (value.trim() === "" || value.trim().toLowerCase() === "auto")) {
+  if (typeof value === "string" && (value.trim() === "" || value.trim().toLowerCase() === "auto")) 
+{
     return { mode: "auto" }
   }
   const tokens =
@@ -388,15 +435,17 @@ export const parseContextSetting = (value: unknown): ContextSetting => {
 export const resolveFallback = (value: unknown): number => positive(value) ?? FALLBACK_CONTEXT_TOKENS
 
 /**
- * The capacity a request is planned for. A user's figure wins. Otherwise the
- * smallest confirmed size, so the server's own limit is never exceeded. With
- * nothing confirmed, the fallback applies and says so.
+ * The capacity a request is planned for. A user's figure wins and stays named as the user's own assumption;
+ * otherwise the smallest size a server confirmed, so the server's own limit is never exceeded. With nothing
+ * confirmed, the fallback applies and says so. A user's figure is named as an assumption, never as a
+ * server confirmation, and no wording here calls an estimate physical memory or cache occupancy.
  */
 export const resolveCapacity = (
   probe: ServerProbe,
   setting: ContextSetting,
   fallback: number
-): ContextCapacity => {
+): ContextCapacity => 
+{
   const considered = [...probe.confirmed].sort((a, b) => a.tokens - b.tokens)
   const smallest = considered[0]
   const detail = {
@@ -407,7 +456,9 @@ export const resolveCapacity = (
     ...(probe.promptTokens === undefined ? {} : { promptTokens: probe.promptTokens }),
     ...(probe.outputTokens === undefined ? {} : { outputTokens: probe.outputTokens })
   }
-  if (setting.mode === "override") {
+  if (setting.mode === "override") 
+{
+    // A user's figure is planning on an assumption, not a server confirmation, so it is named as the user's own.
     const above = smallest && setting.tokens > smallest.tokens
       ? `twinny.chatContextWindow is ${setting.tokens}, but the server confirmed ${smallest.tokens}; the server may cut requests above that.`
       : undefined
@@ -418,16 +469,21 @@ export const resolveCapacity = (
       ...detail,
       tokens: setting.tokens,
       source: "override",
-      confirmed: true,
+      confirmed: false,
+      assumed: true,
+      basis: "user-setting",
       warning: above ?? below
     }
   }
-  if (smallest) {
+  if (smallest) 
+{
     return {
       ...detail,
       tokens: smallest.tokens,
       source: smallest.source,
       confirmed: true,
+      assumed: false,
+      basis: "server-confirmed",
       warning:
         smallest.tokens < SUPPORTED_CONTEXT_TOKENS
           ? `The server confirmed ${smallest.tokens} tokens, below the ${SUPPORTED_CONTEXT_TOKENS}-token minimum for agent work; results will be trimmed to fit.`
@@ -440,6 +496,8 @@ export const resolveCapacity = (
     tokens: fallback,
     source: "fallback",
     confirmed: false,
+    assumed: true,
+    basis: "assumed-default",
     warning: `No server confirmed this model's context; planning for ${fallback} tokens.${invalid} Set twinny.chatContextWindow to the model's context to be exact.`
   }
 }
@@ -449,7 +507,8 @@ export const contextCapacityOf = async (provider: TwinnyProvider, options: Conte
   resolveCapacity(await serverProbeOf(provider), parseContextSetting(options.setting), resolveFallback(options.fallback))
 
 /** The capacity from the last answer for `provider`, without asking: for showing next to a reply. */
-export const knownContextCapacity = (provider: TwinnyProvider, options: ContextOptions): ContextCapacity | undefined => {
+export const knownContextCapacity = (provider: TwinnyProvider, options: ContextOptions): ContextCapacity | undefined => 
+{
   const cached = known.get(keyOf(provider))
   return cached
     ? resolveCapacity(cached.probe, parseContextSetting(options.setting), resolveFallback(options.fallback))
@@ -463,14 +522,22 @@ export const knownServerProbeOf = (provider: TwinnyProvider): ServerProbe | unde
 export const rememberContextProbe = (
   provider: TwinnyProvider,
   probe: ServerProbe
-): void => {
+): void => 
+{
   known.set(keyOf(provider), { probe, at: clock() })
+}
+
+/** Forget one provider's cached probe so recovery can redetect its live context capacity. */
+export const forgetContextWindow = (provider: TwinnyProvider): void => 
+{
+  known.delete(keyOf(provider))
 }
 
 /** For configuration changes and tests: forget every answer. */
 export const forgetContextWindows = () => known.clear()
 
 /** For tests: read time from `now` instead of the system clock. */
-export const setContextClock = (now: () => number) => {
+export const setContextClock = (now: () => number) => 
+{
   clock = now
 }

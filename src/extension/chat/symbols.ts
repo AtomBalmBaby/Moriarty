@@ -35,7 +35,8 @@ const ATTACHABLE = new Set([
   SymbolKind.TypeParameter
 ])
 
-const toItem = (name: string, uri: Uri, line: number, kind: SymbolKind): ContextItem => {
+const toItem = (name: string, uri: Uri, line: number, kind: SymbolKind): ContextItem => 
+{
   const relative = workspace.asRelativePath(uri, false)
   return {
     id: encodeSymbolRef({ path: relative, line, name }),
@@ -57,14 +58,16 @@ const flatten = (symbols: DocumentSymbol[], depth = 0): DocumentSymbol[] =>
   ])
 
 /** Language servers return either shape; nested ones are flattened. */
-const allSymbols = async (uri: Uri): Promise<AnySymbol[]> => {
+const allSymbols = async (uri: Uri): Promise<AnySymbol[]> => 
+{
   const symbols =
     (await commands.executeCommand<AnySymbol[]>(
       "vscode.executeDocumentSymbolProvider",
       uri
     )) || []
   const flat: AnySymbol[] = []
-  for (const symbol of symbols) {
+  for (const symbol of symbols) 
+{
     if (isDocumentSymbol(symbol)) flat.push(...flatten([symbol]))
     else flat.push(symbol)
   }
@@ -79,9 +82,11 @@ const rangeOf = (symbol: AnySymbol) =>
  * symbols, since that is usually what the question is about. With one: a
  * workspace-wide search through whatever language servers are running.
  */
-export const searchSymbols = async (query: string): Promise<ContextItem[]> => {
+export const searchSymbols = async (query: string): Promise<ContextItem[]> => 
+{
   const trimmed = query.trim()
-  if (!trimmed) {
+  if (!trimmed) 
+{
     const document = window.activeTextEditor?.document
     if (!document || document.uri.scheme !== "file") return []
     return (await allSymbols(document.uri))
@@ -122,7 +127,8 @@ export const searchSymbols = async (query: string): Promise<ContextItem[]> => {
  */
 export const readSymbolEntry = async (
   id: string
-): Promise<ContextEntry | undefined> => {
+): Promise<ContextEntry | undefined> => 
+{
   const ref = decodeSymbolRef(id)
   const root = workspace.workspaceFolders?.[0]?.uri.fsPath
   if (!ref || !root) return undefined
@@ -155,9 +161,11 @@ export const readSymbolEntry = async (
 export const symbolAtLine = async (
   uri: Uri,
   line: number
-): Promise<Location | undefined> => {
+): Promise<Location | undefined> => 
+{
   const enclosing = (await allSymbols(uri))
-    .filter((symbol) => {
+    .filter((symbol) => 
+{
       const range = rangeOf(symbol)
       return range.start.line <= line && range.end.line >= line
     })

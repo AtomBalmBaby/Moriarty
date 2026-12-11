@@ -10,16 +10,19 @@ import {
 import { resolveProviderEndpoint } from "./endpoint"
 import { TwinnyProvider } from "./manager"
 
-export class Base {
+export class Base 
+{
   public config = vscode.workspace.getConfiguration("twinny")
   public context?: vscode.ExtensionContext
   private _configListener: vscode.Disposable
 
-  constructor(context: vscode.ExtensionContext) {
+  constructor(context: vscode.ExtensionContext) 
+{
     this.context = context
 
     this._configListener = vscode.workspace.onDidChangeConfiguration(
-      (event) => {
+      (event) => 
+{
         if (!event.affectsConfiguration("twinny")) return
         this.updateConfig()
       }
@@ -27,11 +30,13 @@ export class Base {
   }
 
   /** Services are rebuilt whenever a webview is (re)registered; drop the old listener. */
-  public dispose() {
+  public dispose() 
+{
     this._configListener.dispose()
   }
 
-  public getFimProvider = () => {
+  public getFimProvider = () => 
+{
     const provider = this.context?.globalState.get<TwinnyProvider>(
       ACTIVE_FIM_PROVIDER_STORAGE_KEY
     )
@@ -42,28 +47,32 @@ export class Base {
    * The active provider for each job, with a P2P device already pointed at
    * its local gateway. Callers never see a provider without an address.
    */
-  public getProvider = () => {
+  public getProvider = () => 
+{
     const provider = this.context?.globalState.get<TwinnyProvider>(
       ACTIVE_CHAT_PROVIDER_STORAGE_KEY
     )
     return resolveProviderEndpoint(provider)
   }
 
-  public getIntentProvider = () => {
+  public getIntentProvider = () => 
+{
     const provider = this.context?.globalState.get<TwinnyProvider>(
       ACTIVE_INTENT_PROVIDER_STORAGE_KEY
     )
     return resolveProviderEndpoint(provider)
   }
 
-  public getEmbeddingProvider = () => {
+  public getEmbeddingProvider = () => 
+{
     const provider = this.context?.globalState.get<TwinnyProvider>(
       ACTIVE_EMBEDDINGS_PROVIDER_STORAGE_KEY
     )
     return resolveProviderEndpoint(provider)
   }
 
-  public updateConfig() {
+  public updateConfig() 
+{
     this.config = vscode.workspace.getConfiguration("twinny")
   }
 }

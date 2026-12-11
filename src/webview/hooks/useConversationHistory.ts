@@ -4,7 +4,8 @@ import { CONVERSATION_EVENT_NAME } from "../../common/constants"
 import { Conversation } from "../../common/types"
 import { emit, useServerEvent } from "../messaging"
 
-export const useConversationHistory = () => {
+export const useConversationHistory = () => 
+{
   const [conversations, setConversations] = useState<
     Record<string, Conversation>
   >({})
@@ -12,22 +13,26 @@ export const useConversationHistory = () => {
   /** False until the active conversation has been read, even when there is none. */
   const [conversationLoaded, setConversationLoaded] = useState(false)
 
-  useServerEvent(CONVERSATION_EVENT_NAME.getConversations, (all) => {
+  useServerEvent(CONVERSATION_EVENT_NAME.getConversations, (all) => 
+{
     if (all) setConversations(all)
   })
-  useServerEvent(CONVERSATION_EVENT_NAME.setActiveConversation, (active) => {
+  useServerEvent(CONVERSATION_EVENT_NAME.setActiveConversation, (active) => 
+{
     setConversationLoaded(true)
     setConversation(active)
   })
 
   const getConversations = () => emit(CONVERSATION_EVENT_NAME.getConversations)
 
-  const setActiveConversation = (next: Conversation | undefined) => {
+  const setActiveConversation = (next: Conversation | undefined) => 
+{
     emit(CONVERSATION_EVENT_NAME.setActiveConversation, next)
     setConversation(next)
   }
 
-  useEffect(() => {
+  useEffect(() => 
+{
     getConversations()
     emit(CONVERSATION_EVENT_NAME.getActiveConversation)
   }, [])

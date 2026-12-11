@@ -34,7 +34,8 @@ const ready = (finalized: boolean): EvidenceExecutionRecord => ({
   retentionState: finalized ? "recorded" : "storage_error"
 })
 
-const harness = (steering: { steeringId: string; text: string }[] = []) => {
+const harness = (steering: { steeringId: string; text: string }[] = []) => 
+{
   const store = memoryHostEventStore()
   const delivery = new CompletedDelivery({
     store,
@@ -45,7 +46,8 @@ const harness = (steering: { steeringId: string; text: string }[] = []) => {
   return { store, delivery }
 }
 
-test("a completion event has a stable ID and is published once", async () => {
+test("a completion event has a stable ID and is published once", async () => 
+{
   const { store, delivery } = harness()
   const first = await delivery.notify(event("exited", 5), ready(true))
   const again = await delivery.notify(event("exited", 6), ready(true))
@@ -54,7 +56,8 @@ test("a completion event has a stable ID and is published once", async () => {
   assert.equal(first.state, "queued", "retained, not yet handed to the model")
 })
 
-test("events are persisted before they are announced", async () => {
+test("events are persisted before they are announced", async () => 
+{
   const { store, delivery } = harness()
   const envelope = await delivery.notify(event("timed_out", 4), ready(true))
   const stored = await store.get(scope, envelope.eventId)
@@ -62,7 +65,8 @@ test("events are persisted before they are announced", async () => {
   assert.equal(stored?.queuedAt, envelope.queuedAt)
 })
 
-test("evidence that was not finalized is reported as a failure, not answered with an event", async () => {
+test("evidence that was not finalized is reported as a failure, not answered with an event", async () => 
+{
   const store = memoryHostEventStore()
   const delivery = new CompletedDelivery({ store, evidenceFinalized: async () => ({ finalized: false, reason: "the disk write failed" }), now: at })
   await assert.rejects(() => delivery.notify(event("exited", 3), ready(false)))
@@ -70,7 +74,8 @@ test("evidence that was not finalized is reported as a failure, not answered wit
   assert.match(delivery.reportedFailures()[0]?.reason ?? "", /the disk write failed/)
 })
 
-test("user steering and host events stay separate at the step boundary", async () => {
+test("user steering and host events stay separate at the step boundary", async () => 
+{
   const { delivery } = harness([{ steeringId: "s1", text: "check the flaky test instead" }])
   await delivery.lifecycle(scope, "active")
   await delivery.notify(event("running", 1), ready(true))
@@ -81,7 +86,8 @@ test("user steering and host events stay separate at the step boundary", async (
   assert.equal(inputs.host[0].kind, "host_event")
 })
 
-test("nothing is delivered into an in-flight step; delivery happens at the boundary", async () => {
+test("nothing is delivered into an in-flight step; delivery happens at the boundary", async () => 
+{
   const { store, delivery } = harness()
   await delivery.lifecycle(scope, "active")
   const envelope = await delivery.notify(event("exited", 7), ready(true))
@@ -91,7 +97,8 @@ test("nothing is delivered into an in-flight step; delivery happens at the bound
   assert.equal((await store.get(scope, envelope.eventId))?.state, "offered")
 })
 
-test("a paused conversation keeps events queued and is not resumed by a completion", async () => {
+test("a paused conversation keeps events queued and is not resumed by a completion", async () => 
+{
   const { delivery } = harness()
   await delivery.lifecycle(scope, "paused")
   await delivery.notify(event("exited", 8), ready(true))
@@ -102,7 +109,8 @@ test("a paused conversation keeps events queued and is not resumed by a completi
   assert.equal(resumed.length, 1, "pending events are offered before step zero of the resumed turn")
 })
 
-test("stop records superseded waits but keeps the evidence and does not restart the agent", async () => {
+test("stop records superseded waits but keeps the evidence and does not restart the agent", async () => 
+{
   const { delivery } = harness()
   await delivery.lifecycle(scope, "active")
   await delivery.notify(event("running", 9), ready(true))
@@ -112,7 +120,8 @@ test("stop records superseded waits but keeps the evidence and does not restart 
   assert.equal(delivery.reportedFailures().length, 0, "nothing here invented a storage problem")
 })
 
-test("acknowledgement follows a delivery that reached the model, not a webview receipt", async () => {
+test("acknowledgement follows a delivery that reached the model, not a webview receipt", async () => 
+{
   const { store, delivery } = harness()
   const envelope = await delivery.notify(event("exited", 10), ready(true))
   await delivery.offerAtStepBoundary(scope, "op-5")
@@ -125,7 +134,8 @@ test("acknowledgement follows a delivery that reached the model, not a webview r
   assert.ok(settled?.deliveredAt && settled?.acknowledgedAt)
 })
 
-test("replay uses the original event and delivery IDs and does not enqueue a second envelope", async () => {
+test("replay uses the original event and delivery IDs and does not enqueue a second envelope", async () => 
+{
   const { store, delivery } = harness()
   const envelope = await delivery.notify(event("exited", 11), ready(true))
   await delivery.markDelivered(scope, [envelope.eventId], "op-6")
@@ -136,14 +146,16 @@ test("replay uses the original event and delivery IDs and does not enqueue a sec
   assert.equal((await store.pending(scope)).length, 1)
 })
 
-test("closing a conversation expires what was never delivered", async () => {
+test("closing a conversation expires what was never delivered", async () => 
+{
   const { store, delivery } = harness()
   await delivery.notify(event("exited", 12), ready(true))
   await delivery.lifecycle(scope, "closed")
   assert.equal((await store.pending(scope))[0]?.state, "expired")
 })
 
-test("a host event renders as a host event, with its IDs, never as something the user said", async () => {
+test("a host event renders as a host event, with its IDs, never as something the user said", async () => 
+{
   const { delivery } = harness()
   const envelope = await delivery.notify(event("exited", 13), ready(true))
   const text = delivery.formatHostEvent(envelope)
@@ -152,7 +164,8 @@ test("a host event renders as a host event, with its IDs, never as something the
   assert.ok(text.includes(`execution ${EXECUTION} ended as exited`))
 })
 
-test("a stopped conversation is not delivered into, and an explicit continuation delivers what was retained", async () => {
+test("a stopped conversation is not delivered into, and an explicit continuation delivers what was retained", async () => 
+{
   const { store, delivery } = harness()
   await delivery.lifecycle(scope, "active")
   const envelope = await delivery.notify(event("exited", 14), ready(true))
@@ -167,7 +180,8 @@ test("a stopped conversation is not delivered into, and an explicit continuation
   assert.equal(delivered.eventId, envelope.eventId, "the original event and delivery IDs, not a second envelope")
 })
 
-test("a dispatch that did not reach the model leaves the event unacknowledged and replayable, never offered twice", async () => {
+test("a dispatch that did not reach the model leaves the event unacknowledged and replayable, never offered twice", async () => 
+{
   const { store, delivery } = harness()
   await delivery.lifecycle(scope, "active")
   const envelope = await delivery.notify(event("exited", 15), ready(true))
@@ -181,10 +195,12 @@ test("a dispatch that did not reach the model leaves the event unacknowledged an
   assert.equal((await store.pending(scope)).length, 1, "replay does not enqueue a second envelope")
 })
 
-test("SQLite host event store appends once and persists state transitions", async () => {
+test("SQLite host event store appends once and persists state transitions", async () => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "managed-command-host-events-"))
   const sqlite = new SqliteFile(path.join(directory, "state.sqlite"))
-  try {
+  try 
+{
     const store = sqliteHostEventStore(sqlite)
     const delivery = new CompletedDelivery({ store })
     await delivery.lifecycle(scope, "active")
@@ -195,13 +211,16 @@ test("SQLite host event store appends once and persists state transitions", asyn
     await store.update(scope, [envelope.eventId], { state: "delivered", operationId: "op-sqlite", at: at() })
     await store.update(scope, [envelope.eventId], { state: "acknowledged", at: at() })
     assert.equal((await store.get(scope, envelope.eventId))?.state, "acknowledged")
-  } finally {
+  }
+ finally 
+{
     sqlite.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
 })
 
-test("closed conversation replay does not resurrect expired events", async () => {
+test("closed conversation replay does not resurrect expired events", async () => 
+{
   const { store, delivery } = harness()
   await delivery.lifecycle(scope, "active")
   const envelope = await delivery.notify(event("exited", 15), ready(true))
@@ -210,7 +229,8 @@ test("closed conversation replay does not resurrect expired events", async () =>
   assert.deepEqual(await delivery.replay(scope), [])
 })
 
-test("acknowledgement is recorded per event, not for a whole provider request", async () => {
+test("acknowledgement is recorded per event, not for a whole provider request", async () => 
+{
   const { store, delivery } = harness()
   await delivery.lifecycle(scope, "active")
   const first = await delivery.notify(event("exited", 16), ready(true))

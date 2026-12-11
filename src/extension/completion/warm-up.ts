@@ -27,7 +27,8 @@ const LOADS_ON_DEMAND = new Set<string>([
  * only: a hosted API is always warm and bills every call. A generic
  * OpenAI-compatible server counts when it runs on this machine.
  */
-export const shouldWarm = (provider: TwinnyProvider): boolean => {
+export const shouldWarm = (provider: TwinnyProvider): boolean => 
+{
   if (LOADS_ON_DEMAND.has(provider.provider)) return true
   if (provider.provider !== API_PROVIDERS.OpenAICompatible) return false
   return LOOPBACK.test((provider.apiHostname || "localhost").trim())
@@ -42,7 +43,8 @@ const modelKey = (provider: TwinnyProvider) =>
  * (or after lunch) waits for all of it. An empty prompt with a one-token
  * cap makes the server load the model and answer at once.
  */
-export class ModelWarmer {
+export class ModelWarmer 
+{
   private _lastUse = new Map<string, number>()
   private _inFlight: string | undefined
 
@@ -52,15 +54,18 @@ export class ModelWarmer {
     private readonly _send: (provider: TwinnyProvider, keepAlive?: string) => Promise<void> =
       sendWarmUp,
     private readonly _now: () => number = Date.now
-  ) {}
+  ) 
+{}
 
   /** A real request just went to this model; it is warm for a while. */
-  public touch(provider: TwinnyProvider) {
+  public touch(provider: TwinnyProvider) 
+{
     this._lastUse.set(modelKey(provider), this._now())
   }
 
   /** Warms the active completion model, unless it is warm already. */
-  public async warm(reason: string): Promise<void> {
+  public async warm(reason: string): Promise<void> 
+{
     const provider = this._getProvider()
     if (!provider?.modelName || !shouldWarm(provider)) return
     const key = modelKey(provider)
@@ -70,23 +75,30 @@ export class ModelWarmer {
 
     this._inFlight = key
     const started = this._now()
-    try {
+    try 
+{
       await this._send(provider, this._keepAlive())
       this.touch(provider)
       logger.debug(`Warmed ${provider.modelName} (${reason}) in ${this._now() - started}ms`)
-    } catch (error) {
+    }
+ catch (error) 
+{
       // The next completion reports a server that is down; this stays quiet.
       logger.debug(`Warm-up of ${provider.modelName} skipped: ${error}`)
-    } finally {
+    }
+ finally 
+{
       this._inFlight = undefined
     }
   }
 }
 
-const sendWarmUp = async (provider: TwinnyProvider, keepAlive?: string) => {
+const sendWarmUp = async (provider: TwinnyProvider, keepAlive?: string) => 
+{
   const abort = new AbortController()
   const timeout = setTimeout(() => abort.abort(), WARM_TIMEOUT_MS)
-  try {
+  try 
+{
     const chunks = resolveInferenceProvider(provider).fim(
       {
         model: provider.modelName,
@@ -100,7 +112,9 @@ const sendWarmUp = async (provider: TwinnyProvider, keepAlive?: string) => {
       { signal: abort.signal }
     )
     for await (const chunk of chunks) void chunk
-  } finally {
+  }
+ finally 
+{
     clearTimeout(timeout)
   }
 }

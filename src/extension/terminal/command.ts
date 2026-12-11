@@ -17,7 +17,8 @@ export interface ShellCommandRequest {
 }
 
 /** The one-shot prompt: everything a small model needs, nothing it does not. */
-export const buildShellCommandPrompt = (input: ShellCommandRequest): string => {
+export const buildShellCommandPrompt = (input: ShellCommandRequest): string => 
+{
   const parts = [
     `Write a single ${input.shell} command line for ${input.platform} that does the following:`,
     input.request.trim(),
@@ -29,7 +30,8 @@ export const buildShellCommandPrompt = (input: ShellCommandRequest): string => {
     "- Never include commands that delete or overwrite data unless the request asks for exactly that."
   ]
   if (input.cwd) parts.push(`- The working directory is ${input.cwd}.`)
-  if (input.previous?.commandLine) {
+  if (input.previous?.commandLine) 
+{
     parts.push(
       "",
       "For reference, the previous command in this terminal was:",
@@ -42,7 +44,8 @@ export const buildShellCommandPrompt = (input: ShellCommandRequest): string => {
   return parts.join("\n")
 }
 
-const shellName = () => {
+const shellName = () => 
+{
   const shell = process.env.SHELL || os.userInfo().shell || ""
   if (os.platform() === "win32") return "PowerShell"
   return shell.split(/[\\/]/).pop() || "sh"
@@ -55,7 +58,8 @@ const shellName = () => {
 export const runDescribedCommand = async (
   chat: Chat,
   history: TerminalHistory
-) => {
+) => 
+{
   const request = await window.showInputBox({
     title: "Twinny: describe the command",
     prompt: "What do you want to run? Twinny writes the command and shows it before running anything.",
@@ -80,7 +84,8 @@ export const runDescribedCommand = async (
     () => chat.generateSimpleCompletion(prompt)
   )
   const command = reply ? extractShellCommand(reply) : ""
-  if (!command) {
+  if (!command) 
+{
     window.showErrorMessage("Twinny could not come up with a command for that.")
     return
   }

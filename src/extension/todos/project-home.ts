@@ -56,7 +56,8 @@ export const localRootsOf = (folders: readonly WorkspaceFolderLocation[]): strin
  * user's home like the allowed-path setting does. It is a storage location, not
  * a permission: it never names a path a tool may reach.
  */
-export const validatedProjectHome = (configured: string | undefined, home = os.homedir()): string | undefined => {
+export const validatedProjectHome = (configured: string | undefined, home = os.homedir()): string | undefined => 
+{
   const value = configured?.trim()
   if (!value) return undefined
   const expanded = value === "~" ? home : /^[~][\\/]/.test(value) ? path.resolve(path.join(home, value.slice(1))) : path.resolve(value)
@@ -71,18 +72,21 @@ export const validatedProjectHome = (configured: string | undefined, home = os.h
  * path-sorted first local root. That last fallback is deterministic but depends
  * on folder membership, so adding or removing a folder can change it.
  */
-export const resolveProjectHome = (input: ProjectHomeInput): string => {
+export const resolveProjectHome = (input: ProjectHomeInput): string => 
+{
   const configured = validatedProjectHome(input.projectHome)
   if (configured) return configured
   const roots = localRootsOf(input.folders)
-  if (roots.length === 0) {
+  if (roots.length === 0) 
+{
     const scheme = input.folders[0]?.scheme
     throw new Error(scheme
       ? `Twinny TODO storage needs a local project folder, not a "${scheme}" folder`
       : `Twinny TODO storage needs an open project folder to create ${PROJECT_TODO_DIRECTORY}/${PROJECT_TODO_DATABASE_NAME}`)
   }
   if (roots.length === 1) return roots[0]
-  if (input.workspaceFile && path.posix.extname(toPosixPath(input.workspaceFile)) === ".code-workspace") {
+  if (input.workspaceFile && path.posix.extname(toPosixPath(input.workspaceFile)) === ".code-workspace") 
+{
     return toPosixPath(path.dirname(toPosixPath(input.workspaceFile)))
   }
   return roots[0]
@@ -92,7 +96,8 @@ export const resolveProjectHome = (input: ProjectHomeInput): string => {
 export const rootLabelOf = (locator: string): string => toPosixPath(locator).split("/").filter(Boolean).pop() ?? "filesystem"
 
 /** The project database location for a window: the home, every local root to register, and the file itself. */
-export const projectTodoStorageOf = (input: ProjectHomeInput): ProjectTodoStorage => {
+export const projectTodoStorageOf = (input: ProjectHomeInput): ProjectTodoStorage => 
+{
   const home = resolveProjectHome(input)
   return { home, roots: localRootsOf(input.folders), databasePath: path.posix.join(home, PROJECT_TODO_DIRECTORY, PROJECT_TODO_DATABASE_NAME) }
 }

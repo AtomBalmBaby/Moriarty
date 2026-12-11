@@ -2,8 +2,10 @@ import * as assert from "assert"
 
 import { formatCount, formatMs, redact } from "../../common/logger"
 
-suite("Logger", () => {
-  test("keys and bearer tokens never reach the log", () => {
+suite("Logger", () => 
+{
+  test("keys and bearer tokens never reach the log", () => 
+{
     assert.strictEqual(
       redact("Authorization: Bearer sk-abc.123_xyz done"),
       "Authorization: Bearer *** done"
@@ -17,7 +19,8 @@ suite("Logger", () => {
     assert.strictEqual(redact("nothing secret here"), "nothing secret here")
   })
 
-  test("durations and counts read at a glance", () => {
+  test("durations and counts read at a glance", () => 
+{
     assert.strictEqual(formatMs(840), "840ms")
     assert.strictEqual(formatMs(1234), "1.2s")
     assert.strictEqual(formatCount(840), "840")

@@ -82,7 +82,8 @@ export const inferenceProgressSignature = (snapshot: InferenceProgressSnapshot):
     snapshot.providerError ?? ""
   ].join("|")
 
-const monotonicNow = () => {
+const monotonicNow = () => 
+{
   const perf = globalThis.performance
   return typeof perf?.now === "function" ? perf.now() : Date.now()
 }
@@ -92,7 +93,8 @@ const validCount = (value: unknown): number | undefined =>
     ? Math.floor(value)
     : undefined
 
-export class InferenceProgressTracker {
+export class InferenceProgressTracker 
+{
   private phase: InferencePhase
   private processedPromptTokens?: number
   private totalPromptTokens?: number
@@ -118,14 +120,16 @@ export class InferenceProgressTracker {
   constructor(
     private readonly identity: InferenceProgressIdentity,
     private readonly clock: () => number = monotonicNow
-  ) {
+  ) 
+{
     this.startedMs = clock()
     this.lastConfirmedProgressMs = this.startedMs
     this.lastProviderCommunicationMs = this.startedMs
     this.phase = "connecting"
   }
 
-  beginRequest(requestIdentity: InferenceProgressIdentity): void {
+  beginRequest(requestIdentity: InferenceProgressIdentity): void 
+{
     Object.assign(this.identity, requestIdentity)
     this.phase = "connecting"
     this.processedPromptTokens = undefined
@@ -148,7 +152,8 @@ export class InferenceProgressTracker {
     this.lastProviderCommunicationMs = this.clock()
   }
 
-  setPhase(phase: InferencePhase): boolean {
+  setPhase(phase: InferencePhase): boolean 
+{
     if (this.phase === phase) return false
     const previous = this.phase
     this.phase = phase
@@ -157,17 +162,20 @@ export class InferenceProgressTracker {
       previous !== "cancelled" &&
       previous !== "failed" &&
       phase !== "waiting-for-telemetry"
-    ) {
+    ) 
+{
       this.lastConfirmedProgressMs = this.clock()
     }
     return true
   }
 
-  communicate(): void {
+  communicate(): void 
+{
     this.lastProviderCommunicationMs = this.clock()
   }
 
-  applyPromptProgress(sample: InferencePromptProgressSample): boolean {
+  applyPromptProgress(sample: InferencePromptProgressSample): boolean 
+{
     const now = this.clock()
     this.lastProviderCommunicationMs = now
     this.telemetryAvailable = true
@@ -183,7 +191,8 @@ export class InferenceProgressTracker {
       time !== undefined &&
       this.previousPromptTimeMs !== undefined &&
       time < this.previousPromptTimeMs
-    ) {
+    ) 
+{
       const bothCountersReset =
         this.processedPromptTokens !== undefined &&
         this.totalPromptTokens !== undefined &&
@@ -216,29 +225,38 @@ export class InferenceProgressTracker {
       typeof sample.processingRate === "number" &&
       Number.isFinite(sample.processingRate) &&
       sample.processingRate >= 0
-    ) {
+    ) 
+{
       this.processingRate = sample.processingRate
-    } else if (time !== undefined && time > 0) {
+    }
+ else if (time !== undefined && time > 0) 
+{
       const reset =
         this.previousPromptTimeMs !== undefined &&
         time < this.previousPromptTimeMs
-      if (reset) {
+      if (reset) 
+{
         this.processingRate = effectiveProcessed / (time / 1000)
-      } else if (
+      }
+ else if (
         this.previousEffectivePromptProcessed !== undefined &&
         this.previousEffectivePromptTimeMs !== undefined &&
         effectiveProcessed > this.previousEffectivePromptProcessed &&
         time > this.previousEffectivePromptTimeMs
-      ) {
+      ) 
+{
         const processedDelta = effectiveProcessed - this.previousEffectivePromptProcessed
         const timeDeltaMs = time - this.previousEffectivePromptTimeMs
-        if (processedDelta > 0 && timeDeltaMs > 0) {
+        if (processedDelta > 0 && timeDeltaMs > 0) 
+{
           this.processingRate = processedDelta / (timeDeltaMs / 1000)
         }
-      } else if (
+      }
+ else if (
         this.previousEffectivePromptProcessed === undefined &&
         effectiveProcessed > 0
-      ) {
+      ) 
+{
         this.processingRate = effectiveProcessed / (time / 1000)
       }
     }
@@ -246,41 +264,51 @@ export class InferenceProgressTracker {
     this.previousEffectivePromptTimeMs = time
 
     this.phase = "prefilling"
-    if (processedChanged || !countersEqual) {
+    if (processedChanged || !countersEqual) 
+{
       this.lastConfirmedProgressMs = now
       return true
     }
     return false
   }
 
-  fallbackActivity(activity: "reasoning" | "response" | "tool-call", toolName?: string, toolNames?: readonly string[]): boolean {
+  fallbackActivity(activity: "reasoning" | "response" | "tool-call", toolName?: string, toolNames?: readonly string[]): boolean 
+{
     const now = this.clock()
     this.lastProviderCommunicationMs = now
     // Prefill throughput belongs only to the prefill phase. It must not be
     // carried into reasoning or generation status.
     this.processingRate = undefined
-    if (activity === "reasoning") {
+    if (activity === "reasoning") 
+{
       this.phase = "thinking"
-    } else if (activity === "tool-call") {
+    }
+ else if (activity === "tool-call") 
+{
       this.phase = "generating-tool-call"
       this.toolCallName = toolName
       this.toolCallNames = toolNames?.length ? [...toolNames] : toolName ? [toolName] : undefined
-    } else {
+    }
+ else 
+{
       this.phase = "generating-response"
     }
     this.lastConfirmedProgressMs = now
     return true
   }
 
-  recordUsage(completionTokens?: number, reasoningTokens?: number): boolean {
+  recordUsage(completionTokens?: number, reasoningTokens?: number): boolean 
+{
     let changed = false
     const completion = validCount(completionTokens)
-    if (completion !== undefined && completion !== this.generatedOutputTokens) {
+    if (completion !== undefined && completion !== this.generatedOutputTokens) 
+{
       this.generatedOutputTokens = completion
       changed = true
     }
     const reasoning = validCount(reasoningTokens)
-    if (reasoning !== undefined && reasoning !== this.reasoningTokens) {
+    if (reasoning !== undefined && reasoning !== this.reasoningTokens) 
+{
       this.reasoningTokens = reasoning
       changed = true
     }
@@ -293,27 +321,33 @@ export class InferenceProgressTracker {
     toolCallTokens?: number,
     toolNames?: readonly string[],
     preparations?: readonly { id: string; name: string; arguments: string }[]
-  ): boolean {
+  ): boolean 
+{
     let changed = false
     this.phase = "generating-tool-call"
     const names = toolNames?.filter((name) => !!name)
-    if (names?.length && JSON.stringify(names) !== JSON.stringify(this.toolCallNames)) {
+    if (names?.length && JSON.stringify(names) !== JSON.stringify(this.toolCallNames)) 
+{
       this.toolCallNames = [...names]
       changed = true
     }
-    if (toolName && toolName !== this.toolCallName) {
+    if (toolName && toolName !== this.toolCallName) 
+{
       this.toolCallName = toolName
       changed = true
     }
-    if (preparations?.length) {
+    if (preparations?.length) 
+{
       const next = preparations.filter((call) => !!call.name).map((call) => ({ id: call.id, name: call.name, arguments: call.arguments }))
-      if (JSON.stringify(next) !== JSON.stringify(this.toolCallPreparations)) {
+      if (JSON.stringify(next) !== JSON.stringify(this.toolCallPreparations)) 
+{
         this.toolCallPreparations = next
         changed = true
       }
     }
     const tokens = validCount(toolCallTokens)
-    if (tokens !== undefined && tokens !== this.toolCallTokens) {
+    if (tokens !== undefined && tokens !== this.toolCallTokens) 
+{
       this.toolCallTokens = tokens
       changed = true
     }
@@ -321,27 +355,31 @@ export class InferenceProgressTracker {
     return changed
   }
 
-  providerError(message: string): void {
+  providerError(message: string): void 
+{
     this.providerFailure = message.slice(0, 500)
     this.completion = "failed"
     this.phase = "failed"
     this.endedMs ??= this.clock()
   }
 
-  complete(): void {
+  complete(): void 
+{
     this.completion = "completed"
     this.phase = "completed"
     this.lastConfirmedProgressMs = this.clock()
     this.endedMs ??= this.lastConfirmedProgressMs
   }
 
-  cancel(): void {
+  cancel(): void 
+{
     this.completion = "cancelled"
     this.phase = "cancelled"
     this.endedMs ??= this.clock()
   }
 
-  snapshot(): InferenceProgressSnapshot {
+  snapshot(): InferenceProgressSnapshot 
+{
     const now = this.clock()
     return {
       ...this.identity,
@@ -369,11 +407,13 @@ export class InferenceProgressTracker {
       ...(this.providerFailure !== undefined ? { providerError: this.providerFailure } : {})
     }
   }
-  get lastConfirmedProgress(): number {
+  get lastConfirmedProgress(): number 
+{
     return this.lastConfirmedProgressMs
   }
 
-  get elapsedMs(): number {
+  get elapsedMs(): number 
+{
     return Math.max(0, this.clock() - this.startedMs)
   }
 }
@@ -388,11 +428,13 @@ export interface EffectivePrefillProgress {
 /** Applies the provider cache semantics without estimating from elapsed time. */
 export const effectivePrefillProgress = (
   snapshot: InferenceProgressSnapshot
-): EffectivePrefillProgress => {
+): EffectivePrefillProgress => 
+{
   const processed = validCount(snapshot.processedPromptTokens)
   const total = validCount(snapshot.totalPromptTokens)
   const cached = validCount(snapshot.cachedPromptTokens) ?? 0
-  if (processed === undefined || total === undefined || total <= 0) {
+  if (processed === undefined || total === undefined || total <= 0) 
+{
     return { processed: 0, total: 0, cached, percentage: 0 }
   }
   const effectiveProcessed = Math.max(0, processed - cached)

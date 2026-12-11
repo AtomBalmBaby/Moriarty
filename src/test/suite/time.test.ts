@@ -10,8 +10,10 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
-suite("Time helpers", () => {
-  test("relative time reads naturally at each scale", () => {
+suite("Time helpers", () => 
+{
+  test("relative time reads naturally at each scale", () => 
+{
     const now = Date.UTC(2026, 8, 7, 12, 0, 0)
     assert.strictEqual(formatRelativeTime(now - 10_000, now), "just now")
     assert.strictEqual(formatRelativeTime(now - 5 * MINUTE, now), "5 min ago")
@@ -20,7 +22,8 @@ suite("Time helpers", () => {
     assert.ok(/\d/.test(formatRelativeTime(now - 30 * DAY, now)))
   })
 
-  test("buckets timestamps by calendar day, not by 24h windows", () => {
+  test("buckets timestamps by calendar day, not by 24h windows", () => 
+{
     const now = new Date(2026, 8, 7, 1, 0, 0).getTime() // 01:00 local
     assert.strictEqual(getDateBucket(now - 30 * MINUTE, now), "today")
     // Two hours ago was before midnight, so it is yesterday.
@@ -30,7 +33,8 @@ suite("Time helpers", () => {
     assert.strictEqual(getDateBucket(undefined, now), "older")
   })
 
-  test("durations", () => {
+  test("durations", () => 
+{
     assert.strictEqual(formatDuration(42_000), "42s")
     assert.strictEqual(formatDuration(65_000), "1m 05s")
   })

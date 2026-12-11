@@ -23,7 +23,8 @@ export const applyTodoSnapshot = <T extends Pick<TodoListSnapshot, "id" | "conve
   activeConversationId: string | undefined,
   current: T | undefined,
   next: T
-): T | undefined => {
+): T | undefined => 
+{
   if (next.conversationId !== activeConversationId) return current
   return isStaleTodoSnapshot(current, next) ? current : next
 }

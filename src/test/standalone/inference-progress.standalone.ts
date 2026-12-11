@@ -21,12 +21,15 @@ import {
 import type { ExtensionBridge } from "../../extension/messaging/bridge"
 import { GenerationMonitor } from "../../extension/tools/loop"
 
-test("direct chat generation forwards prompt progress to the chat bridge", async () => {
+test("direct chat generation forwards prompt progress to the chat bridge", async () => 
+{
   const progress: Array<{ phase: string; processed?: number; total?: number; cached?: number }> = []
   const completions: string[] = []
   const bridge = {
-    emit: (type: string, data?: unknown) => {
-      if (type === "twinny-on-completion" && data && typeof data === "object" && "content" in data) {
+    emit: (type: string, data?: unknown) => 
+{
+      if (type === "twinny-on-completion" && data && typeof data === "object" && "content" in data) 
+{
         const content = (data as { content?: unknown }).content
         if (typeof content === "string") completions.push(content)
       }
@@ -43,7 +46,8 @@ test("direct chat generation forwards prompt progress to the chat bridge", async
   const inference = {
     id: "strata-test",
     capabilities: () => ["chat" as const],
-    async *chat() {
+    async *chat() 
+{
       yield {
         content: "",
         promptProgress: { processed: 512, total: 11877, cache: 0, timeMs: 2000 }
@@ -83,7 +87,8 @@ test("direct chat generation forwards prompt progress to the chat bridge", async
   assert.equal(completions.at(-1), "Now I will continue.")
 })
 
-test("reasoning-to-content transitions preserve the first commentary character across fragments", () => {
+test("reasoning-to-content transitions preserve the first commentary character across fragments", () => 
+{
   const extracted = getThinkingMessage("<thinking>Inspecting</thinking>Now I will write.")
   assert.equal(extracted.thinking, "Inspecting")
   assert.equal(extracted.message, "Now I will write.")
@@ -103,7 +108,8 @@ test("reasoning-to-content transitions preserve the first commentary character a
   assert.equal(fragments.join(""), "Now I will continue.")
 })
 
-test("unchanged inference snapshots share one UI signature", () => {
+test("unchanged inference snapshots share one UI signature", () => 
+{
   const tracker = new InferenceProgressTracker({
     requestId: "request-a",
     providerId: "strata",
@@ -121,7 +127,8 @@ test("unchanged inference snapshots share one UI signature", () => {
   assert.notEqual(inferenceProgressSignature(first), inferenceProgressSignature(changed))
 })
 
-test("derived elapsed timestamps do not change the unchanged-snapshot signature", () => {
+test("derived elapsed timestamps do not change the unchanged-snapshot signature", () => 
+{
   const tracker = new InferenceProgressTracker({ requestId: "signature-clock" }, () => 1000)
   tracker.setPhase("thinking")
   const first = tracker.snapshot()
@@ -134,7 +141,8 @@ test("derived elapsed timestamps do not change the unchanged-snapshot signature"
   assert.equal(inferenceProgressSignature(first), inferenceProgressSignature(copyWithElapsed))
 })
 
-test("Strata-compatible streaming asks for structured prompt progress", () => {
+test("Strata-compatible streaming asks for structured prompt progress", () => 
+{
   const provider: TwinnyProvider = {
     id: "strata-test",
     label: "Strata",
@@ -149,7 +157,8 @@ test("Strata-compatible streaming asks for structured prompt progress", () => {
   assert.equal((body as unknown as { return_progress?: boolean }).return_progress, true)
 })
 
-test("OpenAI-compatible SDK chunks preserve prompt_progress", async () => {
+test("OpenAI-compatible SDK chunks preserve prompt_progress", async () => 
+{
   const provider: TwinnyProvider = {
     id: "strata-test",
     label: "Compatible server",
@@ -163,7 +172,8 @@ test("OpenAI-compatible SDK chunks preserve prompt_progress", async () => {
   const client = {
     chat: {
       completions: {
-        create: async () => (async function* () {
+        create: async () => (async function* () 
+{
           yield {
             choices: [{ index: 0, delta: {}, finish_reason: null }],
             prompt_progress: {
@@ -190,7 +200,8 @@ test("OpenAI-compatible SDK chunks preserve prompt_progress", async () => {
   for await (const chunk of fluencyChat(client as never, provider, {
     model: provider.modelName,
     messages: [{ role: "user", content: "Read this." }]
-  })) {
+  })) 
+{
     if (chunk.promptProgress) chunks.push(chunk)
   }
   assert.equal(chunks.length, 2)
@@ -202,7 +213,8 @@ test("OpenAI-compatible SDK chunks preserve prompt_progress", async () => {
   })
 })
 
-test("a 1500-second prefill remains healthy while prompt counters advance", () => {
+test("a 1500-second prefill remains healthy while prompt counters advance", () => 
+{
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "prefill-1500" }, () => now)
   const monitor = new GenerationMonitor(
@@ -210,14 +222,16 @@ test("a 1500-second prefill remains healthy while prompt counters advance", () =
     () => now,
     tracker
   )
-  for (let elapsed = 0; elapsed <= 1501_000; elapsed += 100_000) {
+  for (let elapsed = 0; elapsed <= 1501_000; elapsed += 100_000) 
+{
     now = elapsed
     monitor.progress(1000 + elapsed / 1000, 308342, 0, elapsed)
     assert.equal(monitor.exceeded(), undefined)
   }
 })
 
-test("a prefill lasting more than 7200 seconds is not cancelled by progress", () => {
+test("a prefill lasting more than 7200 seconds is not cancelled by progress", () => 
+{
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "prefill-7201" }, () => now)
   const monitor = new GenerationMonitor(
@@ -225,14 +239,16 @@ test("a prefill lasting more than 7200 seconds is not cancelled by progress", ()
     () => now,
     tracker
   )
-  for (let elapsed = 0; elapsed <= 7201_000; elapsed += 60_000) {
+  for (let elapsed = 0; elapsed <= 7201_000; elapsed += 60_000) 
+{
     now = elapsed
     monitor.progress(elapsed / 1000, 7201, 0, elapsed)
     assert.equal(monitor.exceeded(), undefined)
   }
 })
 
-test("the 308342-token incident state at 308337 makes no watchdog stall", () => {
+test("the 308342-token incident state at 308337 makes no watchdog stall", () => 
+{
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "incident" }, () => now)
   const monitor = new GenerationMonitor(
@@ -250,7 +266,8 @@ test("the 308342-token incident state at 308337 makes no watchdog stall", () => 
   assert.ok(Math.abs(effective.percentage - 99.52516524216429) < 0.0001)
 })
 
-test("unchanged prompt counters are not progress", () => {
+test("unchanged prompt counters are not progress", () => 
+{
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "same" }, () => now)
   const monitor = new GenerationMonitor(
@@ -266,7 +283,8 @@ test("unchanged prompt counters are not progress", () => {
   assert.equal(monitor.exceeded()?.reason, "no_progress")
 })
 
-test("successful unchanged telemetry polls do not reset inactivity", () => {
+test("successful unchanged telemetry polls do not reset inactivity", () => 
+{
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "poll" }, () => now)
   const monitor = new GenerationMonitor(
@@ -276,7 +294,8 @@ test("successful unchanged telemetry polls do not reset inactivity", () => {
   )
   now = 1000
   monitor.progress(20, 100, 0, 1000)
-  for (let second = 2; second <= 9; second++) {
+  for (let second = 2; second <= 9; second++) 
+{
     now = second * 1000
     tracker.communicate()
     assert.equal(monitor.progress(20, 100, 0, second * 1000), false)
@@ -285,7 +304,8 @@ test("successful unchanged telemetry polls do not reset inactivity", () => {
   assert.equal(monitor.exceeded()?.reason, "no_progress")
 })
 
-test("SSE keepalives are not computational progress", () => {
+test("SSE keepalives are not computational progress", () => 
+{
   let now = 0
   const monitor = new GenerationMonitor(
     { maxDurationSeconds: 0, noProgressSeconds: 5, maxOutputTokens: 0 },
@@ -295,7 +315,8 @@ test("SSE keepalives are not computational progress", () => {
   assert.equal(monitor.exceeded()?.reason, "no_progress")
 })
 
-test("progress from an unrelated request cannot advance this watchdog", () => {
+test("progress from an unrelated request cannot advance this watchdog", () => 
+{
   let now = 0
   const own = new InferenceProgressTracker({ requestId: "own" }, () => now)
   const other = new InferenceProgressTracker({ requestId: "other" }, () => now)
@@ -312,7 +333,8 @@ test("progress from an unrelated request cannot advance this watchdog", () => {
   assert.equal(monitor.exceeded()?.reason, "no_progress")
 })
 
-test("unavailable telemetry remains explicitly unavailable", () => {
+test("unavailable telemetry remains explicitly unavailable", () => 
+{
   const tracker = new InferenceProgressTracker({ requestId: "unknown" }, () => 0)
   const snapshot = tracker.snapshot()
   assert.equal(snapshot.telemetryAvailable, false)
@@ -321,7 +343,8 @@ test("unavailable telemetry remains explicitly unavailable", () => {
   assert.equal(snapshot.cachedPromptTokens, undefined)
 })
 
-test("interrupted and restored telemetry can resume without stale values", () => {
+test("interrupted and restored telemetry can resume without stale values", () => 
+{
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "resume" }, () => now)
   now = 1000
@@ -334,7 +357,8 @@ test("interrupted and restored telemetry can resume without stale values", () =>
   assert.equal(tracker.snapshot().processedPromptTokens, 150)
 })
 
-test("stale and out-of-order telemetry are ignored", () => {
+test("stale and out-of-order telemetry are ignored", () => 
+{
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "ordered" }, () => now)
   now = 1000
@@ -344,7 +368,8 @@ test("stale and out-of-order telemetry are ignored", () => {
   assert.equal(tracker.snapshot().processedPromptTokens, 100)
 })
 
-test("later tool-loop requests keep the logical operation start time", () => {
+test("later tool-loop requests keep the logical operation start time", () => 
+{
   let now = 1000
   const tracker = new InferenceProgressTracker({ requestId: "request-1" }, () => now)
   tracker.beginRequest({ requestId: "request-1", providerId: "strata" })
@@ -356,7 +381,8 @@ test("later tool-loop requests keep the logical operation start time", () => {
   assert.equal(snapshot.requestId, "request-2")
 })
 
-test("beginning a later tool-loop request restarts prompt progress for that round", () => {
+test("beginning a later tool-loop request restarts prompt progress for that round", () => 
+{
   let now = 1000
   const tracker = new InferenceProgressTracker({
     requestId: "request-1",
@@ -382,7 +408,8 @@ test("beginning a later tool-loop request restarts prompt progress for that roun
   assert.equal(tracker.snapshot().totalPromptTokens, 6052)
 })
 
-test("legitimate prompt counter resets are accepted after a provider round", () => {
+test("legitimate prompt counter resets are accepted after a provider round", () => 
+{
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "reset" }, () => now)
   now = 1000
@@ -394,7 +421,8 @@ test("legitimate prompt counter resets are accepted after a provider round", () 
   assert.equal(tracker.snapshot().cachedPromptTokens, 0)
 })
 
-test("prefill to generation is a phase transition with progress", () => {
+test("prefill to generation is a phase transition with progress", () => 
+{
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "transition" }, () => now)
   now = 1000
@@ -411,7 +439,8 @@ test("prefill to generation is a phase transition with progress", () => {
   assert.equal(tracker.snapshot().processingRate, undefined)
 })
 
-test("cached prompt accounting subtracts the provider-reported reuse prefix", () => {
+test("cached prompt accounting subtracts the provider-reported reuse prefix", () => 
+{
   const progress = effectivePrefillProgress({
     phase: "prefilling",
     processedPromptTokens: 307289,
@@ -428,7 +457,8 @@ test("cached prompt accounting subtracts the provider-reported reuse prefix", ()
   assert.equal(progress.percentage, 0)
 })
 
-test("chat status formats provider prefill without inventing unknown totals", () => {
+test("chat status formats provider prefill without inventing unknown totals", () => 
+{
   const status = formatInferenceProgressStatus({
     phase: "prefilling",
     processedPromptTokens: 5632,
@@ -454,7 +484,8 @@ test("chat status formats provider prefill without inventing unknown totals", ()
   assert.equal(unknown, "Waiting for model output · Provider progress unavailable")
 })
 
-test("Copilot continuation phases have distinct live and text statuses", () => {
+test("Copilot continuation phases have distinct live and text statuses", () => 
+{
   const base = {
     requestId: "continuation-request",
     lastConfirmedProgressMs: 1000,
@@ -509,7 +540,8 @@ test("Copilot continuation phases have distinct live and text statuses", () => {
   assert.equal(timeout.kind, "waiting")
 })
 
-test("unified live status maps real telemetry and omits unavailable fields", () => {
+test("unified live status maps real telemetry and omits unavailable fields", () => 
+{
   const prefill = liveOperationStatusFromInference({
     requestId: "request-prefill",
     phase: "prefilling",
@@ -586,7 +618,8 @@ test("unified live status maps real telemetry and omits unavailable fields", () 
   assert.equal(unknown.processingRate, undefined)
 })
 
-test("live operation timer belongs to operation lifecycle across telemetry and remount", () => {
+test("live operation timer belongs to operation lifecycle across telemetry and remount", () => 
+{
   const timer = new LiveOperationTimer()
   const first = timer.elapsed("operation-a", 1000, 1000)
   assert.equal(first, 0)
@@ -597,7 +630,8 @@ test("live operation timer belongs to operation lifecycle across telemetry and r
   assert.equal(timer.elapsed("operation-b", 9000, 9000), 0)
 })
 
-test("live operation timer maps missing telemetry and equivalent operation representations to one clock", () => {
+test("live operation timer maps missing telemetry and equivalent operation representations to one clock", () => 
+{
   const timer = new LiveOperationTimer()
   timer.start("logical-operation", 5000)
   assert.equal(timer.elapsed("logical-operation", 7000), 2000)
@@ -606,7 +640,8 @@ test("live operation timer maps missing telemetry and equivalent operation repre
   assert.equal(timer.elapsed("logical-operation", 30_000, 5000, 15_000), 10_000)
 })
 
-test("ETA uses stable seconds, minutes and hours instead of coarse upward estimates", () => {
+test("ETA uses stable seconds, minutes and hours instead of coarse upward estimates", () => 
+{
   const snapshot = {
     phase: "prefilling" as const,
     processedPromptTokens: 100,
@@ -624,7 +659,8 @@ test("ETA uses stable seconds, minutes and hours instead of coarse upward estima
   assert.match(formatInferenceProgressStatus({ ...snapshot, processingRate: 0.2 }, 2000), /ETA 1h 15m/)
 })
 
-test("provider-bound serialization identifies the exact message or request field that differs", () => {
+test("provider-bound serialization identifies the exact message or request field that differs", () => 
+{
   const previous = {
     messages: [
       { role: "system", content: "Stable instructions" },
@@ -665,7 +701,8 @@ test("provider-bound serialization identifies the exact message or request field
   })
 })
 
-test("processing rate uses each prompt interval instead of the cumulative average", () => {
+test("processing rate uses each prompt interval instead of the cumulative average", () => 
+{
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "rate" }, () => now)
   now = 1000
@@ -678,7 +715,8 @@ test("processing rate uses each prompt interval instead of the cumulative averag
   assert.equal(tracker.snapshot().processingRate, 100)
 })
 
-test("unknown or invalid totals remain unknown", () => {
+test("unknown or invalid totals remain unknown", () => 
+{
   const now = 0
   const tracker = new InferenceProgressTracker({ requestId: "invalid" }, () => now)
   assert.equal(tracker.applyPromptProgress({ processed: 100, total: 50, cached: 0, timeMs: 1000 }), false)
@@ -687,7 +725,8 @@ test("unknown or invalid totals remain unknown", () => {
   assert.equal(tracker.snapshot().totalPromptTokens, undefined)
 })
 
-test("disabled inactivity timeout never stalls", () => {
+test("disabled inactivity timeout never stalls", () => 
+{
   let now = 0
   const monitor = new GenerationMonitor(
     { maxDurationSeconds: 0, noProgressSeconds: 0, maxOutputTokens: 0 },
@@ -697,7 +736,8 @@ test("disabled inactivity timeout never stalls", () => {
   assert.equal(monitor.exceeded(), undefined)
 })
 
-test("disabled maximum duration remains independent of inactivity", () => {
+test("disabled maximum duration remains independent of inactivity", () => 
+{
   let now = 0
   const monitor = new GenerationMonitor(
     { maxDurationSeconds: 0, noProgressSeconds: 10, maxOutputTokens: 0 },
@@ -707,7 +747,8 @@ test("disabled maximum duration remains independent of inactivity", () => {
   assert.equal(monitor.exceeded()?.reason, "no_progress")
 })
 
-test("configured timeouts greater than 7200 seconds are retained", () => {
+test("configured timeouts greater than 7200 seconds are retained", () => 
+{
   let now = 0
   const monitor = new GenerationMonitor(
     { maxDurationSeconds: 72_001, noProgressSeconds: 99_999, maxOutputTokens: 0 },
@@ -717,7 +758,8 @@ test("configured timeouts greater than 7200 seconds are retained", () => {
   assert.equal(monitor.exceeded(), undefined)
 })
 
-test("very large timeout values are checked without a premature timer", () => {
+test("very large timeout values are checked without a premature timer", () => 
+{
   let now = 0
   const monitor = new GenerationMonitor(
     { maxDurationSeconds: Number.MAX_SAFE_INTEGER, noProgressSeconds: Number.MAX_SAFE_INTEGER, maxOutputTokens: 0 },
@@ -727,7 +769,8 @@ test("very large timeout values are checked without a premature timer", () => {
   assert.equal(monitor.exceeded(), undefined)
 })
 
-test("an explicit maximum duration is independent of advancing progress", () => {
+test("an explicit maximum duration is independent of advancing progress", () => 
+{
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "hard-limit" }, () => now)
   const monitor = new GenerationMonitor(
@@ -741,7 +784,8 @@ test("an explicit maximum duration is independent of advancing progress", () => 
   assert.equal(monitor.exceeded()?.reason, "duration_limit")
 })
 
-test("operation lifecycle timestamps continue through updates and stop on completion or cancellation", () => {
+test("operation lifecycle timestamps continue through updates and stop on completion or cancellation", () => 
+{
   let now = 1000
   const tracker = new InferenceProgressTracker({ requestId: "lifecycle" }, () => now)
   assert.equal(tracker.snapshot().startedAtMs, 1000)
@@ -767,7 +811,8 @@ test("operation lifecycle timestamps continue through updates and stop on comple
   assert.equal(cancelled.completion, "cancelled")
 })
 
-test("explicit cancellation is terminal without treating communication as progress", () => {
+test("explicit cancellation is terminal without treating communication as progress", () => 
+{
   const now = 0
   const tracker = new InferenceProgressTracker({ requestId: "cancelled" }, () => now)
   tracker.cancel()
@@ -777,7 +822,8 @@ test("explicit cancellation is terminal without treating communication as progre
   assert.equal(snapshot.completion, "cancelled")
 })
 
-test("non-telemetry streaming providers use only actual activity as fallback progress", () => {
+test("non-telemetry streaming providers use only actual activity as fallback progress", () => 
+{
   let now = 0
   const tracker = new InferenceProgressTracker({ requestId: "fallback" }, () => now)
   const monitor = new GenerationMonitor(

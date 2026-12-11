@@ -117,7 +117,8 @@ interface Rig {
   write: (file: string, content: string) => void
 }
 
-const withRig = async (settings: RigSettings, run: (rig: Rig) => Promise<void>): Promise<void> => {
+const withRig = async (settings: RigSettings, run: (rig: Rig) => Promise<void>): Promise<void> => 
+{
   const base = scratch("git-stage8-")
   const home = path.join(base, "home")
   fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
@@ -141,7 +142,8 @@ const withRig = async (settings: RigSettings, run: (rig: Rig) => Promise<void>):
   ground(repo, ["init", "-q"])
   ground(repo, ["config", "user.name", "T"])
   ground(repo, ["config", "user.email", "t@example.com"])
-  const write = (file: string, content: string): void => {
+  const write = (file: string, content: string): void => 
+{
     fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true })
     fs.writeFileSync(path.join(repo, file), content)
   }
@@ -152,13 +154,15 @@ const withRig = async (settings: RigSettings, run: (rig: Rig) => Promise<void>):
 
   const remote = settings.remote ? path.join(base, "remote.git") : undefined
   const branch = ground(repo, ["rev-parse", "--abbrev-ref", "HEAD"]).trim()
-  if (remote !== undefined) {
+  if (remote !== undefined) 
+{
     execFileSync("git", ["init", "-q", "--bare", remote], { cwd: base })
     ground(repo, ["remote", "add", "origin", remote])
     // The branch the send may publish to is one the remote already has; this stage never creates one.
     ground(repo, ["push", "-q", remote, `${branch}:refs/heads/${branch}`])
   }
-  if (remote !== undefined && settings.hookSleepSeconds !== undefined) {
+  if (remote !== undefined && settings.hookSleepSeconds !== undefined) 
+{
     const hook = path.join(remote, "hooks", "post-receive")
     fs.mkdirSync(path.dirname(hook), { recursive: true })
     fs.writeFileSync(hook, `#!/bin/sh\nsleep ${settings.hookSleepSeconds}\n`)
@@ -188,7 +192,8 @@ const withRig = async (settings: RigSettings, run: (rig: Rig) => Promise<void>):
   const store = new AccessStore(undefined, HOST)
   const view = new WorkspaceView(repo, [], undefined, [], [], () => store.grants().map((grant) => ({ root: grant.root, real: grant.real, scope: grant.scope })))
   const preflight = createAccessPreflight({ store, view, approve: async (prompt) => prompt.access === "write" ? { target: "exact", lifetime: "once" } : "deny" })
-  const decide = async () => {
+  const decide = async () => 
+{
     const reading = await source.effective()
     assert.ok(reading.state === "effective", JSON.stringify(reading))
     return decideGitCall(reading.reading, {}, readTaskRestrictions(settings.restrictions ?? {}))
@@ -210,7 +215,10 @@ const withRig = async (settings: RigSettings, run: (rig: Rig) => Promise<void>):
     access: preflight,
     decision: decide,
     durable,
-    sourceEvents: (event: unknown) => { sourceEvents.push(event as Json) },
+    sourceEvents: (event: unknown) => 
+{
+ sourceEvents.push(event as Json) 
+},
     observations: (call: { name: string; args: Record<string, unknown> }) => observations.get(`${call.name}:${JSON.stringify(call.args)}`),
     gitConfig: settings.gitConfig ?? { "user.name": "T", "user.email": "t@example.com" },
     hostInstruction: settings.hostInstruction,
@@ -219,7 +227,8 @@ const withRig = async (settings: RigSettings, run: (rig: Rig) => Promise<void>):
       restrictions: settings.restrictions ?? {},
       ...(settings.explicitChoice === undefined ? {} : { explicitChoice: settings.explicitChoice }),
       ...(settings.destination === undefined ? {} : { destination: settings.destination }),
-      approve: async (request: GitOperationRequest) => {
+      approve: async (request: GitOperationRequest) => 
+{
         asked.push(request.kind)
         if (settings.approve !== undefined) return await settings.approve(request)
         const decision = await decide()
@@ -230,7 +239,8 @@ const withRig = async (settings: RigSettings, run: (rig: Rig) => Promise<void>):
 
   const tools = workspaceTools(view, [], { access: preflight, gitCallDecision: decide, gitOptions: { ...optionsFor(conversation), transactions } })
 
-  const call = async (args: Json, invocationId: string, signal?: AbortSignal): Promise<ToolResult> => {
+  const call = async (args: Json, invocationId: string, signal?: AbortSignal): Promise<ToolResult> => 
+{
     const shape = { name: "git", args: args as Record<string, unknown> }
     const result = await tools.run(shape, { diagnostic: { requestId: invocationId, operationId: `exec-${invocationId}` }, ...(signal === undefined ? {} : { signal }) })
     if (!isRecordableToolResult(shape, result)) return result
@@ -242,7 +252,8 @@ const withRig = async (settings: RigSettings, run: (rig: Rig) => Promise<void>):
     return result
   }
 
-  try {
+  try 
+{
     await run({
       home,
       repo,
@@ -250,7 +261,8 @@ const withRig = async (settings: RigSettings, run: (rig: Rig) => Promise<void>):
       branch,
       tools,
       call,
-      note: (relative, pre, post, provenance = "native_edit", hunks) => {
+      note: (relative, pre, post, provenance = "native_edit", hunks) => 
+{
         const fact = index.note({
           conversationId: conversation,
           path: relative,
@@ -273,14 +285,17 @@ const withRig = async (settings: RigSettings, run: (rig: Rig) => Promise<void>):
       observations,
       write
     })
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(base, { recursive: true, force: true })
   }
 }
 
 /** The commit this suite made, read from git itself rather than from what the tool said. */
-const commitFromGit = (repo: string, sha: string): Json => {
+const commitFromGit = (repo: string, sha: string): Json => 
+{
   const raw = ground(repo, ["show", "--format=%H%x00%an <%ae>%x00%cn <%ce>%x00%T", "--no-patch", sha])
   const [shown, author, committer, tree] = raw.split("\u0000")
   return {
@@ -294,8 +309,10 @@ const commitFromGit = (repo: string, sha: string): Json => {
 }
 
 
-test("the legacy args contract and the real read-only git process still answer exactly as they did", async () => {
-  await withRig({}, async (rig) => {
+test("the legacy args contract and the real read-only git process still answer exactly as they did", async () => 
+{
+  await withRig({}, async (rig) => 
+{
     const before = stateOf(rig.repo)
     rig.write("b.ts", "what the session changed\n")
     const shown = ground(rig.repo, ["status", "--porcelain=v1", "-z"])
@@ -320,7 +337,8 @@ test("the legacy args contract and the real read-only git process still answer e
   })
 })
 
-test("what .gitignore and the team rules keep from the agent stay kept on both paths", async () => {
+test("what .gitignore and the team rules keep from the agent stay kept on both paths", async () => 
+{
   const base = scratch("git-stage8-hidden-")
   const repo = path.join(base, "repo")
   fs.mkdirSync(path.join(repo, "dist"), { recursive: true })
@@ -350,8 +368,10 @@ test("what .gitignore and the team rules keep from the agent stay kept on both p
   fs.rmSync(base, { recursive: true, force: true })
 })
 
-test("a clean baseline, an approved commit and a send to a local bare remote run end to end", async () => {
-  await withRig({ remote: true, plainCommit: "commit-and-push", human: { name: "Ada Human", email: "ada@example.com" }, approve: async () => true }, async (rig) => {
+test("a clean baseline, an approved commit and a send to a local bare remote run end to end", async () => 
+{
+  await withRig({ remote: true, plainCommit: "commit-and-push", human: { name: "Ada Human", email: "ada@example.com" }, approve: async () => true }, async (rig) => 
+{
     const before = stateOf(rig.repo)
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
@@ -394,11 +414,14 @@ test("a clean baseline, an approved commit and a send to a local bare remote run
   })
 })
 
-test("a dirty baseline keeps pre-existing work out of what this session may claim", async () => {
-  await withRig({ approve: async () => true, human: { name: "Ada Human", email: "ada@example.com" }, beforeCapture: (repo) => {
+test("a dirty baseline keeps pre-existing work out of what this session may claim", async () => 
+{
+  await withRig({ approve: async () => true, human: { name: "Ada Human", email: "ada@example.com" }, beforeCapture: (repo) => 
+{
     fs.writeFileSync(path.join(repo, "b.ts"), "the human's staged work\n")
     ground(repo, ["add", "b.ts"])
-  } }, async (rig) => {
+  } }, async (rig) => 
+{
     const before = stateOf(rig.repo)
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
@@ -422,8 +445,10 @@ test("a dirty baseline keeps pre-existing work out of what this session may clai
     assert.equal(ground(rig.repo, ["show", "--format=", ":a.ts"]), "the agent's change\n")
   })
 })
-test("a proved hunk is attributed from the included hunk rather than the whole mixed file", async () => {
-  await withRig({ approve: async () => true }, async (rig) => {
+test("a proved hunk is attributed from the included hunk rather than the whole mixed file", async () => 
+{
+  await withRig({ approve: async () => true }, async (rig) => 
+{
     const before = stateOf(rig.repo)
     rig.write("a.ts", "original\nagent line\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("original\nagent line\n"), "native_edit", [{ path: "a.ts", ownership: "agent", confidence: "verified", digest: contentDigest("agent line\n") }])
@@ -447,8 +472,10 @@ test("a proved hunk is attributed from the included hunk rather than the whole m
   })
 })
 
-test("an explicit hunk on whole-file agent ownership does not require hunk-level evidence", async () => {
-  await withRig({ approve: async () => true }, async (rig) => {
+test("an explicit hunk on whole-file agent ownership does not require hunk-level evidence", async () => 
+{
+  await withRig({ approve: async () => true }, async (rig) => 
+{
     const before = stateOf(rig.repo)
     rig.write("a.ts", "original\nagent line\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("original\nagent line\n"), "native_edit")
@@ -459,8 +486,10 @@ test("an explicit hunk on whole-file agent ownership does not require hunk-level
   })
 })
 
-test("the split by hunk commits only what the host proved as this session's own work", async () => {
-  await withRig({ approve: async () => true, human: { name: "Ada Human", email: "ada@example.com" } }, async (rig) => {
+test("the split by hunk commits only what the host proved as this session's own work", async () => 
+{
+  await withRig({ approve: async () => true, human: { name: "Ada Human", email: "ada@example.com" } }, async (rig) => 
+{
     const before = stateOf(rig.repo)
     rig.write("a.ts", "original\nagent line\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("original\nagent line\n"), "native_edit", [{ path: "a.ts", ownership: "agent", confidence: "verified", digest: contentDigest("agent line\n") }])
@@ -478,8 +507,10 @@ test("the split by hunk commits only what the host proved as this session's own 
   })
 })
 
-test("an untracked file is taken only when the host proved this session made it", async () => {
-  await withRig({ approve: async () => true }, async (rig) => {
+test("an untracked file is taken only when the host proved this session made it", async () => 
+{
+  await withRig({ approve: async () => true }, async (rig) => 
+{
     const before = stateOf(rig.repo)
     rig.write("new.ts", "made after the session started\n")
     const unproven = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["new.ts"], message: "an unattributed new file" }, "inv-untracked-unproven"))
@@ -500,8 +531,10 @@ test("an untracked file is taken only when the host proved this session made it"
   })
 })
 
-test("a mixed file is refused as a whole, while a verified hunk can commit independently", async () => {
-  await withRig({ approve: async () => true }, async (rig) => {
+test("a mixed file is refused as a whole, while a verified hunk can commit independently", async () => 
+{
+  await withRig({ approve: async () => true }, async (rig) => 
+{
     const before = stateOf(rig.repo)
     rig.write("a.ts", "original\nagent line\nnot proven\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("original\nagent line\n"), "native_edit", [{ path: "a.ts", ownership: "agent", confidence: "verified", digest: contentDigest("agent line\n") }])
@@ -522,10 +555,13 @@ test("a mixed file is refused as a whole, while a verified hunk can commit indep
   })
 })
 
-test("no add -A equivalent is accepted, and a call that names nothing stages nothing", async () => {
-  await withRig({ approve: async () => true }, async (rig) => {
+test("no add -A equivalent is accepted, and a call that names nothing stages nothing", async () => 
+{
+  await withRig({ approve: async () => true }, async (rig) => 
+{
     const before = stateOf(rig.repo)
-    for (const named of [".", "**", ""]) {
+    for (const named of [".", "**", ""]) 
+{
       const refused = jsonOf(await rig.call({ operation: "prepare_commit", paths: [named], message: "the whole tree" }, "inv-addall"))
       assert.equal((refused.error as Json).code, "git_add_all_equivalent", JSON.stringify(refused))
       assert.equal((refused.error as Json).executed, false, "and it says so with nothing run")
@@ -538,8 +574,10 @@ test("no add -A equivalent is accepted, and a call that names nothing stages not
   })
 })
 
-test("a denied preset answers no publish, and a permission is not an approval", async () => {
-  await withRig({ mode: "local-commits", approve: async () => true }, async (rig) => {
+test("a denied preset answers no publish, and a permission is not an approval", async () => 
+{
+  await withRig({ mode: "local-commits", approve: async () => true }, async (rig) => 
+{
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "a local commit" }, "inv-localc-prepare"))
@@ -550,7 +588,8 @@ test("a denied preset answers no publish, and a permission is not an approval", 
     assert.equal((sent.error as Json).code, "git_workflow_denied", JSON.stringify(sent))
     assert.equal((sent.error as Json).executed, false)
   })
-  await withRig({ mode: "manual-approval", approve: async () => false }, async (rig) => {
+  await withRig({ mode: "manual-approval", approve: async () => false }, async (rig) => 
+{
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "needs an approval" }, "inv-needapproval"))
@@ -561,8 +600,10 @@ test("a denied preset answers no publish, and a permission is not an approval", 
   })
 })
 
-test("an explicit no-commit or no-push instruction reads above every preset", async () => {
-  await withRig({ mode: "autonomous", restrictions: { noCommit: true }, approve: async () => true }, async (rig) => {
+test("an explicit no-commit or no-push instruction reads above every preset", async () => 
+{
+  await withRig({ mode: "autonomous", restrictions: { noCommit: true }, approve: async () => true }, async (rig) => 
+{
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
     const refused = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "the task says no commit" }, "inv-nocommit"))
@@ -570,7 +611,8 @@ test("an explicit no-commit or no-push instruction reads above every preset", as
     assert.match(JSON.stringify(refused), /does not allow a commit/, JSON.stringify(refused))
     assert.equal(commitsIn(rig.repo), 1, "and nothing was committed")
   })
-  await withRig({ mode: "autonomous", remote: true, restrictions: { noPush: true }, approve: async () => true }, async (rig) => {
+  await withRig({ mode: "autonomous", remote: true, restrictions: { noPush: true }, approve: async () => true }, async (rig) => 
+{
     const remoteBaseline = ground(rig.remote as string, ["rev-parse", `refs/heads/${rig.branch}`]).trim()
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
@@ -584,9 +626,12 @@ test("an explicit no-commit or no-push instruction reads above every preset", as
   })
 })
 
-test("force is refused, and no destructive operation is offered by native git", async () => {
-  await withRig({ mode: "autonomous", remote: true, approve: async () => true }, async (rig) => {
-    for (const wanted of ["amend", "rebase", "reset", "checkout"]) {
+test("force is refused, and no destructive operation is offered by native git", async () => 
+{
+  await withRig({ mode: "autonomous", remote: true, approve: async () => true }, async (rig) => 
+{
+    for (const wanted of ["amend", "rebase", "reset", "checkout"]) 
+{
       const result = await rig.call({ operation: wanted }, "inv-" + wanted)
       assert.ok(result.failed, `${wanted} must be refused`)
       assert.match(result.output, /not one this tool answers for|is not allowed here/, JSON.stringify(result.output))
@@ -599,9 +644,11 @@ test("force is refused, and no destructive operation is offered by native git", 
   })
 })
 
-test("an environment credential reaches the process only, and never a reading, a record or the evidence", async () => {
+test("an environment credential reaches the process only, and never a reading, a record or the evidence", async () => 
+{
   process.env.MORIARTY_STAGE8_SECRET = SECRET
-  await withRig({ authEnv: { GIT_HTTP_EXTRA_HEADER: "MORIARTY_STAGE8_SECRET" }, approve: async () => true }, async (rig) => {
+  await withRig({ authEnv: { GIT_HTTP_EXTRA_HEADER: "MORIARTY_STAGE8_SECRET" }, approve: async () => true }, async (rig) => 
+{
     const reading = await createGitConfigSource(rig.home).effective()
     assert.ok(reading.state === "effective", JSON.stringify(reading))
     const credentials = await resolveGitCredentials({ auth: reading.reading.config.auth })
@@ -622,12 +669,15 @@ rig.note("a.ts", contentDigest("original\n"), contentDigest("the change this ses
   })
   delete process.env.MORIARTY_STAGE8_SECRET
 })
-test("an unrelated environment value does not refuse an ordinary commit message, and a credential value still does", async () => {
+test("an unrelated environment value does not refuse an ordinary commit message, and a credential value still does", async () => 
+{
   const noise = "pruning";
   const key = "q7kzx3mqt8v9jy6x5w4t3s2r1qpal";
   process.env.TWINNY_STAGE8_UNRELATED = noise;
-  try {
-    await withRig({ approve: async () => true }, async (rig) => {
+  try 
+{
+    await withRig({ approve: async () => true }, async (rig) => 
+{
       rig.write("a.ts", "the agent's change\n")
       rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
       const ordinary = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "what the guard does before pruning runs" }, "inv-env-noise"))
@@ -642,15 +692,19 @@ test("an unrelated environment value does not refuse an ordinary commit message,
       assert.ok(!JSON.stringify(stored).includes(key), JSON.stringify(stored))
       assert.equal(commitsIn(rig.repo), 1, "and nothing was committed")
     })
-  } finally {
+  }
+ finally 
+{
     delete process.env.TWINNY_STAGE8_UNRELATED;
     delete process.env.TWINNY_STAGE8_KEY;
   }
 })
 
 
-test("the tagging opt-out uses normal git identities and adds no Moriarty trailer", async () => {
-  await withRig({ tagging: false, approve: async () => true }, async (rig) => {
+test("the tagging opt-out uses normal git identities and adds no Moriarty trailer", async () => 
+{
+  await withRig({ tagging: false, approve: async () => true }, async (rig) => 
+{
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "commit without attribution" }, "inv-notagging"))
@@ -664,8 +718,10 @@ test("the tagging opt-out uses normal git identities and adds no Moriarty traile
   })
 })
 
-test("committing existing work does not make Moriarty its author", async () => {
-  await withRig({ approve: async () => true, explicitChoice: true, human: { name: "Ada Human", email: "ada@example.com" } }, async (rig) => {
+test("committing existing work does not make Moriarty its author", async () => 
+{
+  await withRig({ approve: async () => true, explicitChoice: true, human: { name: "Ada Human", email: "ada@example.com" } }, async (rig) => 
+{
     rig.write("b.ts", "the human's own change\n")
 rig.note("b.ts", contentDigest("original b\n"), contentDigest("the human's own change\n"), "source_save")
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["b.ts"], message: "existing work, taken on the host's stated choice" }, "inv-existing"))
@@ -678,8 +734,10 @@ rig.note("b.ts", contentDigest("original b\n"), contentDigest("the human's own c
   })
 })
 
-test("an operation stays readable through the project store after the conversation's in-memory state is gone", async () => {
-  await withRig({ approve: async () => true, remote: true }, async (rig) => {
+test("an operation stays readable through the project store after the conversation's in-memory state is gone", async () => 
+{
+  await withRig({ approve: async () => true, remote: true }, async (rig) => 
+{
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "survives pruning" }, "inv-compact-prepare"))
@@ -695,8 +753,10 @@ test("an operation stays readable through the project store after the conversati
   })
 })
 
-test("a model change does not alter the baseline the session started with or what it proved", async () => {
-  await withRig({ approve: async () => true, model: { provider: "p1", name: "m1" } }, async (rig) => {
+test("a model change does not alter the baseline the session started with or what it proved", async () => 
+{
+  await withRig({ approve: async () => true, model: { provider: "p1", name: "m1" } }, async (rig) => 
+{
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
     const session = await rig.durable.sessionFor(rig.scope.conversationId ?? CONVERSATION)
@@ -709,8 +769,10 @@ test("a model change does not alter the baseline the session started with or wha
   })
 })
 
-test("two conversations in one repository keep separate baselines and cannot re-own each other's work", async () => {
-  await withRig({ approve: async () => true, conversation: "conversation-a" }, async (rig) => {
+test("two conversations in one repository keep separate baselines and cannot re-own each other's work", async () => 
+{
+  await withRig({ approve: async () => true, conversation: "conversation-a" }, async (rig) => 
+{
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "conversation A" }, "inv-a-prepare"))
@@ -718,7 +780,8 @@ test("two conversations in one repository keep separate baselines and cannot re-
     const other = second.gitStore({ projectFingerprint: rig.scope.projectFingerprint, conversationId: "conversation-b", writer: "conversation-b" })
     const wrong = await other.settleOperation(prepared.operationId as string, "prepared", "succeeded")
     assert.equal(wrong.ok, false, JSON.stringify(wrong))
-    if (!wrong.ok) {
+    if (!wrong.ok) 
+{
       assert.equal(wrong.code, "git_operation_other_conversation", "another conversation cannot re-own this operation")
     }
     const row = await rig.durable.operation(prepared.operationId as string)
@@ -726,8 +789,10 @@ test("two conversations in one repository keep separate baselines and cannot re-
   })
 })
 
-test("a send the remote refused settles from what the ref holds and creates no second commit", async () => {
-  await withRig({ approve: async () => true, remote: true }, async (rig) => {
+test("a send the remote refused settles from what the ref holds and creates no second commit", async () => 
+{
+  await withRig({ approve: async () => true, remote: true }, async (rig) => 
+{
     rig.write("a.ts", "the agent's change\n");
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"));
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "commit then publish" }, "inv-fail-prepare"));
@@ -747,9 +812,11 @@ test("a send the remote refused settles from what the ref holds and creates no s
   })
 })
 
-test("a send that cannot be proved stays uncertain and a replay runs nothing", async () => {
+test("a send that cannot be proved stays uncertain and a replay runs nothing", async () => 
+{
   const nowhere = scratch("git-stage8-nowhere-");
-  await withRig({ approve: async () => true, destination: { remote: nowhere, branch: "master" } }, async (rig) => {
+  await withRig({ approve: async () => true, destination: { remote: nowhere, branch: "master" } }, async (rig) => 
+{
     rig.write("a.ts", "the agent's change\n");
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"));
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "publish to an unreadable destination" }, "inv-uncertain-prepare"));
@@ -764,8 +831,10 @@ test("a send that cannot be proved stays uncertain and a replay runs nothing", a
   })
 })
 
-test("the same call asked twice answers from the record it already had and makes no second commit", async () => {
-  await withRig({ approve: async () => true }, async (rig) => {
+test("the same call asked twice answers from the record it already had and makes no second commit", async () => 
+{
+  await withRig({ approve: async () => true }, async (rig) => 
+{
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "one commit for this call" }, "inv-dup-prepare"))
@@ -783,8 +852,10 @@ test("the same call asked twice answers from the record it already had and makes
   })
 })
 
-test("a commit holding both sides of a pair names each path as git names it, not an empty field", async () => {
-  await withRig({ approve: async () => true }, async (rig) => {
+test("a commit holding both sides of a pair names each path as git names it, not an empty field", async () => 
+{
+  await withRig({ approve: async () => true }, async (rig) => 
+{
     rig.write("b.ts", "made by this session\n")
     rig.note("b.ts", undefined, contentDigest("made by this session\n"), "command_snapshot")
     fs.renameSync(path.join(rig.repo, "b.ts"), path.join(rig.repo, "moved.ts"))
@@ -809,8 +880,10 @@ test("a commit holding both sides of a pair names each path as git names it, not
   })
 })
 
-test("what the user staged before this call is carried into the scope exactly as it stood", async () => {
-  await withRig({ approve: async () => true, human: { name: "Ada Human", email: "ada@example.com" } }, async (rig) => {
+test("what the user staged before this call is carried into the scope exactly as it stood", async () => 
+{
+  await withRig({ approve: async () => true, human: { name: "Ada Human", email: "ada@example.com" } }, async (rig) => 
+{
     rig.write("b.ts", "the human's own staged change\n")
     rig.note("b.ts", contentDigest("original b\n"), contentDigest("the human's own staged change\n"), "source_save")
     ground(rig.repo, ["add", "--", "b.ts"])
@@ -833,8 +906,10 @@ test("what the user staged before this call is carried into the scope exactly as
   })
 })
 
-test("a commit whose answer never came back is settled from what the repository holds, not from an exit code", async () => {
-  await withRig({ approve: async () => true }, async (rig) => {
+test("a commit whose answer never came back is settled from what the repository holds, not from an exit code", async () => 
+{
+  await withRig({ approve: async () => true }, async (rig) => 
+{
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "the commit whose answer was lost" }, "inv-lost-prepare"))
@@ -855,8 +930,10 @@ test("a commit whose answer never came back is settled from what the repository 
   })
 })
 
-test("a send killed at its limit is settled from the ref the remote holds, not from the exit it never gave", async () => {
-  await withRig({ approve: async () => true, plainCommit: "commit-and-push", remote: true, hookSleepSeconds: 2, pushTimeoutMs: 400 }, async (rig) => {
+test("a send killed at its limit is settled from the ref the remote holds, not from the exit it never gave", async () => 
+{
+  await withRig({ approve: async () => true, plainCommit: "commit-and-push", remote: true, hookSleepSeconds: 2, pushTimeoutMs: 400 }, async (rig) => 
+{
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "publish this commit" }, "inv-killed-prepare"))
@@ -872,8 +949,10 @@ test("a send killed at its limit is settled from the ref the remote holds, not f
   })
 })
 
-test("two hosts over one project store: a moved commit point is refused and only one settle wins", async () => {
-  await withRig({ approve: async () => true }, async (rig) => {
+test("two hosts over one project store: a moved commit point is refused and only one settle wins", async () => 
+{
+  await withRig({ approve: async () => true }, async (rig) => 
+{
     rig.write("a.ts", "the first host's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the first host's change\n"))
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "the first host's commit" }, "inv-race-prepare"))
@@ -900,7 +979,8 @@ test("two hosts over one project store: a moved commit point is refused and only
   })
 })
 
-test("inherited, dedicated and environment auth are read as references; no value reaches a report", async () => {
+test("inherited, dedicated and environment auth are read as references; no value reaches a report", async () => 
+{
   const secret = SECRET
   const inherited = await resolveGitCredentials({ auth: { mode: "inherit", env: { GIT_SSH_COMMAND: { env: "GIT_SSH_COMMAND" } } }, environment: { GIT_SSH_COMMAND: secret } })
   assert.ok(!("code" in inherited), JSON.stringify(inherited))
@@ -911,12 +991,14 @@ test("inherited, dedicated and environment auth are read as references; no value
   if (!("code" in missing)) return
   assert.equal(missing.code, "git_auth_environment_missing", JSON.stringify(missing))
   assert.ok(!String(missing.output).includes(secret), "the actionable error names the variable, never a value")
-  for (const resolved of [inherited, dedicated]) {
+  for (const resolved of [inherited, dedicated]) 
+{
     const report = JSON.stringify((resolved as { report: unknown }).report)
     assert.ok(!report.includes(secret), report)
     assert.ok(!describeGitCredentials((resolved as { report: GitCredentialReport }).report).includes(secret), describeGitCredentials((resolved as { report: GitCredentialReport }).report))
   }
-  await withRig({ approve: async () => true, authEnv: { GIT_HTTP_EXTRA_HEADER: "MORIARTY_STAGE8_SECRET" }, remote: true }, async (rig) => {
+  await withRig({ approve: async () => true, authEnv: { GIT_HTTP_EXTRA_HEADER: "MORIARTY_STAGE8_SECRET" }, remote: true }, async (rig) => 
+{
     process.env.MORIARTY_STAGE8_SECRET = secret
     const read = JSON.stringify(jsonOf(await rig.call({ operation: "status" }, "inv-auth-inherit-status")))
     assert.ok(!read.includes(secret), read)
@@ -933,8 +1015,10 @@ test("inherited, dedicated and environment auth are read as references; no value
   })
 })
 
-test("the local bare remote's branch moves for this session's commit and for no other", async () => {
-  await withRig({ approve: async () => true, remote: true }, async (rig) => {
+test("the local bare remote's branch moves for this session's commit and for no other", async () => 
+{
+  await withRig({ approve: async () => true, remote: true }, async (rig) => 
+{
     const remote = rig.remote as string
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
@@ -953,7 +1037,8 @@ test("the local bare remote's branch moves for this session's commit and for no 
   })
 })
 
-test("the single git tool is what the agent is given, and a folder outside a repository is answered as such", async () => {
+test("the single git tool is what the agent is given, and a folder outside a repository is answered as such", async () => 
+{
   const base = scratch("git-stage8-notrepo-")
   const view = new WorkspaceView(base, [], undefined, [], [], () => [])
   const tool = gitTool(view, { conversationId: "conversation-notrepo" })
@@ -965,8 +1050,10 @@ test("the single git tool is what the agent is given, and a folder outside a rep
   fs.rmSync(base, { recursive: true, force: true })
 })
 
-test("the authorship choice stated for a call covers the commit that follows it", async () => {
-  await withRig({ approve: async () => true, explicitChoice: true, human: { name: "Ada Human", email: "ada@example.com" }, hostInstruction: { name: "Ada Human", email: "ada@example.com" } }, async (rig) => {
+test("the authorship choice stated for a call covers the commit that follows it", async () => 
+{
+  await withRig({ approve: async () => true, explicitChoice: true, human: { name: "Ada Human", email: "ada@example.com" }, hostInstruction: { name: "Ada Human", email: "ada@example.com" } }, async (rig) => 
+{
     const before = stateOf(rig.repo)
     rig.write("b.ts", "a change no host fact names\n")
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["b.ts"], message: "taken on the choice stated for this call" }, "inv-explicit-prepare"))
@@ -980,8 +1067,10 @@ test("the authorship choice stated for a call covers the commit that follows it"
   })
 })
 
-test("a commit reports no source event, so what the host read before it is not invalidated by it", async () => {
-  await withRig({ approve: async () => true }, async (rig) => {
+test("a commit reports no source event, so what the host read before it is not invalidated by it", async () => 
+{
+  await withRig({ approve: async () => true }, async (rig) => 
+{
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
     const statusRead = await rig.call({ operation: "status" }, "inv-source-read")
@@ -998,8 +1087,10 @@ test("a commit reports no source event, so what the host read before it is not i
   })
 })
 
-test("one call keeps its commit and its send as two records with keys of their own", async () => {
-  await withRig({ approve: async () => true, plainCommit: "commit-and-push", remote: true }, async (rig) => {
+test("one call keeps its commit and its send as two records with keys of their own", async () => 
+{
+  await withRig({ approve: async () => true, plainCommit: "commit-and-push", remote: true }, async (rig) => 
+{
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "the commit that publishes" }, "inv-key-prepare"))
@@ -1012,7 +1103,8 @@ test("one call keeps its commit and its send as two records with keys of their o
   })
 })
 
-test("the migration is additive on a scratch copy, and a second run changes nothing", async () => {
+test("the migration is additive on a scratch copy, and a second run changes nothing", async () => 
+{
   const base = scratch("git-stage8-migration-")
   const databasePath = path.join(base, ".twinny", "project.sqlite")
   fs.mkdirSync(path.dirname(databasePath), { recursive: true })
@@ -1034,8 +1126,10 @@ test("the migration is additive on a scratch copy, and a second run changes noth
   fs.rmSync(base, { recursive: true, force: true })
 })
 
-test("this suite touches only scratch repositories and scratch databases", async () => {
-  await withRig({ approve: async () => true }, async (rig) => {
+test("this suite touches only scratch repositories and scratch databases", async () => 
+{
+  await withRig({ approve: async () => true }, async (rig) => 
+{
     assert.ok(path.resolve(rig.home).startsWith(fs.realpathSync(os.tmpdir())), JSON.stringify(rig.home));
     const before = fs.existsSync(path.join(rig.home, ".twinny", "project.sqlite"));
     rig.write("a.ts", "the agent's change\n");

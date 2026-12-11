@@ -21,7 +21,8 @@ import { buildRouteTable } from "../../gateway/routes"
 import { GatewayServer, HEALTH_PATH } from "../../gateway/server"
 import { REMOTE_PROTOCOL_BASE } from "../../protocol/types"
 
-test("a handler that throws answers 500, is logged, and the gateway keeps serving", async () => {
+test("a handler that throws answers 500, is logged, and the gateway keeps serving", async () => 
+{
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-crash-"))
   const keysFile = path.join(dir, "keys.json")
   // No refresh throttle: every request looks at the file.
@@ -50,7 +51,8 @@ test("a handler that throws answers 500, is logged, and the gateway keeps servin
       headers: { Authorization: `Bearer ${key}` },
       signal: AbortSignal.timeout(5_000)
     })
-  try {
+  try 
+{
     assert.strictEqual((await models()).status, 200)
 
     fs.writeFileSync(keysFile, "{ not json")
@@ -72,7 +74,9 @@ test("a handler that throws answers 500, is logged, and the gateway keeps servin
     fs.writeFileSync(keysFile, good)
     fs.utimesSync(keysFile, new Date(), new Date(Date.now() + 10_000))
     assert.strictEqual((await models()).status, 200)
-  } finally {
+  }
+ finally 
+{
     process.off("unhandledRejection", onUnhandled)
     await server.stop()
     fs.rmSync(dir, { recursive: true, force: true })

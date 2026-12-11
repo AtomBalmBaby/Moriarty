@@ -17,9 +17,11 @@ import type { PluginContext } from "../../gateway/plugins/host"
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-context-test-"))
 
 /** A deterministic "embedding": letter frequencies, so similar text lands nearby. */
-const embed = (text: string): number[] => {
+const embed = (text: string): number[] => 
+{
   const vector = new Array<number>(26).fill(0)
-  for (const ch of text.toLowerCase()) {
+  for (const ch of text.toLowerCase()) 
+{
     const i = ch.charCodeAt(0) - 97
     if (i >= 0 && i < 26) vector[i]++
   }
@@ -31,10 +33,12 @@ const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd,
 
 const req = (method: string, route: string, body: Record<string, unknown> = {}) => ({ method, path: route, query: new URLSearchParams(), body: async () => body, principal: "op" })
 
-suite("Shared context plugin", function () {
+suite("Shared context plugin", function () 
+{
   this.timeout(60_000)
 
-  test("chunks are line windows cut at blank lines with overlap", () => {
+  test("chunks are line windows cut at blank lines with overlap", () => 
+{
     const lines: string[] = []
     for (let i = 1; i <= 130; i++) lines.push(i % 45 === 0 ? "" : `line ${i}`)
     const chunks = chunkLines(lines.join("\n"))
@@ -46,7 +50,8 @@ suite("Shared context plugin", function () {
     assert.deepStrictEqual(chunkLines("  \n\n"), [])
   })
 
-  test("clones, indexes, re-embeds only changed files, searches with a key, and cleans up on remove", async () => {
+  test("clones, indexes, re-embeds only changed files, searches with a key, and cleans up on remove", async () => 
+{
     // The "remote": a repository on disk.
     const remote = path.join(scratch, "remote")
     fs.mkdirSync(path.join(remote, "src"), { recursive: true })
@@ -63,11 +68,13 @@ suite("Shared context plugin", function () {
       chatAliases: () => [],
       embeddingAliases: () => ["embed"],
       active: () => 0,
-      embed: async (_alias: string, inputs: string[]) => {
+      embed: async (_alias: string, inputs: string[]) => 
+{
         embedded.push(inputs)
         return inputs.map(embed)
       },
-      async *chat() {
+      async *chat() 
+{
         yield ""
       }
     }
@@ -121,10 +128,14 @@ suite("Shared context plugin", function () {
     await again.stop()
   })
 
-  test("a bad clone URL is reported on the repository, not thrown at the page", async () => {
+  test("a bad clone URL is reported on the repository, not thrown at the page", async () => 
+{
     const dir = path.join(scratch, "bad")
     fs.mkdirSync(dir, { recursive: true })
-    const plugin = new ContextPlugin({ dataDir: dir, log: createGatewayLog(() => undefined), fetch, now: Date.now, inference: { chatAliases: () => [], embeddingAliases: () => ["embed"], active: () => 0, embed: async (_a: string, i: string[]) => i.map(embed), async *chat() { yield "" } } }, 0)
+    const plugin = new ContextPlugin({ dataDir: dir, log: createGatewayLog(() => undefined), fetch, now: Date.now, inference: { chatAliases: () => [], embeddingAliases: () => ["embed"], active: () => 0, embed: async (_a: string, i: string[]) => i.map(embed), async *chat() 
+{
+ yield "" 
+} } }, 0)
     const added = await plugin.handle(req("POST", "repos", { url: path.join(scratch, "nowhere"), wait: true }))
     assert.strictEqual(added.status, 502)
     assert.match((added.body as { repo: { error: string } }).repo.error, /git clone failed/)

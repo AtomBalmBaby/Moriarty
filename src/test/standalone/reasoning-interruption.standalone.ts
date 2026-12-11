@@ -17,13 +17,15 @@ import { buildStreamingRequest } from "../../extension/inference/adapters/fluenc
 import { withTools } from "../../extension/tools/loop"
 import { workspaceTools } from "../../extension/tools/workspace"
 
-test("the feature is disabled by default and its prompt is safe task commentary", () => {
+test("the feature is disabled by default and its prompt is safe task commentary", () => 
+{
   assert.equal(DEFAULT_REASONING_INTERRUPTION_CONFIG.uninterruptedSeconds, 0)
   assert.match(DEFAULT_REASONING_INTERRUPTION_PROMPT, /in-progress status/i)
   assert.doesNotMatch(DEFAULT_REASONING_INTERRUPTION_PROMPT, /task complete|finished|ask the user|change/i)
 })
 
-test("project config parsing accepts seconds and a bounded prompt", () => {
+test("project config parsing accepts seconds and a bounded prompt", () => 
+{
   const reading = parseReasoningInterruptionConfig({
     state: "effective",
     reading: {
@@ -44,7 +46,8 @@ test("project config parsing accepts seconds and a bounded prompt", () => {
   assert.equal(reading.problem, undefined)
 })
 
-test("invalid project config values fail closed to the disabled default", () => {
+test("invalid project config values fail closed to the disabled default", () => 
+{
   const reading = parseReasoningInterruptionConfig({
     state: "effective",
     reading: {
@@ -64,7 +67,8 @@ test("invalid project config values fail closed to the disabled default", () => 
   assert.match(reading.problem?.reason ?? "", /prompt/)
 })
 
-test("paragraph and completed-sentence boundaries are identified; partial sentences wait", () => {
+test("paragraph and completed-sentence boundaries are identified; partial sentences wait", () => 
+{
   assert.deepEqual(findNaturalReasoningBoundary("I found a lead.\n\nNext"), {
     index: 17,
     kind: "paragraph"
@@ -76,7 +80,8 @@ test("paragraph and completed-sentence boundaries are identified; partial senten
   assert.equal(findNaturalReasoningBoundary("I am still compar"), undefined)
 })
 
-test("setting interval to zero cancels a pending interruption without dispatch", () => {
+test("setting interval to zero cancels a pending interruption without dispatch", () => 
+{
   let now = 1000
   const monitor = new CooperativeReasoningMonitor(
     { uninterruptedSeconds: 1, prompt: "Progress update." },
@@ -90,7 +95,8 @@ test("setting interval to zero cancels a pending interruption without dispatch",
   assert.equal(monitor.metrics().cancelled, true)
 })
 
-test("a dispatched interruption records timing, prompt reuse, continuation prefill and outputs", () => {
+test("a dispatched interruption records timing, prompt reuse, continuation prefill and outputs", () => 
+{
   let now = 5000
   const monitor = new CooperativeReasoningMonitor(
     { uninterruptedSeconds: 1, prompt: "Progress update." },
@@ -123,7 +129,8 @@ test("a dispatched interruption records timing, prompt reuse, continuation prefi
   assert.equal(finalMetrics.commentaryProduced, true)
 })
 
-test("prefill and tool-call/response activity never dispatch a reasoning interruption", () => {
+test("prefill and tool-call/response activity never dispatch a reasoning interruption", () => 
+{
   let now = 0
   const monitor = new CooperativeReasoningMonitor(
     { uninterruptedSeconds: 1, prompt: "Progress update." },
@@ -137,7 +144,8 @@ test("prefill and tool-call/response activity never dispatch a reasoning interru
 })
 
 
-test("a mocked stream is resent with accumulated reasoning and the configurable prompt", async () => {
+test("a mocked stream is resent with accumulated reasoning and the configurable prompt", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-reasoning-interruption-"))
   fs.writeFileSync(path.join(root, "keep.txt"), "keep\n")
   const requests: ChatRequest[] = []
@@ -145,11 +153,14 @@ test("a mocked stream is resent with accumulated reasoning and the configurable 
   let calls = 0
   const client = {
     id: "mock",
-    chat(request: ChatRequest) {
+    chat(request: ChatRequest) 
+{
       requests.push(structuredClone(request))
       calls++
-      return (async function* (): AsyncGenerator<ChatChunk> {
-        if (calls === 1) {
+      return (async function* (): AsyncGenerator<ChatChunk> 
+{
+        if (calls === 1) 
+{
           yield {
             content: "",
             promptProgress: { total: 1200, cache: 900, processed: 1200, timeMs: 400 }
@@ -157,7 +168,9 @@ test("a mocked stream is resent with accumulated reasoning and the configurable 
           yield { content: "", reasoning: "I have enough context. \n\n" }
           await new Promise((resolve) => setTimeout(resolve, 3))
           yield { content: "", reasoning: "This is the next completed sentence. " }
-        } else {
+        }
+ else 
+{
           yield {
             content: "",
             promptProgress: { total: 1240, cache: 1100, processed: 1240, timeMs: 550 }
@@ -184,7 +197,8 @@ test("a mocked stream is resent with accumulated reasoning and the configurable 
   }).chat({
     model: "mock",
     messages: [{ role: "user", content: "Preserve the task." }]
-  })) {
+  })) 
+{
     text += chunk.content
   }
 
@@ -209,7 +223,8 @@ test("a mocked stream is resent with accumulated reasoning and the configurable 
   assert.match(String(reasoning?.reasoning_content ?? ""), /This is the next completed sentence/)
 })
 
-test("direct reasoning continuation pins the original outgoing message boundary", () => {
+test("direct reasoning continuation pins the original outgoing message boundary", () => 
+{
   const strata = {
     id: "strata",
     label: "Strata",
@@ -247,7 +262,8 @@ test("direct reasoning continuation pins the original outgoing message boundary"
   assert.deepEqual(body.strata_prefix, { messages: 2 })
 })
 
-test("strata_prefix is not serialized for unrelated OpenAI-compatible providers", () => {
+test("strata_prefix is not serialized for unrelated OpenAI-compatible providers", () => 
+{
   const generic = {
     id: "generic",
     label: "Generic",

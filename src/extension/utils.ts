@@ -30,20 +30,24 @@ import { ExtensionBridge } from "./messaging/bridge"
 export const delayExecution = <T extends () => void>(
   fn: T,
   delay = 2000
-): NodeJS.Timeout => {
-  return setTimeout(() => {
+): NodeJS.Timeout => 
+{
+  return setTimeout(() => 
+{
     fn()
   }, delay)
 }
 
-export const getTextSelection = () => {
+export const getTextSelection = () => 
+{
   const editor = window.activeTextEditor
   const selection = editor?.selection
   const text = editor?.document.getText(selection)
   return text || ""
 }
 
-export const getLanguage = (): LanguageType => {
+export const getLanguage = (): LanguageType => 
+{
   const editor = window.activeTextEditor
   const languageId = editor?.document.languageId
   const language =
@@ -58,7 +62,8 @@ export const getLanguage = (): LanguageType => {
 export const getIsMiddleOfWord = (
   document: TextDocument,
   position: Position
-): boolean => {
+): boolean => 
+{
   const lineText = document.lineAt(position.line).text
   const charBefore = lineText.charAt(position.character - 1)
   const charAfter = lineText.charAt(position.character)
@@ -70,18 +75,21 @@ export const getPrefixSuffix = (
   document: TextDocument,
   position: Position,
   contextRatio = [0.85, 0.15]
-): PrefixSuffix => {
+): PrefixSuffix => 
+{
   const currentLine = position.line
   const numLinesToEnd = document.lineCount - currentLine
   let numLinesPrefix = Math.floor(Math.abs(numLines * contextRatio[0]))
   let numLinesSuffix = Math.ceil(Math.abs(numLines * contextRatio[1]))
 
-  if (numLinesPrefix > currentLine) {
+  if (numLinesPrefix > currentLine) 
+{
     numLinesSuffix += numLinesPrefix - currentLine
     numLinesPrefix = currentLine
   }
 
-  if (numLinesSuffix > numLinesToEnd) {
+  if (numLinesSuffix > numLinesToEnd) 
+{
     numLinesPrefix += numLinesSuffix - numLinesToEnd
     numLinesSuffix = numLinesToEnd
   }
@@ -114,9 +122,11 @@ export const trimToLineBoundary = (
   text: string,
   maxChars: number,
   side: "start" | "end"
-): string => {
+): string => 
+{
   if (text.length <= maxChars) return text
-  if (side === "start") {
+  if (side === "start") 
+{
     const cut = text.length - maxChars
     const newline = text.indexOf("\n", cut)
     return newline === -1 ? text.slice(cut) : text.slice(newline + 1)
@@ -143,7 +153,8 @@ export const getShouldUseMultiline = ({
   position: Position
   node: SyntaxNode | null
   multilineEnabled: boolean
-}): boolean => {
+}): boolean => 
+{
   if (!multilineEnabled) return false
 
   const lineText = document.lineAt(position.line).text
@@ -157,7 +168,8 @@ export const getShouldUseMultiline = ({
     nodeType.includes("string") ||
     nodeType.includes("comment") ||
     nodeType.includes("template")
-  ) {
+  ) 
+{
     return false
   }
 
@@ -166,46 +178,65 @@ export const getShouldUseMultiline = ({
   return BLOCK_OPENERS.some((opener) => before.endsWith(opener))
 }
 
-export const getTheme = () => {
+export const getTheme = () => 
+{
   const currentTheme = window.activeColorTheme
-  if (currentTheme.kind === ColorThemeKind.Light) {
+  if (currentTheme.kind === ColorThemeKind.Light) 
+{
     return Theme.Light
-  } else if (currentTheme.kind === ColorThemeKind.Dark) {
+  }
+ else if (currentTheme.kind === ColorThemeKind.Dark) 
+{
     return Theme.Dark
-  } else {
+  }
+ else 
+{
     return Theme.Contrast
   }
 }
 
 export function safeParseJsonStringBuffer(
   stringBuffer: string
-): unknown | undefined {
-  try {
+): unknown | undefined 
+{
+  try 
+{
     return JSON.parse(stringBuffer.replace(NORMALIZE_REGEX, ""))
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
 
-export function safeParseJson<T>(data: string): T | undefined {
-  try {
+export function safeParseJson<T>(data: string): T | undefined 
+{
+  try 
+{
     return JSON.parse(data)
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
 
-export const getCurrentWorkspacePath = (): string | undefined => {
-  if (workspace.workspaceFolders && workspace.workspaceFolders.length > 0) {
+export const getCurrentWorkspacePath = (): string | undefined => 
+{
+  if (workspace.workspaceFolders && workspace.workspaceFolders.length > 0) 
+{
     const workspaceFolder = workspace.workspaceFolders[0]
     return workspaceFolder.uri.fsPath
-  } else {
+  }
+ else 
+{
     window.showInformationMessage("No workspace is open.")
     return undefined
   }
 }
 
-export const getTerminal = async (): Promise<Terminal | undefined> => {
+export const getTerminal = async (): Promise<Terminal | undefined> => 
+{
   const twinnyTerminal = window.terminals.find((t) => t.name === TWINNY)
   if (twinnyTerminal) return twinnyTerminal
   const terminal = window.createTerminal({ name: TWINNY })
@@ -213,8 +244,10 @@ export const getTerminal = async (): Promise<Terminal | undefined> => {
   return terminal
 }
 
-export const getTerminalExists = (): boolean => {
-  if (window.terminals.length === 0) {
+export const getTerminalExists = (): boolean => 
+{
+  if (window.terminals.length === 0) 
+{
     window.showErrorMessage("No active terminals")
     return false
   }
@@ -227,22 +260,27 @@ export const getNormalisedText = (text: string) =>
 export const updateLoadingMessage = (
   bridge: ExtensionBridge | undefined,
   message: string
-) => {
+) => 
+{
   bridge?.emit(EVENT_NAME.twinnySendLoader, message)
 }
 
-export function getNonce() {
+export function getNonce() 
+{
   let text = ""
   const possible =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-  for (let i = 0; i < 32; i++) {
+  for (let i = 0; i < 32; i++) 
+{
     text += possible.charAt(Math.floor(Math.random() * possible.length))
   }
   return text
 }
 
-export function readGitSubmodulesFile(): string[] | undefined {
-  try {
+export function readGitSubmodulesFile(): string[] | undefined 
+{
+  try 
+{
     const folders = workspace.workspaceFolders
     if (!folders || folders.length === 0) return undefined
     const rootPath = folders[0].uri.fsPath
@@ -253,18 +291,23 @@ export function readGitSubmodulesFile(): string[] | undefined {
       .readFileSync(gitSubmodulesFilePath)
       .toString()
     const submodulePaths: string[] = []
-    submodulesFileContent.split("\n").forEach((line: string) => {
-      if (line.startsWith("\tpath = ")) {
+    submodulesFileContent.split("\n").forEach((line: string) => 
+{
+      if (line.startsWith("\tpath = ")) 
+{
         submodulePaths.push(line.slice(8))
       }
     })
     return submodulePaths
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
 
-export async function getAllFilePaths(dirPath: string): Promise<string[]> {
+export async function getAllFilePaths(dirPath: string): Promise<string[]> 
+{
   if (!dirPath) return []
 
   const rootPath = workspace.workspaceFolders?.[0]?.uri.fsPath || ""
@@ -279,28 +322,35 @@ export async function getAllFilePaths(dirPath: string): Promise<string[]> {
   ig.add([...embeddingIgnoredGlobs, ".git", ".gitignore"])
 
   const gitIgnoreFilePath = path.join(rootPath, ".gitignore")
-  if (fs.existsSync(gitIgnoreFilePath)) {
+  if (fs.existsSync(gitIgnoreFilePath)) 
+{
     ig.add(fs.readFileSync(gitIgnoreFilePath).toString())
   }
 
   const filePaths: string[] = []
   const dirents = await fs.promises.readdir(dirPath, { withFileTypes: true })
 
-  for (const dirent of dirents) {
+  for (const dirent of dirents) 
+{
     const fullPath = path.join(dirPath, dirent.name)
     const relativePath = "/" + path.relative(rootPath, fullPath)
 
-    if (submodules?.some((submodule) => relativePath.includes(submodule))) {
+    if (submodules?.some((submodule) => relativePath.includes(submodule))) 
+{
       continue
     }
 
-    if (ig.ignores(relativePath.slice(1))) {
+    if (ig.ignores(relativePath.slice(1))) 
+{
       continue
     }
 
-    if (dirent.isDirectory()) {
+    if (dirent.isDirectory()) 
+{
       filePaths.push(...(await getAllFilePaths(fullPath)))
-    } else if (dirent.isFile() && isIndexablePath(fullPath)) {
+    }
+ else if (dirent.isFile() && isIndexablePath(fullPath)) 
+{
       filePaths.push(relativePath)
     }
   }
@@ -308,22 +358,27 @@ export async function getAllFilePaths(dirPath: string): Promise<string[]> {
   return filePaths
 }
 
-export function readGitIgnoreFile(): string[] | undefined {
-  try {
+export function readGitIgnoreFile(): string[] | undefined 
+{
+  try 
+{
     const folders = workspace.workspaceFolders
-    if (!folders || folders.length === 0) {
+    if (!folders || folders.length === 0) 
+{
       console.log("No workspace folders found")
       return undefined
     }
 
     const rootPath = folders[0].uri.fsPath
-    if (!rootPath) {
+    if (!rootPath) 
+{
       console.log("Root path is undefined")
       return undefined
     }
 
     const gitIgnoreFilePath = path.join(rootPath, ".gitignore")
-    if (!fs.existsSync(gitIgnoreFilePath)) {
+    if (!fs.existsSync(gitIgnoreFilePath)) 
+{
       console.log(".gitignore file not found at", gitIgnoreFilePath)
       return undefined
     }
@@ -333,33 +388,43 @@ export function readGitIgnoreFile(): string[] | undefined {
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => line !== "" && !line.startsWith("#"))
-      .map((pattern) => {
-        if (pattern.endsWith("/")) {
+      .map((pattern) => 
+{
+        if (pattern.endsWith("/")) 
+{
           return pattern + "**"
         }
         return pattern
       })
-  } catch (e) {
+  }
+ catch (e) 
+{
     console.error("Error reading .gitignore file:", e)
     return undefined
   }
 }
 
-export function notifyKnownErrors(error: Error) {
-  if (knownErrorMessages.some((msg) => error.message.includes(msg))) {
+export function notifyKnownErrors(error: Error) 
+{
+  if (knownErrorMessages.some((msg) => error.message.includes(msg))) 
+{
     vscode.window
       .showInformationMessage(
         "Besides Twinny, there may be other AI extensions being enabled (such as Fitten Code) that are affecting the behavior of the fetch API or ReadableStream used in the Twinny plugin. We recommend that you disable that AI plugin for the smooth use of Twinny",
         "View extensions",
         "Restart Visual Studio Code (after disabling related extensions)"
       )
-      .then((selected) => {
-        if (selected === "View extensions") {
+      .then((selected) => 
+{
+        if (selected === "View extensions") 
+{
           vscode.commands.executeCommand("workbench.view.extensions")
-        } else if (
+        }
+ else if (
           selected ===
           "Restart Visual Studio Code (after disabling related extensions)"
-        ) {
+        ) 
+{
           vscode.commands.executeCommand("workbench.action.reloadWindow")
         }
       })
@@ -368,7 +433,8 @@ export function notifyKnownErrors(error: Error) {
 
 export function sanitizeWorkspaceName(
   workspaceName: string | undefined
-): string {
+): string 
+{
   const invalidChars = /[^a-zA-Z0-9_.-]+/g
   const sanitizedName = (workspaceName || "").replace(invalidChars, "_")
 

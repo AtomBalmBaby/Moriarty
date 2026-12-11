@@ -67,21 +67,26 @@ const MessageItem = memo(
     taskTitle,
     taskConversationId,
     taskReplied
-  }: MessageListProps) => {
+  }: MessageListProps) => 
+{
     const { part } = row
-    if (part.kind === "activity") {
+    if (part.kind === "activity") 
+{
       return <TypingIndicator context={context} steps={steps} activity={activity} prefillProgressConfig={prefillProgressConfig} />
     }
     // Rounds and steps that arrive before any text is written.
-    if (row.live && !completion) {
-      if (part.kind === "round") {
+    if (row.live && !completion) 
+{
+      if (part.kind === "round") 
+{
         return (
           <div className={styles.pendingPart}>
             <ReasoningRound round={part.round} active={part.active} />
           </div>
         )
       }
-      if (part.kind === "steps") {
+      if (part.kind === "steps") 
+{
         return (
           <div className={styles.pendingPart}>
             <ToolSteps steps={part.steps} />
@@ -93,7 +98,8 @@ const MessageItem = memo(
     const index = row.index
     const message = row.live ? completion : messages[index]
     if (!message) return null
-    if (part.kind === "message") {
+    if (part.kind === "message") 
+{
       return (
         <Message
           message={message}

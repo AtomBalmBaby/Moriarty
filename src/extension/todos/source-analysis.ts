@@ -93,7 +93,8 @@ const isExportsObject = (node: ts.Expression): boolean =>
  * Parses one authoritative document and returns its declarations and tool registrations from the syntax tree. Syntax errors
  * and unsupported languages are reported as unanalysed rather than as a partial answer, so absence is never inferred from them.
  */
-export const analyzeSource = (path: string, text: string): SourceAnalysis | UnanalysedSource => {
+export const analyzeSource = (path: string, text: string): SourceAnalysis | UnanalysedSource => 
+{
   const kind = SCRIPT_KINDS[extname(path).toLowerCase()]
   if (kind === undefined) return { status: "unanalysed", path, reason: `${path} is not a TypeScript or JavaScript source file, so its declarations cannot be verified` }
   const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, kind)
@@ -108,49 +109,63 @@ export const analyzeSource = (path: string, text: string): SourceAnalysis | Unan
   const pending: Array<{ toolName: string; nameLine: number; startLine: number; endLine: number; run: ts.ObjectLiteralElementLike; producer?: DeclarationSpan }> = []
   const dynamicRegistrations: DynamicRegistration[] = []
 
-  const declare = (name: string, kindOf: DeclarationKind, node: ts.Node, exported: boolean): void => {
+  const declare = (name: string, kindOf: DeclarationKind, node: ts.Node, exported: boolean): void => 
+{
     declarations.push({ name, kind: kindOf, ...spanOf(node), exported })
   }
 
-  const collectDeclaration = (node: ts.Node): void => {
+  const collectDeclaration = (node: ts.Node): void => 
+{
     if (ts.isFunctionDeclaration(node) && node.name) return declare(node.name.text, "function", node, isExported(node))
     if (ts.isClassDeclaration(node) && node.name) return declare(node.name.text, "class", node, isExported(node))
     if (ts.isInterfaceDeclaration(node)) return declare(node.name.text, "interface", node, isExported(node))
     if (ts.isTypeAliasDeclaration(node)) return declare(node.name.text, "type", node, isExported(node))
     if (ts.isEnumDeclaration(node)) return declare(node.name.text, "enum", node, isExported(node))
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) 
+{
       // Only statement-level bindings have a declaration span of their own; loop variables do not.
       const statement = node.parent.parent
       if (!ts.isVariableStatement(statement)) return
       return declare(node.name.text, isCallable(node.initializer) ? "function" : "variable", statement, isExported(statement))
     }
-    if (ts.isMethodDeclaration(node)) {
+    if (ts.isMethodDeclaration(node)) 
+{
       const name = propertyName(node.name)
       if (name === undefined) return
       if (ts.isObjectLiteralExpression(node.parent)) return declare(name, "object_method", node, false)
       if (ts.isClassLike(node.parent)) return declare(name, "method", node, false)
       return
     }
-    if (ts.isPropertyDeclaration(node) && ts.isClassLike(node.parent)) {
+    if (ts.isPropertyDeclaration(node) && ts.isClassLike(node.parent)) 
+{
       const name = propertyName(node.name)
       if (name !== undefined && isCallable(node.initializer)) return declare(name, "method", node, false)
       return
     }
-    if (ts.isPropertyAssignment(node) && ts.isObjectLiteralExpression(node.parent)) {
+    if (ts.isPropertyAssignment(node) && ts.isObjectLiteralExpression(node.parent)) 
+{
       const name = propertyName(node.name)
       if (name !== undefined && isCallable(node.initializer)) return declare(name, "object_property", node, false)
     }
   }
 
-  const collectOpaque = (node: ts.Node): void => {
-    if (ts.isExportSpecifier(node)) {
+  const collectOpaque = (node: ts.Node): void => 
+{
+    if (ts.isExportSpecifier(node)) 
+{
       opaque.add(node.name.text)
       if (node.propertyName) opaque.add(node.propertyName.text)
-    } else if (ts.isExportAssignment(node) && ts.isIdentifier(node.expression)) {
+    }
+ else if (ts.isExportAssignment(node) && ts.isIdentifier(node.expression)) 
+{
       opaque.add(node.expression.text)
-    } else if (ts.isShorthandPropertyAssignment(node)) {
+    }
+ else if (ts.isShorthandPropertyAssignment(node)) 
+{
       opaque.add(node.name.text)
-    } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    }
+ else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) 
+{
       const left = node.left
       if (ts.isPropertyAccessExpression(left) && isExportsObject(left.expression)) opaque.add(left.name.text)
       if (isExportsObject(left) && ts.isIdentifier(node.right)) opaque.add(node.right.text)
@@ -161,7 +176,8 @@ export const analyzeSource = (path: string, text: string): SourceAnalysis | Unan
    * The named function whose direct return value is this object, such as a factory that returns exactly one tool. An object
    * inside an array or any other expression is not produced by a single function, so it has no producer.
    */
-  const producerOf = (object: ts.ObjectLiteralExpression): DeclarationSpan | undefined => {
+  const producerOf = (object: ts.ObjectLiteralExpression): DeclarationSpan | undefined => 
+{
     let expression: ts.Node = object
     while (ts.isParenthesizedExpression(expression.parent)) expression = expression.parent
     const parent = expression.parent
@@ -170,23 +186,27 @@ export const analyzeSource = (path: string, text: string): SourceAnalysis | Unan
       : undefined
     if (fn === undefined) return undefined
     if (ts.isFunctionDeclaration(fn) && fn.name) return { name: fn.name.text, ...spanOf(fn) }
-    if ((ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name)) {
+    if ((ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name)) 
+{
       return { name: fn.parent.name.text, ...spanOf(fn.parent.parent.parent) }
     }
     return undefined
   }
 
-  const collectRegistration = (object: ts.ObjectLiteralExpression): void => {
+  const collectRegistration = (object: ts.ObjectLiteralExpression): void => 
+{
     const member = (key: string) => object.properties.find((candidate): candidate is ts.ObjectLiteralElementLike =>
       (ts.isPropertyAssignment(candidate) || ts.isMethodDeclaration(candidate) || ts.isShorthandPropertyAssignment(candidate))
       && propertyName(candidate.name) === key)
     const run = member("run")
     const nameMember = object.properties.find((candidate): candidate is ts.PropertyAssignment => ts.isPropertyAssignment(candidate) && propertyName(candidate.name) === "name")
     if (!run) return
-    if (nameMember) {
+    if (nameMember) 
+{
       const value = nameMember.initializer
       const nameLine = lineOf(nameMember.getStart(file))
-      if (!ts.isStringLiteral(value) && !ts.isNoSubstitutionTemplateLiteral(value)) {
+      if (!ts.isStringLiteral(value) && !ts.isNoSubstitutionTemplateLiteral(value)) 
+{
         dynamicRegistrations.push({ line: nameLine, reason: "the tool name is computed, so the verifier cannot establish which tool this registers" })
         return
       }
@@ -212,7 +232,8 @@ export const analyzeSource = (path: string, text: string): SourceAnalysis | Unan
     })
   }
 
-  const visit = (node: ts.Node): void => {
+  const visit = (node: ts.Node): void => 
+{
     collectDeclaration(node)
     collectOpaque(node)
     if (ts.isObjectLiteralExpression(node)) collectRegistration(node)
@@ -220,17 +241,20 @@ export const analyzeSource = (path: string, text: string): SourceAnalysis | Unan
   }
   visit(file)
 
-  const resolveName = (name: string): RegistrationImplementation => {
+  const resolveName = (name: string): RegistrationImplementation => 
+{
     const matches = declarations.filter((declaration) => declaration.name === name)
     if (matches.length === 1) return { status: "declared", declaration: matches[0] }
     if (matches.length === 0) return { status: "unresolved", reason: `${name} is not declared in ${path}; it is imported or undefined there` }
     return { status: "unresolved", reason: `${name} is declared ${matches.length} times in ${path}, so the implementation is ambiguous` }
   }
 
-  const runImplementation = (run: ts.ObjectLiteralElementLike): RegistrationImplementation => {
+  const runImplementation = (run: ts.ObjectLiteralElementLike): RegistrationImplementation => 
+{
     if (ts.isMethodDeclaration(run)) return { status: "anonymous", ...spanOf(run) }
     if (ts.isShorthandPropertyAssignment(run)) return resolveName(run.name.text)
-    if (ts.isPropertyAssignment(run)) {
+    if (ts.isPropertyAssignment(run)) 
+{
       if (isCallable(run.initializer)) return { status: "anonymous", ...spanOf(run) }
       if (ts.isIdentifier(run.initializer)) return resolveName(run.initializer.text)
     }
@@ -238,7 +262,8 @@ export const analyzeSource = (path: string, text: string): SourceAnalysis | Unan
   }
 
   // An inline run is the tool's implementation only when no single function produces the tool; the producer then declares it.
-  const implementationOf = (run: ts.ObjectLiteralElementLike, producer: DeclarationSpan | undefined): RegistrationImplementation => {
+  const implementationOf = (run: ts.ObjectLiteralElementLike, producer: DeclarationSpan | undefined): RegistrationImplementation => 
+{
     const inline = runImplementation(run)
     if (inline.status !== "anonymous" || producer === undefined) return inline
     const matches = declarations.filter((declaration) =>

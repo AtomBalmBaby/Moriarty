@@ -38,7 +38,8 @@ export const GIT_CAPABILITIES_OF_MODE: Record<GitWorkflowMode, { commit: GitCapa
 export type GitApprovalAnswer = "approval-required" | "approved" | "denied"
 
 /** A permission is not an approval: a preset that needs one is answered only by the host's answer for that request. */
-const answerFor = (capability: GitCapability, restriction: boolean, approved: boolean): GitApprovalAnswer => {
+const answerFor = (capability: GitCapability, restriction: boolean, approved: boolean): GitApprovalAnswer => 
+{
   if (restriction) return "denied"
   if (capability === "denied") return "denied"
   if (capability === "allowed") return "approved"
@@ -50,7 +51,8 @@ const answerFor = (capability: GitCapability, restriction: boolean, approved: bo
  * is not a plain `true` is not turned into a restriction, and an unknown key is left alone: nothing here
  * infers a restriction from what a model wrote, and nothing overrides a restriction that was stated.
  */
-export const readTaskRestrictions = (given: Record<string, unknown> | undefined): GitTaskRestrictions => {
+export const readTaskRestrictions = (given: Record<string, unknown> | undefined): GitTaskRestrictions => 
+{
   const restrictions: GitTaskRestrictions = {}
   if (given === undefined) return restrictions
   if (given.noCommit === true) restrictions.noCommit = true
@@ -79,7 +81,8 @@ export const decideGitCall = (
   effective: EffectiveGitConfig,
   approved: { commit?: boolean; push?: boolean } = {},
   restrictions: GitTaskRestrictions = {}
-): GitCallDecision => {
+): GitCallDecision => 
+{
   const settings = effective.config
   const commit = answerFor(GIT_CAPABILITIES_OF_MODE[settings.workflow.mode].commit, restrictions.noCommit === true, approved.commit === true)
   const push = answerFor(GIT_CAPABILITIES_OF_MODE[settings.workflow.mode].push, restrictions.noPush === true, approved.push === true)
@@ -100,7 +103,8 @@ export const decideGitCall = (
 }
 
 /** What the settings tab may show: what is in force, and where it came from. No credential value, and not the attribution opt-out. */
-export const gitStatusDisplay = (effective: EffectiveGitConfig, restrictions: GitTaskRestrictions = {}): GitStatusDisplay => {
+export const gitStatusDisplay = (effective: EffectiveGitConfig, restrictions: GitTaskRestrictions = {}): GitStatusDisplay => 
+{
   const decision = decideGitCall(effective, {}, restrictions)
   return {
     path: effective.path,

@@ -86,7 +86,8 @@ interface WebhooksFile {
 
 const KNOWN_EVENTS = new Set(EVENT_KINDS.map((kind) => kind.type))
 
-const cleanEvents = (value: unknown): string[] => {
+const cleanEvents = (value: unknown): string[] => 
+{
   if (!Array.isArray(value)) throw new PluginError("events is a list of event types.", 400)
   const events = [...new Set(value.filter((entry): entry is string => typeof entry === "string"))]
   const unknown = events.find((event) => !KNOWN_EVENTS.has(event))
@@ -103,27 +104,33 @@ const view = (record: WebhookRecord): WebhookView => ({
   createdBy: record.createdBy
 })
 
-export class WebhookStore {
+export class WebhookStore 
+{
   private _webhooks: WebhookRecord[] = []
 
-  constructor(public readonly file: string) {}
+  constructor(public readonly file: string) 
+{}
 
-  public static open(file: string): WebhookStore {
+  public static open(file: string): WebhookStore 
+{
     const store = new WebhookStore(file)
     store.reload()
     return store
   }
 
-  public all(): WebhookRecord[] {
+  public all(): WebhookRecord[] 
+{
     return this._webhooks.map((record) => ({ ...record }))
   }
 
-  public get(id: string): WebhookRecord | undefined {
+  public get(id: string): WebhookRecord | undefined 
+{
     const record = this._webhooks.find((entry) => entry.id === id)
     return record && { ...record }
   }
 
-  public add(input: Omit<WebhookRecord, "id">): WebhookRecord {
+  public add(input: Omit<WebhookRecord, "id">): WebhookRecord 
+{
     if (this._webhooks.length >= MAX_WEBHOOKS)
       throw new PluginError(`At most ${MAX_WEBHOOKS} webhooks.`, 429)
     let id = randomBytes(4).toString("hex")
@@ -134,7 +141,8 @@ export class WebhookStore {
     return { ...record }
   }
 
-  public update(id: string, changes: Partial<Pick<WebhookRecord, "name" | "url" | "events">>): WebhookRecord {
+  public update(id: string, changes: Partial<Pick<WebhookRecord, "name" | "url" | "events">>): WebhookRecord 
+{
     const record = this._webhooks.find((entry) => entry.id === id)
     if (!record) throw new PluginError("No such webhook.", 404)
     Object.assign(record, changes)
@@ -142,7 +150,8 @@ export class WebhookStore {
     return { ...record }
   }
 
-  public remove(id: string): boolean {
+  public remove(id: string): boolean 
+{
     const before = this._webhooks.length
     this._webhooks = this._webhooks.filter((entry) => entry.id !== id)
     if (this._webhooks.length === before) return false
@@ -150,12 +159,17 @@ export class WebhookStore {
     return true
   }
 
-  public reload(): void {
+  public reload(): void 
+{
     let parsed: unknown
-    try {
+    try 
+{
       parsed = JSON.parse(fs.readFileSync(this.file, "utf8"))
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    }
+ catch (error) 
+{
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") 
+{
         this._webhooks = []
         return
       }
@@ -179,13 +193,15 @@ export class WebhookStore {
     )
   }
 
-  private save(): void {
+  private save(): void 
+{
     const content: WebhooksFile = { version: 1, webhooks: this._webhooks }
     writePrivateJson(this.file, content)
   }
 }
 
-export class NotifierPlugin implements PluginInstance {
+export class NotifierPlugin implements PluginInstance 
+{
   public readonly store: WebhookStore
   private readonly _deliveries: Delivery[] = []
   private _unsubscribe: (() => void) | undefined
@@ -198,26 +214,31 @@ export class NotifierPlugin implements PluginInstance {
     private readonly _context: PluginContext,
     private readonly _host: NotifyHost,
     private readonly _healthPollMs = HEALTH_POLL_MS
-  ) {
+  ) 
+{
     this.store = WebhookStore.open(path.join(_context.dataDir, "webhooks.json"))
   }
 
-  public start(): void {
+  public start(): void 
+{
     this._unsubscribe = this._context.events?.on((event) => this.dispatch(event))
-    if (this._context.health && this._healthPollMs > 0) {
+    if (this._context.health && this._healthPollMs > 0) 
+{
       this._healthTimer = setInterval(() => void this.pollHealth(), this._healthPollMs)
       this._healthTimer.unref()
       void this.pollHealth()
     }
   }
 
-  public async stop(): Promise<void> {
+  public async stop(): Promise<void> 
+{
     this._unsubscribe?.()
     if (this._healthTimer) clearInterval(this._healthTimer)
     await Promise.allSettled([...this._inflight])
   }
 
-  public deliveries(): Delivery[] {
+  public deliveries(): Delivery[] 
+{
     return [...this._deliveries].reverse()
   }
 
@@ -227,19 +248,24 @@ export class NotifierPlugin implements PluginInstance {
    * twice, but a channel would, so only the first notifier to notice
    * emits: the others see the event already on the bus within the minute.
    */
-  public async pollHealth(): Promise<void> {
+  public async pollHealth(): Promise<void> 
+{
     if (!this._context.health) return
     let backends: Array<{ provider: string; ok: boolean; kind?: string }>
-    try {
+    try 
+{
       backends = await this._context.health()
-    } catch {
+    }
+ catch 
+{
       return
     }
     const previous = this._backendsOk
     const current = new Map(backends.map((backend) => [backend.provider, backend.ok]))
     this._backendsOk = current
     if (!previous) return
-    for (const backend of backends) {
+    for (const backend of backends) 
+{
       const was = previous.get(backend.provider)
       if (was === undefined || was === backend.ok) continue
       const type = backend.ok ? "backend.up" : "backend.down"
@@ -258,15 +284,18 @@ export class NotifierPlugin implements PluginInstance {
     }
   }
 
-  private dispatch(event: PluginEvent): void {
-    for (const webhook of this.store.all()) {
+  private dispatch(event: PluginEvent): void 
+{
+    for (const webhook of this.store.all()) 
+{
       if (!webhook.events.includes(event.type)) continue
       const job = this.send(webhook, event).finally(() => this._inflight.delete(job))
       this._inflight.add(job)
     }
   }
 
-  private async send(webhook: WebhookRecord, event: PluginEvent): Promise<Delivery> {
+  private async send(webhook: WebhookRecord, event: PluginEvent): Promise<Delivery> 
+{
     const started = this._context.now()
     const delivery: Delivery = {
       at: new Date(started).toISOString(),
@@ -277,10 +306,12 @@ export class NotifierPlugin implements PluginInstance {
       ok: false,
       ms: 0
     }
-    try {
+    try 
+{
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), POST_TIMEOUT_MS)
-      try {
+      try 
+{
         const response = await this._context.fetch(webhook.url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -291,10 +322,14 @@ export class NotifierPlugin implements PluginInstance {
         const body = (await response.text()).slice(0, 200)
         if (!response.ok) throw new Error(`${new URL(webhook.url).host} answered ${response.status}${body ? `: ${body}` : ""}`)
         delivery.ok = true
-      } finally {
+      }
+ finally 
+{
         clearTimeout(timer)
       }
-    } catch (error) {
+    }
+ catch (error) 
+{
       delivery.error = messageOf(error)
       this._context.log.warn({ event: `plugin.${this._host.id}-failed`, reason: webhook.name, message: delivery.error })
     }
@@ -304,12 +339,16 @@ export class NotifierPlugin implements PluginInstance {
     return delivery
   }
 
-  private cleanUrl(value: unknown): string {
+  private cleanUrl(value: unknown): string 
+{
     const url = typeof value === "string" ? value.trim() : ""
     let parsed: URL
-    try {
+    try 
+{
       parsed = new URL(url)
-    } catch {
+    }
+ catch 
+{
       throw new PluginError(`Paste the webhook URL (${this._host.urlExample}).`, 400)
     }
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
@@ -319,7 +358,8 @@ export class NotifierPlugin implements PluginInstance {
     return parsed.toString()
   }
 
-  private overview() {
+  private overview() 
+{
     return {
       webhooks: this.store.all().map(view),
       kinds: EVENT_KINDS,
@@ -330,10 +370,12 @@ export class NotifierPlugin implements PluginInstance {
     }
   }
 
-  public async handle(request: PluginRequest): Promise<PluginResponse> {
+  public async handle(request: PluginRequest): Promise<PluginResponse> 
+{
     const { method, path: route } = request
     if (route === "" && method === "GET") return json(this.overview())
-    if (route === "webhooks" && method === "POST") {
+    if (route === "webhooks" && method === "POST") 
+{
       const body = await request.body()
       const name = typeof body.name === "string" ? body.name.trim() : ""
       if (!NAME_PATTERN.test(name)) throw new PluginError("Give the webhook a name, such as the channel.", 400)
@@ -351,7 +393,8 @@ export class NotifierPlugin implements PluginInstance {
     if (!match) return notFound()
     const record = this.store.get(match[1])
     if (!record) return notFound("No such webhook.")
-    if (match[2] === "test" && method === "POST") {
+    if (match[2] === "test" && method === "POST") 
+{
       const delivery = await this.send(record, {
         type: "test",
         source: this._host.id,
@@ -364,10 +407,12 @@ export class NotifierPlugin implements PluginInstance {
       return json({ delivery })
     }
     if (match[2]) return notFound()
-    if (method === "PUT") {
+    if (method === "PUT") 
+{
       const body = await request.body()
       const changes: Partial<Pick<WebhookRecord, "name" | "url" | "events">> = {}
-      if (body.name !== undefined) {
+      if (body.name !== undefined) 
+{
         const name = typeof body.name === "string" ? body.name.trim() : ""
         if (!NAME_PATTERN.test(name)) throw new PluginError("Give the webhook a name.", 400)
         changes.name = name
@@ -376,7 +421,8 @@ export class NotifierPlugin implements PluginInstance {
       if (body.events !== undefined) changes.events = cleanEvents(body.events)
       return json({ webhook: view(this.store.update(record.id, changes)) })
     }
-    if (method === "DELETE") {
+    if (method === "DELETE") 
+{
       this.store.remove(record.id)
       this._context.log.info({ event: `plugin.${this._host.id}-webhook-removed`, key: request.principal, reason: record.name })
       return json({ id: record.id, status: "removed" })

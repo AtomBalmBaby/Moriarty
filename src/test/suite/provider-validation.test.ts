@@ -28,9 +28,12 @@ const ollamaChat: TwinnyProvider = {
   apiPath: "/v1"
 }
 
-suite("Provider validation", () => {
-  suite("normalizeProvider", () => {
-    test("trims and coerces the port", () => {
+suite("Provider validation", () => 
+{
+  suite("normalizeProvider", () => 
+{
+    test("trims and coerces the port", () => 
+{
       const result = normalizeProvider({
         ...ollamaChat,
         label: "  Ollama ",
@@ -42,7 +45,8 @@ suite("Provider validation", () => {
       assert.strictEqual(result.apiPort, 11434)
     })
 
-    test("unpicks a pasted URL in the hostname box", () => {
+    test("unpicks a pasted URL in the hostname box", () => 
+{
       const result = normalizeProvider({
         ...ollamaChat,
         apiHostname: "https://My-Box:8080/v1/",
@@ -56,7 +60,8 @@ suite("Provider validation", () => {
       assert.strictEqual(result.apiPath, "/v1")
     })
 
-    test("keeps an explicit path over one embedded in the hostname", () => {
+    test("keeps an explicit path over one embedded in the hostname", () => 
+{
       const result = normalizeProvider({
         ...ollamaChat,
         apiHostname: "localhost/ignored",
@@ -66,14 +71,16 @@ suite("Provider validation", () => {
       assert.strictEqual(result.apiPath, "/v1")
     })
 
-    test("adds the leading slash and strips trailing ones from the path", () => {
+    test("adds the leading slash and strips trailing ones from the path", () => 
+{
       assert.strictEqual(
         normalizeProvider({ ...ollamaChat, apiPath: "v1/" }).apiPath,
         "/v1"
       )
     })
 
-    test("drops /chat/completions from an OpenAI-compatible chat path", () => {
+    test("drops /chat/completions from an OpenAI-compatible chat path", () => 
+{
       assert.strictEqual(
         normalizeProvider({ ...ollamaChat, apiPath: "/v1/chat/completions" })
           .apiPath,
@@ -81,7 +88,8 @@ suite("Provider validation", () => {
       )
     })
 
-    test("leaves a FIM path alone", () => {
+    test("leaves a FIM path alone", () => 
+{
       const fim = normalizeProvider({
         ...ollamaChat,
         type: "fim",
@@ -91,7 +99,8 @@ suite("Provider validation", () => {
       assert.strictEqual(fim.fimTemplate, FIM_TEMPLATE_FORMAT.automatic)
     })
 
-    test("removes FIM-only fields from other types", () => {
+    test("removes FIM-only fields from other types", () => 
+{
       const result = normalizeProvider({
         ...ollamaChat,
         fimTemplate: "codellama",
@@ -101,7 +110,8 @@ suite("Provider validation", () => {
       assert.strictEqual(result.repositoryLevel, undefined)
     })
 
-    test("serializes and restores Medium for an OpenAI-compatible provider", () => {
+    test("serializes and restores Medium for an OpenAI-compatible provider", () => 
+{
       const result = normalizeProvider({
         ...ollamaChat,
         provider: API_PROVIDERS.OpenAICompatible,
@@ -114,7 +124,8 @@ suite("Provider validation", () => {
       )
     })
 
-    test("serializes explicit Auto separately from an omitted preference", () => {
+    test("serializes explicit Auto separately from an omitted preference", () => 
+{
       const result = normalizeProvider({
         ...ollamaChat,
         provider: API_PROVIDERS.OpenAICompatible,
@@ -129,7 +140,8 @@ suite("Provider validation", () => {
       )
     })
 
-    test("normalizes provider-specific and unsupported reasoning values", () => {
+    test("normalizes provider-specific and unsupported reasoning values", () => 
+{
       assert.strictEqual(
         normalizeReasoningEffort(API_PROVIDERS.OpenAICompatible, "high"),
         "xhigh"
@@ -152,7 +164,8 @@ suite("Provider validation", () => {
       )
     })
 
-    test("falls back to chat for an unknown type", () => {
+    test("falls back to chat for an unknown type", () => 
+{
       assert.strictEqual(
         normalizeProvider({ ...ollamaChat, type: "nonsense" }).type,
         "chat"
@@ -160,13 +173,16 @@ suite("Provider validation", () => {
     })
   })
 
-  suite("validateProvider", () => {
-    test("accepts a sensible local provider", () => {
+  suite("validateProvider", () => 
+{
+    test("accepts a sensible local provider", () => 
+{
       const { valid, errors } = validateProvider(ollamaChat)
       assert.ok(valid, JSON.stringify(errors))
     })
 
-    test("requires a label and a model", () => {
+    test("requires a label and a model", () => 
+{
       const { errors } = validateProvider({
         ...ollamaChat,
         label: "",
@@ -176,12 +192,14 @@ suite("Provider validation", () => {
       assert.ok(errors.modelName)
     })
 
-    test("requires a hostname for self-hosted servers", () => {
+    test("requires a hostname for self-hosted servers", () => 
+{
       const { errors } = validateProvider({ ...ollamaChat, apiHostname: "" })
       assert.ok(errors.apiHostname)
     })
 
-    test("does not require a hostname for a hosted chat API", () => {
+    test("does not require a hostname for a hosted chat API", () => 
+{
       const { valid } = validateProvider({
         ...ollamaChat,
         provider: API_PROVIDERS.Anthropic,
@@ -193,7 +211,8 @@ suite("Provider validation", () => {
       assert.ok(valid)
     })
 
-    test("rejects a URL typed as the hostname", () => {
+    test("rejects a URL typed as the hostname", () => 
+{
       const { errors } = validateProvider({
         ...ollamaChat,
         apiHostname: "http://localhost"
@@ -201,13 +220,15 @@ suite("Provider validation", () => {
       assert.ok(errors.apiHostname)
     })
 
-    test("rejects an out-of-range port", () => {
+    test("rejects an out-of-range port", () => 
+{
       assert.ok(validateProvider({ ...ollamaChat, apiPort: 0 }).errors.apiPort)
       assert.ok(validateProvider({ ...ollamaChat, apiPort: 70000 }).errors.apiPort)
       assert.ok(validateProvider({ ...ollamaChat, apiPort: 1.5 }).errors.apiPort)
     })
 
-    test("rejects a port that is not a number", () => {
+    test("rejects a port that is not a number", () => 
+{
       const normalized = normalizeProvider({
         ...ollamaChat,
         apiPort: "11a" as unknown as number
@@ -215,11 +236,13 @@ suite("Provider validation", () => {
       assert.ok(validateProvider(normalized).errors.apiPort)
     })
 
-    test("rejects a path without a leading slash", () => {
+    test("rejects a path without a leading slash", () => 
+{
       assert.ok(validateProvider({ ...ollamaChat, apiPath: "v1" }).errors.apiPath)
     })
 
-    test("refuses FIM on a chat-only hosted API", () => {
+    test("refuses FIM on a chat-only hosted API", () => 
+{
       const { errors } = validateProvider({
         ...ollamaChat,
         provider: API_PROVIDERS.Anthropic,
@@ -229,7 +252,8 @@ suite("Provider validation", () => {
       assert.ok(errors.provider)
     })
 
-    test("warns rather than fails when a hosted key is blank", () => {
+    test("warns rather than fails when a hosted key is blank", () => 
+{
       const { valid, warnings } = validateProvider({
         ...ollamaChat,
         provider: API_PROVIDERS.OpenAI,
@@ -239,7 +263,8 @@ suite("Provider validation", () => {
       assert.ok(warnings.some((w) => /API key/.test(w)))
     })
 
-    test("warns about the classic Ollama path mix-ups", () => {
+    test("warns about the classic Ollama path mix-ups", () => 
+{
       const chat = validateProvider({ ...ollamaChat, apiPath: "/api/generate" })
       assert.ok(chat.warnings.some((w) => /\/v1/.test(w)))
       const fim = validateProvider({
@@ -250,7 +275,8 @@ suite("Provider validation", () => {
       assert.ok(fim.warnings.some((w) => /\/api\/generate/.test(w)))
     })
 
-    test("warns when a FIM provider has no path", () => {
+    test("warns when a FIM provider has no path", () => 
+{
       const { warnings } = validateProvider({
         ...ollamaChat,
         type: "fim",
@@ -260,8 +286,10 @@ suite("Provider validation", () => {
     })
   })
 
-  suite("endpoint helpers", () => {
-    test("knows the usual routes for the local servers", () => {
+  suite("endpoint helpers", () => 
+{
+    test("knows the usual routes for the local servers", () => 
+{
       assert.strictEqual(
         getEndpointDefaults(API_PROVIDERS.Ollama, "fim")?.apiPath,
         "/api/generate"
@@ -273,13 +301,15 @@ suite("Provider validation", () => {
       assert.strictEqual(getEndpointDefaults(API_PROVIDERS.Anthropic, "chat"), undefined)
     })
 
-    test("hosted chat ignores the endpoint fields; everything else uses them", () => {
+    test("hosted chat ignores the endpoint fields; everything else uses them", () => 
+{
       assert.strictEqual(usesEndpoint(API_PROVIDERS.OpenAI, "chat"), false)
       assert.strictEqual(usesEndpoint(API_PROVIDERS.OpenAI, "embedding"), true)
       assert.strictEqual(usesEndpoint(API_PROVIDERS.Ollama, "chat"), true)
     })
 
-    test("GitHub Copilot uses VS Code LM and needs no endpoint or API key", () => {
+    test("GitHub Copilot uses VS Code LM and needs no endpoint or API key", () => 
+{
       assert.strictEqual(supportsType(API_PROVIDERS.Copilot, "chat"), true)
       assert.strictEqual(supportsType(API_PROVIDERS.Copilot, "intent"), true)
       assert.strictEqual(supportsType(API_PROVIDERS.Copilot, "fim"), false)
@@ -318,7 +348,8 @@ suite("Provider validation", () => {
       }).copilotContextTier, "long_context")
     })
 
-    test("ChatGPT Plan supports chat and FIM without a user-configurable endpoint", () => {
+    test("ChatGPT Plan supports chat and FIM without a user-configurable endpoint", () => 
+{
       assert.strictEqual(supportsType(API_PROVIDERS.ChatGPTPlan, "fim"), true)
       assert.strictEqual(supportsType(API_PROVIDERS.ChatGPTPlan, "chat"), true)
       assert.strictEqual(
@@ -357,7 +388,8 @@ suite("Provider validation", () => {
       assert.ok(validateProvider(normalized).valid)
     })
 
-    test("describes the URL a chat request will really hit", () => {
+    test("describes the URL a chat request will really hit", () => 
+{
       assert.strictEqual(
         describeProviderEndpoint(ollamaChat),
         "http://localhost:11434/v1/chat/completions"
@@ -379,7 +411,8 @@ suite("Provider validation", () => {
       )
     })
 
-    test("summarises a provider in one line", () => {
+    test("summarises a provider in one line", () => 
+{
       assert.strictEqual(
         summarizeProvider(ollamaChat),
         "codellama:7b-instruct · localhost:11434"
@@ -395,7 +428,8 @@ suite("Provider validation", () => {
     })
   })
 
-  suite("P2P device providers", () => {
+  suite("P2P device providers", () => 
+{
     const device = "ab".repeat(32)
     const p2p = {
       id: "",
@@ -406,7 +440,8 @@ suite("Provider validation", () => {
       deviceId: device.toUpperCase()
     }
 
-    test("normalises to a device id and no address", () => {
+    test("normalises to a device id and no address", () => 
+{
       const normalized = normalizeProvider({
         ...p2p,
         apiHostname: "https://should-not-stay:1234/v1",
@@ -419,7 +454,8 @@ suite("Provider validation", () => {
       assert.strictEqual(normalized.apiKey, "")
     })
 
-    test("is valid without an endpoint and invalid without a device", () => {
+    test("is valid without an endpoint and invalid without a device", () => 
+{
       assert.ok(validateProvider(normalizeProvider(p2p)).valid)
       const { valid, errors } = validateProvider(
         normalizeProvider({ ...p2p, deviceId: "nope" })
@@ -428,7 +464,8 @@ suite("Provider validation", () => {
       assert.match(errors.deviceId || "", /Pair a device/)
     })
 
-    test("has no configurable endpoint but does use one", () => {
+    test("has no configurable endpoint but does use one", () => 
+{
       assert.strictEqual(hasConfigurableEndpoint(API_PROVIDERS.TwinnyP2P, "chat"), false)
       assert.strictEqual(usesEndpoint(API_PROVIDERS.TwinnyP2P, "chat"), true)
       assert.strictEqual(describeProviderEndpoint(normalizeProvider(p2p)), "")
@@ -436,8 +473,10 @@ suite("Provider validation", () => {
     })
   })
 
-  suite("isProviderLike", () => {
-    test("accepts the exported shape and rejects junk", () => {
+  suite("isProviderLike", () => 
+{
+    test("accepts the exported shape and rejects junk", () => 
+{
       assert.ok(isProviderLike(ollamaChat))
       assert.ok(!isProviderLike(null))
       assert.ok(!isProviderLike({ label: "x" }))

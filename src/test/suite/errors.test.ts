@@ -3,8 +3,10 @@ import * as assert from "assert"
 
 import { messageOf } from "../../common/errors"
 
-suite("messageOf", () => {
-  test("an Error's message; anything else as text", () => {
+suite("messageOf", () => 
+{
+  test("an Error's message; anything else as text", () => 
+{
     assert.strictEqual(messageOf(new Error("boom")), "boom")
     assert.strictEqual(messageOf(new TypeError("typed")), "typed")
     assert.strictEqual(messageOf("plain"), "plain")

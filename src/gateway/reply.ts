@@ -16,7 +16,8 @@ export const sendJson = (
   status: number,
   value: unknown,
   headers: Headers = {}
-): void => {
+): void => 
+{
   const text = JSON.stringify(value)
   res.writeHead(status, {
     "Content-Type": "application/json",
@@ -73,8 +74,10 @@ export interface PluginAnswer {
 export const sendPlugin = (
   res: http.ServerResponse,
   answer: PluginAnswer
-): void => {
-  if (answer.html !== undefined) {
+): void => 
+{
+  if (answer.html !== undefined) 
+{
     res.writeHead(answer.status, {
       "Content-Type": "text/html; charset=utf-8",
       "Content-Length": Buffer.byteLength(answer.html),
@@ -86,7 +89,8 @@ export const sendPlugin = (
     res.end(answer.html)
     return
   }
-  if (answer.body === null && answer.status >= 300 && answer.status < 400) {
+  if (answer.body === null && answer.status >= 300 && answer.status < 400) 
+{
     res.writeHead(answer.status, {
       "Cache-Control": "no-store",
       ...(answer.headers ?? {})
@@ -123,11 +127,13 @@ export const readJsonBody = (
   maxBytes = MAX_JSON_BODY_BYTES,
   timeoutMs = JSON_BODY_TIMEOUT_MS
 ): Promise<Record<string, unknown>> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const chunks: Buffer[] = []
     let size = 0
     let settled = false
-    const timer = setTimeout(() => {
+    const timer = setTimeout(() => 
+{
       // Still arriving (or never sent): nothing more is read from it.
       fail(new Error("The request body did not arrive in time."))
       const socket = req.socket
@@ -135,16 +141,19 @@ export const readJsonBody = (
       closer.unref()
     }, timeoutMs)
     timer.unref()
-    const fail = (error: Error) => {
+    const fail = (error: Error) => 
+{
       if (settled) return
       settled = true
       chunks.length = 0
       reject(error)
     }
-    req.on("data", (chunk: Buffer) => {
+    req.on("data", (chunk: Buffer) => 
+{
       if (settled) return
       size += chunk.length
-      if (size > maxBytes) {
+      if (size > maxBytes) 
+{
         // Refused now; the rest is drained (and dropped) so the answer can
         // be read, and the clock above still bounds how long that takes.
         fail(new Error("The request body is too large."))
@@ -152,11 +161,13 @@ export const readJsonBody = (
       }
       chunks.push(chunk)
     })
-    req.on("end", () => {
+    req.on("end", () => 
+{
       clearTimeout(timer)
       if (settled) return
       settled = true
-      try {
+      try 
+{
         const parsed: unknown = JSON.parse(
           Buffer.concat(chunks as Uint8Array[]).toString("utf8") || "{}"
         )
@@ -164,21 +175,26 @@ export const readJsonBody = (
           typeof parsed !== "object" ||
           parsed === null ||
           Array.isArray(parsed)
-        ) {
+        ) 
+{
           reject(new Error("The request body must be a JSON object."))
           return
         }
         resolve(parsed as Record<string, unknown>)
-      } catch {
+      }
+ catch 
+{
         reject(new Error("The request body is not JSON."))
       }
     })
-    req.on("error", (error) => {
+    req.on("error", (error) => 
+{
       clearTimeout(timer)
       fail(error)
     })
     // A caller that hangs up mid-body: no "end" will come.
-    req.on("close", () => {
+    req.on("close", () => 
+{
       clearTimeout(timer)
       fail(new Error("The request was closed before its body arrived."))
     })

@@ -20,7 +20,8 @@ export interface Chunk {
 /** A [start, end] line range the chunker treats as one unit. */
 type Segment = [number, number]
 
-const lineLength = (lines: string[], from: number, to: number) => {
+const lineLength = (lines: string[], from: number, to: number) => 
+{
   let total = 0
   for (let i = from; i <= to; i++) total += lines[i].length + 1
   return total
@@ -36,10 +37,13 @@ const lineLength = (lines: string[], from: number, to: number) => {
 export const syntaxBreaks = (
   root: SyntaxNode,
   maxSize: number
-): number[] => {
+): number[] => 
+{
   const breaks = new Set<number>()
-  const visit = (node: SyntaxNode) => {
-    if (node.text.length <= maxSize || !node.children.length) {
+  const visit = (node: SyntaxNode) => 
+{
+    if (node.text.length <= maxSize || !node.children.length) 
+{
       breaks.add(node.startPosition.row)
       return
     }
@@ -53,10 +57,12 @@ export const syntaxBreaks = (
  * Break rows for prose and config files, where the natural unit is a
  * paragraph: a blank line or a markdown heading starts a new segment.
  */
-export const proseBreaks = (lines: string[]): number[] => {
+export const proseBreaks = (lines: string[]): number[] => 
+{
   const breaks: number[] = []
   let previousBlank = true
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = 0; i < lines.length; i++) 
+{
     const line = lines[i]
     const blank = line.trim() === ""
     if ((previousBlank && !blank) || /^#{1,6}\s/.test(line)) breaks.push(i)
@@ -65,7 +71,8 @@ export const proseBreaks = (lines: string[]): number[] => {
   return breaks
 }
 
-const segmentsFromBreaks = (breaks: number[], lineCount: number): Segment[] => {
+const segmentsFromBreaks = (breaks: number[], lineCount: number): Segment[] => 
+{
   if (!lineCount) return []
   const rows = [...new Set([0, ...breaks.filter((row) => row < lineCount)])]
     .sort((a, b) => a - b)
@@ -82,30 +89,37 @@ export const packSegments = (
   lines: string[],
   segments: Segment[],
   options: ChunkOptions
-): Chunk[] => {
+): Chunk[] => 
+{
   const { minSize, maxSize, overlap } = options
   const ranges: Segment[] = []
   let open: Segment | undefined
 
-  const close = () => {
+  const close = () => 
+{
     if (open) ranges.push(open)
     open = undefined
   }
 
-  for (const [start, end] of segments) {
-    if (open && lineLength(lines, open[0], end) <= maxSize) {
+  for (const [start, end] of segments) 
+{
+    if (open && lineLength(lines, open[0], end) <= maxSize) 
+{
       open[1] = end
       continue
     }
     close()
-    if (lineLength(lines, start, end) <= maxSize) {
+    if (lineLength(lines, start, end) <= maxSize) 
+{
       open = [start, end]
       continue
     }
     // Too big for one chunk even on its own: cut it on line boundaries.
     let from = start
-    for (let row = start; row <= end; row++) {
-      if (row > from && lineLength(lines, from, row) > maxSize) {
+    for (let row = start; row <= end; row++) 
+{
+      if (row > from && lineLength(lines, from, row) > maxSize) 
+{
         ranges.push([from, row - 1])
         from = row
       }
@@ -117,23 +131,29 @@ export const packSegments = (
   // A tail smaller than the minimum is noise on its own: fold it into the
   // chunk before it.
   const merged: Segment[] = []
-  for (const range of ranges) {
+  for (const range of ranges) 
+{
     const previous = merged[merged.length - 1]
     if (
       previous &&
       lineLength(lines, range[0], range[1]) < minSize &&
       lineLength(lines, previous[0], range[1]) <= maxSize * 1.5
-    ) {
+    ) 
+{
       previous[1] = range[1]
-    } else {
+    }
+ else 
+{
       merged.push(range)
     }
   }
 
   return merged
-    .flatMap(([start, end], i): Chunk[] => {
+    .flatMap(([start, end], i): Chunk[] => 
+{
       let from = start
-      if (i > 0 && overlap > 0) {
+      if (i > 0 && overlap > 0) 
+{
         while (from > 0 && lineLength(lines, from - 1, start - 1) <= overlap) from--
       }
       const content = lines.slice(from, end + 1).join("\n")
@@ -142,7 +162,8 @@ export const packSegments = (
       // giant input.
       if (content.length <= maxSize * 2) return [{ content, startLine: from, endLine: end }]
       const pieces: Chunk[] = []
-      for (let offset = 0; offset < content.length; offset += maxSize) {
+      for (let offset = 0; offset < content.length; offset += maxSize) 
+{
         pieces.push({
           content: content.slice(offset, offset + maxSize),
           startLine: from,
@@ -167,21 +188,27 @@ export const embeddingWindows = (
   content: string,
   maxChars: number,
   overlap: number
-): string[] => {
+): string[] => 
+{
   if (content.length <= maxChars) return [content]
   const lines = content.split("\n")
   const windows: string[] = []
   let from = 0
-  while (from < lines.length) {
+  while (from < lines.length) 
+{
     let to = from
     while (to + 1 < lines.length && lineLength(lines, from, to + 1) <= maxChars) to++
     const text = lines.slice(from, to + 1).join("\n")
-    if (text.length > maxChars) {
+    if (text.length > maxChars) 
+{
       // One line longer than the window: cut it on characters.
-      for (let offset = 0; offset < text.length; offset += maxChars) {
+      for (let offset = 0; offset < text.length; offset += maxChars) 
+{
         windows.push(text.slice(offset, offset + maxChars))
       }
-    } else {
+    }
+ else 
+{
       windows.push(text)
     }
     if (to + 1 >= lines.length) break
@@ -195,7 +222,8 @@ export const embeddingWindows = (
 /** The chunk sizes the user set in the embeddings tab, or the defaults. */
 export const getChunkOptions = (
   context: ExtensionContext | undefined
-): ChunkOptions => {
+): ChunkOptions => 
+{
   if (!context) return defaultChunkOptions
   const read = (key: string, fallback: number) =>
     Number(
@@ -214,7 +242,8 @@ export const getChunkOptions = (
 }
 
 /** Splits without a parser: paragraphs for prose, lines for everything else. */
-export const chunkText = (content: string, options: ChunkOptions): Chunk[] => {
+export const chunkText = (content: string, options: ChunkOptions): Chunk[] => 
+{
   const lines = content.split("\n")
   return packSegments(lines, segmentsFromBreaks(proseBreaks(lines), lines.length), options)
 }
@@ -227,8 +256,10 @@ export const chunkDocument = async (
   content: string,
   filePath: string,
   options: ChunkOptions
-): Promise<Chunk[]> => {
-  try {
+): Promise<Chunk[]> => 
+{
+  try 
+{
     const parser = await getParser(filePath)
     if (!parser) return chunkText(content, options)
     const tree = parser.parse(content)
@@ -236,7 +267,9 @@ export const chunkDocument = async (
     const breaks = syntaxBreaks(tree.rootNode, options.maxSize)
     tree.delete()
     return packSegments(lines, segmentsFromBreaks(breaks, lines.length), options)
-  } catch (error) {
+  }
+ catch (error) 
+{
     console.error(`Could not parse ${filePath} for chunking: ${error}`)
     return chunkText(content, options)
   }

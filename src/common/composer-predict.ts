@@ -44,25 +44,31 @@ export interface WordModel {
 }
 
 /** A word model from the texts given, most telling first or last alike. */
-export const buildWordModel = (texts: string[]): WordModel => {
+export const buildWordModel = (texts: string[]): WordModel => 
+{
   const words: WordModel["words"] = new Map()
   const follows: WordModel["follows"] = new Map()
-  SEED_WORDS.forEach((word, i) => {
+  SEED_WORDS.forEach((word, i) => 
+{
     words.set(word, { count: (SEED_WORDS.length - i) / SEED_WORDS.length, form: word })
   })
-  for (const text of texts) {
+  for (const text of texts) 
+{
     // Code says little about how the user writes; leave it out.
     const prose = text.replace(/```[\s\S]*?(```|$)/g, " ")
     // Sentences end a run of words: "done. Then" says nothing about "then".
-    for (const sentence of prose.split(/[.!?\n]+/)) {
+    for (const sentence of prose.split(/[.!?\n]+/)) 
+{
       let previous: string | undefined
-      for (const match of sentence.matchAll(WORD)) {
+      for (const match of sentence.matchAll(WORD)) 
+{
         const form = match[0]
         const key = form.toLowerCase()
         const entry = words.get(key)
         if (entry && entry.count >= 1) entry.count += TYPED_WEIGHT
         else words.set(key, { count: TYPED_WEIGHT + (entry?.count ?? 0), form })
-        if (previous) {
+        if (previous) 
+{
           const next = follows.get(previous) ?? new Map<string, number>()
           next.set(key, (next.get(key) ?? 0) + 1)
           follows.set(previous, next)
@@ -81,17 +87,20 @@ const lastWord = (text: string): string | undefined =>
  * The rest of the word being typed, or after a space the word that most
  * often comes next; empty when nothing stands out.
  */
-export const predictWord = (draft: string, model: WordModel): string => {
+export const predictWord = (draft: string, model: WordModel): string => 
+{
   if (!draft.trim()) return ""
   const partial = draft.match(/(?:^|[^A-Za-z0-9_'-])([A-Za-z][A-Za-z0-9_'-]*)$/)?.[1]
 
-  if (partial) {
+  if (partial) 
+{
     if (partial.length < MIN_PREFIX) return ""
     const prefix = partial.toLowerCase()
     const before = lastWord(draft.slice(0, -partial.length))
     const after = before ? model.follows.get(before) : undefined
     let best: { key: string; form: string; score: number } | undefined
-    for (const [key, { count, form }] of model.words) {
+    for (const [key, { count, form }] of model.words) 
+{
       if (key.length <= prefix.length || !key.startsWith(prefix)) continue
       const score = count + (after?.get(key) ?? 0) * TYPED_WEIGHT * 2
       if (!best || score > best.score) best = { key, form, score }
@@ -109,7 +118,8 @@ export const predictWord = (draft: string, model: WordModel): string => {
   const after = model.follows.get(lastWord(draft) ?? "")
   if (!after) return ""
   let best: [string, number] | undefined
-  for (const entry of after) {
+  for (const entry of after) 
+{
     if (entry[1] >= MIN_FOLLOWS && (!best || entry[1] > best[1])) best = entry
   }
   return best ? model.words.get(best[0])?.form ?? best[0] : ""
@@ -151,9 +161,11 @@ const predictorTurn = (conversation: string, draft: string) =>
 export const composerSuggestionMessages = (
   draft: string,
   recent: { role: string; content: string }[]
-): { role: "system" | "user" | "assistant"; content: string }[] => {
+): { role: "system" | "user" | "assistant"; content: string }[] => 
+{
   const conversation = recent
-    .map(({ role, content }) => {
+    .map(({ role, content }) => 
+{
       const text = content.replace(/```[\s\S]*?(```|$)/g, "[code]").trim()
       const short = text.length > TURN_CHARS ? `${text.slice(0, TURN_CHARS)}…` : text
       return `${role === "user" ? "User" : "Assistant"}: ${short}`
@@ -178,7 +190,8 @@ export const wantsModelSuggestion = (draft: string): boolean =>
  * draft: one line, without the draft said again, quotes, or a reply to
  * it instead of a continuation. Empty when nothing usable is left.
  */
-export const cleanModelSuggestion = (draft: string, raw: string): string => {
+export const cleanModelSuggestion = (draft: string, raw: string): string => 
+{
   let text = (raw.split("\n").map((line) => line.trim()).find(Boolean) ?? "")
     .replace(/^(continuation|completion|suggestion)\s*:\s*/i, "")
     .trim()
@@ -186,12 +199,16 @@ export const cleanModelSuggestion = (draft: string, raw: string): string => {
   const quoted = text.match(/^(["'`])(.*)\1$/s)
   if (quoted) text = quoted[2].trim()
   const typed = draft.trim()
-  if (typed && text.toLowerCase().startsWith(typed.toLowerCase())) {
+  if (typed && text.toLowerCase().startsWith(typed.toLowerCase())) 
+{
     text = text.slice(typed.length).trim()
-  } else if (typed) {
+  }
+ else if (typed) 
+{
     // Some models start again from the last few words.
     const words = typed.split(/\s+/)
-    for (let n = Math.min(3, words.length); n > 0; n--) {
+    for (let n = Math.min(3, words.length); n > 0; n--) 
+{
       const tail = words.slice(-n).join(" ").toLowerCase()
       if (tail.length < 6 || !text.toLowerCase().startsWith(`${tail} `)) continue
       text = text.slice(tail.length).trim()

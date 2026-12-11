@@ -17,7 +17,8 @@ const BRACKET_PAIRS: Record<string, string> = {
  * drops closers/quotes the editor already has, refuses completions that
  * duplicate nearby lines, and trims whitespace the editor will add itself.
  */
-export class CompletionFormatter {
+export class CompletionFormatter 
+{
   protected editor: TextEditor
   public cursorPosition: Position
   private lineText: string
@@ -29,7 +30,8 @@ export class CompletionFormatter {
   private originalCompletion = ""
   public languageId: string | undefined
 
-  constructor(editor: TextEditor, position?: Position) {
+  constructor(editor: TextEditor, position?: Position) 
+{
     this.editor = editor
     this.cursorPosition = position ?? editor.selection.active
     const document = editor.document
@@ -46,36 +48,50 @@ export class CompletionFormatter {
         : ""
   }
 
-  private isMatchingPair(open?: Bracket, close?: string): boolean {
+  private isMatchingPair(open?: Bracket, close?: string): boolean 
+{
     return BRACKET_PAIRS[open || ""] === close
   }
 
   /** Cut the completion at the first closing bracket that has no opener in it. */
-  protected matchCompletionBrackets(): this {
+  protected matchCompletionBrackets(): this 
+{
     let accumulatedCompletion = ""
     const openBrackets: Bracket[] = []
     let inString = false
     let stringChar = ""
 
-    for (const char of this.originalCompletion) {
-      if (QUOTES.includes(char)) {
-        if (!inString) {
+    for (const char of this.originalCompletion) 
+{
+      if (QUOTES.includes(char)) 
+{
+        if (!inString) 
+{
           inString = true
           stringChar = char
-        } else if (char === stringChar) {
+        }
+ else if (char === stringChar) 
+{
           inString = false
           stringChar = ""
         }
       }
 
-      if (!inString) {
-        if (OPENING_BRACKETS.includes(char)) {
+      if (!inString) 
+{
+        if (OPENING_BRACKETS.includes(char)) 
+{
           openBrackets.push(char as Bracket)
-        } else if (CLOSING_BRACKETS.includes(char)) {
+        }
+ else if (CLOSING_BRACKETS.includes(char)) 
+{
           const lastOpen = openBrackets[openBrackets.length - 1]
-          if (lastOpen && this.isMatchingPair(lastOpen, char)) {
+          if (lastOpen && this.isMatchingPair(lastOpen, char)) 
+{
             openBrackets.pop()
-          } else {
+          }
+ else 
+{
             break
           }
         }
@@ -90,21 +106,25 @@ export class CompletionFormatter {
     return this
   }
 
-  protected ignoreBlankLines(): this {
+  protected ignoreBlankLines(): this 
+{
     if (
       this.completion.trimStart() === "" &&
       this.originalCompletion !== "\n"
-    ) {
+    ) 
+{
       this.completion = this.completion.trim()
     }
     return this
   }
 
-  protected normalize(text: string): string {
+  protected normalize(text: string): string 
+{
     return text.trim()
   }
 
-  protected calculateStringSimilarity(str1: string, str2: string): number {
+  protected calculateStringSimilarity(str1: string, str2: string): number 
+{
     if (str1 === str2) return 1.0
     if (str1.length === 0 || str2.length === 0) return 0.0
 
@@ -117,7 +137,8 @@ export class CompletionFormatter {
    * `const x = foo(` completed with `const x = foo(a, b)`. Keep only the part
    * after the echoed text.
    */
-  protected stripEchoedPrefix(completion: string): string {
+  protected stripEchoedPrefix(completion: string): string 
+{
     const before = this.textBeforeCursor.trimStart()
     const trimmed = completion.trimStart()
     if (!before || !trimmed.startsWith(before)) return completion
@@ -131,14 +152,17 @@ export class CompletionFormatter {
   }
 
   /** Drop the part of the completion that repeats what follows the cursor. */
-  protected removeDuplicateText(): this {
+  protected removeDuplicateText(): this 
+{
     const after = this.normalize(this.textAfterCursor)
     if (!after || !this.completion) return this
 
     const maxLength = Math.min(this.completion.length, after.length)
 
-    for (let length = maxLength; length > 0; length--) {
-      if (this.completion.slice(-length) === after.slice(0, length)) {
+    for (let length = maxLength; length > 0; length--) 
+{
+      if (this.completion.slice(-length) === after.slice(0, length)) 
+{
         this.completion = this.completion.slice(0, -length)
         break
       }
@@ -154,7 +178,8 @@ export class CompletionFormatter {
    * annotations. A completion that begins the way the suffix begins is a
    * rewrite, not a fill, and the only honest answer is nothing.
    */
-  protected skipRewrittenSuffix(): this {
+  protected skipRewrittenSuffix(): this 
+{
     const after = this.textAfterCursor.trimStart()
     const completion = this.completion.trimStart()
     if (!after || !completion) return this
@@ -164,7 +189,8 @@ export class CompletionFormatter {
       shared < after.length &&
       shared < completion.length &&
       after[shared] === completion[shared]
-    ) {
+    ) 
+{
       shared++
     }
     const significant = after.slice(0, shared).replace(/\s/g, "").length
@@ -172,24 +198,30 @@ export class CompletionFormatter {
     return this
   }
 
-  protected isCursorAtMiddleOfWord(): boolean {
+  protected isCursorAtMiddleOfWord(): boolean 
+{
     return /\w/.test(this.charAfterCursor) && /\w/.test(this.charBeforeCursor)
   }
 
-  protected removeUnnecessaryMiddleQuotes(): this {
-    if (this.isCursorAtMiddleOfWord()) {
-      if (QUOTES.includes(this.completion.charAt(0))) {
+  protected removeUnnecessaryMiddleQuotes(): this 
+{
+    if (this.isCursorAtMiddleOfWord()) 
+{
+      if (QUOTES.includes(this.completion.charAt(0))) 
+{
         this.completion = this.completion.slice(1)
       }
       const lastChar = this.completion.charAt(this.completion.length - 1)
-      if (QUOTES.includes(lastChar)) {
+      if (QUOTES.includes(lastChar)) 
+{
         this.completion = this.completion.slice(0, -1)
       }
     }
     return this
   }
 
-  protected removeDuplicateQuotes(): this {
+  protected removeDuplicateQuotes(): this 
+{
     const trimmedCharAfterCursor = this.charAfterCursor.trim()
     const normalizedCompletion = this.normalize(this.completion)
     const lastCharOfCompletion = normalizedCompletion.charAt(
@@ -203,19 +235,24 @@ export class CompletionFormatter {
         normalizedCompletion.endsWith("`,") ||
         (normalizedCompletion.endsWith(",") &&
           QUOTES.includes(trimmedCharAfterCursor)))
-    ) {
+    ) 
+{
       this.completion = this.completion.slice(0, -2)
-    } else if (
+    }
+ else if (
       (normalizedCompletion.endsWith("'") ||
         normalizedCompletion.endsWith("\"") ||
         normalizedCompletion.endsWith("`")) &&
       QUOTES.includes(trimmedCharAfterCursor)
-    ) {
+    ) 
+{
       this.completion = this.completion.slice(0, -1)
-    } else if (
+    }
+ else if (
       QUOTES.includes(lastCharOfCompletion) &&
       trimmedCharAfterCursor === lastCharOfCompletion
-    ) {
+    ) 
+{
       this.completion = this.completion.slice(0, -1)
     }
 
@@ -227,19 +264,22 @@ export class CompletionFormatter {
    * Only exact matches count: repetitive code (test files, data tables)
    * legitimately produces lines that closely resemble their neighbours.
    */
-  protected preventDuplicateLine(): this {
+  protected preventDuplicateLine(): this 
+{
     const lineCount = this.editor.document.lineCount
     const originalNormalized = this.normalize(this.originalCompletion)
     if (!originalNormalized) return this
 
-    for (let i = 1; i <= 3; i++) {
+    for (let i = 1; i <= 3; i++) 
+{
       const nextLineIndex = this.cursorPosition.line + i
       if (nextLineIndex >= lineCount) break
 
       const nextLineNormalized = this.normalize(
         this.editor.document.lineAt(nextLineIndex).text
       )
-      if (nextLineNormalized && nextLineNormalized === originalNormalized) {
+      if (nextLineNormalized && nextLineNormalized === originalNormalized) 
+{
         this.completion = ""
         break
       }
@@ -249,54 +289,66 @@ export class CompletionFormatter {
   }
 
   /** Mid-line, a completion can neither start on the next line nor end with one. */
-  public removeInvalidLineBreaks(): this {
-    if (this.textAfterCursor.trim() && /^\s*\n/.test(this.completion)) {
+  public removeInvalidLineBreaks(): this 
+{
+    if (this.textAfterCursor.trim() && /^\s*\n/.test(this.completion)) 
+{
       this.completion = ""
     }
-    if (this.textAfterCursor) {
+    if (this.textAfterCursor) 
+{
       this.completion = this.completion.trimEnd()
     }
     return this
   }
 
-  protected skipMiddleOfWord(): this {
-    if (this.isCursorAtMiddleOfWord()) {
+  protected skipMiddleOfWord(): this 
+{
+    if (this.isCursorAtMiddleOfWord()) 
+{
       this.completion = ""
     }
     return this
   }
 
-  protected skipSimilarCompletions(): this {
+  protected skipSimilarCompletions(): this 
+{
     if (
       this.calculateStringSimilarity(this.textAfterCursor, this.completion) >
       0.6
-    ) {
+    ) 
+{
       this.completion = ""
     }
     return this
   }
 
-  protected getCompletion = () => {
-    if (this.completion.trim().length === 0) {
+  protected getCompletion = () => 
+{
+    if (this.completion.trim().length === 0) 
+{
       this.completion = ""
     }
     return this.completion
   }
 
   /** The editor already indented the line; don't indent it twice. */
-  protected trimStart(): this {
+  protected trimStart(): this 
+{
     const firstNonSpaceIndex = this.completion.search(/\S/)
     if (
       firstNonSpaceIndex > 0 &&
       this.cursorPosition.character <= firstNonSpaceIndex
-    ) {
+    ) 
+{
       this.completion = this.completion.trimStart()
     }
     return this
   }
 
   /** Strip the "// File:" style header lines the prompt itself introduces. */
-  public preventQuotationCompletions(): this {
+  public preventQuotationCompletions(): this 
+{
     const languageDetails =
       supportedLanguages[this.languageId as keyof typeof supportedLanguages]
 
@@ -305,7 +357,8 @@ export class CompletionFormatter {
     if (
       normalizedCompletion.startsWith("// File:") ||
       normalizedCompletion === "//"
-    ) {
+    ) 
+{
       this.completion = ""
       return this
     }
@@ -315,7 +368,8 @@ export class CompletionFormatter {
 
     if (getLineBreakCount(this.completion) > 1) return this
 
-    const completionLines = this.completion.split("\n").filter((line) => {
+    const completionLines = this.completion.split("\n").filter((line) => 
+{
       const startsWithComment = line.startsWith(commentStart)
       const includesCommentReference = /\b(Language|File|End):\s*(.*)\b/.test(
         line
@@ -323,14 +377,16 @@ export class CompletionFormatter {
       return !(startsWithComment && includesCommentReference)
     })
 
-    if (completionLines.length) {
+    if (completionLines.length) 
+{
       this.completion = completionLines.join("\n")
     }
 
     return this
   }
 
-  public format(completion: string): string {
+  public format(completion: string): string 
+{
     this.completion = ""
     this.originalCompletion = this.stripEchoedPrefix(completion)
 

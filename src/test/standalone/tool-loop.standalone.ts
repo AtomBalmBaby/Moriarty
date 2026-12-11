@@ -17,6 +17,8 @@ import { ChatCompletionMessage, ToolStepView } from "../../common/types"
 import { recordToolResult } from "../../extension/chat/tool-evidence"
 import { ToolSteps } from "../../extension/chat/tool-steps"
 import { buildChatTurn } from "../../extension/chat/turn"
+import { project, type ProjectedSegment, type ProjectorSettings } from "../../extension/context/projector"
+import { readProjectorSettings } from "../../extension/context/settings"
 import { ChatChunk, ChatRequest, InferenceClient, InferenceError, InferenceErrorKind, InferenceOptions, isCancelled, isInferenceError } from "../../extension/inference"
 import { abortable } from "../../extension/inference/stream"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
@@ -61,15 +63,18 @@ type Reply =
   }
 
 /** A client that plays the scripted replies in turn and records each request. */
-const scripted = (replies: Reply[]) => {
+const scripted = (replies: Reply[]) => 
+{
   const requests: ChatRequest[] = []
   const client = {
     id: "scripted",
-    chat(request: ChatRequest) {
+    chat(request: ChatRequest) 
+{
       requests.push(structuredClone(request))
       const next = replies.shift() ?? ""
       const reply = typeof next === "string" ? { text: next } : next
-      return (async function* (): AsyncGenerator<ChatChunk> {
+      return (async function* (): AsyncGenerator<ChatChunk> 
+{
         if (reply.fail) throw new Error(reply.fail)
         const text = reply.text ?? ""
         for (let i = 0; i < text.length; i += 7) yield { content: text.slice(i, i + 7) }
@@ -82,28 +87,34 @@ const scripted = (replies: Reply[]) => {
   return { client, requests }
 }
 
-const collect = async (stream: AsyncIterable<ChatChunk>) => {
+const collect = async (stream: AsyncIterable<ChatChunk>) => 
+{
   const chunks: ChatChunk[] = []
   for await (const chunk of stream) chunks.push(chunk)
   return { text: chunks.map((chunk) => chunk.content).join(""), chunks }
 }
 
-const workspace = (files: Record<string, string>) => {
+const workspace = (files: Record<string, string>) => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-loop-"))
-  for (const [file, content] of Object.entries(files)) {
+  for (const [file, content] of Object.entries(files)) 
+{
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
     fs.writeFileSync(path.join(root, file), content)
   }
   return root
 }
 
-test("reasoning-to-commentary fragments preserve the first content character", async () => {
+test("reasoning-to-commentary fragments preserve the first content character", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
-  try {
+  try 
+{
     const client = {
       id: "fragmented",
       capabilities: () => ["chat" as const],
-      chat: async function* () {
+      chat: async function* () 
+{
         yield { content: "", reasoning: "I checked the next step." }
         yield { content: "N" }
         yield { content: "ow " }
@@ -115,7 +126,9 @@ test("reasoning-to-commentary fragments preserve the first content character", a
       messages: [{ role: "user", content: "Continue." }]
     }))
     assert.equal(result.text, "Now I will continue.")
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
@@ -130,13 +143,15 @@ const fakeTools = (run: (name: string, signal?: AbortSignal) => Promise<ToolResu
   run: (call, context) => run(call.name, context?.signal)
 })
 
-test("a context is shared out by its size", () => {
+test("a context is shared out by its size", () => 
+{
   const small = planContext(4096)
   const local = planContext(32_768)
   const hosted = planContext(200_000)
   assert.deepStrictEqual([small.limit, small.target, small.resultChars, small.notesChars], [2663, 1730, 2703, 1200])
   assert.deepStrictEqual([local.limit, local.resultChars, local.notesChars], [27_444, 21_626, 6000])
-  for (const plan of [small, local, hosted]) {
+  for (const plan of [small, local, hosted]) 
+{
     assert.strictEqual(plan.limit + plan.reserved + plan.margin, plan.window, "the prompt budget, reply reserve and margin fill the window exactly")
   }
   assert.deepStrictEqual([hosted.resultChars, hosted.notesChars], [100_000, 6000], "the default cap is large enough to keep a whole result in context")
@@ -172,7 +187,8 @@ test("a context is shared out by its size", () => {
   )
 })
 
-test("old results are trimmed, oldest first, when the next request would not fit the context", async () => {
+test("old results are trimmed, oldest first, when the next request would not fit the context", async () => 
+{
   const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")
   const root = workspace({ "a.ts": body, "b.ts": body, "c.ts": body, "d.ts": body })
   const { client, requests } = scripted([
@@ -209,7 +225,8 @@ test("old results are trimmed, oldest first, when the next request would not fit
   assert.ok(results(untrimmed.requests[2]).every((content) => content.includes("const value59")))
 })
 
-test("the full request reaches onRequestPayload as sent, with the tools offered", async () => {
+test("the full request reaches onRequestPayload as sent, with the tools offered", async () => 
+{
   const root = workspace({ "a.ts": "const value = 1\n" })
   const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, "Done."])
   const payloads: { step: number; mode: string; messages: unknown[]; tools: unknown[] }[] = []
@@ -226,7 +243,8 @@ test("the full request reaches onRequestPayload as sent, with the tools offered"
   assert.ok(payloads.every((payload) => payload.mode === "native"))
   assert.deepEqual(payloads[0].messages, requests[0].messages, "the messages are the ones sent")
   assert.deepEqual(payloads[1].messages, requests[1].messages, "and so are the second request's")
-  for (const payload of payloads) {
+  for (const payload of payloads) 
+{
     assert.ok(payload.tools.some((tool) => (tool as { name: string }).name === "read_file"), "the offered tools are named")
   }
 })
@@ -238,7 +256,8 @@ const longHistory = (turns: number): ChatRequest["messages"] =>
     { role: "assistant" as const, content: `Earlier answer ${i}: ${"reply ".repeat(40)}` }
   ]).flat()
 
-test("a fresh read stays readable when an older read must be trimmed to fit", async () => {
+test("a fresh read stays readable when an older read must be trimmed to fit", async () => 
+{
   const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")
   const root = workspace({ "a.ts": body, "b.ts": body })
   const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, "Done."])
@@ -256,7 +275,8 @@ test("a fresh read stays readable when an older read must be trimmed to fit", as
   )
 })
 
-test("a fresh read that cannot fit is left out with a notice, and running it again is refused rather than looping", async () => {
+test("a fresh read that cannot fit is left out with a notice, and running it again is refused rather than looping", async () => 
+{
   const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")
   const root = workspace({ "a.ts": body })
   const { client, requests } = scripted([
@@ -286,7 +306,8 @@ test("a fresh read that cannot fit is left out with a notice, and running it aga
   assert.ok(budgets.every((entry) => !("content" in entry)), "diagnostics carry sizes and ids, never the content")
 })
 
-test("a small fresh read is kept whole beside a large conversation", async () => {
+test("a small fresh read is kept whole beside a large conversation", async () => 
+{
   const root = workspace({ "one.ts": "export const one = 1\n" })
   const { client, requests } = scripted([{ calls: [read("1", "one.ts")] }, "Read."])
   await collect(
@@ -299,9 +320,11 @@ test("a small fresh read is kept whole beside a large conversation", async () =>
   assert.match(fresh, /1: export const one = 1/, "the one-line read keeps its line")
 })
 
-test("a real 1374-line read is partial at the provider and exposes continuation", async () => {
+test("a real 1374-line read is partial at the provider and exposes continuation", async () => 
+{
   const lines = ["BEGIN_MARKER", "BEGIN_LONG_ROW=" + "A".repeat(5000), "| exceptional | " + "B".repeat(150_000) + " |"]
-  for (let i = 4; i <= 1374; i++) {
+  for (let i = 4; i <= 1374; i++) 
+{
     if (i === 687) lines.push("| MIDDLE_MARKER | " + "M".repeat(3000) + " |")
     else if (i === 1374) lines.push("| END_MARKER | " + "Z".repeat(3000) + " |")
     else lines.push(`row-${i}`)
@@ -327,7 +350,8 @@ test("a real 1374-line read is partial at the provider and exposes continuation"
   assert.ok(budgets.some((entry) => entry.name === "read_file" && entry.reason === "per-result cap" && entry.integrity?.status === "partial"))
 })
 
-test("a fresh read cut or omission leaves room and accurately reports it", async () => {
+test("a fresh read cut or omission leaves room and accurately reports it", async () => 
+{
   const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")
   const root = workspace({ "a.ts": body })
   const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, "Read."])
@@ -359,16 +383,19 @@ const CAPACITIES = [4_096, 16_384, 65_536, 131_072, 262_144]
 const SAMPLE = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")
 
 /** Conversation sized to a share of the window's prompt budget, so fresh results have to fit beside it. */
-const historyFilling = (window: number, share: number): ChatRequest["messages"] => {
+const historyFilling = (window: number, share: number): ChatRequest["messages"] => 
+{
   const perTurn = longHistory(1).reduce((chars, message) => chars + String(message.content).length, 0)
   return longHistory(Math.ceil((planContext(window).limit * DEFAULT_CHARS_PER_TOKEN * share) / perTurn))
 }
 
 const toolOutputs = (request: ChatRequest) => request.messages.filter((m) => m.role === "tool").map((m) => String(m.content))
 
-test("each context capacity splits into a prompt budget, reply reserve and margin that fill it exactly", () => {
+test("each context capacity splits into a prompt budget, reply reserve and margin that fill it exactly", () => 
+{
   const plans = CAPACITIES.map((window) => planContext(window))
-  for (const plan of plans) {
+  for (const plan of plans) 
+{
     assert.strictEqual(plan.limit + plan.reserved + plan.margin, plan.window, `${plan.window}: nothing is over-committed`)
     assert.ok(plan.reserved > 0 && plan.reserved <= 2048, `${plan.window}: the reply keeps room within its cap`)
     assert.ok(plan.target > 0 && plan.target <= plan.limit, `${plan.window}: the target sits inside the prompt budget`)
@@ -379,8 +406,10 @@ test("each context capacity splits into a prompt budget, reply reserve and margi
   assert.ok(planContext(262_144).limit > 200_000, "256K is represented in full")
 })
 
-test("every inference request reports its capacity, budget and removals at each context size", async () => {
-  for (const window of CAPACITIES) {
+test("every inference request reports its capacity, budget and removals at each context size", async () => 
+{
+  for (const window of CAPACITIES) 
+{
     const plan = planContext(window)
     const root = workspace({ "a.ts": SAMPLE, "b.ts": SAMPLE })
     const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, "Done."])
@@ -393,7 +422,8 @@ test("every inference request reports its capacity, budget and removals at each 
       }).chat({ model: "m", messages: [...historyFilling(window, 0.4), { role: "user", content: "Read both." }] })
     )
     assert.strictEqual(diagnostics.length, requests.length, `${window}: one diagnostic per request`)
-    for (const entry of diagnostics) {
+    for (const entry of diagnostics) 
+{
       assert.strictEqual(entry.capacity.tokens, window, `${window}: the request reports the capacity it was planned for`)
       assert.strictEqual(entry.promptBudget, plan.limit, `${window}: the budget is the plan's`)
       assert.strictEqual(entry.reserved + entry.margin + entry.promptBudget, window, `${window}: budget, reserve and margin fill the window`)
@@ -410,7 +440,8 @@ test("every inference request reports its capacity, budget and removals at each 
   }
 })
 
-test("switching the model mid-task recalculates the capacity and keeps the task's results", async () => {
+test("switching the model mid-task recalculates the capacity and keeps the task's results", async () => 
+{
   let window = 131_072
   const root = workspace({ "a.ts": SAMPLE, "b.ts": SAMPLE })
   const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, "Done."])
@@ -419,7 +450,8 @@ test("switching the model mid-task recalculates the capacity and keeps the task'
     withTools(client, workspaceTools(root), {
       mode: "native",
       contextWindow: () => window,
-      onContext: (entry) => {
+      onContext: (entry) => 
+{
         diagnostics.push(entry)
         if (entry.request === 1) window = 4096
       }
@@ -431,7 +463,8 @@ test("switching the model mid-task recalculates the capacity and keeps the task'
   assert.ok(requests[2].messages.some((m) => String(m.content) === "Read both."), "the task itself is kept")
 })
 
-test("a conversation too large for its window is reported as exhausted, and the reply still ends", async () => {
+test("a conversation too large for its window is reported as exhausted, and the reply still ends", async () => 
+{
   const { client } = scripted(["Stopped for lack of room."])
   const diagnostics: ContextDiagnostics[] = []
   const reply = await collect(
@@ -445,8 +478,10 @@ test("a conversation too large for its window is reported as exhausted, and the 
   assert.strictEqual(reply.text, "Stopped for lack of room.", "the reply still completes")
 })
 
-for (const window of [65_536, 131_072]) {
-  test(`a sustained ${window}-token session keeps fresh observations, TODO and evidence across a new instruction`, async () => {
+for (const window of [65_536, 131_072]) 
+{
+  test(`a sustained ${window}-token session keeps fresh observations, TODO and evidence across a new instruction`, async () => 
+{
     const todo = "TODO\n- [x] read a.ts\n- [ ] edit b.ts"
     const root = workspace({ "a.ts": SAMPLE, "b.ts": SAMPLE })
     const { client, requests } = scripted([
@@ -490,11 +525,14 @@ for (const window of [65_536, 131_072]) {
 const stalled = (chunks: ChatChunk[], requests: ChatRequest[]) =>
   ({
     id: "stalled",
-    chat(request: ChatRequest, options?: InferenceOptions) {
+    chat(request: ChatRequest, options?: InferenceOptions) 
+{
       requests.push(structuredClone(request))
-      return (async function* (): AsyncGenerator<ChatChunk> {
+      return (async function* (): AsyncGenerator<ChatChunk> 
+{
         for (const chunk of chunks) yield chunk
-        await new Promise<never>((_, reject) => {
+        await new Promise<never>((_, reject) => 
+{
           const signal = options?.signal
           if (signal?.aborted) reject(signal.reason)
           else signal?.addEventListener("abort", () => reject(signal.reason), { once: true })
@@ -503,7 +541,8 @@ const stalled = (chunks: ChatChunk[], requests: ChatRequest[]) =>
     }
   }) as unknown as InferenceClient
 
-test("a request's silence and duration are measured apart, and output resets the silence", () => {
+test("a request's silence and duration are measured apart, and output resets the silence", () => 
+{
   let now = 0
   const clock = () => now
   const quiet = new GenerationMonitor({ maxDurationSeconds: 10, noProgressSeconds: 3, maxOutputTokens: 0 }, clock)
@@ -521,7 +560,8 @@ test("a request's silence and duration are measured apart, and output resets the
   assert.strictEqual(long.exceeded()?.reason, "duration_limit", "duration counts from the start, whatever the output")
 })
 
-test("no limits never stop a request, and invalid values fall back without clamping valid values", () => {
+test("no limits never stop a request, and invalid values fall back without clamping valid values", () => 
+{
   let now = 0
   const free = new GenerationMonitor(NO_GENERATION_LIMITS, () => now)
   now = 10 ** 9
@@ -533,7 +573,8 @@ test("no limits never stop a request, and invalid values fall back without clamp
   )
 })
 
-test("each inference request is capped at 6144 output tokens by default, and a user's own cap is kept", () => {
+test("each inference request is capped at 6144 output tokens by default, and a user's own cap is kept", () => 
+{
   assert.strictEqual(GENERATION_LIMIT_DEFAULTS.outputTokens, 6144)
   assert.strictEqual(
     generationLimitsFrom({ ...GENERATION_LIMIT_DEFAULTS }).maxOutputTokens,
@@ -549,24 +590,30 @@ test("each inference request is capped at 6144 output tokens by default, and a u
   )
 })
 
-test("every tool-loop round emits its own prefill snapshot", async () => {
+test("every tool-loop round emits its own prefill snapshot", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
   let call = 0
   const progress: Array<{ requestId?: string; phase: string; processed?: number; total?: number }> = []
   const client = {
     id: "two-prefill-rounds",
-    chat(request: ChatRequest) {
+    chat(request: ChatRequest) 
+{
       void request
       call++
-      return (async function* (): AsyncGenerator<ChatChunk> {
-        if (call === 1) {
+      return (async function* (): AsyncGenerator<ChatChunk> 
+{
+        if (call === 1) 
+{
           yield {
             content: "",
             promptProgress: { processed: 512, total: 287921, cache: 287409, timeMs: 1000 },
             toolCalls: [read("1", "a.ts")],
             finishReason: "stop"
           }
-        } else {
+        }
+ else 
+{
           yield {
             content: "Done.",
             promptProgress: { processed: 288433, total: 288433, cache: 287921, timeMs: 1200 },
@@ -596,7 +643,8 @@ test("every tool-loop round emits its own prefill snapshot", async () => {
   assert.equal(prefilling[1].processed, 288433)
 })
 
-test("a request gone silent is stopped, the stop is reported, and it is not retried", async () => {
+test("a request gone silent is stopped, the stop is reported, and it is not retried", async () => 
+{
   const requests: ChatRequest[] = []
   const stops: string[] = []
   const { text } = await collect(
@@ -612,7 +660,8 @@ test("a request gone silent is stopped, the stop is reported, and it is not retr
   assert.ok(text.includes("Stopped: no confirmed inference progress was observed for 1 seconds."), "the stop is shown in place of a finished reply")
 })
 
-test("a request that runs past its duration keeps the tool results it already had", async () => {
+test("a request that runs past its duration keeps the tool results it already had", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
   const requests: ChatRequest[] = []
   const script = scripted([{ calls: [read("1", "a.ts")] }])
@@ -620,7 +669,8 @@ test("a request that runs past its duration keeps the tool results it already ha
   let turn = 0
   const client = {
     id: "after-a-tool",
-    chat(request: ChatRequest, options?: InferenceOptions) {
+    chat(request: ChatRequest, options?: InferenceOptions) 
+{
       turn++
       return turn === 1 ? script.client.chat(request) : stalling.chat(request, options)
     }
@@ -639,15 +689,18 @@ test("a request that runs past its duration keeps the tool results it already ha
   assert.ok(text.includes("Stopped: this request ran past its 1 second limit"))
 })
 
-test("a reply cut short by the output limit runs none of the calls it was writing", async () => {
+test("a reply cut short by the output limit runs none of the calls it was writing", async () => 
+{
   const requests: ChatRequest[] = []
   const stops: string[] = []
   let ran = 0
   const client = {
     id: "length",
-    chat(request: ChatRequest) {
+    chat(request: ChatRequest) 
+{
       requests.push(structuredClone(request))
-      return (async function* (): AsyncGenerator<ChatChunk> {
+      return (async function* (): AsyncGenerator<ChatChunk> 
+{
         yield { content: "", toolCalls: [read("1", "a.ts")] }
         yield { content: "", finishReason: "length" }
       })()
@@ -668,13 +721,15 @@ test("a reply cut short by the output limit runs none of the calls it was writin
   assert.ok(text.includes("reached its output limit"))
 })
 
-test("a request without an output budget sends none", async () => {
+test("a request without an output budget sends none", async () => 
+{
   const { client, requests } = scripted(["Done."])
   await collect(withTools(client, workspaceTools(workspace({})), { mode: "native" }).chat(ask("Hi.")))
   assert.strictEqual(requests[0].maxTokens, undefined)
 })
 
-test("the reply reports what the server counted: the largest prompt, all the output", async () => {
+test("the reply reports what the server counted: the largest prompt, all the output", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
   const { client } = scripted([
     { calls: [read("1", "a.ts")], usage: { promptTokens: 900, completionTokens: 20 } },
@@ -689,12 +744,14 @@ test("the reply reports what the server counted: the largest prompt, all the out
   assert.deepStrictEqual(chunks.at(-1), { content: "", usage: { promptTokens: 1400, completionTokens: 50 } })
 })
 
-test("stopping the reply does not wait for a tool that is still running", async () => {
+test("stopping the reply does not wait for a tool that is still running", async () => 
+{
   const stop = new AbortController()
   let toolSawStop = false
   const tools = fakeTools(
     (_name, signal) =>
-      new Promise<ToolResult>(() => {
+      new Promise<ToolResult>(() => 
+{
         signal?.addEventListener("abort", () => (toolSawStop = true))
       })
   )
@@ -718,10 +775,12 @@ test("stopping the reply does not wait for a tool that is still running", async 
   assert.deepStrictEqual(events, ["start wait", "notes undefined", "end"], "the host hears the reply is over")
 })
 
-test("a stop between two calls of one reply means the second is never dispatched", async () => {
+test("a stop between two calls of one reply means the second is never dispatched", async () => 
+{
   const stop = new AbortController()
   const dispatched: string[] = []
-  const tools = fakeTools((name) => {
+  const tools = fakeTools((name) => 
+{
     dispatched.push(name)
     return Promise.resolve({ output: "done", summary: "done" })
   })
@@ -742,14 +801,16 @@ test("a stop between two calls of one reply means the second is never dispatched
   assert.equal(requests.length, 1, "no further model request starts")
 })
 
-test("a stopped reply still keeps what its tools did, for the next turn", async () => {
+test("a stopped reply still keeps what its tools did, for the next turn", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
   const stop = new AbortController()
   const { client } = scripted([{ calls: [read("1", "a.ts")] }, { fail: "unreachable" }])
   const notes: Array<string | undefined> = []
   const stopping = {
     ...client,
-    chat: (request: ChatRequest, options?: InferenceOptions) => {
+    chat: (request: ChatRequest, options?: InferenceOptions) => 
+{
       if (request.messages.some((m) => m.role === "tool")) stop.abort()
       return client.chat(request, options)
     }
@@ -767,7 +828,8 @@ test("a stopped reply still keeps what its tools did, for the next turn", async 
   ])
 })
 
-test("calls beyond what one reply may run are named to the model, not dropped in silence", async () => {
+test("calls beyond what one reply may run are named to the model, not dropped in silence", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
   const { client, requests } = scripted([
     { calls: Array.from({ length: 10 }, (_, i) => read(`c${i}`, "a.ts")) },
@@ -785,7 +847,8 @@ test("calls beyond what one reply may run are named to the model, not dropped in
   assert.ok(outputs.slice(0, 7).every((output) => !output.includes("not run")))
 })
 
-test("arguments that are not JSON go back to the server as an empty object, with the error as the result", async () => {
+test("arguments that are not JSON go back to the server as an empty object, with the error as the result", async () => 
+{
   const root = workspace({ "a.ts": "x\n" })
   const { client, requests } = scripted([{ calls: [{ id: "1", name: "read_file", arguments: "{path: a.ts" }] }, "Sorry."])
   await collect(withTools(client, workspaceTools(root), { mode: "native" }).chat(ask("Read.")))
@@ -794,7 +857,8 @@ test("arguments that are not JSON go back to the server as an empty object, with
   assert.match(String(result.content), /^Your tool call could not be read: the arguments were not valid JSON \(.+\)\.\nYou wrote:\n~~~\n\{path: a\.ts\n~~~$/)
 })
 
-test("native arguments with the slips small models make are mended, not refused", async () => {
+test("native arguments with the slips small models make are mended, not refused", async () => 
+{
   const root = workspace({ "a.ts": "x\n" })
   const { client, requests } = scripted([
     { calls: [{ id: "1", name: "read_file", arguments: "{path: \"a.ts\",}" }] },
@@ -808,7 +872,8 @@ test("native arguments with the slips small models make are mended, not refused"
   assert.strictEqual(assistant.tool_calls[0].function.arguments, "{\"path\":\"a.ts\"}", "the conversation carries the mended arguments")
 })
 
-test("an error that names tools after tools have run is the reply's error, not a restart in text", async () => {
+test("an error that names tools after tools have run is the reply's error, not a restart in text", async () => 
+{
   const root = workspace({ "a.ts": "x\n" })
   const { client } = scripted([
     { calls: [read("1", "a.ts")] },
@@ -824,7 +889,8 @@ test("an error that names tools after tools have run is the reply's error, not a
   assert.deepStrictEqual(fallbacks, [], "what the tools found is not thrown away for a second attempt")
 })
 
-test("a server that wants tools declared beside tool history gets the history as plain messages for the last request", async () => {
+test("a server that wants tools declared beside tool history gets the history as plain messages for the last request", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
   const { client, requests } = scripted([
     { calls: [read("1", "a.ts")] },
@@ -845,7 +911,8 @@ test("a server that wants tools declared beside tool history gets the history as
   )
 })
 
-test("tool history flattens to plain messages, results of one reply together", () => {
+test("tool history flattens to plain messages, results of one reply together", () => 
+{
   const flat = flattenToolHistory([
     { role: "system", content: "s" },
     { role: "user", content: "q" },
@@ -871,7 +938,8 @@ test("tool history flattens to plain messages, results of one reply together", (
   )
 })
 
-test("a call written on the last request is neither run nor shown", async () => {
+test("a call written on the last request is neither run nor shown", async () => 
+{
   const root = workspace({ "a.ts": "x\n" })
   const call = "```tool\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"a.ts\"}}\n```"
   const { client, requests } = scripted([call, `Still looking.\n${call}`])
@@ -890,14 +958,16 @@ test("a call written on the last request is neither run nor shown", async () => 
   assert.match(blank.text, /^I ran out of tool steps for this reply/, "a reply is never left blank")
 })
 
-test("a model that answers nothing after its tools still leaves a line to read", async () => {
+test("a model that answers nothing after its tools still leaves a line to read", async () => 
+{
   const root = workspace({ "a.ts": "x\n" })
   const { client } = scripted([{ calls: [read("1", "a.ts")] }, ""])
   const { text } = await collect(withTools(client, workspaceTools(root), { mode: "native", stepLines: false }).chat(ask("Read.")))
   assert.strictEqual(text, "The model finished without writing a reply; the steps above show what it did.")
 })
 
-test("in text mode a call is taken the moment its JSON closes and recorded with its closing marker", async () => {
+test("in text mode a call is taken the moment its JSON closes and recorded with its closing marker", async () => 
+{
   const root = workspace({ "a.ts": "x\n" })
   // The model rambles on after the call; none of that is read, shown or kept.
   const { client, requests } = scripted([
@@ -912,16 +982,20 @@ test("in text mode a call is taken the moment its JSON closes and recorded with 
   )
 })
 
-test("a continuation is recognised from the Continue button or typed, and is not mistaken for a new request", () => {
-  for (const text of [CONTINUE_PROMPT, CARRY_ON_PROMPT, "continue", " Continue. ", "resume", "keep going"]) {
+test("a continuation is recognised from the Continue button or typed, and is not mistaken for a new request", () => 
+{
+  for (const text of [CONTINUE_PROMPT, CARRY_ON_PROMPT, "continue", " Continue. ", "resume", "keep going"]) 
+{
     assert.equal(isContinuationText(text), true, text)
   }
-  for (const text of ["Fix the parser", "continue the refactor of parser.ts", "Also add tests"]) {
+  for (const text of ["Fix the parser", "continue the refactor of parser.ts", "Also add tests"]) 
+{
     assert.equal(isContinuationText(text), false, text)
   }
 })
 
-test("a continuation carries on from the request before it, through chained continues", () => {
+test("a continuation carries on from the request before it, through chained continues", () => 
+{
   assert.equal(requestBehindContinuation(["Fix the parser", "continue"]), "Fix the parser")
   assert.equal(requestBehindContinuation(["Fix the parser", CONTINUE_PROMPT, "resume"]), "Fix the parser")
   assert.equal(requestBehindContinuation(["Fix the parser", "Also add tests"]), "Also add tests")
@@ -942,7 +1016,8 @@ const textOf = (message: ChatCompletionMessage) =>
     ? message.content
     : (message.content as Array<{ text: string }>).map((part) => part.text).join("")
 
-test("a Continue sends the reply it carries on with its tool steps, once, and without the notes that repeat them", async () => {
+test("a Continue sends the reply it carries on with its tool steps, once, and without the notes that repeat them", async () => 
+{
   const context = { systemPrompt: async () => "s", additionalContext: async () => "" }
   const replied = [
     { role: "user", content: "<p>Fix the parser</p>" },
@@ -961,7 +1036,8 @@ test("a Continue sends the reply it carries on with its tool steps, once, and wi
   assert.match(textOf(notContinued[notContinued.length - 1]), /^\[For reference: [^\n]*\]\nread_file \{"path":"a\.ts"\}\n1: x/)
 })
 
-test("chained Continues each send their own tool steps once, in order, with the continuations between them", async () => {
+test("chained Continues each send their own tool steps once, in order, with the continuations between them", async () => 
+{
   const turn = await buildChatTurn(
     [
       { role: "user", content: "<p>Fix the parser</p>" },
@@ -981,7 +1057,8 @@ test("chained Continues each send their own tool steps once, in order, with the 
   assert.strictEqual(textOf(turn[turn.length - 1]), "resume")
 })
 
-test("the previous reply's tool notes travel with the next question, once", async () => {
+test("the previous reply's tool notes travel with the next question, once", async () => 
+{
   const turn = await buildChatTurn(
     [
       { role: "user", content: "<p>first</p>" },
@@ -1007,7 +1084,8 @@ test("the previous reply's tool notes travel with the next question, once", asyn
   for (const message of turn) assert.deepStrictEqual(Object.keys(message).sort(), ["content", "role"])
 })
 
-test("a reply that failed after its tools ran still hands its notes on, past the error message", async () => {
+test("a reply that failed after its tools ran still hands its notes on, past the error message", async () => 
+{
   const turn = await buildChatTurn(
     [
       { role: "user", content: "<p>first</p>" },
@@ -1021,7 +1099,8 @@ test("a reply that failed after its tools ran still hands its notes on, past the
   assert.match(last.map((part) => part.text).join(""), /^\[For reference: [^\n]*\]\nread_file \{"path":"a\.ts"\}\n1: x\n\n\[The user's new message:\]\ntry again$/)
 })
 
-test("a reply stopped before any text still takes its turn, and its tools' notes still travel", async () => {
+test("a reply stopped before any text still takes its turn, and its tools' notes still travel", async () => 
+{
   const turn = await buildChatTurn(
     [
       { role: "user", content: "<p>rename it</p>" },
@@ -1037,7 +1116,8 @@ test("a reply stopped before any text still takes its turn, and its tools' notes
   assert.match(text(turn[3]), /Applied and saved\.\n\n\[The user's new message:\]\ncontinue$/)
 })
 
-test("a reply saved with a tool transcript by an earlier build goes back as it was shown", async () => {
+test("a reply saved with a tool transcript by an earlier build goes back as it was shown", async () => 
+{
   const turn = await buildChatTurn(
     [
       { role: "user", content: "<p>q</p>" },
@@ -1049,7 +1129,8 @@ test("a reply saved with a tool transcript by an earlier build goes back as it w
   assert.deepStrictEqual(turn[2].content, [{ type: "text", text: "It is in a.ts." }])
 })
 
-test("a stop while the loop falls back to text mode sends no second request", async () => {
+test("a stop while the loop falls back to text mode sends no second request", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
   const { client, requests } = scripted([{ fail: "Invalid request: unknown field \"tools\"." }, "must not run"])
   const stop = new AbortController()
@@ -1060,7 +1141,8 @@ test("a stop while the loop falls back to text mode sends no second request", as
   assert.equal(requests.length, 1, "the retry request never starts after Stop")
 })
 
-test("a gateway from before tools refuses the field by name, and the loop carries on in text", async () => {
+test("a gateway from before tools refuses the field by name, and the loop carries on in text", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
   const { client, requests } = scripted([
     { fail: "Invalid request: unknown field \"tools\"." },
@@ -1082,7 +1164,8 @@ test("a gateway from before tools refuses the field by name, and the loop carrie
 const failure = (reason: "interrupted" | "bad-request" | "parser-failure", kind: InferenceErrorKind = "provider-unavailable") =>
   new InferenceError(kind, `provider ${reason}`, { reason, status: reason === "bad-request" ? 400 : 500 })
 
-test("a provider failure before any output is sent again, and no tool runs twice", async () => {
+test("a provider failure before any output is sent again, and no tool runs twice", async () => 
+{
   const root = workspace({ "a.ts": "const a = 1\n" })
   const { client, requests } = scripted([
     { calls: [read("1", "a.ts")] },
@@ -1105,7 +1188,8 @@ test("a provider failure before any output is sent again, and no tool runs twice
   assert.strictEqual(decisions.length, 3)
 })
 
-test("a provider failure after output is shown is not sent again", async () => {
+test("a provider failure after output is shown is not sent again", async () => 
+{
   const { client, requests } = scripted([{ text: "The answer begins here and then the stream dies.", error: failure("interrupted") }])
   await assert.rejects(
     collect(withTools(client, workspaceTools(workspace({})), { mode: "native", providerRetryDelayMs: 0 }).chat(ask("Answer."))),
@@ -1114,7 +1198,8 @@ test("a provider failure after output is shown is not sent again", async () => {
   assert.strictEqual(requests.length, 1, "what the user has seen is not repeated")
 })
 
-test("a failure the provider will not change on retry is thrown at once", async () => {
+test("a failure the provider will not change on retry is thrown at once", async () => 
+{
   const { client, requests } = scripted([{ error: failure("bad-request", "inference-failure") }])
   await assert.rejects(
     collect(withTools(client, workspaceTools(workspace({})), { mode: "native", providerRetryDelayMs: 0 }).chat(ask("Answer."))),
@@ -1123,7 +1208,8 @@ test("a failure the provider will not change on retry is thrown at once", async 
   assert.strictEqual(requests.length, 1)
 })
 
-test("provider retries are bounded, and a successful request starts the count again", async () => {
+test("provider retries are bounded, and a successful request starts the count again", async () => 
+{
   const exhausted = scripted([{ error: failure("parser-failure") }, { error: failure("parser-failure") }, { error: failure("parser-failure") }])
   await assert.rejects(
     collect(withTools(exhausted.client, workspaceTools(workspace({})), { mode: "native", providerRetryDelayMs: 0 }).chat(ask("Answer."))),
@@ -1145,7 +1231,8 @@ test("provider retries are bounded, and a successful request starts the count ag
   assert.strictEqual(requests.length, 5, "a success between failures restores the retry budget")
 })
 
-test("a retry waits, and a stop during the wait sends nothing further", async () => {
+test("a retry waits, and a stop during the wait sends nothing further", async () => 
+{
   const { client, requests } = scripted([{ error: failure("interrupted") }, "Done."])
   const host = new AbortController()
   const started = Date.now()
@@ -1158,9 +1245,11 @@ test("a retry waits, and a stop during the wait sends nothing further", async ()
   assert.strictEqual(requests.length, 1, "no second request after the stop")
 })
 
-test("arguments keyed args, input or params reach the tool", async () => {
+test("arguments keyed args, input or params reach the tool", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
-  for (const key of ["args", "input", "params"]) {
+  for (const key of ["args", "input", "params"]) 
+{
     const { client } = scripted([`\`\`\`tool\n{"name": "read_file", "${key}": {"path": "a.ts"}}\n\`\`\``, "Done."])
     const steps: ToolStep[] = []
     await collect(withTools(client, workspaceTools(root), { onStep: (step) => steps.push(step) }).chat(ask("Read.")))
@@ -1169,13 +1258,16 @@ test("arguments keyed args, input or params reach the tool", async () => {
   }
 })
 
-test("an answer that talks about tool-call tags is an answer, not a broken call", async () => {
+test("an answer that talks about tool-call tags is an answer, not a broken call", async () => 
+{
   const root = workspace({ "a.ts": "x\n" })
-  for (const mode of ["text", "native"] as const) {
+  for (const mode of ["text", "native"] as const) 
+{
     for (const answer of [
       "Qwen wraps calls in `<tool_call>` tags, which Ollama strips from the reply.",
       "Qwen wraps calls in <tool_call> tags, which Ollama strips from the reply."
-    ]) {
+    ]) 
+{
       const { client, requests } = scripted([answer])
       const steps: ToolStep[] = []
       const { text } = await collect(
@@ -1188,7 +1280,8 @@ test("an answer that talks about tool-call tags is an answer, not a broken call"
   }
 })
 
-test("on the last request a stray call is left out and the answer after it is kept", async () => {
+test("on the last request a stray call is left out and the answer after it is kept", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
   const call = "```tool\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"a.ts\"}}\n```"
   const { client } = scripted([call, `Let me check once more:\n${call}\nSince I am out of calls: a is 1.`])
@@ -1196,7 +1289,8 @@ test("on the last request a stray call is left out and the answer after it is ke
   assert.strictEqual(text, "Let me check once more:\n\nSince I am out of calls: a is 1.")
 })
 
-test("text held back in case it began a call is shown when the calls come natively", async () => {
+test("text held back in case it began a call is shown when the calls come natively", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
   const { client } = scripted([
     { text: "Current code:\n```ts\nconst a = 1\n```", calls: [read("1", "a.ts")] },
@@ -1207,7 +1301,8 @@ test("text held back in case it began a call is shown when the calls come native
   assert.strictEqual(text, "Current code:\n```ts\nconst a = 1\n```Checking whether a <Done.")
 })
 
-test("call markup a server leaves in the text beside native calls is not shown", async () => {
+test("call markup a server leaves in the text beside native calls is not shown", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
   const { client } = scripted([
     { text: "Reading it.\n<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"a.ts\"", calls: [read("1", "a.ts")] },
@@ -1217,7 +1312,8 @@ test("call markup a server leaves in the text beside native calls is not shown",
   assert.strictEqual(text, "Reading it.\nDone.")
 })
 
-test("a call fenced as JSON inside tool_call tags is still a call", async () => {
+test("a call fenced as JSON inside tool_call tags is still a call", async () => 
+{
   const root = workspace({ "a.ts": "export const a = 1\n" })
   const { client } = scripted(["<tool_call>\n```json\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"a.ts\"}}\n```\n</tool_call>", "It is 1."])
   const steps: ToolStep[] = []
@@ -1229,7 +1325,8 @@ test("a call fenced as JSON inside tool_call tags is still a call", async () => 
   assert.strictEqual(text, "It is 1.")
 })
 
-test("the tool steps behind a reply are handed on for a Continue, with each result as the model saw it", async () => {
+test("the tool steps behind a reply are handed on for a Continue, with each result as the model saw it", async () => 
+{
   const root = workspace({ "lib/a.ts": "export const answer = 42\n" })
   const { client, requests } = scripted([{ calls: [read("1", "lib/a.ts")] }, "42."])
   let transcript: ChatCompletionMessage[] = []
@@ -1242,7 +1339,8 @@ test("the tool steps behind a reply are handed on for a Continue, with each resu
   assert.match(String(transcript[1].content), /answer = 42/)
 })
 
-test("the next turn's notes keep what a tool returned, not the folder's instructions ahead of it", async () => {
+test("the next turn's notes keep what a tool returned, not the folder's instructions ahead of it", async () => 
+{
 
   const root = workspace({ "lib/AGENTS.md": "x".repeat(3000), "lib/a.ts": "export const answer = 42\n" })
   const { client } = scripted([{ calls: [read("1", "lib/a.ts")] }, "42."])
@@ -1252,14 +1350,16 @@ test("the next turn's notes keep what a tool returned, not the folder's instruct
   assert.doesNotMatch(notes ?? "", /xxxx/)
 })
 
-test("a reply that ends on an edit waiting for review says so, not that it ran out of steps", async () => {
+test("a reply that ends on an edit waiting for review says so, not that it ran out of steps", async () => 
+{
   const { client } = scripted([{ calls: [{ id: "1", name: "wait", arguments: "{}" }] }, ""])
   const tools = fakeTools(async () => ({ output: "Proposed.", summary: "proposed an edit", final: true }))
   const { text } = await collect(withTools(client, tools, { mode: "native", stepLines: false }).chat(ask("Fix it.")))
   assert.strictEqual(text, "The change is waiting in the editor for you to accept or reject.")
 })
 
-test("calls made together share the room, so the next request has every result whole", async () => {
+test("calls made together share the room, so the next request has every result whole", async () => 
+{
   const body = Array.from({ length: 400 }, (_, i) => `export const value${i} = ${i}`).join("\n")
   const root = workspace({ "a.ts": body, "b.ts": body, "c.ts": body, "d.ts": body })
   const { client, requests } = scripted([
@@ -1276,7 +1376,8 @@ test("calls made together share the room, so the next request has every result w
   assert.deepStrictEqual(trims, [])
 })
 
-test("a teammate's computer hands back its model's tool calls, and nothing shaped otherwise", () => {
+test("a teammate's computer hands back its model's tool calls, and nothing shaped otherwise", () => 
+{
   const frame = (chunk: unknown) => parsePeerFrame(JSON.stringify({ type: "chunk", id: "j1", chunk }))
   const calls = [{ id: "call_a", name: "read_file", arguments: "{}" }]
   assert.deepStrictEqual(frame({ content: "", toolCalls: calls, finishReason: "stop", extra: 1 }), {
@@ -1287,7 +1388,8 @@ test("a teammate's computer hands back its model's tool calls, and nothing shape
   assert.throws(() => frame({ content: "", toolCalls: [{ id: "a", name: "x", arguments: {} }] }), /toolCalls/)
 })
 
-test("a text call that cannot be read is quoted back with what the parser said", async () => {
+test("a text call that cannot be read is quoted back with what the parser said", async () => 
+{
   const root = workspace({ "a.ts": "x\n" })
   const { client, requests } = scripted(["```tool\n{\"name\": \"read_file\", \"arguments\": {\"path\": 'a.ts'}}\n```", "Done."])
   await collect(withTools(client, workspaceTools(root), { mode: "text" }).chat(ask("Read.")))
@@ -1298,7 +1400,8 @@ test("a text call that cannot be read is quoted back with what the parser said",
   assert.match(result, /line breaks inside strings written as \\n/)
 })
 
-test("a call repeated with nothing changed in between is answered with a pointer, not run again", async () => {
+test("a call repeated with nothing changed in between is answered with a pointer, not run again", async () => 
+{
   const root = workspace({ "a.ts": "one\n", "b.ts": "two\n" })
   const { client, requests } = scripted([
     { calls: [read("1", "a.ts")] },
@@ -1318,7 +1421,8 @@ test("a call repeated with nothing changed in between is answered with a pointer
   assert.ok(requests[3].tools, "one repeat is not enough to stop the reply's tools")
 })
 
-test("three consecutive different empty searches remain recoverable and reach a final answer", async () => {
+test("three consecutive different empty searches remain recoverable and reach a final answer", async () => 
+{
   const root = workspace({ "src/a.ts": "export const value = 1\n" })
   const { client, requests } = scripted([
     { calls: [{ id: "1", name: "find_files", arguments: JSON.stringify({ pattern: "missing-one" }) }] },
@@ -1334,7 +1438,8 @@ test("three consecutive different empty searches remain recoverable and reach a 
   assert.ok(requests.length === 4, "the three different searches do not trigger the identical-repeat safeguard")
 })
 
-test("three consecutive different failed tools remain recoverable", async () => {
+test("three consecutive different failed tools remain recoverable", async () => 
+{
   const root = workspace({ "src/a.ts": "export const value = 1\n" })
   const { client, requests } = scripted([
     { calls: [{ id: "1", name: "read_file", arguments: JSON.stringify({ path: "missing-one.ts" }) }] },
@@ -1350,7 +1455,8 @@ test("three consecutive different failed tools remain recoverable", async () => 
   assert.ok(requests.length === 4, "the three different failures do not trigger the identical-repeat safeguard")
 })
 
-test("identical invalid calls use the existing repeat guard before repeated execution", async () => {
+test("identical invalid calls use the existing repeat guard before repeated execution", async () => 
+{
   const root = workspace({ "src/a.ts": "one\ntwo\nthree\n" })
   const invalid = JSON.stringify({ path: "src/a.ts", start_line: "1", end_line: "3", full_line: "true" })
   const { client, requests } = scripted([
@@ -1366,7 +1472,8 @@ test("identical invalid calls use the existing repeat guard before repeated exec
   assert.ok(requests.length <= 4, "identical failures are bounded by the existing repeat guard")
 })
 
-test("an already-stopped tool loop does not send another model request", async () => {
+test("an already-stopped tool loop does not send another model request", async () => 
+{
   const stop = new AbortController()
   stop.abort()
   const { client, requests } = scripted(["must not run"])
@@ -1374,14 +1481,17 @@ test("an already-stopped tool loop does not send another model request", async (
   assert.equal(requests.length, 0)
 })
 
-test("an already-aborted inference signal does not start a provider request", async () => {
+test("an already-aborted inference signal does not start a provider request", async () => 
+{
   const controller = new AbortController()
   controller.abort()
   let started = false
   const source: AsyncIterable<string> = {
-    [Symbol.asyncIterator]() {
+    [Symbol.asyncIterator]() 
+{
       return {
-        next: async () => {
+        next: async () => 
+{
           started = true
           return { done: false as const, value: "unexpected" }
         },
@@ -1389,19 +1499,22 @@ test("an already-aborted inference signal does not start a provider request", as
       }
     }
   }
-  await assert.rejects(async () => {
+  await assert.rejects(async () => 
+{
     for await (const chunk of abortable(source, controller.signal)) void chunk
   }, isCancelled)
   assert.equal(started, false)
 })
 
-test("a read after a change runs again, and so does one whose result was trimmed away", async () => {
+test("a read after a change runs again, and so does one whose result was trimmed away", async () => 
+{
   const root = workspace({ "a.ts": "one\n" })
   const before = await contentHash("one\n")
   const edits = {
     mode: "apply" as const,
     edit: async () => ({ ok: false, message: "edit_file is retired" }),
-    editLines: async (file: string) => {
+    editLines: async (file: string) => 
+{
       fs.writeFileSync(file, "two\n")
       return { ok: true, message: "Applied.", contentHash: await contentHash("two\n") }
     },
@@ -1436,7 +1549,8 @@ test("a read after a change runs again, and so does one whose result was trimmed
   assert.ok(!later[3].summary.includes("repeated"), "a.ts was trimmed out of the context, so it is read again")
 })
 
-test("three different recoverable failures do not stop a fourth corrected call", async () => {
+test("three different recoverable failures do not stop a fourth corrected call", async () => 
+{
   const root = workspace({ "a.ts": "one\n" })
   const before = await contentHash("one\n")
   const first = { id: "1", name: "edit_lines", arguments: JSON.stringify({ path: "a.ts", expected_hash: before, edits: "[]" }) }
@@ -1469,7 +1583,8 @@ test("three different recoverable failures do not stop a fourth corrected call",
   assert.strictEqual(requests.length, 5)
 })
 
-test("repeated identical tool failures eventually trigger the configured safeguard", async () => {
+test("repeated identical tool failures eventually trigger the configured safeguard", async () => 
+{
   const root = workspace({ "a.ts": "one\n" })
   const repeated = { id: "1", name: "read_file", arguments: JSON.stringify({ path: "missing.ts" }) }
   const replies: Reply[] = Array.from({ length: 8 }, (_, i) => ({ calls: [{ ...repeated, id: String(i + 1) }] }))
@@ -1484,7 +1599,8 @@ test("repeated identical tool failures eventually trigger the configured safegua
   assert.match(String(requests.at(-1)?.messages.at(-1)?.content ?? ""), /out of tool calls|result|answer|missing/)
 })
 
-test("a model going round in circles is asked for its answer instead of using up every step", async () => {
+test("a model going round in circles is asked for its answer instead of using up every step", async () => 
+{
   const root = workspace({ "a.ts": "one\n" })
   const { client, requests } = scripted([
     { calls: [read("1", "a.ts")] },
@@ -1510,7 +1626,8 @@ test("a model going round in circles is asked for its answer instead of using up
   assert.match(said, /going round in circles/)
 })
 
-test("using every step is reported, so the chat can offer to continue", async () => {
+test("using every step is reported, so the chat can offer to continue", async () => 
+{
   const root = workspace({ "a.ts": "one\n", "b.ts": "two\n" })
   const { client } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, ""])
   let outOfSteps = 0
@@ -1528,7 +1645,8 @@ test("using every step is reported, so the chat can offer to continue", async ()
   assert.strictEqual(reported, 0)
 })
 
-test("what the user sends mid-reply reaches the model at its next step, and the next turn's notes", async () => {
+test("what the user sends mid-reply reaches the model at its next step, and the next turn's notes", async () => 
+{
   const root = workspace({ "a.ts": "one\n", "b.ts": "two\n" })
   const waiting = ["Look in b.ts instead."]
   let asked = 0
@@ -1559,7 +1677,8 @@ test("what the user sends mid-reply reaches the model at its next step, and the 
   )
 })
 
-test("what the user said mid-reply in text mode outlasts the result it followed being trimmed", async () => {
+test("what the user said mid-reply in text mode outlasts the result it followed being trimmed", async () => 
+{
   const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")
   const root = workspace({ "a.ts": body, "b.ts": body, "c.ts": body, "d.ts": body })
   const readCall = (file: string) => "```tool\n" + JSON.stringify({ name: "read_file", arguments: { path: file } }) + "\n```"
@@ -1579,7 +1698,8 @@ test("what the user said mid-reply in text mode outlasts the result it followed 
   assert.match(first, /^<tool_result name="read_file">\n[\s\S]*trimmed to save context[\s\S]*<\/tool_result>\n\nWhile you were working, the user wrote:\n\nOnly the constants matter\./)
 })
 
-test("a read that failed is tried again rather than pointed back to", async () => {
+test("a read that failed is tried again rather than pointed back to", async () => 
+{
   const root = workspace({ "a.ts": "one\n" })
   const { client } = scripted([
     { calls: [read("1", "missing.ts")] },
@@ -1591,7 +1711,8 @@ test("a read that failed is tried again rather than pointed back to", async () =
   assert.ok(steps[1].failed && !steps[1].summary.includes("repeated"), steps[1].summary)
 })
 
-test("run_command exposes trusted output and exit-code provenance to the completed-tool callback", async () => {
+test("run_command exposes trusted output and exit-code provenance to the completed-tool callback", async () => 
+{
   const root = workspace({ "README.md": "test" })
   const tools = workspaceTools(root, [], {
     instructions: false,
@@ -1607,13 +1728,17 @@ test("run_command exposes trusted output and exit-code provenance to the complet
   const observations: { name: string; exitCode?: number; output?: string }[] = []
   await collect(withTools(client, tools, {
     mode: "native",
-    onToolResult: (call, result) => { observations.push({ name: call.name, exitCode: result.execution?.exitCode, output: result.execution?.output }) }
+    onToolResult: (call, result) => 
+{
+ observations.push({ name: call.name, exitCode: result.execution?.exitCode, output: result.execution?.output }) 
+}
   }).chat(ask("Run the tests.")))
   assert.deepStrictEqual(observations, [{ name: "run_command", exitCode: 0, output: "verified npm test" }])
 })
 
 
-test("a catastrophic tool result stops the current batch before another mutation dispatch", async () => {
+test("a catastrophic tool result stops the current batch before another mutation dispatch", async () => 
+{
   const calls: string[] = []
   let stopped = false
   const { client, requests } = scripted([{ calls: [
@@ -1623,7 +1748,8 @@ test("a catastrophic tool result stops the current batch before another mutation
   const tools: WorkspaceTools = {
     tools: [{ name: "edit_file", description: "edit", parameters: [], run: async () => ({ output: "", summary: "" }) }],
     orientation: "",
-    run: async (call) => {
+    run: async (call) => 
+{
       calls.push(call.name)
       return { output: "catastrophic regression", summary: "regression", failed: true }
     }
@@ -1631,13 +1757,17 @@ test("a catastrophic tool result stops the current batch before another mutation
   await collect(withTools(client, tools, {
     mode: "native",
     shouldStop: () => stopped,
-    onToolResult: async () => { stopped = true }
+    onToolResult: async () => 
+{
+ stopped = true 
+}
   }).chat(ask("edit")))
   assert.deepStrictEqual(calls, ["edit_file"], "the blocked second call never reaches WorkspaceTools.run")
   assert.equal(requests.length, 1, "no implementing-model continuation request is issued inside the unsafe turn")
 })
 
-test("a stopped chat restores queued messages instead of dispatching another request", () => {
+test("a stopped chat restores queued messages instead of dispatching another request", () => 
+{
   assert.equal(shouldResumeQueuedChat(false, false), true, "normal completion drains the queue")
   assert.equal(shouldResumeQueuedChat(true, false), false, "a user stop does not drain the queue")
   assert.equal(shouldResumeQueuedChat(false, true), false, "a host cancellation does not drain the queue")
@@ -1648,7 +1778,8 @@ const turnText = (message: ChatCompletionMessage): string =>
     ? message.content
     : (message.content as Array<{ text: string }>).map((part) => part.text).join("")
 
-test("a Markdown message reaches the model as written, in history and as the new question", async () => {
+test("a Markdown message reaches the model as written, in history and as the new question", async () => 
+{
   const context = { systemPrompt: async () => "s", additionalContext: async () => "" }
   const markdown = "## Steps\n\n1. **Read** `a.ts`\n\n> note <u>this</u>\n\n```ts\nconst a = 1\n```"
   const turn = await buildChatTurn(
@@ -1663,7 +1794,8 @@ test("a Markdown message reaches the model as written, in history and as the new
   assert.strictEqual(turnText(turn[3]), markdown, "the new question keeps the Markdown")
 })
 
-test("an HTML message from before Markdown composing reaches the model as its plain text", async () => {
+test("an HTML message from before Markdown composing reaches the model as its plain text", async () => 
+{
   const context = { systemPrompt: async () => "s", additionalContext: async () => "" }
   const turn = await buildChatTurn(
     [{ role: "user", content: "<p>Use <strong>bold</strong> &amp; go</p>" }] as ChatCompletionMessage[],
@@ -1672,7 +1804,8 @@ test("an HTML message from before Markdown composing reaches the model as its pl
   assert.strictEqual(turnText(turn[turn.length - 1]), "Use bold & go")
 })
 
-test("a continued Markdown question keeps its Markdown, after the previous reply's notes", async () => {
+test("a continued Markdown question keeps its Markdown, after the previous reply's notes", async () => 
+{
   const context = { systemPrompt: async () => "s", additionalContext: async () => "" }
   const turn = await buildChatTurn(
     [
@@ -1685,9 +1818,11 @@ test("a continued Markdown question keeps its Markdown, after the previous reply
   assert.ok(turnText(turn[turn.length - 1]).endsWith("1. **go on**"), "the question is the Markdown the user wrote")
 })
 
-test("the logged llama.cpp edit_lines call accepts type as an operation alias and saves through the native loop", async () => {
+test("the logged llama.cpp edit_lines call accepts type as an operation alias and saves through the native loop", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-native-edit-"))
-  try {
+  try 
+{
     const original = "{\n  \"a\": 1,\n  \"empty-chat-title\": \"Old\",\n  \"c\": 3\n}\n"
     const updated = "{\n  \"a\": 1,\n  \"empty-chat-title\": \"Ask Moriarty anything\",\n  \"c\": 3\n}\n"
     const file = path.join(root, "en.json")
@@ -1700,7 +1835,8 @@ test("the logged llama.cpp edit_lines call accepts type as an operation alias an
       read: async () => undefined,
       edit: async () => ({ ok: false, message: "unused" }),
       create: async () => ({ ok: false, message: "unused" }),
-      async editLines(absolute, request) {
+      async editLines(absolute, request) 
+{
         const text = fs.readFileSync(absolute, "utf8")
         const patches = await planLineEdits(text, request)
         let next = text
@@ -1723,22 +1859,29 @@ test("the logged llama.cpp edit_lines call accepts type as an operation alias an
     assert.ok(applied.includes(await contentHash(updated)), "the result reports the saved document's hash")
     assert.equal(writes, 1, "the alias-keyed call writes once")
     assert.equal(fs.readFileSync(file, "utf8"), updated)
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
 /** What the logger writes to stderr while `run` executes. Headless here, so stderr is its channel. */
-const captureStderr = async (run: () => Promise<unknown>): Promise<string> => {
+const captureStderr = async (run: () => Promise<unknown>): Promise<string> => 
+{
   const written: string[] = []
   const write = process.stderr.write
-  process.stderr.write = ((chunk: string | Uint8Array) => {
+  process.stderr.write = ((chunk: string | Uint8Array) => 
+{
     written.push(String(chunk))
     return true
   }) as typeof process.stderr.write
-  try {
+  try 
+{
     await run()
-  } finally {
+  }
+ finally 
+{
     process.stderr.write = write
   }
   return written.join("")
@@ -1749,13 +1892,15 @@ const editSink = (): EditSink => ({
   read: async () => undefined,
   edit: async () => ({ ok: false, message: "unused" }),
   create: async () => ({ ok: false, message: "unused" }),
-  async editLines(absolute, request) {
+  async editLines(absolute, request) 
+{
     await planLineEdits(fs.readFileSync(absolute, "utf8"), request)
     return { ok: false, message: "unused" }
   }
 })
 
-test("a native edit_lines call the tool refuses is logged as a warning, with what was sent and received, and no source text", async () => {
+test("a native edit_lines call the tool refuses is logged as a warning, with what was sent and received, and no source text", async () => 
+{
   const original = "{\n  \"a\": 1\n}\n"
   const root = workspace({ "en.json": original })
   const content = ["  \"SECRET_SOURCE_LINE\": 2,"]
@@ -1773,7 +1918,8 @@ test("a native edit_lines call the tool refuses is logged as a warning, with wha
   assert.doesNotMatch(log, /SECRET_SOURCE_LINE/)
 })
 
-test("a native null argument is preserved and refused by type, never dropped or stringified", async () => {
+test("a native null argument is preserved and refused by type, never dropped or stringified", async () => 
+{
   const root = workspace({ "a.ts": "x\n" })
   const { client } = scripted([
     { calls: [{ id: "1", name: "read_file", arguments: JSON.stringify({ path: "missing.ts", start_line: null }) }] },
@@ -1787,7 +1933,8 @@ test("a native null argument is preserved and refused by type, never dropped or 
   assert.match(log, /"code":"invalid_argument_type"/)
 })
 
-test("a call the model wrote that could not be read is logged with its raw text described and the parser's reason", async () => {
+test("a call the model wrote that could not be read is logged with its raw text described and the parser's reason", async () => 
+{
   const root = workspace({ "a.ts": "x\n" })
   const { client } = scripted([{ calls: [{ id: "1", name: "read_file", arguments: "{path: a.ts" }] }, "Sorry."])
   const log = await captureStderr(() => collect(withTools(client, workspaceTools(root), { mode: "native", provider: "llamacpp" }).chat(ask("Read."))))
@@ -1796,7 +1943,8 @@ test("a call the model wrote that could not be read is logged with its raw text 
   assert.match(log, /received: not read as a call/)
 })
 
-test("a text-mode call that fails is logged with the arguments it was written with", async () => {
+test("a text-mode call that fails is logged with the arguments it was written with", async () => 
+{
   const root = workspace({})
   const { client } = scripted([
     { text: "Checking.\n```tool\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"missing.ts\"}}\n```" },
@@ -1808,7 +1956,8 @@ test("a text-mode call that fails is logged with the arguments it was written wi
   assert.match(log, /received: \{"path":"<10 chars>"\}/)
 })
 
-test("a shape keeps keys, control values and counts, and never the text of a value", () => {
+test("a shape keeps keys, control values and counts, and never the text of a value", () => 
+{
   assert.deepStrictEqual(shapeOf("", { op: "replace", line: 3, note: "secret", items: ["a", "bc"], gone: null }), {
     op: "replace",
     line: 3,
@@ -1819,7 +1968,8 @@ test("a shape keeps keys, control values and counts, and never the text of a val
   assert.deepStrictEqual(shapeOf("", { edits: "[{\"type\":\"delete\",\"text\":\"x\"}]" }), { edits: [{ type: "delete", text: "<1 chars>" }] })
 })
 
-test("a mismatch names dropped nulls, keys lost either way, and values changed in transit", () => {
+test("a mismatch names dropped nulls, keys lost either way, and values changed in transit", () => 
+{
   const notes = describeMismatch(
     { path: "a.ts", start_line: null, line: "2", content: "x", extra: 1 },
     { path: "a.ts", line: "2", content: "y", stray: "z" }
@@ -1832,14 +1982,16 @@ test("a mismatch names dropped nulls, keys lost either way, and values changed i
   ])
 })
 
-test("a call that succeeds writes no failure warning", async () => {
+test("a call that succeeds writes no failure warning", async () => 
+{
   const root = workspace({ "a.ts": "x\n" })
   const { client } = scripted([{ calls: [read("1", "a.ts")] }, "Read it."])
   const log = await captureStderr(() => collect(withTools(client, workspaceTools(root), { mode: "native", provider: "llamacpp" }).chat(ask("Read."))))
   assert.doesNotMatch(log, /tool failed/)
 })
 
-test("the whole 1374-line read is stored complete while the copy the model is given is cut", async () => {
+test("the whole 1374-line read is stored complete while the copy the model is given is cut", async () => 
+{
   const lines: string[] = []
   for (let index = 1; index <= 1374; index += 1) lines.push(`row ${index} é${"A".repeat(140)}`)
   const content = lines.join("\n")
@@ -1853,7 +2005,8 @@ test("the whole 1374-line read is stored complete while the copy the model is gi
   const recorded: { call: ToolCall; result: ToolResult }[] = []
   const budgets: ResultBudget[] = []
   const { client, requests } = scripted([{ calls: [read("1", "plan.md")] }, "Read the plan."])
-  try {
+  try 
+{
     await collect(withTools(client, workspaceTools(root, [], { readFileAllowFullFile: true }), {
       mode: "native",
       contextWindow: () => 65_536,
@@ -1880,13 +2033,16 @@ test("the whole 1374-line read is stored complete while the copy the model is gi
     const sent = requests[1].messages.filter((message) => message.role === "tool").map((message) => String(message.content))
     assert.ok(sent.length === 1 && sent[0].length < payload.storedBytes, `the model was given ${sent[0]?.length} characters of ${payload.storedBytes} stored bytes`)
     assert.ok(budgets.some((entry) => entry.name === "read_file" && entry.reason === "per-result cap"), "the cut is reported as delivery, not as storage")
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("the model-visible copy carries the real observation id through loop, budget, the step view and the export", async () => {
+test("the model-visible copy carries the real observation id through loop, budget, the step view and the export", async () => 
+{
   const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(40)}"`).join("\n")
   const root = workspace({ "a.ts": body })
   const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
@@ -1897,12 +2053,14 @@ test("the model-visible copy carries the real observation id through loop, budge
   const budgets: ResultBudget[] = []
   const steps = new ToolSteps(() => undefined)
   let recorded = ""
-  try {
+  try 
+{
     const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, "Answered."])
     await collect(withTools(client, workspaceTools(root), {
       mode: "native",
       contextWindow: () => 4096,
-      onToolResult: async (call, result) => {
+      onToolResult: async (call, result) => 
+{
         const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: "stage3-carry-1" })
         recorded = observation.id
         return observation.id
@@ -1920,20 +2078,24 @@ test("the model-visible copy carries the real observation id through loop, budge
     assert.match(exported, new RegExp(`observation ${recorded}`), "and the export names it")
     const plain = exportConversation([{ role: "assistant", content: "done", toolSteps: [{ id: "0.0", name: "grep", summary: "searched", status: "done" } as ToolStepView] } as ChatCompletionMessage], { exportedAt: new Date("2026-11-24T00:00:00.000Z") })
     assert.ok(!plain.includes("observation "), `a step with no recorded id invents none: ${plain}`)
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("repeated identical read-only calls reuse the stored content while validity holds, and run again once the source version changes", async () => {
+test("repeated identical read-only calls reuse the stored content while validity holds, and run again once the source version changes", async () => 
+{
   const root = workspace({ "a.ts": "MARKER_A\nline 1 of a\nline 2 of a\n", "b.ts": "MARKER_B\nline 1 of b\n" })
   const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
   const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage3-reuse", writer: "stage3-reuse" }
   await repository.initialize()
   await repository.getList(scope)
-  try {
+  try 
+{
     const access = await repository.evidenceAccess(scope)
     const tools = workspaceTools(root, [], { evidence: { access } })
     const seen: ToolStep[] = []
@@ -1952,11 +2114,13 @@ test("repeated identical read-only calls reuse the stored content while validity
       maxSteps: 20,
       contextWindow: () => 4096,
       reuseStoredResult: storedResultAnswerer(access),
-      onRequest: (_chars, step) => {
+      onRequest: (_chars, step) => 
+{
         // The source changes before the last repeat, so the stored record is no longer the one this call would produce.
         if (step === 3) fs.writeFileSync(path.join(root, "a.ts"), "MARKER_A\nline 1 of a\nline 2 of a\nthe source changed after the capture\n")
       },
-      onToolResult: async (call, result) => {
+      onToolResult: async (call, result) => 
+{
         recordedCalls += 1
         const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: `stage3-reuse-${recordedCalls}` })
         ids.push(observation.id)
@@ -1975,8 +2139,374 @@ test("repeated identical read-only calls reuse the stored content while validity
     assert.ok(seen[3] !== undefined && !seen[3].summary.includes("answered from stored evidence"), `once the source version changes, the call runs again: ${seen[3]?.summary}`)
     const reads = await repository.projectObservations(scope, { toolName: "read_file" })
     assert.equal(reads.length, 3, "three runs recorded, and the reuse recorded none")
-  } finally {
+  }
+ finally 
+{
     repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("a projection decision never runs a tool: a write is not answered from a previous call", async () => 
+{
+  const ran: string[] = []
+  const tools = fakeTools(async (name) => 
+{
+    ran.push(name)
+    return { output: "written", summary: "wrote" }
+  })
+  const { client, requests } = scripted([
+    { calls: [{ id: "1", name: "wait", arguments: "{}" }] },
+    { calls: [{ id: "2", name: "wait", arguments: "{}" }] },
+    "Done."
+  ])
+  await collect(withTools(client, tools, { mode: "native", maxSteps: 5 }).chat(ask("Do it twice.")))
+  assert.deepStrictEqual(ran, ["wait", "wait"], `a call that is not read-only runs both times: ${ran.join(", ")}`)
+  const toolMessages = requests.flatMap((request) => request.messages.filter((m) => m.role === "tool").map((m) => String(m.content)))
+  assert.ok(!toolMessages.some((content) => content.includes("not run again")), "nothing was answered from a previous side-effecting call")
+})
+test("fit() trims exactly as it did before when no projector is supplied", async () => 
+{
+  const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")
+  const root = workspace({ "a.ts": body, "b.ts": body, "c.ts": body })
+  const { client, requests } = scripted([
+    { calls: [read("1", "a.ts")] },
+    { calls: [read("2", "b.ts")] },
+    { calls: [read("3", "c.ts")] },
+    "Done."
+  ])
+  await collect(withTools(client, workspaceTools(root), { mode: "native", contextWindow: () => 4096 }).chat(ask("Read all three.")))
+  const results = requests[requests.length - 1].messages.filter((message) => message.role === "tool").map((message) => String(message.content))
+  assert.strictEqual(results.length, 3, "every call keeps its own result message")
+  assert.ok(results.some((content) => content.includes("[The rest was trimmed to save context")), `the oldest result is trimmed as before:\n${results[0]}`)
+  assert.ok(!results.some((content) => content.includes("observation_id")), "and nothing was replaced by a reference the projector did not decide")
+})
+
+test("a projector hook replaces a compacted body inside its own message and keeps every call paired", async () => 
+{
+  const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")
+  const root = workspace({ "a.ts": body, "b.ts": body, "c.ts": body })
+  const observations = [
+    "11111111-1111-4111-8111-111111111111",
+    "22222222-2222-4222-8222-222222222222",
+    "33333333-3333-4333-8333-333333333333"
+  ]
+  const plan = planContext(4096)
+  const projectorSettings: ProjectorSettings = { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 }
+  const decisions: string[] = []
+  const projectWithFacts = (segments: ProjectedSegment[], settings: ProjectorSettings) => 
+{
+    const bodies = segments.filter((segment) => segment.kind === "evidence_projection")
+    const result = project(segments.map((segment) => 
+{
+      if (segment.kind !== "evidence_projection") return segment
+      const index = bodies.indexOf(segment)
+      return {
+        ...segment,
+        validity: "stale",
+        retrievable: true,
+        observationId: observations[index],
+        observedHash: `xxh64:${index + 1}11111111111111`,
+        toolName: "read_file"
+      }
+    }), settings, { plan, estimator: new TokenEstimator(), overheadChars: 0 })
+    decisions.push(...result.segments.map((segment) => `${segment.id}:${String(segment.decision)}`))
+    return result
+  }
+  const { client, requests } = scripted([
+    { calls: [read("1", "a.ts")] },
+    { calls: [read("2", "b.ts")] },
+    { calls: [read("3", "c.ts")] },
+    "Done."
+  ])
+  await collect(withTools(client, workspaceTools(root), {
+    mode: "native",
+    contextWindow: () => 4096,
+    projectorSettings,
+    project: projectWithFacts
+  }).chat(ask("Read all three.")))
+  const request = requests[requests.length - 1]
+  const results = request.messages.filter((message) => message.role === "tool").map((message) => String(message.content))
+  assert.strictEqual(results.length, 3, "the pairing is intact: every call still has its result message")
+  const compacted = results.filter((content) => content.includes("observation_id"))
+  assert.ok(compacted.length >= 1, `the projection compacted at least one body of a multi-call reply: ${decisions.join(", ")}`)
+  assert.ok(compacted.every((content) => content.includes("query_evidence")), "and every reference names only the read-only retrieval call")
+  assert.ok(!compacted.some((content) => content.includes("Run the tool again")), "a compacted body is never answered by running the tool again (Rule 2)")
+  const calls = request.messages.flatMap((message) => (message as { tool_calls?: Array<{ id: string }> }).tool_calls ?? []).map((call) => call.id)
+  assert.deepStrictEqual(calls, ["1", "2", "3"], "the calls themselves are still carried")
+  assert.ok(decisions.some((entry) => entry.endsWith(":reference")), `the hook was consulted: ${decisions.join(", ")}`)
+})
+
+test("disabled projection still applies the hard capacity limit and reports why content could not fit", async () => 
+{
+  const body = "x".repeat(40_000)
+  const root = workspace({ "a.ts": body })
+  const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, "Done."])
+  const diagnostics: ContextDiagnostics[] = []
+  let settingsReads = 0
+  let thresholdPercent = 80
+  const seenThresholds: number[] = []
+  await collect(withTools(client, workspaceTools(root), {
+    mode: "native",
+    contextWindow: () => 4096,
+    projectorSettings: () => 
+{
+ settingsReads++; return { enabled: false, thresholdPercent, strategy: "two-tier", hysteresisPoints: 5 } 
+},
+    project: (segments, projectorSettings, context) => 
+{
+ seenThresholds.push(projectorSettings.thresholdPercent); return project(segments, projectorSettings, context) 
+},
+    onContext: (entry) => 
+{
+ diagnostics.push(entry); if (entry.request === 1) thresholdPercent = 40 
+}
+  }).chat(ask("Read a.ts.")))
+  assert.ok(requests[1].messages.filter((message) => message.role === "tool").every((message) => String(message.content).length < body.length), "the hard prompt budget prevents the full result from reaching the provider")
+  assert.ok(diagnostics.length > 0 && diagnostics.every((entry) => Number.isFinite(entry.remainingTokens)), "the request outcome and remaining hard-budget capacity are reported")
+  assert.equal(diagnostics.at(-1)?.capacity.tokens, 4096)
+  assert.ok(settingsReads >= 2, "settings are refreshed for the next request rather than captured once at reply construction")
+  assert.ok(seenThresholds.includes(80) && seenThresholds.includes(40), `the changed threshold reaches a subsequent request: ${seenThresholds.join(", ")}`)
+})
+
+test("no projection decision runs a side-effecting tool again", async () => 
+{
+  const root = workspace({ "a.ts": "const value = 1\n" })
+  const base = workspaceTools(root)
+  const ran: string[] = []
+  const tools = { ...base, run: async (call, context) => 
+{
+ ran.push(call.name); return base.run(call, context) 
+} } as WorkspaceTools
+  const plan = planContext(4096)
+  const projectWithFacts = (segments: ProjectedSegment[], settings: ProjectorSettings) => project(segments.map((segment) => ({
+    ...segment,
+    validity: "stale",
+    retrievable: true,
+    observationId: "44444444-4444-4444-8444-444444444444",
+    toolName: segment.kind === "evidence_projection" ? "read_file" : undefined
+  })), settings, { plan, estimator: new TokenEstimator(), overheadChars: 0 })
+  const scriptedClient = scripted([{ calls: [read("1", "a.ts")] }, "Done."]).client
+  await collect(withTools(scriptedClient, tools, {
+    mode: "native",
+    contextWindow: () => 4096,
+    projectorSettings: { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 },
+    project: projectWithFacts
+  }).chat(ask("Read a.ts.")))
+  assert.deepStrictEqual(ran, ["read_file"], "the projection consulted the record it already had and executed nothing extra")
+})
+
+test("the inline setting changes the threshold the projector uses and the change reaches the next request", async () => 
+{
+  const root = workspace({ "a.ts": "x".repeat(20_000) })
+  try 
+{
+    const seen: { percent: number; threshold: number; planned: number }[] = []
+    let percent = 80
+    const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, "Done."])
+    await collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings: () => ({ enabled: true, thresholdPercent: percent, strategy: "two-tier", hysteresisPoints: 5 }),
+      project: (segments, settings, context) => 
+{
+        const result = project(segments, settings, context)
+        seen.push({ percent: settings.thresholdPercent, threshold: result.threshold, planned: context.plan.limit })
+        return result
+      },
+      onContext: (entry) => 
+{
+ if (entry.request === 1) percent = 40 
+}
+    }).chat(ask("Read a.ts.")))
+    assert.ok(seen.length >= 2, `the fit ran for each request: ${seen.map((entry) => entry.percent).join(", ")}`)
+    assert.equal(seen[0]?.percent, 80, "the first request projected with the setting as it was")
+    assert.equal(seen[1]?.percent, 40, "the change is seen on the next fit, not applied to the one already sent")
+    assert.equal(seen[1]?.threshold, Math.floor((seen[1]?.planned ?? 0) * 0.4), "and its threshold is that percent of the planning budget, not of raw capacity")
+    assert.ok(requests.length >= 2, "the second request was the one that carried the projection")
+  }
+ finally 
+{
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("the hysteresis target prevents pruning on the step after a threshold crossing", async () => 
+{
+  const many = Array.from({ length: 130 }, (_, index) => `const value${index} = "x".repeat(20)`).join("\n")
+  const root = workspace({ "a.ts": many, "b.ts": many, "c.ts": "one small line\n" })
+  try 
+{
+    const perFit: { pruned: number; before: number; threshold: number; target: number; referenceNamesRetrieval: boolean }[] = []
+    const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"]
+    let recorded = 0
+    const { client, requests } = scripted([
+      { calls: [read("1", "a.ts")] },
+      { calls: [read("2", "b.ts")] },
+      { calls: [read("3", "c.ts")] },
+      "Done."
+    ])
+    await collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings: { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 },
+      projectionFacts: (facted) => new Map(facted.map((id) => [id, { validity: "current" as const, retrievable: true, storedRange: { fromLine: 1, toLine: 130 }, favourite: false }])),
+      onToolResult: async () => ids[recorded++],
+      project: (segments, settings, context) => 
+{
+        const result = project(segments, settings, context)
+        perFit.push({ pruned: result.removedStale + result.removedValid + result.compactedFavourites, before: result.tokensBefore, threshold: result.threshold, target: result.targetTokens, referenceNamesRetrieval: result.references.some((entry) => entry.retrieve?.tool === "query_evidence") })
+        return result
+      }
+    }).chat(ask("Read a.ts, b.ts, then c.ts.")))
+    const crossing = perFit.findIndex((fit) => fit.pruned > 0)
+    assert.ok(crossing >= 0, `a fit crossed the projected threshold and pruned: ${JSON.stringify(perFit)}`)
+    assert.ok(perFit[crossing]?.before >= (perFit[crossing]?.threshold ?? 0), `the crossing is against the projected threshold, not raw capacity: ${JSON.stringify(perFit)}`)
+    assert.ok(perFit[crossing]?.referenceNamesRetrieval, `the pruned body is carried as its reference, not dropped: ${JSON.stringify(perFit)}`)
+    const next = perFit[crossing + 1]
+    assert.ok(next !== undefined, `the step after the crossing was projected too: ${JSON.stringify(perFit)}`)
+    assert.equal(next.pruned, 0, `that step is already under the target the crossing stopped at: ${JSON.stringify(perFit)}`)
+    const kept = requests[requests.length - 1]?.messages.find((message) => String(message.content).includes("query_evidence"))
+    assert.ok(kept !== undefined, "and that reference is the text the next request carries")
+  }
+ finally 
+{
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("production path verification: a real recorded read, the real access service and the settings mapping drive one projector decision", async () => 
+{
+  const root = workspace({ "a.ts": "x".repeat(20_000) })
+  const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
+  const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root], {}, { hostKey: "stage9-host" })
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage9-production", writer: "stage9-production" }
+  await repository.initialize()
+  await repository.getList(scope)
+  try 
+{
+    const access = await repository.evidenceAccess(scope)
+    const tools = workspaceTools(root, [], { evidence: { access } })
+    const registered: Record<string, unknown> = { chatContextAutoPruning: true, chatContextMaxUtilization: 80, chatContextPruneStrategy: "two-tier", chatContextHysteresisPoints: 5 }
+    const settingsRead = readProjectorSettings((key, fallback) => (registered[key] as typeof fallback) ?? fallback)
+    assert.deepEqual(settingsRead.settings, { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 }, "the registered keys map to the fields the projector decides with")
+    assert.equal(settingsRead.problems.length, 0, settingsRead.problems.join("; "))
+    const decisions: { id: string; validity?: string; observationId?: string }[] = []
+    const diagnostics: ContextDiagnostics[] = []
+    const ids: string[] = []
+    let sourceHash = ""
+    const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, "Done."])
+    await collect(withTools(client, tools, {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings: settingsRead.settings,
+      projectionFacts: (observationIds) => access.projectionFacts(observationIds),
+      project: (segments, settings, context) => 
+{
+        const result = project(segments, settings, context)
+        decisions.push(...result.segments.map((segment) => ({ id: segment.id, validity: segment.validity, observationId: segment.observationId })))
+        return result
+      },
+      onToolResult: async (call, result) => 
+{
+        const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: "stage9-production-read" })
+        ids.push(observation.id)
+        sourceHash = (await repository.projectObservations(scope))[0].sources[0]?.contentHash ?? ""
+        fs.writeFileSync(path.join(root, "a.ts"), "y".repeat(20_000) + "\n")
+        return observation.id
+      },
+      onContext: (entry) => diagnostics.push(entry)
+    }).chat(ask("Read a.ts.")))
+    const facts = decisions.filter((decision) => decision.observationId !== undefined)
+    assert.ok(facts.length > 0, `a real tool run recorded an observation the projector could read: ${decisions.map((d) => d.id).join(", ")}`)
+    assert.equal(facts[0]?.observationId, ids[0], "the segment names the record the hook stored")
+    assert.equal(facts[0]?.validity, "stale", "with the class the real boundary decided after the source changed")
+    const sent = requests[1]?.messages.find((message) => message.role === "tool")
+    assert.ok(String(sent?.content).includes(ids[0]), "the reference in the request names that observation")
+    assert.ok(String(sent?.content).includes(sourceHash), "and the hash as this record observed it, not the changed one")
+    assert.ok(String(sent?.content).includes("query_evidence"), "and names only the call the store can answer")
+    const last = diagnostics[diagnostics.length - 1]
+    assert.ok(last !== undefined, "the request was reported with its projection")
+    assert.equal(last?.projection?.thresholdPercent, 80, "the configured percent is reported as itself")
+    assert.equal(last?.projection?.projectedThreshold, Math.floor((last?.promptBudget ?? 0) * 0.8), "against the planning budget, not raw capacity")
+    assert.ok((last?.projection?.removedStale ?? 0) > 0, `the counters say what was pruned: ${JSON.stringify(last?.projection)}`)
+  }
+ finally 
+{
+    repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("a provider reporting a window smaller than the settings range reports what cannot be pruned, with no negative numbers", async () => 
+{
+  const many = Array.from({ length: 120 }, (_, index) => `const value${index} = "x".repeat(30)`).join("\n")
+  const root = workspace({ "a.ts": many, "b.ts": many, "c.ts": many })
+  try 
+{
+    const seen: ContextDiagnostics[] = []
+    const { client } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, { calls: [read("3", "c.ts")] }, "Done."])
+    await collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 1500,
+      projectorSettings: { enabled: true, thresholdPercent: 40, strategy: "two-tier", hysteresisPoints: 5 },
+      project: (segments, settings, context) => project(segments, settings, context),
+      onContext: (entry) => seen.push(entry)
+    }).chat(ask("Read a.ts, b.ts and c.ts.")))
+    assert.ok(seen.length >= 2, `the projector was asked for each request: ${seen.length}`)
+    assert.ok(seen.every((entry) => entry.promptBudget > 0 && entry.remainingTokens >= 0), `no negative planning numbers: ${JSON.stringify(seen.map((entry) => [entry.promptBudget, entry.remainingTokens]))}`)
+    const overflow = seen.filter((entry) => (entry.projection?.problems ?? []).length > 0)
+    assert.ok(overflow.length > 0, `the request that cannot fit inside the window is stated as such: ${JSON.stringify(seen.map((entry) => entry.projection?.reason))}`)
+    assert.ok(overflow.every((entry) => (entry.projection?.thresholdPercent ?? 0) === 40), "and says the configured percent rather than a silent fallback")
+  }
+ finally 
+{
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+const askWithHistory = (content: string, history: number): ChatRequest => ({ model: "m", messages: [...longHistory(history), { role: "user", content }] })
+
+test("Stage 11: a trimmed result whose content is still stored sends the model to retrieval, and never names a tool this reply does not have", async () => 
+{
+  const many = Array.from({ length: 300 }, (_, index) => `const value${index} = "x".repeat(40)`).join("\n")
+  const root = workspace({ "a.ts": many })
+  try 
+{
+    const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"]
+    const factsOf = (facted: readonly string[]) => new Map(facted.map((id) => [id, { validity: "historical" as const, retrievable: true, storedRange: { fromLine: 1, toLine: 300 }, favourite: false }]))
+
+    const first = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "a.ts")] }, "Done."])
+    let taken = 0
+    await collect(withTools(first.client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings: { enabled: true, thresholdPercent: 40, strategy: "two-tier", hysteresisPoints: 5 },
+      registeredTools: ["query_evidence"],
+      projectionFacts: factsOf,
+      onToolResult: async () => ids[taken++]
+    }).chat(askWithHistory("Read a.ts, then read it again.", 70)))
+    const said = (run: { requests: ChatRequest[] }) => run.requests.flatMap((request) => request.messages.filter((message) => message.role === "tool").map((message) => String(message.content))).filter((content) => content.includes("[The rest was trimmed") || content.includes("[Not included"))
+    const trimmed = said(first)
+    assert.ok(trimmed.length > 0, "the pressure cut an older result out of the request")
+    assert.ok(trimmed.every((content) => content.includes("retrievable through query_evidence") && !content.includes("Run the tool again")), `a stored result is answered from storage, not by asking for a rerun:\n${trimmed.join("\n---\n")}`)
+
+    const second = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "a.ts")] }, "Done."])
+    let again = 0
+    await collect(withTools(second.client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings: { enabled: true, thresholdPercent: 40, strategy: "two-tier", hysteresisPoints: 5 },
+      registeredTools: [],
+      projectionFacts: factsOf,
+      onToolResult: async () => ids[again++]
+    }).chat(askWithHistory("Read a.ts, then read it again.", 70)))
+    const quiet = second.requests.flatMap((request) => request.messages.filter((message) => message.role === "tool").map((message) => String(message.content)))
+    assert.ok(said(second).length > 0, "the same pressure cut again")
+    assert.ok(said(second).every((content) => !content.includes("query_evidence")), `no tool outside what this reply registered is named:\n${said(second).join("\n---\n")}`)
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 })

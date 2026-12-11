@@ -11,15 +11,16 @@ import {
   followLatest,
   GROWTH_ROOM,
   isAtTail,
-  lockLatest,
-  lockedViewport,
   lockedScrollTarget,
+  lockedViewport,
+  lockLatest,
   scrollAway,
   TAIL_THRESHOLD,
   unlockLatest
 } from "../../webview/viewport-anchor"
 
-test("a new response is anchored once, and only while the view follows it", () => {
+test("a new response is anchored once, and only while the view follows it", () => 
+{
   const first = anchorResponse(followingViewport, "op-1")
   assert.deepEqual(first, { following: true, anchoredKey: "op-1" })
   assert.equal(anchorResponse(first, "op-1"), first, "the same operation does not anchor again")
@@ -28,7 +29,8 @@ test("a new response is anchored once, and only while the view follows it", () =
   assert.equal(anchorResponse(reading, "op-2"), reading, "a view that is reading history anchors nothing")
 })
 
-test("following is the reader's state: a manual scroll suspends it, coming back resumes it", () => {
+test("following is the reader's state: a manual scroll suspends it, coming back resumes it", () => 
+{
   const anchored = anchorResponse(followingViewport, "op-1")
   const away = scrollAway(anchored)
   assert.equal(away.following, false)
@@ -41,14 +43,16 @@ test("following is the reader's state: a manual scroll suspends it, coming back 
   assert.equal(followLatest(followingViewport), followingViewport)
 })
 
-test("the reader at the tail is measured from the position, not from a flag", () => {
+test("the reader at the tail is measured from the position, not from a flag", () => 
+{
   assert.equal(isAtTail(980, 1000), true)
   assert.equal(isAtTail(900, 1000), false)
   assert.equal(isAtTail(0, 0), true, "nothing to scroll means the reader is at the tail")
   assert.equal(TAIL_THRESHOLD > BOTTOM_GUARD, true, "the tail is measured more widely than a single adjustment")
 })
 
-test("with room below the live status, the view holds and content grows downward", () => {
+test("with room below the live status, the view holds and content grows downward", () => 
+{
   const inside = {
     viewportTop: 0,
     viewportBottom: 600,
@@ -64,7 +68,8 @@ test("with room below the live status, the view holds and content grows downward
   assert.equal(conversationScrollTarget(approaching), 200, "the view does not chase every arriving token")
 })
 
-test("when the live status would leave the viewport, the view advances by the overflow plus room", () => {
+test("when the live status would leave the viewport, the view advances by the overflow plus room", () => 
+{
   const geometry = {
     viewportTop: 0,
     viewportBottom: 600,
@@ -89,7 +94,8 @@ test("when the live status would leave the viewport, the view advances by the ov
     "there is nothing to reach when there is nothing past the view")
 })
 
-test("a single decision never reverses the direction it was made in", () => {
+test("a single decision never reverses the direction it was made in", () => 
+{
   const geometry = {
     viewportTop: 100,
     viewportBottom: 700,
@@ -102,7 +108,8 @@ test("a single decision never reverses the direction it was made in", () => {
   assert.ok(target >= geometry.scrollPosition, "the view is not pulled back up for a token")
 })
 
-test("anchoring a response puts its top edge at the top edge, once", () => {
+test("anchoring a response puts its top edge at the top edge, once", () => 
+{
   const geometry = {
     viewportTop: 100,
     viewportBottom: 700,
@@ -116,7 +123,8 @@ test("anchoring a response puts its top edge at the top edge, once", () => {
   assert.equal(anchorRowTarget({ ...geometry, maxScrollPosition: 300 }, 400), 300, "anchoring does not read past what is there")
 })
 
-test("the panel follows only measured growth, and stays still below its height", () => {
+test("the panel follows only measured growth, and stays still below its height", () => 
+{
   // Below the panel height there is nothing to follow: growth is room, not overflow.
   const growing = reasoningScrollTarget(0, 220, 200, 300, true)
   assert.equal(growing, 0, "content inside a panel that has not filled does not move inside it")
@@ -130,7 +138,8 @@ test("the panel follows only measured growth, and stays still below its height",
   assert.equal(reasoningScrollTarget(60, 500, 460, 300, false), 60, "a reader inside the panel keeps their place")
 })
 
-test("a reader's scroll inside the panel is read as theirs, not as the panel's", () => {
+test("a reader's scroll inside the panel is read as theirs, not as the panel's", () => 
+{
   const element = { scrollTop: 120, scrollHeight: 460, clientHeight: 300 }
   const atEnd = element.scrollHeight - element.scrollTop - element.clientHeight <= 2
   assert.equal(atEnd, false, "reading inside the panel suspends its own following")
@@ -139,7 +148,8 @@ test("a reader's scroll inside the panel is read as theirs, not as the panel's",
   assert.equal(backToEnd.scrollHeight - backToEnd.scrollTop - backToEnd.clientHeight <= 2, true)
 })
 
-test("temporary bottom locking has one locked state that manual and button scrolling can leave", () => {
+test("temporary bottom locking has one locked state that manual and button scrolling can leave", () => 
+{
   assert.deepEqual(lockLatest(followingViewport), lockedViewport)
   assert.equal(lockedScrollTarget({
     viewportTop: 100,
@@ -155,7 +165,8 @@ test("temporary bottom locking has one locked state that manual and button scrol
   assert.equal(manual.locked, undefined)
 })
 
-test("locking preserves response anchoring while manual unlock removes the lock", () => {
+test("locking preserves response anchoring while manual unlock removes the lock", () => 
+{
   const anchored = anchorResponse(lockedViewport, "op-1")
   assert.deepEqual(anchored, { following: true, locked: true, anchoredKey: "op-1" })
   assert.equal(anchorResponse(anchored, "op-1"), anchored)

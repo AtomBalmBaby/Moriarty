@@ -60,7 +60,7 @@ import { ProviderStore } from "./extension/providers/store"
 import { teamSession } from "./extension/providers/team"
 import { generateCommitMessage } from "./extension/review/commit-message"
 import { SessionManager } from "./extension/session-manager"
-import { migrateFeedbackSettings } from "./extension/settings-migration"
+import { migrateIntentSettings } from "./extension/settings-migration"
 import { TwinnyStatusBar } from "./extension/status-bar"
 import { TeamPlugins } from "./extension/team/plugins-page"
 import { TeamShare } from "./extension/team/share"
@@ -72,12 +72,16 @@ import { currentProjectTodoStorage } from "./extension/todos/project-storage"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, PROJECT_FINGERPRINT, TodoRepository } from "./extension/todos/repository"
 import { closeTodoDatabases, prepareProjectTodoStorage } from "./extension/todos/sqlite"
 import { ContentHashAlgorithm, isContentHashAlgorithm, setContentHashAlgorithmProvider } from "./extension/tools/fingerprint"
+import { uiFrameworkPipeline } from "./extension/ui-framework/pipeline-hub"
+import { defaultSessionJournalDirectory, WidgetZeroSessionJournal } from "./extension/ui-framework/session-journal"
 import { delayExecution } from "./extension/utils"
+import { shouldAutoloadMoriartyUiLab,UiLabProvider } from "./extension/webview/lab"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
-import { UiLabProvider, shouldAutoloadMoriartyUiLab } from "./extension/webview/lab"
 import { WorkspaceIntelligenceIndex } from "./extension/workspace-index"
 
+
+let widgetZeroJournal: WidgetZeroSessionJournal | undefined
 /**
  * The editor commands whose answer is prose rather than code: these go
  * to the chat.
@@ -97,7 +101,8 @@ const EDIT_COMMANDS: Record<string, string> = {
 }
 
 /** Clicking the idle status bar item: the most-used toggles, one click away. */
-async function showStatusBarMenu(statusBar: TwinnyStatusBar, index: WorkspaceIntelligenceIndex) {
+async function showStatusBarMenu(statusBar: TwinnyStatusBar, index: WorkspaceIntelligenceIndex) 
+{
   const config = workspace.getConfiguration("twinny")
   const autoSuggest = config.get<boolean>("autoSuggestEnabled", true)
   const state = index.snapshot
@@ -137,7 +142,8 @@ async function showStatusBarMenu(statusBar: TwinnyStatusBar, index: WorkspaceInt
     { label: "$(output) Show logs", description: "Requests, timings and errors in the Output panel", action: "logs" }
   ]
   const picked = await window.showQuickPick(items, { title: "Twinny", placeHolder: "Index status, search, or Twinny options" })
-  switch (picked?.action) {
+  switch (picked?.action) 
+{
     case "indexDetails": {
       const current = index.snapshot
       const details = [
@@ -158,7 +164,8 @@ async function showStatusBarMenu(statusBar: TwinnyStatusBar, index: WorkspaceInt
       const query = await window.showInputBox({ prompt: "Search workspace paths, symbols, and source", placeHolder: "read_file, WorkspaceTools, or foo.bar" })
       if (!query?.trim()) break
       const result = await index.search({ query: query.trim(), mode: "auto", limit: 50 })
-      if (!result.results.length) {
+      if (!result.results.length) 
+{
         await window.showInformationMessage(`No workspace results for '${query}'.`)
         break
       }
@@ -208,7 +215,8 @@ const describeProvider = (provider: TwinnyProvider | undefined) =>
 /** What a bug report needs first: version, editor, and which models are wired up. */
 declare const __TWINNY_BUILD_REVISION__: string | undefined
 
-const logStartup = (context: ExtensionContext, startedAt: number) => {
+const logStartup = (context: ExtensionContext, startedAt: number) => 
+{
   const version = context.extension.packageJSON.version
   const read = (key: string) => context.globalState.get<TwinnyProvider>(key)
   logger.info(
@@ -221,43 +229,68 @@ const logStartup = (context: ExtensionContext, startedAt: number) => {
   logger.info(`  embeddings:  ${describeProvider(read(ACTIVE_EMBEDDINGS_PROVIDER_STORAGE_KEY))}`)
 }
 
-export async function activate(context: ExtensionContext) {
+export async function activate(context: ExtensionContext) 
+{
   logger.info(`Twinny activation entered · entry=${context.extension.packageJSON.main ?? "unknown"} · mode=${context.extensionMode}`)
-  try {
+  try 
+{
     await activateInner(context)
     logger.info("Twinny activation completed")
-  } catch (error) {
+  }
+ catch (error) 
+{
     logger.error("Twinny activation failed: " + messageOf(error))
     throw error
   }
 }
 
-async function activateInner(context: ExtensionContext) {
-  setContentHashAlgorithmProvider(() => {
+async function activateInner(context: ExtensionContext) 
+{
+  setContentHashAlgorithmProvider(() => 
+{
     const algorithm = workspace.getConfiguration("twinny").get<ContentHashAlgorithm>("contentHash.algorithm", "xxh64")
-    if (!isContentHashAlgorithm(algorithm)) {
+    if (!isContentHashAlgorithm(algorithm)) 
+{
       throw new Error(`Unsupported twinny.contentHash.algorithm setting: ${algorithm}`)
     }
     return algorithm
   })
   setContext(context)
-  void migrateFeedbackSettings().catch((error) => logger.warn("Feedback settings migration failed: " + messageOf(error)))
+  const configuredJournalDirectory = workspace.getConfiguration("moriarty").get<string>("sessionJournal.directory", "").trim()
+  const journalDirectory = configuredJournalDirectory
+    ? (configuredJournalDirectory.startsWith("~")
+      ? path.join(os.homedir(), configuredJournalDirectory.slice(1))
+      : configuredJournalDirectory)
+    : defaultSessionJournalDirectory(context.globalStorageUri.fsPath)
+  widgetZeroJournal = new WidgetZeroSessionJournal(uiFrameworkPipeline, {
+    databaseDirectory: journalDirectory,
+    workSessionId: "moriarty-live-session"
+  })
+  context.subscriptions.push(widgetZeroJournal)
+  void migrateIntentSettings().catch((error) => logger.warn("Intent settings migration failed: " + messageOf(error)))
   const store = new ProviderStore(context)
-  try {
+  try 
+{
     await applyDevelopmentProviders(context, store)
-    if (isDevelopmentHost(context)) {
+    if (isDevelopmentHost(context)) 
+{
       const activeChat = store.getActive("chat")
-      if (!activeChat) {
+      if (!activeChat) 
+{
         const message =
           "Twinny development bootstrap did not select a chat provider. Check TWINNY_DEV_PROVIDERS_FILE and the provider JSON."
         logger.error(message)
-      } else {
+      }
+ else 
+{
         logger.info(
           `Development bootstrap selected chat provider ${activeChat.label} (${activeChat.provider}) at ${activeChat.apiHostname}:${activeChat.apiPort ?? "?"}${activeChat.apiPath ?? ""}`
         )
       }
     }
-  } catch (error) {
+  }
+ catch (error) 
+{
     logger.error(
       `Twinny development provider bootstrap failed: ${messageOf(error)}`
     )
@@ -277,7 +310,8 @@ async function activateInner(context: ExtensionContext) {
   if (existsSync(legacyIndexDatabase)) logger.info(`${legacyIndexDatabase} is no longer used by the workspace index and can be deleted`)
   void workspaceSearchIndex.start().catch((error) => logger.error("Workspace index initialization failed: " + messageOf(error)))
   context.subscriptions.push(
-    generations.onDidChange(({ stoppable }) => {
+    generations.onDidChange(({ stoppable }) => 
+{
       void commands.executeCommand(
         "setContext",
         EXTENSION_CONTEXT_NAME.twinnyGeneratingText,
@@ -332,7 +366,8 @@ async function activateInner(context: ExtensionContext) {
     workspaceSearchIndex
   )
   const uiLabProvider = new UiLabProvider(context)
-  if (shouldAutoloadMoriartyUiLab()) {
+  if (shouldAutoloadMoriartyUiLab()) 
+{
     void Promise.resolve().then(() => uiLabProvider.createOrShow())
   }
 
@@ -364,15 +399,18 @@ async function activateInner(context: ExtensionContext) {
 
   templateProvider.init()
 
-  const runTemplate = async (template: string) => {
+  const runTemplate = async (template: string) => 
+{
     await commands.executeCommand(TWINNY_COMMAND_NAME.focusSidebar)
     await sidebarProvider.waitForSidebarReady()
     sidebarProvider.streamTemplateCompletion(template)
   }
 
   // The chat service only exists once the sidebar has been shown.
-  const requireChat = async () => {
-    if (!sidebarProvider.chat) {
+  const requireChat = async () => 
+{
+    if (!sidebarProvider.chat) 
+{
       await commands.executeCommand(TWINNY_COMMAND_NAME.focusSidebar)
       await sidebarProvider.waitForSidebarReady()
     }
@@ -388,30 +426,37 @@ async function activateInner(context: ExtensionContext) {
   // vscode://rjmacarthy.twinny/team?url=…          (the gateway address alone)
   // Either opens the Providers tab on Connect to team; an invite is opened
   // by the extension first, so the key never passes through the browser.
-  const openTeamLink = async (uri: vscode.Uri) => {
+  const openTeamLink = async (uri: vscode.Uri) => 
+{
     const params = new URLSearchParams(uri.query)
     const url = params.get("url")?.trim() ?? ""
     const code = params.get("code")?.trim() || undefined
-    if (!url) {
+    if (!url) 
+{
       void window.showWarningMessage("That Twinny link names no gateway. Ask your admin for a new invite.")
       return
     }
     await commands.executeCommand(TWINNY_COMMAND_NAME.focusSidebar)
     await sidebarProvider.waitForSidebarReady()
     const providers = sidebarProvider.providers
-    if (!providers) {
+    if (!providers) 
+{
       logger.warn("Team link opened before the sidebar's providers were ready")
       return
     }
     const open = await providers.openTeam({ url, code })
-    if (open.invite) {
+    if (open.invite) 
+{
       void window.showInformationMessage(`Welcome, ${open.invite.name}. Confirm the team's models in the Twinny sidebar to finish connecting.`)
-    } else if (open.error) {
+    }
+ else if (open.error) 
+{
       void window.showWarningMessage(`Twinny could not open the invite: ${open.error}`)
     }
   }
 
-  const exportEntireChat = async (action: EntireChatAction) => {
+  const exportEntireChat = async (action: EntireChatAction) => 
+{
     await commands.executeCommand(TWINNY_COMMAND_NAME.focusSidebar)
     await sidebarProvider.waitForSidebarReady()
     sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.chat)
@@ -427,8 +472,10 @@ async function activateInner(context: ExtensionContext) {
     inlineEdit,
     terminalHistory,
     window.registerUriHandler({
-      handleUri: (uri) => {
-        if (uri.path === "/join" || uri.path === "/team") {
+      handleUri: (uri) => 
+{
+        if (uri.path === "/join" || uri.path === "/team") 
+{
           openTeamLink(uri).catch((error) => logger.error(`Team link failed: ${messageOf(error)}`))
         }
       }
@@ -438,11 +485,13 @@ async function activateInner(context: ExtensionContext) {
       vscode.env.openExternal(vscode.Uri.parse(URL_TEAMS))
     ),
     commands.registerCommand(TWINNY_COMMAND_NAME.openTeamPlugins, () => teamPlugins.open()),
-    commands.registerCommand(TWINNY_COMMAND_NAME.terminalCommand, async () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.terminalCommand, async () => 
+{
       const chat = await requireChat()
       if (chat) await runDescribedCommand(chat, terminalHistory)
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.fixTerminalError, async () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.fixTerminalError, async () => 
+{
       const chat = await requireChat()
       if (chat) await fixTerminalError(chat, terminalHistory)
     }),
@@ -507,7 +556,8 @@ async function activateInner(context: ExtensionContext) {
     commands.registerCommand(TWINNY_COMMAND_NAME.stopGeneration, () =>
       generations.stopAll()
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.manageProviders, async () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.manageProviders, async () => 
+{
       commands.executeCommand(
         "setContext",
         EXTENSION_CONTEXT_NAME.twinnyManageProviders,
@@ -515,7 +565,8 @@ async function activateInner(context: ExtensionContext) {
       )
       sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.providers)
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.embeddings, async () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.embeddings, async () => 
+{
       commands.executeCommand(
         "setContext",
         EXTENSION_CONTEXT_NAME.twinnyEmbeddingsTab,
@@ -525,7 +576,8 @@ async function activateInner(context: ExtensionContext) {
     }),
     commands.registerCommand(
       TWINNY_COMMAND_NAME.conversationHistory,
-      async () => {
+      async () => 
+{
         commands.executeCommand(
           "setContext",
           EXTENSION_CONTEXT_NAME.twinnyConversationHistory,
@@ -534,7 +586,8 @@ async function activateInner(context: ExtensionContext) {
         sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.history)
       }
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.review, async () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.review, async () => 
+{
       commands.executeCommand(
         "setContext",
         EXTENSION_CONTEXT_NAME.twinnyReviewTab,
@@ -545,7 +598,8 @@ async function activateInner(context: ExtensionContext) {
     commands.registerCommand(TWINNY_COMMAND_NAME.templates, () =>
       sidebarProvider.editDefaultTemplates()
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.manageTemplates, async () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.manageTemplates, async () => 
+{
       commands.executeCommand(
         "setContext",
         EXTENSION_CONTEXT_NAME.twinnyManageTemplates,
@@ -553,7 +607,8 @@ async function activateInner(context: ExtensionContext) {
       )
       sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.settings)
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.hideBackButton, () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.hideBackButton, () => 
+{
       commands.executeCommand(
         "setContext",
         EXTENSION_CONTEXT_NAME.twinnyManageTemplates,
@@ -575,11 +630,13 @@ async function activateInner(context: ExtensionContext) {
         false
       )
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.openChat, () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.openChat, () => 
+{
       commands.executeCommand(TWINNY_COMMAND_NAME.hideBackButton)
       sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.chat)
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.settings, () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.settings, () => 
+{
       vscode.commands.executeCommand(
         "workbench.action.openSettings",
         EXTENSION_NAME
@@ -587,16 +644,20 @@ async function activateInner(context: ExtensionContext) {
     }),
     commands.registerCommand(
       TWINNY_COMMAND_NAME.generateCommitMessage,
-      async () => {
+      async () => 
+{
         const chat = await requireChat()
         if (chat) await generateCommitMessage(chat, templateProvider)
       }
     ),
     // Turn this machine into a node and put a pairing code on the clipboard.
-    commands.registerCommand(TWINNY_COMMAND_NAME.shareOllama, async () => {
-      try {
+    commands.registerCommand(TWINNY_COMMAND_NAME.shareOllama, async () => 
+{
+      try 
+{
         const status = await p2p.host.newPairingCode()
-        if (status.pairingCode) {
+        if (status.pairingCode) 
+{
           await vscode.env.clipboard.writeText(status.pairingCode)
         }
         const choice = await window.showInformationMessage(
@@ -604,11 +665,14 @@ async function activateInner(context: ExtensionContext) {
             "A pairing code is on the clipboard; paste it into Twinny on your other device within ten minutes.",
           "Open providers"
         )
-        if (choice) {
+        if (choice) 
+{
           await commands.executeCommand(TWINNY_COMMAND_NAME.focusSidebar)
           await commands.executeCommand(TWINNY_COMMAND_NAME.manageProviders)
         }
-      } catch (error) {
+      }
+ catch (error) 
+{
         window.showErrorMessage(
           `Twinny could not start sharing: ${
             messageOf(error)
@@ -616,7 +680,8 @@ async function activateInner(context: ExtensionContext) {
         )
       }
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.newConversation, () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.newConversation, () => 
+{
       sidebarProvider.newConversation()
       sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.chat)
     }),
@@ -625,12 +690,14 @@ async function activateInner(context: ExtensionContext) {
     ),
     commands.registerCommand(TWINNY_COMMAND_NAME.copyEntireChat, () => exportEntireChat("copy")),
     commands.registerCommand(TWINNY_COMMAND_NAME.saveEntireChat, () => exportEntireChat("save")),
-    commands.registerCommand(TWINNY_COMMAND_NAME.showShortcuts, async () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.showShortcuts, async () => 
+{
       await commands.executeCommand("twinny.sidebar.focus")
       sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.chat)
       sidebarProvider.bridge?.emit(EVENT_NAME.twinnyShowShortcuts)
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.forgetAlwaysRunCommands, async () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.forgetAlwaysRunCommands, async () => 
+{
       const key = `${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.alwaysRunCommands}`
       const kept = context.globalState.get<string[]>(key) ?? []
       await context.globalState.update(key, undefined)
@@ -640,16 +707,19 @@ async function activateInner(context: ExtensionContext) {
           : "No commands were set to always run."
       )
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.revokeFileAccess, async () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.revokeFileAccess, async () => 
+{
       const chat = await requireChat()
       const revoked = (await chat?.revokeAlwaysAccess()) ?? 0
       const destructive = (await chat?.revokeDestructiveProjectApprovals()) ?? 0
       if (destructive) window.showInformationMessage(`Twinny revoked ${destructive === 1 ? "one project destructive approval" : `${destructive} project destructive approvals`}.`)
       if (revoked) window.showInformationMessage(`Twinny revoked ${revoked === 1 ? "one always-allowed grant" : `${revoked} always-allowed grants`}.`)
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.recoverEditOperations, async () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.recoverEditOperations, async () => 
+{
       const root = workspace.workspaceFolders?.[0]?.uri.fsPath
-      if (!root) {
+      if (!root) 
+{
         window.showWarningMessage("Twinny cannot recover edit operations without an open workspace.")
         return
       }
@@ -660,24 +730,30 @@ async function activateInner(context: ExtensionContext) {
       )
       await repository.initialize()
       const scope = { projectFingerprint: PROJECT_FINGERPRINT, conversationId: "host-recovery-" + uuidv4(), writer: "host-recovery" }
-      try {
+      try 
+{
         await new EditOperationRecoveryHost(repository, root).show(scope)
-      } finally {
+      }
+ finally 
+{
         repository.close()
       }
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.openPanelChat, () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.openPanelChat, () => 
+{
       commands.executeCommand("workbench.action.closeSidebar")
       fullScreenProvider.createOrShowPanel()
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.openUiLab, () => {
+    commands.registerCommand(TWINNY_COMMAND_NAME.openUiLab, () => 
+{
       uiLabProvider.createOrShow()
     }),
     // From the editor (no arguments), or the explorer (clicked uri plus the
     // whole multi-selection as the second argument).
     commands.registerCommand(
       TWINNY_COMMAND_NAME.addFileToContext,
-      async (clicked?: vscode.Uri, selected?: vscode.Uri[]) => {
+      async (clicked?: vscode.Uri, selected?: vscode.Uri[]) => 
+{
         const uris = selected?.length
           ? selected
           : clicked
@@ -687,7 +763,8 @@ async function activateInner(context: ExtensionContext) {
               : []
 
         let added = 0
-        for (const uri of uris) {
+        for (const uri of uris) 
+{
           if (uri.scheme !== "file") continue
           const stat = await workspace.fs.stat(uri).then(
             (s) => s,
@@ -705,9 +782,12 @@ async function activateInner(context: ExtensionContext) {
           added++
         }
 
-        if (added === 0) {
+        if (added === 0) 
+{
           window.showInformationMessage("No file to add to the chat context.")
-        } else if (uris.length > 1) {
+        }
+ else if (uris.length > 1) 
+{
           window.setStatusBarMessage(
             `Twinny: added ${added} files to the chat context`,
             4000
@@ -717,9 +797,11 @@ async function activateInner(context: ExtensionContext) {
     ),
     commands.registerCommand(
       TWINNY_COMMAND_NAME.addSelectionToContext,
-      async () => {
+      async () => 
+{
         const editor = window.activeTextEditor
-        if (editor && !editor.selection.isEmpty) {
+        if (editor && !editor.selection.isEmpty) 
+{
           const selection = editor.selection
           const selectedText = editor.document.getText(selection)
           const filePath = workspace.asRelativePath(editor.document.uri.fsPath)
@@ -738,25 +820,31 @@ async function activateInner(context: ExtensionContext) {
               endCharacter: selection.end.character
             }
           }
-          if (sidebarProvider.addContextItem) {
+          if (sidebarProvider.addContextItem) 
+{
             sidebarProvider.addContextItem(selectionContextItem)
           }
-        } else {
+        }
+ else 
+{
           window.showInformationMessage("No text selected to add to context.")
         }
       }
     ),
-    workspace.onDidCloseTextDocument((document) => {
+    workspace.onDidCloseTextDocument((document) => 
+{
       const filePath = document.uri.fsPath
       fileInteractionCache.endSession()
       fileInteractionCache.delete(filePath)
     }),
-    workspace.onDidOpenTextDocument((document) => {
+    workspace.onDidOpenTextDocument((document) => 
+{
       const filePath = document.uri.fsPath
       fileInteractionCache.startSession(filePath)
       fileInteractionCache.incrementVisits()
     }),
-    workspace.onDidChangeTextDocument((e) => {
+    workspace.onDidChangeTextDocument((e) => 
+{
       const changes = e.contentChanges[0]
       if (!changes) return
       const lastCompletion = completionProvider.lastCompletionText
@@ -778,22 +866,23 @@ async function activateInner(context: ExtensionContext) {
     window.registerWebviewViewProvider("twinny.sidebar", sidebarProvider, {
       webviewOptions: { retainContextWhenHidden: true }
     }),
-    window.registerWebviewViewProvider("moriarty.agentBench", uiLabProvider, {
-      webviewOptions: { retainContextWhenHidden: true }
-    }),
-    window.onDidChangeTextEditorSelection(() => {
+    window.onDidChangeTextEditorSelection(() => 
+{
       completionProvider.abortCompletion()
-      delayExecution(() => {
+      delayExecution(() => 
+{
         completionProvider.setAcceptedLastCompletion(false)
       }, 200)
     }),
-    workspace.onDidChangeConfiguration((event) => {
+    workspace.onDidChangeConfiguration((event) => 
+{
       if (event.affectsConfiguration("twinny")) statusBar.refresh()
     })
   )
 
   statusBar.refresh()
-  void providerSetup.then(() => {
+  void providerSetup.then(() => 
+{
     statusBar.refresh()
     logStartup(context, startedAt)
     void teamNudge(context)
@@ -806,10 +895,12 @@ async function activateInner(context: ExtensionContext) {
  * does dismissing it, since the date is recorded before it shows.
  */
 const TEAM_NUDGE_AFTER_MS = 14 * 24 * 60 * 60 * 1000
-const teamNudge = async (context: ExtensionContext) => {
+const teamNudge = async (context: ExtensionContext) => 
+{
   const store = context.globalState
   const state = store.get<{ since: number; shown?: boolean }>(TEAM_NUDGE_STORAGE_KEY)
-  if (!state) {
+  if (!state) 
+{
     await store.update(TEAM_NUDGE_STORAGE_KEY, { since: Date.now() })
     return
   }
@@ -824,7 +915,10 @@ const teamNudge = async (context: ExtensionContext) => {
   if (choice === "See how") void vscode.env.openExternal(vscode.Uri.parse(URL_TEAMS))
 }
 
-export function deactivate() {
+export function deactivate()
+{
+  widgetZeroJournal?.close()
+  widgetZeroJournal = undefined
   closeTodoDatabases()
   logger.info("Twinny deactivated")
 }

@@ -4,14 +4,17 @@ import { ChatCompletionMessage } from "../common/types"
 import { getThinkingMessage } from "./utils"
 
 /** The composer's HTML as markdown: line breaks, `@mentions`, fenced code. */
-const composerMarkdown = (html: string): string => {
+const composerMarkdown = (html: string): string => 
+{
   const root = document.createElement("div")
   root.innerHTML = html
-  const walk = (node: Node): string => {
+  const walk = (node: Node): string => 
+{
     if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? ""
     if (!(node instanceof HTMLElement)) return ""
     const inner = () => Array.from(node.childNodes).map(walk).join("")
-    switch (node.tagName) {
+    switch (node.tagName) 
+{
       case "BR":
         return "\n"
       case "IMG":
@@ -29,12 +32,14 @@ const composerMarkdown = (html: string): string => {
 }
 
 /** A reply with what the user said while it worked quoted where the model read it. */
-const withSaid = (reply: string, steps: ChatCompletionMessage["toolSteps"]): string => {
+const withSaid = (reply: string, steps: ChatCompletionMessage["toolSteps"]): string => 
+{
   const said = (steps ?? []).filter((step) => step.said).sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
   if (!said.length) return reply
   let out = ""
   let from = 0
-  for (const step of said) {
+  for (const step of said) 
+{
     const at = Math.min(reply.length, Math.max(from, step.at ?? 0))
     out += `${reply.slice(from, at)}\n\n> **${YOU}:** ${step.summary.replace(/\n/g, "\n> ")}\n\n`
     from = at
@@ -49,12 +54,15 @@ const withSaid = (reply: string, steps: ChatCompletionMessage["toolSteps"]): str
 export const conversationMarkdown = (
   title: string | undefined,
   messages: ChatCompletionMessage[]
-): string => {
+): string => 
+{
   const turns = messages
     .filter((m) => m.role === USER || m.role === ASSISTANT)
-    .map((m) => {
+    .map((m) => 
+{
       const content = typeof m.content === "string" ? m.content : ""
-      if (m.role === USER) {
+      if (m.role === USER) 
+{
         // Marked messages are already Markdown; older ones are HTML from the composer.
         return `## ${YOU}\n\n${m.contentFormat === "markdown" ? content : composerMarkdown(content)}`
       }

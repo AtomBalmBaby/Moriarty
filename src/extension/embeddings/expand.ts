@@ -21,7 +21,8 @@ export type LineRange = [number, number]
 const IMPORT_NODE = /import|use_declaration|preproc_include/
 const COMMENT_NODE = /comment/
 
-const lineChars = (lines: string[], from: number, to: number): number => {
+const lineChars = (lines: string[], from: number, to: number): number => 
+{
   let total = 0
   for (let i = from; i <= to && i < lines.length; i++) total += lines[i].length + 1
   return total
@@ -31,7 +32,8 @@ const lineChars = (lines: string[], from: number, to: number): number => {
  * The last line a node has text on. A node that ends with a newline ends
  * at column 0 of the next row as far as tree-sitter is concerned.
  */
-const lastRow = (node: SyntaxLike, lineCount: number): number => {
+const lastRow = (node: SyntaxLike, lineCount: number): number => 
+{
   const { row, column } = node.endPosition
   const last = column === 0 && row > node.startPosition.row ? row - 1 : row
   return Math.min(last, Math.max(0, lineCount - 1))
@@ -52,9 +54,11 @@ export const enclosingRange = (
   start: number,
   end: number,
   maxChars: number
-): LineRange | undefined => {
+): LineRange | undefined => 
+{
   let node: SyntaxLike | undefined = root
-  while (node) {
+  while (node) 
+{
     const from = node.startPosition.row
     const to = lastRow(node, lines.length)
     const grows = from < start || to > end
@@ -73,14 +77,19 @@ export const importRange = (
   root: SyntaxLike,
   lines: string[],
   maxChars: number
-): LineRange | undefined => {
+): LineRange | undefined => 
+{
   let first: number | undefined
   let last: number | undefined
-  for (const child of root.children) {
-    if (IMPORT_NODE.test(child.type)) {
+  for (const child of root.children) 
+{
+    if (IMPORT_NODE.test(child.type)) 
+{
       first ??= child.startPosition.row
       last = lastRow(child, lines.length)
-    } else if (first !== undefined && !COMMENT_NODE.test(child.type)) {
+    }
+ else if (first !== undefined && !COMMENT_NODE.test(child.type)) 
+{
       break
     }
   }

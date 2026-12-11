@@ -36,7 +36,8 @@ const HOST = "local|test"
 const scratch = (prefix: string): string => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
 
 /** A project home with the folder the shared reader expects, and nothing else. */
-const projectHome = (prefix: string): string => {
+const projectHome = (prefix: string): string => 
+{
   const home = scratch(prefix)
   fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
   return home
@@ -100,9 +101,11 @@ const stateOf = (root: string): { index: Buffer; status: string; head: string } 
 type Repo = { root: string; write: (file: string, content: string) => void }
 
 /** A scratch repository with one commit. The test writes into it; nothing here commits or pushes. */
-const withRepository = async (files: Record<string, string>, run: (repo: Repo) => Promise<void>): Promise<void> => {
+const withRepository = async (files: Record<string, string>, run: (repo: Repo) => Promise<void>): Promise<void> => 
+{
   const root = scratch("git-dispatch-")
-  const write = (file: string, content: string): void => {
+  const write = (file: string, content: string): void => 
+{
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
     fs.writeFileSync(path.join(root, file), content)
   }
@@ -112,12 +115,21 @@ const withRepository = async (files: Record<string, string>, run: (repo: Repo) =
   for (const [file, content] of Object.entries(files)) write(file, content)
   gitRunIn(root, ["add", "."])
   gitRunIn(root, ["commit", "-qm", "first"])
-  try { await run({ root, write }) } finally { fs.rmSync(root, { recursive: true, force: true }) }
+  try 
+{
+ await run({ root, write }) 
+}
+ finally 
+{
+ fs.rmSync(root, { recursive: true, force: true }) 
+}
 }
 
 
-test("native git remote inspection executes instead of being denied or redirected to run_command", async () => {
-  await withRepository({ "a.ts": "one\n" }, async ({ root }) => {
+test("native git remote inspection executes instead of being denied or redirected to run_command", async () => 
+{
+  await withRepository({ "a.ts": "one\n" }, async ({ root }) => 
+{
     gitRunIn(root, ["remote", "add", "origin", "https://example.invalid/repo.git"])
     const tools = toolsFor(root)
     const listed = await tools.run({ name: "git", args: { args: "remote -v" } })
@@ -132,8 +144,10 @@ test("native git remote inspection executes instead of being denied or redirecte
   })
 })
 
-test("native git broad read-only inspection covers refs config trees and remote variants", async () => {
-  await withRepository({ "a.ts": "one\n" }, async ({ root }) => {
+test("native git broad read-only inspection covers refs config trees and remote variants", async () => 
+{
+  await withRepository({ "a.ts": "one\n" }, async ({ root }) => 
+{
     gitRunIn(root, ["remote", "add", "origin", "https://example.invalid/repo.git"])
     gitRunIn(root, ["tag", "v1.0"])
     gitRunIn(root, ["config", "user.name", "Moriarty Test"])
@@ -152,7 +166,8 @@ test("native git broad read-only inspection covers refs config trees and remote 
       ["merge-base HEAD HEAD", /^[a-f0-9]{40}/m],
       ["symbolic-ref HEAD", /refs\/heads\/master/]
     ]
-    for (const [args, pattern] of cases) {
+    for (const [args, pattern] of cases) 
+{
       const result = await tools.run({ name: "git", args: { args } })
       assert.ok(!result.failed, `${args}: ${result.output}`)
       assert.match(result.output, pattern, args)
@@ -160,9 +175,11 @@ test("native git broad read-only inspection covers refs config trees and remote 
   })
 })
 
-test("git status reports repository state", async () => {
+test("git status reports repository state", async () => 
+{
   const home = projectHome("git-dispatch-status-")
-  await withRepository({ ".gitignore": "dist/\n", "src/a.ts": "one\n", "src/b.ts": "two\n", "dist/out.js": "x\n" }, async ({ root, write }) => {
+  await withRepository({ ".gitignore": "dist/\n", "src/a.ts": "one\n", "src/b.ts": "two\n", "dist/out.js": "x\n" }, async ({ root, write }) => 
+{
     const source = createGitConfigSource(home)
     const baselines = createGitBaselineStore(source, { hostKey: HOST })
     const captured = await baselines.capture("conversation-status", root)
@@ -207,9 +224,11 @@ test("git status reports repository state", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("native branch create and switch preserve worktree safeguards", async () => {
+test("native branch create and switch preserve worktree safeguards", async () => 
+{
   const home = projectHome("git-dispatch-branches-")
-  await withRepository({ "a.ts": "one\n" }, async ({ root, write }) => {
+  await withRepository({ "a.ts": "one\n" }, async ({ root, write }) => 
+{
     const tools = toolsFor(root, { configSource: createGitConfigSource(home), policy: { approved: true } })
     const created = await tools.run({ name: "git", args: { operation: "create_branch", branch: "maintenance/test" } })
     assert.ok(!created.failed, created.output)
@@ -236,9 +255,11 @@ test("native branch create and switch preserve worktree safeguards", async () =>
 })
 
 
-test("git inspect changes separates staged unstaged and untracked", async () => {
+test("git inspect changes separates staged unstaged and untracked", async () => 
+{
   const home = projectHome("git-dispatch-inspect-")
-  await withRepository({ "a.ts": "original\n", "b.ts": "original b\n", "clean.ts": "untouched\n", "big.ts": "first line\n" }, async ({ root, write }) => {
+  await withRepository({ "a.ts": "original\n", "b.ts": "original b\n", "clean.ts": "untouched\n", "big.ts": "first line\n" }, async ({ root, write }) => 
+{
     const source = createGitConfigSource(home)
     const baselines = createGitBaselineStore(source)
     // What was already changed when the session started stays what the baseline found.
@@ -296,7 +317,8 @@ test("git inspect changes separates staged unstaged and untracked", async () => 
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git tools respect workspace boundaries", async () => {
+test("git tools respect workspace boundaries", async () => 
+{
   const home = projectHome("git-dispatch-boundaries-")
   const base = scratch("git-dispatch-monorepo-")
   const top = path.join(base, "repo")
@@ -334,9 +356,11 @@ test("git tools respect workspace boundaries", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git tools join the real tool dispatcher", async () => {
+test("git tools join the real tool dispatcher", async () => 
+{
   const home = projectHome("git-dispatch-inventory-")
-  await withRepository({ "a.ts": "one\n" }, async ({ root, write }) => {
+  await withRepository({ "a.ts": "one\n" }, async ({ root, write }) => 
+{
     const source = createGitConfigSource(home)
     const baselines = createGitBaselineStore(source)
     await baselines.capture("conversation-dispatch", root)
@@ -368,7 +392,8 @@ test("git tools join the real tool dispatcher", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git status outside repository fails clearly", async () => {
+test("git status outside repository fails clearly", async () => 
+{
   const home = projectHome("git-dispatch-norepository-")
   const folder = scratch("git-dispatch-plain-")
   assert.equal(insideGitRepository(folder), false, "a folder above it holds no repository either")
@@ -383,7 +408,8 @@ test("git status outside repository fails clearly", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git inspect rejects blocked path", async () => {
+test("git inspect rejects blocked path", async () => 
+{
   const home = projectHome("git-dispatch-blocked-")
   const base = scratch("git-dispatch-blocked-repo-")
   gitRunIn(base, ["init", "-q"])
@@ -408,11 +434,13 @@ test("git inspect rejects blocked path", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git inspect rejects outside-workspace repository", async () => {
+test("git inspect rejects outside-workspace repository", async () => 
+{
   const home = projectHome("git-dispatch-outside-")
   const inside = scratch("git-dispatch-inside-")
   const outside = scratch("git-dispatch-outside-repo-")
-  for (const root of [inside, outside]) {
+  for (const root of [inside, outside]) 
+{
     gitRunIn(root, ["init", "-q"])
     gitRunIn(root, ["config", "user.email", "t@example.com"])
     gitRunIn(root, ["config", "user.name", "T"])
@@ -451,11 +479,13 @@ test("git inspect rejects outside-workspace repository", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git status does not dump credentials", async () => {
+test("git status does not dump credentials", async () => 
+{
   const home = projectHome("git-dispatch-credentials-")
   fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { auth: { mode: "environment", env: { GIT_HTTP_EXTRA_HEADER: { env: "MORIARTY_GIT_HTTP_EXTRA_HEADER" } } } } }))
   process.env.MORIARTY_GIT_HTTP_EXTRA_HEADER = SECRET
-  await withRepository({ "a.ts": "one\n" }, async ({ root }) => {
+  await withRepository({ "a.ts": "one\n" }, async ({ root }) => 
+{
     const tools = toolsFor(root, { configSource: createGitConfigSource(home) })
     const result = await tools.run({ name: "git", args: { operation: "status" } })
     const reading = statusOf(result)
@@ -476,11 +506,13 @@ test("git status does not dump credentials", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("the access preflight decides git access for the call, not for the tool", async () => {
+test("the access preflight decides git access for the call, not for the tool", async () => 
+{
   const home = projectHome("git-dispatch-access-")
   const inside = scratch("git-dispatch-access-inside-")
   const outside = scratch("git-dispatch-access-outside-")
-  for (const root of [inside, outside]) {
+  for (const root of [inside, outside]) 
+{
     gitRunIn(root, ["init", "-q"])
     gitRunIn(root, ["config", "user.email", "t@example.com"])
     gitRunIn(root, ["config", "user.name", "T"])
@@ -511,9 +543,11 @@ test("the access preflight decides git access for the call, not for the tool", a
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("git inspect answers renames, deletions and names holding spaces", async () => {
+test("git inspect answers renames, deletions and names holding spaces", async () => 
+{
   const home = projectHome("git-dispatch-names-")
-  await withRepository({ "keep me.ts": "one\n", "rename me.ts": "two\n", "delete me.ts": "three\n" }, async ({ root, write }) => {
+  await withRepository({ "keep me.ts": "one\n", "rename me.ts": "two\n", "delete me.ts": "three\n" }, async ({ root, write }) => 
+{
     write("new file here.ts", "made after the session started\n")
     const source = createGitConfigSource(home)
     const baselines = createGitBaselineStore(source, { hostKey: HOST })
@@ -534,10 +568,12 @@ test("git inspect answers renames, deletions and names holding spaces", async ()
     assert.deepEqual([byPath["keep me.ts"].side, byPath["keep me.ts"].status], ["unstaged", "modified"])
     assert.deepEqual([byPath["new file here.ts"].side, byPath["new file here.ts"].status], ["untracked", "untracked"])
     // The counts are what git's own -z record gives for the path as the tool read it.
-    const counts = (cached: boolean): Map<string, [number, number]> => {
+    const counts = (cached: boolean): Map<string, [number, number]> => 
+{
       const out = gitRunIn(root, ["diff", "--no-ext-diff", "--no-textconv", ...(cached ? ["--cached"] : []), "--numstat", "-z", "--", ...reading.paths])
       const found = new Map<string, [number, number]>()
-      for (const field of out.split("\0")) {
+      for (const field of out.split("\0")) 
+{
         if (!field) continue
         const parts = field.split("\t")
         const named = parts.pop()
@@ -548,7 +584,8 @@ test("git inspect answers renames, deletions and names holding spaces", async ()
     }
     const truth = new Map([...counts(true), ...counts(false)])
     assert.ok(truth.size > 0, `there was something to count: ${JSON.stringify([...truth])}`)
-    for (const [named, counted] of truth) {
+    for (const [named, counted] of truth) 
+{
       const change = byPath[named]
       if (change === undefined) continue
       assert.equal(change.added, counted[0], `${named} additions as git counted them`)
@@ -568,7 +605,8 @@ test("git inspect answers renames, deletions and names holding spaces", async ()
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("a rename whose other name is kept from the agent names no secret path", async () => {
+test("a rename whose other name is kept from the agent names no secret path", async () => 
+{
   const home = projectHome("git-dispatch-pair-")
   const root = scratch("git-dispatch-pair-repo-")
   gitRunIn(root, ["init", "-q"])
@@ -592,7 +630,8 @@ test("a rename whose other name is kept from the agent names no secret path", as
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("a rename answers as the pair git named it", async () => {
+test("a rename answers as the pair git named it", async () => 
+{
   const home = projectHome("git-dispatch-pair-shown-")
   const root = scratch("git-dispatch-pair-shown-repo-")
   gitRunIn(root, ["init", "-q"])
@@ -619,7 +658,8 @@ test("a rename answers as the pair git named it", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("the inspection answers for a path as the open folder names it", async () => {
+test("the inspection answers for a path as the open folder names it", async () => 
+{
   const home = projectHome("git-dispatch-prefix-shown-")
   const base = scratch("git-dispatch-prefix-shown-repo-")
   gitRunIn(base, ["init", "-q"])
@@ -646,9 +686,11 @@ test("the inspection answers for a path as the open folder names it", async () =
 })
 
 
-test("a git call is refused before anything runs when nothing covers what it does", async () => {
+test("a git call is refused before anything runs when nothing covers what it does", async () => 
+{
   const home = projectHome("git-dispatch-prepare-")
-  await withRepository({ "a.ts": "one\n" }, async ({ root }) => {
+  await withRepository({ "a.ts": "one\n" }, async ({ root }) => 
+{
     const tools = toolsFor(root, { configSource: createGitConfigSource(home) })
     const before = stateOf(root)
     // Stage 5 runs a send, and a send names no paths: the call is refused before anything runs.
@@ -688,13 +730,15 @@ test("a git call is refused before anything runs when nothing covers what it doe
  * change it, and a request answered for one operation carries no other.
  */
 
-const decisionFor = async (home: string, restrictions: Record<string, unknown> = {}) => {
+const decisionFor = async (home: string, restrictions: Record<string, unknown> = {}) => 
+{
   const reading = await createGitConfigSource(home).effective()
   assert.ok(reading.state === "effective", JSON.stringify(reading))
   return decideGitCall(reading.reading, {}, readTaskRestrictions(restrictions))
 }
 
-test("the workflow preset decides what one call may do, and each request is answered for on its own", async () => {
+test("the workflow preset decides what one call may do, and each request is answered for on its own", async () => 
+{
   const home = projectHome("git-dispatch-preset-")
   const expected: Record<string, { commit: string; push: string; publishes: boolean }> = {
     "manual-approval": { commit: "approval-required", push: "approval-required", publishes: false },
@@ -702,7 +746,8 @@ test("the workflow preset decides what one call may do, and each request is answ
     "commit-and-push": { commit: "approved", push: "approval-required", publishes: true },
     autonomous: { commit: "approved", push: "approved", publishes: false }
   }
-  for (const [mode, want] of Object.entries(expected)) {
+  for (const [mode, want] of Object.entries(expected)) 
+{
     fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode, plainCommit: mode === "commit-and-push" ? "commit-and-push" : "commit-only" } } }))
     const decided = await decisionFor(home)
     assert.equal(decided.mode, mode, "the preset as the settings name it")
@@ -715,7 +760,8 @@ test("the workflow preset decides what one call may do, and each request is answ
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("the explicit restrictions win over any preset", async () => {
+test("the explicit restrictions win over any preset", async () => 
+{
   const home = projectHome("git-dispatch-restriction-")
   fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "autonomous", plainCommit: "commit-and-push" } } }))
   const noCommit = await decisionFor(home, { noCommit: true })
@@ -730,7 +776,8 @@ test("the explicit restrictions win over any preset", async () => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("the requests one call is asked for come from the host's decision, not from its arguments", async () => {
+test("the requests one call is asked for come from the host's decision, not from its arguments", async () => 
+{
   const home = projectHome("git-dispatch-asked-")
   fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" } } }))
   const reading = await createGitConfigSource(home).effective()
@@ -760,9 +807,11 @@ test("the requests one call is asked for come from the host's decision, not from
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("a status reading says which preset and which restriction decided it, through the same tool", async () => {
+test("a status reading says which preset and which restriction decided it, through the same tool", async () => 
+{
   const home = projectHome("git-dispatch-status-decision-")
-  await withRepository({ "a.ts": "one\n" }, async ({ root }) => {
+  await withRepository({ "a.ts": "one\n" }, async ({ root }) => 
+{
     fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "local-commits", plainCommit: "commit-and-push" } } }))
     const tools = toolsFor(root, { configSource: createGitConfigSource(home), policy: { restrictions: { noPush: true } } })
     const reading = statusOf(await tools.run({ name: "git", args: { operation: "status" } }))
@@ -774,11 +823,14 @@ test("a status reading says which preset and which restriction decided it, throu
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("force, amend, rebase and reset are refused by native git, and the shell path is not claimed", async () => {
+test("force, amend, rebase and reset are refused by native git, and the shell path is not claimed", async () => 
+{
   const home = projectHome("git-dispatch-denials-")
-  await withRepository({ "a.ts": "one\n" }, async ({ root }) => {
+  await withRepository({ "a.ts": "one\n" }, async ({ root }) => 
+{
     const tools = toolsFor(root, { configSource: createGitConfigSource(home), policy: { approved: true } })
-    for (const refused of ["amend", "rebase", "reset", "checkout"]) {
+    for (const refused of ["amend", "rebase", "reset", "checkout"]) 
+{
       const result = await tools.run({ name: "git", args: { operation: refused } })
       assert.ok(result.failed, `${refused} must be refused`)
       assert.match(result.output, /is not one this tool answers for/, `native git offers no ${refused}`)
@@ -795,7 +847,8 @@ test("force, amend, rebase and reset are refused by native git, and the shell pa
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("the settings status names where a value came from and never shows a credential value or the tagging opt-out", async () => {
+test("the settings status names where a value came from and never shows a credential value or the tagging opt-out", async () => 
+{
   const home = projectHome("git-dispatch-ui-")
   fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({
     git: {
@@ -831,7 +884,8 @@ test("the settings status names where a value came from and never shows a creden
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("a profile selects the git tool by name and through the git group, and only one tool is offered", async () => {
+test("a profile selects the git tool by name and through the git group, and only one tool is offered", async () => 
+{
   const offered = [{ name: "git" }, { name: "read_file" }]
   assert.deepEqual(resolveAgentToolSelection(["git"], offered, []).native.map((tool) => tool.name), ["git"])
   assert.deepEqual(resolveAgentToolSelection(["git"], offered, []).unmatched, [])
@@ -839,10 +893,12 @@ test("a profile selects the git tool by name and through the git group, and only
   assert.deepEqual(NATIVE_TOOL_GROUPS.git, ["git"], "the git group is the one native git tool; no separate operation tool was added")
 })
 
-test("a plain commit stays local when the settings say so, and no send is attempted for it", async () => {
+test("a plain commit stays local when the settings say so, and no send is attempted for it", async () => 
+{
   const home = projectHome("git-dispatch-plain-commit-")
   fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-only" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
-  await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => {
+  await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => 
+{
     const source = createGitConfigSource(home)
     const baselines = createGitBaselineStore(source, { hostKey: HOST })
     const captured = await baselines.capture("conversation-plain-commit", root)
@@ -854,7 +910,8 @@ test("a plain commit stays local when the settings say so, and no send is attemp
     const noted = (index as GitOwnershipIndex).note({ conversationId: "conversation-plain-commit", file: path.join(root, "a.ts"), provenance: "native_edit", preDigest: contentDigest("original\n"), postDigest: contentDigest("the agent's change\n") })
     assert.ok(!("code" in noted), JSON.stringify(noted))
     const asked: string[] = []
-    const decide = async () => {
+    const decide = async () => 
+{
       const read = await source.effective()
       assert.ok(read.state === "effective", JSON.stringify(read))
       return decideGitCall(read.reading, {}, readTaskRestrictions({}))
@@ -862,7 +919,10 @@ test("a plain commit stays local when the settings say so, and no send is attemp
     const store = new AccessStore(undefined, HOST)
     const view = new WorkspaceView(root)
     const preflight = createAccessPreflight({ store, view, approve: async () => ({ target: "exact", lifetime: "once" }) })
-    const tools = toolsFor(view, { configSource: source, baselines, ownership, conversationId: "conversation-plain-commit", hostKey: HOST, access: preflight, decision: decide, policy: { approve: async (request) => { asked.push(request.kind); return false } } }, { gitCallDecision: decide })
+    const tools = toolsFor(view, { configSource: source, baselines, ownership, conversationId: "conversation-plain-commit", hostKey: HOST, access: preflight, decision: decide, policy: { approve: async (request) => 
+{
+ asked.push(request.kind); return false 
+} } }, { gitCallDecision: decide })
     const prepared = await tools.run({ name: "git", args: { operation: "prepare_commit", paths: ["a.ts"], message: "the agent's change" } })
     assert.ok(!prepared.failed, prepared.output)
     const visible = JSON.parse(prepared.output) as { operationId: string; selectedFiles: string[]; basis?: string; entries?: unknown[] }
@@ -882,10 +942,12 @@ test("a plain commit stays local when the settings say so, and no send is attemp
 })
 
 
-test("manual approval asks for the commit and the send as two separate questions", async () => {
+test("manual approval asks for the commit and the send as two separate questions", async () => 
+{
   const home = projectHome("git-dispatch-separate-ask-")
   fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "manual-approval", plainCommit: "commit-and-push" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
-  await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => {
+  await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => 
+{
     const source = createGitConfigSource(home)
     const baselines = createGitBaselineStore(source, { hostKey: HOST })
     const captured = await baselines.capture("conversation-separate-ask", root)
@@ -904,7 +966,8 @@ test("manual approval asks for the commit and the send as two separate questions
     assert.ok(!("code" in noted), JSON.stringify(noted))
 
     const asked: string[] = []
-    const decide = async () => {
+    const decide = async () => 
+{
       const read = await source.effective()
       assert.ok(read.state === "effective", JSON.stringify(read))
       return decideGitCall(read.reading, {}, readTaskRestrictions({}))
@@ -914,7 +977,10 @@ test("manual approval asks for the commit and the send as two separate questions
     const preflight = createAccessPreflight({ store, view, approve: async () => ({ target: "exact", lifetime: "once" }) })
     const tools = toolsFor(view, {
       configSource: source, baselines, ownership, conversationId: "conversation-separate-ask", hostKey: HOST, access: preflight, decision: decide,
-      policy: { approve: async (request) => { asked.push(request.kind); return request.kind === "commit" } }
+      policy: { approve: async (request) => 
+{
+ asked.push(request.kind); return request.kind === "commit" 
+} }
     }, { gitCallDecision: decide })
 
     const prepared = await tools.run({ name: "git", args: { operation: "prepare_commit", paths: ["a.ts"], message: "the agent's change" } })

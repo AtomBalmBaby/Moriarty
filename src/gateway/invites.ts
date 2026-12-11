@@ -79,12 +79,14 @@ interface InvitesFile {
   invites: InviteRecord[]
 }
 
-export class InviteError extends Error {
+export class InviteError extends Error 
+{
   constructor(
     message: string,
     /** The HTTP status a route should answer with. */
     public readonly status: number
-  ) {
+  ) 
+{
     super(message)
     this.name = "InviteError"
   }
@@ -93,11 +95,15 @@ export class InviteError extends Error {
 const str = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined
 
-const parseInvitesFile = (text: string, file: string): InvitesFile => {
+const parseInvitesFile = (text: string, file: string): InvitesFile => 
+{
   let parsed: unknown
-  try {
+  try 
+{
     parsed = JSON.parse(text)
-  } catch (error) {
+  }
+ catch (error) 
+{
     throw new Error(
       `${file} is not valid JSON: ${messageOf(error)}`
     )
@@ -106,11 +112,13 @@ const parseInvitesFile = (text: string, file: string): InvitesFile => {
     !isRecord(parsed) ||
     parsed.version !== 1 ||
     !Array.isArray(parsed.invites)
-  ) {
+  ) 
+{
     throw new Error(`${file} is not a twinny-server invites file.`)
   }
   const invites: InviteRecord[] = []
-  for (const entry of parsed.invites) {
+  for (const entry of parsed.invites) 
+{
     if (
       !isRecord(entry) ||
       typeof entry.id !== "string" ||
@@ -118,7 +126,8 @@ const parseInvitesFile = (text: string, file: string): InvitesFile => {
       typeof entry.hash !== "string" ||
       typeof entry.createdAt !== "string" ||
       typeof entry.expiresAt !== "string"
-    ) {
+    ) 
+{
       throw new Error(`${file} has a malformed invite entry.`)
     }
     invites.push({
@@ -144,7 +153,8 @@ const parseInvitesFile = (text: string, file: string): InvitesFile => {
 export const isInviteCode = (value: unknown): value is string =>
   typeof value === "string" && CODE_PATTERN.test(value)
 
-export const cleanMachine = (value: unknown): string | undefined => {
+export const cleanMachine = (value: unknown): string | undefined => 
+{
   if (typeof value !== "string") return undefined
   const text = value.trim()
   return MACHINE_PATTERN.test(text) ? text : undefined
@@ -164,22 +174,26 @@ const toPending = (invite: InviteRecord): PendingInvite => ({
   createdBy: invite.createdBy
 })
 
-export class InviteStore {
+export class InviteStore 
+{
   private _invites: InviteRecord[] = []
 
   constructor(
     public readonly file: string,
     private readonly _now: () => number = Date.now
-  ) {}
+  ) 
+{}
 
   /** Loads the file; a missing file is an empty store. */
-  public static open(file: string, now?: () => number): InviteStore {
+  public static open(file: string, now?: () => number): InviteStore 
+{
     const store = new InviteStore(file, now)
     store.reload()
     return store
   }
 
-  private isOpen(invite: InviteRecord, now = this._now()): boolean {
+  private isOpen(invite: InviteRecord, now = this._now()): boolean 
+{
     return (
       !invite.redeemedAt &&
       !invite.revokedAt &&
@@ -188,7 +202,8 @@ export class InviteStore {
   }
 
   /** Invites still waiting to be opened, newest first. */
-  public pending(): PendingInvite[] {
+  public pending(): PendingInvite[] 
+{
     this.reload()
     const now = this._now()
     return this._invites
@@ -205,16 +220,19 @@ export class InviteStore {
   public create(
     input: InviteInput,
     hasActiveKey: (name: string) => boolean
-  ): { code: string; record: PendingInvite } {
+  ): { code: string; record: PendingInvite } 
+{
     this.reload()
     const name = input.name.trim()
-    if (!KEY_NAME_PATTERN.test(name)) {
+    if (!KEY_NAME_PATTERN.test(name)) 
+{
       throw new InviteError(
         `"${name}" is not a valid key name: letters, digits, . _ @ - and up to 64 characters.`,
         400
       )
     }
-    if (hasActiveKey(name) && !input.replace) {
+    if (hasActiveKey(name) && !input.replace) 
+{
       throw new InviteError(
         `An active key named "${name}" already exists. Invite with "replace" to revoke it when the invite is opened, or pick another name.`,
         409
@@ -224,7 +242,8 @@ export class InviteStore {
     if (
       this._invites.filter((invite) => this.isOpen(invite, now)).length >=
       MAX_PENDING_INVITES
-    ) {
+    ) 
+{
       throw new InviteError(
         `There are already ${MAX_PENDING_INVITES} open invites. Revoke some or let them expire.`,
         429
@@ -253,7 +272,8 @@ export class InviteStore {
   }
 
   /** Withdraws an open invite. False when there was nothing open with that id. */
-  public revoke(id: string): boolean {
+  public revoke(id: string): boolean 
+{
     this.reload()
     const invite = this._invites.find((entry) => entry.id === id)
     if (!invite || !this.isOpen(invite)) return false
@@ -263,7 +283,8 @@ export class InviteStore {
   }
 
   /** The open invite a code names, or the reason it cannot be used. */
-  public lookup(code: unknown): InviteRecord {
+  public lookup(code: unknown): InviteRecord 
+{
     this.reload()
     const match = typeof code === "string" ? CODE_PATTERN.exec(code) : null
     if (!match) throw new InviteError("That is not an invite code.", 400)
@@ -275,7 +296,8 @@ export class InviteStore {
       !invite ||
       presented.length !== stored.length ||
       !timingSafeEqual(presented as Uint8Array, stored as Uint8Array)
-    ) {
+    ) 
+{
       throw new InviteError(
         "This invite is not known to this gateway. Ask your admin for a new one.",
         404
@@ -291,7 +313,8 @@ export class InviteStore {
         "This invite was withdrawn. Ask your admin for a new one.",
         410
       )
-    if (Date.parse(invite.expiresAt) <= this._now()) {
+    if (Date.parse(invite.expiresAt) <= this._now()) 
+{
       throw new InviteError(
         "This invite has expired. Ask your admin for a new one.",
         410
@@ -308,7 +331,8 @@ export class InviteStore {
     code: unknown,
     machine: unknown,
     mint: (invite: InviteRecord) => { key: string; keyId: string }
-  ): { key: string; name: string; admin: boolean } {
+  ): { key: string; name: string; admin: boolean } 
+{
     const invite = this.lookup(code)
     const made = mint(invite)
     const stored = this._invites.find(
@@ -322,12 +346,17 @@ export class InviteStore {
     return { key: made.key, name: invite.name, admin: invite.admin === true }
   }
 
-  public reload(): void {
-    try {
+  public reload(): void 
+{
+    try 
+{
       const text = fs.readFileSync(this.file, "utf8")
       this._invites = parseInvitesFile(text, this.file).invites
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    }
+ catch (error) 
+{
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") 
+{
         this._invites = []
         return
       }
@@ -335,10 +364,12 @@ export class InviteStore {
     }
   }
 
-  private save(): void {
+  private save(): void 
+{
     const now = this._now()
     // Finished invites are kept a while for the record, not forever.
-    this._invites = this._invites.filter((invite) => {
+    this._invites = this._invites.filter((invite) => 
+{
       if (this.isOpen(invite, now)) return true
       const done = Date.parse(
         invite.redeemedAt ?? invite.revokedAt ?? invite.expiresAt

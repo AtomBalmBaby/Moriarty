@@ -35,7 +35,8 @@ interface ReplyChangesProps {
  * what it was before the reply, and each, or all, can be put back. Edits
  * apply straight away, so this is how one is taken back.
  */
-export const ReplyChanges = ({ changes, onUpdate, onError }: ReplyChangesProps) => {
+export const ReplyChanges = ({ changes, onUpdate, onError }: ReplyChangesProps) => 
+{
   const { t } = useTranslation()
   const [open, setOpen] = useState(changes.files.length <= OPEN_UP_TO)
   const [busy, setBusy] = useState(false)
@@ -49,30 +50,42 @@ export const ReplyChanges = ({ changes, onUpdate, onError }: ReplyChangesProps) 
   const allUndone = changes.files.some((file) => file.undone) && changes.files.every((file) => file.undone || file.noUndo)
   const allAccepted = changes.files.length > 0 && changes.files.every((file) => file.accepted)
 
-  const undo = async (paths?: string[]) => {
+  const undo = async (paths?: string[]) => 
+{
     if (busy) return
     setBusy(true)
-    try {
+    try 
+{
       const answer = await bridge.request(EVENT_NAME.twinnyUndoChanges, { id: changes.id, ...(paths ? { paths } : {}) })
       if (answer?.view) onUpdate?.(answer.view)
       if (answer?.error) onError?.(answer.error)
-    } catch (error) {
+    }
+ catch (error) 
+{
       onError?.(error instanceof Error ? error.message : String(error))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
 
-  const keep = async (paths?: string[]) => {
+  const keep = async (paths?: string[]) => 
+{
     if (busy) return
     setBusy(true)
-    try {
+    try 
+{
       const answer = await bridge.request(EVENT_NAME.twinnyAcceptChanges, { id: changes.id, ...(paths ? { paths } : {}) })
       if (answer?.view) onUpdate?.(answer.view)
       if (answer?.error) onError?.(answer.error)
-    } catch (error) {
+    }
+ catch (error) 
+{
       onError?.(error instanceof Error ? error.message : String(error))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }

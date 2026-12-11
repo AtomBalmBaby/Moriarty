@@ -2,13 +2,13 @@ import { createHash } from "crypto"
 import * as path from "path"
 import { ExtensionContext, window, workspace } from "vscode"
 
+import { logger } from "../../common/logger"
+import { resolveMarkdownInstructionSource } from "../../common/prompt-instructions"
 import {
   PROMPT_COMPILER_INSTRUCTIONS_FILE_KEY,
   PROMPT_COMPILER_INSTRUCTIONS_MODE_KEY,
   readSettingWithLegacy
-} from "../../common/feedback-settings"
-import { logger } from "../../common/logger"
-import { resolveMarkdownInstructionSource } from "../../common/prompt-instructions"
+} from "../../common/role-settings"
 
 export { AGENT_RUNTIME_IDENTITY, composeChatBaseInstructions } from "../../common/prompt-instructions"
 
@@ -36,10 +36,13 @@ const warnedFallbacks = new Set<string>()
 const isMode = (value: unknown): value is InstructionMode =>
   value === "default" || value === "custom" || value === "none"
 
-export class PromptInstructionResolver {
-  constructor(private readonly _context: ExtensionContext) {}
+export class PromptInstructionResolver 
+{
+  constructor(private readonly _context: ExtensionContext) 
+{}
 
-  public async resolve(route: InstructionRoute): Promise<ResolvedInstructions> {
+  public async resolve(route: InstructionRoute): Promise<ResolvedInstructions> 
+{
     const config = workspace.getConfiguration("twinny")
     const setting = ROUTES[route]
     const configuredMode = readSettingWithLegacy(config, setting.modeKey) ?? "default"
@@ -67,11 +70,13 @@ export class PromptInstructionResolver {
     return result
   }
 
-  private trace(result: ResolvedInstructions) {
+  private trace(result: ResolvedInstructions) 
+{
     logger.debug("[Prompt] route=" + result.route + " mode=" + result.mode + " source=" + (result.source ?? "none") + " file=" + (result.file ?? "n/a") + " sha256=" + result.hash + " fallback=" + (result.warning ? "yes" : "no"))
   }
 
-  private warnOnce(key: string, warning: string) {
+  private warnOnce(key: string, warning: string) 
+{
     if (warnedFallbacks.has(key)) return
     warnedFallbacks.add(key)
     logger.warn(warning)

@@ -11,12 +11,15 @@ import { ExtensionBridge } from "../messaging/bridge"
 import { TeamPlugins } from "./plugins-page"
 import { TeamShare } from "./share"
 
-export class TeamShareBridge implements Disposable {
+export class TeamShareBridge implements Disposable 
+{
   private readonly _subscription: Disposable
 
-  constructor(share: TeamShare, bridge: ExtensionBridge) {
+  constructor(share: TeamShare, bridge: ExtensionBridge) 
+{
     bridge.handleAll({
-      [TEAM_SHARE_EVENT_NAME.get]: () => {
+      [TEAM_SHARE_EVENT_NAME.get]: () => 
+{
         void share.refreshAvailability()
         return share.status()
       },
@@ -28,18 +31,22 @@ export class TeamShareBridge implements Disposable {
     this._subscription = share.onDidChange((status) => bridge.emit(TEAM_SHARE_EVENT_NAME.get, status))
   }
 
-  public dispose() {
+  public dispose() 
+{
     this._subscription.dispose()
   }
 }
 
 /** The team plugins card's channels, registered per webview. */
-export class TeamPluginsBridge implements Disposable {
+export class TeamPluginsBridge implements Disposable 
+{
   private readonly _subscription: Disposable
 
-  constructor(plugins: TeamPlugins, bridge: ExtensionBridge) {
+  constructor(plugins: TeamPlugins, bridge: ExtensionBridge) 
+{
     bridge.handleAll({
-      [TEAM_PLUGINS_EVENT_NAME.get]: () => {
+      [TEAM_PLUGINS_EVENT_NAME.get]: () => 
+{
         void plugins.refresh()
         return plugins.status()
       },
@@ -48,7 +55,8 @@ export class TeamPluginsBridge implements Disposable {
     this._subscription = plugins.onDidChange((status) => bridge.emit(TEAM_PLUGINS_EVENT_NAME.get, status))
   }
 
-  public dispose() {
+  public dispose() 
+{
     this._subscription.dispose()
   }
 }

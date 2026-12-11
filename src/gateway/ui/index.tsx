@@ -57,8 +57,10 @@ const isView = (value: unknown): value is AdminView =>
  * on one. Read once and wiped from the address bar before anything renders,
  * so the code is in neither the history nor a copied URL.
  */
-const takeLink = (): string | undefined => {
-  try {
+const takeLink = (): string | undefined => 
+{
+  try 
+{
     const params = new URLSearchParams(location.hash.replace(/^#/, ""))
     const code = params.get("link")
     if (!code) return undefined
@@ -66,7 +68,9 @@ const takeLink = (): string | undefined => {
     const view = params.get("view")
     history.replaceState(null, "", view && isView(view) ? `#${view}` : location.pathname + location.search)
     return code
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
@@ -84,20 +88,27 @@ interface GuestInvite {
 }
 
 /** Says what the visitor is looking at, and gets them a guest key for VS Code. */
-const DemoBar = () => {
+const DemoBar = () => 
+{
   const [invite, setInvite] = useState<GuestInvite | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>()
-  const ask = async () => {
+  const ask = async () => 
+{
     setBusy(true)
-    try {
+    try 
+{
       const made = await api<GuestInvite>("/twinny/v1/demo/invite", DEMO_KEY, { method: "POST" })
       setInvite(made)
       setError(undefined)
       window.location.href = inviteLink(window.location.origin, made.code)
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
@@ -133,9 +144,11 @@ const SigningIn = () => (
   </main>
 )
 
-const SignIn = ({ onKey, error }: { onKey: (key: string) => void; error?: string }) => {
+const SignIn = ({ onKey, error }: { onKey: (key: string) => void; error?: string }) => 
+{
   const [value, setValue] = useState("")
-  const submit = (e: FormEvent) => {
+  const submit = (e: FormEvent) => 
+{
     e.preventDefault()
     if (value.trim()) onKey(value.trim())
   }
@@ -183,13 +196,18 @@ interface Data {
   pluginsLicensed: boolean
 }
 
-const App = () => {
-  const [key, setKey] = useState<string | null>(() => {
+const App = () => 
+{
+  const [key, setKey] = useState<string | null>(() => 
+{
     // A link names who is signing in; whoever this tab was signed in as gives way.
     if (LINK) return null
-    try {
+    try 
+{
       return sessionStorage.getItem(STORAGE_KEY) ?? (DEMO ? DEMO_KEY : null)
-    } catch {
+    }
+ catch 
+{
       return DEMO ? DEMO_KEY : null
     }
   })
@@ -200,13 +218,17 @@ const App = () => {
   const [error, setError] = useState<string | undefined>()
   const [signInError, setSignInError] = useState<string | undefined>()
   const [loading, setLoading] = useState(false)
-  const [view, setViewState] = useState<AdminView>(() => {
-    try {
+  const [view, setViewState] = useState<AdminView>(() => 
+{
+    try 
+{
       const hash = location.hash.replace(/^#/, "")
       if (isView(hash)) return hash
       const remembered = sessionStorage.getItem(VIEW_KEY)
       return isView(remembered) ? remembered : "overview"
-    } catch {
+    }
+ catch 
+{
       return "overview"
     }
   })
@@ -214,17 +236,23 @@ const App = () => {
   const [refreshedAt, setRefreshedAt] = useState<number | null>(null)
 
   // The tab survives a reload and the URL names it, so a link can point at one.
-  const setView = useCallback((next: AdminView) => {
+  const setView = useCallback((next: AdminView) => 
+{
     setViewState(next)
-    try {
+    try 
+{
       sessionStorage.setItem(VIEW_KEY, next)
       history.replaceState(null, "", `#${next}`)
-    } catch {
+    }
+ catch 
+{
       // Nothing to remember.
     }
   }, [])
-  useEffect(() => {
-    const onHash = () => {
+  useEffect(() => 
+{
+    const onHash = () => 
+{
       const hash = location.hash.replace(/^#/, "")
       if (isView(hash)) setViewState(hash)
     }
@@ -232,10 +260,14 @@ const App = () => {
     return () => window.removeEventListener("hashchange", onHash)
   }, [])
 
-  const signOut = useCallback(() => {
-    try {
+  const signOut = useCallback(() => 
+{
+    try 
+{
       sessionStorage.removeItem(STORAGE_KEY)
-    } catch {
+    }
+ catch 
+{
       // Nothing to forget.
     }
     setKey(null)
@@ -244,67 +276,85 @@ const App = () => {
   }, [])
 
   // Opened from VS Code: the link's code becomes the key, once.
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!LINK) return
     let cancelled = false
     openPageLink(LINK)
-      .then((opened) => {
+      .then((opened) => 
+{
         if (!cancelled) setKey(opened.key)
       })
-      .catch((e: unknown) => {
+      .catch((e: unknown) => 
+{
         if (cancelled) return
         // A stale link (a reload, say) in a tab already signed in stays signed in.
         let stored: string | null = null
-        try {
+        try 
+{
           stored = sessionStorage.getItem(STORAGE_KEY)
-        } catch {
+        }
+ catch 
+{
           // Nothing kept.
         }
         if (stored) setKey(stored)
         else setSignInError(messageOf(e))
       })
-      .finally(() => {
+      .finally(() => 
+{
         if (!cancelled) setLinking(false)
       })
-    return () => {
+    return () => 
+{
       cancelled = true
     }
   }, [])
 
   // Who the key belongs to: an admin sees everything, a developer what is shared with them.
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!key) return
     let cancelled = false
     api<RemoteIdentity>("/twinny/v1/whoami", key)
-      .then((identity) => {
+      .then((identity) => 
+{
         if (cancelled) return
-        if (identity.shared) {
+        if (identity.shared) 
+{
           setSignInError("The shared token does not open this page. Sign in with a key of your own.")
           signOut()
           return
         }
         setSignInError(undefined)
         setWho(identity)
-        try {
+        try 
+{
           if (key !== DEMO_KEY) sessionStorage.setItem(STORAGE_KEY, key)
-        } catch {
+        }
+ catch 
+{
           // The tab will ask again next time.
         }
       })
-      .catch((e: unknown) => {
+      .catch((e: unknown) => 
+{
         if (cancelled) return
         setSignInError(messageOf(e))
         signOut()
       })
-    return () => {
+    return () => 
+{
       cancelled = true
     }
   }, [key, signOut])
 
-  const load = useCallback(async () => {
+  const load = useCallback(async () => 
+{
     if (!key || !who?.admin) return
     setLoading(true)
-    try {
+    try 
+{
       const [status, usage, keys, store] = await Promise.all([
         api<RemoteStatus>("/twinny/v1/status", key),
         api<UsageSummary>(`/twinny/v1/admin/usage?since=${period}`, key),
@@ -315,33 +365,42 @@ const App = () => {
       setData({ status, usage, keys, plugins: store.plugins, pluginsLicensed: store.licensed })
       setRefreshedAt(Date.now())
       setError(undefined)
-    } catch (e) {
-      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+    }
+ catch (e) 
+{
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) 
+{
         setSignInError(e.message)
         signOut()
         return
       }
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setLoading(false)
     }
   }, [key, who, period, signOut])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     void load()
   }, [load])
 
   // Keep the numbers fresh while the tab is open, without hammering the backends.
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!who) return
-    const timer = setInterval(() => {
+    const timer = setInterval(() => 
+{
       if (document.visibilityState === "visible") void load()
     }, 60_000)
     return () => clearInterval(timer)
   }, [who, load])
 
   const createKey = useCallback(
-    async (name: string, admin: boolean, readOnly = false) => {
+    async (name: string, admin: boolean, readOnly = false) => 
+{
       if (!key) throw new Error("Not signed in.")
       const created = await api<CreatedKey>("/twinny/v1/admin/keys", key, { method: "POST", body: { name, admin, ...(readOnly ? { readOnly: true } : {}) } })
       await load()
@@ -351,7 +410,8 @@ const App = () => {
   )
 
   const revokeKey = useCallback(
-    async (id: string) => {
+    async (id: string) => 
+{
       if (!key) throw new Error("Not signed in.")
       await api(`/twinny/v1/admin/keys/${id}/revoke`, key, { method: "POST" })
       await load()
@@ -360,7 +420,8 @@ const App = () => {
   )
 
   const installLicense = useCallback(
-    async (token: string) => {
+    async (token: string) => 
+{
       if (!key) throw new Error("Not signed in.")
       await api("/twinny/v1/admin/license", key, { method: "PUT", body: { token } })
       await load()
@@ -369,7 +430,8 @@ const App = () => {
   )
 
   const togglePlugin = useCallback(
-    async (id: string, enabled: boolean) => {
+    async (id: string, enabled: boolean) => 
+{
       if (!key) throw new Error("Not signed in.")
       await api(`/twinny/v1/admin/plugins/${id}/${enabled ? "enable" : "disable"}`, key, { method: "POST" })
       await load()
@@ -378,7 +440,8 @@ const App = () => {
   )
 
   const sharePlugin = useCallback(
-    async (id: string, access: PluginAccess) => {
+    async (id: string, access: PluginAccess) => 
+{
       if (!key) throw new Error("Not signed in.")
       await api(`/twinny/v1/admin/plugins/${id}/access`, key, { method: "PUT", body: access })
       await load()
@@ -387,14 +450,16 @@ const App = () => {
   )
 
   const signOutWith = useCallback(
-    (reason?: string) => {
+    (reason?: string) => 
+{
       setSignInError(reason)
       signOut()
     },
     [signOut]
   )
 
-  const removeLicense = useCallback(async () => {
+  const removeLicense = useCallback(async () => 
+{
     if (!key) throw new Error("Not signed in.")
     await api("/twinny/v1/admin/license", key, { method: "DELETE" })
     await load()
@@ -402,7 +467,8 @@ const App = () => {
 
   // Colours follow the key, in order of first appearance across the period:
   // a filter that changes the period never repaints a survivor.
-  const series = useMemo<Series[]>(() => {
+  const series = useMemo<Series[]>(() => 
+{
     if (!data) return []
     const ranked = Object.entries(data.usage.byKey)
       .sort((a, b) => b[1].requests - a[1].requests || a[0].localeCompare(b[0]))

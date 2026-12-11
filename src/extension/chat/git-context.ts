@@ -15,7 +15,8 @@ export interface GitSnapshot {
 export const formatGitSnapshot = (
   snapshot: GitSnapshot,
   maxChars = GIT_CONTEXT_MAX_CHARS
-): string => {
+): string => 
+{
   const parts = [`Git branch: ${snapshot.branch}`]
   const status = snapshot.status.replace(/\s+$/, "")
   parts.push(
@@ -24,7 +25,8 @@ export const formatGitSnapshot = (
       : "Changed files: none (working tree clean)"
   )
   const diff = snapshot.diff.trim()
-  if (diff) {
+  if (diff) 
+{
     parts.push(
       `Working tree diff:\n\`\`\`diff\n${truncateDiff(diff, maxChars)}\n\`\`\``
     )
@@ -35,7 +37,8 @@ export const formatGitSnapshot = (
 /** The working tree as the model should see it, or undefined outside git. */
 export const getGitContext = async (
   cwd: string
-): Promise<string | undefined> => {
+): Promise<string | undefined> => 
+{
   if (!(await isGitRepository(cwd))) return undefined
   const [branch, status, diff] = await Promise.all([
     runGit(cwd, "rev-parse --abbrev-ref HEAD").then(

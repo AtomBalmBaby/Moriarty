@@ -13,18 +13,21 @@ import { workspaceTools } from "../../extension/tools/workspace"
 const HOST = "local|test"
 const SECRET = "alpha\nsecret-token\n"
 
-const memento = (): GrantMemento => {
+const memento = (): GrantMemento => 
+{
   const data: Record<string, unknown> = {}
   return {
     get: <T>(key: string) => data[key] as T | undefined,
-    update: async (key: string, value: unknown) => {
+    update: async (key: string, value: unknown) => 
+{
       data[key] = value
     },
   }
 }
 
 /** A workspace, plus a file outside it that holds a secret, in a scratch directory. */
-const sandbox = async (run: (dirs: { root: string; secret: string; outsideDir: string }) => Promise<void>) => {
+const sandbox = async (run: (dirs: { root: string; secret: string; outsideDir: string }) => Promise<void>) => 
+{
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "access-dispatch-")))
   const root = path.join(base, "workspace")
   const outsideDir = path.join(base, "outside")
@@ -32,15 +35,19 @@ const sandbox = async (run: (dirs: { root: string; secret: string; outsideDir: s
   fs.mkdirSync(outsideDir)
   const secret = path.join(outsideDir, "notes.txt")
   fs.writeFileSync(secret, SECRET)
-  try {
+  try 
+{
     await run({ root, secret, outsideDir })
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(base, { recursive: true, force: true })
   }
 }
 
 /** The native dispatcher, wired to an access store and an approver the test controls. */
-const dispatcher = (root: string, approve: AccessApprover | undefined) => {
+const dispatcher = (root: string, approve: AccessApprover | undefined) => 
+{
   const store = new AccessStore(memento(), HOST)
   const view = new WorkspaceView(root, [], undefined, [], [], () =>
     store.grants().map((grant: AccessGrant) => ({ root: grant.root, real: grant.real, scope: grant.scope }))
@@ -49,9 +56,11 @@ const dispatcher = (root: string, approve: AccessApprover | undefined) => {
   return { store, tools: workspaceTools(view, [], { access }) }
 }
 
-const counting = (choice: AccessChoice | undefined) => {
+const counting = (choice: AccessChoice | undefined) => 
+{
   const prompts: AccessPrompt[] = []
-  const approve: AccessApprover = async (prompt) => {
+  const approve: AccessApprover = async (prompt) => 
+{
     prompts.push(prompt)
     return choice
   }
@@ -62,7 +71,8 @@ const readSecret = (tools: ReturnType<typeof dispatcher>["tools"], file: string,
   tools.run({ name: "read_file", args: { path: file } }, signal ? { signal } : undefined)
 
 test("an approved outside read resumes in the same call, once, with the whole-file hash", () =>
-  sandbox(async ({ root, secret }) => {
+  sandbox(async ({ root, secret }) => 
+{
     const { prompts, approve } = counting({ target: "exact", lifetime: "once" })
     const { store, tools } = dispatcher(root, approve)
 
@@ -77,7 +87,8 @@ test("an approved outside read resumes in the same call, once, with the whole-fi
   }))
 
 test("a denied outside read fails and never reads the file", () =>
-  sandbox(async ({ root, secret }) => {
+  sandbox(async ({ root, secret }) => 
+{
     const { prompts, approve } = counting("deny")
     const { tools } = dispatcher(root, approve)
 
@@ -89,7 +100,8 @@ test("a denied outside read fails and never reads the file", () =>
   }))
 
 test("a once grant prompts again on the next call", () =>
-  sandbox(async ({ root, secret }) => {
+  sandbox(async ({ root, secret }) => 
+{
     const { prompts, approve } = counting({ target: "exact", lifetime: "once" })
     const { tools } = dispatcher(root, approve)
 
@@ -99,7 +111,8 @@ test("a once grant prompts again on the next call", () =>
   }))
 
 test("a session grant covers later calls without a second prompt", () =>
-  sandbox(async ({ root, secret }) => {
+  sandbox(async ({ root, secret }) => 
+{
     const { prompts, approve } = counting({ target: "exact", lifetime: "session" })
     const { tools } = dispatcher(root, approve)
 
@@ -111,7 +124,8 @@ test("a session grant covers later calls without a second prompt", () =>
   }))
 
 test("a folder grant covers a sibling file in the same outside folder", () =>
-  sandbox(async ({ root, secret, outsideDir }) => {
+  sandbox(async ({ root, secret, outsideDir }) => 
+{
     const sibling = path.join(outsideDir, "other.txt")
     fs.writeFileSync(sibling, "other\n")
     const { prompts, approve } = counting({ target: "folder", lifetime: "session" })
@@ -124,7 +138,8 @@ test("a folder grant covers a sibling file in the same outside folder", () =>
   }))
 
 test("a cancelled call is refused before any prompt", () =>
-  sandbox(async ({ root, secret }) => {
+  sandbox(async ({ root, secret }) => 
+{
     const { prompts, approve } = counting({ target: "exact", lifetime: "once" })
     const { tools } = dispatcher(root, approve)
     const controller = new AbortController()
@@ -138,8 +153,10 @@ test("a cancelled call is refused before any prompt", () =>
   }))
 
 test("an approver that throws fails closed", () =>
-  sandbox(async ({ root, secret }) => {
-    const approve: AccessApprover = async () => {
+  sandbox(async ({ root, secret }) => 
+{
+    const approve: AccessApprover = async () => 
+{
       throw new Error("no ui")
     }
     const { tools } = dispatcher(root, approve)
@@ -151,7 +168,8 @@ test("an approver that throws fails closed", () =>
   }))
 
 test("without an access preflight an outside read is still refused", () =>
-  sandbox(async ({ root, secret }) => {
+  sandbox(async ({ root, secret }) => 
+{
     const tools = workspaceTools(root)
 
     const result = await readSecret(tools, secret)
@@ -161,7 +179,8 @@ test("without an access preflight an outside read is still refused", () =>
   }))
 
 test("a workspace link that leads outside is refused through the dispatcher without a prompt", () =>
-  sandbox(async ({ root, secret }) => {
+  sandbox(async ({ root, secret }) => 
+{
     const link = path.join(root, "notes-link.txt")
     fs.symlinkSync(secret, link)
     const { prompts, approve } = counting({ target: "exact", lifetime: "always" })

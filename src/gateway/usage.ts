@@ -43,24 +43,28 @@ const DAY_MS = 24 * 60 * 60 * 1000
 
 export const dayOf = (date: Date): string => date.toISOString().slice(0, 10)
 
-export class UsageRecorder {
+export class UsageRecorder 
+{
   private _queue: Promise<void> = Promise.resolve()
   private _sweeper?: NodeJS.Timeout
 
   constructor(
     public readonly dir: string,
     public readonly retentionDays: number
-  ) {}
+  ) 
+{}
 
   /** Makes the directory and drops files past retention; called at startup. */
-  public start(): void {
+  public start(): void 
+{
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     this.sweep()
     this._sweeper = setInterval(() => this.sweep(), DAY_MS)
     this._sweeper.unref()
   }
 
-  public stop(): Promise<void> {
+  public stop(): Promise<void> 
+{
     if (this._sweeper) clearInterval(this._sweeper)
     return this._queue
   }
@@ -68,7 +72,8 @@ export class UsageRecorder {
   /** Appends one record; writes are serialised so lines never interleave. */
   public record(
     entry: Omit<UsageRecord, "ts"> & { usage?: InferenceUsage }
-  ): void {
+  ): void 
+{
     const { usage, ...rest } = entry
     const record: UsageRecord = {
       ts: new Date().toISOString(),
@@ -88,16 +93,22 @@ export class UsageRecorder {
   }
 
   /** Deletes day files older than the retention. */
-  public sweep(now = new Date()): string[] {
+  public sweep(now = new Date()): string[] 
+{
     const cutoff = now.getTime() - this.retentionDays * DAY_MS
     const removed: string[] = []
-    for (const name of listDayFiles(this.dir)) {
+    for (const name of listDayFiles(this.dir)) 
+{
       const day = new Date(`${name.slice(0, 10)}T00:00:00Z`).getTime()
-      if (day + DAY_MS <= cutoff) {
-        try {
+      if (day + DAY_MS <= cutoff) 
+{
+        try 
+{
           fs.unlinkSync(path.join(this.dir, name))
           removed.push(name)
-        } catch {
+        }
+ catch 
+{
           // Someone else's problem now; the next sweep will try again.
         }
       }
@@ -106,13 +117,17 @@ export class UsageRecorder {
   }
 }
 
-const listDayFiles = (dir: string): string[] => {
-  try {
+const listDayFiles = (dir: string): string[] => 
+{
+  try 
+{
     return fs
       .readdirSync(dir)
       .filter((name) => FILE_PATTERN.test(name))
       .sort()
-  } catch {
+  }
+ catch 
+{
     return []
   }
 }
@@ -203,13 +218,16 @@ type Runs = Map<string, { last: number; failed: boolean; counted: boolean }>
  * which fails once any call does. Returns whether the record counts as
  * a request: always for chat and fim, for embeddings when a run starts.
  */
-const add = (totals: UsageTotals, record: UsageRecord, runs: Runs, prices?: Record<string, AliasPrice>): boolean => {
-  if (record.route === "embeddings") {
+const add = (totals: UsageTotals, record: UsageRecord, runs: Runs, prices?: Record<string, AliasPrice>): boolean => 
+{
+  if (record.route === "embeddings") 
+{
     const at = new Date(record.ts).getTime()
     const id = `${record.key}|${record.alias ?? ""}`
     let run = runs.get(id)
     const started = !run || at - run.last > RUN_GAP_MS
-    if (started) {
+    if (started) 
+{
       run = { last: at, failed: false, counted: false }
       runs.set(id, run)
       totals.requests++
@@ -220,16 +238,19 @@ const add = (totals: UsageTotals, record: UsageRecord, runs: Runs, prices?: Reco
     totals.indexing.calls++
     totals.indexing.texts += record.inputs ?? 0
     totals.ms += record.ms
-    if (record.outcome === "error" && !run!.failed) {
+    if (record.outcome === "error" && !run!.failed) 
+{
       run!.failed = true
       totals.ok--
       totals.failed++
     }
-    if (record.promptTokens !== undefined || record.completionTokens !== undefined) {
+    if (record.promptTokens !== undefined || record.completionTokens !== undefined) 
+{
       totals.promptTokens += record.promptTokens ?? 0
       totals.completionTokens += record.completionTokens ?? 0
       addCost(totals, record, prices)
-      if (!run!.counted) {
+      if (!run!.counted) 
+{
         run!.counted = true
         totals.counted++
       }
@@ -244,7 +265,8 @@ const add = (totals: UsageTotals, record: UsageRecord, runs: Runs, prices?: Reco
   if (
     record.promptTokens !== undefined ||
     record.completionTokens !== undefined
-  ) {
+  ) 
+{
     totals.counted++
     totals.promptTokens += record.promptTokens ?? 0
     totals.completionTokens += record.completionTokens ?? 0
@@ -258,26 +280,35 @@ export const readUsage = (
   dir: string,
   since: Date,
   until: Date
-): UsageRecord[] => {
+): UsageRecord[] => 
+{
   const records: UsageRecord[] = []
   const firstDay = dayOf(since)
   const lastDay = dayOf(until)
-  for (const name of listDayFiles(dir)) {
+  for (const name of listDayFiles(dir)) 
+{
     const day = name.slice(0, 10)
     if (day < firstDay || day > lastDay) continue
     let text: string
-    try {
+    try 
+{
       text = fs.readFileSync(path.join(dir, name), "utf8")
-    } catch {
+    }
+ catch 
+{
       continue
     }
-    for (const line of text.split("\n")) {
+    for (const line of text.split("\n")) 
+{
       if (!line.trim()) continue
-      try {
+      try 
+{
         const record = JSON.parse(line) as UsageRecord
         const ts = new Date(record.ts).getTime()
         if (ts >= since.getTime() && ts <= until.getTime()) records.push(record)
-      } catch {
+      }
+ catch 
+{
         // A torn last line from a crash; nothing to do with it.
       }
     }
@@ -286,7 +317,8 @@ export const readUsage = (
 }
 
 /** Adds what a record's tokens cost, when its alias has a price. */
-const addCost = (totals: UsageTotals, record: UsageRecord, prices?: Record<string, AliasPrice>): void => {
+const addCost = (totals: UsageTotals, record: UsageRecord, prices?: Record<string, AliasPrice>): void => 
+{
   const price = record.alias ? prices?.[record.alias] : undefined
   if (!price) return
   const cost = ((record.promptTokens ?? 0) / 1_000_000) * price.input + ((record.completionTokens ?? 0) / 1_000_000) * price.output
@@ -298,7 +330,8 @@ export const summarizeUsage = (
   since: Date,
   until = new Date(),
   pricing?: { currency: string; prices: Record<string, AliasPrice> }
-): UsageSummary => {
+): UsageSummary => 
+{
   const prices = pricing && Object.keys(pricing.prices).length ? pricing.prices : undefined
   const summary: UsageSummary = {
     since,
@@ -313,12 +346,14 @@ export const summarizeUsage = (
   }
   const days = new Map<string, UsageDay>()
   const runs = new Map<string, Runs>()
-  const runsOf = (bucket: string): Runs => {
+  const runsOf = (bucket: string): Runs => 
+{
     let open = runs.get(bucket)
     if (!open) runs.set(bucket, (open = new Map()))
     return open
   }
-  for (const record of readUsage(dir, since, until)) {
+  for (const record of readUsage(dir, since, until)) 
+{
     const model = record.alias || "(none)"
     const counts = add(summary.total, record, runsOf("total"), prices)
     add((summary.byKey[record.key] ??= emptyTotals()), record, runsOf(`key:${record.key}`), prices)
@@ -342,16 +377,19 @@ export const summarizeUsage = (
  * A period as the CLI accepts it: `7d`, `24h`, `30m`, or a date such as
  * `2026-09-01` (start of that day, UTC).
  */
-export const parseSince = (value: string, now = new Date()): Date => {
+export const parseSince = (value: string, now = new Date()): Date => 
+{
   const relative = /^(\d+)([mhd])$/.exec(value.trim())
-  if (relative) {
+  if (relative) 
+{
     const amount = Number(relative[1])
     const unit = { m: 60_000, h: 3_600_000, d: DAY_MS }[
       relative[2] as "m" | "h" | "d"
     ]
     return new Date(now.getTime() - amount * unit)
   }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) 
+{
     const date = new Date(`${value.trim()}T00:00:00Z`)
     if (!Number.isNaN(date.getTime())) return date
   }

@@ -42,36 +42,47 @@ const isAbort = (error: unknown) =>
   error instanceof Error &&
   (error.name === "AbortError" || /abort/i.test(error.message))
 
-export class OllamaProxy {
+export class OllamaProxy 
+{
   public readonly baseUrl: string
 
-  constructor(baseUrl: string) {
+  constructor(baseUrl: string) 
+{
     this.baseUrl = baseUrl.replace(/\/+$/, "")
   }
 
-  public async isUp(): Promise<boolean> {
+  public async isUp(): Promise<boolean> 
+{
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS)
-    try {
+    try 
+{
       const response = await fetch(`${this.baseUrl}${VERSION_ROUTE}`, {
         signal: controller.signal
       })
       return response.ok
-    } catch {
+    }
+ catch 
+{
       return false
-    } finally {
+    }
+ finally 
+{
       clearTimeout(timer)
     }
   }
 
-  public async listModels(): Promise<RemoteModel[]> {
+  public async listModels(): Promise<RemoteModel[]> 
+{
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), LIST_TIMEOUT_MS)
-    try {
+    try 
+{
       const response = await fetch(`${this.baseUrl}${TAGS_ROUTE}`, {
         signal: controller.signal
       })
-      if (!response.ok) {
+      if (!response.ok) 
+{
         throw new Error(`Ollama answered ${response.status} to ${TAGS_ROUTE}`)
       }
       const json = (await response.json()) as { models?: OllamaTag[] }
@@ -84,7 +95,9 @@ export class OllamaProxy {
           parameterSize: tag.details?.parameter_size,
           quantization: tag.details?.quantization_level
         }))
-    } finally {
+    }
+ finally 
+{
       clearTimeout(timer)
     }
   }
@@ -99,20 +112,27 @@ export class OllamaProxy {
     request: InferenceBody,
     signal: AbortSignal,
     sink: RelaySink
-  ): Promise<void> {
+  ): Promise<void> 
+{
     const url = `${this.baseUrl}${INFERENCE_ROUTES[kind]}`
     let response: Response
-    try {
+    try 
+{
       response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(request),
         signal
       })
-    } catch (error) {
-      if (isAbort(error)) {
+    }
+ catch (error) 
+{
+      if (isAbort(error)) 
+{
         sink.error("cancelled", "Cancelled.")
-      } else {
+      }
+ else 
+{
         sink.error(
           "upstream",
           `The node could not reach Ollama at ${this.baseUrl}: ${
@@ -128,15 +148,18 @@ export class OllamaProxy {
       response.headers.get("content-type") || "application/json"
     )
 
-    if (!response.body) {
+    if (!response.body) 
+{
       sink.end()
       return
     }
 
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
-    try {
-      for (;;) {
+    try 
+{
+      for (;;) 
+{
         const { value, done } = await reader.read()
         if (done) break
         if (value?.length) sink.chunk(decoder.decode(value, { stream: true }))
@@ -144,10 +167,15 @@ export class OllamaProxy {
       const tail = decoder.decode()
       if (tail) sink.chunk(tail)
       sink.end()
-    } catch (error) {
-      if (isAbort(error) || signal.aborted) {
+    }
+ catch (error) 
+{
+      if (isAbort(error) || signal.aborted) 
+{
         sink.error("cancelled", "Cancelled.")
-      } else {
+      }
+ else 
+{
         sink.error(
           "upstream",
           `Ollama stopped answering: ${
@@ -155,7 +183,9 @@ export class OllamaProxy {
           }`
         )
       }
-    } finally {
+    }
+ finally 
+{
       reader.releaseLock()
     }
   }

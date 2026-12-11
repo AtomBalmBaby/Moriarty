@@ -47,13 +47,15 @@ export interface StarterOptions {
 export const providerNameFor = (backend: LocalServerCandidate): string => `local-${backend.provider}`
 
 /** The aliases quickstart writes for a set of chosen models; placeholders where nothing was chosen. */
-export const starterModels = (pick: { chat?: string; fim?: string; embeddings?: string } = {}): StarterModel[] => {
+export const starterModels = (pick: { chat?: string; fim?: string; embeddings?: string } = {}): StarterModel[] => 
+{
   const chat = pick.chat ?? PLACEHOLDER_MODELS.chat
   const fim = pick.fim ?? PLACEHOLDER_MODELS.fim
   const embeddings = pick.embeddings ?? PLACEHOLDER_MODELS.embeddings
   const models: StarterModel[] = []
   if (chat === fim) models.push({ alias: "coder", model: chat, capabilities: ["chat", "fim"] })
-  else {
+  else 
+{
     models.push({ alias: "chat", model: chat, capabilities: ["chat"] })
     models.push({ alias: "coder", model: fim, capabilities: ["fim"] })
   }
@@ -69,7 +71,8 @@ const teamDefaultsFor = (models: StarterModel[]) => ({
 })
 
 /** The example configuration, secret-free, as JSON text. */
-export const starterConfig = (options: StarterOptions = {}): string => {
+export const starterConfig = (options: StarterOptions = {}): string => 
+{
   const backend = options.backend ?? DEFAULT_BACKEND
   const name = providerNameFor(backend)
   const models = (options.models ?? starterModels()).map((m) => ({
@@ -123,20 +126,24 @@ export interface InitResult {
 }
 
 /** `--backend [kind=]host[:port]`, or `--ollama host[:port]` as the Ollama shorthand. */
-export const applyBackendOption = (options: StarterOptions, flag: "--backend" | "--ollama", value: string): void => {
+export const applyBackendOption = (options: StarterOptions, flag: "--backend" | "--ollama", value: string): void => 
+{
   options.backend = parseBackendOption(value, flag === "--ollama" ? API_PROVIDERS.Ollama : undefined)
 }
 
 export const describeBackend = (backend: LocalServerCandidate): string =>
   `${PROVIDER_DISPLAY_NAMES[backend.provider] || backend.provider} at ${backend.apiHostname}:${backend.apiPort}`
 
-export const runInit = (argv: string[], cwd = process.cwd()): InitResult | "help" => {
+export const runInit = (argv: string[], cwd = process.cwd()): InitResult | "help" => 
+{
   let target: string | undefined
   const options: StarterOptions = {}
-  for (let i = 0; i < argv.length; i++) {
+  for (let i = 0; i < argv.length; i++) 
+{
     const arg = argv[i]
     if (arg === "--help" || arg === "-h") return "help"
-    if (arg === "--host" || arg === "--ollama" || arg === "--backend") {
+    if (arg === "--host" || arg === "--ollama" || arg === "--backend") 
+{
       const value = argv[++i]
       if (!value || value.startsWith("-") || /\s/.test(value)) throw new Error(`${arg} needs a value.`)
       if (arg === "--host") options.host = value
@@ -148,7 +155,8 @@ export const runInit = (argv: string[], cwd = process.cwd()): InitResult | "help
     target = arg
   }
   const file = path.resolve(cwd, target || DEFAULT_CONFIG_FILE)
-  if (fs.existsSync(file)) {
+  if (fs.existsSync(file)) 
+{
     throw new Error(`${file} already exists; edit it, or pass another path.`)
   }
   fs.mkdirSync(path.dirname(file), { recursive: true })

@@ -10,8 +10,9 @@ import {
   ServerEventName,
   ServerPayloadOf
 } from "../../common/messaging/protocol"
-import { WebviewPayloadDiagnostics } from "./payload-diagnostics"
 import { liveObservationHub } from "../live-observation-hub"
+
+import { WebviewPayloadDiagnostics } from "./payload-diagnostics"
 
 export type Handler<K extends ClientEventName> = (
   payload: PayloadOf<K>
@@ -40,15 +41,18 @@ type ErasedHandler = (payload: never) => unknown
  * otherwise it is broadcast on the same channel, which is what the
  * fire-a-request-then-listen components expect.
  */
-export class ExtensionBridge implements Disposable {
+export class ExtensionBridge implements Disposable 
+{
   private readonly _handlers = new Map<string, ErasedHandler>()
   private readonly _subscription: Disposable
   private readonly _payloadDiagnostics = new WebviewPayloadDiagnostics()
   private readonly _payloadTimer: ReturnType<typeof setInterval>
   private _disposed = false
 
-  constructor(private readonly _webview: Webview) {
-    this._subscription = _webview.onDidReceiveMessage((message: unknown) => {
+  constructor(private readonly _webview: Webview) 
+{
+    this._subscription = _webview.onDidReceiveMessage((message: unknown) => 
+{
       void this._dispatch(message)
     })
     const interval = workspace
@@ -64,8 +68,10 @@ export class ExtensionBridge implements Disposable {
    * a bug (two services silently answering the same question), so it warns
    * loudly rather than quietly appending another listener.
    */
-  public handle<K extends ClientEventName>(type: K, handler: Handler<K>): this {
-    if (this._handlers.has(type)) {
+  public handle<K extends ClientEventName>(type: K, handler: Handler<K>): this 
+{
+    if (this._handlers.has(type)) 
+{
       logger.error(new Error(`Duplicate handler registered for "${type}"`))
     }
     this._handlers.set(type, handler as ErasedHandler)
@@ -75,8 +81,10 @@ export class ExtensionBridge implements Disposable {
   /** Register a whole table at once — the common case for a service. */
   public handleAll(handlers: {
     [K in ClientEventName]?: Handler<K>
-  }): this {
-    for (const [type, handler] of Object.entries(handlers)) {
+  }): this 
+{
+    for (const [type, handler] of Object.entries(handlers)) 
+{
       if (handler) this.handle(type as ClientEventName, handler as never)
     }
     return this
@@ -86,7 +94,8 @@ export class ExtensionBridge implements Disposable {
   public emit<K extends ServerEventName>(
     type: K,
     data?: ServerPayloadOf<K>
-  ): void {
+  ): void 
+{
     if (this._disposed) return
     liveObservationHub.publish(type, data)
     this.deliver(type, data)
@@ -96,7 +105,8 @@ export class ExtensionBridge implements Disposable {
   public emitObserved<K extends ServerEventName>(
     type: K,
     data?: ServerPayloadOf<K>
-  ): void {
+  ): void 
+{
     if (this._disposed) return
     this.deliver(type, data)
   }
@@ -104,34 +114,45 @@ export class ExtensionBridge implements Disposable {
   private deliver<K extends ServerEventName>(
     type: K,
     data?: ServerPayloadOf<K>
-  ): void {
+  ): void 
+{
     const configuration = workspace.getConfiguration("twinny")
     const webviewDebugEnabled = configuration.get<boolean>("debug.webview", false)
     const aggregateEnabled = webviewDebugEnabled && configuration.get<boolean>("debug.memoryPayloads", false)
     const traceEnabled = webviewDebugEnabled && configuration.get<boolean>("debug.memoryPayloadTrace", false)
-    if (aggregateEnabled) {
+    if (aggregateEnabled) 
+{
       const bytes = this._payloadDiagnostics.record(type, data)
-      if (traceEnabled) {
+      if (traceEnabled) 
+{
         logger.trace(`[Memory] webview.payload type=${type} bytes=${bytes}`)
       }
-      if (bytes >= 64 * 1024) {
+      if (bytes >= 64 * 1024) 
+{
         logger.debug(`[Memory] webview.payload.large type=${type} bytes=${bytes}`)
       }
-    } else if (traceEnabled) {
-      try {
+    }
+ else if (traceEnabled) 
+{
+      try 
+{
         const bytes = Buffer.byteLength(JSON.stringify({ type, data }), "utf8")
         logger.trace(`[Memory] webview.payload type=${type} bytes=${bytes}`)
-        if (bytes >= 64 * 1024) {
+        if (bytes >= 64 * 1024) 
+{
           logger.debug(`[Memory] webview.payload.large type=${type} bytes=${bytes}`)
         }
-      } catch {
+      }
+ catch 
+{
         // Diagnostics must never affect delivery.
       }
     }
     void this._webview.postMessage({ type, data } satisfies Envelope)
   }
 
-  private reportPayloadDiagnostics(): void {
+  private reportPayloadDiagnostics(): void 
+{
     if (this._disposed) return
     const configuration = workspace.getConfiguration("twinny")
     if (!configuration.get<boolean>("debug.webview", false)) return
@@ -155,14 +176,16 @@ export class ExtensionBridge implements Disposable {
     this._payloadDiagnostics.reset()
   }
 
-  public dispose(): void {
+  public dispose(): void 
+{
     this._disposed = true
     clearInterval(this._payloadTimer)
     this._handlers.clear()
     this._subscription.dispose()
   }
 
-  private async _dispatch(message: unknown): Promise<void> {
+  private async _dispatch(message: unknown): Promise<void> 
+{
     if (!isEnvelope(message)) return
 
     const handler = this._handlers.get(message.type)
@@ -170,7 +193,8 @@ export class ExtensionBridge implements Disposable {
 
     const { id, type } = message
 
-    try {
+    try 
+{
       const result = await handler(message.data as never)
       if (result === undefined && !id) return
       // A correlated reply goes only to its caller; anything else is a
@@ -178,7 +202,9 @@ export class ExtensionBridge implements Disposable {
       void this._webview.postMessage(
         id ? { type, id, data: result } : { type, data: result }
       )
-    } catch (error) {
+    }
+ catch (error) 
+{
       const reason = messageOf(error)
       logger.error(new Error(`Handler for "${type}" failed: ${reason}`))
       if (id) void this._webview.postMessage({ type, id, error: reason })

@@ -31,12 +31,14 @@ const git = (cwd: string, args: string[]): string => execFileSync("git", args, {
 /** What the user's own index holds, as bytes, so a stage can be shown not to have touched it. */
 const realIndex = (repo: string): Buffer => fs.readFileSync(path.join(repo, ".git", "index"))
 
-const refusedOf = (answer: GitPreparedReading | GitRunRefusal): GitRefusal => {
+const refusedOf = (answer: GitPreparedReading | GitRunRefusal): GitRefusal => 
+{
   assert.ok("code" in answer, `the stage should have answered with a prepared scope, not ${JSON.stringify(answer)}`)
   return answer as GitRefusal
 }
 
-const preparedOf = (answer: GitPreparedReading | GitRunRefusal): GitPreparedReading => {
+const preparedOf = (answer: GitPreparedReading | GitRunRefusal): GitPreparedReading => 
+{
   const refusal = "code" in answer ? answer as GitRunRefusal : undefined
   assert.ok(refusal === undefined, `the stage should have prepared the scope: ${refusal?.summary} — ${refusal?.output}`)
   return answer as GitPreparedReading
@@ -54,7 +56,8 @@ interface Project {
 }
 
 /** A scratch project: the config the shared reader expects, a repository with one commit, and Stage 4's service. */
-const withProject = async (files: Record<string, string>, run: (project: Project) => Promise<void>): Promise<void> => {
+const withProject = async (files: Record<string, string>, run: (project: Project) => Promise<void>): Promise<void> => 
+{
   const base = scratch("git-staging-")
   const home = path.join(base, "home")
   fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
@@ -66,7 +69,8 @@ const withProject = async (files: Record<string, string>, run: (project: Project
   git(repo, ["init", "-q"])
   git(repo, ["config", "user.name", "T"])
   git(repo, ["config", "user.email", "t@example.com"])
-  for (const [file, content] of Object.entries(files)) {
+  for (const [file, content] of Object.entries(files)) 
+{
     fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true })
     fs.writeFileSync(path.join(repo, file), content)
   }
@@ -90,28 +94,35 @@ const withProject = async (files: Record<string, string>, run: (project: Project
     policy: { approved: true }
   })
 
-  try {
+  try 
+{
     await run({
       home,
       repo,
       service,
       index: ownership.for(CONVERSATION) as GitOwnershipIndex,
-      note: (relative, pre, post) => {
+      note: (relative, pre, post) => 
+{
         const fact = (ownership.for(CONVERSATION) as GitOwnershipIndex).note({ conversationId: CONVERSATION, path: relative, provenance: "native_edit", preDigest: pre, postDigest: post })
         assert.ok(!("code" in fact), `the fact should have been recorded: ${(fact as GitRefusal).summary}`)
       },
-      approve: (call) => {
+      approve: (call) => 
+{
         const request: GitPrepareRequest = { kind: "prepare_commit", absolute: path.resolve(call.repository ?? repo), paths: call.paths.map((given) => given.replace(/^\.\/+/, "")) }
         return OperationAuthorization.issue(HOST, [request])
       }
     })
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(base, { recursive: true, force: true })
   }
 }
 
-test("git commit stages exact agent work privately and reconciles the committed modification", async () => {
-  await withProject({ "src/a.ts": "original\n" }, async ({ repo, service, note, approve }) => {
+test("git commit stages exact agent work privately and reconciles the committed modification", async () => 
+{
+  await withProject({ "src/a.ts": "original\n" }, async ({ repo, service, note, approve }) => 
+{
     note("src/a.ts", contentDigest("original\n"), contentDigest("agent change\n"))
     fs.writeFileSync(path.join(repo, "src/a.ts"), "agent change\n")
     const before = realIndex(repo)
@@ -131,8 +142,10 @@ test("git commit stages exact agent work privately and reconciles the committed 
   })
 })
 
-test("staging takes only the paths the call named; unrelated work stays out of the prepared scope", async () => {
-  await withProject({ "a.ts": "one\n", "b.ts": "two\n" }, async ({ repo, service, note, approve }) => {
+test("staging takes only the paths the call named; unrelated work stays out of the prepared scope", async () => 
+{
+  await withProject({ "a.ts": "one\n", "b.ts": "two\n" }, async ({ repo, service, note, approve }) => 
+{
     note("a.ts", contentDigest("one\n"), contentDigest("agent line\n"))
     fs.writeFileSync(path.join(repo, "a.ts"), "agent line\n")
     fs.writeFileSync(path.join(repo, "b.ts"), "someone else's change\n")
@@ -146,8 +159,10 @@ test("staging takes only the paths the call named; unrelated work stays out of t
   })
 })
 
-test("a whole file is refused when the host cannot prove this session owns it", async () => {
-  await withProject({ "a.ts": "original\nsecond\n" }, async ({ repo, service, index, approve }) => {
+test("a whole file is refused when the host cannot prove this session owns it", async () => 
+{
+  await withProject({ "a.ts": "original\nsecond\n" }, async ({ repo, service, index, approve }) => 
+{
     fs.writeFileSync(path.join(repo, "a.ts"), "agent line\nsecond\nthird\n")
     const recorded = index.note({ conversationId: CONVERSATION, path: "a.ts", provenance: "native_edit", preDigest: contentDigest("original\nsecond\n"), postDigest: contentDigest("agent line\nsecond\nthird\n") })
     assert.ok(!("code" in recorded))
@@ -160,8 +175,10 @@ test("a whole file is refused when the host cannot prove this session owns it", 
   })
 })
 
-test("a verified hunk stages only what the host proved, and a patch that adds something else is refused", async () => {
-  await withProject({ "a.ts": "one\ntwo\nthree\n" }, async ({ repo, service, index, approve }) => {
+test("a verified hunk stages only what the host proved, and a patch that adds something else is refused", async () => 
+{
+  await withProject({ "a.ts": "one\ntwo\nthree\n" }, async ({ repo, service, index, approve }) => 
+{
     const call = { paths: ["a.ts"], message: "the verified hunk", hunks: [{ path: "a.ts", patch: "--- a/a.ts\n+++ b/a.ts\n@@ -1,3 +1,3 @@\n one\n-two\n+agent line\n three\n" }] }
     const recorded = index.note({
       conversationId: CONVERSATION,
@@ -184,8 +201,10 @@ test("a verified hunk stages only what the host proved, and a patch that adds so
   })
 })
 
-test("a patch named for a path the call did not name to stage is refused", async () => {
-  await withProject({ "a.ts": "one\n" }, async ({ service, index, approve }) => {
+test("a patch named for a path the call did not name to stage is refused", async () => 
+{
+  await withProject({ "a.ts": "one\n" }, async ({ service, index, approve }) => 
+{
     index.note({ conversationId: CONVERSATION, path: "a.ts", provenance: "native_edit", preDigest: contentDigest("one\n"), postDigest: contentDigest("two\n") })
     const call = { paths: ["a.ts"], message: "patch for another file", hunks: [{ path: "b.ts", patch: "--- a/b.ts\n+++ b/b.ts\n@@ -1 +1 @@\n-x\n+y\n" }] }
     const problem = refusedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-9" }))
@@ -193,8 +212,10 @@ test("a patch named for a path the call did not name to stage is refused", async
   })
 })
 
-test("an agent-owned deletion reconciles the committed removal from the real index", async () => {
-  await withProject({ "a.ts": "one\n" }, async ({ repo, service, index, approve }) => {
+test("an agent-owned deletion reconciles the committed removal from the real index", async () => 
+{
+  await withProject({ "a.ts": "one\n" }, async ({ repo, service, index, approve }) => 
+{
     index.note({ conversationId: CONVERSATION, path: "a.ts", provenance: "native_edit", preDigest: contentDigest("one\n"), postDigest: "" })
     fs.rmSync(path.join(repo, "a.ts"))
     const before = realIndex(repo)
@@ -208,8 +229,10 @@ test("an agent-owned deletion reconciles the committed removal from the real ind
   })
 })
 
-test("a rename pair the host proved is recorded as the pair, not as one new file", async () => {
-  await withProject({ "a.ts": "one\n" }, async ({ repo, service, index, approve }) => {
+test("a rename pair the host proved is recorded as the pair, not as one new file", async () => 
+{
+  await withProject({ "a.ts": "one\n" }, async ({ repo, service, index, approve }) => 
+{
     index.note({ conversationId: CONVERSATION, path: "c.ts", provenance: "native_edit", preDigest: contentDigest("one\n"), postDigest: contentDigest("one renamed\n") })
     index.note({ conversationId: CONVERSATION, path: "a.ts", provenance: "native_edit", preDigest: contentDigest("one\n"), postDigest: "" })
     // What the user's own index already recorded as a pair. This stage copies that state; it does not write the index.
@@ -225,8 +248,10 @@ test("a rename pair the host proved is recorded as the pair, not as one new file
   })
 })
 
-test("an add -A equivalent is refused before anything runs", async () => {
-  await withProject({ "a.ts": "one\n" }, async ({ repo, service, index, approve }) => {
+test("an add -A equivalent is refused before anything runs", async () => 
+{
+  await withProject({ "a.ts": "one\n" }, async ({ repo, service, index, approve }) => 
+{
     index.note({ conversationId: CONVERSATION, path: "a.ts", provenance: "native_edit", preDigest: contentDigest("one\n"), postDigest: contentDigest("two\n") })
     const call = { paths: ["."], message: "everything" }
     const problem = refusedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-12" }))
@@ -236,8 +261,10 @@ test("an add -A equivalent is refused before anything runs", async () => {
   })
 })
 
-test("an empty prepared scope is refused unless the call said so outright", async () => {
-  await withProject({ "a.ts": "one\n" }, async ({ service, index, approve }) => {
+test("an empty prepared scope is refused unless the call said so outright", async () => 
+{
+  await withProject({ "a.ts": "one\n" }, async ({ service, index, approve }) => 
+{
     index.note({ conversationId: CONVERSATION, path: "a.ts", provenance: "native_edit", preDigest: contentDigest("one\n"), postDigest: contentDigest("one\n") })
     const call = { paths: ["a.ts"], message: "nothing changed" }
     const problem = refusedOf(await service.prepareCommit(call, approve(call), { invocationId: "inv-13" }))
@@ -247,7 +274,8 @@ test("an empty prepared scope is refused unless the call said so outright", asyn
   })
 })
 
-test("the preflight names the exact staging request, and a read call names none", async () => {
+test("the preflight names the exact staging request, and a read call names none", async () => 
+{
   const root = scratch("git-staging-targets-")
   const staged = accessTargetsOf("git", { operation: "prepare_commit", paths: ["src/a.ts"] }, root)
   assert.equal(staged.length, 1)
@@ -260,8 +288,10 @@ test("the preflight names the exact staging request, and a read call names none"
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-test("a commit is refused when the user's index changed after the scope was prepared", async () => {
-  await withProject({ "a.ts": "original\n" }, async ({ repo, service, note, approve }) => {
+test("a commit is refused when the user's index changed after the scope was prepared", async () => 
+{
+  await withProject({ "a.ts": "original\n" }, async ({ repo, service, note, approve }) => 
+{
     note("a.ts", contentDigest("original\n"), contentDigest("agent change\n"))
     fs.writeFileSync(path.join(repo, "src/a.ts".replace("src/", "")), "ignored")
     const call = { paths: ["a.ts"], message: "the agent file" }
@@ -274,8 +304,10 @@ test("a commit is refused when the user's index changed after the scope was prep
   })
 })
 
-test("successful commit reconciliation adds a created file to HEAD and the real index", async () => {
-  await withProject({ "a.ts": "original\n" }, async ({ repo, service, index, approve }) => {
+test("successful commit reconciliation adds a created file to HEAD and the real index", async () => 
+{
+  await withProject({ "a.ts": "original\n" }, async ({ repo, service, index, approve }) => 
+{
     const file = "created.ts"
     fs.writeFileSync(path.join(repo, file), "agent created\n")
     const recorded = index.note({
@@ -299,8 +331,10 @@ test("successful commit reconciliation adds a created file to HEAD and the real 
   })
 })
 
-test("committing a newly created file preserves an existing staged deletion in the real index", async () => {
-  await withProject({ "deleted.ts": "delete me\n", "kept.ts": "keep me\n" }, async ({ repo, service, index, approve }) => {
+test("committing a newly created file preserves an existing staged deletion in the real index", async () => 
+{
+  await withProject({ "deleted.ts": "delete me\n", "kept.ts": "keep me\n" }, async ({ repo, service, index, approve }) => 
+{
     fs.rmSync(path.join(repo, "deleted.ts"))
     git(repo, ["add", "-u", "--", "deleted.ts"])
     const before = realIndex(repo)
@@ -328,8 +362,10 @@ test("committing a newly created file preserves an existing staged deletion in t
   })
 })
 
-test("unrelated staged content is preserved when an agent commits a modification", async () => {
-  await withProject({ "agent.ts": "agent original\n", "user.ts": "user original\n" }, async ({ repo, service, note, approve }) => {
+test("unrelated staged content is preserved when an agent commits a modification", async () => 
+{
+  await withProject({ "agent.ts": "agent original\n", "user.ts": "user original\n" }, async ({ repo, service, note, approve }) => 
+{
     fs.writeFileSync(path.join(repo, "user.ts"), "user staged\n")
     git(repo, ["add", "--", "user.ts"])
     fs.writeFileSync(path.join(repo, "agent.ts"), "agent committed\n")
@@ -352,8 +388,10 @@ test("unrelated staged content is preserved when an agent commits a modification
   })
 })
 
-test("unrelated staged content is preserved when an agent commits a deletion", async () => {
-  await withProject({ "agent.ts": "agent file\n", "user.ts": "user original\n" }, async ({ repo, service, index, approve }) => {
+test("unrelated staged content is preserved when an agent commits a deletion", async () => 
+{
+  await withProject({ "agent.ts": "agent file\n", "user.ts": "user original\n" }, async ({ repo, service, index, approve }) => 
+{
     fs.writeFileSync(path.join(repo, "user.ts"), "user staged\n")
     git(repo, ["add", "--", "user.ts"])
     fs.rmSync(path.join(repo, "agent.ts"))
@@ -383,8 +421,10 @@ test("unrelated staged content is preserved when an agent commits a deletion", a
   })
 })
 
-test("successful commit reconciliation removes a committed deletion from the real index", async () => {
-  await withProject({ "deleted.ts": "delete me\n" }, async ({ repo, service, index, approve }) => {
+test("successful commit reconciliation removes a committed deletion from the real index", async () => 
+{
+  await withProject({ "deleted.ts": "delete me\n" }, async ({ repo, service, index, approve }) => 
+{
     fs.rmSync(path.join(repo, "deleted.ts"))
     const recorded = index.note({
       conversationId: CONVERSATION,
@@ -405,8 +445,10 @@ test("successful commit reconciliation removes a committed deletion from the rea
   })
 })
 
-test("reconciliation preserves an executable mode in HEAD and the real index", async () => {
-  await withProject({ "mode.ts": "one\n" }, async ({ repo, service, index, approve }) => {
+test("reconciliation preserves an executable mode in HEAD and the real index", async () => 
+{
+  await withProject({ "mode.ts": "one\n" }, async ({ repo, service, index, approve }) => 
+{
     fs.chmodSync(path.join(repo, "mode.ts"), 0o755)
     fs.writeFileSync(path.join(repo, "mode.ts"), "mode change\n")
     git(repo, ["add", "mode.ts"])
@@ -430,8 +472,10 @@ test("reconciliation preserves an executable mode in HEAD and the real index", a
   })
 })
 
-test("partial reconciliation combines independent staged and committed changes", async () => {
-  await withProject({ "partial.ts": "one\ntwo\nthree\nfour\nfive\n" }, async ({ repo, service, index, approve }) => {
+test("partial reconciliation combines independent staged and committed changes", async () => 
+{
+  await withProject({ "partial.ts": "one\ntwo\nthree\nfour\nfive\n" }, async ({ repo, service, index, approve }) => 
+{
     fs.writeFileSync(path.join(repo, "partial.ts"), "user one\ntwo\nthree\nfour\nfive\n")
     git(repo, ["add", "partial.ts"])
     fs.writeFileSync(path.join(repo, "partial.ts"), "user one\ntwo\nthree\nfour\nagent five\n")
@@ -464,8 +508,10 @@ test("partial reconciliation combines independent staged and committed changes",
   })
 })
 
-test("partial reconciliation leaves the original index for conflicting staged and committed changes", async () => {
-  await withProject({ "conflict.ts": "one\ntwo\nthree\nfour\nfive\n" }, async ({ repo, service, index, approve }) => {
+test("partial reconciliation leaves the original index for conflicting staged and committed changes", async () => 
+{
+  await withProject({ "conflict.ts": "one\ntwo\nthree\nfour\nfive\n" }, async ({ repo, service, index, approve }) => 
+{
     fs.writeFileSync(path.join(repo, "conflict.ts"), "user one\ntwo\nthree\nfour\nfive\n")
     git(repo, ["add", "conflict.ts"])
     fs.writeFileSync(path.join(repo, "conflict.ts"), "agent one\ntwo\nthree\nfour\nfive\n")
@@ -492,8 +538,10 @@ test("partial reconciliation leaves the original index for conflicting staged an
   })
 })
 
-test("an index lock acquisition race preserves the competing lock and leaves reconciliation failed", async () => {
-  await withProject({ "locked.ts": "one\n" }, async ({ repo, service, index, approve }) => {
+test("an index lock acquisition race preserves the competing lock and leaves reconciliation failed", async () => 
+{
+  await withProject({ "locked.ts": "one\n" }, async ({ repo, service, index, approve }) => 
+{
     const recorded = index.note({
       conversationId: CONVERSATION,
       path: "locked.ts",
@@ -509,17 +557,22 @@ test("an index lock acquisition race preserves the competing lock and leaves rec
     const lockPath = path.join(repo, ".git", "index.lock")
     const openSync = fs.openSync
     let raced = false
-    ;(fs as unknown as { openSync: typeof openSync }).openSync = ((file: Parameters<typeof openSync>[0], flags: Parameters<typeof openSync>[1]) => {
-      if (!raced && path.resolve(String(file)) === lockPath) {
+    ;(fs as unknown as { openSync: typeof openSync }).openSync = ((file: Parameters<typeof openSync>[0], flags: Parameters<typeof openSync>[1]) => 
+{
+      if (!raced && path.resolve(String(file)) === lockPath) 
+{
         raced = true
         fs.writeFileSync(lockPath, "operator lock\n")
       }
       return openSync(file, flags)
     }) as typeof openSync
     let committed
-    try {
+    try 
+{
       committed = await service.commit(prepared.operationId, OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]), { invocationId: "inv-lock-2" })
-    } finally {
+    }
+ finally 
+{
       (fs as unknown as { openSync: typeof openSync }).openSync = openSync
     }
     assert.equal(raced, true, "the regression reached the exclusive lock acquisition, then the competing lock won")

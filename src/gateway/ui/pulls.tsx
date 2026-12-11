@@ -145,7 +145,8 @@ interface PullFilters {
 
 const DEFAULT_PULL_FILTERS: PullFilters = { quick: "all", repo: "", author: "", label: "", base: "", age: "", drafts: false, sort: { key: "updated", dir: "desc" } }
 
-const isPullFilters = (value: unknown): value is PullFilters => {
+const isPullFilters = (value: unknown): value is PullFilters => 
+{
   if (typeof value !== "object" || value === null) return false
   const v = value as Record<string, unknown>
   const sort = v.sort as Record<string, unknown> | undefined
@@ -199,7 +200,8 @@ const REVIEW_TONE: Record<PullSummary["review"], string> = {
 type MyStance = "yours" | "approved" | "changes" | "asked" | "not-reviewed"
 
 /** Where you stand on a pull, once the page knows who you are and the host said who reviewed. */
-const myStance = (pull: PullSummary, me: string | undefined): MyStance | undefined => {
+const myStance = (pull: PullSummary, me: string | undefined): MyStance | undefined => 
+{
   if (me === undefined || !pull.approvals) return undefined
   const isMe = (name: string) => name.toLowerCase() === me.toLowerCase()
   if (isMe(pull.author)) return "yours"
@@ -212,7 +214,8 @@ const myStance = (pull: PullSummary, me: string | undefined): MyStance | undefin
 const STANCE_LABEL: Record<MyStance, string> = { yours: "yours", approved: "you approved", changes: "you asked for changes", asked: "your review asked", "not-reviewed": "not reviewed by you" }
 const STANCE_CLASS: Record<MyStance, string> = { yours: "", approved: "reviewed", changes: "failed", asked: "stale", "not-reviewed": "stale" }
 
-const MyReviewTag = ({ pull, me }: { pull: PullSummary; me?: string }) => {
+const MyReviewTag = ({ pull, me }: { pull: PullSummary; me?: string }) => 
+{
   const stance = myStance(pull, me)
   return stance ? (
     <span className={`tag stance ${STANCE_CLASS[stance]}`} title={`You are ${me}`}>
@@ -225,8 +228,10 @@ const MyReviewTag = ({ pull, me }: { pull: PullSummary; me?: string }) => {
 const waitingForMe = (pull: PullSummary, me: string | undefined): boolean =>
   me !== undefined && !pull.draft && pull.author.toLowerCase() !== me.toLowerCase() && pull.approvals !== undefined && !pull.approvals.approved.some((name) => name.toLowerCase() === me.toLowerCase())
 
-const matches = (pull: PullSummary, quick: Quick, brief: ReviewBrief | undefined, me: string | undefined): boolean => {
-  switch (quick) {
+const matches = (pull: PullSummary, quick: Quick, brief: ReviewBrief | undefined, me: string | undefined): boolean => 
+{
+  switch (quick) 
+{
     case "all":
       return true
     case "mine":
@@ -251,8 +256,10 @@ const matches = (pull: PullSummary, quick: Quick, brief: ReviewBrief | undefined
 /** The base branch wants more approvals than it has. */
 const shortOfApprovals = (pull: PullSummary): boolean => pull.approvals?.required !== undefined && pull.approvals.approved.length < pull.approvals.required
 
-const pullSortValue = (pull: PullSummary, key: PullSortKey): string | number | undefined => {
-  switch (key) {
+const pullSortValue = (pull: PullSummary, key: PullSortKey): string | number | undefined => 
+{
+  switch (key) 
+{
     case "updated":
       return Date.parse(pull.updatedAt)
     case "created":
@@ -289,7 +296,8 @@ const names = (list: string[]): string => (list.length ? list.join(", ") : "nobo
  * approvals its branch wants, who still has to answer. Nothing when the
  * host gave no detail or nobody is involved yet.
  */
-const Approvals = ({ pull, long }: { pull: PullSummary; long?: boolean }) => {
+const Approvals = ({ pull, long }: { pull: PullSummary; long?: boolean }) => 
+{
   const a = pull.approvals
   if (!a || (a.approved.length === 0 && a.changes.length === 0 && a.pending.length === 0 && a.required === undefined)) return null
   const short = shortOfApprovals(pull)
@@ -333,12 +341,14 @@ interface ReposPanelProps {
   onChanged: () => Promise<void>
 }
 
-const ReposPanel = ({ host, words, overview, base, apiKey, onChanged }: ReposPanelProps) => {
+const ReposPanel = ({ host, words, overview, base, apiKey, onChanged }: ReposPanelProps) => 
+{
   const [fullName, setFullName] = useState("")
   const [token, setToken] = useState("")
   const [readsWith, setReadsWith] = useState<string>(() => (overview.tokens.length ? likeliestToken(overview.tokens) : overview.appAuth ? APP : NEW_TOKEN))
   // A token saved or removed elsewhere on the page: never post a dead id, and offer a fresh one.
-  useEffect(() => {
+  useEffect(() => 
+{
     const known = readsWith === APP ? overview.appAuth : readsWith === NEW_TOKEN || overview.tokens.some((entry) => entry.id === readsWith)
     if (!known || (readsWith === NEW_TOKEN && overview.tokens.length > 0 && !token)) setReadsWith(overview.tokens.length ? likeliestToken(overview.tokens) : overview.appAuth ? APP : NEW_TOKEN)
   }, [overview.tokens, overview.appAuth])
@@ -347,24 +357,32 @@ const ReposPanel = ({ host, words, overview, base, apiKey, onChanged }: ReposPan
   const [confirm, setConfirm] = useState<string | null>(null)
   const [picker, setPicker] = useState<Array<{ fullName: string; account: string }> | null>(null)
 
-  const run = async (what: string, action: () => Promise<unknown>) => {
+  const run = async (what: string, action: () => Promise<unknown>) => 
+{
     setBusy(what)
     setError(undefined)
-    try {
+    try 
+{
       await action()
       await onChanged()
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setBusy(null)
     }
   }
 
-  const add = (e: FormEvent) => {
+  const add = (e: FormEvent) => 
+{
     e.preventDefault()
     const name = fullName.trim()
     if (!name) return
-    void run("add", async () => {
+    void run("add", async () => 
+{
       const body = readsWith === NEW_TOKEN ? { token: token.trim() } : readsWith === APP ? {} : { tokenId: readsWith }
       const answer = await api<{ repo: RepoView }>(`${base}/repos`, apiKey, { method: "POST", body: { fullName: name, ...body } })
       setFullName("")
@@ -375,13 +393,15 @@ const ReposPanel = ({ host, words, overview, base, apiKey, onChanged }: ReposPan
   }
 
   const addFromApp = (name: string) =>
-    run(`add:${name}`, async () => {
+    run(`add:${name}`, async () => 
+{
       await api(`${base}/repos`, apiKey, { method: "POST", body: { fullName: name } })
       setPicker((list) => list && list.filter((entry) => entry.fullName !== name))
     })
 
   const loadPicker = () =>
-    run("picker", async () => {
+    run("picker", async () => 
+{
       const answer = await api<{ repositories: Array<{ fullName: string; account: string }> }>(`${base}/app/repositories`, apiKey)
       const watched = new Set(overview.repos.map((repo) => repo.fullName.toLowerCase()))
       setPicker(answer.repositories.filter((entry) => !watched.has(entry.fullName.toLowerCase())))
@@ -416,7 +436,8 @@ const ReposPanel = ({ host, words, overview, base, apiKey, onChanged }: ReposPan
               </tr>
             </thead>
             <tbody>
-              {overview.repos.map((repo) => {
+              {overview.repos.map((repo) => 
+{
                 const failing = repo.pulls.filter((pull) => pull.checks === "failure").length
                 return (
                   <tr key={repo.id} className={repo.error ? "repo-error" : ""}>
@@ -568,7 +589,8 @@ interface TokenPickerState {
   filter: string
 }
 
-const TokensPanel = ({ host, words, overview, base, apiKey, onChanged }: ReposPanelProps) => {
+const TokensPanel = ({ host, words, overview, base, apiKey, onChanged }: ReposPanelProps) => 
+{
   const [label, setLabel] = useState("")
   const [token, setToken] = useState("")
   const [busy, setBusy] = useState<string | null>(null)
@@ -580,35 +602,45 @@ const TokensPanel = ({ host, words, overview, base, apiKey, onChanged }: ReposPa
   const [confirm, setConfirm] = useState<string | null>(null)
   const [picker, setPicker] = useState<TokenPickerState | null>(null)
 
-  const run = async (what: string, action: () => Promise<string | void>) => {
+  const run = async (what: string, action: () => Promise<string | void>) => 
+{
     setBusy(what)
     setError(undefined)
     setNotice(undefined)
-    try {
+    try 
+{
       const said = await action()
       if (said) setNotice(said)
       await onChanged()
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setBusy(null)
     }
   }
 
   const openPicker = (tokenId: string) =>
-    run(`pick:${tokenId}`, async () => {
+    run(`pick:${tokenId}`, async () => 
+{
       const answer = await api<{ repositories: Array<{ fullName: string; watched: boolean }> }>(`${base}/tokens/${tokenId}/repos`, apiKey)
       setPicker({ tokenId, repositories: answer.repositories, chosen: [], failed: {}, filter: "" })
     })
 
-  const save = (e: FormEvent) => {
+  const save = (e: FormEvent) => 
+{
     e.preventDefault()
     if (!token.trim()) return
-    void run("save", async () => {
+    void run("save", async () => 
+{
       const answer = await api<{ token: TokenView; existed: boolean }>(`${base}/tokens`, apiKey, { method: "POST", body: { token: token.trim(), ...(label.trim() ? { label: label.trim() } : {}) } })
       setToken("")
       setLabel("")
-      if (overview.canListRepos) {
+      if (overview.canListRepos) 
+{
         const listed = await api<{ repositories: Array<{ fullName: string; watched: boolean }> }>(`${base}/tokens/${answer.token.id}/repos`, apiKey)
         setPicker({ tokenId: answer.token.id, repositories: listed.repositories, chosen: [], failed: {}, filter: "" })
       }
@@ -617,21 +649,27 @@ const TokensPanel = ({ host, words, overview, base, apiKey, onChanged }: ReposPa
   }
 
   const replace = (id: string, value: string) =>
-    run(`replace:${id}`, async () => {
+    run(`replace:${id}`, async () => 
+{
       const answer = await api<{ token: TokenView }>(`${base}/tokens/${id}`, apiKey, { method: "PUT", body: { token: value.trim() } })
       setReplacing(null)
       return `Replaced${answer.token.login ? `; it is ${answer.token.login}` : ""}. ${answer.token.repos ? `${countOf(answer.token.repos, words)} sync with it now.` : ""}`
     })
 
   const watchChosen = (state: TokenPickerState) =>
-    run("watch", async () => {
+    run("watch", async () => 
+{
       const failed: Record<string, string> = {}
       let added = 0
-      for (const fullName of state.chosen) {
-        try {
+      for (const fullName of state.chosen) 
+{
+        try 
+{
           await api(`${base}/repos`, apiKey, { method: "POST", body: { fullName, tokenId: state.tokenId } })
           added++
-        } catch (e) {
+        }
+ catch (e) 
+{
           failed[fullName] = messageOf(e)
         }
       }
@@ -678,7 +716,8 @@ const TokensPanel = ({ host, words, overview, base, apiKey, onChanged }: ReposPa
                     {renaming?.id === saved.id ? (
                       <form
                         className="inline-edit"
-                        onSubmit={(e) => {
+                        onSubmit={(e) => 
+{
                           e.preventDefault()
                           void run(`label:${saved.id}`, () => api(`${base}/tokens/${saved.id}`, apiKey, { method: "PUT", body: { label: renaming.value.trim() } }).then(() => setRenaming(null)))
                         }}
@@ -708,7 +747,8 @@ const TokensPanel = ({ host, words, overview, base, apiKey, onChanged }: ReposPa
                     {replacing?.id === saved.id ? (
                       <form
                         className="inline-edit"
-                        onSubmit={(e) => {
+                        onSubmit={(e) => 
+{
                           e.preventDefault()
                           if (replacing.value.trim()) void replace(saved.id, replacing.value)
                         }}
@@ -832,7 +872,8 @@ interface HostPanelProps {
   onChanged: () => Promise<void>
 }
 
-const HostPanel = ({ host, words, overview, base, apiKey, onChanged }: HostPanelProps) => {
+const HostPanel = ({ host, words, overview, base, apiKey, onChanged }: HostPanelProps) => 
+{
   const [appId, setAppId] = useState("")
   const [privateKey, setPrivateKey] = useState("")
   const [baseUrl, setBaseUrl] = useState(overview.host.baseUrl)
@@ -844,17 +885,23 @@ const HostPanel = ({ host, words, overview, base, apiKey, onChanged }: HostPanel
   const [confirming, setConfirming] = useState(false)
   useEffect(() => setBaseUrl(overview.host.baseUrl), [overview.host.baseUrl])
 
-  const run = async (action: () => Promise<unknown>, done: string) => {
+  const run = async (action: () => Promise<unknown>, done: string) => 
+{
     setBusy(true)
     setError(undefined)
     setNotice(undefined)
-    try {
+    try 
+{
       await action()
       await onChanged()
       setNotice(done)
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
@@ -907,7 +954,8 @@ const HostPanel = ({ host, words, overview, base, apiKey, onChanged }: HostPanel
         ) : (
           <form
             className="app-form"
-            onSubmit={(e) => {
+            onSubmit={(e) => 
+{
               e.preventDefault()
               void run(() => api(`${base}/app`, apiKey, { method: "PUT", body: { appId: appId.trim(), privateKey } }).then(() => (setAppId(""), setPrivateKey(""))), "GitHub App checked and saved. Repositories it is installed on can be watched without a token.")
             }}
@@ -927,7 +975,8 @@ const HostPanel = ({ host, words, overview, base, apiKey, onChanged }: HostPanel
 
       <form
         className="newkey inline-setting"
-        onSubmit={(e) => {
+        onSubmit={(e) => 
+{
           e.preventDefault()
           void run(() => api(`${base}/settings`, apiKey, { method: "PUT", body: { baseUrl: baseUrl.trim() } }), "Host saved; everything is syncing again.")
         }}
@@ -943,7 +992,8 @@ const HostPanel = ({ host, words, overview, base, apiKey, onChanged }: HostPanel
 
       <form
         className="newkey inline-setting"
-        onSubmit={(e) => {
+        onSubmit={(e) => 
+{
           e.preventDefault()
           void run(() => api(`${base}/settings`, apiKey, { method: "PUT", body: { me: me.trim() } }), me.trim() ? `Pulls you have not approved are marked; you are ${me.trim().replace(/^@/, "")}.` : "Username cleared.")
         }}
@@ -976,17 +1026,20 @@ interface MePanelProps extends HostPanelProps {
 }
 
 /** For a developer the plugin is shared with: who they are on the host, for their eyes only. */
-const MePanel = ({ host, words, overview, base, apiKey, onChanged, asking = false, onSaved }: MePanelProps) => {
+const MePanel = ({ host, words, overview, base, apiKey, onChanged, asking = false, onSaved }: MePanelProps) => 
+{
   const [me, setMe] = useState(overview.me.name ?? "")
   useEffect(() => setMe(overview.me.name ?? ""), [overview.me.name])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>()
   const name = me.trim().replace(/^@/, "")
   const view = `\u201c${QUICK_LABEL.mine}\u201d`
-  const save = async (value = name, from?: string) => {
+  const save = async (value = name, from?: string) => 
+{
     setBusy(true)
     setError(undefined)
-    try {
+    try 
+{
       await api(`${base}/me`, apiKey, { method: "PUT", body: { me: value } })
       onSaved(
         value
@@ -994,9 +1047,13 @@ const MePanel = ({ host, words, overview, base, apiKey, onChanged, asking = fals
           : `Username cleared: ${view} is hidden until you set one.`
       )
       await onChanged()
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
@@ -1004,7 +1061,8 @@ const MePanel = ({ host, words, overview, base, apiKey, onChanged, asking = fals
   // Opened from VS Code signed in to GitHub: no name yet, so use that one, once.
   // Never on an Enterprise server, where a github.com login would be someone else's.
   const hint = hostNameHint(host)
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!hint || overview.me.name) return
     forgetHostName(host)
     if (host === "github" && !isGitHubDotCom(overview.host.baseUrl)) return
@@ -1025,7 +1083,8 @@ const MePanel = ({ host, words, overview, base, apiKey, onChanged, asking = fals
       {error && <div className="error">{error}</div>}
       <form
         className="newkey inline-setting"
-        onSubmit={(e) => {
+        onSubmit={(e) => 
+{
           e.preventDefault()
           void save()
         }}
@@ -1047,7 +1106,8 @@ const MePanel = ({ host, words, overview, base, apiKey, onChanged, asking = fals
 /*  One pull                                                                  */
 /* -------------------------------------------------------------------------- */
 
-const languageOf = (path: string): string => {
+const languageOf = (path: string): string => 
+{
   const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase()
   return ext === path.toLowerCase() ? "text" : ext
 }
@@ -1068,29 +1128,37 @@ interface PullViewProps {
 }
 
 /** Questions about a review and the model's answers, with a box for the next one. */
-const ReviewThread = ({ review, noun, canAsk, onAsk }: { review: ReviewRecord; noun: string; canAsk: boolean; onAsk: (question: string) => Promise<void> }) => {
+const ReviewThread = ({ review, noun, canAsk, onAsk }: { review: ReviewRecord; noun: string; canAsk: boolean; onAsk: (question: string) => Promise<void> }) => 
+{
   const [question, setQuestion] = useState("")
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState<string | undefined>()
   const [elapsed, setElapsed] = useState(0)
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!asking) return
     setElapsed(0)
     const started = Date.now()
     const timer = setInterval(() => setElapsed(Math.round((Date.now() - started) / 1000)), 1000)
     return () => clearInterval(timer)
   }, [asking])
-  const send = async () => {
+  const send = async () => 
+{
     const asked = question.trim()
     if (!asked || asking || !canAsk) return
     setAsking(true)
     setError(undefined)
-    try {
+    try 
+{
       await onAsk(asked)
       setQuestion("")
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setAsking(false)
     }
   }
@@ -1115,7 +1183,8 @@ const ReviewThread = ({ review, noun, canAsk, onAsk }: { review: ReviewRecord; n
       )}
       <form
         className="ask-form"
-        onSubmit={(e: FormEvent) => {
+        onSubmit={(e: FormEvent) => 
+{
           e.preventDefault()
           void send()
         }}
@@ -1123,8 +1192,10 @@ const ReviewThread = ({ review, noun, canAsk, onAsk }: { review: ReviewRecord; n
         <textarea
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+          onKeyDown={(e) => 
+{
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) 
+{
               e.preventDefault()
               void send()
             }
@@ -1146,7 +1217,8 @@ const ReviewThread = ({ review, noun, canAsk, onAsk }: { review: ReviewRecord; n
   )
 }
 
-const PullView = ({ detail, words, review, host, me, onBack, onReview, onPost, onApprove, onAsk, member = false }: PullViewProps) => {
+const PullView = ({ detail, words, review, host, me, onBack, onReview, onPost, onApprove, onAsk, member = false }: PullViewProps) => 
+{
   const [approving, setApproving] = useState(false)
   const [approveError, setApproveError] = useState<string | undefined>()
   const [postAs, setPostAs] = useState<"comment" | "request-changes" | "approve">("comment")
@@ -1157,27 +1229,35 @@ const PullView = ({ detail, words, review, host, me, onBack, onReview, onPost, o
   const [reviewError, setReviewError] = useState<string | undefined>()
   const [elapsed, setElapsed] = useState(0)
   useEffect(() => setReviewing(detail.reviewing), [detail.reviewing])
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!reviewing) return
     setElapsed(0)
     const started = Date.now()
     const timer = setInterval(() => setElapsed(Math.round((Date.now() - started) / 1000)), 1000)
     return () => clearInterval(timer)
   }, [reviewing])
-  const askReview = async () => {
+  const askReview = async () => 
+{
     setReviewing(true)
     setReviewError(undefined)
-    try {
+    try 
+{
       await onReview()
-    } catch (e) {
+    }
+ catch (e) 
+{
       setReviewError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setReviewing(false)
     }
   }
   const stale = detail.review && detail.review.headSha !== pull.headSha
   const stance = myStance(pull, me)
-  const approve = () => {
+  const approve = () => 
+{
     setApproving(true)
     setApproveError(undefined)
     void onApprove()
@@ -1335,7 +1415,8 @@ const PullView = ({ detail, words, review, host, me, onBack, onReview, onPost, o
                 type="button"
                 className={detail.review.postedAt ? "ghost" : "primary"}
                 disabled={posting}
-                onClick={() => {
+                onClick={() => 
+{
                   setPosting(true)
                   setPostError(undefined)
                   void onPost(postAs)
@@ -1387,20 +1468,27 @@ const PullView = ({ detail, words, review, host, me, onBack, onReview, onPost, o
 /*  Reviews: which model, and whether it can run                              */
 /* -------------------------------------------------------------------------- */
 
-const ReviewsPanel = ({ words, overview, base, apiKey, onChanged }: { words: HostWords; overview: Overview; base: string; apiKey: string; onChanged: () => Promise<void> }) => {
+const ReviewsPanel = ({ words, overview, base, apiKey, onChanged }: { words: HostWords; overview: Overview; base: string; apiKey: string; onChanged: () => Promise<void> }) => 
+{
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>()
   const { review } = overview
   const auto = overview.repos.filter((repo) => repo.autoReview).length
-  const choose = async (alias: string) => {
+  const choose = async (alias: string) => 
+{
     setBusy(true)
     setError(undefined)
-    try {
+    try 
+{
       await api(`${base}/settings`, apiKey, { method: "PUT", body: { reviewAlias: alias } })
       await onChanged()
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
@@ -1455,8 +1543,10 @@ const ISSUE_VIEW_TITLE: Partial<Record<IssueView, string>> = {
 }
 const ISSUE_VIEWS = Object.keys(ISSUE_VIEW_LABEL) as IssueView[]
 
-const issueMatches = (brief: TriageBrief | undefined, view: IssueView): boolean => {
-  switch (view) {
+const issueMatches = (brief: TriageBrief | undefined, view: IssueView): boolean => 
+{
+  switch (view) 
+{
     case "all":
       return true
     case "untriaged":
@@ -1495,7 +1585,8 @@ interface IssueFilters {
 
 const DEFAULT_ISSUE_FILTERS: IssueFilters = { view: "all", repo: "", author: "", label: "", age: "", sort: { key: "updated", dir: "desc" } }
 
-const isIssueFilters = (value: unknown): value is IssueFilters => {
+const isIssueFilters = (value: unknown): value is IssueFilters => 
+{
   if (typeof value !== "object" || value === null) return false
   const v = value as Record<string, unknown>
   const sort = v.sort as Record<string, unknown> | undefined
@@ -1508,7 +1599,8 @@ const isIssueFilters = (value: unknown): value is IssueFilters => {
   )
 }
 
-const IssuesPanel = ({ host, overview, base, apiKey, review, onChanged }: { host: PullsHost; overview: Overview; base: string; apiKey: string; review: ReviewSetup; onChanged: () => Promise<void> }) => {
+const IssuesPanel = ({ host, overview, base, apiKey, review, onChanged }: { host: PullsHost; overview: Overview; base: string; apiKey: string; review: ReviewSetup; onChanged: () => Promise<void> }) => 
+{
   const [open, setOpen] = useState<{ repoId: string; number: number } | null>(null)
   const [detail, setDetail] = useState<{ body: string; triage: TriageRecord | null } | null>(null)
   const [reply, setReply] = useState("")
@@ -1518,7 +1610,8 @@ const IssuesPanel = ({ host, overview, base, apiKey, review, onChanged }: { host
   const [search, setSearch] = useState("")
   const repos = overview.repos.filter((repo) => repo.issuesSupported)
   const all = useMemo(() => repos.flatMap((repo) => repo.issues.map((issue) => ({ repo, issue, triage: repo.triage[issue.number] as TriageBrief | undefined }))), [repos])
-  const narrowed = useMemo(() => {
+  const narrowed = useMemo(() => 
+{
     const needle = search.trim().toLowerCase()
     return all
       .filter(({ repo }) => !filters.repo || repo.id === filters.repo)
@@ -1532,8 +1625,10 @@ const IssuesPanel = ({ host, overview, base, apiKey, review, onChanged }: { host
       sortRows(
         narrowed.filter(({ triage }) => issueMatches(triage, filters.view)),
         filters.sort.dir,
-        ({ issue, triage }) => {
-          switch (filters.sort.key) {
+        ({ issue, triage }) => 
+{
+          switch (filters.sort.key) 
+{
             case "updated":
               return Date.parse(issue.updatedAt)
             case "created":
@@ -1560,47 +1655,60 @@ const IssuesPanel = ({ host, overview, base, apiKey, review, onChanged }: { host
   const set = <K extends keyof IssueFilters>(key: K, value: IssueFilters[K]) => setFilters((current) => ({ ...current, [key]: value }))
   const sortBy = (key: IssueSortKey) => setFilters((current) => ({ ...current, sort: toggleSort(current.sort, key, naturalOf(ISSUE_SORTS, key)) }))
 
-  useEffect(() => {
-    if (!open) {
+  useEffect(() => 
+{
+    if (!open) 
+{
       setDetail(null)
       return
     }
     let cancelled = false
     setDetail(null)
     api<{ body: string; triage: TriageRecord | null }>(`${base}/repos/${open.repoId}/issues/${open.number}`, apiKey)
-      .then((answer) => {
+      .then((answer) => 
+{
         if (cancelled) return
         setDetail(answer)
         setReply(answer.triage?.reply ?? "")
       })
       .catch((e: unknown) => !cancelled && setError(messageOf(e)))
-    return () => {
+    return () => 
+{
       cancelled = true
     }
   }, [open, base, apiKey])
 
-  const run = async (what: string, action: () => Promise<unknown>) => {
+  const run = async (what: string, action: () => Promise<unknown>) => 
+{
     setBusy(what)
     setError(undefined)
-    try {
+    try 
+{
       await action()
       await onChanged()
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setBusy(null)
     }
   }
   const triage = (repoId: string, number: number) =>
-    run(`triage:${repoId}:${number}`, async () => {
+    run(`triage:${repoId}:${number}`, async () => 
+{
       const answer = await api<{ triage: TriageRecord }>(`${base}/repos/${repoId}/issues/${number}/triage`, apiKey, { method: "POST" })
-      if (open?.repoId === repoId && open.number === number) {
+      if (open?.repoId === repoId && open.number === number) 
+{
         setDetail((current) => (current ? { ...current, triage: answer.triage } : current))
         setReply(answer.triage.reply)
       }
     })
   const post = (repoId: string, number: number, what: "reply" | "labels") =>
-    run(`post:${what}`, async () => {
+    run(`post:${what}`, async () => 
+{
       const answer = await api<{ triage: TriageRecord }>(`${base}/repos/${repoId}/issues/${number}/triage/post`, apiKey, { method: "POST", body: what === "reply" ? { labels: false, replyText: reply } : { reply: false } })
       setDetail((current) => (current ? { ...current, triage: answer.triage } : current))
     })
@@ -1643,7 +1751,8 @@ const IssuesPanel = ({ host, overview, base, apiKey, review, onChanged }: { host
               <button
                 type="button"
                 className="link"
-                onClick={() => {
+                onClick={() => 
+{
                   setFilters((current) => ({ ...DEFAULT_ISSUE_FILTERS, sort: current.sort }))
                   setSearch("")
                 }}
@@ -1694,7 +1803,8 @@ const IssuesPanel = ({ host, overview, base, apiKey, review, onChanged }: { host
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ repo, issue, triage: brief }) => {
+              {rows.map(({ repo, issue, triage: brief }) => 
+{
                 const isOpen = open?.repoId === repo.id && open.number === issue.number
                 const key = `${repo.id}:${issue.number}`
                 return (
@@ -1827,7 +1937,8 @@ const IssuesPanel = ({ host, overview, base, apiKey, review, onChanged }: { host
  * shared with: the same pulls, reviews and issues, without the panels that
  * set up repositories, the host or the review model.
  */
-export const PullsPanel = ({ host, apiKey, member = false }: { host: PullsHost; apiKey: string; member?: boolean }) => {
+export const PullsPanel = ({ host, apiKey, member = false }: { host: PullsHost; apiKey: string; member?: boolean }) => 
+{
   const words = WORDS[host]
   const base = `/twinny/v1/admin/plugins/${host}/api`
   const [overview, setOverview] = useState<Overview | null>(null)
@@ -1839,26 +1950,34 @@ export const PullsPanel = ({ host, apiKey, member = false }: { host: PullsHost; 
   const [detailError, setDetailError] = useState<string | undefined>()
   const [syncing, setSyncing] = useState(false)
 
-  const load = useCallback(async () => {
-    try {
+  const load = useCallback(async () => 
+{
+    try 
+{
       setOverview(await api<Overview>(`${base}/`, apiKey))
       setError(undefined)
-    } catch (e) {
+    }
+ catch (e) 
+{
       if (e instanceof ApiError && e.status === 409) setError(e.message)
       else setError(messageOf(e))
     }
   }, [base, apiKey])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     void load()
-    const timer = setInterval(() => {
+    const timer = setInterval(() => 
+{
       if (document.visibilityState === "visible") void load()
     }, 60_000)
     return () => clearInterval(timer)
   }, [load])
 
-  useEffect(() => {
-    if (!opened) {
+  useEffect(() => 
+{
+    if (!opened) 
+{
       setDetail(null)
       return
     }
@@ -1866,25 +1985,34 @@ export const PullsPanel = ({ host, apiKey, member = false }: { host: PullsHost; 
     setDetail(null)
     setDetailError(undefined)
     api<PullPage>(`${base}/repos/${opened.repoId}/pulls/${opened.number}`, apiKey)
-      .then((answer) => {
+      .then((answer) => 
+{
         if (!cancelled) setDetail(answer)
       })
-      .catch((e: unknown) => {
+      .catch((e: unknown) => 
+{
         if (!cancelled) setDetailError(messageOf(e))
       })
-    return () => {
+    return () => 
+{
       cancelled = true
     }
   }, [opened, base, apiKey])
 
-  const syncAll = async () => {
+  const syncAll = async () => 
+{
     setSyncing(true)
-    try {
+    try 
+{
       await api(`${base}/sync`, apiKey, { method: "POST" })
       await load()
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setSyncing(false)
     }
   }
@@ -1892,7 +2020,8 @@ export const PullsPanel = ({ host, apiKey, member = false }: { host: PullsHost; 
   const all = useMemo(() => overview?.repos.flatMap((repo) => repo.pulls.map((pull) => ({ repo, pull, brief: repo.reviews[pull.number] as ReviewBrief | undefined }))) ?? [], [overview])
 
   /** Everything but the quick view and the drafts switch, so the chip counts say what each view would show. */
-  const narrowedWithDrafts = useMemo(() => {
+  const narrowedWithDrafts = useMemo(() => 
+{
     const needle = search.trim().toLowerCase()
     return all
       .filter(({ repo }) => !filters.repo || repo.id === filters.repo)
@@ -2007,22 +2136,26 @@ export const PullsPanel = ({ host, apiKey, member = false }: { host: PullsHost; 
             review={overview.review}
             me={me}
             onBack={() => setOpened(null)}
-            onReview={async () => {
+            onReview={async () => 
+{
               const answer = await api<{ review: ReviewRecord }>(`${base}/repos/${opened.repoId}/pulls/${opened.number}/review`, apiKey, { method: "POST" })
               setDetail((current) => (current ? { ...current, review: answer.review, reviewing: false } : current))
               void load()
             }}
-            onPost={async (as) => {
+            onPost={async (as) => 
+{
               const answer = await api<{ review: ReviewRecord }>(`${base}/repos/${opened.repoId}/pulls/${opened.number}/review/post`, apiKey, { method: "POST", body: { as } })
               setDetail((current) => (current ? { ...current, review: answer.review } : current))
               void load()
             }}
-            onApprove={async () => {
+            onApprove={async () => 
+{
               const answer = await api<{ pull: PullSummary }>(`${base}/repos/${opened.repoId}/pulls/${opened.number}/approve`, apiKey, { method: "POST" })
               setDetail((current) => (current ? { ...current, pull: answer.pull } : current))
               void load()
             }}
-            onAsk={async (question) => {
+            onAsk={async (question) => 
+{
               const answer = await api<{ review: ReviewRecord }>(`${base}/repos/${opened.repoId}/pulls/${opened.number}/review/ask`, apiKey, { method: "POST", body: { question } })
               setDetail((current) => (current ? { ...current, review: answer.review } : current))
             }}
@@ -2076,7 +2209,8 @@ export const PullsPanel = ({ host, apiKey, member = false }: { host: PullsHost; 
               <button
                 type="button"
                 className="link"
-                onClick={() => {
+                onClick={() => 
+{
                   setFilters((current) => ({ ...DEFAULT_PULL_FILTERS, sort: current.sort }))
                   setSearch("")
                 }}

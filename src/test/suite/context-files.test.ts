@@ -8,8 +8,10 @@ import {
   workspacePathCandidates
 } from "../../extension/chat/context-files"
 
-suite("Attached context", () => {
-  test("treats @mention and pinned paths as the same workspace file", () => {
+suite("Attached context", () => 
+{
+  test("treats @mention and pinned paths as the same workspace file", () => 
+{
     assert.strictEqual(normalizeWorkspacePath("/package.json"), "package.json")
     assert.strictEqual(normalizeWorkspacePath("/src/a.ts"), "src/a.ts")
     assert.strictEqual(normalizeWorkspacePath("src/a.ts"), "src/a.ts")
@@ -18,7 +20,8 @@ suite("Attached context", () => {
     assert.strictEqual(normalizeWorkspacePath(""), "")
   })
 
-  test("resolves multi-root paths that carry the folder name", () => {
+  test("resolves multi-root paths that carry the folder name", () => 
+{
     const roots = [
       { name: "Agent-Test", fsPath: "/Docker/Project/MCP-Server/Agent-Test" },
       { name: "Web server 3", fsPath: "/Docker/Project/Web server 3" }
@@ -44,14 +47,16 @@ suite("Attached context", () => {
     assert.deepStrictEqual(workspacePathCandidates("", roots), [])
   })
 
-  test("maps file extensions to fence languages", () => {
+  test("maps file extensions to fence languages", () => 
+{
     assert.strictEqual(languageForPath("src/a.ts"), "typescript")
     assert.strictEqual(languageForPath("src/A.PY"), "python")
     assert.strictEqual(languageForPath("Makefile"), "")
     assert.strictEqual(languageForPath("weird.zzz"), "")
   })
 
-  test("drops duplicate files and selections covered by a whole file", () => {
+  test("drops duplicate files and selections covered by a whole file", () => 
+{
     const entries = dedupeContextEntries([
       { path: "a.ts", content: "1" },
       { path: "a.ts", content: "1" },
@@ -66,7 +71,8 @@ suite("Attached context", () => {
     )
   })
 
-  test("renders headings, fences and one-based line ranges", () => {
+  test("renders headings, fences and one-based line ranges", () => 
+{
     const text = formatContextEntries([
       { path: "src/a.ts", content: "const a = 1" },
       {
@@ -91,7 +97,8 @@ suite("Attached context", () => {
     )
   })
 
-  test("uses a longer fence when the content contains backticks", () => {
+  test("uses a longer fence when the content contains backticks", () => 
+{
     const text = formatContextEntries([
       { path: "README.md", content: "```js\nx\n```" }
     ])
@@ -99,7 +106,8 @@ suite("Attached context", () => {
     assert.ok(text.endsWith("\n````"))
   })
 
-  test("truncates big entries and drops the rest past the total budget", () => {
+  test("truncates big entries and drops the rest past the total budget", () => 
+{
     const text = formatContextEntries(
       [
         { path: "a.ts", content: "a".repeat(100) },
@@ -115,7 +123,8 @@ suite("Attached context", () => {
     assert.ok(text.includes("[1 more attached file was left out"))
   })
 
-  test("skips empty entries", () => {
+  test("skips empty entries", () => 
+{
     assert.strictEqual(
       formatContextEntries([{ path: "empty.ts", content: "  \n" }]),
       ""

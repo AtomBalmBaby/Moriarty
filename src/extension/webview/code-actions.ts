@@ -42,10 +42,12 @@ const FENCE_ALIASES: Record<string, string> = {
 export const resolveLanguageId = async (
   fence: string | undefined,
   fallback: string | undefined
-): Promise<string> => {
+): Promise<string> => 
+{
   const known = new Set(await vscode.languages.getLanguages())
   const wanted = fence?.trim().toLowerCase()
-  if (wanted) {
+  if (wanted) 
+{
     const candidate = FENCE_ALIASES[wanted] ?? wanted
     if (known.has(candidate)) return candidate
   }

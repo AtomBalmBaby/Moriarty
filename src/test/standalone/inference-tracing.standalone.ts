@@ -15,7 +15,8 @@ import {
 import { withTools } from "../../extension/tools/loop"
 import { ToolResult, WorkspaceTools } from "../../extension/tools/workspace"
 
-const captureInferenceLogs = async <T>(run: () => Promise<T>) => {
+const captureInferenceLogs = async <T>(run: () => Promise<T>) => 
+{
   const records: string[] = []
   const { info, warn, debug, trace, error } = logger
   logger.info = (message) => records.push(message)
@@ -23,9 +24,12 @@ const captureInferenceLogs = async <T>(run: () => Promise<T>) => {
   logger.debug = (message) => records.push(message)
   logger.trace = (message) => records.push(message)
   logger.error = (message) => records.push(typeof message === "string" ? message : message.message)
-  try {
+  try 
+{
     return { result: await run(), records }
-  } finally {
+  }
+ finally 
+{
     logger.info = info
     logger.warn = warn
     logger.debug = debug
@@ -39,7 +43,8 @@ const events = (records: string[]) =>
     .filter((record) => record.startsWith("[Inference] {"))
     .map((record) => JSON.parse(record.slice("[Inference] ".length)) as Record<string, unknown>)
 
-const collect = async (source: AsyncIterable<ChatChunk>) => {
+const collect = async (source: AsyncIterable<ChatChunk>) => 
+{
   const result: ChatChunk[] = []
   for await (const chunk of source) result.push(chunk)
   return result
@@ -48,12 +53,14 @@ const collect = async (source: AsyncIterable<ChatChunk>) => {
 const ask = (content = "private prompt") =>
   ({ model: "trace-model", messages: [{ role: "user", content }] }) satisfies ChatRequest
 
-test("guard records a successful logical request without logging private prompt text", async () => {
+test("guard records a successful logical request without logging private prompt text", async () => 
+{
   const provider: InferenceProvider = {
     id: "trace-provider",
     capabilities: () => ["chat"],
     chat: () =>
-      (async function* () {
+      (async function* () 
+{
         yield { content: "answer" }
       })()
   }
@@ -75,25 +82,34 @@ test("guard records a successful logical request without logging private prompt 
   assert.equal(records.join("\n").includes("private prompt"), false)
 })
 
-test("guard cancels chat repetition as repetition-detected and emits a failed terminal state", async () => {
+test("guard cancels chat repetition as repetition-detected and emits a failed terminal state", async () => 
+{
   let aborted = false
   const provider: InferenceProvider = {
     id: "repetition-provider",
     capabilities: () => ["chat"],
     chat: (_request, options) =>
-      (async function* () {
-        options?.signal?.addEventListener("abort", () => { aborted = true }, { once: true })
+      (async function* () 
+{
+        options?.signal?.addEventListener("abort", () => 
+{
+ aborted = true 
+}, { once: true })
         for (let i = 0; i < 20; i++) yield { content: "b1" }
       })()
   }
   const client = guard(provider)
-  const { result, records } = await captureInferenceLogs(async () => {
-    try {
+  const { result, records } = await captureInferenceLogs(async () => 
+{
+    try 
+{
       await collect(client.chat(ask(), {
         trace: { operationId: "operation-repetition", requestId: "request-repetition", operationKind: "tool_loop", toolLoopStep: 1 }
       }))
       return undefined
-    } catch (error) {
+    }
+ catch (error) 
+{
       return error
     }
   })
@@ -105,21 +121,26 @@ test("guard cancels chat repetition as repetition-detected and emits a failed te
   assert.ok(lifecycle.some((event) => event.event === "request.terminal" && event.state === "failed"))
 })
 
-test("tool loop requests share one operation and preserve parent, step, and maximum", async () => {
+test("tool loop requests share one operation and preserve parent, step, and maximum", async () => 
+{
   let turn = 0
   const provider: InferenceProvider = {
     id: "trace-agent",
     capabilities: () => ["chat"],
     chat: () =>
-      (async function* () {
+      (async function* () 
+{
         turn++
-        if (turn === 1) {
+        if (turn === 1) 
+{
           yield {
             content: "",
             toolCalls: [{ id: "call-1", name: "lookup", arguments: "{}" }],
             finishReason: "stop"
           }
-        } else {
+        }
+ else 
+{
           yield { content: "done", finishReason: "stop" }
         }
       })()
@@ -150,14 +171,17 @@ test("tool loop requests share one operation and preserve parent, step, and maxi
   assert.notEqual(starts[0].request_id, starts[1].request_id)
 })
 
-test("a host cancellation before dispatch records the reason and sends no provider request", async () => {
+test("a host cancellation before dispatch records the reason and sends no provider request", async () => 
+{
   let providerCalls = 0
   const provider: InferenceProvider = {
     id: "trace-cancel",
     capabilities: () => ["chat"],
-    chat: () => {
+    chat: () => 
+{
       providerCalls++
-      return (async function* () {
+      return (async function* () 
+{
         yield { content: "unexpected" }
       })()
     }
@@ -165,7 +189,8 @@ test("a host cancellation before dispatch records the reason and sends no provid
   const client = guard(provider)
   const controller = new AbortController()
   controller.abort(new DOMException("Twinny host cancellation", "AbortError"))
-  const { records } = await captureInferenceLogs(async () => {
+  const { records } = await captureInferenceLogs(async () => 
+{
     await assert.rejects(
       collect(client.chat(ask(), {
         signal: controller.signal,
@@ -197,21 +222,27 @@ interface LevelRecord {
 
 const LOG_RANK: Record<LogLevel, number> = { trace: 0, debug: 1, info: 2, warn: 3, error: 4 }
 
-const captureAllLevels = <T>(run: () => T): { result: T; records: LevelRecord[] } => {
+const captureAllLevels = <T>(run: () => T): { result: T; records: LevelRecord[] } => 
+{
   const records: LevelRecord[] = []
   const original = { trace: logger.trace, debug: logger.debug, info: logger.info, warn: logger.warn, error: logger.error }
   const levels: LogLevel[] = ["trace", "debug", "info", "warn", "error"]
-  for (const level of levels) {
-    logger[level] = (message: string) => {
+  for (const level of levels) 
+{
+    logger[level] = (message: string) => 
+{
       if (!message.startsWith("[Inference] ")) return
       const raw = message
       const fields = JSON.parse(message.slice("[Inference] ".length)) as Record<string, unknown>
       records.push({ level, event: String(fields.event), fields, raw })
     }
   }
-  try {
+  try 
+{
     return { result: run(), records }
-  } finally {
+  }
+ finally 
+{
     Object.assign(logger, original)
   }
 }
@@ -220,7 +251,8 @@ const captureAllLevels = <T>(run: () => T): { result: T; records: LevelRecord[] 
 const visibleAt = (threshold: LogLevel, records: LevelRecord[]) =>
   records.filter((record) => LOG_RANK[record.level] >= LOG_RANK[threshold])
 
-const runCompletedRequest = () => {
+const runCompletedRequest = () => 
+{
   const trace = createInferenceTrace({ operationKind: "chat" })
   const finishRequest = startInferenceRequest(trace, { provider: "test", model: "m" })
   const attempt = startInferenceAttempt(trace, { provider: "test", endpoint: "http://localhost:8080/v1?token=secret", model: "m" })
@@ -231,7 +263,8 @@ const runCompletedRequest = () => {
   finishInferenceOperation(trace, "completed", { requests: 1 })
 }
 
-test("transport events default to trace, lifecycle to debug, and operation summaries to info", () => {
+test("transport events default to trace, lifecycle to debug, and operation summaries to info", () => 
+{
   for (const event of [
     "http_attempt.dispatched",
     "http_attempt.response_headers",
@@ -240,25 +273,30 @@ test("transport events default to trace, lifecycle to debug, and operation summa
     "http_attempt.first_response",
     "http_attempt.stream_cleanup",
     "http_attempt.server_task_id"
-  ]) {
+  ]) 
+{
     assert.equal(defaultInferenceEventLevel(event), "trace", event)
   }
-  for (const event of ["request.started", "request.terminal", "http_attempt.terminal", "http_attempt.retry_decision", "provider_attempt.retry_decision", "tool_loop.retry_decision"]) {
+  for (const event of ["request.started", "request.terminal", "http_attempt.terminal", "http_attempt.retry_decision", "provider_attempt.retry_decision", "tool_loop.retry_decision"]) 
+{
     assert.equal(defaultInferenceEventLevel(event), "debug", event)
   }
   assert.equal(defaultInferenceEventLevel("operation.terminal"), "info")
 })
 
-test("INFO mode shows operation summaries and no request lifecycle or transport events", () => {
+test("INFO mode shows operation summaries and no request lifecycle or transport events", () => 
+{
   const { records } = captureAllLevels(runCompletedRequest)
   const shown = visibleAt("info", records).map((record) => record.event)
   assert.deepEqual(shown, ["operation.terminal"])
-  for (const event of ["http_attempt.dispatched", "http_attempt.response_headers", "http_attempt.first_response", "http_attempt.terminal", "request.started", "request.terminal"]) {
+  for (const event of ["http_attempt.dispatched", "http_attempt.response_headers", "http_attempt.first_response", "http_attempt.terminal", "request.started", "request.terminal"]) 
+{
     assert.ok(records.some((record) => record.event === event), `${event} is still emitted for diagnostics`)
   }
 })
 
-test("INFO summaries omit the duplicated timestamp; DEBUG and TRACE keep it", () => {
+test("INFO summaries omit the duplicated timestamp; DEBUG and TRACE keep it", () => 
+{
   const { records } = captureAllLevels(runCompletedRequest)
   const summary = records.find((record) => record.event === "operation.terminal")
   assert.equal(summary?.level, "info")
@@ -271,17 +309,20 @@ test("INFO summaries omit the duplicated timestamp; DEBUG and TRACE keep it", ()
   assert.equal(typeof transport?.fields.timestamp, "string")
 })
 
-test("DEBUG mode shows request starts, terminal states, and outcomes, but not transport internals", () => {
+test("DEBUG mode shows request starts, terminal states, and outcomes, but not transport internals", () => 
+{
   const { records } = captureAllLevels(runCompletedRequest)
   const shown = new Set(visibleAt("debug", records).map((record) => record.event))
-  for (const event of ["request.started", "request.terminal", "http_attempt.terminal", "operation.terminal"]) {
+  for (const event of ["request.started", "request.terminal", "http_attempt.terminal", "operation.terminal"]) 
+{
     assert.ok(shown.has(event), event)
   }
   assert.equal(shown.has("http_attempt.response_headers"), false)
   assert.equal(shown.has("http_attempt.first_response"), false)
 })
 
-test("TRACE mode keeps response headers, first-response timing, and correlation identifiers", () => {
+test("TRACE mode keeps response headers, first-response timing, and correlation identifiers", () => 
+{
   const { records } = captureAllLevels(runCompletedRequest)
   const traced = visibleAt("trace", records)
   const headers = traced.find((record) => record.event === "http_attempt.response_headers")
@@ -293,13 +334,16 @@ test("TRACE mode keeps response headers, first-response timing, and correlation 
   assert.equal(typeof first?.fields.time_to_first_response_ms, "number")
 })
 
-test("endpoint credentials are never written at any level", () => {
+test("endpoint credentials are never written at any level", () => 
+{
   const { records } = captureAllLevels(runCompletedRequest)
   assert.equal(records.some((record) => record.raw.includes("token=secret")), false)
 })
 
-test("failed attempts and requests stay visible at WARN and ERROR when TRACE is off", () => {
-  const { records } = captureAllLevels(() => {
+test("failed attempts and requests stay visible at WARN and ERROR when TRACE is off", () => 
+{
+  const { records } = captureAllLevels(() => 
+{
     const trace = createInferenceTrace({ operationKind: "chat" })
     const finishRequest = startInferenceRequest(trace, { provider: "test", model: "m" })
     const attempt = startInferenceAttempt(trace, { provider: "test", endpoint: "http://localhost:8080", model: "m" })
@@ -313,7 +357,8 @@ test("failed attempts and requests stay visible at WARN and ERROR when TRACE is 
   assert.equal(visibleAt("info", records).some((record) => record.event === "request.terminal"), true)
 })
 
-test("an explicit level overrides the event default", () => {
-  const { records } = captureAllLevels(() => inferenceEvent("feedback.failed", { reason: "x" }, "warn"))
+test("an explicit level overrides the event default", () => 
+{
+  const { records } = captureAllLevels(() => inferenceEvent("request.terminal", { reason: "x" }, "warn"))
   assert.equal(records[0]?.level, "warn")
 })

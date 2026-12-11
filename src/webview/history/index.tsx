@@ -15,19 +15,22 @@ interface ConversationHistoryProps {
 }
 
 /** The composer stores HTML; titles and previews want the words. */
-const stripHtml = (html: string) => {
+const stripHtml = (html: string) => 
+{
   const container = document.createElement("div")
   container.innerHTML = html
   return (container.textContent || "").replace(/\s+/g, " ").trim()
 }
 
-const firstUserLine = (conversation: Conversation) => {
+const firstUserLine = (conversation: Conversation) => 
+{
   const first = conversation.messages?.find((m) => m.role === "user")
   const content = first?.content
   return typeof content === "string" ? stripHtml(content) : ""
 }
 
-export const ConversationHistory = ({ onSelect }: ConversationHistoryProps) => {
+export const ConversationHistory = ({ onSelect }: ConversationHistoryProps) => 
+{
   const { t } = useTranslation()
   const {
     conversation: active,
@@ -48,11 +51,13 @@ export const ConversationHistory = ({ onSelect }: ConversationHistoryProps) => {
   const titleOf = (conversation: Conversation) =>
     stripHtml(conversation.title || "") || t("conversation-history-random-title")
 
-  const grouped = useMemo(() => {
+  const grouped = useMemo(() => 
+{
     const needle = query.trim().toLowerCase()
     const list = Object.values(conversations)
       .filter((c) => c.id)
-      .filter((c) => {
+      .filter((c) => 
+{
         if (!needle) return true
         if (titleOf(c).toLowerCase().includes(needle)) return true
         return c.messages?.some(
@@ -73,26 +78,31 @@ export const ConversationHistory = ({ onSelect }: ConversationHistoryProps) => {
 
   const total = Object.keys(conversations).length
 
-  const open = (conversation: Conversation) => {
+  const open = (conversation: Conversation) => 
+{
     setActiveConversation(conversation)
     onSelect()
     emit(EVENT_NAME.twinnyHideBackButton)
   }
 
-  const startNew = () => {
+  const startNew = () => 
+{
     emit(EVENT_NAME.twinnyNewConversation)
     onSelect()
     emit(EVENT_NAME.twinnyHideBackButton)
   }
 
-  const commitRename = () => {
-    if (renaming && renaming.title.trim()) {
+  const commitRename = () => 
+{
+    if (renaming && renaming.title.trim()) 
+{
       renameConversation(renaming.id, renaming.title)
     }
     setRenaming(null)
   }
 
-  const renderRow = (conversation: Conversation) => {
+  const renderRow = (conversation: Conversation) => 
+{
     const id = conversation.id as string
     const isActive = active?.id === id
     const isRenaming = renaming?.id === id
@@ -101,7 +111,8 @@ export const ConversationHistory = ({ onSelect }: ConversationHistoryProps) => {
     const count = conversation.messages?.length || 0
     const title = titleOf(conversation)
     // A title made from the first message says what its preview would.
-    const sameAsTitle = (a: string, b: string) => {
+    const sameAsTitle = (a: string, b: string) => 
+{
       const [x, y] = [a, b].map((text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim())
       return !!x && !!y && (x.startsWith(y.slice(0, 24)) || y.startsWith(x.slice(0, 24)))
     }
@@ -124,7 +135,8 @@ export const ConversationHistory = ({ onSelect }: ConversationHistoryProps) => {
                     .target.value
                 })
               }
-              onKeyDown={(e) => {
+              onKeyDown={(e) => 
+{
                 if (e.key === "Enter") commitRename()
                 if (e.key === "Escape") setRenaming(null)
               }}
@@ -192,7 +204,8 @@ export const ConversationHistory = ({ onSelect }: ConversationHistoryProps) => {
             </VSCodeButton>
             <VSCodeButton
               appearance="primary"
-              onClick={() => {
+              onClick={() => 
+{
                 setConfirmingDelete(null)
                 removeConversation(conversation)
               }}
@@ -244,7 +257,8 @@ export const ConversationHistory = ({ onSelect }: ConversationHistoryProps) => {
           </VSCodeButton>
           <VSCodeButton
             appearance="primary"
-            onClick={() => {
+            onClick={() => 
+{
               setConfirmingClear(false)
               clearAllConversations()
             }}

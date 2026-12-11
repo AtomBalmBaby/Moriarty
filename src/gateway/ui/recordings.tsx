@@ -45,15 +45,18 @@ type ListRow =
   | { kind: "run"; id: string; calls: RecordingSummary[]; failed: number; ms: number }
   | { kind: "conversation"; id: string; steps: RecordingSummary[]; ms: number }
 
-const groupRows = (rows: RecordingSummary[]): ListRow[] => {
+const groupRows = (rows: RecordingSummary[]): ListRow[] => 
+{
   const threads = new Map<string, RecordingSummary[]>()
   for (const record of rows) if (record.thread) threads.set(record.thread, [...(threads.get(record.thread) ?? []), record])
   const out: ListRow[] = []
   let run: Extract<ListRow, { kind: "run" }> | undefined
   let last: RecordingSummary | undefined
-  for (const record of rows) {
+  for (const record of rows) 
+{
     const steps = record.thread ? threads.get(record.thread) : undefined
-    if (steps && steps.length > 1) {
+    if (steps && steps.length > 1) 
+{
       if (steps[0] === record) out.push({ kind: "conversation", id: record.thread!, steps, ms: steps.reduce((sum, step) => sum + step.ms, 0) })
       run = undefined
       last = record
@@ -65,15 +68,19 @@ const groupRows = (rows: RecordingSummary[]): ListRow[] => {
       last.key === record.key &&
       last.alias === record.alias &&
       Date.parse(last.at) - Date.parse(record.at) <= RUN_GAP_MS
-    if (joins) {
-      if (!run) {
+    if (joins) 
+{
+      if (!run) 
+{
         run = { kind: "run", id: last!.id, calls: [last!], failed: last!.outcome === "error" ? 1 : 0, ms: last!.ms }
         out[out.length - 1] = run
       }
       run.calls.push(record)
       if (record.outcome === "error") run.failed++
       run.ms += record.ms
-    } else {
+    }
+ else 
+{
       run = undefined
       out.push({ kind: "record", record })
     }
@@ -84,7 +91,8 @@ const groupRows = (rows: RecordingSummary[]): ListRow[] => {
 
 /** The records in the order they show: a folded group by its head, an open one by every record. */
 const visibleRecords = (grouped: ListRow[], expanded: Set<string>): RecordingSummary[] =>
-  grouped.flatMap((row) => {
+  grouped.flatMap((row) => 
+{
     if (row.kind === "record") return [row.record]
     const members = row.kind === "run" ? row.calls : row.steps
     return expanded.has(row.id) ? members : [members[0]]
@@ -96,13 +104,15 @@ const visibleRecords = (grouped: ListRow[], expanded: Set<string>): RecordingSum
 
 const RouteTag = ({ route }: { route: Route }) => <span className={`tag route-${route}`}>{ROUTE_LABEL[route]}</span>
 
-const OutcomePill = ({ record }: { record: Pick<RecordingSummary, "outcome" | "ended"> }) => {
+const OutcomePill = ({ record }: { record: Pick<RecordingSummary, "outcome" | "ended"> }) => 
+{
   if (record.outcome === "ok") return <span className="pill-s ok">{record.ended === "client" ? "ok · stopped" : "ok"}</span>
   if (record.outcome === "cancelled") return <span className="pill-s warn">cancelled</span>
   return <span className="pill-s bad">error</span>
 }
 
-const Tokens = ({ usage }: { usage?: RecordingSummary["usage"] }) => {
+const Tokens = ({ usage }: { usage?: RecordingSummary["usage"] }) => 
+{
   if (!usage || (usage.promptTokens === undefined && usage.completionTokens === undefined)) return <span className="muted">–</span>
   return (
     <span title={`${fmt(usage.promptTokens ?? 0)} prompt tokens, ${fmt(usage.completionTokens ?? 0)} output tokens`}>
@@ -114,7 +124,8 @@ const Tokens = ({ usage }: { usage?: RecordingSummary["usage"] }) => {
 }
 
 /** The preview cell, with the search term lit up where it matches. */
-const Preview = ({ text, term }: { text: string; term: string }) => {
+const Preview = ({ text, term }: { text: string; term: string }) => 
+{
   if (!term) return <>{text}</>
   const at = text.toLowerCase().indexOf(term.toLowerCase())
   if (at < 0) return <>{text}</>
@@ -143,7 +154,8 @@ const Chips = <T extends string>({ value, options, onChange, label }: { value: T
 /* -------------------------------------------------------------------------- */
 
 /** Settings, saved through the configuration route with its revision check. */
-const RecordingSettings = ({ apiKey, summary, licensed, onSaved }: { apiKey: string; summary: RecorderSummary; licensed: boolean; onSaved: () => void }) => {
+const RecordingSettings = ({ apiKey, summary, licensed, onSaved }: { apiKey: string; summary: RecorderSummary; licensed: boolean; onSaved: () => void }) => 
+{
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(summary.settings)
   const [busy, setBusy] = useState(false)
@@ -153,11 +165,13 @@ const RecordingSettings = ({ apiKey, summary, licensed, onSaved }: { apiKey: str
   const dirty = JSON.stringify(draft) !== JSON.stringify(summary.settings)
   const active = ROUTES.filter((r) => summary.settings[r])
 
-  const save = async () => {
+  const save = async () => 
+{
     setBusy(true)
     setError(undefined)
     setNotice(undefined)
-    try {
+    try 
+{
       const snapshot = await api<ConfigurationSnapshot>("/twinny/v1/admin/config", apiKey)
       await api("/twinny/v1/admin/config", apiKey, {
         method: "PUT",
@@ -166,9 +180,13 @@ const RecordingSettings = ({ apiKey, summary, licensed, onSaved }: { apiKey: str
       setNotice(licensed ? "Saved. Recording applies to new requests." : "Saved. Nothing is recorded until the licence includes the recording feature.")
       setEditing(false)
       onSaved()
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
@@ -227,7 +245,8 @@ const RecordingSettings = ({ apiKey, summary, licensed, onSaved }: { apiKey: str
             <button
               className="ghost"
               disabled={busy}
-              onClick={() => {
+              onClick={() => 
+{
                 setDraft(summary.settings)
                 setEditing(false)
               }}
@@ -258,7 +277,8 @@ interface ToolCall {
 
 const toolCallsOf = (value: unknown): ToolCall[] =>
   Array.isArray(value)
-    ? value.flatMap((entry) => {
+    ? value.flatMap((entry) => 
+{
         const call = (entry ?? {}) as { id?: unknown; name?: unknown; arguments?: unknown; function?: { name?: unknown; arguments?: unknown } }
         const name = call.function?.name ?? call.name
         const args = call.function?.arguments ?? call.arguments
@@ -268,22 +288,30 @@ const toolCallsOf = (value: unknown): ToolCall[] =>
     : []
 
 /** A call's arguments laid out to read, or as written when they are not JSON. */
-const prettyArguments = (text: string): { code: string; language: string } => {
-  try {
+const prettyArguments = (text: string): { code: string; language: string } => 
+{
+  try 
+{
     return { code: JSON.stringify(JSON.parse(text), null, 2), language: "json" }
-  } catch {
+  }
+ catch 
+{
     return { code: text, language: "text" }
   }
 }
 
 /** A call on one line: `read_file path=src/a.ts`. */
-const callLine = (call: ToolCall, max = 90): string => {
+const callLine = (call: ToolCall, max = 90): string => 
+{
   let line = call.name
-  try {
+  try 
+{
     const args = JSON.parse(call.arguments) as Record<string, unknown>
     const parts = Object.entries(args).map(([key, value]) => `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`)
     if (parts.length) line += ` ${parts.join(" ").replace(/\s+/g, " ")}`
-  } catch {
+  }
+ catch 
+{
     if (call.arguments.trim()) line += ` ${call.arguments.replace(/\s+/g, " ")}`
   }
   return line.length > max ? `${line.slice(0, max)}…` : line
@@ -292,7 +320,8 @@ const callLine = (call: ToolCall, max = 90): string => {
 const contentText = (content: unknown): string =>
   typeof content === "string" ? content : content === null || content === undefined ? "" : JSON.stringify(content, null, 2)
 
-const firstLine = (text: string, max = 110): string => {
+const firstLine = (text: string, max = 110): string => 
+{
   const line = text.trim().split("\n")[0] ?? ""
   return line.length > max ? `${line.slice(0, max)}…` : line
 }
@@ -301,13 +330,17 @@ const Body = ({ text, raw, language }: { text: string; raw: boolean; language?: 
   raw || language ? <CodeBlock code={text} language={language ?? "markdown"} bare wrap /> : <MarkdownView text={text} />
 
 /** Arguments holding text of several lines (an edit's find and replace, a new file), or nothing when JSON reads fine. */
-const longArguments = (text: string): Array<[string, unknown]> | undefined => {
-  try {
+const longArguments = (text: string): Array<[string, unknown]> | undefined => 
+{
+  try 
+{
     const args = JSON.parse(text) as unknown
     if (!args || typeof args !== "object" || Array.isArray(args)) return undefined
     const entries = Object.entries(args as Record<string, unknown>)
     return entries.some(([, value]) => typeof value === "string" && value.includes("\n")) ? entries : undefined
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
@@ -319,7 +352,8 @@ const longArguments = (text: string): Array<[string, unknown]> | undefined => {
  */
 const ToolCalls = ({ calls, raw }: { calls: ToolCall[]; raw: boolean }) => (
   <div className="tool-calls">
-    {calls.map((call, i) => {
+    {calls.map((call, i) => 
+{
       const args = prettyArguments(call.arguments)
       const long = raw ? undefined : longArguments(call.arguments)
       return (
@@ -384,7 +418,8 @@ const OfferedTools = ({ tools, raw }: { tools: OfferedTool[]; raw: boolean }) =>
  * since they are long and the same every time; so is each tool result,
  * under the call it answers.
  */
-const ChatView = ({ record, raw }: { record: RecordingRecord; raw: boolean }) => {
+const ChatView = ({ record, raw }: { record: RecordingRecord; raw: boolean }) => 
+{
   const request = (record.request ?? {}) as Record<string, unknown>
   const response = (record.response ?? {}) as Record<string, unknown>
   const messages = Array.isArray(request.messages) ? (request.messages as ChatMessage[]) : []
@@ -397,10 +432,12 @@ const ChatView = ({ record, raw }: { record: RecordingRecord; raw: boolean }) =>
   return (
     <div className="turns">
       {tools.length > 0 && <OfferedTools tools={tools} raw={raw} />}
-      {messages.map((m, i) => {
+      {messages.map((m, i) => 
+{
         const text = contentText(m.content)
         const isJson = typeof m.content !== "string" && m.content !== null && m.content !== undefined
-        if (m.role === "system") {
+        if (m.role === "system") 
+{
           return (
             <details key={i} className="turn system">
               <summary>
@@ -414,7 +451,8 @@ const ChatView = ({ record, raw }: { record: RecordingRecord; raw: boolean }) =>
             </details>
           )
         }
-        if (m.role === "tool") {
+        if (m.role === "tool") 
+{
           const call = typeof m.tool_call_id === "string" ? called.get(m.tool_call_id) : undefined
           return (
             <details key={i} className="turn system tool">
@@ -472,7 +510,8 @@ const ChatView = ({ record, raw }: { record: RecordingRecord; raw: boolean }) =>
 const CONTEXT_LINES = 24
 
 /** The 0-based line that holds character `offset` of `text`. */
-const lineAt = (text: string, offset: number): number => {
+const lineAt = (text: string, offset: number): number => 
+{
   let line = 0
   for (let i = 0; i < offset && i < text.length; i++) if (text.charCodeAt(i) === 10) line++
   return line
@@ -483,7 +522,8 @@ const lineAt = (text: string, offset: number): number => {
  * listing, the inserted characters marked like an added hunk, a window of
  * lines around it, and the whole file or the templated prompt a click away.
  */
-const FimView = ({ record }: { record: RecordingRecord }) => {
+const FimView = ({ record }: { record: RecordingRecord }) => 
+{
   const request = (record.request ?? {}) as Record<string, unknown>
   const response = (record.response ?? {}) as Record<string, unknown>
   const prefix = typeof request.prefix === "string" ? request.prefix : String(request.prompt ?? "")
@@ -551,7 +591,8 @@ const FimView = ({ record }: { record: RecordingRecord }) => {
   )
 }
 
-const EmbeddingsView = ({ record }: { record: RecordingRecord }) => {
+const EmbeddingsView = ({ record }: { record: RecordingRecord }) => 
+{
   const request = (record.request ?? {}) as Record<string, unknown>
   const response = (record.response ?? {}) as Record<string, unknown>
   const inputs = Array.isArray(request.input) ? request.input : [request.input]
@@ -576,10 +617,12 @@ interface RecordPanelProps {
   onClose: () => void
 }
 
-const RecordPanel = ({ record, index, total, onStep, onClose }: RecordPanelProps) => {
+const RecordPanel = ({ record, index, total, onStep, onClose }: RecordPanelProps) => 
+{
   const [raw, setRaw] = useState(false)
   const ref = useRef<HTMLElement>(null)
-  useEffect(() => {
+  useEffect(() => 
+{
     ref.current?.scrollIntoView({ block: "start", behavior: "smooth" })
   }, [record.id])
   const json = useMemo(() => JSON.stringify(record, null, 2), [record])
@@ -679,7 +722,8 @@ const RecordRow = ({ record: r, selected, now, term, onOpen, nested, conversatio
           type="button"
           className="caret"
           title={conversation.open ? "Fold the steps" : "Show each step"}
-          onClick={(e) => {
+          onClick={(e) => 
+{
             e.stopPropagation()
             conversation.onToggle()
           }}
@@ -714,7 +758,8 @@ const RecordRow = ({ record: r, selected, now, term, onOpen, nested, conversatio
 /*  The page                                                                  */
 /* -------------------------------------------------------------------------- */
 
-export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features: string[] }) => {
+export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features: string[] }) => 
+{
   const [route, setRoute] = useState<Route | "">("")
   const [outcome, setOutcome] = useState<Outcome | "">("")
   const [key, setKey] = useState("")
@@ -732,12 +777,14 @@ export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features
   const licensed = features.includes("recording")
 
   // Typing filters after a pause, not on every key.
-  useEffect(() => {
+  useEffect(() => 
+{
     const timer = window.setTimeout(() => setTerm(search.trim()), 300)
     return () => window.clearTimeout(timer)
   }, [search])
 
-  const params = useCallback(() => {
+  const params = useCallback(() => 
+{
     const p = new URLSearchParams()
     if (route) p.set("route", route)
     if (outcome) p.set("outcome", outcome)
@@ -750,22 +797,29 @@ export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features
   }, [route, outcome, key, period, term])
 
   const autoPages = useRef(0)
-  const load = useCallback(async () => {
+  const load = useCallback(async () => 
+{
     setLoading(true)
     setError(undefined)
     autoPages.current = 0
-    try {
+    try 
+{
       setData(await api<ListResponse>(`/twinny/v1/admin/recordings?${params().toString()}`, apiKey))
       setMore([])
       setNow(Date.now())
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(e instanceof ApiError && e.status === 503 ? "This gateway was started without recording support." : messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setLoading(false)
     }
   }, [apiKey, params])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     void load()
   }, [load])
 
@@ -774,7 +828,8 @@ export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const visible = useMemo(() => visibleRecords(grouped, expanded), [grouped, expanded])
   const toggleRun = (id: string) =>
-    setExpanded((current) => {
+    setExpanded((current) => 
+{
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
       else next.add(id)
@@ -782,26 +837,33 @@ export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features
     })
   const openIndex = open ? visible.findIndex((r) => r.id === open.id) : -1
 
-  const loadMore = async () => {
+  const loadMore = async () => 
+{
     const before = data?.nextBefore
     if (!before || paging) return
     setPaging(true)
-    try {
+    try 
+{
       const p = params()
       p.set("before", before)
       const page = await api<ListResponse>(`/twinny/v1/admin/recordings?${p.toString()}`, apiKey)
       setMore((current) => [...current, ...page.records])
       setData((current) => (current ? { ...current, nextBefore: page.nextBefore } : current))
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setPaging(false)
     }
   }
 
   // A page can fold into a handful of runs; fetch older pages until there
   // is something to look at, within reason.
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!data?.nextBefore || paging || loading) return
     if (grouped.length >= 15 || autoPages.current >= 3) return
     autoPages.current++
@@ -809,10 +871,14 @@ export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features
   }, [grouped, data, paging, loading])
 
   const show = useCallback(
-    async (id: string) => {
-      try {
+    async (id: string) => 
+{
+      try 
+{
         setOpen(await api<RecordingRecord>(`/twinny/v1/admin/recordings/${id}`, apiKey))
-      } catch (e) {
+      }
+ catch (e) 
+{
         setError(messageOf(e))
       }
     },
@@ -820,7 +886,8 @@ export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features
   )
 
   const step = useCallback(
-    (delta: 1 | -1) => {
+    (delta: 1 | -1) => 
+{
       if (openIndex < 0) return
       const next = visible[openIndex + delta]
       if (next) void show(next.id)
@@ -829,18 +896,24 @@ export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features
   )
 
   // j/k and the arrows walk the list while a record is open; Esc closes it.
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!open) return
-    const onKey = (e: KeyboardEvent) => {
+    const onKey = (e: KeyboardEvent) => 
+{
       const target = e.target as HTMLElement | null
       if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return
-      if (e.key === "ArrowDown" || e.key === "j") {
+      if (e.key === "ArrowDown" || e.key === "j") 
+{
         e.preventDefault()
         step(1)
-      } else if (e.key === "ArrowUp" || e.key === "k") {
+      }
+ else if (e.key === "ArrowUp" || e.key === "k") 
+{
         e.preventDefault()
         step(-1)
-      } else if (e.key === "Escape") setOpen(null)
+      }
+ else if (e.key === "Escape") setOpen(null)
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
@@ -848,9 +921,11 @@ export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features
 
   // The page authenticates with a bearer header, so a plain link cannot
   // download; fetch the file and hand it to the browser.
-  const exportNow = async (format: "training" | "raw") => {
+  const exportNow = async (format: "training" | "raw") => 
+{
     setExporting(format)
-    try {
+    try 
+{
       const p = params()
       p.set("format", format)
       const response = await fetch(`/twinny/v1/admin/recordings/export?${p.toString()}`, { headers: { Authorization: `Bearer ${apiKey}` } })
@@ -862,15 +937,20 @@ export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features
       a.download = `twinny-recordings-${route || "all"}-${format}.jsonl`
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 10_000)
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setExporting(null)
     }
   }
 
   const filtered = !!(route || outcome || key || term)
-  const clearFilters = () => {
+  const clearFilters = () => 
+{
     setRoute("")
     setOutcome("")
     setKey("")
@@ -879,10 +959,12 @@ export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features
   }
   const active = data?.summary.active ?? []
   // Chips count rows as shown: an indexing run once, not per call.
-  const counts = useMemo(() => {
+  const counts = useMemo(() => 
+{
     const byRoute: Record<string, number> = {}
     const byOutcome: Record<string, number> = {}
-    for (const row of grouped) {
+    for (const row of grouped) 
+{
       const route = row.kind === "run" ? "embeddings" : row.kind === "conversation" ? "chat" : row.record.route
       const outcome = row.kind === "run" ? (row.failed ? "error" : "ok") : row.kind === "conversation" ? row.steps[0].outcome : row.record.outcome
       byRoute[route] = (byRoute[route] ?? 0) + 1
@@ -1008,9 +1090,11 @@ export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features
                 </tr>
               </thead>
               <tbody>
-                {grouped.map((row) => {
+                {grouped.map((row) => 
+{
                   if (row.kind === "record") return <RecordRow key={row.record.id} record={row.record} selected={open?.id === row.record.id} now={now} term={term} onOpen={show} />
-                  if (row.kind === "conversation") {
+                  if (row.kind === "conversation") 
+{
                     const [head, ...older] = row.steps
                     const isOpen = expanded.has(row.id)
                     const holdsOpen = !!open && row.steps.some((s) => s.id === open.id)

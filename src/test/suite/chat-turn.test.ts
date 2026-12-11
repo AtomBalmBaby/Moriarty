@@ -10,11 +10,13 @@ const textOf = (message: ChatCompletionMessage) =>
   typeof message.content === "string" ? message.content : parts(message)[0].text
 
 /** A context that records what it was asked and answers with `extra`. */
-const fakeContext = (extra = "") => {
+const fakeContext = (extra = "") => 
+{
   const asked: { question: string; sources: Set<ContextSource>; history: ChatCompletionMessage[] }[] = []
   const context: TurnContext = {
     systemPrompt: async () => "You are twinny.",
-    additionalContext: async (question, sources, history) => {
+    additionalContext: async (question, sources, history) => 
+{
       asked.push({ question, sources, history })
       return extra
     }
@@ -22,8 +24,10 @@ const fakeContext = (extra = "") => {
   return { context, asked }
 }
 
-suite("Chat turn", () => {
-  test("a text-only user turn arrives as the plain text the user meant", async () => {
+suite("Chat turn", () => 
+{
+  test("a text-only user turn arrives as the plain text the user meant", async () => 
+{
     const { context, asked } = fakeContext()
     const turn = await buildChatTurn(
       [
@@ -42,9 +46,11 @@ suite("Chat turn", () => {
     assert.deepStrictEqual([...asked[0].sources], ["workspace"])
   })
 
-  test("attached code keeps its angle brackets, with or without an image", async () => {
+  test("attached code keeps its angle brackets, with or without an image", async () => 
+{
     const code = "Attached code:\n\n```ts\nfunction first<T>(xs: T[]): T { return xs[0] }\n```"
-    for (const images of [undefined, ["data:image/png;base64,AAAA"]]) {
+    for (const images of [undefined, ["data:image/png;base64,AAAA"]]) 
+{
       const { context } = fakeContext(code)
       const turn = await buildChatTurn(
         [{ role: "user", content: "what does this do?", images }],
@@ -56,7 +62,8 @@ suite("Chat turn", () => {
     }
   })
 
-  test("history: user turns as text, replies verbatim, a feature's prompt in place of what it showed", async () => {
+  test("history: user turns as text, replies verbatim, a feature's prompt in place of what it showed", async () => 
+{
     const { context, asked } = fakeContext()
     const report = { stage: "done" as const, query: "q", threshold: 0, hits: [], nearMisses: [] }
     const turn = await buildChatTurn(
@@ -83,7 +90,8 @@ suite("Chat turn", () => {
     assert.strictEqual(asked[0].history[1].context, report)
   })
 
-  test("the composer's code blocks become fenced code", async () => {
+  test("the composer's code blocks become fenced code", async () => 
+{
     const { context } = fakeContext()
     const turn = await buildChatTurn(
       [{ role: "user", content: "<p>Explain</p><pre><code>if (a &lt; b) {}\n</code></pre>" }],

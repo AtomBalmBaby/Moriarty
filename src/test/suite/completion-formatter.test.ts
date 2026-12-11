@@ -4,14 +4,17 @@ import * as vscode from "vscode"
 
 import { CompletionFormatter } from "../../extension/completion/formatter"
 
-suite("Completion formatter", () => {
+suite("Completion formatter", () => 
+{
   let editor: vscode.TextEditor
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await vscode.commands.executeCommand("workbench.action.closeAllEditors")
   })
 
-  test("bracketed completions work correctly", async () => {
+  test("bracketed completions work correctly", async () => 
+{
     const document = await vscode.workspace.openTextDocument()
     editor = await vscode.window.showTextDocument(document)
     const completionFormatter = new CompletionFormatter(editor)
@@ -23,7 +26,8 @@ suite("Completion formatter", () => {
     assert.strictEqual(completionFormatter.format("{{\n\n\n"), "{{")
   })
 
-  test("handles brackets inside string literals", async () => {
+  test("handles brackets inside string literals", async () => 
+{
     const document = await vscode.workspace.openTextDocument()
     editor = await vscode.window.showTextDocument(document)
     const completionFormatter = new CompletionFormatter(editor)
@@ -32,7 +36,8 @@ suite("Completion formatter", () => {
     assert.strictEqual(completionFormatter.format("const str = `{ test }`;"), "const str = `{ test }`;")
   })
 
-  test("removes duplicate closing bracket", async () => {
+  test("removes duplicate closing bracket", async () => 
+{
     const document = await vscode.workspace.openTextDocument({
       content: "'')",
     })
@@ -44,7 +49,8 @@ suite("Completion formatter", () => {
     assert.strictEqual(completionFormatter.format("')"), "'")
   })
 
-  test("removes duplicate closing quote", async () => {
+  test("removes duplicate closing quote", async () => 
+{
     const document = await vscode.workspace.openTextDocument({
       content: "'word')}",
     })
@@ -56,7 +62,8 @@ suite("Completion formatter", () => {
     assert.strictEqual(completionFormatter.format("word')}"), "word")
   })
 
-  test("skips completion in the middle of the word", async () => {
+  test("skips completion in the middle of the word", async () => 
+{
     const document = await vscode.workspace.openTextDocument({
       content: "word",
     })
@@ -68,7 +75,8 @@ suite("Completion formatter", () => {
     assert.strictEqual(completionFormatter.format("word smithery!"), "")
   })
 
-  test("handles backtick quotes", async () => {
+  test("handles backtick quotes", async () => 
+{
     const document = await vscode.workspace.openTextDocument({
       content: "`template`",
     })
@@ -80,7 +88,8 @@ suite("Completion formatter", () => {
     assert.strictEqual(completionFormatter.format("template`"), "template")
   })
 
-  test("prevents duplicate lines", async () => {
+  test("prevents duplicate lines", async () => 
+{
     const document = await vscode.workspace.openTextDocument({
       content: "line1\nline2\nline3",
     })
@@ -94,7 +103,8 @@ suite("Completion formatter", () => {
     assert.strictEqual(completionFormatter.format("line2"), "")
   })
 
-  test("strips an echoed copy of the text before the cursor", async () => {
+  test("strips an echoed copy of the text before the cursor", async () => 
+{
     const document = await vscode.workspace.openTextDocument({
       content: "const x = foo(",
     })
@@ -107,7 +117,8 @@ suite("Completion formatter", () => {
     assert.strictEqual(completionFormatter.format("a, b)"), "a, b")
   })
 
-  test("strips a short echoed identifier fragment the completion spells out", async () => {
+  test("strips a short echoed identifier fragment the completion spells out", async () => 
+{
     const document = await vscode.workspace.openTextDocument({ content: "c" })
     editor = await vscode.window.showTextDocument(document)
     const position = new vscode.Position(0, 1)
@@ -119,7 +130,8 @@ suite("Completion formatter", () => {
     assert.strictEqual(formatter.format("c + 1"), "c + 1")
   })
 
-  test("keeps completions that merely resemble the next line", async () => {
+  test("keeps completions that merely resemble the next line", async () => 
+{
     const document = await vscode.workspace.openTextDocument({
       content: "\nassert.equal(add(2, 2), 4)\nassert.equal(add(3, 3), 6)",
     })
@@ -134,13 +146,16 @@ suite("Completion formatter", () => {
     assert.strictEqual(completionFormatter.format("assert.equal(add(2, 2), 4)"), "")
   })
 
-  test("calculates string similarity correctly", async () => {
+  test("calculates string similarity correctly", async () => 
+{
     const document = await vscode.workspace.openTextDocument()
     editor = await vscode.window.showTextDocument(document)
 
     // Create a test class that extends CompletionFormatter to access protected methods
-    class TestCompletionFormatter extends CompletionFormatter {
-      public testSimilarity(str1: string, str2: string): number {
+    class TestCompletionFormatter extends CompletionFormatter 
+{
+      public testSimilarity(str1: string, str2: string): number 
+{
         return this["calculateStringSimilarity"](str1, str2)
       }
     }
@@ -161,7 +176,8 @@ suite("Completion formatter", () => {
     assert.strictEqual(testFormatter.testSimilarity("test", ""), 0.0)
   })
 
-  test("removes invalid line breaks", async () => {
+  test("removes invalid line breaks", async () => 
+{
     const document = await vscode.workspace.openTextDocument({
       content: "function test() {",
     })
@@ -170,8 +186,10 @@ suite("Completion formatter", () => {
     editor.selection = new vscode.Selection(position, position)
 
     // Create a test class that extends CompletionFormatter to access protected methods
-    class TestCompletionFormatter extends CompletionFormatter {
-      public testRemoveInvalidLineBreaks(completion: string): string {
+    class TestCompletionFormatter extends CompletionFormatter 
+{
+      public testRemoveInvalidLineBreaks(completion: string): string 
+{
         this.completion = completion
         return this.removeInvalidLineBreaks().getCompletion()
       }
@@ -189,13 +207,16 @@ suite("Completion formatter", () => {
     assert.strictEqual(testFormatter.testRemoveInvalidLineBreaks("\n  return true;\n  \n"), "\n  return true;\n  \n")
   })
 
-  test("normalizes text correctly", async () => {
+  test("normalizes text correctly", async () => 
+{
     const document = await vscode.workspace.openTextDocument()
     editor = await vscode.window.showTextDocument(document)
 
     // Create a test class that extends CompletionFormatter to access protected methods
-    class TestCompletionFormatter extends CompletionFormatter {
-      public testNormalize(text: string): string {
+    class TestCompletionFormatter extends CompletionFormatter 
+{
+      public testNormalize(text: string): string 
+{
         return this["normalize"](text)
       }
     }
@@ -214,7 +235,8 @@ suite("Completion formatter", () => {
     assert.strictEqual(testFormatter.testNormalize("''' This is a comment '''"), "''' This is a comment '''")
   })
 
-  test("removes duplicate text between completion and text after cursor", async () => {
+  test("removes duplicate text between completion and text after cursor", async () => 
+{
     const document = await vscode.workspace.openTextDocument({
       content: "function test() {\n  return true;\n}",
     })
@@ -223,8 +245,10 @@ suite("Completion formatter", () => {
     editor.selection = new vscode.Selection(position, position)
 
     // Create a test class that extends CompletionFormatter to access protected methods
-    class TestCompletionFormatter extends CompletionFormatter {
-      public testRemoveDuplicateText(completion: string, textAfter: string): string {
+    class TestCompletionFormatter extends CompletionFormatter 
+{
+      public testRemoveDuplicateText(completion: string, textAfter: string): string 
+{
         this.completion = completion
         this.textAfterCursor = textAfter
         return this.removeDuplicateText().getCompletion()
@@ -252,7 +276,8 @@ suite("Completion formatter", () => {
     )
   })
 
-  test("drops a completion that rewrites the text after the cursor", async () => {
+  test("drops a completion that rewrites the text after the cursor", async () => 
+{
     const document = await vscode.workspace.openTextDocument({
       content: "  hasVotedMany: (args: SerializedHeimdallLink[]) =>",
     })
@@ -271,7 +296,8 @@ suite("Completion formatter", () => {
     )
   })
 
-  test("keeps a completion that fills the hole before the suffix", async () => {
+  test("keeps a completion that fills the hole before the suffix", async () => 
+{
     const document = await vscode.workspace.openTextDocument({
       content: "const x = foo(bar)",
     })
@@ -284,13 +310,16 @@ suite("Completion formatter", () => {
     assert.strictEqual(completionFormatter.format("b, bar)"), "b, ")
   })
 
-  test("prevents quotation completions", async () => {
+  test("prevents quotation completions", async () => 
+{
     const document = await vscode.workspace.openTextDocument()
     editor = await vscode.window.showTextDocument(document)
 
     // Create a test class that extends CompletionFormatter to access protected methods
-    class TestCompletionFormatter extends CompletionFormatter {
-      public testPreventQuotationCompletions(completion: string): string {
+    class TestCompletionFormatter extends CompletionFormatter 
+{
+      public testPreventQuotationCompletions(completion: string): string 
+{
         this.completion = completion
         return this.preventQuotationCompletions().getCompletion()
       }
@@ -314,13 +343,16 @@ suite("Completion formatter", () => {
     )
   })
 
-  test("trims whitespace from start of completion", async () => {
+  test("trims whitespace from start of completion", async () => 
+{
     const document = await vscode.workspace.openTextDocument()
     editor = await vscode.window.showTextDocument(document)
 
     // Create a test class that extends CompletionFormatter to access protected methods
-    class TestCompletionFormatter extends CompletionFormatter {
-      public testTrimStart(completion: string, cursorCharacter: number): string {
+    class TestCompletionFormatter extends CompletionFormatter 
+{
+      public testTrimStart(completion: string, cursorCharacter: number): string 
+{
         this.completion = completion
         this.cursorPosition = new vscode.Position(0, cursorCharacter)
         return this.trimStart().getCompletion()
@@ -339,7 +371,8 @@ suite("Completion formatter", () => {
     assert.strictEqual(testFormatter.testTrimStart("const x = 1;", 0), "const x = 1;")
   })
 
-  test("handles complex nested brackets and quotes", async () => {
+  test("handles complex nested brackets and quotes", async () => 
+{
     const document = await vscode.workspace.openTextDocument()
     editor = await vscode.window.showTextDocument(document)
     const completionFormatter = new CompletionFormatter(editor)
@@ -363,7 +396,8 @@ suite("Completion formatter", () => {
     )
   })
 
-  test("handles language-specific formatting", async () => {
+  test("handles language-specific formatting", async () => 
+{
     // Test JavaScript
     let document = await vscode.workspace.openTextDocument({
       language: "javascript"
@@ -389,7 +423,8 @@ suite("Completion formatter", () => {
     )
   })
 
-  test("skips similar completions", async () => {
+  test("skips similar completions", async () => 
+{
     const document = await vscode.workspace.openTextDocument({
       content: "function test() {",
     })
@@ -398,13 +433,16 @@ suite("Completion formatter", () => {
     editor.selection = new vscode.Selection(position, position)
 
     // Create a test class that extends CompletionFormatter to access protected methods
-    class TestCompletionFormatter extends CompletionFormatter {
-      public testSkipSimilarCompletions(completion: string, textAfter: string): string {
+    class TestCompletionFormatter extends CompletionFormatter 
+{
+      public testSkipSimilarCompletions(completion: string, textAfter: string): string 
+{
         this.completion = completion
 
         // For testing purposes, we'll simulate the behavior without mocking
         // Just check if the similarity is high enough to skip
-        if (this.calculateStringSimilarity(textAfter, completion) > 0.6) {
+        if (this.calculateStringSimilarity(textAfter, completion) > 0.6) 
+{
           return "";
         }
         return completion;

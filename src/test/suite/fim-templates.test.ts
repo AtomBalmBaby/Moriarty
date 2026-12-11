@@ -22,8 +22,10 @@ const args = (overrides: Partial<FimPromptTemplate> = {}): FimPromptTemplate => 
   ...overrides
 })
 
-suite("FIM templates", () => {
-  test("resolves the format from the model name when automatic", () => {
+suite("FIM templates", () => 
+{
+  test("resolves the format from the model name when automatic", () => 
+{
     const cases: [string, string][] = [
       ["codellama:7b-code", FIM_TEMPLATE_FORMAT.codellama],
       ["qwen2.5-coder:1.5b-base", FIM_TEMPLATE_FORMAT.codeqwen],
@@ -42,13 +44,15 @@ suite("FIM templates", () => {
       ["llama3:8b", FIM_TEMPLATE_FORMAT.llama],
       ["some-unknown-model", FIM_TEMPLATE_FORMAT.codellama]
     ]
-    for (const [model, expected] of cases) {
+    for (const [model, expected] of cases) 
+{
       assert.strictEqual(resolveFimFormat(model, "automatic"), expected, model)
       assert.strictEqual(resolveFimFormat(model, undefined), expected, model)
     }
   })
 
-  test("an explicit format wins over the model name", () => {
+  test("an explicit format wins over the model name", () => 
+{
     assert.strictEqual(
       resolveFimFormat("qwen2.5-coder", FIM_TEMPLATE_FORMAT.deepseek),
       FIM_TEMPLATE_FORMAT.deepseek
@@ -59,14 +63,16 @@ suite("FIM templates", () => {
     )
   })
 
-  test("custom templates still infer stop words from the model name", () => {
+  test("custom templates still infer stop words from the model name", () => 
+{
     assert.deepStrictEqual(
       getStopWords("qwen2.5-coder", FIM_TEMPLATE_FORMAT.custom),
       getStopWords("qwen2.5-coder", FIM_TEMPLATE_FORMAT.codeqwen)
     )
   })
 
-  test("renders each dialect with its own control tokens", () => {
+  test("renders each dialect with its own control tokens", () => 
+{
     assert.strictEqual(
       getFimPrompt("x", FIM_TEMPLATE_FORMAT.codellama, args()),
       "<PRE> PRE <SUF> SUF <MID>"
@@ -97,7 +103,8 @@ suite("FIM templates", () => {
     )
   })
 
-  test("places the header immediately before the prefix", () => {
+  test("places the header immediately before the prefix", () => 
+{
     const prompt = getFimPrompt(
       "x",
       FIM_TEMPLATE_FORMAT.codeqwen,
@@ -109,7 +116,8 @@ suite("FIM templates", () => {
     )
   })
 
-  test("renders context files with repo tokens for models that have them", () => {
+  test("renders context files with repo tokens for models that have them", () => 
+{
     const withContext = args({
       contextFiles: [{ name: "src/b.ts", text: "export const b = 1\n" }]
     })
@@ -130,7 +138,8 @@ suite("FIM templates", () => {
     )
   })
 
-  test("renders context files as comments for models without repo tokens", () => {
+  test("renders context files as comments for models without repo tokens", () => 
+{
     const withContext = args({
       contextFiles: [{ name: "src/b.ts", text: "export const b = 1\n" }]
     })
@@ -146,7 +155,8 @@ suite("FIM templates", () => {
     assert.ok(python.startsWith("<｜fim▁begin｜>''' File: src/b.ts '''\n"), python)
   })
 
-  test("repository-level prompt keeps the FIM markers", () => {
+  test("repository-level prompt keeps the FIM markers", () => 
+{
     const prompt = getFimTemplateRepositoryLevel(
       args({ contextFiles: [{ name: "src/b.ts", text: "b" }] })
     )
@@ -157,7 +167,8 @@ suite("FIM templates", () => {
     )
   })
 
-  test("uses a plain continuation prompt when there is no suffix", () => {
+  test("uses a plain continuation prompt when there is no suffix", () => 
+{
     const eof = args({ prefixSuffix: { prefix: "PRE", suffix: "\n  \n" } })
     assert.strictEqual(getFimPrompt("x", FIM_TEMPLATE_FORMAT.codellama, eof), "PRE")
     assert.strictEqual(getFimPrompt("x", FIM_TEMPLATE_FORMAT.deepseek, eof), "PRE")
@@ -180,7 +191,8 @@ suite("FIM templates", () => {
     )
   })
 
-  test("every control token used by a template is also a stop word", () => {
+  test("every control token used by a template is also a stop word", () => 
+{
     const formats = [
       FIM_TEMPLATE_FORMAT.codellama,
       FIM_TEMPLATE_FORMAT.deepseek,
@@ -191,14 +203,16 @@ suite("FIM templates", () => {
       FIM_TEMPLATE_FORMAT.starcoder,
       FIM_TEMPLATE_FORMAT.stableCode
     ]
-    for (const format of formats) {
+    for (const format of formats) 
+{
       const prompt = getFimPrompt("x", format, args({
         contextFiles: [{ name: "b", text: "b" }]
       }))
       const stopWords = getStopWords("x", format)
       const tokens = prompt.match(/<[^<>\s]+>|\[(?:PREFIX|SUFFIX)\]/g) || []
       assert.ok(tokens.length > 0, `${format} has no tokens`)
-      for (const token of tokens) {
+      for (const token of tokens) 
+{
         assert.ok(
           stopWords.includes(token),
           `${format}: ${token} is not a stop word`
@@ -207,7 +221,8 @@ suite("FIM templates", () => {
     }
   })
 
-  test("sends Qwen3-Coder the FIM prompt as a chat turn", () => {
+  test("sends Qwen3-Coder the FIM prompt as a chat turn", () => 
+{
     const fim = "<|fim_prefix|>PRE<|fim_suffix|>SUF<|fim_middle|>"
     assert.strictEqual(
       getFimPrompt("qwen3-coder:30b", FIM_TEMPLATE_FORMAT.automatic, args()),
@@ -248,7 +263,8 @@ suite("FIM templates", () => {
     )
   })
 
-  test("sends a chat-only FIM model's chat as the chat, never templated twice", () => {
+  test("sends a chat-only FIM model's chat as the chat, never templated twice", () => 
+{
     const messages = getFimChat("qwen3-coder", undefined, "FIM")!
     const body = (provider: string, withChat: boolean) =>
       createStreamRequestBodyFim(provider, "RENDERED", {

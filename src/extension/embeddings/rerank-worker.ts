@@ -54,12 +54,14 @@ ort.env.wasm.wasmPaths = wasmDir.endsWith("/") ? wasmDir : `${wasmDir}/`
 let session: ort.InferenceSession
 const tokenizer = new Toxe(tokenizerPath)
 
-const score = async (query: string, passages: string[]): Promise<number[]> => {
+const score = async (query: string, passages: string[]): Promise<number[]> => 
+{
   if (!passages.length) return []
   const queryIds = (await tokenizer.encodeSample(query)).slice(0, MAX_QUERY_TOKENS)
   const passageBudget = MAX_TOKENS - queryIds.length - 3
   const rows = await Promise.all(
-    passages.map(async (passage) => {
+    passages.map(async (passage) => 
+{
       const ids = (await tokenizer.encodeSample(passage)).slice(0, passageBudget)
       return [CLS_ID, ...queryIds, SEP_ID, ...ids, SEP_ID]
     })
@@ -67,8 +69,10 @@ const score = async (query: string, passages: string[]): Promise<number[]> => {
   const width = Math.max(...rows.map((row) => row.length))
   const inputIds = new BigInt64Array(rows.length * width).fill(BigInt(PAD_ID))
   const mask = new BigInt64Array(rows.length * width).fill(0n)
-  rows.forEach((row, r) => {
-    row.forEach((id, c) => {
+  rows.forEach((row, r) => 
+{
+    row.forEach((id, c) => 
+{
       inputIds[r * width + c] = BigInt(id)
       mask[r * width + c] = 1n
     })
@@ -82,20 +86,25 @@ const score = async (query: string, passages: string[]): Promise<number[]> => {
 
 const post = (reply: RerankReply) => parentPort?.postMessage(reply)
 
-const main = async () => {
-  try {
+const main = async () => 
+{
+  try 
+{
     const [loaded] = await Promise.all([
       ort.InferenceSession.create(modelPath, { executionProviders: ["wasm"] }),
       tokenizer.loadModel()
     ])
     session = loaded
     post({ ready: true })
-  } catch (error) {
+  }
+ catch (error) 
+{
     post({ ready: false, error: messageOf(error) })
     return
   }
 
-  parentPort?.on("message", (request: RerankRequest) => {
+  parentPort?.on("message", (request: RerankRequest) => 
+{
     score(request.query, request.passages)
       .then((scores) => post({ id: request.id, scores }))
       .catch((error) =>

@@ -4,14 +4,19 @@ export interface WebviewPayloadStats {
   maxBytes: number
 }
 
-export class WebviewPayloadDiagnostics {
+export class WebviewPayloadDiagnostics 
+{
   private readonly _stats = new Map<string, WebviewPayloadStats>()
 
-  public record(type: string, data: unknown): number {
+  public record(type: string, data: unknown): number 
+{
     let bytes = 0
-    try {
+    try 
+{
       bytes = Buffer.byteLength(JSON.stringify({ type, data }), "utf8")
-    } catch {
+    }
+ catch 
+{
       bytes = 0
     }
     const previous = this._stats.get(type)
@@ -23,11 +28,13 @@ export class WebviewPayloadDiagnostics {
     return bytes
   }
 
-  public snapshot(): Record<string, WebviewPayloadStats> {
+  public snapshot(): Record<string, WebviewPayloadStats> 
+{
     return Object.fromEntries(Array.from(this._stats.entries()).sort(([a], [b]) => a.localeCompare(b)))
   }
 
-  public reset(): void {
+  public reset(): void 
+{
     this._stats.clear()
   }
 }

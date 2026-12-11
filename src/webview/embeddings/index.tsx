@@ -47,7 +47,8 @@ const NumberField = ({
   max,
   error,
   onChange
-}: NumberFieldProps) => {
+}: NumberFieldProps) => 
+{
   const number = Number(value)
   const outOfRange =
     value !== "" && (!Number.isInteger(number) || number < min || number > max)
@@ -67,7 +68,8 @@ const NumberField = ({
   )
 }
 
-export const EmbeddingOptions = () => {
+export const EmbeddingOptions = () => 
+{
   const { t } = useTranslation()
   const { status, progress, update, rebuild, cancel } = useEmbeddings()
   const {
@@ -77,7 +79,8 @@ export const EmbeddingOptions = () => {
     setActiveEmbeddingsProvider
   } = useProviders()
 
-  const setting = (key: string, fallback: string) => {
+  const setting = (key: string, fallback: string) => 
+{
     const { context, setContext } = useStorageContext<string>(
       StorageType.Global,
       key
@@ -136,8 +139,10 @@ export const EmbeddingOptions = () => {
       ? Math.min(100, Math.round((progress.processed / progress.total) * 100))
       : 0
 
-  const renderIndexState = () => {
-    if (running) {
+  const renderIndexState = () => 
+{
+    if (running) 
+{
       const label =
         progress.phase === "scanning"
           ? t("embeddings-scanning")
@@ -171,7 +176,8 @@ export const EmbeddingOptions = () => {
         </>
       )
     }
-    if (progress.error) {
+    if (progress.error) 
+{
       return (
         <p className={`${styles.stateLine} ${styles.stateError}`}>
           <i className="codicon codicon-error" />
@@ -180,7 +186,8 @@ export const EmbeddingOptions = () => {
       )
     }
     if (!status) return null
-    if (!status.indexed) {
+    if (!status.indexed) 
+{
       return (
         <p className={`${styles.stateLine} ${styles.stateEmpty}`}>
           <i className="codicon codicon-circle-large-outline" />
@@ -220,8 +227,10 @@ export const EmbeddingOptions = () => {
     )
   }
 
-  const renderActions = () => {
-    if (running) {
+  const renderActions = () => 
+{
+    if (running) 
+{
       return (
         <VSCodeButton appearance="secondary" onClick={cancel}>
           <i className="codicon codicon-debug-stop" />
@@ -231,7 +240,8 @@ export const EmbeddingOptions = () => {
     }
     const disabled = !embeddingProvider
     const title = disabled ? t("embeddings-need-provider") : undefined
-    if (!status?.indexed) {
+    if (!status?.indexed) 
+{
       return (
         <VSCodeButton appearance="primary" disabled={disabled} onClick={update} title={title}>
           <i className="codicon codicon-sync" />
@@ -313,7 +323,8 @@ export const EmbeddingOptions = () => {
           <div className={styles.field}>
             <VSCodeDropdown
               value={embeddingProvider?.id || ""}
-              onChange={(e) => {
+              onChange={(e) => 
+{
                 const provider = providers[valueOf(e)]
                 if (provider) setActiveEmbeddingsProvider(provider)
               }}

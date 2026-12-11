@@ -40,7 +40,8 @@ const request = (
   token: string | undefined,
   body?: unknown
 ): Promise<{ status: number; body: Record<string, unknown>; text: string }> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const url = new URL(target)
     const req = http.request(
       {
@@ -50,15 +51,20 @@ const request = (
         method,
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), "Content-Type": "application/json" }
       },
-      (res) => {
+      (res) => 
+{
         let text = ""
         res.setEncoding("utf8")
         res.on("data", (chunk: string) => (text += chunk))
-        res.on("end", () => {
+        res.on("end", () => 
+{
           let parsed: Record<string, unknown> = {}
-          try {
+          try 
+{
             parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
-          } catch {
+          }
+ catch 
+{
             // Not JSON.
           }
           resolve({ status: res.statusCode ?? 0, body: parsed, text })
@@ -73,29 +79,34 @@ const message = (response: { body: Record<string, unknown> }): string =>
   String((response.body.error as { message?: string } | undefined)?.message ?? "")
 
 const readBody = (req: http.IncomingMessage): Promise<string> =>
-  new Promise((resolve) => {
+  new Promise((resolve) => 
+{
     let text = ""
     req.setEncoding("utf8")
     req.on("data", (chunk: string) => (text += chunk))
     req.on("end", () => resolve(text))
   })
 
-const answer = (res: http.ServerResponse, status: number, body: unknown) => {
+const answer = (res: http.ServerResponse, status: number, body: unknown) => 
+{
   const text = JSON.stringify(body)
   res.writeHead(status, { "Content-Type": "application/json" })
   res.end(text)
 }
 
 const listen = (server: http.Server): Promise<string> =>
-  new Promise((resolve) => {
-    server.listen(0, "127.0.0.1", () => {
+  new Promise((resolve) => 
+{
+    server.listen(0, "127.0.0.1", () => 
+{
       const address = server.address() as { port: number }
       resolve(`http://127.0.0.1:${address.port}`)
     })
   })
 
 /** A gateway with every bundled plugin; `audit` keeps an audit log, `token` accepts a shared token too, `demo` runs it as a demo. */
-const build = (dir: string, options: { audit?: boolean; token?: string; demo?: boolean } = {}) => {
+const build = (dir: string, options: { audit?: boolean; token?: string; demo?: boolean } = {}) => 
+{
   const config = parseGatewayConfig(
     {
       listen: { host: "127.0.0.1", port: 0 },
@@ -193,14 +204,16 @@ const DRAFT_NODE = {
   commits: { nodes: [{ commit: { statusCheckRollup: null } }] }
 }
 
-const fakeGitHub = async (): Promise<FakeGitHub> => {
+const fakeGitHub = async (): Promise<FakeGitHub> => 
+{
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
   const publicPem = publicKey.export({ type: "spki", format: "pem" }) as string
   const appId = "4242"
   const auths: string[] = []
   const queries: string[] = []
   const refuseDetail = { on: false }
-  const verifyJwt = (auth: string): boolean => {
+  const verifyJwt = (auth: string): boolean => 
+{
     const [, jwt] = auth.split(" ")
     const [header, payload, signature] = jwt.split(".")
     const verifier = createVerify("RSA-SHA256")
@@ -209,25 +222,31 @@ const fakeGitHub = async (): Promise<FakeGitHub> => {
     const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { iss: string; exp: number }
     return claims.iss === appId && claims.exp > Date.now() / 1000
   }
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => 
+{
     const auth = req.headers.authorization ?? ""
     auths.push(auth)
     const url = new URL(req.url ?? "/", "http://fake")
     const route = `${req.method} ${url.pathname}`
     // App routes take the JWT; everything else a token or an installation token.
-    if (route === "GET /api/v3/app") {
+    if (route === "GET /api/v3/app") 
+{
       return verifyJwt(auth) ? answer(res, 200, { id: 4242, slug: "acme-reviewer", name: "Acme Reviewer" }) : answer(res, 401, { message: "Bad credentials" })
     }
-    if (route === "GET /api/v3/repos/acme/widgets/installation") {
+    if (route === "GET /api/v3/repos/acme/widgets/installation") 
+{
       return verifyJwt(auth) ? answer(res, 200, { id: 99 }) : answer(res, 401, { message: "Bad credentials" })
     }
-    if (route === "POST /api/v3/app/installations/99/access_tokens") {
+    if (route === "POST /api/v3/app/installations/99/access_tokens") 
+{
       return verifyJwt(auth) ? answer(res, 201, { token: "ghs_installation", expires_at: new Date(Date.now() + 3_600_000).toISOString() }) : answer(res, 401, { message: "Bad credentials" })
     }
-    if (route === "GET /api/v3/app/installations") {
+    if (route === "GET /api/v3/app/installations") 
+{
       return verifyJwt(auth) ? answer(res, 200, [{ id: 99, account: { login: "acme" } }]) : answer(res, 401, { message: "Bad credentials" })
     }
-    if (route === "GET /api/v3/installation/repositories") {
+    if (route === "GET /api/v3/installation/repositories") 
+{
       return auth === "Bearer ghs_installation" ? answer(res, 200, { repositories: [{ full_name: "acme/widgets" }, { full_name: "acme/gadgets" }] }) : answer(res, 401, { message: "Bad credentials" })
     }
     const readable = auth === "Bearer ghp_secret" || auth === "Bearer ghs_installation"
@@ -235,14 +254,16 @@ const fakeGitHub = async (): Promise<FakeGitHub> => {
     if (route === "GET /api/v3/repos/acme/widgets") return answer(res, 200, { full_name: "acme/widgets" })
     if (route === "GET /api/v3/user") return auth === "Bearer ghp_secret" ? answer(res, 200, { login: "alice" }) : answer(res, 403, { message: "Resource not accessible by integration" })
     if (route === "GET /api/v3/repos/acme/nothere") return answer(res, 404, { message: "Not Found" })
-    if (route === "POST /api/graphql") {
+    if (route === "POST /api/graphql") 
+{
       const body = JSON.parse(await readBody(req)) as { query: string; variables: { owner: string; name: string } }
       queries.push(body.query)
       if (refuseDetail.on && body.query.includes("latestOpinionatedReviews"))
         return answer(res, 200, { data: null, errors: [{ type: "INSUFFICIENT_SCOPES", message: "Your token has not been granted the required scopes to execute this query." }] })
       if (body.variables.name !== "widgets") return answer(res, 200, { data: { repository: null }, errors: [{ message: "Could not resolve to a Repository" }] })
       // Like GraphQL, answer only what was asked for.
-      const nodes = [PULL_NODE, DRAFT_NODE].map((node) => {
+      const nodes = [PULL_NODE, DRAFT_NODE].map((node) => 
+{
         if (body.query.includes("latestOpinionatedReviews")) return node
         const { latestOpinionatedReviews, reviewRequests, baseRef, ...plain } = node
         void [latestOpinionatedReviews, reviewRequests, baseRef]
@@ -251,7 +272,8 @@ const fakeGitHub = async (): Promise<FakeGitHub> => {
       return answer(res, 200, { data: { repository: { nameWithOwner: "acme/widgets", pullRequests: { nodes } } } })
     }
     if (route === "GET /api/v3/repos/acme/widgets/pulls/7") return answer(res, 200, { body: "Retries **three** times.", changed_files: 2 })
-    if (route === "GET /api/v3/repos/acme/widgets/pulls/7/files") {
+    if (route === "GET /api/v3/repos/acme/widgets/pulls/7/files") 
+{
       return answer(res, 200, [
         { filename: "src/fetch.ts", status: "modified", additions: 30, deletions: 12, patch: "@@ -1 +1 @@\n-old\n+new" },
         { filename: "src/retry.ts", status: "added", additions: 10, deletions: 0, patch: "@@ -0,0 +1 @@\n+export const retry = 3" }
@@ -287,19 +309,23 @@ const MR_NODE = {
   headPipeline: { status: "RUNNING", path: "/acme/tools/indexer/-/pipelines/1", jobs: { nodes: [{ name: "build", status: "SUCCESS", webPath: "/acme/tools/indexer/-/jobs/1" }, { name: "test", status: "RUNNING", webPath: "/acme/tools/indexer/-/jobs/2" }] } }
 }
 
-const fakeGitLab = async (): Promise<{ url: string; close: () => void }> => {
+const fakeGitLab = async (): Promise<{ url: string; close: () => void }> => 
+{
   const project = encodeURIComponent("acme/tools/indexer")
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => 
+{
     const url = new URL(req.url ?? "/", "http://fake")
     if (req.headers.authorization !== "Bearer glpat-secret") return answer(res, 401, { message: "401 Unauthorized" })
     const route = `${req.method} ${url.pathname}`
     if (route === `GET /api/v4/projects/${project}`) return answer(res, 200, { path_with_namespace: "acme/tools/indexer" })
-    if (route === "POST /api/graphql") {
+    if (route === "POST /api/graphql") 
+{
       await readBody(req)
       return answer(res, 200, { data: { project: { fullPath: "acme/tools/indexer", mergeRequests: { nodes: [MR_NODE] } } } })
     }
     if (route === `GET /api/v4/projects/${project}/merge_requests/12`) return answer(res, 200, { description: "Uses a bigger batch." })
-    if (route === `GET /api/v4/projects/${project}/merge_requests/12/diffs`) {
+    if (route === `GET /api/v4/projects/${project}/merge_requests/12/diffs`) 
+{
       return answer(res, 200, [{ old_path: "index.ts", new_path: "indexer.ts", renamed_file: true, new_file: false, deleted_file: false, diff: "@@ -1,2 +1,3 @@\n-a\n+b\n+c\n d" }])
     }
     answer(res, 404, { message: "404 Not Found" })
@@ -310,7 +336,8 @@ const fakeGitLab = async (): Promise<{ url: string; close: () => void }> => {
 
 /* -------------------------------------------------------------------------- */
 
-suite("Plugin store", function () {
+suite("Plugin store", function () 
+{
   this.timeout(20_000)
   let server: GatewayServer
   let plugins: PluginHost
@@ -319,7 +346,8 @@ suite("Plugin store", function () {
   let dev: string
   let dir: string
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     dir = path.join(scratch, "store")
     const built = build(dir)
     server = built.server
@@ -329,12 +357,14 @@ suite("Plugin store", function () {
     url = (await server.start()).url
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await plugins.stop()
     await server.stop()
   })
 
-  test("the bundled plugins are listed, off; a developer sees only what is shared with them", async () => {
+  test("the bundled plugins are listed, off; a developer sees only what is shared with them", async () => 
+{
     const listed = await request(`${url}/twinny/v1/admin/plugins`, "GET", admin)
     assert.strictEqual(listed.status, 200)
     const ids = (listed.body.plugins as Array<{ id: string; enabled: boolean }>).map((plugin) => `${plugin.id}:${plugin.enabled}`)
@@ -347,7 +377,8 @@ suite("Plugin store", function () {
     assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/github/enable`, "POST", dev)).status, 403)
   })
 
-  test("a plugin's routes answer 409 while it is off, and its store entry survives a restart", async () => {
+  test("a plugin's routes answer 409 while it is off, and its store entry survives a restart", async () => 
+{
     const off = await request(`${url}/twinny/v1/admin/plugins/gitlab/api/`, "GET", admin)
     assert.strictEqual(off.status, 409)
     assert.match(message(off), /switched off/)
@@ -377,17 +408,20 @@ suite("Plugin store", function () {
     assert.deepStrictEqual(PluginStore.open(pluginsFileFor(path.join(dir, "keys.json"))).enabled(), [])
   })
 
-  test("unknown plugins and wrong methods are refused", async () => {
+  test("unknown plugins and wrong methods are refused", async () => 
+{
     assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/nope/enable`, "POST", admin)).status, 404)
     assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/github/enable`, "GET", admin)).status, 405)
     assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/github`, "GET", admin)).status, 404)
   })
 })
 
-suite("Plugins and the licence", function () {
+suite("Plugins and the licence", function () 
+{
   this.timeout(20_000)
 
-  test("plugins switch on only with the plugins feature, stop when the licence goes, and come back with it", async () => {
+  test("plugins switch on only with the plugins feature, stop when the licence goes, and come back with it", async () => 
+{
     const dir = path.join(scratch, "licence")
     const signing = generateSigningKeys()
     const config = parseGatewayConfig(
@@ -413,7 +447,8 @@ suite("Plugins and the licence", function () {
     const server = new GatewayServer({ config, keys, license, routes: buildRouteTable(config, readGatewaySecrets(config, {}, 1), providerRegistry), log, plugins })
     const admin = keys.create("operator", { admin: true }).key
     const url = (await server.start()).url
-    try {
+    try 
+{
       const listed = await request(`${url}/twinny/v1/admin/plugins`, "GET", admin)
       assert.strictEqual(listed.body.licensed, false)
       const refused = await request(`${url}/twinny/v1/admin/plugins/gitlab/enable`, "POST", admin)
@@ -442,14 +477,17 @@ suite("Plugins and the licence", function () {
       await request(`${url}/twinny/v1/admin/license`, "PUT", admin, { token })
       assert.ok(plugins.instance("gitlab"), "running again without anyone pressing the switch")
       assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/gitlab/api/`, "GET", admin)).status, 200)
-    } finally {
+    }
+ finally 
+{
       await plugins.stop()
       await server.stop()
     }
   })
 })
 
-suite("GitHub plugin", function () {
+suite("GitHub plugin", function () 
+{
   this.timeout(30_000)
   let server: GatewayServer
   let plugins: PluginHost
@@ -459,7 +497,8 @@ suite("GitHub plugin", function () {
   let github: FakeGitHub & { privateKey: string }
   const api = "/twinny/v1/admin/plugins/github/api"
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     dir = path.join(scratch, "github")
     const built = build(dir)
     server = built.server
@@ -473,13 +512,15 @@ suite("GitHub plugin", function () {
     assert.strictEqual((set.body.host as { baseUrl: string }).baseUrl, github.url)
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await plugins.stop()
     await server.stop()
     github.close()
   })
 
-  test("adding a repository needs a token until an App is set up, and checks it against GitHub", async () => {
+  test("adding a repository needs a token until an App is set up, and checks it against GitHub", async () => 
+{
     const noToken = await request(`${url}${api}/repos`, "POST", admin, { fullName: "acme/widgets" })
     assert.strictEqual(noToken.status, 400)
     assert.match(message(noToken), /access token/)
@@ -496,7 +537,8 @@ suite("GitHub plugin", function () {
     assert.match(message(missing), /not found/)
   })
 
-  test("a watched repository lists its open pulls in the shared shape, with no token in sight", async () => {
+  test("a watched repository lists its open pulls in the shared shape, with no token in sight", async () => 
+{
     const added = await request(`${url}${api}/repos`, "POST", admin, { fullName: " https://github.com/acme/widgets.git ".trim().replace("https://github.com/", ""), token: "ghp_secret" })
     assert.strictEqual(added.status, 201, message(added))
     const repo = added.body.repo as { id: string; fullName: string; auth: string; url: string; pulls: unknown[]; syncedAt?: string; error?: string }
@@ -545,7 +587,8 @@ suite("GitHub plugin", function () {
     assert.ok(github.auths.includes("Bearer ghp_secret"))
   })
 
-  test("the page knows who the operator is: the token's login, or a name set by hand", async () => {
+  test("the page knows who the operator is: the token's login, or a name set by hand", async () => 
+{
     const listing = await request(`${url}${api}/`, "GET", admin)
     assert.deepStrictEqual(listing.body.me, { name: "alice", detected: "alice" }, "detected from the token at sync")
 
@@ -557,11 +600,13 @@ suite("GitHub plugin", function () {
     assert.deepStrictEqual(cleared.body.me, { name: "alice", detected: "alice" })
   })
 
-  test("a host that refuses the reviewer detail is listed plainly, once, and stays that way", async () => {
+  test("a host that refuses the reviewer detail is listed plainly, once, and stays that way", async () => 
+{
     const listing = await request(`${url}${api}/`, "GET", admin)
     const [watched] = listing.body.repos as Array<{ id: string }>
     github.refuseDetail.on = true
-    try {
+    try 
+{
       github.queries.length = 0
       const synced = await request(`${url}${api}/repos/${watched.id}/sync`, "POST", admin)
       assert.strictEqual(synced.status, 200, message(synced))
@@ -575,12 +620,15 @@ suite("GitHub plugin", function () {
       github.queries.length = 0
       await request(`${url}${api}/repos/${watched.id}/sync`, "POST", admin)
       assert.deepStrictEqual(github.queries.map((query) => query.includes("latestOpinionatedReviews")), [false], "the rich query is not tried again")
-    } finally {
+    }
+ finally 
+{
       github.refuseDetail.on = false
     }
   })
 
-  test("one pull opens with its description and files", async () => {
+  test("one pull opens with its description and files", async () => 
+{
     const listing = await request(`${url}${api}/`, "GET", admin)
     const [repo] = listing.body.repos as Array<{ id: string }>
     const detail = await request(`${url}${api}/repos/${repo.id}/pulls/7`, "GET", admin)
@@ -597,7 +645,8 @@ suite("GitHub plugin", function () {
     assert.match(message(gone), /no open pull 77/)
   })
 
-  test("a GitHub App reads repositories without a token of their own", async () => {
+  test("a GitHub App reads repositories without a token of their own", async () => 
+{
     // The JWT is what GitHub expects: RS256 over header.payload, issued by the App.
     const jwt = appJwt(github.appId, github.privateKey, Date.now())
     const [header] = jwt.split(".")
@@ -651,7 +700,8 @@ suite("GitHub plugin", function () {
   })
 })
 
-suite("Sharing a plugin with developers", function () {
+suite("Sharing a plugin with developers", function () 
+{
   this.timeout(30_000)
   let server: GatewayServer
   let plugins: PluginHost
@@ -670,7 +720,8 @@ suite("Sharing a plugin with developers", function () {
   const api = `${base}/github/api`
   const share = (body: unknown, key = admin) => request(`${url}${base}/github/access`, "PUT", key, body)
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     dir = path.join(scratch, "sharing")
     shared = "shared-token-for-the-team"
     const built = build(dir, { audit: true, token: shared })
@@ -691,13 +742,15 @@ suite("Sharing a plugin with developers", function () {
     repoId = (added.body.repo as { id: string }).id
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await plugins.stop()
     await server.stop()
     github.close()
   })
 
-  test("a plugin nobody shared is closed to developers, and says who can open it", async () => {
+  test("a plugin nobody shared is closed to developers, and says who can open it", async () => 
+{
     const access = await request(`${url}${base}/github/access`, "GET", admin)
     assert.deepStrictEqual(access.body.access, { everyone: false, people: [] })
     assert.deepStrictEqual((await request(`${url}${base}`, "GET", alice)).body.plugins, [])
@@ -706,7 +759,8 @@ suite("Sharing a plugin with developers", function () {
     assert.match(message(refused), /not shared with alice/)
   })
 
-  test("shared with one person, it opens for them alone, with no word of who else may use it", async () => {
+  test("shared with one person, it opens for them alone, with no word of who else may use it", async () => 
+{
     const saved = await share({ people: [" alice ", "alice"] })
     assert.strictEqual(saved.status, 200, message(saved))
     assert.deepStrictEqual(saved.body.access, { everyone: false, people: ["alice"] })
@@ -733,7 +787,8 @@ suite("Sharing a plugin with developers", function () {
     assert.deepStrictEqual((await request(`${url}${base}`, "GET", bob)).body.plugins, [])
   })
 
-  test("VS Code lists what is shared with its developer, and every running plugin for an admin", async () => {
+  test("VS Code lists what is shared with its developer, and every running plugin for an admin", async () => 
+{
     const client = (key: string) => new RemoteInferenceProvider({ baseUrl: url, token: key })
     assert.deepStrictEqual((await client(alice).sharedPlugins()).map((plugin) => plugin.id), ["github"])
     assert.deepStrictEqual(await client(bob).sharedPlugins(), [])
@@ -741,7 +796,8 @@ suite("Sharing a plugin with developers", function () {
     await assert.rejects(client(shared).sharedPlugins(), (error: unknown) => (error as { status?: number }).status === 403)
   })
 
-  test("a developer does what the plugin names as theirs and nothing an admin does", async () => {
+  test("a developer does what the plugin names as theirs and nothing an admin does", async () => 
+{
     const adminOnly: Array<[string, string, unknown?]> = [
       ["POST", `${api}/repos`, { fullName: "acme/gadgets", token: "ghp_secret" }],
       ["PUT", `${api}/repos/${repoId}`, { autoReview: true }],
@@ -754,7 +810,8 @@ suite("Sharing a plugin with developers", function () {
       ["PUT", `${base}/github/access`, { everyone: true }],
       ["GET", `${base}/github/access`]
     ]
-    for (const [method, route, body] of adminOnly) {
+    for (const [method, route, body] of adminOnly) 
+{
       const refused = await request(`${url}${route}`, method, alice, body)
       assert.strictEqual(refused.status, 403, `${method} ${route}`)
     }
@@ -762,21 +819,24 @@ suite("Sharing a plugin with developers", function () {
     assert.strictEqual(plugins.isEnabled("github"), true)
     assert.strictEqual((await request(`${url}${api}/`, "GET", admin)).body.repos instanceof Array, true)
     // The rest of the admin API stays shut.
-    for (const route of ["usage", "keys", "audit", "license", "config", "plugins/github", "plugins/nope/api/"]) {
+    for (const route of ["usage", "keys", "audit", "license", "config", "plugins/github", "plugins/nope/api/"]) 
+{
       assert.notStrictEqual((await request(`${url}/twinny/v1/admin/${route}`, "GET", alice)).status, 200, route)
     }
     assert.strictEqual((await request(`${url}/twinny/v1/admin/keys`, "GET", alice)).status, 403)
     assert.strictEqual((await request(`${url}${base}/nope/api/`, "GET", alice)).status, 404)
   })
 
-  test("everyone lets every developer in; the shared token is never a developer", async () => {
+  test("everyone lets every developer in; the shared token is never a developer", async () => 
+{
     assert.strictEqual((await share({ everyone: true })).status, 200)
     assert.strictEqual((await request(`${url}${api}/`, "GET", bob)).status, 200)
     assert.strictEqual((await request(`${url}${base}`, "GET", shared)).status, 403)
     assert.strictEqual((await request(`${url}${api}/`, "GET", shared)).status, 403)
   })
 
-  test("each developer says who they are on the host, and nobody else's page changes", async () => {
+  test("each developer says who they are on the host, and nobody else's page changes", async () => 
+{
     const set = await request(`${url}${api}/me`, "PUT", alice, { me: "@alice-gh" })
     assert.strictEqual(set.status, 200, message(set))
     assert.deepStrictEqual(set.body.me, { name: "alice-gh" })
@@ -790,7 +850,8 @@ suite("Sharing a plugin with developers", function () {
     assert.deepStrictEqual((await request(`${url}${api}/me`, "PUT", alice, { me: "" })).body.me, {})
   })
 
-  test("what a developer changes is audited as theirs, as is every change of who may use a plugin", async () => {
+  test("what a developer changes is audited as theirs, as is every change of who may use a plugin", async () => 
+{
     await request(`${url}${api}/sync`, "POST", bob)
     const writes = audit.query({ action: "plugin.write", actor: "bob" })
     assert.ok(writes.some((entry) => entry.target === "github" && entry.details?.member === true && entry.details?.path === "sync"))
@@ -800,7 +861,8 @@ suite("Sharing a plugin with developers", function () {
     assert.deepStrictEqual(changes[1].details, { everyone: false, people: 1 })
   })
 
-  test("sharing is for admins who may write, for shareable plugins, with names that could be keys", async () => {
+  test("sharing is for admins who may write, for shareable plugins, with names that could be keys", async () => 
+{
     assert.strictEqual((await share({ everyone: false }, viewer)).status, 403, "a read-only admin cannot share")
     assert.strictEqual((await request(`${url}${base}/github/access`, "GET", viewer)).status, 200)
     const backups = await request(`${url}${base}/backups/access`, "PUT", admin, { everyone: true })
@@ -814,7 +876,8 @@ suite("Sharing a plugin with developers", function () {
     assert.strictEqual((await request(`${url}${base}/github/access/extra`, "GET", admin)).status, 404)
   })
 
-  test("the grant follows the name: a revoked key is out, a new key for the same person is in, and a restart keeps it", async () => {
+  test("the grant follows the name: a revoked key is out, a new key for the same person is in, and a restart keeps it", async () => 
+{
     assert.strictEqual((await share({ people: ["alice"] })).status, 200)
     keys.revoke("alice")
     assert.strictEqual((await request(`${url}${api}/`, "GET", alice)).status, 401)
@@ -824,7 +887,8 @@ suite("Sharing a plugin with developers", function () {
     alice = again
   })
 
-  test("a plugin switched off is gone from a developer's list and its routes say so", async () => {
+  test("a plugin switched off is gone from a developer's list and its routes say so", async () => 
+{
     await request(`${url}${base}/github/disable`, "POST", admin)
     assert.deepStrictEqual((await request(`${url}${base}`, "GET", alice)).body.plugins, [])
     assert.strictEqual((await request(`${url}${api}/`, "GET", alice)).status, 409)
@@ -837,29 +901,35 @@ suite("Sharing a plugin with developers", function () {
   })
 })
 
-suite("Sharing on a demo gateway", function () {
+suite("Sharing on a demo gateway", function () 
+{
   this.timeout(20_000)
 
-  test("a demo's guests are never developers, even when a plugin is shared with everyone", async () => {
+  test("a demo's guests are never developers, even when a plugin is shared with everyone", async () => 
+{
     const built = build(path.join(scratch, "sharing-demo"), { demo: true })
     const admin = built.keys.create("operator", { admin: true }).key
     const member = built.keys.create("alice").key
     const guest = built.keys.create(guestName("abc123")).key
     const url = (await built.server.start()).url
-    try {
+    try 
+{
       await request(`${url}/twinny/v1/admin/plugins/github/enable`, "POST", admin)
       assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/github/access`, "PUT", admin, { everyone: true })).status, 200)
       assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/github/api/`, "GET", member)).status, 200)
       assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins`, "GET", guest)).status, 403)
       assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/github/api/`, "GET", guest)).status, 403)
-    } finally {
+    }
+ finally 
+{
       await built.plugins.stop()
       await built.server.stop()
     }
   })
 })
 
-suite("GitLab plugin", function () {
+suite("GitLab plugin", function () 
+{
   this.timeout(30_000)
   let server: GatewayServer
   let plugins: PluginHost
@@ -868,7 +938,8 @@ suite("GitLab plugin", function () {
   let gitlab: { url: string; close: () => void }
   const api = "/twinny/v1/admin/plugins/gitlab/api"
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     const built = build(path.join(scratch, "gitlab"))
     server = built.server
     plugins = built.plugins
@@ -879,13 +950,15 @@ suite("GitLab plugin", function () {
     await request(`${url}${api}/settings`, "PUT", admin, { baseUrl: gitlab.url })
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await plugins.stop()
     await server.stop()
     gitlab.close()
   })
 
-  test("a project's merge requests come out in the shared shape, pipelines as checks", async () => {
+  test("a project's merge requests come out in the shared shape, pipelines as checks", async () => 
+{
     const added = await request(`${url}${api}/repos`, "POST", admin, { fullName: "acme/tools/indexer", token: "glpat-secret" })
     assert.strictEqual(added.status, 201, message(added))
     assert.ok(!added.text.includes("glpat-secret"))
@@ -915,15 +988,18 @@ suite("GitLab plugin", function () {
     assert.strictEqual(file.deletions, 1)
   })
 
-  test("a token the host refuses is reported on the project, not thrown away", async () => {
+  test("a token the host refuses is reported on the project, not thrown away", async () => 
+{
     const refused = await request(`${url}${api}/repos`, "POST", admin, { fullName: "acme/tools/other", token: "glpat-wrong" })
     assert.strictEqual(refused.status, 502)
     assert.match(message(refused), /token was refused/)
   })
 })
 
-suite("Pull-request plugin core", () => {
-  test("the store keeps tokens and settings, and forgets removed repositories", () => {
+suite("Pull-request plugin core", () => 
+{
+  test("the store keeps tokens and settings, and forgets removed repositories", () => 
+{
     const file = path.join(scratch, "core", "repos.json")
     const store = RepoStore.open(file)
     const repo = store.add({ fullName: "a/b", auth: "token", token: "t", addedAt: "2026-09-20T00:00:00Z", addedBy: "op" })
@@ -937,7 +1013,8 @@ suite("Pull-request plugin core", () => {
     assert.deepStrictEqual(RepoStore.open(file).repos(), [])
   })
 
-  test("a plugin whose host cannot be reached records the failure per repository and keeps going", async () => {
+  test("a plugin whose host cannot be reached records the failure per repository and keeps going", async () => 
+{
     const dir = path.join(scratch, "unreachable")
     fs.mkdirSync(dir, { recursive: true })
     const plugin = new PullsPlugin(
@@ -947,7 +1024,8 @@ suite("Pull-request plugin core", () => {
         repoUrl: (name) => `x://${name}`,
         hasAppAuth: () => true,
         checkRepo: async (repo) => repo.fullName,
-        listPulls: async (repo) => {
+        listPulls: async (repo) => 
+{
           if (repo.fullName === "bad/one") throw new Error("boom")
           return []
         },
@@ -970,12 +1048,15 @@ suite("Pull-request plugin core", () => {
   })
 })
 
-suite("Saved tokens", function () {
+suite("Saved tokens", function () 
+{
   this.timeout(20_000)
 
   /** A host where each token reads the repositories listed for it; any other token is refused with a 401. */
-  const forge = (grants: Map<string, string[]>): Forge => {
-    const check = async (repo: RepoRecord) => {
+  const forge = (grants: Map<string, string[]>): Forge => 
+{
+    const check = async (repo: RepoRecord) => 
+{
       const readable = repo.token ? grants.get(repo.token) : undefined
       if (!readable) await readJson(new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401 }), `Reading ${repo.fullName}`)
       if (!readable?.includes(repo.fullName)) await readJson(new Response("{}", { status: 404 }), `Reading ${repo.fullName}`)
@@ -990,7 +1071,8 @@ suite("Saved tokens", function () {
       pullContent: async () => ({ body: "", files: [], moreFiles: 0 }),
       postReview: async () => ({}),
       approvePull: async () => undefined,
-      whoAmI: async (repo) => {
+      whoAmI: async (repo) => 
+{
         if (!repo.token || !grants.has(repo.token)) await readJson(new Response("{}", { status: 401 }), "Asking who the token is")
         return `user-${repo.token}`
       },
@@ -1008,7 +1090,8 @@ suite("Saved tokens", function () {
     )
   const overview = async (plugin: PullsPlugin) =>
     (await call(plugin, "GET", "")).body as { repos: Array<{ id: string; fullName: string; tokenId?: string; tokenRefused?: boolean; error?: string }>; tokens: TokenView[] }
-  const start = (name: string, grants: Map<string, string[]>) => {
+  const start = (name: string, grants: Map<string, string[]>) => 
+{
     const dir = path.join(scratch, name)
     fs.mkdirSync(dir, { recursive: true })
     const plugin = new PullsPlugin({ dataDir: dir, log: createGatewayLog(() => undefined), fetch, now: Date.now }, () => forge(grants), 0)
@@ -1016,7 +1099,8 @@ suite("Saved tokens", function () {
     return { plugin, dir }
   }
 
-  test("tokens pasted per repository before are folded into one saved token per value, and the ids stay", () => {
+  test("tokens pasted per repository before are folded into one saved token per value, and the ids stay", () => 
+{
     const dir = path.join(scratch, "tokens-migrate")
     fs.mkdirSync(dir, { recursive: true })
     const file = path.join(dir, "repos.json")
@@ -1040,7 +1124,8 @@ suite("Saved tokens", function () {
     assert.throws(() => store.updateToken(shared!.id, { token: "other" }), /already saved/)
   })
 
-  test("a token saved once reads every repository it may, and the add form defaults to it", async () => {
+  test("a token saved once reads every repository it may, and the add form defaults to it", async () => 
+{
     const grants = new Map([["ghp_all", ["acme/a", "acme/b", "acme/c"]]])
     const { plugin } = start("tokens-shared", grants)
     const refused = await fails(plugin, "POST", "tokens", { token: "ghp_nope" })
@@ -1068,7 +1153,8 @@ suite("Saved tokens", function () {
     await plugin.stop()
   })
 
-  test("an expired token shows on every repository on it, and one replace brings them all back", async () => {
+  test("an expired token shows on every repository on it, and one replace brings them all back", async () => 
+{
     const grants = new Map([["ghp_old", ["acme/a", "acme/b"]]])
     const { plugin } = start("tokens-expire", grants)
     await call(plugin, "POST", "repos", { fullName: "acme/a", token: "ghp_old" })
@@ -1096,7 +1182,8 @@ suite("Saved tokens", function () {
     await plugin.stop()
   })
 
-  test("fine-grained tokens per repository or per organisation, and a repository moved between them", async () => {
+  test("fine-grained tokens per repository or per organisation, and a repository moved between them", async () => 
+{
     const grants = new Map([["github_pat_acme", ["acme/a", "acme/b"]], ["github_pat_beta", ["beta/x"]]])
     const { plugin } = start("tokens-fine", grants)
     const acme = ((await call(plugin, "POST", "tokens", { token: "github_pat_acme" })).body as { token: TokenView }).token
@@ -1128,7 +1215,8 @@ suite("Saved tokens", function () {
     await plugin.stop()
   })
 
-  test("a scoped token that may not say whose it is still saves; a replacement must read its repositories", async () => {
+  test("a scoped token that may not say whose it is still saves; a replacement must read its repositories", async () => 
+{
     const grants = new Map([["scoped", ["acme/a"]], ["other-account", ["beta/x"]]])
     const dir = path.join(scratch, "tokens-scoped")
     fs.mkdirSync(dir, { recursive: true })
@@ -1150,7 +1238,8 @@ suite("Saved tokens", function () {
     await plugin.stop()
   })
 
-  test("a developer never sees the saved tokens", async () => {
+  test("a developer never sees the saved tokens", async () => 
+{
     const { plugin } = start("tokens-member", new Map([["t", ["a/b"]]]))
     await call(plugin, "POST", "tokens", { token: "t" })
     const listing = await plugin.handle({ method: "GET", path: "", query: new URLSearchParams(), body: async () => ({}), principal: "dev", member: true })
@@ -1159,16 +1248,19 @@ suite("Saved tokens", function () {
   })
 })
 
-suite("Pull-request reviews", function () {
+suite("Pull-request reviews", function () 
+{
   this.timeout(20_000)
-  const scripted = (reply: string, options: { active?: () => number; fail?: boolean } = {}) => {
+  const scripted = (reply: string, options: { active?: () => number; fail?: boolean } = {}) => 
+{
     const calls: Array<{ alias: string; prompt: string }> = []
     const inference = {
       chatAliases: () => ["coder", "chat"],
       embeddingAliases: () => [],
       embed: async () => [],
       active: options.active ?? (() => 0),
-      async *chat(alias: string, messages: ChatMessage[]) {
+      async *chat(alias: string, messages: ChatMessage[]) 
+{
         calls.push({ alias, prompt: messages.map((m) => String(m.content)).join("\n") })
         if (options.fail) throw new Error("backend is down")
         for (const piece of reply.split(" ")) yield `${piece} `
@@ -1206,12 +1298,14 @@ suite("Pull-request reviews", function () {
     status: () => ({ baseUrl: "x://" })
   })
   const req = (method: string, path: string, body: Record<string, unknown> = {}) => ({ method, path, query: new URLSearchParams(), body: async () => body, principal: "op" })
-  const plugin = (dir: string, inference: PluginContext["inference"], heads: Record<number, string>) => {
+  const plugin = (dir: string, inference: PluginContext["inference"], heads: Record<number, string>) => 
+{
     fs.mkdirSync(dir, { recursive: true })
     return new PullsPlugin({ dataDir: dir, log: createGatewayLog(() => undefined), fetch, now: Date.now, inference }, forge(heads), 0)
   }
 
-  test("review now runs the gateway's chat model over the pull and keeps the answer", async () => {
+  test("review now runs the gateway's chat model over the pull and keeps the answer", async () => 
+{
     const { inference, calls } = scripted("## Summary\nFine.\n\n## Verdict\nApprove.")
     const dir = path.join(scratch, "reviews-now")
     const p = plugin(dir, inference, { 1: "aaa" })
@@ -1255,7 +1349,8 @@ suite("Pull-request reviews", function () {
     await p.stop()
   })
 
-  test("auto-review takes one pull at a time, newest first, skips drafts, waits for idle models and re-reviews moved commits", async () => {
+  test("auto-review takes one pull at a time, newest first, skips drafts, waits for idle models and re-reviews moved commits", async () => 
+{
     const { inference, calls } = scripted("LGTM")
     let active = 1
     inference.active = () => active
@@ -1296,7 +1391,8 @@ suite("Pull-request reviews", function () {
     await p.stop()
   })
 
-  test("a failed review is kept as failed with the reason, and no models means a clear refusal", async () => {
+  test("a failed review is kept as failed with the reason, and no models means a clear refusal", async () => 
+{
     const { inference } = scripted("", { fail: true })
     const dir = path.join(scratch, "reviews-fail")
     const p = plugin(dir, inference, { 1: "aaa" })
@@ -1320,7 +1416,8 @@ suite("Pull-request reviews", function () {
     await none.stop()
   })
 
-  test("a finished review can be posted to the host, and auto-post does it as a comment straight away", async () => {
+  test("a finished review can be posted to the host, and auto-post does it as a comment straight away", async () => 
+{
     const { inference } = scripted("## Summary\nOk.\n\n## Verdict\nApprove.")
     const posts: Array<{ number: number; as: string; body: string }> = []
     const dir = path.join(scratch, "reviews-post")
@@ -1332,7 +1429,8 @@ suite("Pull-request reviews", function () {
       { dataDir: dir, log: createGatewayLog(() => undefined), fetch, now: Date.now, inference, events: bus },
       () => ({
         ...forge({ 1: "aaa", 2: "bbb" })(),
-        postReview: async (_repo: { fullName: string }, pull: { number: number }, body: string, as: string) => {
+        postReview: async (_repo: { fullName: string }, pull: { number: number }, body: string, as: string) => 
+{
           posts.push({ number: pull.number, as, body })
           return { url: `x://posted/${pull.number}` }
         }
@@ -1367,7 +1465,8 @@ suite("Pull-request reviews", function () {
   })
 
 
-  test("a pull can be approved on the host without a review, and host failures come back as 502", async () => {
+  test("a pull can be approved on the host without a review, and host failures come back as 502", async () => 
+{
     const approved: number[] = []
     const dir = path.join(scratch, "approve")
     fs.mkdirSync(dir, { recursive: true })
@@ -1378,7 +1477,8 @@ suite("Pull-request reviews", function () {
       { dataDir: dir, log: createGatewayLog(() => undefined), fetch, now: Date.now, events: bus },
       () => ({
         ...forge({ 1: "aaa", 2: "bbb" })(),
-        approvePull: async (_repo: { fullName: string }, pull: { number: number }) => {
+        approvePull: async (_repo: { fullName: string }, pull: { number: number }) => 
+{
           if (pull.number === 2) throw new Error("Can not approve your own pull request")
           approved.push(pull.number)
         }
@@ -1398,14 +1498,16 @@ suite("Pull-request reviews", function () {
     await p.stop()
   })
 
-  test("the model's JSON is read leniently and labels are matched to the project's own", () => {
+  test("the model's JSON is read leniently and labels are matched to the project's own", () => 
+{
     const parsed = parseTriage("Sure! ```json\n{\"labels\": [\"BUG\", \"nope\"], \"duplicateOf\": 12, \"priority\": \"high\", \"reply\": \"Thanks.\"}\n```", ["bug", "docs"])
     assert.deepStrictEqual(parsed, { labels: ["bug"], duplicateOf: 12, priority: "high", reply: "Thanks." })
     assert.deepStrictEqual(parseTriage("{\"labels\": [], \"duplicateOf\": null, \"priority\": \"urgent\", \"reply\": \"\"}", []), { labels: [], reply: "" })
     assert.throws(() => parseTriage("no json here", []), /did not answer with JSON/)
   })
 
-  test("issues are synced, triaged on demand or in the background, and the reply and labels are posted on request", async () => {
+  test("issues are synced, triaged on demand or in the background, and the reply and labels are posted on request", async () => 
+{
     const { inference, calls } = scripted("{\"labels\": [\"bug\"], \"duplicateOf\": 7, \"priority\": \"high\", \"reply\": \"Thanks, this looks like #7; which version?\"}")
     const comments: Array<{ number: number; body: string }> = []
     const labelled: Array<{ number: number; labels: string[] }> = []
@@ -1422,11 +1524,13 @@ suite("Pull-request reviews", function () {
         listIssues: async () => [issue(7, "Crash on start"), issue(9, "Crashes when starting")],
         issueBody: async () => "It crashes.",
         listLabels: async () => ["bug", "docs"],
-        commentIssue: async (_r: unknown, number: number, body: string) => {
+        commentIssue: async (_r: unknown, number: number, body: string) => 
+{
           comments.push({ number, body })
           return { url: `x://c/${number}` }
         },
-        labelIssue: async (_r: unknown, number: number, labels: string[]) => {
+        labelIssue: async (_r: unknown, number: number, labels: string[]) => 
+{
           labelled.push({ number, labels })
         }
       }),
@@ -1469,7 +1573,8 @@ suite("Pull-request reviews", function () {
     await p.stop()
   })
 
-  test("a developer posts a review as a comment, once, and applies only the labels the model suggested", async () => {
+  test("a developer posts a review as a comment, once, and applies only the labels the model suggested", async () => 
+{
     const { inference } = scripted("{\"labels\": [\"bug\"], \"reply\": \"Which version?\"}")
     const posts: string[] = []
     const labelled: string[][] = []
@@ -1479,7 +1584,8 @@ suite("Pull-request reviews", function () {
       { dataDir: dir, log: createGatewayLog(() => undefined), fetch, now: Date.now, inference },
       () => ({
         ...forge({ 1: "aaa" })(),
-        postReview: async (_repo: unknown, pull: { number: number }, _body: string, as: string) => {
+        postReview: async (_repo: unknown, pull: { number: number }, _body: string, as: string) => 
+{
           posts.push(`${pull.number}:${as}`)
           return {}
         },
@@ -1487,7 +1593,8 @@ suite("Pull-request reviews", function () {
         issueBody: async () => "It broke.",
         listLabels: async () => ["bug", "release-blocker"],
         commentIssue: async () => ({}),
-        labelIssue: async (_repo: unknown, _number: number, labels: string[]) => {
+        labelIssue: async (_repo: unknown, _number: number, labels: string[]) => 
+{
           labelled.push(labels)
         }
       }),
@@ -1498,7 +1605,8 @@ suite("Pull-request reviews", function () {
     const repo = ((await p.handle(req("POST", "repos", { fullName: "acme/m" }))).body as { repo: { id: string } }).repo
     await dev("POST", `repos/${repo.id}/pulls/1/review`)
 
-    for (const as of ["approve", "request-changes"]) {
+    for (const as of ["approve", "request-changes"]) 
+{
       const refused = await dev("POST", `repos/${repo.id}/pulls/1/review/post`, { as }).catch((e: PluginError) => e)
       assert.ok(refused instanceof PluginError && refused.status === 403, as)
     }
@@ -1520,7 +1628,8 @@ suite("Pull-request reviews", function () {
     await p.stop()
   })
 
-  test("the prompt fits a small context: patches beyond the budget are named, not sent", () => {
+  test("the prompt fits a small context: patches beyond the budget are named, not sent", () => 
+{
     const big = "+".repeat(REVIEW_PROMPT_BUDGET)
     const messages = reviewMessages(
       {
@@ -1542,7 +1651,8 @@ suite("Pull-request reviews", function () {
     assert.match(user, /\(2 more changed files not shown\)/)
   })
 
-  test("a review the output cap cut off says so, and a finished review can be asked about", async () => {
+  test("a review the output cap cut off says so, and a finished review can be asked about", async () => 
+{
     const calls: Array<{ messages: ChatMessage[]; options: { maxTokens?: number; think?: boolean } }> = []
     let reply = "## Summary\nThis migrates the router and wraps the existing v5"
     let finish: "stop" | "length" = "length"
@@ -1551,7 +1661,8 @@ suite("Pull-request reviews", function () {
       embeddingAliases: () => [],
       embed: async () => [],
       active: () => 0,
-      async *chat(_alias: string, messages: ChatMessage[], options: { maxTokens?: number; think?: boolean; onFinish?: (reason: "stop" | "length") => void }) {
+      async *chat(_alias: string, messages: ChatMessage[], options: { maxTokens?: number; think?: boolean; onFinish?: (reason: "stop" | "length") => void }) 
+{
         calls.push({ messages, options })
         yield reply
         options.onFinish?.(finish)
@@ -1610,21 +1721,25 @@ suite("Pull-request reviews", function () {
 
 })
 
-suite("Reviews and reasoning models", () => {
-  test("inline and unclosed <think> blocks are stripped from an answer", () => {
+suite("Reviews and reasoning models", () => 
+{
+  test("inline and unclosed <think> blocks are stripped from an answer", () => 
+{
     assert.strictEqual(stripThinking("<think>hmm</think>\n## Summary\nFine."), "## Summary\nFine.")
     assert.strictEqual(stripThinking("<think>still thinking when the budget ran out"), "")
     assert.strictEqual(stripThinking("## Summary\nNo thinking here."), "## Summary\nNo thinking here.")
   })
 
-  test("a model that only reasons fails with a reason, and think:false is asked for", async () => {
+  test("a model that only reasons fails with a reason, and think:false is asked for", async () => 
+{
     let asked: { think?: boolean } = {}
     const inference = {
       chatAliases: () => ["chat"],
       embeddingAliases: () => [],
       embed: async () => [],
       active: () => 0,
-      async *chat(_alias: string, _messages: ChatMessage[], options: { think?: boolean; onReasoning?: (t: string) => void }) {
+      async *chat(_alias: string, _messages: ChatMessage[], options: { think?: boolean; onReasoning?: (t: string) => void }) 
+{
         asked = { think: options.think }
         options.onReasoning?.("Let me think about this diff very carefully...")
         yield ""

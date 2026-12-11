@@ -11,8 +11,10 @@ import {
   shouldApplyDevelopmentProviders
 } from "../../extension/providers/dev-bootstrap"
 
-suite("Development provider bootstrap", () => {
-  test("extension-host run receives an explicit valid provider fixture", () => {
+suite("Development provider bootstrap", () => 
+{
+  test("extension-host run receives an explicit valid provider fixture", () => 
+{
     const runId = process.env.TWINNY_TEST_RUN_ID
     const providerFile = process.env.TWINNY_DEV_PROVIDERS_FILE
     assert.ok(runId, "the test harness sets TWINNY_TEST_RUN_ID")
@@ -20,12 +22,14 @@ suite("Development provider bootstrap", () => {
     assert.ok(fs.existsSync(providerFile), `provider fixture exists: ${providerFile}`)
   })
 
-  test("ordinary extension-host run uses deterministic provider bootstrap", () => {
+  test("ordinary extension-host run uses deterministic provider bootstrap", () => 
+{
     assert.strictEqual(process.env.TWINNY_TEST_DETERMINISTIC, "1")
     assert.strictEqual(process.env.TWINNY_LIVE, "0")
   })
 
-  test("extension-host workspace is an isolated repository workspace", () => {
+  test("extension-host workspace is an isolated repository workspace", () => 
+{
     const folders = vscode.workspace.workspaceFolders ?? []
     const repositoryRoot = path.resolve(__dirname, "../../..")
     assert.ok(
@@ -34,7 +38,8 @@ suite("Development provider bootstrap", () => {
     )
   })
 
-  test("accepts the exported Twinny provider object format", () => {
+  test("accepts the exported Twinny provider object format", () => 
+{
     const providers = parseDevelopmentProviders(JSON.stringify({
       a: {
         id: "a",
@@ -68,7 +73,8 @@ suite("Development provider bootstrap", () => {
     assert.strictEqual(providers[1].type, "fim")
   })
 
-  test("rejects empty or invalid provider files with a helpful message", () => {
+  test("rejects empty or invalid provider files with a helpful message", () => 
+{
     assert.throws(
       () => parseDevelopmentProviders(JSON.stringify({})),
       /The development provider config is empty|Invalid development provider config/
@@ -82,7 +88,8 @@ suite("Development provider bootstrap", () => {
     )
   })
 
-  test("only applies in development or test mode and when the env file is configured", () => {
+  test("only applies in development or test mode and when the env file is configured", () => 
+{
     assert.strictEqual(
       shouldApplyDevelopmentProviders({ extensionMode: 2 }, { TWINNY_DEV_PROVIDERS_FILE: "/tmp/providers.json" }),
       true
@@ -99,7 +106,8 @@ suite("Development provider bootstrap", () => {
     assert.strictEqual(isDevelopmentHost({ extensionMode: 0 }), false)
   })
 
-  test("allows explicit test override or live-model opt-in", () => {
+  test("allows explicit test override or live-model opt-in", () => 
+{
     assert.strictEqual(
       isDevProviderOverrideEnabled({ TWINNY_DEV_PROVIDERS_OVERRIDE: "1" }),
       true
@@ -114,7 +122,8 @@ suite("Development provider bootstrap", () => {
     )
   })
 
-  test("does not probe SDK-managed ChatGPT Plan providers", async () => {
+  test("does not probe SDK-managed ChatGPT Plan providers", async () => 
+{
     await isProviderReachable({
       id: "plan",
       label: "ChatGPT Plan",

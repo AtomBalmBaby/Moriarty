@@ -1,6 +1,7 @@
 /** Small string helpers shared by the extension host and the webview. */
 
-export const kebabToSentence = (kebab: string) => {
+export const kebabToSentence = (kebab: string) => 
+{
   if (!kebab) return ""
   const words = kebab.split("-")
   words[0] = words[0].charAt(0).toUpperCase() + words[0].slice(1)
@@ -15,12 +16,14 @@ export const getLineBreakCount = (text: string) => text.split("\n").length
  */
 export const messageText = (
   message: { content?: unknown } | null | undefined
-): string => {
+): string => 
+{
   const content = message?.content
   if (typeof content === "string") return content
   if (!Array.isArray(content)) return ""
   return content
-    .map((part: unknown) => {
+    .map((part: unknown) => 
+{
       if (!part || typeof part !== "object") return ""
       if ("text" in part && typeof part.text === "string") return part.text
       if ("refusal" in part && typeof part.refusal === "string")
@@ -37,7 +40,8 @@ export const messageText = (
  */
 export const getThinkingMessage = (
   content: string
-): { thinking: string | null; message: string } => {
+): { thinking: string | null; message: string } => 
+{
   const blocks = [
     ...content.matchAll(
       /<(?:think|thinking)>([\s\S]*?)(?:<\/(?:think|thinking)>|$)/g

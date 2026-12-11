@@ -22,8 +22,8 @@ export const VERIFICATION_CAPABILITIES: Record<CriterionVerificationKind, Verifi
   source_fingerprint: { fields: SOURCE_FIELDS, identities: SOURCE_IDENTITIES },
   execution_invariant: { fields: ["kind", "invariant"], identities: [] },
   workspace_mutation: { fields: ["kind", "operation"], identities: [] },
-  command_exit_status: { fields: ["kind", "command", "exitCode", "scope", "execution"], identities: [] },
-  semantic_review: { fields: ["kind"], identities: [] }
+  command_exit_status: { fields: ["kind", "command", "exitCode", "scope", "execution"], identities: [] }
+
 }
 
 /** The capability for a stored or submitted kind, or undefined when the verifier does not implement it. */
@@ -34,7 +34,8 @@ export const capabilityOf = (kind: string): VerificationCapability | undefined =
  * A task-level contradiction the verifier can decide from the descriptors alone: `no_mutating_tool_calls` prohibits every
  * mutating tool call in the plan, so a `workspace_mutation` requirement can never be satisfied beside it.
  */
-export const contradictoryCriteria = (criteria: readonly TypedCriterion[]): { prohibition: TypedCriterion; requirement: TypedCriterion } | undefined => {
+export const contradictoryCriteria = (criteria: readonly TypedCriterion[]): { prohibition: TypedCriterion; requirement: TypedCriterion } | undefined => 
+{
   const prohibition = criteria.find((criterion) => criterion.verification.kind === "execution_invariant" && criterion.verification.invariant === "no_mutating_tool_calls")
   const requirement = criteria.find((criterion) => criterion.verification.kind === "workspace_mutation")
   return prohibition && requirement ? { prohibition, requirement } : undefined

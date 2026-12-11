@@ -99,14 +99,16 @@ const MAX_LABEL = 80
 const MAX_TOKEN_CHARS = 4096
 
 /** A token as pasted: trimmed, one line. */
-const cleanToken = (value: unknown): string => {
+const cleanToken = (value: unknown): string => 
+{
   const token = typeof value === "string" ? value.trim() : ""
   if (!token) throw new PluginError("Paste the token.", 400)
   if (token.length > MAX_TOKEN_CHARS || /\s/.test(token)) throw new PluginError("That does not look like a token: it has spaces or is far too long.", 400)
   return token
 }
 
-const cleanLabel = (value: unknown): string => {
+const cleanLabel = (value: unknown): string => 
+{
   const label = typeof value === "string" ? value.trim() : ""
   if (label.length > MAX_LABEL) throw new PluginError("That label is too long.", 400)
   return label
@@ -116,7 +118,8 @@ const cleanLabel = (value: unknown): string => {
 const MAX_USERNAME = 100
 
 /** A username as typed: trimmed, without the @; refused when too long. */
-const cleanUsername = (value: unknown): string => {
+const cleanUsername = (value: unknown): string => 
+{
   const name = typeof value === "string" ? value.trim().replace(/^@/, "") : ""
   if (name.length > MAX_USERNAME) throw new PluginError("That username is too long.", 400)
   return name
@@ -138,7 +141,8 @@ const withTimeout = (parent: AbortSignal, ms: number): AbortSignal =>
   timeoutSignal(ms, { parent, reason: () => noAnswer(ms) })
 
 /** The plugin instance both hosts run; the forge is the only difference. */
-export class PullsPlugin implements PluginInstance {
+export class PullsPlugin implements PluginInstance 
+{
   public readonly store: RepoStore
   public readonly reviews: ReviewStore
   public readonly triage: TriageStore
@@ -161,7 +165,8 @@ export class PullsPlugin implements PluginInstance {
     private readonly _intervalMs = SYNC_INTERVAL_MS,
     /** Named as the source of the events it emits. */
     private readonly _pluginId = "pulls"
-  ) {
+  ) 
+{
     this.store = RepoStore.open(path.join(_context.dataDir, "repos.json"))
     this.reviews = ReviewStore.open(path.join(_context.dataDir, "reviews.json"))
     this._reviewer = new Reviewer(this.reviews, _context.inference, _context.now)
@@ -170,9 +175,11 @@ export class PullsPlugin implements PluginInstance {
     this._forge = forge(this.store, _context)
   }
 
-  public start(): void {
+  public start(): void 
+{
     void this.syncAll().then(() => this.autoReview())
-    if (this._intervalMs > 0) {
+    if (this._intervalMs > 0) 
+{
       this._timer = setInterval(
         () => void this.syncAll().then(() => this.autoReview()),
         this._intervalMs
@@ -187,7 +194,8 @@ export class PullsPlugin implements PluginInstance {
     }
   }
 
-  public async stop(): Promise<void> {
+  public async stop(): Promise<void> 
+{
     if (this._timer) clearInterval(this._timer)
     if (this._reviewTimer) clearInterval(this._reviewTimer)
     this._stopped.abort(new Error("The plugin stopped."))
@@ -201,8 +209,10 @@ export class PullsPlugin implements PluginInstance {
    * set with `PUT me`: the token belongs to whoever set the repository
    * up, not to them.
    */
-  public me(caller?: { principal: string; member?: boolean }): { name?: string; detected?: string } {
-    if (caller?.member) {
+  public me(caller?: { principal: string; member?: boolean }): { name?: string; detected?: string } 
+{
+    if (caller?.member) 
+{
       const own = this.people()[caller.principal]
       return own ? { name: own } : {}
     }
@@ -212,14 +222,16 @@ export class PullsPlugin implements PluginInstance {
   }
 
   /** Each person's own name on the host, by key name. */
-  private people(): Record<string, string> {
+  private people(): Record<string, string> 
+{
     const people = this.store.settings().people
     if (typeof people !== "object" || people === null || Array.isArray(people)) return {}
     return Object.fromEntries(Object.entries(people).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
   }
 
   /** The alias reviews use: the setting, else the first chat alias the gateway serves. */
-  public reviewAlias(): string | undefined {
+  public reviewAlias(): string | undefined 
+{
     const set = this.store.settings().reviewAlias
     const aliases = this._reviewer.aliases()
     return typeof set === "string" && set ? set : aliases[0]
@@ -231,7 +243,8 @@ export class PullsPlugin implements PluginInstance {
    * review yet. Drafts wait until they are not. Called after each sync
    * and once a minute; a call while one runs does nothing.
    */
-  public autoReview(): Promise<void> {
+  public autoReview(): Promise<void> 
+{
     if (this._autoReviewing) return this._autoReviewing
     if (this._stopped.signal.aborted || !this._reviewer.available || !this._reviewer.idle())
       return Promise.resolve()
@@ -244,10 +257,12 @@ export class PullsPlugin implements PluginInstance {
       .filter(({ repo, pull }) => !pull.draft && !this.reviews.hasCurrent(pull, repo.id) && !this._reviewer.isReviewing(repo.id, pull.number))
       .sort((a, b) => Date.parse(b.pull.updatedAt) - Date.parse(a.pull.updatedAt))
     const next = due[0]
-    if (next) {
+    if (next) 
+{
       this._autoReviewing = this.runReview(next.repo, next.pull, alias, "auto")
         .then(() => undefined)
-        .finally(() => {
+        .finally(() => 
+{
           this._autoReviewing = undefined
         })
       return this._autoReviewing
@@ -262,13 +277,15 @@ export class PullsPlugin implements PluginInstance {
     if (!issueDue) return Promise.resolve()
     this._autoReviewing = this.runTriage(issueDue.repo, issueDue.issue, alias, "auto")
       .then(() => undefined)
-      .finally(() => {
+      .finally(() => 
+{
         this._autoReviewing = undefined
       })
     return this._autoReviewing
   }
 
-  private async runTriage(repo: RepoRecord, issue: IssueSummary, alias: string, requestedBy: string): Promise<TriageRecord> {
+  private async runTriage(repo: RepoRecord, issue: IssueSummary, alias: string, requestedBy: string): Promise<TriageRecord> 
+{
     const forge = this._forge
     if (!forge.listIssues || !forge.issueBody || !forge.listLabels) throw new PluginError("This host has no issue tracker the plugin can read.", 404)
     const signal = withTimeout(this._stopped.signal, TRIAGE_TIMEOUT_MS)
@@ -310,7 +327,8 @@ export class PullsPlugin implements PluginInstance {
     pull: PullSummary,
     alias: string,
     requestedBy: string
-  ): Promise<ReviewRecord> {
+  ): Promise<ReviewRecord> 
+{
     const signal = withTimeout(this._stopped.signal, REVIEW_TIMEOUT_MS)
     let review = await this._reviewer.review(
       {
@@ -335,11 +353,13 @@ export class PullsPlugin implements PluginInstance {
       ...(review.error ? { message: review.error } : {})
     })
     const label = `${repo.fullName}${this._forge.noun === "Merge request" ? "!" : "#"}${pull.number}`
-    if (review.status === "done" && repo.autoPost) {
+    if (review.status === "done" && repo.autoPost) 
+{
       // Straight to the host as a comment; a failure stays on the review, not on the review run.
       review = await this.postReview(repo, pull, review, "comment", "auto").catch(() => review)
     }
-    if (review.status === "done") {
+    if (review.status === "done") 
+{
       const verdict = verdictOf(review.text)
       const changes = verdict === "request changes"
       this._context.events?.emit({
@@ -351,7 +371,9 @@ export class PullsPlugin implements PluginInstance {
         url: pull.url,
         data: { repo: repo.fullName, number: pull.number, verdict, alias }
       })
-    } else {
+    }
+ else 
+{
       this._context.events?.emit({
         type: "review.failed",
         source: this._pluginId,
@@ -366,7 +388,8 @@ export class PullsPlugin implements PluginInstance {
   }
 
   /** A question about the pull's latest review, answered by the model that reviews. */
-  private async askReview(repo: RepoRecord, pull: PullSummary, question: string, requestedBy: string): Promise<ReviewRecord> {
+  private async askReview(repo: RepoRecord, pull: PullSummary, question: string, requestedBy: string): Promise<ReviewRecord> 
+{
     const alias = this.reviewAlias()
     if (!alias)
       throw new PluginError(
@@ -399,11 +422,13 @@ export class PullsPlugin implements PluginInstance {
     return review
   }
 
-  public views(): RepoView[] {
+  public views(): RepoView[] 
+{
     return this.store.repos().map((repo) => this.view(repo))
   }
 
-  private view(repo: RepoRecord): RepoView {
+  private view(repo: RepoRecord): RepoView 
+{
     const state = this._state.get(repo.id)
     return {
       id: repo.id,
@@ -421,7 +446,8 @@ export class PullsPlugin implements PluginInstance {
       issues: state?.issues ?? [],
       ...(state?.issuesError ? { issuesError: state.issuesError } : {}),
       triage: Object.fromEntries(
-        (state?.issues ?? []).flatMap((issue) => {
+        (state?.issues ?? []).flatMap((issue) => 
+{
           const brief = this.triage.brief(repo.id, issue.number)
           return brief ? [[issue.number, brief]] : []
         })
@@ -431,7 +457,8 @@ export class PullsPlugin implements PluginInstance {
       ...(state?.error ? { error: state.error } : {}),
       pulls: state?.pulls ?? [],
       reviews: Object.fromEntries(
-        (state?.pulls ?? []).flatMap((pull) => {
+        (state?.pulls ?? []).flatMap((pull) => 
+{
           const brief = this.reviews.brief(repo.id, pull)
           return brief ? [[pull.number, brief]] : []
         })
@@ -440,9 +467,11 @@ export class PullsPlugin implements PluginInstance {
   }
 
   /** The saved tokens as the page sees them: never a value. */
-  public tokenViews(): TokenView[] {
+  public tokenViews(): TokenView[] 
+{
     const repos = this.store.repos()
-    return this.store.tokens().map((token) => {
+    return this.store.tokens().map((token) => 
+{
       const users = repos.filter((repo) => repo.tokenId === token.id)
       const kind = this._forge.tokenKind?.(token.token)
       return {
@@ -464,11 +493,15 @@ export class PullsPlugin implements PluginInstance {
    * turned away; one that may read repositories but not say whose it is
    * (a scoped token) is taken at its word, and the first sync tells.
    */
-  private async checkToken(token: string): Promise<string | undefined> {
+  private async checkToken(token: string): Promise<string | undefined> 
+{
     if (!this._forge.whoAmI) return undefined
-    try {
+    try 
+{
       return await this._forge.whoAmI(tokenProbe(token), withTimeout(this._stopped.signal, REQUEST_TIMEOUT_MS))
-    } catch (error) {
+    }
+ catch (error) 
+{
       // The host refusing a pasted token is the caller's mistake, not a bad gateway.
       if (isTokenRefused(error)) throw new PluginError(messageOf(error), 400)
       return undefined
@@ -476,20 +509,25 @@ export class PullsPlugin implements PluginInstance {
   }
 
   /** Syncs every repository, one after another; a second call while one runs waits for it. */
-  public syncAll(): Promise<void> {
+  public syncAll(): Promise<void> 
+{
     if (this._syncing) return this._syncing
-    this._syncing = (async () => {
-      for (const repo of this.store.repos()) {
+    this._syncing = (async () => 
+{
+      for (const repo of this.store.repos()) 
+{
         if (this._stopped.signal.aborted) return
         await this.syncOne(repo)
       }
-    })().finally(() => {
+    })().finally(() => 
+{
       this._syncing = undefined
     })
     return this._syncing
   }
 
-  public async syncOne(repo: RepoRecord): Promise<void> {
+  public async syncOne(repo: RepoRecord): Promise<void> 
+{
     const state: SyncState = this._state.get(repo.id) ?? {
       syncing: false,
       pulls: []
@@ -497,7 +535,8 @@ export class PullsPlugin implements PluginInstance {
     if (state.syncing) return
     state.syncing = true
     this._state.set(repo.id, state)
-    try {
+    try 
+{
       const pulls = await this._forge.listPulls(
         repo,
         withTimeout(this._stopped.signal, REQUEST_TIMEOUT_MS)
@@ -510,21 +549,28 @@ export class PullsPlugin implements PluginInstance {
       delete state.error
       delete state.refused
       if (before) this.announce(repo, before, state.pulls)
-      if (!this._detectedMe && repo.auth === "token" && this._forge.whoAmI) {
+      if (!this._detectedMe && repo.auth === "token" && this._forge.whoAmI) 
+{
         // Best effort: a token that cannot say who it is changes nothing.
         this._detectedMe = await this._forge.whoAmI(repo, withTimeout(this._stopped.signal, REQUEST_TIMEOUT_MS)).catch(() => undefined)
       }
-      if (this._forge.listIssues) {
-        try {
+      if (this._forge.listIssues) 
+{
+        try 
+{
           state.issues = (await this._forge.listIssues(repo, withTimeout(this._stopped.signal, REQUEST_TIMEOUT_MS)))
             .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
             .slice(0, MAX_PULLS_PER_REPO)
           delete state.issuesError
-        } catch (error) {
+        }
+ catch (error) 
+{
           state.issuesError = messageOf(error)
         }
       }
-    } catch (error) {
+    }
+ catch (error) 
+{
       state.error = messageOf(error)
       if (isTokenRefused(error)) state.refused = true
       this._context.log.warn({
@@ -532,14 +578,18 @@ export class PullsPlugin implements PluginInstance {
         reason: repo.fullName,
         message: state.error
       })
-    } finally {
+    }
+ finally 
+{
       state.syncing = false
     }
   }
 
-  public async handle(request: PluginRequest): Promise<PluginResponse> {
+  public async handle(request: PluginRequest): Promise<PluginResponse> 
+{
     const { method, path: route } = request
-    if (route === "") {
+    if (route === "") 
+{
       if (method !== "GET") return notFound()
       return json({
         repos: this.views(),
@@ -557,11 +607,13 @@ export class PullsPlugin implements PluginInstance {
         }
       })
     }
-    if (route === "sync" && method === "POST") {
+    if (route === "sync" && method === "POST") 
+{
       await this.syncAll()
       return json({ repos: this.views() })
     }
-    if (route === "me" && method === "PUT") {
+    if (route === "me" && method === "PUT") 
+{
       if (!request.member) throw new PluginError("Admins share one name on the host: set it with PUT settings { me }.", 400)
       const name = cleanUsername((await request.body()).me)
       const others = Object.fromEntries(Object.entries(this.people()).filter(([person]) => person !== request.principal))
@@ -571,10 +623,12 @@ export class PullsPlugin implements PluginInstance {
     if (route === "repos" && method === "POST") return this.addRepo(request)
     if (route === "tokens" && method === "POST") return this.addToken(request)
     const tokenMatch = /^tokens\/([0-9a-f]{8})(\/repos)?$/.exec(route)
-    if (tokenMatch) {
+    if (tokenMatch) 
+{
       const saved = this.store.token(tokenMatch[1])
       if (!saved) return notFound("No such token.")
-      if (tokenMatch[2] && method === "GET") {
+      if (tokenMatch[2] && method === "GET") 
+{
         if (!this._forge.listRepos) throw new PluginError("This host cannot list what a token reads.", 400)
         const names = await this._forge.listRepos(saved.token, withTimeout(this._stopped.signal, REQUEST_TIMEOUT_MS))
         const watched = new Set(this.store.repos().map((repo) => repo.fullName.toLowerCase()))
@@ -582,7 +636,8 @@ export class PullsPlugin implements PluginInstance {
       }
       if (tokenMatch[2]) return notFound()
       if (method === "PUT") return this.updateToken(request, saved.id)
-      if (method === "DELETE") {
+      if (method === "DELETE") 
+{
         this.store.removeToken(saved.id)
         this._context.log.info({ event: "plugin.token-removed", key: request.principal, reason: saved.label ?? saved.id })
         return json({ tokens: this.tokenViews() })
@@ -590,11 +645,13 @@ export class PullsPlugin implements PluginInstance {
       return notFound()
     }
     const repoMatch = /^repos\/([0-9a-f]{8})(?:\/(.*))?$/.exec(route)
-    if (repoMatch) {
+    if (repoMatch) 
+{
       const repo = this.store.get(repoMatch[1])
       if (!repo) return notFound("No such repository.")
       const rest = repoMatch[2] ?? ""
-      if (rest === "" && method === "PUT") {
+      if (rest === "" && method === "PUT") 
+{
         const body = await request.body()
         if ("tokenId" in body) return this.moveRepo(request, repo, body.tokenId)
         if (typeof body.autoReview !== "boolean" && typeof body.autoPost !== "boolean" && typeof body.autoTriage !== "boolean")
@@ -613,31 +670,37 @@ export class PullsPlugin implements PluginInstance {
         return json({ repo: this.view(updated) })
       }
       const issueMatch = /^issues\/([1-9][0-9]{0,8})(\/triage(?:\/post)?)?$/.exec(rest)
-      if (issueMatch) {
+      if (issueMatch) 
+{
         const number = Number(issueMatch[1])
         const issue = (this._state.get(repo.id)?.issues ?? []).find((entry) => entry.number === number)
         if (!issue) return notFound(`${repo.fullName} has no open issue ${number}.`)
-        if (issueMatch[2] === undefined && method === "GET") {
+        if (issueMatch[2] === undefined && method === "GET") 
+{
           const body = this._forge.issueBody ? await this._forge.issueBody(repo, number, withTimeout(this._stopped.signal, REQUEST_TIMEOUT_MS)) : ""
           return json({ issue, body, triage: this.triage.latest(repo.id, number) ?? null, triaging: this._triager.isTriaging(repo.id, number) })
         }
-        if (issueMatch[2] === "/triage" && method === "POST") {
+        if (issueMatch[2] === "/triage" && method === "POST") 
+{
           const alias = this.reviewAlias()
           if (!alias) throw new PluginError("The gateway serves no chat model, so nothing can triage.", 503)
           return json({ triage: await this.runTriage(repo, issue, alias, request.principal) })
         }
-        if (issueMatch[2] === "/triage/post" && method === "POST") {
+        if (issueMatch[2] === "/triage/post" && method === "POST") 
+{
           const body = await request.body()
           const record = this.triage.latest(repo.id, number)
           if (!record || record.status !== "done") throw new PluginError("There is no finished triage to post.", 409)
           const signal = withTimeout(this._stopped.signal, REQUEST_TIMEOUT_MS)
           let updated: TriageRecord = { ...record }
-          if (body.reply !== false && record.reply && this._forge.commentIssue) {
+          if (body.reply !== false && record.reply && this._forge.commentIssue) 
+{
             const text = typeof body.replyText === "string" && body.replyText.trim() ? body.replyText.trim() : record.reply
             await this._forge.commentIssue(repo, number, `${text}\n\n---\n_Triaged by twinny-server with \`${record.alias}\`._`, signal)
             updated = { ...updated, reply: text, repliedAt: new Date(this._context.now()).toISOString() }
           }
-          if (body.labels !== false && record.labels.length && this._forge.labelIssue) {
+          if (body.labels !== false && record.labels.length && this._forge.labelIssue) 
+{
             const chosen = Array.isArray(body.labelNames) ? body.labelNames.filter((l): l is string => typeof l === "string") : record.labels
             // A developer applies the model's suggestions, not labels of their own that may drive the host's automation.
             const labels = request.member ? chosen.filter((label) => record.labels.includes(label)) : chosen
@@ -651,7 +714,8 @@ export class PullsPlugin implements PluginInstance {
         }
         return notFound()
       }
-      if (rest === "" && method === "DELETE") {
+      if (rest === "" && method === "DELETE") 
+{
         this.store.remove(repo.id)
         this._state.delete(repo.id)
         this.reviews.forgetRepo(repo.id)
@@ -663,12 +727,14 @@ export class PullsPlugin implements PluginInstance {
         })
         return json({ id: repo.id, status: "removed" })
       }
-      if (rest === "sync" && method === "POST") {
+      if (rest === "sync" && method === "POST") 
+{
         await this.syncOne(repo)
         return json({ repo: this.view(repo) })
       }
       const pullMatch = /^pulls\/([1-9][0-9]{0,8})(\/review(?:\/post|\/ask)?|\/approve)?$/.exec(rest)
-      if (pullMatch) {
+      if (pullMatch) 
+{
         const number = Number(pullMatch[1])
         const wantsReview = pullMatch[2] === "/review"
         const wantsPost = pullMatch[2] === "/review/post"
@@ -676,12 +742,14 @@ export class PullsPlugin implements PluginInstance {
         const wantsApprove = pullMatch[2] === "/approve"
         if (wantsReview || wantsPost || wantsAsk || wantsApprove ? method !== "POST" : method !== "GET") return notFound()
         let pull = this.pull(repo.id, number)
-        if (!pull) {
+        if (!pull) 
+{
           await this.syncOne(repo)
           pull = this.pull(repo.id, number)
         }
         if (!pull) return notFound(`${repo.fullName} has no open pull ${number}.`)
-        if (wantsPost) {
+        if (wantsPost) 
+{
           const body = await request.body()
           const as: ReviewPostAs = body.as === "request-changes" || body.as === "approve" ? body.as : "comment"
           const review = this.reviews.latest(repo.id, number)
@@ -692,18 +760,21 @@ export class PullsPlugin implements PluginInstance {
           const posted = await this.postReview(repo, pull, review, as, request.principal)
           return json({ review: posted })
         }
-        if (wantsApprove) {
+        if (wantsApprove) 
+{
           await this.approvePull(repo, pull, request.principal)
           await this.syncOne(repo)
           return json({ pull: this.pull(repo.id, number) ?? pull })
         }
-        if (wantsAsk) {
+        if (wantsAsk) 
+{
           const body = await request.body()
           const question = typeof body.question === "string" ? body.question : ""
           const review = await this.askReview(repo, pull, question, request.principal)
           return json({ review })
         }
-        if (wantsReview) {
+        if (wantsReview) 
+{
           const alias = this.reviewAlias()
           if (!alias)
             throw new PluginError(
@@ -731,22 +802,26 @@ export class PullsPlugin implements PluginInstance {
       }
       return notFound()
     }
-    if (route === "settings" && method === "PUT") {
+    if (route === "settings" && method === "PUT") 
+{
       const body = await request.body()
       const settings = this.store.settings()
       let hostChanged = false
-      if ("baseUrl" in body) {
+      if ("baseUrl" in body) 
+{
         const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : ""
         if (baseUrl) settings.baseUrl = cleanBaseUrl(baseUrl)
         else delete settings.baseUrl
         hostChanged = true
       }
-      if ("me" in body) {
+      if ("me" in body) 
+{
         const me = cleanUsername(body.me)
         if (me) settings.me = me
         else delete settings.me
       }
-      if ("reviewAlias" in body) {
+      if ("reviewAlias" in body) 
+{
         const alias = typeof body.reviewAlias === "string" ? body.reviewAlias.trim() : ""
         if (alias && !this._reviewer.aliases().includes(alias))
           throw new PluginError(`No chat model is served as "${alias}".`, 400)
@@ -754,7 +829,8 @@ export class PullsPlugin implements PluginInstance {
         else delete settings.reviewAlias
       }
       this.store.setSettings(settings)
-      if (hostChanged) {
+      if (hostChanged) 
+{
         this._state.clear()
         void this.syncAll()
       }
@@ -774,13 +850,16 @@ export class PullsPlugin implements PluginInstance {
   }
 
   /** After a sync: what is new and what started failing, for whoever listens. */
-  private announce(repo: RepoRecord, before: PullSummary[], after: PullSummary[]): void {
+  private announce(repo: RepoRecord, before: PullSummary[], after: PullSummary[]): void 
+{
     const events = this._context.events
     if (!events) return
     const hash = this._forge.noun === "Merge request" ? "!" : "#"
-    for (const pull of after) {
+    for (const pull of after) 
+{
       const old = before.find((entry) => entry.number === pull.number)
-      if (!old) {
+      if (!old) 
+{
         events.emit({
           type: "pull.opened",
           source: this._pluginId,
@@ -790,7 +869,9 @@ export class PullsPlugin implements PluginInstance {
           url: pull.url,
           data: { repo: repo.fullName, number: pull.number }
         })
-      } else if (pull.checks === "failure" && old.checks !== "failure") {
+      }
+ else if (pull.checks === "failure" && old.checks !== "failure") 
+{
         const failing = pull.checkRuns.filter((check) => check.state === "failure").map((check) => check.name)
         events.emit({
           type: "pull.checks-failed",
@@ -806,10 +887,12 @@ export class PullsPlugin implements PluginInstance {
   }
 
   /** Sends a finished review to the host and remembers where it went. */
-  private async postReview(repo: RepoRecord, pull: PullSummary, review: ReviewRecord, as: ReviewPostAs, by: string): Promise<ReviewRecord> {
+  private async postReview(repo: RepoRecord, pull: PullSummary, review: ReviewRecord, as: ReviewPostAs, by: string): Promise<ReviewRecord> 
+{
     const hash = this._forge.noun === "Merge request" ? "!" : "#"
     const body = `${review.text.trim()}\n\n---\n_Reviewed by twinny-server with \`${review.alias}\`${review.headSha ? ` at ${review.headSha.slice(0, 7)}` : ""}._`
-    try {
+    try 
+{
       const posted = await this._forge.postReview(repo, pull, body, as, withTimeout(this._stopped.signal, REQUEST_TIMEOUT_MS))
       const updated: ReviewRecord = { ...review, postedAt: new Date(this._context.now()).toISOString(), postedAs: as, postedBy: by, ...(posted.url ? { postedUrl: posted.url } : {}) }
       this.reviews.put(updated)
@@ -824,7 +907,9 @@ export class PullsPlugin implements PluginInstance {
         data: { repo: repo.fullName, number: pull.number, as }
       })
       return updated
-    } catch (error) {
+    }
+ catch (error) 
+{
       const message = messageOf(error)
       this._context.log.warn({ event: "plugin.review-post-failed", key: by, reason: `${repo.fullName}${hash}${pull.number}`, message })
       throw error instanceof PluginError ? error : new PluginError(`Posting to the host failed: ${message}`, 502)
@@ -832,11 +917,15 @@ export class PullsPlugin implements PluginInstance {
   }
 
   /** Approves the pull on the host, with no review text. */
-  private async approvePull(repo: RepoRecord, pull: PullSummary, by: string): Promise<void> {
+  private async approvePull(repo: RepoRecord, pull: PullSummary, by: string): Promise<void> 
+{
     const label = `${repo.fullName}${this._forge.noun === "Merge request" ? "!" : "#"}${pull.number}`
-    try {
+    try 
+{
       await this._forge.approvePull(repo, pull, withTimeout(this._stopped.signal, REQUEST_TIMEOUT_MS))
-    } catch (error) {
+    }
+ catch (error) 
+{
       const message = messageOf(error)
       this._context.log.warn({ event: "plugin.approve-failed", key: by, reason: label, message })
       throw error instanceof PluginError ? error : new PluginError(`Approving on the host failed: ${message}`, 502)
@@ -853,11 +942,13 @@ export class PullsPlugin implements PluginInstance {
     })
   }
 
-  private pull(repoId: string, number: number): PullSummary | undefined {
+  private pull(repoId: string, number: number): PullSummary | undefined 
+{
     return this._state.get(repoId)?.pulls.find((pull) => pull.number === number)
   }
 
-  private async addRepo(request: PluginRequest): Promise<PluginResponse> {
+  private async addRepo(request: PluginRequest): Promise<PluginResponse> 
+{
     const body = await request.body()
     const fullName =
       typeof body.fullName === "string"
@@ -875,7 +966,8 @@ export class PullsPlugin implements PluginInstance {
     if (tokenId && !this.store.token(tokenId)) throw new PluginError("No such token.", 404)
     // Nothing named: the one saved token is the obvious choice; with several, which is the caller's to say.
     const saved = this.store.tokens()
-    if (!pasted && !tokenId && !this._forge.hasAppAuth()) {
+    if (!pasted && !tokenId && !this._forge.hasAppAuth()) 
+{
       if (saved.length === 1) tokenId = saved[0].id
       else
         throw new PluginError(
@@ -898,7 +990,8 @@ export class PullsPlugin implements PluginInstance {
     )
     if (canonical !== fullName && this.store.byName(canonical))
       throw new PluginError(`${canonical} is already watched.`, 409)
-    if (pasted) {
+    if (pasted) 
+{
       // Saved only once it has read something; the same value pasted again is the token already saved.
       const { token, existed } = this.store.addToken({ token: pasted, addedAt: candidate.addedAt, addedBy: request.principal })
       tokenId = token.id
@@ -921,7 +1014,8 @@ export class PullsPlugin implements PluginInstance {
   }
 
   /** Switches the token a repository reads with, once the new one reads it; null reads through the app. */
-  private async moveRepo(request: PluginRequest, repo: RepoRecord, tokenId: unknown): Promise<PluginResponse> {
+  private async moveRepo(request: PluginRequest, repo: RepoRecord, tokenId: unknown): Promise<PluginResponse> 
+{
     if (tokenId !== null && typeof tokenId !== "string") throw new PluginError("Send { tokenId } as a saved token's id, or null for the app.", 400)
     if (tokenId === null && !this._forge.hasAppAuth()) throw new PluginError("There is no app to read through: choose a token.", 400)
     const token = tokenId === null ? undefined : this.store.token(tokenId)
@@ -937,7 +1031,8 @@ export class PullsPlugin implements PluginInstance {
     return json({ repo: this.view(updated) })
   }
 
-  private async addToken(request: PluginRequest): Promise<PluginResponse> {
+  private async addToken(request: PluginRequest): Promise<PluginResponse> 
+{
     const body = await request.body()
     const value = cleanToken(body.token)
     const label = cleanLabel(body.label)
@@ -957,17 +1052,20 @@ export class PullsPlugin implements PluginInstance {
    * A label, or a new value for every repository on the token: the value
    * is checked with the host first, then each repository syncs with it.
    */
-  private async updateToken(request: PluginRequest, id: string): Promise<PluginResponse> {
+  private async updateToken(request: PluginRequest, id: string): Promise<PluginResponse> 
+{
     const body = await request.body()
     if (!("token" in body) && !("label" in body)) throw new PluginError("Send { token } and/or { label }.", 400)
     const value = "token" in body ? cleanToken(body.token) : undefined
     const label = "label" in body ? cleanLabel(body.label) : undefined
     const login = value ? await this.checkToken(value) : undefined
-    if (value) {
+    if (value) 
+{
       // The value must read what it is about to be used for: one repository on it proves that before all move.
       const [first] = this.store.usersOf(id)
       if (first)
-        await this._forge.checkRepo({ ...first, token: value }, withTimeout(this._stopped.signal, REQUEST_TIMEOUT_MS)).catch((error: unknown) => {
+        await this._forge.checkRepo({ ...first, token: value }, withTimeout(this._stopped.signal, REQUEST_TIMEOUT_MS)).catch((error: unknown) => 
+{
           throw new PluginError(`Not replaced: ${messageOf(error)}`, isTokenRefused(error) ? 400 : 409)
         })
     }
@@ -976,28 +1074,34 @@ export class PullsPlugin implements PluginInstance {
       ...(login ? { login } : {}),
       ...(label !== undefined ? { label } : {})
     })
-    if (value) {
+    if (value) 
+{
       const users = this.store.usersOf(id)
       this._context.log.info({ event: "plugin.token-replaced", key: request.principal, reason: `${token.label ?? token.id} for ${users.length} repositories` })
-      for (const repo of users) {
+      for (const repo of users) 
+{
         const state = this._state.get(repo.id)
         if (state) delete state.refused
       }
       // Whoever the old token said it was may not be who the new one is.
       this._detectedMe = undefined
-      void (async () => {
-        for (const repo of users) {
+      void (async () => 
+{
+        for (const repo of users) 
+{
           if (this._stopped.signal.aborted) return
           await this.syncOne(repo)
         }
       })()
-    } else this._context.log.info({ event: "plugin.token-labelled", key: request.principal, reason: `${token.id}: ${token.label ?? ""}` })
+    }
+ else this._context.log.info({ event: "plugin.token-labelled", key: request.principal, reason: `${token.id}: ${token.label ?? ""}` })
     return json({ token: this.tokenViews().find((view) => view.id === id), repos: this.views() })
   }
 }
 
 /** The verdict line of a review, lower-cased: "approve", "request changes", "comment", or nothing found. */
-export const verdictOf = (text: string): string | undefined => {
+export const verdictOf = (text: string): string | undefined => 
+{
   const section = /##\s*Verdict\s*\n+([^\n]+)/i.exec(text)?.[1] ?? ""
   const line = section.replace(/[*_`]/g, "").trim().toLowerCase()
   if (line.startsWith("approve")) return "approve"
@@ -1007,7 +1111,8 @@ export const verdictOf = (text: string): string | undefined => {
 }
 
 /** The summary section of a review, one paragraph, for a notification. */
-export const summaryOf = (text: string): string => {
+export const summaryOf = (text: string): string => 
+{
   const section = /##\s*Summary\s*\n+([\s\S]*?)(?:\n##|$)/i.exec(text)?.[1] ?? ""
   return section.replace(/\s+/g, " ").trim().slice(0, 400)
 }

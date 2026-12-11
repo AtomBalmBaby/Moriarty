@@ -23,44 +23,54 @@ import { GatewayServer } from "../../gateway/server"
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-team-plugins-test-"))
 
-class MemoryMemento implements Memento {
+class MemoryMemento implements Memento 
+{
   private readonly _values = new Map<string, unknown>()
-  keys() {
+  keys() 
+{
     return [...this._values.keys()]
   }
-  get<T>(key: string, fallback?: T): T | undefined {
+  get<T>(key: string, fallback?: T): T | undefined 
+{
     return this._values.has(key) ? (this._values.get(key) as T) : fallback
   }
-  async update(key: string, value: unknown) {
+  async update(key: string, value: unknown) 
+{
     this._values.set(key, value)
   }
 }
 
-class RecordingUi implements TeamPluginsUi {
+class RecordingUi implements TeamPluginsUi 
+{
   public opened: string[] = []
   public notices: string[] = []
   public answer: string | undefined
   public github: string | undefined = "rj-macarthy"
-  openExternal(target: Uri) {
+  openExternal(target: Uri) 
+{
     this.opened.push(target.toString(true))
     return Promise.resolve(true)
   }
-  notify(message: string) {
+  notify(message: string) 
+{
     this.notices.push(message)
     return Promise.resolve(this.answer)
   }
-  names() {
+  names() 
+{
     return Promise.resolve(this.github ? { github: this.github } : {})
   }
 }
 
 const post = (url: string, body: unknown): Promise<{ status: number; body: Record<string, unknown> }> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const target = new URL(url)
     const payload = JSON.stringify(body)
     const req = http.request(
       { host: target.hostname, port: target.port, path: target.pathname, method: "POST", headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) } },
-      (res) => {
+      (res) => 
+{
         let text = ""
         res.setEncoding("utf8")
         res.on("data", (chunk: string) => (text += chunk))
@@ -71,7 +81,8 @@ const post = (url: string, body: unknown): Promise<{ status: number; body: Recor
     req.end(payload)
   })
 
-suite("Team plugins in VS Code", function () {
+suite("Team plugins in VS Code", function () 
+{
   this.timeout(20_000)
   const dir = path.join(scratch, "gateway")
   let server: GatewayServer
@@ -81,14 +92,16 @@ suite("Team plugins in VS Code", function () {
   let alice: string
   const services: TeamPlugins[] = []
 
-  const serviceFor = (token: string | undefined, state = new MemoryMemento(), ui = new RecordingUi()) => {
+  const serviceFor = (token: string | undefined, state = new MemoryMemento(), ui = new RecordingUi()) => 
+{
     const context = { globalState: state } as unknown as ExtensionContext
     const service = new TeamPlugins(context, async () => (token ? { url, token } : undefined), ui)
     services.push(service)
     return { service, ui, state }
   }
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     const config = parseGatewayConfig(
       {
         listen: { host: "127.0.0.1", port: 0 },
@@ -111,19 +124,22 @@ suite("Team plugins in VS Code", function () {
     plugins.enable("github")
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     for (const service of services) service.dispose()
     await plugins.stop()
     await server.stop()
   })
 
-  test("names read as a sentence", () => {
+  test("names read as a sentence", () => 
+{
     assert.strictEqual(listNames(["GitHub"]), "GitHub")
     assert.strictEqual(listNames(["GitHub", "GitLab"]), "GitHub and GitLab")
     assert.strictEqual(listNames(["GitHub", "GitLab", "Gitea"]), "GitHub, GitLab and Gitea")
   })
 
-  test("nothing shared: an empty list and no notice; shared: listed and announced once", async () => {
+  test("nothing shared: an empty list and no notice; shared: listed and announced once", async () => 
+{
     const { service, ui, state } = serviceFor(alice)
     await service.refresh(true)
     assert.deepStrictEqual(service.status(), { available: true, sharedToken: false, admin: false, gateway: url, plugins: [] })
@@ -144,7 +160,8 @@ suite("Team plugins in VS Code", function () {
     plugins.setAccess("github", { people: [] })
   })
 
-  test("the notice's Open lands on the plugin, signed in, and the link opens once", async () => {
+  test("the notice's Open lands on the plugin, signed in, and the link opens once", async () => 
+{
     plugins.setAccess("github", { everyone: true })
     const ui = new RecordingUi()
     ui.answer = "Open"
@@ -167,7 +184,8 @@ suite("Team plugins in VS Code", function () {
     plugins.setAccess("github", { people: [] })
   })
 
-  test("an admin sees the running plugins and is never announced to", async () => {
+  test("an admin sees the running plugins and is never announced to", async () => 
+{
     const { service, ui } = serviceFor(admin)
     await service.refresh(true)
     assert.strictEqual(service.status().admin, true)
@@ -178,7 +196,8 @@ suite("Team plugins in VS Code", function () {
     assert.match(ui.opened[0], /\/admin#link=[0-9a-f]{64}$/, "a name that could not be a login is left out")
   })
 
-  test("no team, or the shared token: nothing to open and nothing asked of the gateway", async () => {
+  test("no team, or the shared token: nothing to open and nothing asked of the gateway", async () => 
+{
     const none = serviceFor(undefined)
     await none.service.refresh(true)
     assert.strictEqual(none.service.status().available, false)

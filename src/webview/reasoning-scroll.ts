@@ -4,7 +4,8 @@ export const reasoningScrollTarget = (
   previousScrollHeight: number,
   clientHeight: number,
   following: boolean
-): number => {
+): number => 
+{
   if (!following) return scrollTop
   const heightGrowth = scrollHeight - previousScrollHeight
   if (heightGrowth <= 0) return scrollTop

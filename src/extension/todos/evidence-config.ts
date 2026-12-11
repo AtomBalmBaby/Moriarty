@@ -69,9 +69,11 @@ const outOfRange = (key: string, value: number, bounds: { min: number; max: numb
 const BYTE_BOUNDS = { maxProjectBytes: { min: POLICY_BOUNDS.minProjectBytes, max: POLICY_BOUNDS.maxProjectBytes }, maxBlobBytes: { min: POLICY_BOUNDS.minBlobBytes, max: POLICY_BOUNDS.maxBlobBytes } }
 
 /** One actionable line per problem: what was read, what was expected, and where it has to sit. */
-const validateStorage = (storage: Record<string, unknown>, file: string): InvalidPolicy | undefined => {
+const validateStorage = (storage: Record<string, unknown>, file: string): InvalidPolicy | undefined => 
+{
   const problems: string[] = []
-  for (const key of ["maxProjectBytes", "maxBlobBytes"] as const) {
+  for (const key of ["maxProjectBytes", "maxBlobBytes"] as const) 
+{
     if (storage[key] === undefined) continue
     const value = wholeBytes(storage[key])
     if (value === undefined) problems.push(`evidence.storage.${key} must be a whole nonnegative number of bytes`)
@@ -88,7 +90,8 @@ const validateStorage = (storage: Record<string, unknown>, file: string): Invali
 }
 
 /** What the evidence section of a shared document says, or the problem it has with it. */
-const evidenceReadingOf = (document: DocumentReading): PolicyReading => {
+const evidenceReadingOf = (document: DocumentReading): PolicyReading => 
+{
   if (document.state === "invalid") return { state: "invalid", path: document.path, reason: document.reason }
   const source = document.reading
   const file = source.path
@@ -139,12 +142,14 @@ export interface PolicySource {
   last(): PolicyReading | undefined
 }
 
-export const createPolicySource = (projectHome: string): PolicySource => {
+export const createPolicySource = (projectHome: string): PolicySource => 
+{
   const documents = createDocumentSource(projectHome)
   let last: PolicyReading | undefined
   let lastDocument: DocumentReading | undefined
   return {
-    effective: async () => {
+    effective: async () => 
+{
       const document = await documents.effective()
       // A file that did not change answers with the same reading, exactly as before the parser was shared.
       if (last && lastDocument === document) return last
@@ -158,7 +163,8 @@ export const createPolicySource = (projectHome: string): PolicySource => {
 }
 
 /** The effective-policy line a diagnostic or a test reads: what was used and where it came from. */
-export const describeEffectivePolicy = (reading: PolicyReading): string => {
+export const describeEffectivePolicy = (reading: PolicyReading): string => 
+{
   if (reading.state === "invalid") return `${reading.path}: ${reading.reason}`
   const policy = reading.reading.policy
   return `${reading.reading.path} (${reading.reading.source}): maxProjectBytes=${policy.maxProjectBytes}, ` +

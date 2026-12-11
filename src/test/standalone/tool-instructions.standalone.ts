@@ -27,7 +27,8 @@ const tool = (): ToolSpec => ({
   }
 })
 
-test("catalogue edits change effective provider tool definitions", () => {
+test("catalogue edits change effective provider tool definitions", () => 
+{
   const service = new ToolInstructionService()
   service.applyValidatedDocument([
     { name: "read_file", description: "Provider-facing catalogue description.", parameters: [] }
@@ -37,7 +38,8 @@ test("catalogue edits change effective provider tool definitions", () => {
   assert.equal(toolDefinition(effective).description, "Provider-facing catalogue description.")
 })
 
-test("bundled parity is established from native ToolSpec values", () => {
+test("bundled parity is established from native ToolSpec values", () => 
+{
   const service = new ToolInstructionService()
   service.registerBundledTools([tool()])
   const resolved = service.resolve("read_file", "ollama", "model")
@@ -45,7 +47,8 @@ test("bundled parity is established from native ToolSpec values", () => {
   assert.equal(resolved.entry.parameters.find((parameter) => parameter.name === "path")?.description, "The file; optional when expected_hash names exactly one current file the caller may use.")
 })
 
-test("override hierarchy and provider/model isolation are deterministic", () => {
+test("override hierarchy and provider/model isolation are deterministic", () => 
+{
   const service = new ToolInstructionService()
   service.registerBundledTools([tool()])
   service.applyValidatedDocument([
@@ -62,7 +65,8 @@ test("override hierarchy and provider/model isolation are deterministic", () => 
   assert.equal(service.resolve("read_file", "openai", "other").entry.description, "Provider description.")
 })
 
-test("nested parameter instruction descriptions do not alter executable constraints", () => {
+test("nested parameter instruction descriptions do not alter executable constraints", () => 
+{
   const service = new ToolInstructionService()
   service.applyValidatedDocument([
     {
@@ -80,7 +84,8 @@ test("nested parameter instruction descriptions do not alter executable constrai
   assert.equal(effective.parameters.length, 2)
 })
 
-test("editable instructions cannot change executable parameter types", () => {
+test("editable instructions cannot change executable parameter types", () => 
+{
   const service = new ToolInstructionService()
   service.applyValidatedDocument([
     { name: "read_file", description: "Changed.", parameters: [
@@ -92,7 +97,8 @@ test("editable instructions cannot change executable parameter types", () => {
   assert.equal(effective.parameters.find((parameter) => parameter.name === "start_line")?.type, "integer")
 })
 
-test("an empty user setting clears the previous override", () => {
+test("an empty user setting clears the previous override", () => 
+{
   const service = new ToolInstructionService()
   service.applyValidatedDocument([
     { name: "read_file", description: "Override.", parameters: [] }
@@ -102,7 +108,8 @@ test("an empty user setting clears the previous override", () => {
   assert.equal(service.resolve("read_file", "ollama", "model").entry.description, "Read a file or a specified range of lines. Returns numbered source lines and the current whole-file fingerprint, including unsaved editor changes. Prefer whole-file reads when investigating a file. A unique current fingerprint may be supplied instead of a path.")
 })
 
-test("runtime substitution reports unknown variables and does not invent values", () => {
+test("runtime substitution reports unknown variables and does not invent values", () => 
+{
   const service = new ToolInstructionService()
   service.applyValidatedDocument({
     schemaVersion: 1,
@@ -114,7 +121,8 @@ test("runtime substitution reports unknown variables and does not invent values"
   assert.deepEqual(resolved.unknownVariables, ["missing"])
 })
 
-test("invalid JSON shape and invalid entries retain the last valid configuration", () => {
+test("invalid JSON shape and invalid entries retain the last valid configuration", () => 
+{
   const service = new ToolInstructionService()
   service.applyValidatedDocument({ schemaVersion: 1, tools: { read_file: { description: "Valid." } } }, "user")
   const diagnostics = service.applyLoadedDocument({ schemaVersion: 2 }, "user")
@@ -126,7 +134,8 @@ test("invalid JSON shape and invalid entries retain the last valid configuration
   assert.equal(service.resolve("read_file", "ollama", "model").entry.description, "Valid.")
 })
 
-test("hot reload updates revisions, restoration removes overrides, and snapshots stay stable", () => {
+test("hot reload updates revisions, restoration removes overrides, and snapshots stay stable", () => 
+{
   const service = new ToolInstructionService()
   service.registerBundledTools([tool()])
   service.applyValidatedDocument({ schemaVersion: 1, tools: { read_file: { description: "First." } } }, "user")

@@ -33,10 +33,12 @@ const tools = [
 process.stdout.write("fake MCP server starting (not JSON)\n")
 process.stderr.write("fake MCP server: a line on stderr\n")
 
-readline.createInterface({ input: process.stdin }).on("line", (line) => {
+readline.createInterface({ input: process.stdin }).on("line", (line) => 
+{
   const message = JSON.parse(line) as { id?: number; method?: string; params?: Record<string, unknown> }
   const reply = (result: unknown) => send({ jsonrpc: "2.0", id: message.id, result })
-  switch (message.method) {
+  switch (message.method) 
+{
     case "initialize":
       reply({ protocolVersion: message.params?.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } })
       // A server may ask its client things; this one pings.
@@ -48,7 +50,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       const name = message.params?.name
       const args = (message.params?.arguments ?? {}) as Record<string, unknown>
       if (name === "echo") return reply({ content: [{ type: "text", text: String(args.text) }, { type: "image", data: "", mimeType: "image/png" }] })
-      if (name === "add") {
+      if (name === "add") 
+{
         const jsonType = (value: unknown) => value === null ? "null" : Array.isArray(value) ? "array" : typeof value
         const kinds = Object.entries(args).map(([key, value]) => `${key}:${jsonType(value)}`).join(",")
         return reply({ content: [{ type: "text", text: `${Number(args.a) + Number(args.b)} (${kinds})` }] })

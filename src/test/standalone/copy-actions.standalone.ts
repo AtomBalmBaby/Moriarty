@@ -9,7 +9,8 @@ import { transitionInferenceProgressOperation } from "../../webview/inference-pr
 const source = (file: string) =>
   fs.readFileSync(path.resolve(__dirname, "../../../", file), "utf8")
 
-test("copy controls copy full content and never bubble their click", () => {
+test("copy controls copy full content and never bubble their click", () => 
+{
   const copyButton = source("src/webview/copy-button.tsx")
   assert.match(copyButton, /navigator\.clipboard\.writeText\(text\)/)
   assert.match(copyButton, /event\.preventDefault\(\)/)
@@ -39,7 +40,8 @@ test("copy controls copy full content and never bubble their click", () => {
   assert.match(replyChanges, /styles\.disclosureChevron/)
 })
 
-test("keep and undo controls stay flexible in narrow change panels", () => {
+test("keep and undo controls stay flexible in narrow change panels", () => 
+{
   const styles = source("src/webview/styles/reply-changes.module.css")
   assert.match(styles, /\.head\s*\{[^}]*flex-wrap:\s*wrap;/)
   assert.match(styles, /\.actions,[\s\S]*?margin-left:\s*auto;/)
@@ -50,7 +52,8 @@ test("keep and undo controls stay flexible in narrow change panels", () => {
   assert.match(replyChanges, /changes-undo/)
 })
 
-test("tool terminal and copy actions sit before a rightmost chevron", () => {
+test("tool terminal and copy actions sit before a rightmost chevron", () => 
+{
   const toolSteps = source("src/webview/tool-steps.tsx")
   const head = toolSteps.slice(toolSteps.indexOf("className={styles.head}"), toolSteps.indexOf("{waiting &&"))
   assert.ok(head.indexOf("styles.headActions") < head.indexOf("styles.chevronSlot"))
@@ -81,7 +84,8 @@ test("tool terminal and copy actions sit before a rightmost chevron", () => {
   assert.doesNotMatch(stepModel, /MAX_ARG_IN_SUMMARY/)
 })
 
-test("prefill bar settings are VS Code configuration keys", () => {
+test("prefill bar settings are VS Code configuration keys", () => 
+{
   const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8")) as {
     contributes: { configuration: { properties: Record<string, { type?: string; default?: unknown; minimum?: number; maximum?: number }> } }
   }
@@ -94,7 +98,8 @@ test("prefill bar settings are VS Code configuration keys", () => {
   assert.equal(properties["twinny.prefillProgressFillOpacity"].maximum, 1)
 })
 
-test("later tool rounds preserve and emit prefill before fallback activity", () => {
+test("later tool rounds preserve and emit prefill before fallback activity", () => 
+{
   const chat = source("src/webview/chat.tsx")
   assert.match(chat, /transitionInferenceProgressOperation\(activeOperationIdRef\.current, operationId, inferenceProgress\)/)
   assert.match(chat, /setInferenceProgress\(transition\.progress\)/)
@@ -123,7 +128,8 @@ test("later tool rounds preserve and emit prefill before fallback activity", () 
   assert.match(generation, /if \(chunk\.promptProgress\)\s*\{[\s\S]*?emitProgress\(\)[\s\S]*?if \(chunk\.toolCalls/)
 })
 
-test("one live operation status renders prefill and all fallback operations", () => {
+test("one live operation status renders prefill and all fallback operations", () => 
+{
   const typing = source("src/webview/typing-indicator.tsx")
   assert.match(typing, /liveOperationStatusFromInference/)
   assert.match(typing, /LiveOperationStatus/)
@@ -165,7 +171,8 @@ test("one live operation status renders prefill and all fallback operations", ()
   assert.match(build, /__TWINNY_BUILD_REVISION__/)
 })
 
-test("tool-call chunks are classified after reasoning and preparation is attached historically", () => {
+test("tool-call chunks are classified after reasoning and preparation is attached historically", () => 
+{
   const generation = source("src/extension/chat/generation.ts")
   assert.match(generation, /if \(chunk\.toolCalls\?\.length\)[\s\S]*?progressTracker\.recordToolCall/)
   assert.match(generation, /if \(!chunk\.toolCalls\?\.length\) progressTracker\.fallbackActivity\("reasoning"\)/)
@@ -188,7 +195,8 @@ test("tool-call chunks are classified after reasoning and preparation is attache
   assert.match(details, /data-tool-id=\{step\.id\}/)
 })
 
-test("context actions reserve space and nested hover does not reveal parent actions", () => {
+test("context actions reserve space and nested hover does not reveal parent actions", () => 
+{
   const messageStyles = source("src/webview/styles/message.module.css")
   assert.match(messageStyles, /\.rowHovered \.messageOptions/)
   assert.match(messageStyles, /\.rowFocused \.messageOptions/)

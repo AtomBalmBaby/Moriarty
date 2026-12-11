@@ -21,32 +21,40 @@ const SECRET = "s3cret-askpass-value-that-must-never-be-printed"
 const configOf = (root: string): string => path.join(root, ".twinny", "config.json")
 
 /** Writes the file the reader will read, and hands back exactly what was written. */
-const writeConfig = (root: string, document: Record<string, unknown>): string => {
+const writeConfig = (root: string, document: Record<string, unknown>): string => 
+{
   const text = JSON.stringify(document)
   fs.writeFileSync(configOf(root), text)
   return text
 }
 
 /** A scratch project with the folder the reader expects, and nothing else. */
-const withProject = async (prefix: string, run: (root: string) => Promise<void>): Promise<void> => {
+const withProject = async (prefix: string, run: (root: string) => Promise<void>): Promise<void> => 
+{
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
   fs.mkdirSync(path.join(root, ".twinny"), { recursive: true })
-  try {
+  try 
+{
     await run(root)
     assert.deepEqual(fs.readdirSync(path.join(root, ".twinny")).filter((name) => name !== "config.json"), [], "reading the config created no project database")
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(root, { recursive: true, force: true })
   }
 }
 
-const configFor = async (root: string, preferences: GitUserPreferences = {}): Promise<GitProjectConfig> => {
+const configFor = async (root: string, preferences: GitUserPreferences = {}): Promise<GitProjectConfig> => 
+{
   const reading = await readGitProjectConfig(root, preferences, HOME)
   assert.equal(reading.state, "effective", reading.state === "invalid" ? reading.reason : "")
   return reading.state === "effective" ? reading.reading.config : DEFAULT_GIT_PROJECT_CONFIG
 }
 
-test("git config uses defaults when config is absent", async () => {
-  await withProject("git-config-defaults-", async (root) => {
+test("git config uses defaults when config is absent", async () => 
+{
+  await withProject("git-config-defaults-", async (root) => 
+{
     const reading = await readGitProjectConfig(root, {}, HOME)
     assert.equal(reading.state, "effective")
     if (reading.state !== "effective") return
@@ -65,8 +73,10 @@ test("git config uses defaults when config is absent", async () => {
   })
 })
 
-test("git config merges project and user precedence", async () => {
-  await withProject("git-config-precedence-", async (root) => {
+test("git config merges project and user precedence", async () => 
+{
+  await withProject("git-config-precedence-", async (root) => 
+{
     const written = writeConfig(root, { git: { workflow: { mode: "commit-and-push" }, destination: { branch: "feature/git-stage-1" } } })
     const preferences: GitUserPreferences = { workflow: { mode: "local-commits", plainCommit: "commit-and-push" }, destination: { remote: "upstream", setUpstream: false } }
     const reading = await readGitProjectConfig(root, preferences, HOME)
@@ -85,8 +95,10 @@ test("git config merges project and user precedence", async () => {
   })
 })
 
-test("git config resolves Moriarty email from an environment variable", async () => {
-  await withProject("git-config-email-env-", async (root) => {
+test("git config resolves Moriarty email from an environment variable", async () => 
+{
+  await withProject("git-config-email-env-", async (root) => 
+{
     writeConfig(root, {"git":{"identity":{"email":{"env":"MORIARTY_GIT_EMAIL"}}}})
     const reading = await readGitProjectConfig(root, {}, HOME)
     assert.equal(reading.state, "effective")
@@ -104,8 +116,10 @@ test("git config resolves Moriarty email from an environment variable", async ()
   })
 })
 
-test("git config resolves human co-author identity", async () => {
-  await withProject("git-config-human-", async (root) => {
+test("git config resolves human co-author identity", async () => 
+{
+  await withProject("git-config-human-", async (root) => 
+{
     writeConfig(root, { git: { identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } })
     const config = await configFor(root)
     const fromFile = resolveGitIdentity({ config, environment: {}, gitConfig: { "user.name": "From Git Config", "user.email": "gitconfig@example.com" }, hostInstruction: { name: "Host Person", email: "host@example.com" } })
@@ -133,8 +147,10 @@ test("git config resolves human co-author identity", async () => {
   })
 })
 
-test("git config reloads after file stamp change", async () => {
-  await withProject("git-config-reload-", async (root) => {
+test("git config reloads after file stamp change", async () => 
+{
+  await withProject("git-config-reload-", async (root) => 
+{
     const source = createGitConfigSource(root, {}, HOME)
     const first = await source.effective()
     assert.equal(first.state, "effective")
@@ -151,8 +167,10 @@ test("git config reloads after file stamp change", async () => {
   })
 })
 
-test("git config preserves unrelated project keys", async () => {
-  await withProject("git-config-unrelated-", async (root) => {
+test("git config preserves unrelated project keys", async () => 
+{
+  await withProject("git-config-unrelated-", async (root) => 
+{
     const written = writeConfig(root, { evidence: { storage: { maxProjectBytes: 4096 } }, git: { workflow: { mode: "local-commits" }, unowned: { note: "kept" } }, other: { keep: true } })
     const reading = await readGitProjectConfig(root, {}, HOME)
     assert.equal(reading.state, "effective")
@@ -168,8 +186,10 @@ test("git config preserves unrelated project keys", async () => {
   })
 })
 
-test("git config rejects invalid tagging value", async () => {
-  await withProject("git-config-tagging-", async (root) => {
+test("git config rejects invalid tagging value", async () => 
+{
+  await withProject("git-config-tagging-", async (root) => 
+{
     writeConfig(root, { git: { identity: { tagging: "yes" } } })
     const reading = await readGitProjectConfig(root, {}, HOME)
     assert.equal(reading.state, "invalid")
@@ -179,8 +199,10 @@ test("git config rejects invalid tagging value", async () => {
   })
 })
 
-test("git config rejects invalid workflow", async () => {
-  await withProject("git-config-workflow-", async (root) => {
+test("git config rejects invalid workflow", async () => 
+{
+  await withProject("git-config-workflow-", async (root) => 
+{
     writeConfig(root, { git: { workflow: { mode: "always" } } })
     const reading = await readGitProjectConfig(root, {}, HOME)
     assert.equal(reading.state, "invalid")
@@ -197,8 +219,10 @@ test("git config rejects invalid workflow", async () => {
   })
 })
 
-test("git config rejects missing env variable", async () => {
-  await withProject("git-config-missing-env-", async (root) => {
+test("git config rejects missing env variable", async () => 
+{
+  await withProject("git-config-missing-env-", async (root) => 
+{
     writeConfig(root, { git: { auth: { mode: "environment", env: { GIT_ASKPASS: { env: "MORIARTY_GIT_ASKPASS" } } } } })
     const config = await configFor(root)
     assert.deepEqual(Object.keys(config.auth.env), ["GIT_ASKPASS"])
@@ -208,7 +232,8 @@ test("git config rejects missing env variable", async () => {
     assert.equal(undocumented.state, "invalid")
     if (undocumented.state === "invalid") assert.ok(/is not a documented credential name/.test(undocumented.reason), undocumented.reason)
     const resolved = await resolveGitCredentials({ auth: config.auth, environment: {}, home: HOME })
-    if (!("code" in resolved)) {
+    if (!("code" in resolved)) 
+{
       assert.fail("a reference to a variable that is not set must be reported, not worked around")
       return
     }
@@ -223,8 +248,10 @@ test("git config rejects missing env variable", async () => {
   })
 })
 
-test("git config rejects corrupt JSON", async () => {
-  await withProject("git-config-corrupt-", async (root) => {
+test("git config rejects corrupt JSON", async () => 
+{
+  await withProject("git-config-corrupt-", async (root) => 
+{
     fs.writeFileSync(configOf(root), "{ git: { workflow: {} }")
     const reading = await readGitProjectConfig(root, {}, HOME)
     assert.equal(reading.state, "invalid")
@@ -238,8 +265,10 @@ test("git config rejects corrupt JSON", async () => {
   })
 })
 
-test("git config never exposes credential value", async () => {
-  await withProject("git-config-credentials-", async (root) => {
+test("git config never exposes credential value", async () => 
+{
+  await withProject("git-config-credentials-", async (root) => 
+{
     writeConfig(root, { git: { auth: { mode: "environment", username: "ada", env: { GIT_HTTP_EXTRA_HEADER: { env: "MORIARTY_GIT_HTTP_EXTRA_HEADER" } } } } })
     const reading = await readGitProjectConfig(root, {}, HOME)
     assert.equal(reading.state, "effective")
@@ -258,7 +287,8 @@ test("git config never exposes credential value", async () => {
   })
 })
 
-test("git identity uses the documented Moriarty default when no email is configured", async () => {
+test("git identity uses the documented Moriarty default when no email is configured", async () => 
+{
   const answer = resolveGitIdentity({ config: DEFAULT_GIT_PROJECT_CONFIG, environment: {} })
   assert.equal(answer.state, "resolved")
   if (answer.state !== "resolved") return
@@ -275,16 +305,20 @@ test("git identity uses the documented Moriarty default when no email is configu
   assert.deepEqual(coAuthorTrailers([], true, off.resolution.tagging), [])
 })
 
-test("git auth reports a managed mode with no installed provider", async () => {
+test("git auth reports a managed mode with no installed provider", async () => 
+{
   const problem = await resolveGitCredentials({ auth: { mode: "managed", env: {} }, environment: {} })
   assert.equal("code" in problem, true, "without an installed provider the mode is reported, not guessed")
   if (!("code" in problem)) return
   assert.equal(problem.code, "git_auth_provider_not_installed")
   assert.equal(problem.summary, MANAGED_CREDENTIAL_PROVIDER_ERROR)
   let message = ""
-  try {
+  try 
+{
     await resolveManagedCredentials(undefined, { repository: "/scratch", remote: "origin", operation: "push" })
-  } catch (error) {
+  }
+ catch (error) 
+{
     message = error instanceof Error ? error.message : String(error)
   }
   assert.equal(message, MANAGED_CREDENTIAL_PROVIDER_ERROR, "the seam itself throws the clear error")
@@ -293,7 +327,8 @@ test("git auth reports a managed mode with no installed provider", async () => {
   if (!("code" in used)) assert.equal(used.environment.GIT_ASKPASS, SECRET)
 })
 
-test("git auth keeps a dedicated mode as credential selection, never attribution", async () => {
+test("git auth keeps a dedicated mode as credential selection, never attribution", async () => 
+{
   const resolved = await resolveGitCredentials({ auth: { mode: "dedicated", sshIdentityFile: "~/.ssh/moriarty_key", credentialHelper: "store", username: "ada", env: {} }, environment: {}, home: HOME })
   assert.equal("code" in resolved, false)
   if ("code" in resolved) return
@@ -303,8 +338,10 @@ test("git auth keeps a dedicated mode as credential selection, never attribution
   assert.equal(describeGitCredentials(resolved.report).includes(SECRET), false)
 })
 
-test("the shared parser leaves existing evidence config behavior unchanged", async () => {
-  await withProject("git-config-evidence-", async (root) => {
+test("the shared parser leaves existing evidence config behavior unchanged", async () => 
+{
+  await withProject("git-config-evidence-", async (root) => 
+{
     const written = writeConfig(root, { evidence: { storage: { maxBlobBytes: 512 } }, git: { workflow: { mode: "local-commits" } }, unrelated: { keep: true } })
     const source = createPolicySource(root)
     const reading = await source.effective()
@@ -323,8 +360,10 @@ test("the shared parser leaves existing evidence config behavior unchanged", asy
     assert.equal(fs.readFileSync(configOf(root), "utf8"), second, "unrelated content is preserved and nothing was rewritten")
   })
 })
-test("git config rejects an invalid auth mode and a credential-shaped key", async () => {
-  await withProject("git-config-auth-mode-", async (root) => {
+test("git config rejects an invalid auth mode and a credential-shaped key", async () => 
+{
+  await withProject("git-config-auth-mode-", async (root) => 
+{
     writeConfig(root, { git: { auth: { mode: "whatever" } } })
     const reading = await readGitProjectConfig(root, {}, HOME)
     assert.equal(reading.state, "invalid")

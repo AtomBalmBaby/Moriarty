@@ -53,34 +53,39 @@ export interface DeliveryPorts {
 /** Terminal lifecycle events become completion; output arrivals become output-available. */
 const TERMINAL = new Set(["exited", "cancelled", "timed_out", "failed_to_start", "lost", "unknown"])
 
-const stableEventId = (event: ExecutionLifecycleEvent): HostEventId => {
+const stableEventId = (event: ExecutionLifecycleEvent): HostEventId => 
+{
   const kind = TERMINAL.has(event.type) ? "completion" : event.type
   return `evt:${kind}:${event.executionId}` as HostEventId
 }
 
 const deliveryIdOf = (eventId: HostEventId): HostEventDeliveryId => `del:${eventId}` as HostEventDeliveryId
 
-export class CompletedDelivery implements HostEventDeliveryAdapter {
+export class CompletedDelivery implements HostEventDeliveryAdapter 
+{
   private readonly ports: DeliveryPorts
   private readonly now: () => string
   private readonly states = new Map<string, AgentLifecycleState>()
   private readonly failures: StorageFailureReport[] = []
   private readonly supersededWaits: { scope: ManagedCommandScope; executionIds: ExecutionId[]; at: string }[] = []
 
-  constructor(ports: DeliveryPorts) {
+  constructor(ports: DeliveryPorts) 
+{
     this.ports = ports
     this.now = ports.now ?? (() => new Date().toISOString())
   }
 
 
   /** Persists one event, then reports the envelope. A duplicate event ID returns the original envelope. */
-  async notify(event: ExecutionLifecycleEvent, evidenceReady: EvidenceExecutionRecord): Promise<HostEventEnvelope> {
+  async notify(event: ExecutionLifecycleEvent, evidenceReady: EvidenceExecutionRecord): Promise<HostEventEnvelope> 
+{
     const at = this.now()
     const eventId = stableEventId(event)
     const existing = await this.ports.store.get(event.scope, eventId)
     if (existing) return existing
     const finalized = await this.ports.evidenceFinalized?.(event.executionId)
-    if (!evidenceReady.observationId || (finalized && !finalized.finalized)) {
+    if (!evidenceReady.observationId || (finalized && !finalized.finalized)) 
+{
       const reason = `evidence was not finalized for ${event.executionId}: ${finalized?.reason ?? "no finalization record"}`
       this.failures.push({ scope: event.scope, executionId: event.executionId, eventId, reason, at })
       throw new Error(reason)
@@ -91,7 +96,8 @@ export class CompletedDelivery implements HostEventDeliveryAdapter {
   }
 
   /** What the next provider request can read: queued host events for this conversation, in order. */
-  async offerAtStepBoundary(scope: ManagedCommandScope, operationId?: string, options?: { step?: number; resumedTurn?: boolean }): Promise<InterStepInput[]> {
+  async offerAtStepBoundary(scope: ManagedCommandScope, operationId?: string, options?: { step?: number; resumedTurn?: boolean }): Promise<InterStepInput[]> 
+{
     const state = this.states.get(keyOf(scope)) ?? "idle"
     // A paused, stopped or closed conversation is not delivered into: nothing here dispatches inference by itself, and events stay retained until an explicit continuation makes the conversation active.
     if (state === "paused" || state === "stopped" || state === "closed") return []
@@ -102,7 +108,8 @@ export class CompletedDelivery implements HostEventDeliveryAdapter {
     const seen = new Set<HostEventId>()
     const inputs: InterStepInput[] = []
     const eventIds: HostEventId[] = []
-    for (const envelope of queued) {
+    for (const envelope of queued) 
+{
       if (seen.has(envelope.eventId)) continue
       seen.add(envelope.eventId)
       eventIds.push(envelope.eventId)
@@ -113,17 +120,20 @@ export class CompletedDelivery implements HostEventDeliveryAdapter {
   }
 
   /** User entries and host entries, kept as separate queues so neither masquerades as the other. */
-  async takeInterStepInputs(scope: ManagedCommandScope, operationId?: string): Promise<{ user: InterStepInput[]; host: InterStepInput[] }> {
+  async takeInterStepInputs(scope: ManagedCommandScope, operationId?: string): Promise<{ user: InterStepInput[]; host: InterStepInput[] }> 
+{
     const user = (this.ports.steering?.pending(scope) ?? []).map((entry) => ({ kind: "user_steering" as const, steeringId: entry.steeringId, text: entry.text }))
     const host = await this.offerAtStepBoundary(scope, operationId)
     return { user, host }
   }
 
   /** Acknowledgement only for events that reached the model. A webview receipt is not acknowledgement. */
-  async acknowledge(scope: ManagedCommandScope, eventIds: readonly HostEventId[]): Promise<void> {
+  async acknowledge(scope: ManagedCommandScope, eventIds: readonly HostEventId[]): Promise<void> 
+{
     const at = this.now()
     const acknowledged: HostEventId[] = []
-    for (const eventId of eventIds) {
+    for (const eventId of eventIds) 
+{
       const envelope = await this.ports.store.get(scope, eventId)
       if (!envelope) continue
       // An event that was never delivered stays queued; it is not silently marked done.
@@ -134,57 +144,69 @@ export class CompletedDelivery implements HostEventDeliveryAdapter {
   }
 
   /** Replay uses the original event and delivery IDs and never enqueues a second envelope. */
-  async replay(scope: ManagedCommandScope): Promise<HostEventEnvelope[]> {
+  async replay(scope: ManagedCommandScope): Promise<HostEventEnvelope[]> 
+{
     const pending = await this.ports.store.pending(scope)
     return pending.filter((envelope) => ["queued", "offered", "delivered"].includes(envelope.state))
   }
 
   /** Lifecycle changes what may be delivered, not what is remembered. */
-  async lifecycle(scope: ManagedCommandScope, state: AgentLifecycleState): Promise<void> {
+  async lifecycle(scope: ManagedCommandScope, state: AgentLifecycleState): Promise<void> 
+{
     this.states.set(keyOf(scope), state)
-    if (state === "stopped") {
+    if (state === "stopped") 
+{
       const pending = await this.ports.store.pending(scope)
       this.supersededWaits.push({ scope, executionIds: pending.map((envelope) => envelope.event.executionId), at: this.now() })
     }
-    if (state === "closed") {
+    if (state === "closed") 
+{
       const pending = await this.ports.store.pending(scope)
       if (pending.length > 0) await this.ports.store.update(scope, pending.map((envelope) => envelope.eventId), { state: "expired", at: this.now() })
     }
   }
 
   /** A delivery that reached the model boundary; acknowledgement follows only after that. */
-  async markDelivered(scope: ManagedCommandScope, eventIds: readonly HostEventId[], operationId?: string): Promise<HostEventEnvelope[]> {
+  async markDelivered(scope: ManagedCommandScope, eventIds: readonly HostEventId[], operationId?: string): Promise<HostEventEnvelope[]> 
+{
     return this.ports.store.update(scope, eventIds, { state: "delivered", operationId, at: this.now() })
   }
 
   /** The storage failures this module reported, as reported. */
-  reportedFailures(): StorageFailureReport[] {
+  reportedFailures(): StorageFailureReport[] 
+{
     return this.failures.slice()
   }
 
-  supersededWaitContinuations(): { scope: ManagedCommandScope; executionIds: ExecutionId[]; at: string }[] {
+  supersededWaitContinuations(): { scope: ManagedCommandScope; executionIds: ExecutionId[]; at: string }[] 
+{
     return this.supersededWaits.slice()
   }
 
   /** Whether a completed event may start work by itself. It never does. */
-  mayContinueFromEvent(state: AgentLifecycleState): boolean {
+  mayContinueFromEvent(state: AgentLifecycleState): boolean 
+{
     return state === "active"
   }
 
   /** The presentation form for one host entry: typed source, event ID and delivery ID are part of it. */
-  formatHostEvent(envelope: HostEventEnvelope): string {
+  formatHostEvent(envelope: HostEventEnvelope): string 
+{
     const event = envelope.event
     const head = `[host_event] source=host eventId=${envelope.eventId} deliveryId=${envelope.deliveryId} conversation=${envelope.scope.conversationId}`
-    if (event.type === "command.completed") {
+    if (event.type === "command.completed") 
+{
       const exit = event.exitCode !== undefined ? ` exit_code=${event.exitCode}` : event.signal ? ` signal=${event.signal}` : ""
       return `${head}\nexecution ${event.executionId} ended as ${event.state}${exit}${event.terminationReason ? ` (${event.terminationReason})` : ""}. Output is read from evidence, not by running it again.`
     }
     return `${head}\noutput for execution ${event.executionId} became available in evidence.`
   }
 
-  private hostEventFor(event: ExecutionLifecycleEvent, evidenceReady: EvidenceExecutionRecord): HostGeneratedEvent {
+  private hostEventFor(event: ExecutionLifecycleEvent, evidenceReady: EvidenceExecutionRecord): HostGeneratedEvent 
+{
     const refs = [...evidenceReady.evidenceRefs]
-    if (TERMINAL.has(event.type)) {
+    if (TERMINAL.has(event.type)) 
+{
       return {
         type: "command.completed", executionId: event.executionId, sessionId: event.sessionId, scope: event.scope,
         state: event.type as HostGeneratedCommandCompletedEvent["state"],
@@ -201,24 +223,30 @@ export class CompletedDelivery implements HostEventDeliveryAdapter {
 const keyOf = (scope: ManagedCommandScope): string => `${scope.projectId}:${scope.conversationId}`
 
 /** The default in-memory store for tests and for a host that has not bound persistence yet. */
-export const memoryHostEventStore = (): HostEventStore => {
+export const memoryHostEventStore = (): HostEventStore => 
+{
   const envelopes = new Map<string, HostEventEnvelope>()
   return {
-    async append(envelope) {
+    async append(envelope) 
+{
       const existing = envelopes.get(envelope.eventId)
       if (existing) return existing
       envelopes.set(envelope.eventId, envelope)
       return envelope
     },
-    async pending(scope) {
+    async pending(scope) 
+{
       return [...envelopes.values()].filter((envelope) => keyOf(envelope.scope) === keyOf(scope)).sort((left, right) => left.queuedAt.localeCompare(right.queuedAt))
     },
-    async get(_scope, eventId) {
+    async get(_scope, eventId) 
+{
       return envelopes.get(eventId)
     },
-    async update(scope, eventIds, changes) {
+    async update(scope, eventIds, changes) 
+{
       const updated: HostEventEnvelope[] = []
-      for (const eventId of eventIds) {
+      for (const eventId of eventIds) 
+{
         const envelope = envelopes.get(eventId)
         if (!envelope || keyOf(envelope.scope) !== keyOf(scope)) continue
         const next: HostEventEnvelope = { ...envelope, ...(changes.state === undefined ? {} : { state: changes.state }), ...(changes.operationId === undefined ? {} : { operationId: changes.operationId }) }
@@ -234,8 +262,10 @@ export const memoryHostEventStore = (): HostEventStore => {
 }
 
 /** SQLite-backed host event store using the same project database, not a second store. */
-export const sqliteHostEventStore = (sqlite: SqliteFile): HostEventStore => {
-  const ensure = (database: Database): void => {
+export const sqliteHostEventStore = (sqlite: SqliteFile): HostEventStore => 
+{
+  const ensure = (database: Database): void => 
+{
     database.exec(`
       CREATE TABLE IF NOT EXISTS host_events (
         event_id TEXT PRIMARY KEY,
@@ -258,8 +288,10 @@ export const sqliteHostEventStore = (sqlite: SqliteFile): HostEventStore => {
   }
   const parse = (row: { envelope_json: string }): HostEventEnvelope => JSON.parse(row.envelope_json) as HostEventEnvelope
   return {
-    async append(envelope) {
-      return sqlite.write((database) => {
+    async append(envelope) 
+{
+      return sqlite.write((database) => 
+{
         ensure(database)
         const existing = database.prepare("SELECT envelope_json FROM host_events WHERE event_id = ?").get(envelope.eventId) as { envelope_json: string } | undefined
         if (existing) return JSON.parse(existing.envelope_json) as HostEventEnvelope
@@ -269,8 +301,10 @@ export const sqliteHostEventStore = (sqlite: SqliteFile): HostEventStore => {
         return envelope
       })
     },
-    async pending(scope) {
-      return sqlite.read((database) => {
+    async pending(scope) 
+{
+      return sqlite.read((database) => 
+{
         ensure(database)
         const rows = database.prepare(
           "SELECT envelope_json FROM host_events WHERE project_id = ? AND conversation_id = ? AND owner_id = ? AND security_context_id = ? ORDER BY queued_at"
@@ -278,8 +312,10 @@ export const sqliteHostEventStore = (sqlite: SqliteFile): HostEventStore => {
         return rows.map(parse)
       })
     },
-    async get(scope, eventId) {
-      return sqlite.read((database) => {
+    async get(scope, eventId) 
+{
+      return sqlite.read((database) => 
+{
         ensure(database)
         const row = database.prepare(
           "SELECT envelope_json FROM host_events WHERE event_id = ? AND project_id = ? AND conversation_id = ?"
@@ -287,11 +323,14 @@ export const sqliteHostEventStore = (sqlite: SqliteFile): HostEventStore => {
         return row ? parse(row) : undefined
       })
     },
-    async update(scope, eventIds, changes) {
-      return sqlite.write((database) => {
+    async update(scope, eventIds, changes) 
+{
+      return sqlite.write((database) => 
+{
         ensure(database)
         const updated: HostEventEnvelope[] = []
-        for (const eventId of eventIds) {
+        for (const eventId of eventIds) 
+{
           const row = database.prepare(
             "SELECT envelope_json FROM host_events WHERE event_id = ? AND project_id = ? AND conversation_id = ?"
           ).get(eventId, scope.projectId, scope.conversationId) as { envelope_json: string } | undefined

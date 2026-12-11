@@ -27,7 +27,8 @@ import { IndexRunResult } from "./indexer"
  * any tab). A run stops at the first provider failure with the reason
  * shown in both.
  */
-export class EmbeddingService implements Disposable {
+export class EmbeddingService implements Disposable 
+{
   private _cancel?: CancellationTokenSource
   private _progress: EmbeddingProgress = {
     running: false,
@@ -42,7 +43,8 @@ export class EmbeddingService implements Disposable {
     private readonly _context: ExtensionContext,
     private readonly _bridge: ExtensionBridge,
     private readonly _index: WorkspaceIndex | undefined
-  ) {
+  ) 
+{
     _bridge.handleAll({
       [EMBEDDING_EVENT_NAME.embed]: () => void this.run("update"),
       [EMBEDDING_EVENT_NAME.rebuild]: () => void this.run("rebuild"),
@@ -52,11 +54,13 @@ export class EmbeddingService implements Disposable {
     this._subscription = _index?.onDidChange(() => void this.pushStatus())
   }
 
-  public dispose() {
+  public dispose() 
+{
     this._subscription?.dispose()
   }
 
-  public async getStatus(): Promise<EmbeddingStatus> {
+  public async getStatus(): Promise<EmbeddingStatus> 
+{
     const index = this._index
     const manifest = index?.db.manifest
     const files = manifest ? Object.keys(manifest.files).length : 0
@@ -73,18 +77,22 @@ export class EmbeddingService implements Disposable {
     }
   }
 
-  private async pushStatus() {
+  private async pushStatus() 
+{
     this._bridge.emit(EMBEDDING_EVENT_NAME.getStatus, await this.getStatus())
   }
 
-  private report(patch: Partial<EmbeddingProgress>) {
+  private report(patch: Partial<EmbeddingProgress>) 
+{
     this._progress = { ...this._progress, ...patch }
     this._bridge.emit(EMBEDDING_EVENT_NAME.progress, this._progress)
   }
 
-  private describe(result: IndexRunResult, elapsedMs: number): string {
+  private describe(result: IndexRunResult, elapsedMs: number): string 
+{
     const took = formatDuration(elapsedMs)
-    if (!result.embedded && !result.removed) {
+    if (!result.embedded && !result.removed) 
+{
       return `Index is up to date: ${result.files} files, nothing changed (${took}).`
     }
     const parts = [`${result.embedded} files embedded (${result.chunks} chunks)`]
@@ -93,12 +101,15 @@ export class EmbeddingService implements Disposable {
     return `Indexed: ${parts.join(", ")} in ${took}.`
   }
 
-  public async run(mode: "update" | "rebuild"): Promise<void> {
-    if (!workspace.workspaceFolders?.length) {
+  public async run(mode: "update" | "rebuild"): Promise<void> 
+{
+    if (!workspace.workspaceFolders?.length) 
+{
       window.showErrorMessage("Open a folder to index it.")
       return
     }
-    if (!this._index) {
+    if (!this._index) 
+{
       window.showErrorMessage("The embedding database is not available.")
       return
     }
@@ -119,19 +130,22 @@ export class EmbeddingService implements Disposable {
       cancelled: undefined
     })
 
-    try {
+    try 
+{
       const result = await window.withProgress(
         {
           location: ProgressLocation.Notification,
           title: mode === "rebuild" ? "twinny: rebuilding index" : "twinny: updating index",
           cancellable: true
         },
-        (progress, notificationToken) => {
+        (progress, notificationToken) => 
+{
           notificationToken.onCancellationRequested(() => this._cancel?.cancel())
           return this._index!.indexer.run({
             mode,
             token,
-            onProgress: (update) => {
+            onProgress: (update) => 
+{
               this.report(update)
               progress.report({
                 message:
@@ -144,7 +158,8 @@ export class EmbeddingService implements Disposable {
         }
       )
 
-      if (token.isCancellationRequested) {
+      if (token.isCancellationRequested) 
+{
         this.report({ running: false, cancelled: true, currentFiles: [] })
         window.showInformationMessage(
           `Indexing cancelled. ${result.embedded} files were embedded and kept; run again to continue.`
@@ -154,12 +169,16 @@ export class EmbeddingService implements Disposable {
 
       this.report({ running: false, currentFiles: [] })
       window.showInformationMessage(this.describe(result, Date.now() - startedAt))
-    } catch (error) {
+    }
+ catch (error) 
+{
       const message = messageOf(error)
       logger.error(`Indexing failed: ${message}`)
       this.report({ running: false, error: message, currentFiles: [] })
       window.showErrorMessage(`Indexing stopped: ${message}`)
-    } finally {
+    }
+ finally 
+{
       this._index.running = false
       this._cancel?.dispose()
       this._cancel = undefined

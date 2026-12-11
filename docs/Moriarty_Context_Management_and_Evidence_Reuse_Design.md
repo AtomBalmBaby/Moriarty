@@ -21,6 +21,8 @@ This document consolidates the agreed direction from the Moriarty/Twinny discuss
 
 **Rule 7: Authorization is independent of evidence.** Neither hash matching nor possession of an observation ID conveys read/write/command permission. Existing canonical-path, outside-workspace approval, operation-scoped write authorization and source verification remain intact.
 
+**Rule 8: Retrieval does not create evidence recursion.** Evidence lookup and retrieval operations generate audit-only access events where needed; they must not create content-bearing observations merely because evidence was read. Lookup must never be represented as another tool execution or source acquisition. Repeated `twinny_evidence_lookup`, `query_evidence` and equivalent retrieval interfaces are therefore non-generative with respect to observation count.
+
 ## 1. Existing foundation and reproduced problem
 
 The unified-project-database/index/evidence work is complete and merged to `main` per maintainer. The subsequent native tool argument and hash-first-source-resolution P0 patch has also been completed and merged. This design must first inspect the current branch rather than assuming historical line numbers, old database schemas or unfinished P0 work still apply.
@@ -30,13 +32,31 @@ Relevant code areas at the time of design:
 - `src/extension/tools/budget.ts`: capacity planning, result fitting, integrity, utilization diagnostics.
 - `src/extension/tools/workspace.ts`: native tools, `ToolResult`, raw output and source metadata.
 - `src/extension/tools/protocol.ts`, `arguments.ts`, `source-resolver.ts`: typed tool contract and hash-first addressing.
-- `src/extension/todos/repository.ts`, `evidence.ts`, `source-validity.ts`, `feedback.ts`: unified storage, observation metadata and validity.
+- `src/extension/todos/repository.ts`, `evidence.ts`, `source-validity.ts`: unified storage, observation metadata and validity.
 - `src/extension/chat/tool-evidence.ts`, `tools/todos.ts`: recording/lookup path.
 - `src/webview` and `package.json`: inline chat settings and context diagnostics.
 
 **Primary reproduction from Copilot's read-only investigation:** a real 1,374-line, 200,853-byte implementation plan generated a 207,507-character `read_file` result. At a 65,536-token context, the model received only 42,077 characters, delivering lines 1–25. Evidence retained 199,910 characters through line 1318 (incomplete); the final 56 lines could not be recovered from evidence. `twinny_evidence_lookup` returned metadata only and `query_evidence` did not exist at investigation time. Existing result trimming, repeated-call suppression and stale-evidence messages often recommended rereading or rerunning unnecessarily. **Rerun this baseline against the current branch before implementing; the numbers describe the investigation, not a permanent invariant.**
 
 Existing context capacity discovery/Auto override, prompt budget, output-token reservation and utilization reporting must be reused and corrected where needed. Agent tool operation expects at least 65,536 tokens; support confirmed 128K/256K/1M contexts without equating configured window with physically resident GPU KV pages.
+
+### Evidence lookup semantics and consolidation
+
+The evidence system distinguishes five related concepts that must not be conflated:
+
+- **accepted facts** are host-verified, task/proof-bearing knowledge;
+- **recorded observations** are original tool invocations or source acquisitions;
+- **retained content** is the verified byte/presentation coverage still held for an observation;
+- **validity** says whether an observation still describes the authorized source;
+- **retrievability** says whether the host is permitted and able to serve stored content.
+
+It is valid for accepted facts to be zero while recorded observations and retained content remain available. A lookup summary must never rewrite that condition as "no evidence"; it must report independent fact, observation, coverage and validity counts.
+
+Retrieval is lazy. Compatible retained file observations may be consolidated on demand, grouped only inside the authorized project and for the same source identity and source content hash. Consolidation verifies overlap consistency and content digests, merges adjacent or overlapping ranges without duplicate bytes, and reports complete coverage, partial coverage or gaps explicitly. A derived consolidated record is immutable and references the contributing observation UUIDs, source hashes, content digests and covered ranges. The originals remain unchanged.
+
+Consolidation never combines observations from different source versions. Repeated equivalent requests reuse the derived record when one exists. Model-visible results receive a compact reference and coverage summary, not the complete provenance dependency graph.
+
+Where the source remains accessible inside the authorized repository, `twinny_evidence_lookup` or `query_evidence` may choose to resolve the current source instead of consolidating history. This uses the existing source-resolution, validity and unsaved-editor-buffer mechanisms and records a fresh observation only when a new acquisition is genuinely performed. A fresh observation may reference matching historical observations as provenance, but must never be mislabeled as a historical reconstruction. Reuse, consolidation and current-source acquisition are selected from coverage, validity, authorization and retrieval cost.
 
 ## 2. Architecture and data-flow boundaries
 
@@ -256,11 +276,14 @@ Maintain a progress table in this document when work starts. A stage ends only o
 | 4 | Source and derived-evidence validity engine + explicit stale-to-current lookup | Four reads then edit marks old snapshots stale, with only **old hashes** in notices; user requests never stale; authorized model-requested lookup returns verified successor ID/hash or clear deleted/ambiguous/unavailable state |
 | 5 | Model favourite operations + protected intent | Opt-in UUID updates, favourites prefer retention but cannot bypass validity, access or hard token cap; user input always protected |
 | 6 | Inline slider + two-tier projector | Threshold behavior, stale-first then valid then favourite compact refs, safety reserve/hysteresis, reproducible diagnostics |
+| 11 | Evidence-consolidated retrieval and model-facing guidance | Lazy same-source/same-hash consolidation; immutable derived references with provenance; no recursive observation/BLOB growth; lookup distinguishes facts, observations, validity, coverage and retrievability; current-source reuse/acquisition follows authorization and cost; response guidance is sparse and measured |
 | 7 | Integration/regression and design handoff | Full verification, context budget coverage, storage audit, and separate managed-`run_command` design contract accepted |
 
 Suggested verification: `npx tsc -p . --noEmit`, `npx eslint src --quiet`, `npm run build-tests`, `npm run build`, `npm run test:sqlite`, `git --no-pager diff --check`, focused evidence/context/authorization tests and a **completed** full VS Code integration suite with exit status and Mocha totals.
 
 Additional adversarial tests: huge single-line output; binary stderr; two different files with same hash; cross-project UUID; revoked access; redaction/secret handling; source edited externally; disk and unsaved buffer disagree; duplicated read calls; stale favourite; user request superseded but historical request preserved; provider returns misleading window; model prompt at threshold; no room except protected context; evidence DB quota; crash between streamed chunks and final status; replay after restart; wrong current hash never emitted by pruning.
+
+Additional Stage 11 adversarial tests: repeated lookup with unchanged observation/BLOB counts; overlapping and adjacent ranges; complete, partial and gap coverage; conflicting overlaps; different source hashes; duplicate consolidation; modified/renamed/deleted/inaccessible source; unsaved buffer; evicted component; cross-project and unauthorized source; derived-record provenance and original-byte immutability; compact references after context pruning; and lookup summaries with zero accepted facts but retained observations.
 
 ## 13. Open implementation questions requiring evidence before coding
 
@@ -277,6 +300,6 @@ These are implementation research questions, **not blockers to approving this de
 
 ## 14. Exit criteria for this branch
 
-A long Moriarty run can repeatedly read and edit files, preserve all original authorized tool execution evidence, retrieve any retained part by UUID without repeating the operation, invalidate old source-dependent facts without exposing the new hash, honour favourites and **Rule 0**, can explicitly resolve old observations to independently verified current sources (or deletion/ambiguity), and automatically prune stale then older valid model-visible results at the configured inline threshold. The model can distinguish “not seen”, “seen historically”, “still current”, “not stored”, and “not authorized”. Tests prove tool-call/result pairing, permissions, sparse protocol accuracy and no fake success or duplicated execution.
+A long Moriarty run can repeatedly read and edit files, preserve all original authorized tool execution evidence, retrieve any retained part by UUID without repeating the operation, invalidate old source-dependent facts without exposing the new hash, honour favourites and **Rule 0**, can explicitly resolve old observations to independently verified current sources (or deletion/ambiguity), and automatically prune stale then older valid model-visible results at the configured inline threshold. The model can distinguish “not seen”, “seen historically”, “still current”, “not stored”, “retained with gaps”, “consolidated”, and “not authorized”. Retrieval does not grow the original observation or BLOB inventory. Tests prove tool-call/result pairing, permissions, sparse protocol accuracy, immutable consolidation provenance, no fake success or duplicated execution, and no evidence-of-evidence chain.
 
 The managed `run_command` redesign remains a separate reviewed design/implementation effort, but can adopt this branch's observation, output-stream and retrieval contracts without redesigning the evidence database.

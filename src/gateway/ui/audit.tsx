@@ -18,30 +18,37 @@ interface Answer {
 const ACTIONS = ["", "key.", "invite.", "signin.", "config.", "license.", "plugin."]
 const LABELS: Record<string, string> = { "": "everything", "key.": "keys", "invite.": "invites", "signin.": "sign-ins", "config.": "configuration", "license.": "licence", "plugin.": "plugins" }
 
-export const AuditPage = ({ apiKey }: { apiKey: string }) => {
+export const AuditPage = ({ apiKey }: { apiKey: string }) => 
+{
   const [answer, setAnswer] = useState<Answer | null>(null)
   const [error, setError] = useState<string | undefined>()
   const [action, setAction] = useState("")
   const [actor, setActor] = useState("")
   const [since, setSince] = useState("30d")
 
-  const load = useCallback(async () => {
-    try {
+  const load = useCallback(async () => 
+{
+    try 
+{
       const query = new URLSearchParams({ since, limit: "500" })
       if (action) query.set("action", action)
       if (actor.trim()) query.set("actor", actor.trim())
       setAnswer(await api<Answer>(`/twinny/v1/admin/audit?${query.toString()}`, apiKey))
       setError(undefined)
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
     }
   }, [apiKey, action, actor, since])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     void load()
   }, [load])
 
-  const exportLog = async () => {
+  const exportLog = async () => 
+{
     const response = await fetch("/twinny/v1/admin/audit/export", { headers: { Authorization: `Bearer ${apiKey}` } })
     const blob = await response.blob()
     const url = URL.createObjectURL(blob)

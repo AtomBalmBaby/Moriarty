@@ -54,7 +54,8 @@ export const DisabledAutoScrollIcon = () => (
   </svg>
 )
 
-export const SvgOllama = () => {
+export const SvgOllama = () => 
+{
   return (
     <svg
       fill="currentColor"
@@ -70,7 +71,8 @@ export const SvgOllama = () => {
   )
 }
 
-export const SvgAi21 = () => {
+export const SvgAi21 = () => 
+{
   return (
     <svg
       height="1em"
@@ -88,7 +90,8 @@ export const SvgAi21 = () => {
   )
 }
 
-export const SvgAnthropic = () => {
+export const SvgAnthropic = () => 
+{
   return (
     <svg
       height="1em"
@@ -106,7 +109,8 @@ export const SvgAnthropic = () => {
   )
 }
 
-export const SvgCohere = () => {
+export const SvgCohere = () => 
+{
   return (
     <svg viewBox="0 0 24 24" width="1em" xmlns="http://www.w3.org/2000/svg">
       <title>Claude</title>
@@ -119,7 +123,8 @@ export const SvgCohere = () => {
   )
 }
 
-export const SvgGemini = () => {
+export const SvgGemini = () => 
+{
   return (
     <svg viewBox="0 0 24 24" width="1em" xmlns="http://www.w3.org/2000/svg">
       <title>Gemini</title>
@@ -145,7 +150,8 @@ export const SvgGemini = () => {
   )
 }
 
-export const SvgMistral = () => {
+export const SvgMistral = () => 
+{
   return (
     <svg viewBox="0 0 24 24" width="1em" xmlns="http://www.w3.org/2000/svg">
       <title>Mistral</title>
@@ -167,7 +173,8 @@ export const SvgMistral = () => {
   )
 }
 
-export const SvgDeepseek = () => {
+export const SvgDeepseek = () => 
+{
   return (
     <svg
       fill="currentColor"
@@ -183,7 +190,8 @@ export const SvgDeepseek = () => {
   )
 }
 
-export const SvgOpenRouter = () => {
+export const SvgOpenRouter = () => 
+{
   return (
     <svg
       fill="currentColor"
@@ -198,7 +206,8 @@ export const SvgOpenRouter = () => {
   )
 }
 
-export const SvgPerplexity = () => {
+export const SvgPerplexity = () => 
+{
   return (
     <svg viewBox="0 0 24 24" width="1em" xmlns="http://www.w3.org/2000/svg">
       <title>Perplexity</title>
@@ -211,7 +220,8 @@ export const SvgPerplexity = () => {
   )
 }
 
-export const SvgOpenAI = () => {
+export const SvgOpenAI = () => 
+{
   return (
     <svg
       fill="currentColor"
@@ -227,7 +237,8 @@ export const SvgOpenAI = () => {
   )
 }
 
-export const SvgGroq = () => {
+export const SvgGroq = () => 
+{
   return (
     <svg
       fill="currentColor"

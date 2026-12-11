@@ -20,8 +20,10 @@ export type ComposerOperationEvent =
 export const reduceComposerOperation = (
   phase: ComposerOperationPhase,
   event: ComposerOperationEvent
-): ComposerOperationPhase => {
-  switch (event.type) {
+): ComposerOperationPhase => 
+{
+  switch (event.type) 
+{
     case "started":
       // Only idle begins work: a late start cannot undo a pause.
       return phase === "idle" ? "running" : phase
@@ -54,9 +56,12 @@ export const loadingOperationLifecycle = (
   operationId: string | undefined
   startedAtMs: number
   isNewOperation: boolean
-} => {
-  if (announcedOperationId !== undefined) {
-    if (announcedOperationId === activeOperationId) {
+} => 
+{
+  if (announcedOperationId !== undefined) 
+{
+    if (announcedOperationId === activeOperationId) 
+{
       return {
         operationId: activeOperationId,
         startedAtMs: startedAtMs ?? now,
@@ -69,7 +74,8 @@ export const loadingOperationLifecycle = (
       isNewOperation: true
     }
   }
-  if (activeOperationId !== undefined) {
+  if (activeOperationId !== undefined) 
+{
     return {
       operationId: activeOperationId,
       startedAtMs: startedAtMs ?? now,
@@ -90,7 +96,8 @@ type ReplyMessage = { role?: string; meta?: ReplyMeta }
  * Replies saved before tasks existed are paused when they were stopped and are
  * still the last message, which is when the old UI offered Continue.
  */
-export const isPausedReply = <M extends ReplyMessage>(messages: M[], index: number): boolean => {
+export const isPausedReply = <M extends ReplyMessage>(messages: M[], index: number): boolean => 
+{
   const meta = messages[index]?.meta
   if (!meta) return false
   if (meta.task) return meta.task.state === "paused"
@@ -102,8 +109,10 @@ export const isPausedReply = <M extends ReplyMessage>(messages: M[], index: numb
  * turn after it. Host notices, such as a plan status or a pause reason, may
  * follow the reply without ending it. -1 when none is continuable.
  */
-export const continuablePausedIndex = <M extends ReplyMessage>(messages: M[]): number => {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
+export const continuablePausedIndex = <M extends ReplyMessage>(messages: M[]): number => 
+{
+  for (let index = messages.length - 1; index >= 0; index -= 1) 
+{
     if (messages[index]?.role === "user") return -1
     if (isPausedReply(messages, index)) return index
   }
@@ -115,7 +124,8 @@ export const continuablePausedIndex = <M extends ReplyMessage>(messages: M[]): n
  * and loses the paused state, so Continue is no longer offered. Anything that
  * is not a paused reply is returned unchanged, so repeats are no-ops.
  */
-export const stopPausedReply = <M extends ReplyMessage>(messages: M[], index: number): M[] => {
+export const stopPausedReply = <M extends ReplyMessage>(messages: M[], index: number): M[] => 
+{
   const message = messages[index]
   if (!message?.meta || !isPausedReply(messages, index)) return messages
   const meta: ReplyMeta = {
@@ -131,7 +141,8 @@ export const stopPausedReply = <M extends ReplyMessage>(messages: M[], index: nu
  * paused or stopped and no longer offers Continue. Only the reply Continue is
  * offered on can resume, so a user turn after a paused reply leaves it alone.
  */
-export const resumePausedReply = <M extends ReplyMessage>(messages: M[]): M[] => {
+export const resumePausedReply = <M extends ReplyMessage>(messages: M[]): M[] => 
+{
   const index = continuablePausedIndex(messages)
   if (index === -1) return messages
   const paused = messages[index]

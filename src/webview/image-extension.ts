@@ -1,21 +1,25 @@
 import Image from "@tiptap/extension-image"
 
-export function createCustomImageExtension(onDeleteImage?: (id: string) => void) {
+export function createCustomImageExtension(onDeleteImage?: (id: string) => void) 
+{
   return Image.extend({
-    addAttributes() {
+    addAttributes() 
+{
       return {
         ...this.parent?.(),
         id: {
           default: null,
           parseHTML: element => element.getAttribute("id"),
-          renderHTML: attributes => {
+          renderHTML: attributes => 
+{
             if (!attributes.id) return {};
             return { id: attributes.id };
           }
         }
       }
     },
-    addStorage() {
+    addStorage() 
+{
       // Images travel as attachments; base64 data must not reach Markdown.
       return {
         markdown: {
@@ -24,8 +28,10 @@ export function createCustomImageExtension(onDeleteImage?: (id: string) => void)
         }
       }
     },
-    addNodeView() {
-      return ({ node, editor, getPos }) => {
+    addNodeView() 
+{
+      return ({ node, editor, getPos }) => 
+{
         const dom = document.createElement("div")
         dom.classList.add("imageContainer")
 
@@ -37,10 +43,13 @@ export function createCustomImageExtension(onDeleteImage?: (id: string) => void)
         const deleteButton = document.createElement("div")
         deleteButton.classList.add("imageDeleteButton")
         deleteButton.innerHTML = "<span class=\"codicon codicon-close\"></span>"
-        deleteButton.addEventListener("click", () => {
-          if (typeof getPos === "function") {
+        deleteButton.addEventListener("click", () => 
+{
+          if (typeof getPos === "function") 
+{
             editor.commands.deleteRange({ from: getPos(), to: getPos() + node.nodeSize })
-            if (node.attrs.id && typeof onDeleteImage === "function") {
+            if (node.attrs.id && typeof onDeleteImage === "function") 
+{
               onDeleteImage(node.attrs.id)
             }
           }
@@ -51,16 +60,20 @@ export function createCustomImageExtension(onDeleteImage?: (id: string) => void)
 
         return {
           dom,
-          update: (updatedNode) => {
-            if (updatedNode.type.name === "image") {
+          update: (updatedNode) => 
+{
+            if (updatedNode.type.name === "image") 
+{
               img.src = updatedNode.attrs.src
               img.setAttribute("id", updatedNode.attrs.id)
               return true
             }
             return false
           },
-          destroy: () => {
-            deleteButton.removeEventListener("click", () => { })
+          destroy: () => 
+{
+            deleteButton.removeEventListener("click", () => 
+{ })
           }
         }
       }

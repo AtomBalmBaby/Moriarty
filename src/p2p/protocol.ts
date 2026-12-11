@@ -180,11 +180,13 @@ export const isInferenceKind = (value: unknown): value is InferenceKind =>
  * Turns whatever a peer sent into a frame the node understands, or nothing.
  * Anything unexpected is dropped on the floor rather than half-handled.
  */
-export const parseClientFrame = (value: unknown): ClientFrame | undefined => {
+export const parseClientFrame = (value: unknown): ClientFrame | undefined => 
+{
   if (!isRecord(value) || !isId(value.id)) return undefined
   const { id, type } = value
 
-  switch (type) {
+  switch (type) 
+{
     case "ping":
     case "models":
       return { id, type }
@@ -201,18 +203,21 @@ export const parseClientFrame = (value: unknown): ClientFrame | undefined => {
       }
     default:
       if (!isInferenceKind(type)) return undefined
-      if (!isRecord(value.request) || typeof value.request.model !== "string") {
+      if (!isRecord(value.request) || typeof value.request.model !== "string") 
+{
         return undefined
       }
       return { id, type, request: value.request as InferenceBody }
   }
 }
 
-export const parseNodeFrame = (value: unknown): NodeFrame | undefined => {
+export const parseNodeFrame = (value: unknown): NodeFrame | undefined => 
+{
   if (!isRecord(value) || !isId(value.id)) return undefined
   const { id, type } = value
 
-  switch (type) {
+  switch (type) 
+{
     case "paired":
       return isRecord(value.node)
         ? { id, type, node: value.node as unknown as NodeInfo }

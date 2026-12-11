@@ -6,9 +6,12 @@ import { CompletionProvider } from "../../extension/completion/provider"
 import { GenerationTracker } from "../../extension/generations"
 import { TemplateProvider } from "../../extension/templates/provider"
 
-suite("Completion lifecycle", () => {
-  for (const stop of ["explicit abort", "new disabled invocation"]) {
-    test(`${stop} invalidates a request still waiting for debounce`, async () => {
+suite("Completion lifecycle", () => 
+{
+  for (const stop of ["explicit abort", "new disabled invocation"]) 
+{
+    test(`${stop} invalidates a request still waiting for debounce`, async () => 
+{
       const context = { globalState: { get: () => ({ id: "test", modelName: "test" }) } } as unknown as vscode.ExtensionContext
       const provider = new CompletionProvider(
         new GenerationTracker(),
@@ -20,7 +23,8 @@ suite("Completion lifecycle", () => {
       let requests = 0
       Object.assign(provider, {
         config: {
-          get(key: string, fallback: unknown) {
+          get(key: string, fallback: unknown) 
+{
             if (key === "enabled") return enabled
             if (key === "autoSuggestEnabled") return true
             if (key === "debounceWait") return 20
@@ -28,7 +32,10 @@ suite("Completion lifecycle", () => {
           }
         },
         // Observe dispatch without ever calling a model, even on regression.
-        async complete() { requests++; return undefined }
+        async complete() 
+{
+ requests++; return undefined 
+}
       })
       const document = await vscode.workspace.openTextDocument({ content: "const value = " })
       const source = new vscode.CancellationTokenSource()
@@ -37,13 +44,19 @@ suite("Completion lifecycle", () => {
         { triggerKind: vscode.InlineCompletionTriggerKind.Automatic, selectedCompletionInfo: undefined },
         source.token
       )
-      try {
+      try 
+{
         const pending = invoke()
         if (stop === "explicit abort") provider.abortCompletion()
-        else { enabled = false; await invoke() }
+        else 
+{
+ enabled = false; await invoke() 
+}
         await pending
         assert.strictEqual(requests, 0)
-      } finally {
+      }
+ finally 
+{
         source.dispose()
         provider.dispose()
       }

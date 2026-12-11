@@ -69,21 +69,25 @@ interface ScannedFile {
  * everything written so far, so the next run picks up where this one
  * stopped.
  */
-export class WorkspaceIndexer {
+export class WorkspaceIndexer 
+{
   constructor(
     private readonly _context: vscode.ExtensionContext,
     private readonly _db: EmbeddingDatabase,
     private readonly _embedder: Embedder
-  ) {}
+  ) 
+{}
 
   /* ------------------------------------------------------------------------ */
   /*  Scanning                                                                 */
   /* ------------------------------------------------------------------------ */
 
-  private buildIgnore(rootPath: string): Ignore {
+  private buildIgnore(rootPath: string): Ignore 
+{
     const ig = ignore()
     const gitIgnorePath = path.join(rootPath, ".gitignore")
-    if (fs.existsSync(gitIgnorePath)) {
+    if (fs.existsSync(gitIgnorePath)) 
+{
       ig.add(fs.readFileSync(gitIgnorePath).toString())
     }
     ig.add(
@@ -96,7 +100,8 @@ export class WorkspaceIndexer {
   }
 
   /** Whether one path would be picked up by a scan of its workspace folder. */
-  public isIndexable(file: string): boolean {
+  public isIndexable(file: string): boolean 
+{
     const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file))
     if (!folder || !isIndexablePath(file)) return false
     const root = folder.uri.fsPath
@@ -107,32 +112,45 @@ export class WorkspaceIndexer {
     return !this.buildIgnore(root).ignores(relative)
   }
 
-  private async scanFolder(root: string): Promise<ScannedFile[]> {
+  private async scanFolder(root: string): Promise<ScannedFile[]> 
+{
     const ig = this.buildIgnore(root)
     const submodules = readGitSubmodulesFile()
     const found: ScannedFile[] = []
 
-    const walk = async (dir: string) => {
+    const walk = async (dir: string) => 
+{
       let dirents: fs.Dirent[]
-      try {
+      try 
+{
         dirents = await fs.promises.readdir(dir, { withFileTypes: true })
-      } catch {
+      }
+ catch 
+{
         return
       }
-      for (const dirent of dirents) {
+      for (const dirent of dirents) 
+{
         const file = path.join(dir, dirent.name)
         const relative = path.relative(root, file)
         if (submodules?.some((submodule) => file.includes(submodule))) continue
         if (ig.ignores(dirent.isDirectory() ? `${relative}/` : relative)) continue
-        if (dirent.isDirectory()) {
+        if (dirent.isDirectory()) 
+{
           await walk(file)
-        } else if (dirent.isFile() && isIndexablePath(file)) {
-          try {
+        }
+ else if (dirent.isFile() && isIndexablePath(file)) 
+{
+          try 
+{
             const stats = await fs.promises.stat(file)
-            if (stats.size > 0 && stats.size <= MAX_FILE_BYTES) {
+            if (stats.size > 0 && stats.size <= MAX_FILE_BYTES) 
+{
               found.push({ file, relative, size: stats.size, mtimeMs: stats.mtimeMs })
             }
-          } catch {
+          }
+ catch 
+{
             // Vanished between readdir and stat; nothing to index.
           }
         }
@@ -143,7 +161,8 @@ export class WorkspaceIndexer {
     return found
   }
 
-  private async scanWorkspace(): Promise<ScannedFile[]> {
+  private async scanWorkspace(): Promise<ScannedFile[]> 
+{
     const folders = vscode.workspace.workspaceFolders || []
     const files: ScannedFile[] = []
     for (const folder of folders) files.push(...(await this.scanFolder(folder.uri.fsPath)))
@@ -154,7 +173,8 @@ export class WorkspaceIndexer {
   /*  Embedding one file                                                       */
   /* ------------------------------------------------------------------------ */
 
-  private hash(buffer: Buffer): string {
+  private hash(buffer: Buffer): string 
+{
     return crypto.createHash("sha1").update(buffer as Uint8Array).digest("hex")
   }
 
@@ -168,19 +188,22 @@ export class WorkspaceIndexer {
   private async embedFile(
     scanned: ScannedFile,
     previous: FileStamp | undefined
-  ): Promise<{ stamp: FileStamp; rows: ChunkRow[] } | "unchanged" | "skipped"> {
+  ): Promise<{ stamp: FileStamp; rows: ChunkRow[] } | "unchanged" | "skipped"> 
+{
     if (
       previous &&
       previous.size === scanned.size &&
       previous.mtimeMs === scanned.mtimeMs
-    ) {
+    ) 
+{
       return "unchanged"
     }
 
     const buffer = await fs.promises.readFile(scanned.file)
     if (looksBinary(buffer)) return "skipped"
     const hash = this.hash(buffer)
-    if (previous && previous.hash === hash) {
+    if (previous && previous.hash === hash) 
+{
       return "unchanged"
     }
 
@@ -198,10 +221,12 @@ export class WorkspaceIndexer {
       Pick<ChunkRow, "file" | "content" | "startLine" | "endLine" | "keywords" | "part">
     > = []
     const inputs: string[] = []
-    for (const chunk of chunks) {
+    for (const chunk of chunks) 
+{
       const keywords = `${pathWords} ${keywordText(chunk.content)}`
       embeddingWindows(chunk.content, EMBED_WINDOW_CHARS, EMBED_WINDOW_OVERLAP).forEach(
-        (window, part) => {
+        (window, part) => 
+{
           inputs.push(`${label}\n${window}`)
           rows.push({
             file: scanned.file,
@@ -226,19 +251,23 @@ export class WorkspaceIndexer {
   /* ------------------------------------------------------------------------ */
 
   /** Whether the index was built with a different model than the active one. */
-  public get modelChanged(): boolean {
+  public get modelChanged(): boolean 
+{
     const indexed = this._db.manifest.model
     const active = this._embedder.model
     return this._db.hasIndex && !!active && indexed !== active
   }
 
-  public async run({ mode, token, onProgress }: IndexRunOptions): Promise<IndexRunResult> {
+  public async run({ mode, token, onProgress }: IndexRunOptions): Promise<IndexRunResult> 
+{
     const model = this._embedder.model
-    if (!this._embedder.provider || !model) {
+    if (!this._embedder.provider || !model) 
+{
       throw new Error("No embedding provider is set. Add one in the providers tab.")
     }
 
-    if (mode === "rebuild" || this.modelChanged || !this._db.manifest.dimensions) {
+    if (mode === "rebuild" || this.modelChanged || !this._db.manifest.dimensions) 
+{
       await this._db.reset()
     }
     const manifest: IndexManifest = {
@@ -254,7 +283,8 @@ export class WorkspaceIndexer {
     for (const file of removed) delete manifest.files[file]
     await this._db.removeFiles(removed)
 
-    const stale = scanned.filter((entry) => {
+    const stale = scanned.filter((entry) => 
+{
       const previous = manifest.files[entry.file]
       return !previous || previous.size !== entry.size || previous.mtimeMs !== entry.mtimeMs
     })
@@ -277,7 +307,8 @@ export class WorkspaceIndexer {
     let pendingFiles: string[] = []
     let pendingRows: ChunkRow[] = []
     let pendingStamps: Record<string, FileStamp> = {}
-    const flush = async () => {
+    const flush = async () => 
+{
       if (!pendingFiles.length) return
       const files = pendingFiles
       const rows = pendingRows
@@ -287,7 +318,8 @@ export class WorkspaceIndexer {
       pendingStamps = {}
       await this._db.replaceFiles(files, rows)
       Object.assign(manifest.files, stamps)
-      if (!manifest.dimensions && rows[0]?.vector) {
+      if (!manifest.dimensions && rows[0]?.vector) 
+{
         manifest.dimensions = rows[0].vector.length
       }
       await this._db.saveManifest(manifest)
@@ -300,22 +332,28 @@ export class WorkspaceIndexer {
     token?.onCancellationRequested(() => queue.clear())
     report()
 
-    for (const entry of stale) {
-      void queue.add(async () => {
+    for (const entry of stale) 
+{
+      void queue.add(async () => 
+{
         if (failure || token?.isCancellationRequested) return
         const name = path.basename(entry.file)
         inFlight.add(name)
         report()
-        try {
+        try 
+{
           const result = await this.embedFile(entry, manifest.files[entry.file])
-          if (result === "unchanged") {
+          if (result === "unchanged") 
+{
             unchanged++
             manifest.files[entry.file] = {
               ...manifest.files[entry.file],
               size: entry.size,
               mtimeMs: entry.mtimeMs
             }
-          } else if (result !== "skipped") {
+          }
+ else if (result !== "skipped") 
+{
             pendingFiles.push(entry.file)
             pendingRows.push(...result.rows)
             pendingStamps[entry.file] = result.stamp
@@ -323,10 +361,14 @@ export class WorkspaceIndexer {
             chunks += result.stamp.chunks
             if (pendingFiles.length >= WRITE_EVERY_FILES) await flush()
           }
-        } catch (error) {
+        }
+ catch (error) 
+{
           failure = error instanceof Error ? error : new Error(String(error))
           queue.clear()
-        } finally {
+        }
+ finally 
+{
           inFlight.delete(name)
           processed++
           report()
@@ -339,9 +381,12 @@ export class WorkspaceIndexer {
     await flush()
     // Whatever was written must stay searchable by keyword too, even when
     // the run is about to report a failure.
-    try {
+    try 
+{
       await this._db.finishWrites()
-    } catch (error) {
+    }
+ catch (error) 
+{
       if (!failure) throw error
       logger.warn(`Could not finish the index after a failed run: ${error}`)
     }
@@ -363,10 +408,12 @@ export class WorkspaceIndexer {
    * Re-embeds one file after it was saved. Silent and best-effort: a failure
    * here is logged, not shown, since the user did not ask for anything.
    */
-  public async updateFile(file: string): Promise<boolean> {
+  public async updateFile(file: string): Promise<boolean> 
+{
     if (!this._db.hasIndex || this.modelChanged || !this.isIndexable(file)) return false
     const manifest = this._db.manifest
-    try {
+    try 
+{
       const stats = await fs.promises.stat(file)
       if (stats.size === 0 || stats.size > MAX_FILE_BYTES) return false
       const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file))!
@@ -386,22 +433,28 @@ export class WorkspaceIndexer {
       await this._db.finishWrites()
       logger.info(`Re-indexed ${path.basename(file)} (${result.rows.length} chunks)`)
       return true
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.error(`Could not re-index ${file}: ${error}`)
       return false
     }
   }
 
   /** Forgets a file that was deleted from the workspace. */
-  public async removeFile(file: string): Promise<boolean> {
+  public async removeFile(file: string): Promise<boolean> 
+{
     const manifest = this._db.manifest
     if (!manifest.files[file]) return false
-    try {
+    try 
+{
       await this._db.removeFiles([file])
       delete manifest.files[file]
       await this._db.saveManifest(manifest)
       return true
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.error(`Could not remove ${file} from the index: ${error}`)
       return false
     }

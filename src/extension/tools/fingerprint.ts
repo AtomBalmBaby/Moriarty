@@ -14,7 +14,8 @@ const ALGORITHMS: Record<ContentHashAlgorithm, { prefix: string; length: number 
 
 let algorithmProvider: () => ContentHashAlgorithm = () => "xxh64"
 
-export const setContentHashAlgorithmProvider = (provider: () => ContentHashAlgorithm): void => {
+export const setContentHashAlgorithmProvider = (provider: () => ContentHashAlgorithm): void => 
+{
   algorithmProvider = provider
 }
 
@@ -23,9 +24,11 @@ export const getContentHashAlgorithm = (): ContentHashAlgorithm => algorithmProv
 export const fingerprintContent = async (
   text: string,
   algorithm: ContentHashAlgorithm = getContentHashAlgorithm()
-): Promise<string> => {
+): Promise<string> => 
+{
   let digest: string
-  switch (algorithm) {
+  switch (algorithm) 
+{
     case "xxh64":
       digest = await xxhash64(text)
       break
@@ -39,17 +42,20 @@ export const fingerprintContent = async (
   return `${ALGORITHMS[algorithm].prefix}:${digest}`
 }
 
-export const verifyContentFingerprint = async (text: string, fingerprint: string): Promise<boolean> => {
+export const verifyContentFingerprint = async (text: string, fingerprint: string): Promise<boolean> => 
+{
   const separator = fingerprint.indexOf(":")
   const bare = separator < 0 ? fingerprint.trim().toLowerCase() : undefined
   const algorithm = separator < 0
     ? bare?.length === 16 ? "xxh64" : bare?.length === 32 ? "xxh3_128" : "sha256"
     : fingerprint.slice(0, separator).toLowerCase()
   const digest = separator < 0 ? bare ?? "" : fingerprint.slice(separator + 1)
-  if (algorithm !== "xxh64" && algorithm !== "xxh3_128" && algorithm !== "sha256") {
+  if (algorithm !== "xxh64" && algorithm !== "xxh3_128" && algorithm !== "sha256") 
+{
     throw new Error(`Unsupported content fingerprint algorithm: ${algorithm}`)
   }
-  if (digest.length !== ALGORITHMS[algorithm].length || !/^[a-f0-9]+$/i.test(digest)) {
+  if (digest.length !== ALGORITHMS[algorithm].length || !/^[a-f0-9]+$/i.test(digest)) 
+{
     throw new Error(`Invalid ${algorithm} content fingerprint`)
   }
   return (await fingerprintContent(text, algorithm)) === `${algorithm}:${digest.toLowerCase()}`

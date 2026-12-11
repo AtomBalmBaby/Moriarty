@@ -32,7 +32,8 @@ const perMillion = (
   price: number | undefined,
   batchSize: number | undefined,
   unit: "ai_credits" | "nano_aiu" | undefined
-): number | undefined => {
+): number | undefined => 
+{
   if (price === undefined || batchSize === undefined || batchSize <= 0 || unit === undefined) return undefined
   if (unit === "nano_aiu") return (price / 1_000_000_000) * 1_000_000 / batchSize
   return (price * 1_000_000) / batchSize
@@ -63,7 +64,8 @@ export const normalizeCopilotBilling = (
   },
   unit?: "ai_credits" | "nano_aiu",
   refreshedAt: number = Date.now()
-): CopilotModelBilling | undefined => {
+): CopilotModelBilling | undefined => 
+{
   const billing = model.billing
   const prices = billing?.tokenPrices
   if (!billing && unit === undefined) return undefined
@@ -111,7 +113,8 @@ export const normalizeCopilotBilling = (
   }
 }
 
-const systemPrompt = (messages: ChatRequest["messages"]): string => {
+const systemPrompt = (messages: ChatRequest["messages"]): string => 
+{
   const system = messages
     .filter((message) => message.role === "system")
     .map((message) =>
@@ -126,16 +129,19 @@ const systemPrompt = (messages: ChatRequest["messages"]): string => {
 export const promptForRequest = (messages: ChatRequest["messages"]): string =>
   messages
     .filter((message) => message.role !== "system")
-    .flatMap((message) => {
+    .flatMap((message) => 
+{
       const content = typeof message.content === "string"
         ? message.content
         : JSON.stringify(message.content)
-      if (message.role === "tool") {
+      if (message.role === "tool") 
+{
         return content
           ? [`Execution result:\n${content}`]
           : []
       }
-      if (message.role === "assistant") {
+      if (message.role === "assistant") 
+{
         return content ? [`ASSISTANT: ${content}`] : []
       }
       return content
@@ -156,7 +162,8 @@ const prefixStable = (
 export const promptDeltaForRequest = (
   messages: ChatRequest["messages"],
   previous: ChatRequest["messages"]
-): string => {
+): string => 
+{
   if (!previous.length) return promptForRequest(messages)
   if (!prefixStable(previous, messages)) return promptForRequest(messages)
   if (previous.length === messages.length) return ""
@@ -174,16 +181,20 @@ const unknownRecord = (value: unknown): Record<string, unknown> | undefined =>
     ? value as Record<string, unknown>
     : undefined
 
-const sdkError = (error: unknown): InferenceError => {
+const sdkError = (error: unknown): InferenceError => 
+{
   if (error instanceof InferenceError) return error
   const message = error instanceof Error ? error.message : String(error)
-  if (/auth|login|sign in|token|unauthorized/i.test(message)) {
+  if (/auth|login|sign in|token|unauthorized/i.test(message)) 
+{
     return new InferenceError("authentication", message, { cause: error })
   }
-  if (/model|available/i.test(message)) {
+  if (/model|available/i.test(message)) 
+{
     return new InferenceError("model-unavailable", message, { cause: error })
   }
-  if (/abort|cancel/i.test(message)) {
+  if (/abort|cancel/i.test(message)) 
+{
     return new InferenceError("cancelled", message, { cause: error })
   }
   return new InferenceError("provider-unavailable", message, { cause: error })
@@ -224,15 +235,19 @@ export const copilotSdkBundleFingerprint = (): string =>
   `${typeof __TWINNY_PACKAGE_VERSION__ === "string" ? __TWINNY_PACKAGE_VERSION__ : "unknown"}@` +
   `${typeof __TWINNY_BUILD_REVISION__ === "string" ? __TWINNY_BUILD_REVISION__.slice(0, 16) : "unknown"}`
 
-const pruneSessionSlots = () => {
+const pruneSessionSlots = () => 
+{
   const now = Date.now()
-  for (const [key, slot] of sessionSlots) {
-    if (now - slot.lastUsedAt > 10 * 60 * 1000) {
+  for (const [key, slot] of sessionSlots) 
+{
+    if (now - slot.lastUsedAt > 10 * 60 * 1000) 
+{
       void slot.session.disconnect?.().catch(() => undefined)
       sessionSlots.delete(key)
     }
   }
-  while (sessionSlots.size > 8) {
+  while (sessionSlots.size > 8) 
+{
     const oldest = [...sessionSlots.entries()].sort(
       (a, b) => a[1].lastUsedAt - b[1].lastUsedAt
     )[0]
@@ -250,7 +265,8 @@ export interface CopilotSdkProviderDependencies {
   resumptionTimeoutMs?: number
 }
 
-export class CopilotSdkInferenceProvider implements InferenceProvider {
+export class CopilotSdkInferenceProvider implements InferenceProvider 
+{
   public readonly id: string
   private readonly _installer = new OptionalComponentInstaller()
   private readonly _dependencies: CopilotSdkProviderDependencies
@@ -259,36 +275,45 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
   constructor(
     private readonly _config: TwinnyProvider,
     dependencies: CopilotSdkProviderDependencies = {}
-  ) {
+  ) 
+{
     this.id = _config.provider
     this._dependencies = dependencies
   }
 
-  public capabilities(): InferenceCapability[] {
+  public capabilities(): InferenceCapability[] 
+{
     return ["chat"]
   }
 
-  public async authenticated(): Promise<boolean> {
+  public async authenticated(): Promise<boolean> 
+{
     this.logStartup()
     const shared = this.client()
     const client = shared.client
-    try {
+    try 
+{
       await shared.startPromise
       return (await client.getAuthStatus()).isAuthenticated
-    } catch {
+    }
+ catch 
+{
       return false
     }
   }
 
-  private client(): { client: CopilotSdkClient; startPromise: Promise<void> } {
+  private client(): { client: CopilotSdkClient; startPromise: Promise<void> } 
+{
     return this._dependencies.client?.() ?? sharedCopilotSdkClient(this._installer)
   }
 
-  private loadSdk(): LoadedCopilotSdk {
+  private loadSdk(): LoadedCopilotSdk 
+{
     return this._dependencies.loadSdk?.() ?? this._installer.loadSdk()
   }
 
-  private logStartup(): void {
+  private logStartup(): void 
+{
     if (this._startupLogged) return
     this._startupLogged = true
     const installed = this._installer.verifyInstalled()
@@ -304,20 +329,24 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
     })
   }
 
-  public async models(options?: InferenceOptions): Promise<InferenceModel[]> {
+  public async models(options?: InferenceOptions): Promise<InferenceModel[]> 
+{
     this.logStartup()
     const shared = this.client()
     const client = shared.client
-    try {
+    try 
+{
       await shared.startPromise
       const auth = await client.getAuthStatus()
-      if (!auth.isAuthenticated) {
+      if (!auth.isAuthenticated) 
+{
         throw new InferenceError(
           "authentication",
           "GitHub Copilot SDK authentication is not available. Sign in with the Copilot CLI or configure a supported GitHub token."
         )
       }
-      if (options?.signal?.aborted) {
+      if (options?.signal?.aborted) 
+{
         throw new InferenceError("cancelled", "Copilot SDK model discovery was cancelled.")
       }
       const listed = await client.rpc.models.list({})
@@ -327,7 +356,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       const quota = auth.isAuthenticated
         ? await client.rpc.account.getQuota().catch(() => undefined)
         : undefined
-      if (quota !== undefined) {
+      if (quota !== undefined) 
+{
         diagnosticEvent("transport", "copilot.sdk.account_quota", {
           provider: this._config.provider
         }, quota)
@@ -343,7 +373,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         count: models.length,
         billingCount: models.filter((model) => !!model.billing).length
       })
-      return models.map((model: CopilotSdkModel) => {
+      return models.map((model: CopilotSdkModel) => 
+{
         const billing = model.billing as
           | { tokenPrices?: { longContext?: { maxPromptTokens?: number } } }
           | undefined
@@ -376,9 +407,13 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           )
         }
       })
-    } catch (error) {
+    }
+ catch (error) 
+{
       throw sdkError(error)
-    } finally {
+    }
+ finally 
+{
       // The shared client remains resident for the VS Code process.
     }
   }
@@ -386,7 +421,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
   public async *chat(
     request: ChatRequest,
     options?: InferenceOptions
-  ): AsyncGenerator<ChatChunk> {
+  ): AsyncGenerator<ChatChunk> 
+{
     this.logStartup()
     const startedAt = Date.now()
     let clientReadyAt: number | undefined
@@ -411,11 +447,13 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
     let stopRequested = false
     let abort: (() => void) | undefined
 
-    try {
+    try 
+{
       await shared.startPromise
       clientReadyAt = Date.now()
       const auth = await client.getAuthStatus()
-      if (!auth.isAuthenticated) {
+      if (!auth.isAuthenticated) 
+{
         throw new InferenceError(
           "authentication",
           "GitHub Copilot SDK authentication is not available. Sign in with the Copilot CLI or configure a supported GitHub token."
@@ -435,8 +473,10 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       pruneSessionSlots()
       const key = sessionKey(this._config, request, options)
       const operationPrefix = `${operationKey(options)}|`
-      for (const [existingKey, existingSlot] of sessionSlots) {
-        if (existingKey.startsWith(operationPrefix) && existingKey !== key) {
+      for (const [existingKey, existingSlot] of sessionSlots) 
+{
+        if (existingKey.startsWith(operationPrefix) && existingKey !== key) 
+{
           await existingSlot.toolResults.reconcile(existingSlot.session).catch(() => undefined)
           await existingSlot.session.disconnect?.().catch(() => undefined)
           sessionSlots.delete(existingKey)
@@ -459,7 +499,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         slot.previousSystemPrompt !== currentSystemPrompt ||
         slot.model !== request.model ||
         slot.contextTier !== (this._config.copilotContextTier === "long_context" ? "long_context" : "default")
-      )) {
+      )) 
+{
         await slot.toolResults.reconcile(slot.session).catch(() => undefined)
         slot.toolResults.markSessionReplaced("Moriarty context no longer has a stable prefix")
         diagnosticEvent("transport", "copilot.sdk.resident_context.replaced", {
@@ -475,8 +516,10 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         sessionSlots.delete(key)
         slot = undefined
       }
-      if (!slot) {
-        if (!client.createSession) {
+      if (!slot) 
+{
+        if (!client.createSession) 
+{
           throw new InferenceError("provider-unavailable", "The Copilot SDK client cannot create sessions.")
         }
         session = await client.createSession({
@@ -526,7 +569,9 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         }
         sessionSlots.set(key, slot)
         sessionCreatedAt = Date.now()
-      } else {
+      }
+ else 
+{
         session = slot.session
       }
 
@@ -554,16 +599,19 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       const completedEventDeduper = new CopilotSdkEventDeduper()
       const toolCallFragments = new Map<string, { name?: string; argumentsText: string }>()
 
-      const beginResumptionWait = (state: "waiting" | "uncertain"): void => {
+      const beginResumptionWait = (state: "waiting" | "uncertain"): void => 
+{
         if (resumptionState === "resumed") return
         resumptionState = state
         if (resumptionTimer) clearTimeout(resumptionTimer)
         if (reconciliationPollTimer) clearInterval(reconciliationPollTimer)
-        reconciliationPollTimer = setInterval(() => {
+        reconciliationPollTimer = setInterval(() => 
+{
           if (!slot || !session || terminal || resumptionState === "resumed") return
           if (reconciliationPollInFlight) return
           reconciliationPollInFlight = true
-          void slot.toolResults.pollDeliveries(session).then((items) => {
+          void slot.toolResults.pollDeliveries(session).then((items) => 
+{
             if (terminal || resumptionState === "resumed") return
             diagnosticEvent("transport", "copilot.sdk.resumption.pending_poll", {
               provider: this._config.provider,
@@ -572,13 +620,16 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
               pendingCount: items.length,
               resumptionWaitState: resumptionState
             })
-          }).catch(() => undefined).finally(() => {
+          }).catch(() => undefined).finally(() => 
+{
             reconciliationPollInFlight = false
           })
         }, 500)
-        resumptionTimer = setTimeout(() => {
+        resumptionTimer = setTimeout(() => 
+{
           if (terminal || resumptionState === "resumed") return
-          if (reconciliationPollTimer) {
+          if (reconciliationPollTimer) 
+{
             clearInterval(reconciliationPollTimer)
             reconciliationPollTimer = undefined
           }
@@ -601,14 +652,17 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         }, this._dependencies.resumptionTimeoutMs ?? 120000)
       }
 
-      const markResumed = (): void => {
+      const markResumed = (): void => 
+{
         if (resumptionState === "not_started") return
         resumptionState = "resumed"
-        if (resumptionTimer) {
+        if (resumptionTimer) 
+{
           clearTimeout(resumptionTimer)
           resumptionTimer = undefined
         }
-        if (reconciliationPollTimer) {
+        if (reconciliationPollTimer) 
+{
           clearInterval(reconciliationPollTimer)
           reconciliationPollTimer = undefined
         }
@@ -618,13 +672,15 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         }, { bundle: copilotSdkBundleFingerprint() })
       }
 
-      slot?.toolResults.setOnAcknowledged(() => {
+      slot?.toolResults.setOnAcknowledged(() => 
+{
         receivedToolResult = true
         beginResumptionWait("waiting")
         push({ kind: "phase", phase: "waiting-for-provider-output" })
       })
 
-      const push = (item: QueueItem) => {
+      const push = (item: QueueItem) => 
+{
         const resolve = waiters.shift()
         if (resolve) resolve(item)
         else queue.push(item)
@@ -634,21 +690,24 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           ? Promise.resolve(queue.shift() as QueueItem)
           : new Promise((resolve) => waiters.push(resolve))
 
-      const unsubscribeDelta = session.on("assistant.message_delta", (event: CopilotSdkEvent) => {
+      const unsubscribeDelta = session.on("assistant.message_delta", (event: CopilotSdkEvent) => 
+{
         rawTextDeltaCount++
         if (!textEventDeduper.first(event.id)) return
         const messageId = unknownString(event.data.messageId) ?? "default"
         const deltaContent = unknownString(event.data.deltaContent)
         if (deltaContent === undefined) return
         const text = textAggregator.delta(messageId, deltaContent)
-        if (text) {
+        if (text) 
+{
           if (firstEventAt === undefined) firstEventAt = Date.now()
           finalAssistantText += text
           markResumed()
           push({ kind: "text", text })
         }
       })
-      const unsubscribeCompletedMessage = session.on("assistant.message", (event: CopilotSdkEvent) => {
+      const unsubscribeCompletedMessage = session.on("assistant.message", (event: CopilotSdkEvent) => 
+{
         completedSnapshotCount++
         if (!completedEventDeduper.first(event.id)) return
         const requests = Array.isArray(event.data.toolRequests)
@@ -660,16 +719,19 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           : []
         const messageId = unknownString(event.data.messageId) ?? "default"
         const completeContent = unknownString(event.data.content) ?? ""
-        if (completeContent && !textAggregator.has(messageId)) {
+        if (completeContent && !textAggregator.has(messageId)) 
+{
           finalAssistantText += completeContent
           if (firstEventAt === undefined) firstEventAt = Date.now()
           markResumed()
           push({ kind: "text", text: completeContent })
         }
-        if (requests.length) {
+        if (requests.length) 
+{
           receivedToolCall = true
           markResumed()
-          for (const requestItem of requests) {
+          for (const requestItem of requests) 
+{
             snapshotToolRequests.push(requestItem)
             slot?.toolResults.observeSnapshot(
               requestItem.toolCallId,
@@ -680,17 +742,20 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           if (snapshotTerminalInProgress) return
           snapshotTerminalInProgress = true
           if (!session) return
-          void Promise.resolve(slot?.toolResults.reconcile(session)).then(() => {
+          void Promise.resolve(slot?.toolResults.reconcile(session)).then(() => 
+{
             const unique = new Map<string, {
               toolCallId: string
               name: string
               arguments?: unknown
             }>()
-            for (const requestItem of snapshotToolRequests) {
+            for (const requestItem of snapshotToolRequests) 
+{
               if (!unique.has(requestItem.toolCallId)) unique.set(requestItem.toolCallId, requestItem)
             }
             snapshotToolRequests = []
-            for (const requestItem of unique.values()) {
+            for (const requestItem of unique.values()) 
+{
               if (emittedToolCallIds.has(requestItem.toolCallId)) continue
               emittedToolCallIds.add(requestItem.toolCallId)
               const fragment = toolCallFragments.get(requestItem.toolCallId)
@@ -716,7 +781,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
             terminal = true
             push({ kind: "terminal" })
             snapshotTerminalInProgress = false
-          }).catch(() => {
+          }).catch(() => 
+{
             snapshotTerminalInProgress = false
             terminal = true
             push({
@@ -726,7 +792,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           })
         }
       })
-      const unsubscribeReasoning = session.on("assistant.reasoning_delta", (event: CopilotSdkEvent) => {
+      const unsubscribeReasoning = session.on("assistant.reasoning_delta", (event: CopilotSdkEvent) => 
+{
         rawReasoningDeltaCount++
         if (!reasoningEventDeduper.first(event.id)) return
         const reasoningId = unknownString(event.data.reasoningId) ?? "default"
@@ -736,33 +803,39 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           `reasoning:${reasoningId}`,
           deltaContent
         )
-        if (text) {
+        if (text) 
+{
           if (firstEventAt === undefined) firstEventAt = Date.now()
           markResumed()
           push({ kind: "reasoning", text })
         }
       })
-      const unsubscribeToolCallDelta = session.on("assistant.tool_call_delta", (event: CopilotSdkEvent) => {
+      const unsubscribeToolCallDelta = session.on("assistant.tool_call_delta", (event: CopilotSdkEvent) => 
+{
         const toolCallId = unknownString(event.data.toolCallId) ?? ""
         if (!toolCallId) return
         const fragment = toolCallFragments.get(toolCallId) ?? {
           name: typeof event.data.toolName === "string" ? event.data.toolName : undefined,
           argumentsText: ""
         }
-        if (!fragment.name && typeof event.data.toolName === "string") {
+        if (!fragment.name && typeof event.data.toolName === "string") 
+{
           fragment.name = event.data.toolName
         }
-        if (typeof event.data.inputDelta === "string") {
+        if (typeof event.data.inputDelta === "string") 
+{
           fragment.argumentsText += event.data.inputDelta
         }
         toolCallFragments.set(toolCallId, fragment)
       })
-      const unsubscribeTool = session.on("external_tool.requested", (event: CopilotSdkEvent) => {
+      const unsubscribeTool = session.on("external_tool.requested", (event: CopilotSdkEvent) => 
+{
         receivedToolCall = true
         // Keep the external request only as pending-RPC metadata. The
         // authoritative tool-call list comes from assistant.message.toolRequests
         // so one SDK response can expose multiple Moriarty-native calls.
-        if (slot) {
+        if (slot) 
+{
           slot.toolResults.observeExternal(
             unknownString(event.data.requestId) ?? "",
             unknownString(event.data.toolCallId) ?? "",
@@ -771,16 +844,19 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           )
         }
       })
-      const unsubscribeExternalCompleted = session.on("external_tool.completed", (event: CopilotSdkEvent) => {
+      const unsubscribeExternalCompleted = session.on("external_tool.completed", (event: CopilotSdkEvent) => 
+{
         const requestId = unknownString(event.data.requestId) ?? ""
         if (!requestId || !slot) return
         const record = slot.toolResults.observeAcknowledgement(requestId)
-        if (record) {
+        if (record) 
+{
           receivedToolResult = true
           push({ kind: "phase", phase: "waiting-for-provider-output" })
         }
       })
-      const unsubscribeUsage = session.on("assistant.usage", (event: CopilotSdkEvent) => {
+      const unsubscribeUsage = session.on("assistant.usage", (event: CopilotSdkEvent) => 
+{
         const copilotUsage = unknownRecord(event.data.copilotUsage)
         const aiCreditsStatus = unknownString(event.data.aiCreditsStatus)
         const inputTokens = unknownNumber(event.data.inputTokens)
@@ -818,12 +894,14 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           usage.completionTokens !== undefined ||
           usage.aiCredits !== undefined ||
           usage.premiumRequestCost !== undefined
-        ) {
+        ) 
+{
           finalUsage = usage
           push({ kind: "usage", usage })
         }
       })
-      const unsubscribeUsageInfo = session.on("session.usage_info", (event: CopilotSdkEvent) => {
+      const unsubscribeUsageInfo = session.on("session.usage_info", (event: CopilotSdkEvent) => 
+{
         const currentTokens = unknownNumber(event.data.currentTokens)
         const tokenLimit = unknownNumber(event.data.tokenLimit)
         const systemTokens = unknownNumber(event.data.systemTokens)
@@ -843,10 +921,12 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         }
         push({ kind: "usage", usage })
       })
-      const unsubscribeIdle = session.on("session.idle", () => {
+      const unsubscribeIdle = session.on("session.idle", () => 
+{
         if (!session) return
         completedAt = Date.now()
-        if (receivedToolCall && !receivedToolResult) {
+        if (receivedToolCall && !receivedToolResult) 
+{
           // The idle event may belong to the tool-requesting turn. It is not
           // Moriarty's answer terminal until the external result is resolved.
           return
@@ -854,7 +934,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         markResumed()
         terminal = true
         push({ kind: "terminal" })
-        void session.rpc.usage.getMetrics().then((metrics) => {
+        void session.rpc.usage.getMetrics().then((metrics) => 
+{
           const itemized = Object.entries(metrics.tokenDetails ?? {}).flatMap(
             ([tokenType, detail]) =>
               detail?.tokenCount !== undefined
@@ -864,7 +945,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
                   }]
                 : []
           )
-          if (itemized.length) {
+          if (itemized.length) 
+{
             const usage: InferenceUsage = { itemized }
             finalUsage = { ...finalUsage, ...usage }
             push({ kind: "usage", usage })
@@ -882,7 +964,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
             modelMetrics: metrics.modelMetrics
           })
         }).catch(() => undefined)
-        void session.rpc.quota.get().then((quota) => {
+        void session.rpc.quota.get().then((quota) => 
+{
           diagnosticEvent("transport", "copilot.sdk.quota", {
             provider: this._config.provider,
             model: request.model
@@ -893,9 +976,11 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           outputTokenLimit: 0,
           resolveOutputTokenLimit: false,
           selectedModel: request.model
-        }).then((result) => {
+        }).then((result) => 
+{
           const info = result.contextInfo
-          if (info) {
+          if (info) 
+{
             const usage: InferenceUsage = {
             promptTokens: info.totalTokens,
             currentTokens: info.totalTokens,
@@ -909,7 +994,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           }
         }).catch(() => undefined)
       })
-      const unsubscribeFailure = session.on("model.call_failure", (event: CopilotSdkEvent) => {
+      const unsubscribeFailure = session.on("model.call_failure", (event: CopilotSdkEvent) => 
+{
         terminal = true
         push({
           kind: "terminal",
@@ -917,13 +1003,16 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         })
       })
 
-      abort = () => {
+      abort = () => 
+{
         stopRequested = true
-        if (resumptionTimer) {
+        if (resumptionTimer) 
+{
           clearTimeout(resumptionTimer)
           resumptionTimer = undefined
         }
-        if (reconciliationPollTimer) {
+        if (reconciliationPollTimer) 
+{
           clearInterval(reconciliationPollTimer)
           reconciliationPollTimer = undefined
         }
@@ -936,9 +1025,11 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       const resolvedSlot = residentSlotBeforeCreate
       let resolvedToolResult = false
       let deliveryFailureError: string | undefined
-      if (resolvedSlot && !residentContextReplaced) {
+      if (resolvedSlot && !residentContextReplaced) 
+{
         const deliveredToolIds: string[] = []
-        for (const message of request.messages) {
+        for (const message of request.messages) 
+{
           if (message.role !== "tool") continue
           const toolCallId = (message as { tool_call_id?: string }).tool_call_id
           if (!toolCallId) continue
@@ -951,14 +1042,19 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
             content
           )
           deliveredToolIds.push(toolCallId)
-          if (outcome.state === "acknowledged") {
+          if (outcome.state === "acknowledged") 
+{
             receivedToolResult = true
-          } else if (outcome.state === "failed") {
+          }
+ else if (outcome.state === "failed") 
+{
             const record = resolvedSlot.toolResults.get(toolCallId)
             deliveryFailureError =
               `Copilot SDK rejected Moriarty's external tool-result delivery for ${toolCallId}` +
               `${record?.failedReason ? `: ${record.failedReason}` : "."}`
-          } else if (outcome.state === "uncertain") {
+          }
+ else if (outcome.state === "uncertain") 
+{
             const record = resolvedSlot.toolResults.get(toolCallId)
             push({ kind: "phase", phase: "waiting-for-tool-acknowledgement" })
             diagnosticEvent("transport", "copilot.sdk.tool_delivery.uncertain", {
@@ -972,14 +1068,18 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
             })
           }
         }
-        if (deliveredToolIds.length) {
+        if (deliveredToolIds.length) 
+{
           resolvedToolResult = true
           const records = deliveredToolIds.map((id) => resolvedSlot.toolResults.get(id))
           const allAcknowledged = records.every((record) => record?.state === "acknowledged")
-          if (allAcknowledged) {
+          if (allAcknowledged) 
+{
             push({ kind: "phase", phase: "waiting-for-provider-output" })
             beginResumptionWait("waiting")
-          } else if (!deliveryFailureError) {
+          }
+ else if (!deliveryFailureError) 
+{
             beginResumptionWait("uncertain")
           }
           diagnosticEvent("transport", "copilot.sdk.tool_result.delivery_batch", {
@@ -1001,12 +1101,15 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         : poolSlot
           ? promptDeltaForRequest(request.messages, poolSlot.previousMessages)
           : promptForRequest(request.messages)
-      if (deliveryFailureError) {
+      if (deliveryFailureError) 
+{
         terminal = true
         resumptionState = "failed"
         push({ kind: "terminal", error: deliveryFailureError })
-      } else if (prompt) await session.send({ prompt })
-      else if (resolvedToolResult) {
+      }
+ else if (prompt) await session.send({ prompt })
+      else if (resolvedToolResult) 
+{
         // handlePendingToolCall is the continuation message itself.
         // Do not call session.send() again; that can start a second turn
         // before the SDK finishes this resident tool round.
@@ -1018,7 +1121,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           bundle: copilotSdkBundleFingerprint()
         })
       }
-      if (slot) {
+      if (slot) 
+{
         slot.previousMessages = request.messages.map((message) =>
           JSON.parse(JSON.stringify(message))
         )
@@ -1031,24 +1135,37 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       }
       submittedAt = Date.now()
 
-      while (true) {
+      while (true) 
+{
         const item = await next()
-        if (item.kind === "text") {
+        if (item.kind === "text") 
+{
           yield { content: item.text, ...(finalUsage ? { usage: finalUsage } : {}) }
-        } else if (item.kind === "reasoning") {
+        }
+ else if (item.kind === "reasoning") 
+{
           yield { content: "", reasoning: item.text }
-        } else if (item.kind === "tool") {
+        }
+ else if (item.kind === "tool") 
+{
           yield {
             content: "",
             toolCalls: [item.call],
             toolCallPreparations: [item.call]
           }
-        } else if (item.kind === "usage") {
+        }
+ else if (item.kind === "usage") 
+{
           yield { content: "", usage: item.usage }
-        } else if (item.kind === "phase") {
+        }
+ else if (item.kind === "phase") 
+{
           yield { content: "", phase: item.phase }
-        } else if (item.kind === "terminal") {
-          if (stopRequested) {
+        }
+ else if (item.kind === "terminal") 
+{
+          if (stopRequested) 
+{
             throw new InferenceError("cancelled", "Copilot SDK request was cancelled.")
           }
           if (item.error) throw sdkError(new Error(item.error))
@@ -1056,7 +1173,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
         }
       }
 
-      if (!receivedToolCall && !receivedToolResult) {
+      if (!receivedToolCall && !receivedToolResult) 
+{
         yield {
           content: "",
           finishReason: "stop",
@@ -1075,23 +1193,31 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
       unsubscribeIdle()
       unsubscribeFailure()
       void finalAssistantText
-    } catch (error) {
-      if (options?.signal?.aborted || stopRequested) {
+    }
+ catch (error) 
+{
+      if (options?.signal?.aborted || stopRequested) 
+{
         throw new InferenceError("cancelled", "Copilot SDK request was cancelled.", { cause: error })
       }
       throw sdkError(error)
-    } finally {
+    }
+ finally 
+{
       const cleanupStartedAt = Date.now()
-      if (reconciliationPollTimer) {
+      if (reconciliationPollTimer) 
+{
         clearInterval(reconciliationPollTimer)
         reconciliationPollTimer = undefined
       }
-      if (resumptionTimer) {
+      if (resumptionTimer) 
+{
         clearTimeout(resumptionTimer)
         resumptionTimer = undefined
       }
       if (abort) options?.signal?.removeEventListener("abort", abort)
-      if (session) {
+      if (session) 
+{
         const sessionId = session.sessionId
         const resumedSession = resumptionState as string
         const retainSession =
@@ -1099,11 +1225,14 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
           resumedSession !== "uncertain" &&
           resumedSession !== "failed" &&
           (receivedToolCall || resumedSession === "resumed")
-        if (!retainSession) {
+        if (!retainSession) 
+{
           sessionSlots.delete(sessionKey(this._config, request, options))
           await session.disconnect().catch(() => undefined)
           await client.deleteSession?.(sessionId).catch(() => undefined)
-        } else {
+        }
+ else 
+{
           const slot = sessionSlots.get(sessionKey(this._config, request, options))
           if (slot) slot.lastUsedAt = Date.now()
         }
@@ -1127,7 +1256,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider {
     }
   }
 
-  public fim(): AsyncGenerator<FimChunk> {
+  public fim(): AsyncGenerator<FimChunk> 
+{
     throw new InferenceError(
       "unsupported-capability",
       "GitHub Copilot SDK transport does not expose fill-in-the-middle."

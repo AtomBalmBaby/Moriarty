@@ -13,19 +13,25 @@ import * as path from "node:path"
 import { test } from "node:test"
 
 import { TwinnyProvider } from "../../common/types"
+import { recordToolResult } from "../../extension/chat/tool-evidence"
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
 import { mapJsonStrings, shieldClient } from "../../extension/inference/shield"
+import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
+import { prepareProjectTodoStorage, resolveProjectTodoStorage } from "../../extension/todos/sqlite"
 import { accessTargetsOf } from "../../extension/tools/access-preflight"
 import { gitNamedPaths, isProtectedPath, withoutHiddenDiffs } from "../../extension/tools/helpers"
+import { contentHash, LineEditError, patchedText, planLineEdits } from "../../extension/tools/line-edit"
 import { WorkspaceView } from "../../extension/tools/view"
-import { workspaceTools } from "../../extension/tools/workspace"
+import { type EditSink,workspaceTools } from "../../extension/tools/workspace"
 
-const write = (root: string, file: string, content: string | Buffer) => {
+const write = (root: string, file: string, content: string | Buffer) => 
+{
   fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
   fs.writeFileSync(path.join(root, file), content)
 }
 
-const monorepo = () => {
+const monorepo = () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-safety-"))
   write(root, ".gitignore", "*.log\n")
   write(root, "app.log", "TOPSECRET in a log\n")
@@ -37,12 +43,15 @@ const monorepo = () => {
   return root
 }
 
-test("a .gitignore in a folder below the root hides its files from every tool", async () => {
+test("explicit ignored reads work while broad discovery stays hidden", async () => 
+{
   const root = monorepo()
   const tools = workspaceTools(root)
-  for (const hidden of ["packages/api/.env", "packages/api/secrets/key.txt", "app.log"]) {
+  for (const hidden of ["packages/api/.env", "packages/api/secrets/key.txt", "app.log"]) 
+{
     const read = await tools.run({ name: "read_file", args: { path: hidden } })
-    assert.match(read.output, /ignored by \.gitignore/, hidden)
+    assert.doesNotMatch(read.output, /ignored by \.gitignore/, hidden)
+    assert.doesNotMatch(read.output, /cannot be read/, hidden)
   }
   const grep = await tools.run({ name: "grep", args: { pattern: "TOPSECRET" } })
   assert.strictEqual(grep.output, "packages/web/src/index.ts\n1: export const web = 1 // TOPSECRET is only a word here")
@@ -77,7 +86,8 @@ test("a .gitignore in a folder below the root hides its files from every tool", 
   )
 })
 
-test("paths resolve inside the workspace only, with a root-relative /path read as the model meant it", async () => {
+test("paths resolve inside the workspace only, with a root-relative /path read as the model meant it", async () => 
+{
   const root = monorepo()
   const view = new WorkspaceView(root)
   assert.strictEqual(view.resolve("/packages/web/src/index.ts", "file"), path.join(root, "packages/web/src/index.ts"))
@@ -87,7 +97,8 @@ test("paths resolve inside the workspace only, with a root-relative /path read a
   assert.throws(() => view.resolveNew("packages/api/"), /file path is needed/)
 })
 
-test("a folder granted outside the workspace can be read, listed and written into, but not escaped from", () => {
+test("a folder granted outside the workspace can be read, listed and written into, but not escaped from", () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-granted-"))
   const allowed = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-allowed-"))
   const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-elsewhere-"))
@@ -130,14 +141,16 @@ test("a folder granted outside the workspace can be read, listed and written int
 })
 
 
-test("read_file counts lines as an editor does and never shows a byte-order mark", async () => {
+test("read_file counts lines as an editor does and never shows a byte-order mark", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-read-"))
   write(root, "three.ts", "a\nb\nc\n")
   write(root, "crlf.ts", "a\r\nb\r\n")
   write(root, "bom.ts", Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("const a = 1\n")]))
   write(root, "empty.ts", "")
   const tools = workspaceTools(root)
-  const read = async (args: Record<string, string>) => {
+  const read = async (args: Record<string, string>) => 
+{
     const result = await tools.run({ name: "read_file", args })
     return { ...result, output: result.output.split("\n").filter((line) => !line.startsWith("content_hash:")).join("\n") }
   }
@@ -163,7 +176,8 @@ test("read_file counts lines as an editor does and never shows a byte-order mark
   assert.deepStrictEqual(edited, ["const a = 2"])
 })
 
-test("find_files finds folders too, and a miss points at folders with the word in their name", async () => {
+test("find_files finds folders too, and a miss points at folders with the word in their name", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-find-"))
   write(root, "src/extension/inference/adapters/http.ts", "x\n")
   write(root, "src/gateway/plugins/inference.ts", "x\n")
@@ -177,7 +191,8 @@ test("find_files finds folders too, and a miss points at folders with the word i
   assert.strictEqual((await find("*.rs")).output, "No files match.")
 })
 
-test("grep tries a pattern the way the model meant it: as text, or with its backslashes un-doubled", async () => {
+test("grep tries a pattern the way the model meant it: as text, or with its backslashes un-doubled", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-grepfix-"))
   write(root, "package.json", "{ \"key\": \"ctrl+i\", \"command\": \"twinny.edit\" }\n")
   const tools = workspaceTools(root)
@@ -193,7 +208,8 @@ test("grep tries a pattern the way the model meant it: as text, or with its back
   assert.strictEqual((await grep("alt\\\\+q")).output, "No matches.")
 })
 
-test("grep shows a few matches per file so one noisy file does not hide the rest", async () => {
+test("grep shows a few matches per file so one noisy file does not hide the rest", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-grep-"))
   write(root, "a/noisy.ts", Array.from({ length: 30 }, (_, i) => `const hit${i} = 1`).join("\n"))
   write(root, "b/quiet.ts", "const hit = 2\n")
@@ -218,7 +234,8 @@ test("grep shows a few matches per file so one noisy file does not hide the rest
 })
 
 /** A workspace with a granted folder outside it: the same files, in both. */
-const outsideGrep = () => {
+const outsideGrep = () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-grepoutside-"))
   const allowed = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-allowed-"))
   const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-elsewhere-"))
@@ -232,7 +249,8 @@ const outsideGrep = () => {
   return { root, allowed, elsewhere, shown: path.resolve(allowed).split(path.sep).join("/") }
 }
 
-test("grep finds lines under an authorized external directory and prints absolute paths", async () => {
+test("grep finds lines under an authorized external directory and prints absolute paths", async () => 
+{
   const { root, allowed, shown } = outsideGrep()
   const tools = workspaceTools(new WorkspaceView(root, [], undefined, [], [allowed]))
   const grep = await tools.run({ name: "grep", args: { pattern: "needle", path: path.join(allowed, "notes") } })
@@ -259,7 +277,8 @@ test("grep finds lines under an authorized external directory and prints absolut
   )
 })
 
-test("grep of a single external file works", async () => {
+test("grep of a single external file works", async () => 
+{
   const { root, allowed, shown } = outsideGrep()
   const tools = workspaceTools(new WorkspaceView(root, [], undefined, [], [allowed]))
   const one = await tools.run({ name: "grep", args: { pattern: "needle", path: path.join(allowed, "notes/plan.md") } })
@@ -267,7 +286,8 @@ test("grep of a single external file works", async () => {
   assert.strictEqual(one.summary, `searched for \`needle\` in \`${shown}/notes/plan.md\` · 1 match in 1 file`)
 })
 
-test("grep skips .git and node_modules inside an external directory", async () => {
+test("grep skips .git and node_modules inside an external directory", async () => 
+{
   const { root, allowed, shown } = outsideGrep()
   write(allowed, ".git/config", "needle in the git folder\n")
   write(allowed, "node_modules/dep.js", "needle in a dependency\n")
@@ -289,7 +309,8 @@ test("grep skips .git and node_modules inside an external directory", async () =
   )
 })
 
-test("grep of an unauthorized directory is refused", async () => {
+test("grep of an unauthorized directory is refused", async () => 
+{
   const { root, allowed, elsewhere } = outsideGrep()
   const tools = workspaceTools(new WorkspaceView(root, [], undefined, [], [allowed]))
   const refused = await tools.run({ name: "grep", args: { pattern: "needle", path: path.join(elsewhere, "deep") } })
@@ -298,7 +319,8 @@ test("grep of an unauthorized directory is refused", async () => {
   assert.doesNotMatch(refused.output, /needle/, "nothing from the folder is shown")
 })
 
-test("filesUnder(dir, 3) stops at the limit and never follows a symlink", async () => {
+test("filesUnder(dir, 3) stops at the limit and never follows a symlink", async () => 
+{
   const { root, allowed, shown } = outsideGrep()
   write(allowed, "top.txt", "one\n")
   const view = new WorkspaceView(root, [], undefined, [], [allowed])
@@ -321,7 +343,8 @@ test("filesUnder(dir, 3) stops at the limit and never follows a symlink", async 
 })
 
 
-const repoWithHistory = () => {
+const repoWithHistory = () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-githist-"))
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" })
   git("init", "-q")
@@ -342,7 +365,8 @@ const repoWithHistory = () => {
   return root
 }
 
-test("git does not hand over what .gitignore hides: not from history, not by name", async () => {
+test("git does not hand over what .gitignore hides: not from history, not by name", async () => 
+{
   const tools = workspaceTools(repoWithHistory())
   const log = await tools.run({ name: "git", args: { args: "log -p" } })
   assert.ok(!log.output.includes(String.fromCharCode(27)), "no colour codes, whatever the user's configuration says")
@@ -350,19 +374,22 @@ test("git does not hand over what .gitignore hides: not from history, not by nam
   assert.match(log.output, /-export const a = 1\n\+export const a = 2/, "the rest of the history is all there")
   assert.match(log.summary, /files? left out/)
 
-  for (const args of ["show HEAD~1:.env", "show HEAD~1:./.env", "log -p -- .env", "blame HEAD~1 -- .env"]) {
+  for (const args of ["show HEAD~1:.env", "show HEAD~1:./.env", "log -p -- .env", "blame HEAD~1 -- .env"]) 
+{
     const refused = await tools.run({ name: "git", args: { args } })
     assert.match(refused.output, /\.env is outside the workspace or ignored by \.gitignore/, args)
     assert.ok(refused.failed)
   }
-  for (const args of ["diff --no-index /etc/passwd /dev/null", "blame --contents /etc/passwd src/a.ts", "log -p --no-prefix"]) {
+  for (const args of ["diff --no-index /etc/passwd /dev/null", "blame --contents /etc/passwd src/a.ts", "log -p --no-prefix"]) 
+{
     const refused = await tools.run({ name: "git", args: { args } })
     assert.match(refused.output, /is not allowed in git here/, args)
   }
   assert.match((await tools.run({ name: "git", args: { args: "shortlog -sn" } })).output, /2\tT/, "shortlog does not hang on standard input")
 })
 
-test("git cannot be talked into reading outside the workspace or around .gitignore", async () => {
+test("git cannot be talked into reading outside the workspace or around .gitignore", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-gitbypass-"))
   const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "twinny-outside-")), "creds.txt")
   fs.writeFileSync(outside, "aws_secret=OUTSIDE-SECRET\n")
@@ -402,7 +429,8 @@ test("git cannot be talked into reading outside the workspace or around .gitigno
     "log -p -- ./config/prod.json",
     "diff ../",
     "log config/prod.json"
-  ]) {
+  ]) 
+{
     const result = await run(args)
     assert.ok(result.failed, args)
     assert.doesNotMatch(result.output, /SECRET/, args)
@@ -428,7 +456,8 @@ test("git cannot be talked into reading outside the workspace or around .gitigno
   assert.doesNotMatch((await run("blame --ignore-rev HEAD src/a.ts")).output, /not allowed in git here/)
 })
 
-test("create_file path resolution allows existing tracked and untracked regular files", () => {
+test("create_file path resolution allows existing tracked and untracked regular files", () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-create-existing-"))
   execFileSync("git", ["init", "-q"], { cwd: root })
   execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: root })
@@ -444,7 +473,8 @@ test("create_file path resolution allows existing tracked and untracked regular 
   assert.throws(() => view.resolveNew(""), /A file path is needed/)
 })
 
-test("a link is judged by where it leads, and protected files in any case", () => {
+test("a link is judged by where it leads, and protected files in any case", () => 
+{
   const root = monorepo()
   fs.symlinkSync(path.join(root, "packages/api/.env"), path.join(root, "envlink"))
   write(root, ".vscode/settings.json", "{}\n")
@@ -454,7 +484,8 @@ test("a link is judged by where it leads, and protected files in any case", () =
   assert.strictEqual(view.realRelative(path.join(root, "cfg/settings.json")), ".vscode/settings.json")
   assert.strictEqual(view.realRelative(path.join(root, "cfg/new/tasks.json")), ".vscode/new/tasks.json", "and for a file not made yet")
   assert.strictEqual(view.realRelative(path.join(root, "src/a.ts")), "src/a.ts")
-  for (const file of [".VSCode/settings.json", ".GITIGNORE", "packages/a/.GitIgnore", "team.code-workspace"]) {
+  for (const file of [".VSCode/settings.json", ".GITIGNORE", "packages/a/.GitIgnore", "team.code-workspace"]) 
+{
     assert.ok(isProtectedPath(file), file)
   }
   // A link at a new file's path, even one that leads nowhere, would be written through.
@@ -466,7 +497,8 @@ test("a link is judged by where it leads, and protected files in any case", () =
   assert.strictEqual(fs.existsSync(path.join(outside, "target.txt")), false)
 })
 
-test("with one package of a repository open, git keeps to that package", async () => {
+test("with one package of a repository open, git keeps to that package", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-gitsub-"))
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" })
   git("init", "-q")
@@ -480,7 +512,8 @@ test("with one package of a repository open, git keeps to that package", async (
   const log = await tools.run({ name: "git", args: { args: "log -p" } })
   assert.doesNotMatch(log.output, /sibling-only/)
   assert.match(log.output, /\+export const a = 1/)
-  for (const args of ["show HEAD:packages/other/secret.ts", "log -p -- ../other/secret.ts", "log -p -- :/packages/other/secret.ts", "ls-files -- :(top)packages/other", "show HEAD:../other/secret.ts", "blame ../other/secret.ts"]) {
+  for (const args of ["show HEAD:packages/other/secret.ts", "log -p -- ../other/secret.ts", "log -p -- :/packages/other/secret.ts", "ls-files -- :(top)packages/other", "show HEAD:../other/secret.ts", "blame ../other/secret.ts"]) 
+{
     const refused = await tools.run({ name: "git", args: { args } })
     assert.match(refused.output, /outside the workspace/, args)
   }
@@ -488,7 +521,8 @@ test("with one package of a repository open, git keeps to that package", async (
   assert.match((await tools.run({ name: "git", args: { args: "log --oneline -- src/a.ts" } })).output, /first/)
 })
 
-test("the pieces git's filter is made of", () => {
+test("the pieces git's filter is made of", () => 
+{
   assert.deepStrictEqual(gitNamedPaths(["show", "HEAD~1:.env", "v1:./src/a.ts"]), [
     { path: ".env", inRepo: true },
     { path: "src/a.ts", inRepo: false }
@@ -504,13 +538,15 @@ test("the pieces git's filter is made of", () => {
   assert.deepStrictEqual(withoutHiddenDiffs("M src/a.ts\n", () => true), { text: "M src/a.ts\n", dropped: 0 })
 })
 
-test("git is offered only inside a repository", () => {
+test("git is offered only inside a repository", () => 
+{
   const plain = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-nogit-"))
   assert.ok(!workspaceTools(plain).tools.some((tool) => tool.name === "git"))
   assert.ok(workspaceTools(repoWithHistory()).tools.some((tool) => tool.name === "git"))
 })
 
-test("the files an edit must not change unreviewed", () => {
+test("the files an edit must not change unreviewed", () => 
+{
   assert.deepStrictEqual(
     [".vscode/settings.json", "packages/a/.vscode/tasks.json", ".gitignore", "packages/a/.gitignore", "src/.vscode.ts", "docs/gitignore.md", ".vscodeignore"].map(
       isProtectedPath
@@ -519,13 +555,15 @@ test("the files an edit must not change unreviewed", () => {
   )
 })
 
-test("a tool that throws gives the model an error to read; it does not end the reply", async () => {
+test("a tool that throws gives the model an error to read; it does not end the reply", async () => 
+{
   const root = monorepo()
   const tools = workspaceTools(root, [], {
     legacyEditFile: true,
     edits: {
       mode: "apply",
-      edit: async () => {
+      edit: async () => 
+{
         throw new Error("the editor fell over\nat line 2 of a stack")
       },
       create: async () => ({ ok: true, message: "ok" })
@@ -545,13 +583,16 @@ test("a tool that throws gives the model an error to read; it does not end the r
 const PRIVATE_KEY = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\"IBAAKCAQEA\\x\n-----END RSA PRIVATE KEY-----"
 const TOKEN = `ghp_${"a1B2".repeat(9)}`
 
-test("the shield gives a tool the real value and sends the model's own calls back redacted", async () => {
+test("the shield gives a tool the real value and sends the model's own calls back redacted", async () => 
+{
   const seen: ChatRequest[] = []
   const inner = {
     id: "hosted",
-    chat(request: ChatRequest) {
+    chat(request: ChatRequest) 
+{
       seen.push(structuredClone(request))
-      return (async function* (): AsyncGenerator<ChatChunk> {
+      return (async function* (): AsyncGenerator<ChatChunk> 
+{
         // The model edits the line it was shown, placeholders and all.
         yield {
           content: "",
@@ -599,13 +640,15 @@ test("the shield gives a tool the real value and sends the model's own calls bac
   assert.match(sentBack, /REDACTED_GITHUB_TOKEN_1/)
 })
 
-test("JSON strings are changed one by one; text that is not JSON is changed whole", () => {
+test("JSON strings are changed one by one; text that is not JSON is changed whole", () => 
+{
   const upper = (text: string) => text.toUpperCase()
   assert.strictEqual(mapJsonStrings("{\"a\":\"x\",\"b\":[\"y\",1,{\"c\":\"z\"}],\"n\":null}", upper), "{\"a\":\"X\",\"b\":[\"Y\",1,{\"c\":\"Z\"}],\"n\":null}")
   assert.strictEqual(mapJsonStrings("not json {", upper), "NOT JSON {")
 })
 
-test("full_line with a range says how to ask for it instead of failing silently", async () => {
+test("full_line with a range says how to ask for it instead of failing silently", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-retry-"))
   write(root, "workspace.ts", "const a = 1\nconst b = 2\nconst c = 3\nconst d = 4\nconst e = 5\n")
   const tools = workspaceTools(root)
@@ -620,7 +663,8 @@ test("full_line with a range says how to ask for it instead of failing silently"
   assert.match(single.output, /const b = 2/)
 })
 
-test("a bare TODO or internal identifier is refused by search and grep, while a longer query containing one still runs", async () => {
+test("a bare TODO or internal identifier is refused by search and grep, while a longer query containing one still runs", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-uuid-"))
   write(root, "src/a.ts", "const note = \"3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b\"\n")
   const tools = workspaceTools(root, [], { workspaceSearch: { search: async () => ({ results: [], total: 0 }) } })
@@ -640,7 +684,8 @@ test("a bare TODO or internal identifier is refused by search and grep, while a 
   assert.doesNotMatch(longSearch.output, /internal identifier/, "a query that only contains an identifier is not refused")
 })
 
-test("a git command through run_command is not intercepted, and the native tool's own reads stay allowed", async () => {
+test("a git command through run_command is not intercepted, and the native tool's own reads stay allowed", async () => 
+{
   const root = repoWithHistory()
   const asked: string[] = []
   const tools = workspaceTools(root, [], { commands: { mode: "ask", run: async (command) => (asked.push(command), { ran: true, output: `ran ${command}`, exitCode: 0 }) } })
@@ -653,4 +698,57 @@ test("a git command through run_command is not intercepted, and the native tool'
   const throughGitTool = await tools.run({ name: "git", args: { args: "log -1 --format=%s" } })
   assert.ok(!throughGitTool.failed, throughGitTool.output)
   assert.match(throughGitTool.output, /stop tracking \.env/, "the read-only contract still answers for history")
+})
+
+test("Stage 11: an observation id conveys no permission, and a stale fingerprint refuses a write before anything is applied", async () => 
+{
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-safety-permissions-"))
+  fs.mkdirSync(path.join(root, "src"), { recursive: true })
+  fs.writeFileSync(path.join(root, "src", "one.ts"), "export const one = 1\n")
+  const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
+  const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage11-permissions", writer: "stage11-permissions" }
+  await repository.initialize()
+  await repository.getList(scope)
+  try 
+{
+    const access = await repository.evidenceAccess(scope)
+    const tools = workspaceTools(root)
+    const read = { name: "read_file", args: { path: "src/one.ts" } }
+    const recorded = await recordToolResult({ repository, scope }, read, await tools.run(read), { invocationId: "stage11-permissions-read" })
+    // The other project exists, so the refusal is a scope decision, not an absent row.
+    await repository.getList({ projectFingerprint: "another-project-fingerprint", conversationId: "another-project" })
+    assert.equal((await access.get(recorded.id)).access, "found", "the owner project can still read what it recorded")
+    const foreign = await repository.evidenceAccess({ projectFingerprint: "another-project-fingerprint", writer: "another" })
+    const crossProject = await foreign.get(recorded.id)
+    assert.equal(crossProject.access, "missing", "the other project holds nothing for that id and is not told what it is")
+    assert.ok(!JSON.stringify(crossProject).includes("one.ts"), "and the answer names no file it cannot name")
+    const sink: EditSink = {
+      mode: "apply",
+      read: async (target) => fs.existsSync(target) ? fs.readFileSync(target, "utf8") : undefined,
+      edit: async () => ({ ok: false, message: "exact-text editing is not exercised here" }),
+      editLines: async (file, request) => 
+{
+        const text = fs.readFileSync(file, "utf8")
+        const patched = patchedText(text, await planLineEdits(text, request))
+        fs.writeFileSync(file, patched)
+        return { ok: true, message: "applied", contentHash: await contentHash(patched), contentSource: "disk" }
+      },
+      create: async () => ({ ok: false, message: "exact-text editing is not exercised here" })
+    }
+    const refused = await workspaceTools(root, [], { edits: sink }).run({ name: "edit_lines", args: { path: "src/one.ts", expected_hash: "xxh64:0000000000000000", edits: [{ operation: "replace", line: 1, content: ["changed"] } ] } })
+    assert.ok(refused.failed, `a fingerprint that does not match is refused: ${refused.output}`)
+    const refusal = JSON.parse(refused.output) as { ok: boolean; error?: { code?: string; message?: string } }
+    assert.equal(refusal.error?.code, "stale_hash", "the refusal is reported as a stale fingerprint, not as a applied edit")
+    assert.match(String(refusal.error?.message ?? ""), /nothing was changed|no changes were applied/, "and it says plainly that nothing ran")
+    const refusedEdit = await planLineEdits("export const one = 1\n", { expected_hash: "xxh64:0000000000000000", edits: [{ operation: "replace", line: 1, content: ["changed"] }] }).catch((error) => error)
+    assert.ok(refusedEdit instanceof LineEditError, "the write path itself refuses a fingerprint that no longer matches")
+    assert.match(String((refusedEdit as LineEditError).detail.recovery ?? ""), /fresh authorized read is required before relying on this record or editing/, "and the guidance says the next step is an authorized read, not a retry with the old hash")
+    assert.equal(fs.readFileSync(path.join(root, "src", "one.ts"), "utf8"), "export const one = 1\n", "nothing was applied")
+  }
+ finally 
+{
+    repository.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 })

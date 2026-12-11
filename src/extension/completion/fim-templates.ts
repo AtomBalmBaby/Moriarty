@@ -48,16 +48,19 @@ const DEFAULT_FORMAT: FimFormat = FIM_TEMPLATE_FORMAT.codellama
 export const resolveFimFormat = (
   modelName: string,
   chosenFormat: string | undefined
-): FimFormat => {
+): FimFormat => 
+{
   const chosen = chosenFormat || FIM_TEMPLATE_FORMAT.automatic
   if (
     chosen !== FIM_TEMPLATE_FORMAT.automatic &&
     chosen !== FIM_TEMPLATE_FORMAT.custom
-  ) {
+  ) 
+{
     return chosen in templateMap ? (chosen as FimFormat) : DEFAULT_FORMAT
   }
   const name = (modelName || "").toLowerCase()
-  for (const [hint, format] of MODEL_NAME_HINTS) {
+  for (const [hint, format] of MODEL_NAME_HINTS) 
+{
     if (name.includes(hint)) return format
   }
   return DEFAULT_FORMAT
@@ -71,7 +74,8 @@ export const resolveFimFormat = (
 const hasSuffix = ({ prefixSuffix }: FimPromptTemplate) =>
   prefixSuffix.suffix.trim().length > 0
 
-const getCommentSyntax = (language: string | undefined) => {
+const getCommentSyntax = (language: string | undefined) => 
+{
   const details =
     supportedLanguages[language as keyof typeof supportedLanguages]
   return {
@@ -84,7 +88,8 @@ const getCommentSyntax = (language: string | undefined) => {
 const renderCommentedContext = (
   files: FimContextFile[],
   language: string | undefined
-) => {
+) => 
+{
   if (!files.length) return ""
   const { start, end } = getCommentSyntax(language)
   return (
@@ -99,10 +104,12 @@ const renderSeparatedContext = (
   files: FimContextFile[],
   separator: string,
   fileName: string
-) => {
+) => 
+{
   if (!files.length) return ""
   let context = ""
-  for (const file of files) {
+  for (const file of files) 
+{
     context += `${separator}${file.name}\n${file.text.trimEnd()}\n`
   }
   return `${context}${separator}${fileName}\n`
@@ -113,13 +120,15 @@ const renderSeparatedContext = (
  * far more robust when the cursor sits between quotes: without it the model
  * ignores the hole and re-emits the file from the top.
  */
-const codellama = (args: FimPromptTemplate) => {
+const codellama = (args: FimPromptTemplate) => 
+{
   const { prefix, suffix } = args.prefixSuffix
   const body = `${renderCommentedContext(args.contextFiles, args.language)}${args.header}${prefix}`
   return hasSuffix(args) ? `<PRE> ${body} <SUF> ${suffix} <MID>` : body
 }
 
-const deepseek = (args: FimPromptTemplate) => {
+const deepseek = (args: FimPromptTemplate) => 
+{
   const { prefix, suffix } = args.prefixSuffix
   const body = `${renderCommentedContext(args.contextFiles, args.language)}${args.header}${prefix}`
   return hasSuffix(args)
@@ -127,13 +136,15 @@ const deepseek = (args: FimPromptTemplate) => {
     : body
 }
 
-const codestral = (args: FimPromptTemplate) => {
+const codestral = (args: FimPromptTemplate) => 
+{
   const { prefix, suffix } = args.prefixSuffix
   const body = `${renderCommentedContext(args.contextFiles, args.language)}${args.header}${prefix}`
   return hasSuffix(args) ? `[SUFFIX]${suffix}[PREFIX]${body}` : body
 }
 
-const qwen = (args: FimPromptTemplate) => {
+const qwen = (args: FimPromptTemplate) => 
+{
   const { prefix, suffix } = args.prefixSuffix
   const context = renderSeparatedContext(
     args.contextFiles,
@@ -150,7 +161,8 @@ const qwen = (args: FimPromptTemplate) => {
  * `getFimChat`). The markers stay even at the end of the file, since a chat
  * model does not continue plain text.
  */
-const qwen3Coder = (args: FimPromptTemplate) => {
+const qwen3Coder = (args: FimPromptTemplate) => 
+{
   const { prefix, suffix } = args.prefixSuffix
   const context = renderSeparatedContext(
     args.contextFiles,
@@ -160,7 +172,8 @@ const qwen3Coder = (args: FimPromptTemplate) => {
   return `${context}<|fim_prefix|>${args.header}${prefix}<|fim_suffix|>${suffix}<|fim_middle|>`
 }
 
-const codegemma = (args: FimPromptTemplate) => {
+const codegemma = (args: FimPromptTemplate) => 
+{
   const { prefix, suffix } = args.prefixSuffix
   const context = renderSeparatedContext(
     args.contextFiles,
@@ -172,7 +185,8 @@ const codegemma = (args: FimPromptTemplate) => {
     : `${context}${args.header}${prefix}`
 }
 
-const starcoder = (args: FimPromptTemplate) => {
+const starcoder = (args: FimPromptTemplate) => 
+{
   const { prefix, suffix } = args.prefixSuffix
   const files = renderSeparatedContext(
     args.contextFiles,
@@ -262,10 +276,12 @@ export const getFimTemplateRepositoryLevel = (
   args: FimPromptTemplate,
   modelName = "",
   format?: string
-) => {
+) => 
+{
   const { prefix, suffix } = args.prefixSuffix
   let prompt = `<|repo_name|>${args.repoName}\n`
-  for (const file of args.contextFiles) {
+  for (const file of args.contextFiles) 
+{
     prompt += `<|file_sep|>${file.name}\n${file.text.trimEnd()}\n`
   }
   prompt += `<|file_sep|>${args.fileName}\n`

@@ -44,7 +44,8 @@ export interface TeamSession {
  * no stored policy. Their ids (`team-<group>-<type>`) and address say
  * which gateway to ask.
  */
-const connectedTeam = async (store: Pick<TeamStore, "getProviders">): Promise<TeamPolicyState | undefined> => {
+const connectedTeam = async (store: Pick<TeamStore, "getProviders">): Promise<TeamPolicyState | undefined> => 
+{
   const providers = Object.values(await store.getProviders()).filter(isTeamProvider)
   const first = providers[0]
   if (!first) return undefined
@@ -65,7 +66,8 @@ export const teamSession = async (
   store: Pick<TeamStore, "getProviders">,
   credentials: Pick<TeamCredentials, "get">,
   policies: Pick<TeamPolicyStorage, "get">
-): Promise<TeamSession | undefined> => {
+): Promise<TeamSession | undefined> => 
+{
   const state = policies.get() ?? (await connectedTeam(store))
   if (!state) return undefined
   const token = state.providerIds.map((id) => credentials.get(id)).find((value) => !!value)
@@ -81,21 +83,27 @@ const CAPABILITY = {
   fim: "fim",
   embedding: "embeddings"
 } as const
-const LABELS = { chat: "Chat", intent: "Feedback", fim: "Autocomplete", embedding: "Embeddings" }
+const LABELS = { chat: "Chat", intent: "Intent", fim: "Autocomplete", embedding: "Embeddings" }
 
-const roleSet = (team: { defaults?: Partial<Record<string, string>> }) => {
+const roleSet = (team: { defaults?: Partial<Record<string, string>> }) => 
+{
   const roles = [...DEFAULT_ROLES] as ProviderType[]
-  if (team.defaults && Object.prototype.hasOwnProperty.call(team.defaults, "intent")) {
+  if (team.defaults && Object.prototype.hasOwnProperty.call(team.defaults, "intent")) 
+{
     roles.splice(1, 0, "intent")
   }
   return roles
 }
 
-export const teamUrl = (input: string): URL => {
+export const teamUrl = (input: string): URL => 
+{
   let url: URL
-  try {
+  try 
+{
     url = new URL(input.trim())
-  } catch {
+  }
+ catch 
+{
     throw new Error(
       "Enter the gateway URL, for example https://ai.example.com."
     )
@@ -106,7 +114,8 @@ export const teamUrl = (input: string): URL => {
     url.password ||
     url.search ||
     url.hash
-  ) {
+  ) 
+{
     throw new Error(
       "Use an HTTP or HTTPS gateway URL without credentials, query parameters or fragments."
     )
@@ -121,14 +130,17 @@ const signature = (team: RemoteTeam) =>
   JSON.stringify({ defaults: team.defaults, models: team.models, policy: team.policy ?? null })
 
 /** Policy kept in memory only; the extension passes global state. */
-export const memoryPolicyStorage = (): TeamPolicyStorage => {
+export const memoryPolicyStorage = (): TeamPolicyStorage => 
+{
   let state: TeamPolicyState | undefined
   return {
     get: () => state,
-    set: async (next) => {
+    set: async (next) => 
+{
       state = next
     },
-    clear: async () => {
+    clear: async () => 
+{
       state = undefined
     }
   }
@@ -155,15 +167,20 @@ interface SignIn {
 }
 
 /** What this machine suggests to the admin. Cosmetic; the admin names the key. */
-export const signInSuggestion = (): { name?: string; machine?: string } => {
-  const pick = (value: string | undefined) => {
+export const signInSuggestion = (): { name?: string; machine?: string } => 
+{
+  const pick = (value: string | undefined) => 
+{
     const text = (value ?? "").trim().slice(0, 64)
     return /^[A-Za-z0-9][A-Za-z0-9._@ -]*$/.test(text) ? text : undefined
   }
   let user: string | undefined
-  try {
+  try 
+{
     user = os.userInfo().username
-  } catch {
+  }
+ catch 
+{
     user = undefined
   }
   const name = pick(user)
@@ -172,7 +189,8 @@ export const signInSuggestion = (): { name?: string; machine?: string } => {
 }
 
 /** Preview, explicit consent, then one batch of providers. No personal entry is deleted. */
-export class TeamConnection {
+export class TeamConnection 
+{
   private pending?: Pending
   private expires?: ReturnType<typeof setTimeout>
   private busy = false
@@ -185,9 +203,11 @@ export class TeamConnection {
     private readonly store: TeamStore,
     private readonly credentials: TeamCredentials,
     private readonly policies: TeamPolicyStorage = memoryPolicyStorage()
-  ) {}
+  ) 
+{}
 
-  private async read(url: string, token: string) {
+  private async read(url: string, token: string) 
+{
     const client = new RemoteInferenceProvider({ baseUrl: url, token })
     const options = { signal: AbortSignal.timeout(5_000) }
     const [team, identity] = await Promise.all([
@@ -201,13 +221,16 @@ export class TeamConnection {
     return { team, identity }
   }
 
-  public async preview(input: TeamConnectionRequest): Promise<TeamPreview> {
+  public async preview(input: TeamConnectionRequest): Promise<TeamPreview> 
+{
     if (this.busy) throw new Error("A team connection is already in progress.")
     this.busy = true
     this.cancel()
     const generation = this.generation
-    try {
-      if (!input || typeof input.url !== "string" || typeof input.token !== "string") {
+    try 
+{
+      if (!input || typeof input.url !== "string" || typeof input.token !== "string") 
+{
         throw new Error("Enter the gateway URL and your personal key.")
       }
       const parsed = teamUrl(input.url)
@@ -232,7 +255,8 @@ export class TeamConnection {
       // as given, so connecting is one round trip and never waits on a cold
       // model, a rate limit or a busy gateway. Each provider can be tested
       // from the Providers tab afterwards.
-      for (const type of roleSet(team)) {
+      for (const type of roleSet(team)) 
+{
         const alias = team.defaults[CAPABILITY[type]]
         const current = this.store.getActive(type)
         active[type] = activeSignature(current)
@@ -249,7 +273,8 @@ export class TeamConnection {
               }
             : {})
         }
-        if (alias) {
+        if (alias) 
+{
           const provider: TwinnyProvider = {
             id: `team-${group}-${type}`,
             label: `Team ${LABELS[type]}`,
@@ -289,7 +314,9 @@ export class TeamConnection {
       this.expires = setTimeout(() => this.cancel(), 5 * 60_000)
       this.expires.unref()
       return preview
-    } finally {
+    }
+ finally 
+{
       this.busy = false
     }
   }
@@ -300,13 +327,15 @@ export class TeamConnection {
    * sign-in. A key is minted per person; asking for another one at every
    * reconnect would fill the team's seats with copies.
    */
-  private async storedKey(url: string): Promise<string> {
+  private async storedKey(url: string): Promise<string> 
+{
     const state = this.policies.get() ?? (await connectedTeam(this.store))
     if (!state || state.url !== url) return ""
     return state.providerIds.map((id) => this.credentials.get(id)).find((value) => !!value) ?? ""
   }
 
-  public cancel() {
+  public cancel() 
+{
     this.generation++
     clearTimeout(this.expires)
     this.pending = undefined
@@ -314,7 +343,8 @@ export class TeamConnection {
   }
 
   /** The policy in force, if the developer is connected to a team that sets one. */
-  public policy(): TeamPolicyState | undefined {
+  public policy(): TeamPolicyState | undefined 
+{
     return this.policies.get()
   }
 
@@ -325,7 +355,8 @@ export class TeamConnection {
    * way, and the tab must not send a connected developer to sign in
    * again (which costs the team another key and seat).
    */
-  public async status(): Promise<TeamStatus | undefined> {
+  public async status(): Promise<TeamStatus | undefined> 
+{
     const state = this.policies.get() ?? (await connectedTeam(this.store))
     if (!state) return undefined
     const hasKey = state.providerIds.some((id) => !!this.credentials.get(id))
@@ -336,24 +367,29 @@ export class TeamConnection {
    * Leaves the team: the team's provider entries and their key go, the
    * policy goes, and each job falls back to any remaining provider.
    */
-  public async leave(): Promise<{ removed: number }> {
+  public async leave(): Promise<{ removed: number }> 
+{
     if (this.busy) throw new Error("A team connection is already in progress.")
     const state = this.policies.get() ?? (await connectedTeam(this.store))
     if (!state) throw new Error("You are not connected to a team.")
     this.busy = true
-    try {
+    try 
+{
       const providers = await this.store.getProviders()
       let removed = 0
-      for (const id of state.providerIds) {
+      for (const id of state.providerIds) 
+{
         if (!providers[id]) continue
         delete providers[id]
         removed++
         await this.credentials.delete(id)
       }
       await this.store.saveProviders(providers)
-      for (const type of ROLES) {
+      for (const type of ROLES) 
+{
         const active = this.store.getActive(type)
-        if (active && state.providerIds.includes(active.id)) {
+        if (active && state.providerIds.includes(active.id)) 
+{
           const replacement = Object.values(providers).find((provider) => provider.type === type)
           await this.store.setActive(type, replacement)
         }
@@ -361,7 +397,9 @@ export class TeamConnection {
       if (this.policies.get()) await this.policies.clear()
       this.cancel()
       return { removed }
-    } finally {
+    }
+ finally 
+{
       this.busy = false
     }
   }
@@ -373,24 +411,30 @@ export class TeamConnection {
    * failure to reach the gateway keeps what was agreed.
    */
   /** The connected team's gateway and key, or nothing. */
-  public session(): Promise<TeamSession | undefined> {
+  public session(): Promise<TeamSession | undefined> 
+{
     return teamSession(this.store, this.credentials, this.policies)
   }
 
-  public async refreshPolicy(): Promise<TeamPolicyState | undefined> {
+  public async refreshPolicy(): Promise<TeamPolicyState | undefined> 
+{
     const state = this.policies.get() ?? (await connectedTeam(this.store))
     if (!state) return undefined
     const stored = this.policies.get()
     const token = state.providerIds.map((id) => this.credentials.get(id)).find((value) => !!value)
     if (!token) return stored
     let team: RemoteTeam
-    try {
+    try 
+{
       const client = new RemoteInferenceProvider({ baseUrl: state.url, token })
       team = await client.team({ signal: AbortSignal.timeout(5_000) })
-    } catch {
+    }
+ catch 
+{
       return stored
     }
-    if (!team.policy || policyIsEmpty(team.policy)) {
+    if (!team.policy || policyIsEmpty(team.policy)) 
+{
       if (stored) await this.policies.clear()
       return undefined
     }
@@ -404,8 +448,10 @@ export class TeamConnection {
    * preview runs with it, so the developer lands on the same screen as
    * someone who pasted a key. The key is held until apply, like a sign-in.
    */
-  public async redeemInvite(input: { url: string; code: string }): Promise<{ name: string; preview: TeamPreview }> {
-    if (!input || typeof input.url !== "string" || typeof input.code !== "string" || !input.code.trim()) {
+  public async redeemInvite(input: { url: string; code: string }): Promise<{ name: string; preview: TeamPreview }> 
+{
+    if (!input || typeof input.url !== "string" || typeof input.code !== "string" || !input.code.trim()) 
+{
       throw new Error("The invite link is incomplete. Ask your admin for a new one.")
     }
     const url = teamUrl(input.url).href.replace(/\/+$/, "")
@@ -422,7 +468,8 @@ export class TeamConnection {
    * Asks the gateway for a sign-in code. The device code stays here; the
    * webview gets the short code to read to the admin.
    */
-  public async startSignIn(input: { url: string }): Promise<TeamSignInStart> {
+  public async startSignIn(input: { url: string }): Promise<TeamSignInStart> 
+{
     if (!input || typeof input.url !== "string") throw new Error("Enter the gateway URL.")
     const url = teamUrl(input.url).href.replace(/\/+$/, "")
     this.signIn = undefined
@@ -445,10 +492,12 @@ export class TeamConnection {
    * gateway once and the usual preview runs with it, so the developer
    * lands on the same screen as someone who pasted a key.
    */
-  public async pollSignIn(input: { id: string }): Promise<TeamSignInStatus> {
+  public async pollSignIn(input: { id: string }): Promise<TeamSignInStatus> 
+{
     const signIn = this.signIn
     if (!signIn || input?.id !== signIn.id) return { status: "expired" }
-    if (Date.now() >= signIn.expiresAt) {
+    if (Date.now() >= signIn.expiresAt) 
+{
       this.signIn = undefined
       return { status: "expired" }
     }
@@ -459,7 +508,8 @@ export class TeamConnection {
     signIn.lastPollAt = Date.now()
     const client = new RemoteInferenceProvider({ baseUrl: signIn.url })
     const result = await client.pollSignIn(signIn.deviceCode, { signal: AbortSignal.timeout(10_000) })
-    switch (result.status) {
+    switch (result.status) 
+{
       case "pending":
       case "slow-down":
         return { status: "pending" }
@@ -475,7 +525,8 @@ export class TeamConnection {
     }
   }
 
-  public async apply(input: TeamApplyRequest): Promise<TeamApplyResult> {
+  public async apply(input: TeamApplyRequest): Promise<TeamApplyResult> 
+{
     if (this.busy) throw new Error("A team connection is already in progress.")
     const pending = this.pending
     if (!pending || input?.previewId !== pending.preview.id)
@@ -485,13 +536,15 @@ export class TeamConnection {
         "Your admin has not set a default model for any feature yet. Ask them to, then check again."
       )
     this.busy = true
-    try {
+    try 
+{
       const latest = await this.read(pending.preview.url, pending.token)
       if (signature(latest.team) !== signature(pending.team))
         throw new Error(
           "The team's defaults changed. Check the connection again before applying."
         )
-      for (const provider of pending.providers) {
+      for (const provider of pending.providers) 
+{
         const type = provider.type as ProviderType
         if (
           activeSignature(this.store.getActive(type)) !== pending.active[type]
@@ -514,7 +567,8 @@ export class TeamConnection {
           this.credentials.get(provider.id)
         ])
       )
-      try {
+      try 
+{
         for (const provider of pending.providers)
           await this.credentials.set(provider.id, pending.token)
         await this.store.saveProviders({
@@ -527,17 +581,22 @@ export class TeamConnection {
           await this.store.setActive(provider.type as ProviderType, provider)
         // The policy the developer saw on the preview is what applies; a
         // gateway that sends none (free plan, or removed) clears an old one.
-        if (pending.team.policy && !policyIsEmpty(pending.team.policy)) {
+        if (pending.team.policy && !policyIsEmpty(pending.team.policy)) 
+{
           await this.policies.set({
             url: pending.preview.url,
             policy: pending.team.policy,
             providerIds: pending.providers.map((provider) => provider.id),
             fetchedAt: new Date().toISOString()
           })
-        } else if (this.policies.get()?.url === pending.preview.url) {
+        }
+ else if (this.policies.get()?.url === pending.preview.url) 
+{
           await this.policies.clear()
         }
-      } catch (error) {
+      }
+ catch (error) 
+{
         const rollback = await Promise.allSettled([
           this.store.saveProviders(previous),
           ...ROLES.map((type) =>
@@ -563,7 +622,9 @@ export class TeamConnection {
           (provider) => provider.type as ProviderType
         )
       }
-    } finally {
+    }
+ finally 
+{
       this.busy = false
     }
   }

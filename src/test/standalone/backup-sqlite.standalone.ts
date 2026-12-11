@@ -13,7 +13,8 @@ import { buildArchive, collectFiles, openArchive, restoreArchive } from "../../g
 import type { GatewayPaths } from "../../gateway/plugins/host"
 import { newRecordingId, RecordingRecord, sqliteAvailable, SqliteRecordingStore } from "../../gateway/recording/store"
 
-const layout = (name: string): GatewayPaths => {
+const layout = (name: string): GatewayPaths => 
+{
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), `twinny-backup-sqlite-${name}-`))
   return {
     dataDir,
@@ -39,7 +40,8 @@ const record = (i: number): RecordingRecord => ({
 test(
   "a backup of a live WAL-mode recording store is one consistent database, and a restore drops a stale WAL",
   { skip: !sqliteAvailable() && "node:sqlite not available" },
-  () => {
+  () => 
+{
     const from = layout("from")
     const live = new SqliteRecordingStore(path.join(from.recordingsDir, "recordings.sqlite"))
     for (let i = 0; i < 50; i++) live.append(record(i))

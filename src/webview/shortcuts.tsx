@@ -22,7 +22,8 @@ const SHORTCUTS: [keys: string[], label: string][] = [
 ]
 
 /** The chat's keys, listed above the composer while "?" has it open. */
-export const Shortcuts = () => {
+export const Shortcuts = () => 
+{
   const { t } = useTranslation()
 
   return (

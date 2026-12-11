@@ -9,7 +9,8 @@ import { getNonce } from "../utils"
 
 import { BaseProvider } from "./base"
 
-export class FullScreenProvider extends BaseProvider {
+export class FullScreenProvider extends BaseProvider 
+{
   private _panel?: vscode.WebviewPanel
 
   constructor(
@@ -20,22 +21,27 @@ export class FullScreenProvider extends BaseProvider {
     teamShare?: TeamShare,
     teamPlugins?: TeamPlugins,
     workspaceSearch?: WorkspaceSearchProvider
-  ) {
+  ) 
+{
     super(context, templateDir, generations, undefined, undefined, p2p, teamShare, teamPlugins, workspaceSearch)
     this.context = context
   }
 
-  public createOrShowPanel() {
+  public createOrShowPanel() 
+{
     const columnToShowIn = vscode.window.activeTextEditor
       ? vscode.window.activeTextEditor.viewColumn
       : undefined
 
-    if (this._panel) {
+    if (this._panel) 
+{
       this._panel.reveal(columnToShowIn)
-    } else {
+    }
+ else 
+{
       this._panel = vscode.window.createWebviewPanel(
         "twinnyFullScreenPanel",
-        "twinny",
+        "Moriarty",
         columnToShowIn || vscode.ViewColumn.One,
         {
           enableScripts: true,
@@ -49,7 +55,8 @@ export class FullScreenProvider extends BaseProvider {
       this.registerWebView(this._panel.webview)
 
       this._panel.onDidDispose(
-        () => {
+        () => 
+{
           this._panel = undefined
         },
         null,
@@ -58,7 +65,8 @@ export class FullScreenProvider extends BaseProvider {
     }
   }
 
-  private getHtmlForWebview(webview: vscode.Webview) {
+  private getHtmlForWebview(webview: vscode.Webview) 
+{
     const nonce = getNonce()
     const scriptUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.context.extensionUri, "out", "sidebar.js")
@@ -79,7 +87,7 @@ export class FullScreenProvider extends BaseProvider {
     return `<!DOCTYPE html>
     <html lang="en">
       <head>
-          <title>twinny</title>
+          <title>Moriarty</title>
           <link href="${codiconCssWebviewUri}" rel="stylesheet">
           <link href="${css}" rel="stylesheet">
           <meta charset="UTF-8">
@@ -91,7 +99,7 @@ export class FullScreenProvider extends BaseProvider {
             script-src 'nonce-${nonce}';style-src vscode-resource: 'unsafe-inline' http: https: data:;"
           >
           <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <title>twinny</title>
+          <title>Moriarty</title>
           <style>
             body { padding: 0 }
           </style>

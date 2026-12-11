@@ -11,17 +11,20 @@ import { test } from "node:test"
 
 import { createCommandConfigSource, DEFAULT_COMMAND_CONFIG, effectiveSessionLimits, readCommandConfig } from "../../extension/command/config"
 
-const scratch = (): { root: string; file: string } => {
+const scratch = (): { root: string; file: string } => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "managed-command-config-"))
   return { root, file: path.join(root, ".twinny", "config.json") }
 }
 
-const write = (file: string, document: unknown): void => {
+const write = (file: string, document: unknown): void => 
+{
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, JSON.stringify(document))
 }
 
-test("a missing file uses the documented defaults with one session in force", async () => {
+test("a missing file uses the documented defaults with one session in force", async () => 
+{
   const { root } = scratch()
   const reading = await readCommandConfig(root)
   assert.equal(reading.state, "effective")
@@ -31,7 +34,8 @@ test("a missing file uses the documented defaults with one session in force", as
   assert.equal(effectiveSessionLimits(reading.reading).concurrentSessions, 1)
 })
 
-test("the three timeouts stay independent: setting one does not move the others", async () => {
+test("the three timeouts stay independent: setting one does not move the others", async () => 
+{
   const { root, file } = scratch()
   write(file, { commands: { executionTimeoutMs: 45_000 } })
   const reading = await readCommandConfig(root)
@@ -42,7 +46,8 @@ test("the three timeouts stay independent: setting one does not move the others"
   assert.equal(reading.reading.config.hostWaitTimeoutMs, DEFAULT_COMMAND_CONFIG.hostWaitTimeoutMs)
 })
 
-test("an aliased timeout key is refused rather than read as all three", async () => {
+test("an aliased timeout key is refused rather than read as all three", async () => 
+{
   const { root, file } = scratch()
   write(file, { commands: { timeout: 5_000 } })
   const reading = await readCommandConfig(root)
@@ -51,7 +56,8 @@ test("an aliased timeout key is refused rather than read as all three", async ()
   assert.match(reading.reason, /executionTimeoutMs, toolCallWaitMs and hostWaitTimeoutMs/)
 })
 
-test("an invalid value is reported as the problem it is and never silently fallen back on", async () => {
+test("an invalid value is reported as the problem it is and never silently fallen back on", async () => 
+{
   const { root, file } = scratch()
   write(file, { commands: { maxConcurrentSessions: 40, mutationConcurrency: "parallel", nativeToolPreference: "auto" } })
   const reading = await readCommandConfig(root)
@@ -64,7 +70,8 @@ test("an invalid value is reported as the problem it is and never silently falle
   assert.equal(onDisk.commands.maxConcurrentSessions, 40, "the reader left the user's file exactly as it was")
 })
 
-test("experimental concurrency is off by default and brings four sessions when enabled", async () => {
+test("experimental concurrency is off by default and brings four sessions when enabled", async () => 
+{
   const { root, file } = scratch()
   write(file, { commands: { experimentalConcurrency: true } })
   const reading = await readCommandConfig(root)
@@ -85,7 +92,8 @@ test("experimental concurrency is off by default and brings four sessions when e
   assert.equal(limits.ineffective.length, 1)
 })
 
-test("keys outside the section this reader uses are reported, not dropped", async () => {
+test("keys outside the section this reader uses are reported, not dropped", async () => 
+{
   const { root, file } = scratch()
   write(file, { evidence: { storage: { maxBlobBytes: 100 } }, commands: { unknownKey: 1 } })
   const reading = await readCommandConfig(root)
@@ -95,7 +103,8 @@ test("keys outside the section this reader uses are reported, not dropped", asyn
   assert.deepEqual(reading.reading.ignoredKeys, ["unknownKey"])
 })
 
-test("a changed file is read again, and an unchanged one is not parsed twice", async () => {
+test("a changed file is read again, and an unchanged one is not parsed twice", async () => 
+{
   const { root, file } = scratch()
   write(file, { commands: { maxOutputPreviewChars: 900 } })
   const source = createCommandConfigSource(root)

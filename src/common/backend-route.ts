@@ -42,7 +42,8 @@ export const providerForBackend = (
   model: string,
   capability: BackendCapability,
   options: BackendRouteOptions
-): TwinnyProvider => {
+): TwinnyProvider => 
+{
   const type = TYPE_FOR_CAPABILITY[capability]
   const defaults = getEndpointDefaults(backend.provider, type) || {}
   return {

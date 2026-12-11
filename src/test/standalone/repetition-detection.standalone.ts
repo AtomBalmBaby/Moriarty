@@ -34,15 +34,18 @@ const thresholds = (over: Partial<RepetitionConfig> = {}): RepetitionConfig => (
   ...over
 })
 
-const scripted = (replies: ChatChunk[][], onSignal?: (signal?: AbortSignal) => void): InferenceClient => {
+const scripted = (replies: ChatChunk[][], onSignal?: (signal?: AbortSignal) => void): InferenceClient => 
+{
   let index = 0
   const provider = {
     id: "scripted",
     capabilities: () => ["chat" as const],
-    chat: (_request: unknown, options?: { signal?: AbortSignal }) => {
+    chat: (_request: unknown, options?: { signal?: AbortSignal }) => 
+{
       onSignal?.(options?.signal)
       const chunks = replies[index++] ?? []
-      return (async function* (): AsyncGenerator<ChatChunk> {
+      return (async function* (): AsyncGenerator<ChatChunk> 
+{
         for (const chunk of chunks) yield chunk
       })()
     }
@@ -50,13 +53,15 @@ const scripted = (replies: ChatChunk[][], onSignal?: (signal?: AbortSignal) => v
   return guard(provider)
 }
 
-const collect = async (stream: AsyncIterable<ChatChunk>) => {
+const collect = async (stream: AsyncIterable<ChatChunk>) => 
+{
   const chunks: ChatChunk[] = []
   for await (const chunk of stream) chunks.push(chunk)
   return { chunks, text: chunks.map((chunk) => chunk.content).join("") }
 }
 
-test("an identical unit repeated across fragmented chunks is detected", () => {
+test("an identical unit repeated across fragmented chunks is detected", () => 
+{
   const watch = detector()
   let found
   for (let i = 0; i < 24 && !found; i++) found = watch.feed("text", i % 2 === 0 ? "b" : "1")
@@ -67,10 +72,14 @@ test("an identical unit repeated across fragmented chunks is detected", () => {
 
 const detector = (config: RepetitionConfig = thresholds()) => new IncrementalRepetitionDetector(config)
 
-test("short periodic sequences and long repeated blocks are both reported", () => {
+test("short periodic sequences and long repeated blocks are both reported", () => 
+{
   const short = detector()
   let found
-  for (const chunk of "ab ab ab ab ab ab ab ab ab ".match(/.{1,3}/g) ?? []) { found = short.feed("reasoning", chunk); if (found) break }
+  for (const chunk of "ab ab ab ab ab ab ab ab ab ".match(/.{1,3}/g) ?? []) 
+{
+ found = short.feed("reasoning", chunk); if (found) break 
+}
   assert.ok(found, "a three-character unit repeated nine times is pathological")
 
   const long = detector()
@@ -80,7 +89,8 @@ test("short periodic sequences and long repeated blocks are both reported", () =
   assert.ok(found?.pattern === "repeated-phrase" || found?.pattern === "repeated-block")
 })
 
-test("legitimate source code is not reported at the ordinary threshold", () => {
+test("legitimate source code is not reported at the ordinary threshold", () => 
+{
   const code = detector()
   let found
   for (let i = 0; i < 9 && !found; i++) found = code.feed("text", "for (let i = 0; i < 4; i++) {")
@@ -91,7 +101,8 @@ test("legitimate source code is not reported at the ordinary threshold", () => {
   assert.ok(found, "past the code threshold the same repetition is reported")
 })
 
-test("work stays incremental over a bounded window", () => {
+test("work stays incremental over a bounded window", () => 
+{
   const watch = detector({ ...thresholds(), maxWindowChars: 256 })
   let found
   for (let i = 0; i < 4000 && !found; i++) found = watch.feed("reasoning", `line ${i} of the report.`)
@@ -102,7 +113,8 @@ test("work stays incremental over a bounded window", () => {
   assert.ok(metrics.unitsCompared < 256 * metrics.feeds, "each feed looks only at what it added")
 })
 
-test("channels are counted independently", () => {
+test("channels are counted independently", () => 
+{
   const watch = detector()
   const found = watch.feed("reasoning", "same word same word same word same word same word same word same word")
   assert.equal(found?.channel, "reasoning")
@@ -112,19 +124,26 @@ test("channels are counted independently", () => {
   assert.equal(metrics.channels["tool-arguments"], 0)
 })
 
-test("a pathological stream is classified as repetition, not completion or a user stop", async () => {
+test("a pathological stream is classified as repetition, not completion or a user stop", async () => 
+{
   let aborted = false
   const client = scripted([[
     { content: "beginning " },
     { content: "b1 ".repeat(14) },
     { content: "this would never be shown" }
-  ]], (signal) => signal?.addEventListener("abort", () => { aborted = true }, { once: true }))
+  ]], (signal) => signal?.addEventListener("abort", () => 
+{
+ aborted = true 
+}, { once: true }))
 
   const seen: ChatChunk[] = []
   let error: InferenceError | undefined
-  try {
+  try 
+{
     for await (const chunk of client.chat({ model: "test", messages: [] }, { repetition: thresholds() })) seen.push(chunk)
-  } catch (caught) {
+  }
+ catch (caught) 
+{
     error = caught as InferenceError
   }
 
@@ -134,12 +153,14 @@ test("a pathological stream is classified as repetition, not completion or a use
   assert.equal(aborted, true, "cancellation runs through the existing signal")
 })
 
-test("recovery is bounded and an incomplete call from a pathological stream is never dispatched", async () => {
+test("recovery is bounded and an incomplete call from a pathological stream is never dispatched", async () => 
+{
   const runs: ToolCall[] = []
   const workspace: WorkspaceTools = {
     tools: [{ name: "read_file", description: "Read a file.", parameters: [], run: async () => ({ output: "found", summary: "found" }) }],
     orientation: "",
-    run: async (call) => {
+    run: async (call) => 
+{
       runs.push(call)
       return { output: "found", summary: "found" } as ToolResult
     }
@@ -164,20 +185,24 @@ test("recovery is bounded and an incomplete call from a pathological stream is n
   assert.equal(runs.length, 0, "the incomplete call was never run")
 })
 
-test("recovery stops at its bound and reports that it did", async () => {
+test("recovery stops at its bound and reports that it did", async () => 
+{
   const reports: RepetitionReport[] = []
   const workspace: WorkspaceTools = { tools: [], orientation: "", run: async () => ({ output: "", summary: "" }) as ToolResult }
   const client = scripted([[{ content: "b1 ".repeat(14), finishReason: "stop" }]])
 
   let error: InferenceError | undefined
-  try {
+  try 
+{
     await collect(withTools(client, workspace, {
       mode: "native",
       repetition: () => thresholds({ maxRecoveryAttempts: 0 }),
       onRepetition: (report) => reports.push(report),
       maxSteps: 2
     }).chat({ model: "test", messages: [{ role: "user", content: "Continue." }] }))
-  } catch (caught) {
+  }
+ catch (caught) 
+{
     error = caught as InferenceError
   }
 
@@ -186,7 +211,8 @@ test("recovery stops at its bound and reports that it did", async () => {
   assert.equal(reports[0].recovered, false, "the bound was reached, so the loop reported instead of retrying")
 })
 
-test("a tool result full of repetition is not analysed", async () => {
+test("a tool result full of repetition is not analysed", async () => 
+{
   const reports: RepetitionReport[] = []
   const workspace: WorkspaceTools = {
     tools: [{ name: "read_file", description: "Read a recorded answer.", parameters: [], run: async () => ({ output: "", summary: "" }) }],

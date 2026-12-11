@@ -11,7 +11,8 @@ export const MentionExtension = Node.create<MentionAttributes>({
   group: "inline",
   draggable: false,
 
-  addAttributes() {
+  addAttributes() 
+{
     return {
       dataId: {
         default: null
@@ -22,11 +23,13 @@ export const MentionExtension = Node.create<MentionAttributes>({
     }
   },
 
-  parseHTML() {
+  parseHTML() 
+{
     return [
       {
         tag: "span[data-type=\"mention\"]",
-        getAttrs: (dom): MentionAttributes | null => {
+        getAttrs: (dom): MentionAttributes | null => 
+{
           if (!(dom instanceof HTMLElement)) return null
           return {
             dataId: dom.getAttribute("data-id"),
@@ -37,7 +40,8 @@ export const MentionExtension = Node.create<MentionAttributes>({
     ]
   },
 
-  renderHTML({ node, HTMLAttributes }) {
+  renderHTML({ node, HTMLAttributes }) 
+{
     return [
       "span",
       mergeAttributes(HTMLAttributes, {
@@ -50,10 +54,12 @@ export const MentionExtension = Node.create<MentionAttributes>({
     ]
   },
 
-  addStorage() {
+  addStorage() 
+{
     return {
       markdown: {
-        serialize: (state: { write: (text: string) => void }, node: { attrs: { dataLabel?: string | null } }) => {
+        serialize: (state: { write: (text: string) => void }, node: { attrs: { dataLabel?: string | null } }) => 
+{
           state.write(`@${node.attrs.dataLabel ?? ""}`)
         },
         parse: {}
@@ -61,7 +67,8 @@ export const MentionExtension = Node.create<MentionAttributes>({
     }
   },
 
-  addKeyboardShortcuts() {
+  addKeyboardShortcuts() 
+{
     return {}
   }
 })

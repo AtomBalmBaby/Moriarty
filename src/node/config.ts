@@ -34,14 +34,19 @@ export interface NodeConfig {
 }
 
 /** Reads the seed, or makes one and writes it with owner-only permissions. */
-export const loadOrCreateSeed = (dir: string): Buffer => {
+export const loadOrCreateSeed = (dir: string): Buffer => 
+{
   const file = path.join(dir, IDENTITY_FILE)
-  if (fs.existsSync(file)) {
-    try {
+  if (fs.existsSync(file)) 
+{
+    try 
+{
       const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { seed?: string }
       const seed = Buffer.from(parsed.seed || "", "hex")
       if (seed.length === SEED_BYTES) return seed
-    } catch {
+    }
+ catch 
+{
       // Fall through and replace it; a broken identity file is no identity.
     }
     throw new Error(
@@ -56,7 +61,8 @@ export const loadOrCreateSeed = (dir: string): Buffer => {
   return seed
 }
 
-export const parseArgs = (argv: string[], env = process.env): NodeConfig | "help" => {
+export const parseArgs = (argv: string[], env = process.env): NodeConfig | "help" => 
+{
   const config: NodeConfig = {
     dir: env.TWINNY_NODE_DIR || DEFAULT_NODE_DIR,
     name: env.TWINNY_NODE_NAME || os.hostname(),
@@ -67,14 +73,17 @@ export const parseArgs = (argv: string[], env = process.env): NodeConfig | "help
     pairOnStart: true
   }
 
-  for (let i = 0; i < argv.length; i++) {
+  for (let i = 0; i < argv.length; i++) 
+{
     const arg = argv[i]
-    const next = () => {
+    const next = () => 
+{
       const value = argv[++i]
       if (value === undefined) throw new Error(`${arg} needs a value`)
       return value
     }
-    switch (arg) {
+    switch (arg) 
+{
       case "node":
         break
       case "--name":
@@ -110,7 +119,8 @@ export const parseArgs = (argv: string[], env = process.env): NodeConfig | "help
   return config
 }
 
-const parsePort = (value: string | undefined): number | undefined => {
+const parsePort = (value: string | undefined): number | undefined => 
+{
   if (!value) return undefined
   const port = Number(value)
   return Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined

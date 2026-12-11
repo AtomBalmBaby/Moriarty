@@ -7,13 +7,15 @@ import { analyzeSource, type SourceAnalysis, type ToolRegistration, type Unanaly
 
 const lines = (...text: string[]) => text.join("\n")
 
-const analysed = (file: string, text: string): SourceAnalysis => {
+const analysed = (file: string, text: string): SourceAnalysis => 
+{
   const result = analyzeSource(file, text)
   if (result.status !== "analyzed") assert.fail(JSON.stringify(result))
   return result
 }
 
-const registrationOf = (analysis: SourceAnalysis, toolName: string): ToolRegistration => {
+const registrationOf = (analysis: SourceAnalysis, toolName: string): ToolRegistration => 
+{
   const found = analysis.registrations.filter((registration) => registration.toolName === toolName)
   assert.equal(found.length, 1, `expected one registration of ${toolName}, found ${found.length}`)
   return found[0]
@@ -21,19 +23,21 @@ const registrationOf = (analysis: SourceAnalysis, toolName: string): ToolRegistr
 
 const declarationsNamed = (analysis: SourceAnalysis, name: string) => analysis.declarations.filter((declaration) => declaration.name === name)
 
-test("the native todo update tool is located by its exact registered name, and no camelCase implementation is declared", () => {
+test("the native todo update tool is located by its exact registered name, and no camelCase implementation is declared", () => 
+{
   const file = "src/extension/tools/todos.ts"
   const text = fs.readFileSync(path.join(process.cwd(), file), "utf8")
   const analysis = analysed(file, text)
   const tool = registrationOf(analysis, "twinny_todo_update")
-  const nameLine = text.split("\n").findIndex((line) => line.includes('lookupRequired("twinny_todo_update")')) + 1
+  const nameLine = text.split("\n").findIndex((line) => line.includes("lookupRequired(\"twinny_todo_update\")")) + 1
   assert.equal(tool.nameLine, nameLine)
   assert.ok(tool.startLine <= nameLine && tool.endLine > nameLine, JSON.stringify(tool))
   assert.equal(declarationsNamed(analysis, "twinnyTodoUpdate").length, 0)
   assert.ok(analysis.registrations.every((registration) => registration.toolName !== "twinnyTodoUpdate"))
 })
 
-test("the registry producing todo tools is never the implementation of its entries", () => {
+test("the registry producing todo tools is never the implementation of its entries", () => 
+{
   const file = "src/extension/tools/todos.ts"
   const analysis = analysed(file, fs.readFileSync(path.join(process.cwd(), file), "utf8"))
   assert.equal(declarationsNamed(analysis, "todoTools").length, 1)
@@ -41,7 +45,8 @@ test("the registry producing todo tools is never the implementation of its entri
   assert.notEqual(tool.implementation.status, "declared", JSON.stringify(tool.implementation))
 })
 
-test("a function that returns a single tool object is that tool's declared implementation, but an array registry is not", () => {
+test("a function that returns a single tool object is that tool's declared implementation, but an array registry is not", () => 
+{
   const single = analysed("tool.ts", lines(
     "export function makeEcho(): Tool {",
     "  return {",
@@ -69,7 +74,8 @@ test("a function that returns a single tool object is that tool's declared imple
   assert.equal(registrationOf(registry, "alpha_tool").implementation.status, "anonymous")
 })
 
-test("an inline run method is the anonymous implementation of its own tool entry, with the run method's span", () => {
+test("an inline run method is the anonymous implementation of its own tool entry, with the run method's span", () => 
+{
   const analysis = analysed("inline.ts", lines(
     "export const tools = (): Tool[] => [",
     "  {",
@@ -85,7 +91,8 @@ test("an inline run method is the anonymous implementation of its own tool entry
   assert.equal(analysis.registrations.length, 1)
 })
 
-test("a tool whose run is a referenced function resolves to that declaration, not to the registry", () => {
+test("a tool whose run is a referenced function resolves to that declaration, not to the registry", () => 
+{
   const analysis = analysed("referenced.ts", lines(
     "async function existingFunction(args: unknown) {",
     "  return args",
@@ -102,7 +109,8 @@ test("a tool whose run is a referenced function resolves to that declaration, no
   assert.equal(tool.implementation.status === "declared" && tool.implementation.declaration.endLine, 3)
 })
 
-test("ordinary declarations are recognised with their kind, exported state, and source span", () => {
+test("ordinary declarations are recognised with their kind, exported state, and source span", () => 
+{
   const analysis = analysed("declarations.ts", lines(
     "export function plainFunction() {}",
     "export const arrowConst = (value: number) => value + 1",
@@ -128,14 +136,16 @@ test("ordinary declarations are recognised with their kind, exported state, and 
     ["onOpen", "object_method", 10, 10, false],
     ["onClose", "object_property", 11, 11, false]
   ]
-  for (const [name, kind, startLine, endLine, exported] of expected) {
+  for (const [name, kind, startLine, endLine, exported] of expected) 
+{
     const found = declarationsNamed(analysis, name)
     assert.equal(found.length, 1, `${name} should be declared once`)
     assert.deepEqual([found[0].kind, found[0].startLine, found[0].endLine, found[0].exported], [kind, startLine, endLine, exported], name)
   }
 })
 
-test("anonymous implementations are not given tool-derived names, and an inline run property is only the object property it is", () => {
+test("anonymous implementations are not given tool-derived names, and an inline run property is only the object property it is", () => 
+{
   const analysis = analysed("anonymous.ts", lines(
     "export const tools = (): Tool[] => [",
     "  { name: \"gamma_tool\", run: (args: unknown) => args },",
@@ -148,7 +158,8 @@ test("anonymous implementations are not given tool-derived names, and an inline 
   assert.equal(declarationsNamed(analysis, "gammaTool").length + declarationsNamed(analysis, "deltaTool").length, 0)
 })
 
-test("identifiers in comments, strings, imports, and unrelated object keys are never declarations", () => {
+test("identifiers in comments, strings, imports, and unrelated object keys are never declarations", () => 
+{
   const analysis = analysed("negative.ts", lines(
     "import { ghost } from \"./elsewhere\"",
     "// function ghost() {}",
@@ -161,7 +172,8 @@ test("identifiers in comments, strings, imports, and unrelated object keys are n
   assert.deepEqual(analysis.declarations.map((declaration) => declaration.name), ["label", "unrelated", "template", "real"])
 })
 
-test("a computed tool name is reported as dynamic and never as a registered name", () => {
+test("a computed tool name is reported as dynamic and never as a registered name", () => 
+{
   const analysis = analysed("dynamic.ts", lines(
     "const makeName = () => \"dynamic_tool\"",
     "export const tools = () => [",
@@ -172,7 +184,8 @@ test("a computed tool name is reported as dynamic and never as a registered name
   assert.equal(analysis.registrations.filter((registration) => registration.toolName === "dynamic_tool").length, 0)
 })
 
-test("an imported or ambiguously declared run function is unresolved, never declared", () => {
+test("an imported or ambiguously declared run function is unresolved, never declared", () => 
+{
   const analysis = analysed("ambiguous.ts", lines(
     "import { external } from \"./elsewhere\"",
     "function helper() { return 1 }",
@@ -186,7 +199,8 @@ test("an imported or ambiguously declared run function is unresolved, never decl
   assert.notEqual(registrationOf(analysis, "zeta_tool").implementation.status, "declared")
 })
 
-test("re-exports and CommonJS exports are reported as opaque names", () => {
+test("re-exports and CommonJS exports are reported as opaque names", () => 
+{
   const analysis = analysed("reexport.ts", lines(
     "export { thing as alias } from \"./other\"",
     "module.exports.legacy = 1"
@@ -195,11 +209,13 @@ test("re-exports and CommonJS exports are reported as opaque names", () => {
   assert.ok(analysis.opaqueNames.includes("legacy"), JSON.stringify(analysis.opaqueNames))
 })
 
-test("syntax errors and unsupported languages are unanalysed rather than partially answered", () => {
+test("syntax errors and unsupported languages are unanalysed rather than partially answered", () => 
+{
   assert.equal(analyzeSource("broken.ts", "export const = ;").status, "unanalysed")
   assert.equal(analyzeSource("notes.md", "# heading").status, "unanalysed")
 })
-test("arbitrary command text is never read as a dependency: the analysis reports what it can see and nothing more", () => {
+test("arbitrary command text is never read as a dependency: the analysis reports what it can see and nothing more", () => 
+{
   const run = analyzeSource("check.sh", lines(
     "cat src/extension/todos/evidence.ts # the read that established alias",
     "export const readFile = 1"
@@ -214,4 +230,25 @@ test("arbitrary command text is never read as a dependency: the analysis reports
   assert.deepEqual(declarationsNamed(commented, "alias"), [])
   assert.deepEqual(commented.registrations, [])
   assert.deepEqual(commented.opaqueNames, [])
+})
+
+test("a tool name written as a constant is a dynamic registration, so this analysis proves the declaration and not the name", () => 
+{
+  const file = "src/extension/tools/evidence.ts"
+  const text = fs.readFileSync(path.join(process.cwd(), file), "utf8")
+  const analysis = analysed(file, text)
+  assert.equal(analysis.registrations.length, 0, "every tool name in this file is computed from a constant, so none is a fixed registration")
+  const lookup = declarationsNamed(analysis, "resolveCurrentEvidence")[0]
+  assert.equal(lookup.kind, "function", JSON.stringify(lookup))
+  const body = text.split("\n").slice(lookup.startLine - 1, lookup.endLine).join("\n")
+  assert.ok(body.includes("name: RESOLVE_CURRENT_TOOL"), body)
+  assert.ok(body.includes("readOnly: true"), "the lookup is registered as read-only inside its own declaration")
+  assert.ok(analysis.dynamicRegistrations.some((registration) => registration.line >= lookup.startLine && registration.line <= lookup.endLine), JSON.stringify(analysis.dynamicRegistrations))
+})
+
+test("a sentence about the lookup establishes no dependency, and a name it mentions is no declaration", () => 
+{
+  const commented = analysed("entry.ts", lines("// the lookup records a supersedes edge", "export const readFile = 1"))
+  assert.deepEqual(declarationsNamed(commented, "supersedes"), [])
+  assert.deepEqual(commented.registrations, [])
 })

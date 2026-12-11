@@ -34,10 +34,13 @@ const candidateKey = (candidate: Candidate) =>
 export const fuseRankings = (
   lists: Candidate[][],
   k = 60
-): Candidate[] => {
+): Candidate[] => 
+{
   const scores = new Map<string, { candidate: Candidate; score: number }>()
-  for (const list of lists) {
-    list.forEach((candidate, rank) => {
+  for (const list of lists) 
+{
+    list.forEach((candidate, rank) => 
+{
       const key = candidateKey(candidate)
       const entry = scores.get(key) || { candidate, score: 0 }
       entry.score += 1 / (k + rank + 1)
@@ -62,21 +65,26 @@ export const mergeAdjacentHits = (
   hits: Hit[],
   lines: (file: string) => string[] | undefined,
   maxChars = 4000
-): Hit[] => {
+): Hit[] => 
+{
   const byFile = new Map<string, Hit[]>()
-  for (const hit of hits) {
+  for (const hit of hits) 
+{
     byFile.set(hit.file, [...(byFile.get(hit.file) || []), hit])
   }
 
   const merged: Hit[] = []
-  for (const [file, fileHits] of byFile) {
+  for (const [file, fileHits] of byFile) 
+{
     const source = lines(file)
     const ordered = [...fileHits].sort((a, b) => a.startLine - b.startLine)
     let current = ordered[0]
-    for (const next of ordered.slice(1)) {
+    for (const next of ordered.slice(1)) 
+{
       const endLine = Math.max(current.endLine, next.endLine)
       const joined = source?.slice(current.startLine, endLine + 1).join("\n")
-      if (joined !== undefined && next.startLine <= current.endLine + 1 && joined.length <= maxChars) {
+      if (joined !== undefined && next.startLine <= current.endLine + 1 && joined.length <= maxChars) 
+{
         current = {
           ...current,
           endLine,
@@ -84,7 +92,9 @@ export const mergeAdjacentHits = (
           score: Math.max(current.score, next.score),
           kind: current.kind === next.kind ? current.kind : undefined
         }
-      } else {
+      }
+ else 
+{
         merged.push(current)
         current = next
       }
@@ -98,10 +108,12 @@ export const mergeAdjacentHits = (
  * Keeps the best hits that fit in `maxChars`, so a question never drags
  * half the workspace into the prompt. Order is preserved.
  */
-export const fitHitsToBudget = (hits: Hit[], maxChars: number): Hit[] => {
+export const fitHitsToBudget = (hits: Hit[], maxChars: number): Hit[] => 
+{
   const kept: Hit[] = []
   let remaining = maxChars
-  for (const hit of hits) {
+  for (const hit of hits) 
+{
     if (hit.content.length > remaining) continue
     kept.push(hit)
     remaining -= hit.content.length
@@ -142,9 +154,11 @@ const identifiers = (text: string): string[] =>
  * is what BM25 weighs. The tokenizer over this column splits on spaces and
  * punctuation and stems, so only the words themselves matter here.
  */
-export const keywordText = (text: string): string => {
+export const keywordText = (text: string): string => 
+{
   const words: string[] = []
-  for (const token of identifiers(text)) {
+  for (const token of identifiers(text)) 
+{
     const whole = token.toLowerCase()
     const parts = splitIdentifier(token)
     words.push(whole)
@@ -159,9 +173,11 @@ export const keywordText = (text: string): string => {
  * stuff" find `auth/` and "csp" find `csp.ts` when the code inside never
  * says so.
  */
-export const pathKeywords = (relativePath: string): string => {
+export const pathKeywords = (relativePath: string): string => 
+{
   const words = new Set<string>()
-  for (const token of relativePath.split(/[^A-Za-z0-9_]+/)) {
+  for (const token of relativePath.split(/[^A-Za-z0-9_]+/)) 
+{
     if (!token) continue
     words.add(token.toLowerCase())
     for (const part of splitIdentifier(token)) words.add(part)
@@ -175,12 +191,15 @@ export const pathKeywords = (relativePath: string): string => {
  * words dropped. Empty when the question has no searchable words, in which
  * case the keyword pass is skipped.
  */
-export const keywordQuery = (text: string): string => {
+export const keywordQuery = (text: string): string => 
+{
   const words = new Set<string>()
-  for (const token of identifiers(text)) {
+  for (const token of identifiers(text)) 
+{
     const whole = token.toLowerCase()
     if (!STOP_WORDS.has(whole)) words.add(whole)
-    for (const part of splitIdentifier(token)) {
+    for (const part of splitIdentifier(token)) 
+{
       if (!STOP_WORDS.has(part)) words.add(part)
     }
   }
@@ -205,7 +224,8 @@ const contentWords = (text: string): string[] =>
  * no content words at all; a short but self-contained question ("where is
  * the login handled") is left alone.
  */
-export const isFollowUp = (text: string): boolean => {
+export const isFollowUp = (text: string): boolean => 
+{
   const words = contentWords(text)
   if (words.length < 2) return true
   return words.length < 3 && PRONOUN.test(text)
@@ -216,7 +236,8 @@ export const isFollowUp = (text: string): boolean => {
  * follow-up, the previous question and the follow-up together so the
  * retrievers and the reranker know what "it" is.
  */
-export const searchQuery = (text: string, previous?: string): string => {
+export const searchQuery = (text: string, previous?: string): string => 
+{
   const current = text.trim()
   const before = previous?.trim()
   if (!before || !current || !isFollowUp(current)) return current

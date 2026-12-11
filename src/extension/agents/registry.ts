@@ -28,7 +28,8 @@ interface AgentSettings {
  * Writes the whole `agents` object. VS Code drops a dotted sibling such as `agents.startupSelection` that is
  * stored in the same settings file, so an explicit value at the same target is written back afterwards.
  */
-export const writeAgentsSetting = async (value: unknown, target: vscode.ConfigurationTarget): Promise<void> => {
+export const writeAgentsSetting = async (value: unknown, target: vscode.ConfigurationTarget): Promise<void> => 
+{
   const configuration = vscode.workspace.getConfiguration("twinny")
   const startup = configuration.inspect<string>(AGENT_STARTUP_SELECTION_SETTING)
   const explicit = target === vscode.ConfigurationTarget.Global
@@ -62,14 +63,18 @@ const isAgentFile = (name: string) => name.toLowerCase().endsWith(".agent.md")
 const isMissing = (error: unknown) =>
   error instanceof vscode.FileSystemError && error.code === "FileNotFound"
 
-export class AgentRegistry {
-  constructor(private readonly context: Pick<vscode.ExtensionContext, "globalStorageUri">) {}
+export class AgentRegistry 
+{
+  constructor(private readonly context: Pick<vscode.ExtensionContext, "globalStorageUri">) 
+{}
 
-  private config(): AgentSettings {
+  private config(): AgentSettings 
+{
     return vscode.workspace.getConfiguration("twinny").get<AgentSettings>("agents", {})
   }
 
-  private async save(settings: AgentSettings): Promise<void> {
+  private async save(settings: AgentSettings): Promise<void> 
+{
     const configuration = vscode.workspace.getConfiguration("twinny")
     const scope = configuration.inspect<AgentSettings>("agents")
     const target = scope?.workspaceFolderValue !== undefined
@@ -80,13 +85,16 @@ export class AgentRegistry {
     await writeAgentsSetting(settings, target)
   }
 
-  private resolvePath(value: string): vscode.Uri {
+  private resolvePath(value: string): vscode.Uri 
+{
     const workspaceFolder = vscode.workspace.workspaceFolders?.[0]?.uri
-    if (value.startsWith("${workspaceFolder}/")) {
+    if (value.startsWith("${workspaceFolder}/")) 
+{
       if (!workspaceFolder) throw new Error(`Cannot resolve relative agent path without an open workspace: ${value}`)
       return vscode.Uri.joinPath(workspaceFolder, value.slice("${workspaceFolder}/".length))
     }
-    if (value.startsWith("${extensionGlobalStorage}/")) {
+    if (value.startsWith("${extensionGlobalStorage}/")) 
+{
       return vscode.Uri.joinPath(this.context.globalStorageUri, value.slice("${extensionGlobalStorage}/".length))
     }
     if (path.isAbsolute(value)) return vscode.Uri.file(value)
@@ -95,7 +103,8 @@ export class AgentRegistry {
     return vscode.Uri.joinPath(workspaceFolder, value)
   }
 
-  private async discover(): Promise<ResolvedAgent[]> {
+  private async discover(): Promise<ResolvedAgent[]> 
+{
     const settings = this.config()
     if (settings.autoDiscover === false) return []
     const folders = vscode.workspace.workspaceFolders ?? []
@@ -105,47 +114,68 @@ export class AgentRegistry {
     const directories = new Map<string, { uri: vscode.Uri; source: ResolvedAgent["source"] }>()
     const userDirectory = vscode.Uri.joinPath(this.context.globalStorageUri, "agents")
     directories.set(userDirectory.toString(), { uri: userDirectory, source: "user" })
-    for (const folder of folders) {
+    for (const folder of folders) 
+{
       const standard = vscode.Uri.joinPath(folder.uri, ".github", "agents")
       directories.set(standard.toString(), { uri: standard, source: "workspace" })
     }
-    for (const searchPath of configuredPaths) {
-      try {
+    for (const searchPath of configuredPaths) 
+{
+      try 
+{
         const uri = this.resolvePath(searchPath)
         directories.set(uri.toString(), {
           uri,
           source: uri.toString().startsWith(this.context.globalStorageUri.toString()) ? "user" : "workspace"
         })
-      } catch (error) {
+      }
+ catch (error) 
+{
         logger.warn(`Agent discovery path '${searchPath}' could not be resolved: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
-    const excluded = new Set((settings.excludedPaths ?? []).map((value) => {
-      try { return this.resolvePath(value).toString() } catch { return value }
+    const excluded = new Set((settings.excludedPaths ?? []).map((value) => 
+{
+      try 
+{
+ return this.resolvePath(value).toString() 
+}
+ catch 
+{
+ return value 
+}
     }))
     const results: ResolvedAgent[] = []
-    for (const { uri: directory, source } of directories.values()) {
-      try {
+    for (const { uri: directory, source } of directories.values()) 
+{
+      try 
+{
         const entries = await vscode.workspace.fs.readDirectory(directory)
         const files = discoverAgentFileNames(entries.map(([name, type]) => [name, type === vscode.FileType.File]))
-        for (const file of files) {
+        for (const file of files) 
+{
           const uri = vscode.Uri.joinPath(directory, file)
           if (excluded.has(uri.toString())) continue
           results.push({ id: profileId(uri), name: file.replace(/\.agent\.md$/i, ""), uri, source, enabled: true })
         }
-      } catch (error) {
+      }
+ catch (error) 
+{
         if (!isMissing(error)) logger.warn(`Agent discovery could not read ${directory.toString()}: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
     return results
   }
 
-  private async resolved(): Promise<ResolvedAgent[]> {
+  private async resolved(): Promise<ResolvedAgent[]> 
+{
     const settings = this.config()
     const discovered = await this.discover()
     const byPath = new Map(discovered.map((entry) => [entry.uri.toString(), entry]))
-    for (const definition of settings.definitions ?? []) {
-      try {
+    for (const definition of settings.definitions ?? []) 
+{
+      try 
+{
         const uri = this.resolvePath(definition.path)
         const canonical = uri.toString()
         const found = byPath.get(canonical)
@@ -157,7 +187,9 @@ export class AgentRegistry {
           enabled: definition.enabled !== false,
           definition
         })
-      } catch (error) {
+      }
+ catch (error) 
+{
         const detail = error instanceof Error ? error.message : String(error)
         const fallback = vscode.Uri.file(path.resolve(definition.path))
         const id = definition.id?.trim() || profileId(fallback)
@@ -176,17 +208,20 @@ export class AgentRegistry {
     return [...byPath.values()]
   }
 
-  async list(): Promise<AgentProfileSummary[]> {
+  async list(): Promise<AgentProfileSummary[]> 
+{
     const serverSettings = vscode.workspace.getConfiguration("twinny").get<Record<string, unknown>>("chatToolsMcpServers", {})
     const agents = await this.resolved()
     const idCounts = new Map<string, number>()
     for (const item of agents) idCounts.set(item.id, (idCounts.get(item.id) ?? 0) + 1)
     const summaries: AgentProfileSummary[] = []
-    for (const item of agents) {
+    for (const item of agents) 
+{
       const warnings: string[] = []
       let profile: ParsedAgentProfile | undefined
       let validation: string | undefined = item.validation
-      try {
+      try 
+{
         const bytes = await vscode.workspace.fs.readFile(item.uri)
         profile = parseAgentProfile(Buffer.from(bytes).toString("utf8"), item.uri.path)
         if (item.definition?.name?.trim()) profile.name = item.definition.name.trim()
@@ -195,21 +230,28 @@ export class AgentRegistry {
         if (profile.unsupportedFields.length) warnings.push(`Unsupported fields preserved in the file: ${profile.unsupportedFields.join(", ")}.`)
         const referencedServers = new Set([
           ...profile.mcpServers,
-          ...(profile.tools ?? []).flatMap((tool) => {
+          ...(profile.tools ?? []).flatMap((tool) => 
+{
             const separator = tool.indexOf("/")
             return separator > 0 ? [tool.slice(0, separator)] : []
           })
         ])
-        for (const name of referencedServers) {
+        for (const name of referencedServers) 
+{
           const server = serverSettings[name]
           if (!server) warnings.push(`MCP server '${name}' is not configured in Twinny.`)
-          else if (typeof server === "object" && server !== null && Reflect.get(server, "enabled") === false) {
+          else if (typeof server === "object" && server !== null && Reflect.get(server, "enabled") === false) 
+{
             warnings.push(`MCP server '${name}' is disabled in Twinny.`)
-          } else {
+          }
+ else 
+{
             warnings.push(`MCP server '${name}' is configured and enabled; Twinny connects it when this profile is selected.`)
           }
         }
-      } catch (error) {
+      }
+ catch (error) 
+{
         validation = error instanceof Error ? error.message : String(error)
       }
       if ((idCounts.get(item.id) ?? 0) > 1) validation = `Duplicate agent ID '${item.id}'.`
@@ -229,7 +271,8 @@ export class AgentRegistry {
     return summaries
   }
 
-  async load(id: string): Promise<LoadedAgent | undefined> {
+  async load(id: string): Promise<LoadedAgent | undefined> 
+{
     const item = (await this.resolved()).find((agent) => agent.id === id)
     if (!item || !item.enabled) return undefined
     const bytes = await vscode.workspace.fs.readFile(item.uri)
@@ -240,25 +283,43 @@ export class AgentRegistry {
     return { summary, profile }
   }
 
-  async add(filePath: string, name?: string): Promise<AgentProfileSummary[]> {
+  async add(filePath: string, name?: string): Promise<AgentProfileSummary[]> 
+{
     const uri = this.resolvePath(filePath.trim())
     const settings = this.config()
-    const definitions = (settings.definitions ?? []).filter((entry) => {
-      try { return this.resolvePath(entry.path).toString() !== uri.toString() } catch { return true }
+    const definitions = (settings.definitions ?? []).filter((entry) => 
+{
+      try 
+{
+ return this.resolvePath(entry.path).toString() !== uri.toString() 
+}
+ catch 
+{
+ return true 
+}
     })
     definitions.push({ id: profileId(uri), ...(name?.trim() ? { name: name.trim() } : {}), path: filePath.trim(), enabled: true })
     await this.save({ ...settings, definitions })
     return this.list()
   }
 
-  async setEnabled(id: string, enabled: boolean): Promise<AgentProfileSummary[]> {
+  async setEnabled(id: string, enabled: boolean): Promise<AgentProfileSummary[]> 
+{
     const item = (await this.resolved()).find((agent) => agent.id === id)
     if (!item) throw new Error(`Agent '${id}' is no longer registered.`)
     const settings = this.config()
     const definitions = [...(settings.definitions ?? [])]
-    const index = definitions.findIndex((entry) => {
+    const index = definitions.findIndex((entry) => 
+{
       if (item.definition && entry.path === item.definition.path) return true
-      try { return this.resolvePath(entry.path).toString() === item.uri.toString() } catch { return false }
+      try 
+{
+ return this.resolvePath(entry.path).toString() === item.uri.toString() 
+}
+ catch 
+{
+ return false 
+}
     })
     if (index >= 0) definitions[index] = { ...definitions[index], enabled }
     else definitions.push({ id, path: item.uri.toString(), enabled, scope: item.source === "user" ? "user" : "workspace" })
@@ -266,26 +327,37 @@ export class AgentRegistry {
     return this.list()
   }
 
-  async remove(id: string): Promise<AgentProfileSummary[]> {
+  async remove(id: string): Promise<AgentProfileSummary[]> 
+{
     const item = (await this.resolved()).find((agent) => agent.id === id)
     if (!item) return this.list()
     const settings = this.config()
-    const definitions = (settings.definitions ?? []).filter((entry) => {
+    const definitions = (settings.definitions ?? []).filter((entry) => 
+{
       if (item.definition && entry.path === item.definition.path) return false
-      try { return this.resolvePath(entry.path).toString() !== item.uri.toString() } catch { return true }
+      try 
+{
+ return this.resolvePath(entry.path).toString() !== item.uri.toString() 
+}
+ catch 
+{
+ return true 
+}
     })
     const excludedPaths = [...new Set([...(settings.excludedPaths ?? []), item.uri.toString()])]
     await this.save({ ...settings, definitions, excludedPaths })
     return this.list()
   }
 
-  async open(id: string): Promise<void> {
+  async open(id: string): Promise<void> 
+{
     const item = (await this.resolved()).find((agent) => agent.id === id)
     if (!item) throw new Error(`Agent '${id}' is no longer registered.`)
     await vscode.window.showTextDocument(item.uri)
   }
 
-  async pick(): Promise<AgentProfileSummary[]> {
+  async pick(): Promise<AgentProfileSummary[]> 
+{
     const selected = await vscode.window.showOpenDialog({
       canSelectMany: false,
       openLabel: "Register Agent",
@@ -296,17 +368,21 @@ export class AgentRegistry {
     return this.list()
   }
 
-  async create(name: string): Promise<AgentProfileSummary[]> {
+  async create(name: string): Promise<AgentProfileSummary[]> 
+{
     const cleanName = name.trim()
     if (!cleanName) throw new Error("An agent name is required.")
     const directory = vscode.Uri.joinPath(this.context.globalStorageUri, "agents")
     await vscode.workspace.fs.createDirectory(directory)
     const filename = `${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "agent"}.agent.md`
     const uri = vscode.Uri.joinPath(directory, filename)
-    try {
+    try 
+{
       await vscode.workspace.fs.stat(uri)
       throw new Error("The file already exists: " + uri.fsPath)
-    } catch (error) {
+    }
+ catch (error) 
+{
       if (!isMissing(error)) throw error
     }
     const content = "---\nname: " + JSON.stringify(cleanName) + "\ndescription: Describe this agent.\ntools: []\nuser-invocable: true\n---\n\nAdd instructions for this agent here.\n"

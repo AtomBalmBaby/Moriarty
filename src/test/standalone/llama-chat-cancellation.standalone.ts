@@ -6,7 +6,7 @@ import { logger } from "../../common/logger"
 import { TwinnyProvider } from "../../common/types"
 import { ChatRequest } from "../../extension/inference"
 import { fluencyChat } from "../../extension/inference/adapters/fluency"
-import { isInferenceError, isRetryableProviderFailure } from "../../extension/inference/errors"
+import { InferenceError, isInferenceError, isRetryableProviderFailure, isStrataEngineStoppedError, isStrataIllegalMemoryError, isStrataRecoveryError } from "../../extension/inference/errors"
 
 const provider: TwinnyProvider = {
   id: "llama-test",
@@ -26,32 +26,41 @@ const request: ChatRequest = {
   messages: [{ role: "user", content: "test prompt" }]
 }
 
-const collect = async (stream: AsyncIterable<{ content: string }>) => {
+const collect = async (stream: AsyncIterable<{ content: string }>) => 
+{
   const content: string[] = []
   for await (const chunk of stream) content.push(chunk.content)
   return content
 }
 
-const withFetch = async <T>(fetcher: typeof fetch, run: () => Promise<T>) => {
+const withFetch = async <T>(fetcher: typeof fetch, run: () => Promise<T>) => 
+{
   const original = globalThis.fetch
   globalThis.fetch = fetcher
-  try {
+  try 
+{
     return await run()
-  } finally {
+  }
+ finally 
+{
     globalThis.fetch = original
   }
 }
 
-const captureInferenceLogs = async <T>(run: () => Promise<T>) => {
+const captureInferenceLogs = async <T>(run: () => Promise<T>) => 
+{
   const records: string[] = []
   const { info, warn, debug, trace } = logger
   logger.info = (message) => records.push(message)
   logger.warn = (message) => records.push(message)
   logger.debug = (message) => records.push(message)
   logger.trace = (message) => records.push(message)
-  try {
+  try 
+{
     return { result: await run(), records }
-  } finally {
+  }
+ finally 
+{
     logger.info = info
     logger.warn = warn
     logger.debug = debug
@@ -64,7 +73,8 @@ const events = (records: string[]) =>
     .filter((record) => record.startsWith("[Inference] {"))
     .map((record) => JSON.parse(record.slice("[Inference] ".length)) as Record<string, unknown>)
 
-test("native llama.cpp tool argument fragments interleave by index and preserve escape boundaries", async () => {
+test("native llama.cpp tool argument fragments interleave by index and preserve escape boundaries", async () => 
+{
   const chunks: Array<{ toolCalls?: Array<{ id: string; name: string; arguments: string }> }> = []
   const line = (value: unknown) => `data: ${JSON.stringify(value)}`
   const first = {
@@ -102,8 +112,10 @@ test("native llama.cpp tool argument fragments interleave by index and preserve 
   ].join("\n\n"), {
     status: 200,
     headers: { "Content-Type": "text/event-stream" }
-  }), async () => {
-    for await (const chunk of fluencyChat({} as never, provider, request)) {
+  }), async () => 
+{
+    for await (const chunk of fluencyChat({} as never, provider, request)) 
+{
       if (chunk.toolCalls) chunks.push({ toolCalls: chunk.toolCalls })
     }
   })
@@ -118,11 +130,13 @@ test("native llama.cpp tool argument fragments interleave by index and preserve 
   })
 })
 
-test("llama.cpp streaming completes through the abortable HTTP path", async () => {
+test("llama.cpp streaming completes through the abortable HTTP path", async () => 
+{
   let url = ""
   let authorization = ""
   const { records } = await captureInferenceLogs(() =>
-    withFetch(async (input, init) => {
+    withFetch(async (input, init) => 
+{
       url = String(input)
       authorization = new Headers(init?.headers).get("authorization") ?? ""
       return new Response([
@@ -133,7 +147,8 @@ test("llama.cpp streaming completes through the abortable HTTP path", async () =
         status: 200,
         headers: { "x-request-id": "server-request-9", "x-llama-task-id": "llama-task-9" }
       })
-    }, async () => {
+    }, async () => 
+{
       const chunks = await collect(fluencyChat({} as never, provider, request, {
         trace: {
           operationId: "operation-http-success",
@@ -167,15 +182,18 @@ test("llama.cpp streaming completes through the abortable HTTP path", async () =
   assert.match(authorization, /^Bearer /)
 })
 
-test("HTTP retries receive distinct attempt IDs under the same request ID", async () => {
+test("HTTP retries receive distinct attempt IDs under the same request ID", async () => 
+{
   let requests = 0
   const retryProvider = { ...provider, apiPath: "/v1/retry-trace" }
   const { records } = await captureInferenceLogs(() =>
-    withFetch(async () => {
+    withFetch(async () => 
+{
       requests += 1
       if (requests === 1) return new Response("unknown field stream_options", { status: 400 })
       return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] })}`, { status: 200 })
-    }, async () => {
+    }, async () => 
+{
       await collect(fluencyChat({} as never, retryProvider, request, {
         trace: { operationId: "operation-retry", requestId: "request-retry" }
       }))
@@ -192,16 +210,20 @@ test("HTTP retries receive distinct attempt IDs under the same request ID", asyn
   assert.equal(lifecycle.filter((event) => event.event === "http_attempt.terminal").length, 2)
 })
 
-test("cancelled llama.cpp attempts log signal propagation and one terminal state", async () => {
+test("cancelled llama.cpp attempts log signal propagation and one terminal state", async () => 
+{
   const controller = new AbortController()
   let fetchSignal: AbortSignal | undefined
   const { records } = await captureInferenceLogs(() =>
-    withFetch(async (_input, init) => {
+    withFetch(async (_input, init) => 
+{
       fetchSignal = init?.signal ?? undefined
-      return new Promise<Response>((_resolve, reject) => {
+      return new Promise<Response>((_resolve, reject) => 
+{
         fetchSignal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true })
       })
-    }, async () => {
+    }, async () => 
+{
       const iterator = fluencyChat({} as never, provider, request, {
         signal: controller.signal,
         trace: { operationId: "operation-user-cancel", requestId: "request-user-cancel" }
@@ -220,18 +242,22 @@ test("cancelled llama.cpp attempts log signal propagation and one terminal state
   assert.equal(terminal[0].state, "cancelled")
 })
 
-test("caller cancellation aborts an in-flight llama.cpp fetch and prevents retries", async () => {
+test("caller cancellation aborts an in-flight llama.cpp fetch and prevents retries", async () => 
+{
   const controller = new AbortController()
   let fetchSignal: AbortSignal | undefined
   let requests = 0
-  await withFetch(async (_input, init) => {
+  await withFetch(async (_input, init) => 
+{
     void _input
     requests += 1
     fetchSignal = init?.signal ?? undefined
-    return new Promise<Response>((_resolve, reject) => {
+    return new Promise<Response>((_resolve, reject) => 
+{
       fetchSignal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true })
     })
-  }, async () => {
+  }, async () => 
+{
     const iterator = fluencyChat({} as never, provider, request, { signal: controller.signal })[Symbol.asyncIterator]()
     const pending = iterator.next()
     await new Promise((resolve) => setImmediate(resolve))
@@ -242,17 +268,20 @@ test("caller cancellation aborts an in-flight llama.cpp fetch and prevents retri
   })
 })
 
-test("a late response from an abort-ignoring fetch cannot revive a cancelled request", async () => {
+test("a late response from an abort-ignoring fetch cannot revive a cancelled request", async () => 
+{
   const controller = new AbortController()
   let fetchStarted!: () => void
   let resolveResponse!: (response: Response) => void
   const started = new Promise<void>((resolve) => (fetchStarted = resolve))
   const response = new Promise<Response>((resolve) => (resolveResponse = resolve))
 
-  await withFetch(async () => {
+  await withFetch(async () => 
+{
     fetchStarted()
     return response
-  }, async () => {
+  }, async () => 
+{
     const iterator = fluencyChat({} as never, provider, request, { signal: controller.signal })[Symbol.asyncIterator]()
     const pending = iterator.next()
     await started
@@ -266,35 +295,43 @@ test("a late response from an abort-ignoring fetch cannot revive a cancelled req
   })
 })
 
-test("llama.cpp retries stream_options rejection once, but not a cancelled request", async () => {
+test("llama.cpp retries stream_options rejection once, but not a cancelled request", async () => 
+{
   let requests = 0
-  await withFetch(async () => {
+  await withFetch(async () => 
+{
     requests += 1
     if (requests === 1) return new Response("unknown field stream_options", { status: 400 })
     return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] })}`, { status: 200 })
-  }, async () => {
+  }, async () => 
+{
     assert.deepStrictEqual(await collect(fluencyChat({} as never, provider, request)), ["ok"])
   })
   assert.equal(requests, 2)
 
   const controller = new AbortController()
   requests = 0
-  await withFetch(async () => {
+  await withFetch(async () => 
+{
     requests += 1
     controller.abort()
     return new Response("stream_options request aborted", { status: 400 })
-  }, async () => {
+  }, async () => 
+{
     await assert.rejects(collect(fluencyChat({} as never, provider, request, { signal: controller.signal })), /cancel|abort/i)
   })
   assert.equal(requests, 1, "an aborted attempt is never retried")
 })
 
-test("llama.cpp request timeout fails once without dispatching a retry", async () => {
+test("llama.cpp request timeout fails once without dispatching a retry", async () => 
+{
   let requests = 0
-  await withFetch(async () => {
+  await withFetch(async () => 
+{
     requests += 1
     throw new DOMException("request timed out", "TimeoutError")
-  }, async () => {
+  }, async () => 
+{
     await assert.rejects(collect(fluencyChat({} as never, provider, request)), /timed out/i)
   })
   assert.equal(requests, 1)
@@ -305,23 +342,30 @@ const sse = (...payloads: unknown[]) =>
 
 const content = (text: string) => ({ choices: [{ delta: { content: text } }] })
 
-const failureOf = async (stream: AsyncIterable<{ content: string }>) => {
+const failureOf = async (stream: AsyncIterable<{ content: string }>) => 
+{
   const received: string[] = []
-  try {
+  try 
+{
     for await (const chunk of stream) received.push(chunk.content)
-  } catch (error) {
+  }
+ catch (error) 
+{
     return { received, error }
   }
   return { received, error: undefined }
 }
 
-test("a llama.cpp parser failure streamed in-band is a typed failure, not a silent empty reply", async () => {
+test("a llama.cpp parser failure streamed in-band is a typed failure, not a silent empty reply", async () => 
+{
   let requests = 0
   const parserError = { error: { code: 500, message: "Failed to parse input at pos 12: <tool_call>", type: "server_error" } }
-  await withFetch(async () => {
+  await withFetch(async () => 
+{
     requests += 1
     return new Response(sse(parserError), { status: 200 })
-  }, async () => {
+  }, async () => 
+{
     const { received, error } = await failureOf(fluencyChat({} as never, provider, request))
     assert.deepStrictEqual(received, [])
     assert.ok(isInferenceError(error), "the failure is an InferenceError")
@@ -334,7 +378,8 @@ test("a llama.cpp parser failure streamed in-band is a typed failure, not a sile
   assert.equal(requests, 1, "the adapter itself does not retry a parser failure")
 })
 
-test("an HTTP 500 parser error keeps the server's words, and the warning reaches the log", async () => {
+test("an HTTP 500 parser error keeps the server's words, and the warning reaches the log", async () => 
+{
   const body = JSON.stringify({ error: { code: 500, message: "Failed to parse input at pos 3", type: "server_error" } })
   const { result, records } = await captureInferenceLogs(() => withFetch(async () => new Response(body, { status: 500 }), async () =>
     failureOf(fluencyChat({} as never, provider, request))
@@ -345,12 +390,15 @@ test("an HTTP 500 parser error keeps the server's words, and the warning reaches
   assert.ok(records.some((record) => record.includes("Failed to parse input at pos 3")), "the parser message is logged")
 })
 
-test("an HTTP 400 is a bad request: typed, and never retried", async () => {
+test("an HTTP 400 is a bad request: typed, and never retried", async () => 
+{
   let requests = 0
-  await withFetch(async () => {
+  await withFetch(async () => 
+{
     requests += 1
     return new Response("messages must not be empty", { status: 400 })
-  }, async () => {
+  }, async () => 
+{
     const { error } = await failureOf(fluencyChat({} as never, provider, request))
     assert.ok(isInferenceError(error))
     assert.equal(error.reason, "bad-request")
@@ -360,8 +408,10 @@ test("an HTTP 400 is a bad request: typed, and never retried", async () => {
   assert.equal(requests, 1)
 })
 
-test("a stream that never carries JSON is a malformed response, not an empty reply", async () => {
-  await withFetch(async () => new Response("<html>proxy error</html>", { status: 200 }), async () => {
+test("a stream that never carries JSON is a malformed response, not an empty reply", async () => 
+{
+  await withFetch(async () => new Response("<html>proxy error</html>", { status: 200 }), async () => 
+{
     const { received, error } = await failureOf(fluencyChat({} as never, provider, request))
     assert.deepStrictEqual(received, [])
     assert.ok(isInferenceError(error))
@@ -372,7 +422,8 @@ test("a stream that never carries JSON is a malformed response, not an empty rep
   })
 })
 
-test("a stray non-JSON line between good chunks is skipped and the reply still completes", async () => {
+test("a stray non-JSON line between good chunks is skipped and the reply still completes", async () => 
+{
   const { records } = await captureInferenceLogs(() => withFetch(async () => new Response(
     sse(content("a")) + "keep-alive noise\n" + sse(content("b"), { choices: [{ delta: {}, finish_reason: "stop" }] }),
     { status: 200 }
@@ -380,12 +431,15 @@ test("a stray non-JSON line between good chunks is skipped and the reply still c
   assert.ok(records.some((record) => record.includes("were not JSON and were skipped")))
 })
 
-test("a reply cut off by the connection after some text is interrupted, and that text is kept", async () => {
+test("a reply cut off by the connection after some text is interrupted, and that text is kept", async () => 
+{
   const encoder = new TextEncoder()
   let sent = false
   const cut = new ReadableStream<Uint8Array>({
-    pull(controller) {
-      if (!sent) {
+    pull(controller) 
+{
+      if (!sent) 
+{
         sent = true
         controller.enqueue(encoder.encode(sse(content("partial"))))
         return
@@ -393,7 +447,8 @@ test("a reply cut off by the connection after some text is interrupted, and that
       controller.error(new TypeError("terminated"))
     }
   })
-  await withFetch(async () => new Response(cut, { status: 200 }), async () => {
+  await withFetch(async () => new Response(cut, { status: 200 }), async () => 
+{
     const { received, error } = await failureOf(fluencyChat({} as never, provider, request))
     assert.deepStrictEqual(received, ["partial"])
     assert.ok(isInferenceError(error))
@@ -403,8 +458,25 @@ test("a reply cut off by the connection after some text is interrupted, and that
   })
 })
 
-test("a final line cut off mid-JSON after real content is interrupted, not silently dropped", async () => {
-  await withFetch(async () => new Response(sse(content("half")) + "data: {\"choices\":[{\"delta\":{\"content\":\"tr", { status: 200 }), async () => {
+test("Strata engine failures are identified for internal recovery only", () => 
+{
+  assert.equal(isStrataIllegalMemoryError(new InferenceError("provider-unavailable", "an illegal memory access was encountered")), true)
+  assert.equal(isStrataIllegalMemoryError(new InferenceError("provider-unavailable", "connection reset")), false)
+  assert.equal(isStrataIllegalMemoryError(new Error("an illegal memory access was encountered")), false)
+
+  const oom = new InferenceError(
+    "provider-unavailable",
+    "strata serve: engine stopped unexpectedly (process exited; status unavailable): the usual cause is running out of RAM"
+  )
+  assert.equal(isStrataEngineStoppedError(oom), true)
+  assert.equal(isStrataRecoveryError(oom), true)
+  assert.equal(isStrataEngineStoppedError(new InferenceError("provider-unavailable", "engine stopped unexpectedly: configuration error")), false)
+})
+
+test("a final line cut off mid-JSON after real content is interrupted, not silently dropped", async () => 
+{
+  await withFetch(async () => new Response(sse(content("half")) + "data: {\"choices\":[{\"delta\":{\"content\":\"tr", { status: 200 }), async () => 
+{
     const { received, error } = await failureOf(fluencyChat({} as never, provider, request))
     assert.deepStrictEqual(received, ["half"])
     assert.ok(isInferenceError(error))

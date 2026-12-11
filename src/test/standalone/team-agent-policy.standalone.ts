@@ -16,9 +16,11 @@ import { WorkspaceView } from "../../extension/tools/view"
 import { workspaceTools } from "../../extension/tools/workspace"
 import { parseTeam, parseTeamAgentPolicy } from "../../protocol/wire"
 
-const workspace = (files: Record<string, string>) => {
+const workspace = (files: Record<string, string>) => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-team-agent-"))
-  for (const [file, content] of Object.entries(files)) {
+  for (const [file, content] of Object.entries(files)) 
+{
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
     fs.writeFileSync(path.join(root, file), content)
   }
@@ -32,7 +34,8 @@ const team = (policy: unknown) => ({
   policy
 })
 
-test("the agent rules are read from the team route; a rule from a newer gateway is passed over", () => {
+test("the agent rules are read from the team route; a rule from a newer gateway is passed over", () => 
+{
   assert.deepStrictEqual(parseTeamAgentPolicy({ off: true }), { off: true })
   assert.deepStrictEqual(
     parseTeamAgentPolicy({ commands: "ask", edits: "review", blockedPaths: ["infra/", " ", "infra/"], maxSteps: 3 }),
@@ -56,7 +59,8 @@ test("the agent rules are read from the team route; a rule from a newer gateway 
   assert.throws(() => parseTeam(team({ agent: { off: "yes" } })), /invalid team policy/)
 })
 
-test("the agent rules count as a policy and are said before connecting", () => {
+test("the agent rules count as a policy and are said before connecting", () => 
+{
   assert.ok(policyIsEmpty({ agent: {} }))
   assert.ok(!policyIsEmpty({ agent: { edits: "review" } }))
   assert.deepStrictEqual(describePolicy({ agent: { off: true, commands: "ask" } }), [
@@ -76,7 +80,8 @@ test("the agent rules count as a policy and are said before connecting", () => {
   assert.ok(!policyIsEmpty({ agent: { mcp: "off" } }))
 })
 
-test("blocked paths are kept from every tool, and the agent is told why", async () => {
+test("blocked paths are kept from every tool, and the agent is told why", async () => 
+{
   const root = workspace({
     "src/app.ts": "export const token = readToken()\n",
     "infra/deploy.ts": "export const readToken = () => 'from vault'\n",
@@ -90,7 +95,8 @@ test("blocked paths are kept from every tool, and the agent is told why", async 
       mode: "apply",
       edit: async () => ({ ok: true, message: "Changed." }),
       editLines: async (file) => (created.push(file), { ok: true, message: "Changed.", contentHash: `xxh64:${"0".repeat(16)}` }),
-      create: async (file) => {
+      create: async (file) => 
+{
         created.push(file)
         return { ok: true, message: "Created." }
       }
@@ -118,7 +124,8 @@ test("blocked paths are kept from every tool, and the agent is told why", async 
   assert.ok(!(await workspaceTools(new WorkspaceView(root)).run({ name: "read_file", args: { path: "infra/deploy.ts" } })).failed)
 })
 
-test("git keeps to the team's rules too: no diff, show or listing of a blocked path", async () => {
+test("git keeps to the team's rules too: no diff, show or listing of a blocked path", async () => 
+{
   const root = workspace({ "src/app.ts": "export const app = 1\n", "infra/deploy.ts": "export const vault = 'BLOCKED-1'\n" })
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" })
   git("init", "-q")
@@ -129,12 +136,14 @@ test("git keeps to the team's rules too: no diff, show or listing of a blocked p
   fs.writeFileSync(path.join(root, "infra/deploy.ts"), "export const vault = 'BLOCKED-2'\n")
   const tools = workspaceTools(new WorkspaceView(root, [], undefined, ["infra/"]))
   const run = (args: string) => tools.run({ name: "git", args: { args } })
-  for (const args of ["show HEAD:infra/deploy.ts", "log -p -- infra", "blame infra/deploy.ts", "diff infra/deploy.ts"]) {
+  for (const args of ["show HEAD:infra/deploy.ts", "log -p -- infra", "blame infra/deploy.ts", "diff infra/deploy.ts"]) 
+{
     const result = await run(args)
     assert.ok(result.failed, args)
     assert.doesNotMatch(result.output, /BLOCKED/, args)
   }
-  for (const args of ["log -p", "diff", "show HEAD"]) {
+  for (const args of ["log -p", "diff", "show HEAD"]) 
+{
     // A diff names the file it leaves out, and shows none of it.
     assert.doesNotMatch((await run(args)).output, /BLOCKED/, args)
   }

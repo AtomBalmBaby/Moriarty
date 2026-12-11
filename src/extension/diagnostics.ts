@@ -35,11 +35,15 @@ export interface DiagnosticRecord {
   data?: unknown
 }
 
-const loadVsCode = (): typeof VsCode | undefined => {
-  try {
+const loadVsCode = (): typeof VsCode | undefined => 
+{
+  try 
+{
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require("vscode") as typeof VsCode
-  } catch {
+  }
+ catch 
+{
     return undefined
   }
 }
@@ -61,26 +65,31 @@ let traceDirectory: string | undefined
 let tracePrefix = ""
 let storageDirectory: string | undefined
 
-export const setDiagnosticStorageDirectory = (directory: string | undefined): void => {
+export const setDiagnosticStorageDirectory = (directory: string | undefined): void => 
+{
   if (!directory) return
   storageDirectory = path.join(directory, "diagnostics")
   traceDirectory = undefined
 }
 
-export const resetDiagnosticTraceDirectory = (): void => {
+export const resetDiagnosticTraceDirectory = (): void => 
+{
   traceDirectory = undefined
   tracePrefix = new Date().toISOString().replace(/[:.]/g, "-")
 }
 
-export const flushDiagnosticTrace = async (): Promise<void> => {
+export const flushDiagnosticTrace = async (): Promise<void> => 
+{
   await writeQueue.catch(() => undefined)
 }
 
-export const diagnosticCategoriesEnabled = (): Set<DiagnosticCategory> => {
+export const diagnosticCategoriesEnabled = (): Set<DiagnosticCategory> => 
+{
   if (!vscode) return new Set()
   const config = vscode.workspace.getConfiguration("twinny")
   const enabled = new Set<DiagnosticCategory>()
-  for (const category of Object.keys(categorySetting) as DiagnosticCategory[]) {
+  for (const category of Object.keys(categorySetting) as DiagnosticCategory[]) 
+{
     if (config.get<boolean>(categorySetting[category], false)) enabled.add(category)
   }
   if (config.get<boolean>("debug.promptContinuity", false)) enabled.add("prompts")
@@ -90,22 +99,29 @@ export const diagnosticCategoriesEnabled = (): Set<DiagnosticCategory> => {
 export const diagnosticCategoryEnabled = (category: DiagnosticCategory): boolean =>
   diagnosticCategoriesEnabled().has(category)
 
-const configuredTraceDirectory = (): string => {
+const configuredTraceDirectory = (): string => 
+{
   if (!vscode) return path.join(os.tmpdir(), "twinny-diagnostics")
   const configured = vscode.workspace.getConfiguration("twinny").get<string>("debug.traceDirectory", "").trim()
   if (configured) return path.resolve(configured)
   return path.join(storageDirectory ?? os.homedir(), "twinny-diagnostics")
 }
 
-const redactPayload = (value: unknown, unredacted: boolean): unknown => {
+const redactPayload = (value: unknown, unredacted: boolean): unknown => 
+{
   if (typeof value === "string") return redact(value)
   if (Array.isArray(value)) return value.map((entry) => redactPayload(entry, unredacted))
-  if (value && typeof value === "object") {
+  if (value && typeof value === "object") 
+{
     const out: Record<string, unknown> = {}
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (/^(authorization|proxy-authorization|cookie|set-cookie|api[-_]?key|token|secret|password)$/i.test(key)) {
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) 
+{
+      if (/^(authorization|proxy-authorization|cookie|set-cookie|api[-_]?key|token|secret|password)$/i.test(key)) 
+{
         out[key] = "[REDACTED]"
-      } else {
+      }
+ else 
+{
         out[key] = redactPayload(entry, unredacted)
       }
     }
@@ -114,7 +130,8 @@ const redactPayload = (value: unknown, unredacted: boolean): unknown => {
   return value
 }
 
-const rotateAndPrune = async (directory: string): Promise<void> => {
+const rotateAndPrune = async (directory: string): Promise<void> => 
+{
   if (!vscode) return
   const config = vscode.workspace.getConfiguration("twinny")
   const retentionDays = config.get<number>("debug.traceRetentionDays", 7)
@@ -126,17 +143,21 @@ const rotateAndPrune = async (directory: string): Promise<void> => {
     .map((entry) => path.join(directory, entry.name))
   const stats = await Promise.all(files.map(async (file) => ({ file, stat: await fs.stat(file) })))
   let total = stats.reduce((sum, entry) => sum + entry.stat.size, 0)
-  for (const entry of stats.sort((a, b) => a.stat.mtimeMs - b.stat.mtimeMs)) {
-    if (entry.stat.mtimeMs < cutoff || total > maxBytes) {
+  for (const entry of stats.sort((a, b) => a.stat.mtimeMs - b.stat.mtimeMs)) 
+{
+    if (entry.stat.mtimeMs < cutoff || total > maxBytes) 
+{
       await fs.rm(entry.file, { force: true }).catch(() => undefined)
       total -= entry.stat.size
     }
   }
 }
 
-export const diagnosticTracePath = async (): Promise<string | undefined> => {
+export const diagnosticTracePath = async (): Promise<string | undefined> => 
+{
   if (!diagnosticCategoriesEnabled().size) return undefined
-  if (!traceDirectory) {
+  if (!traceDirectory) 
+{
     traceDirectory = configuredTraceDirectory()
     tracePrefix = new Date().toISOString().replace(/[:.]/g, "-")
   }
@@ -152,7 +173,8 @@ export const diagnosticEvent = (
   event: string,
   context: DiagnosticContext = {},
   data: unknown = undefined
-): void => {
+): void => 
+{
   if (!diagnosticCategoryEnabled(category)) return
   const timestamp = new Date().toISOString()
   const record: DiagnosticRecord = {
@@ -165,7 +187,8 @@ export const diagnosticEvent = (
       data: redactionForCategory(category, data)
     })
   }
-  const next = writeQueue.catch(() => undefined).then(async () => {
+  const next = writeQueue.catch(() => undefined).then(async () => 
+{
     const tracePath = await diagnosticTracePath()
     if (!tracePath) return
     const line = `${JSON.stringify(record)}\n`
@@ -175,7 +198,8 @@ export const diagnosticEvent = (
   writeQueue = next.catch(() => undefined)
 }
 
-const redactionForCategory = (_category: DiagnosticCategory, data: unknown): unknown => {
+const redactionForCategory = (_category: DiagnosticCategory, data: unknown): unknown => 
+{
   if (!vscode) return redactPayload(data, false)
   const unredacted = vscode.workspace.getConfiguration("twinny").get<boolean>("debug.unredacted", false)
   return unredacted

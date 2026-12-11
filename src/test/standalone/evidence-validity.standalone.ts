@@ -36,7 +36,8 @@ const scopeOf = (root: string, name: string) => ({
 })
 
 /** One scratch project under /tmp, the real repository over it, and the dependency index the repository owns. */
-const withProject = async (prefix: string, run: (project: Stage4) => Promise<void>, source: SourceBoundaryOptions = {}): Promise<void> => {
+const withProject = async (prefix: string, run: (project: Stage4) => Promise<void>, source: SourceBoundaryOptions = {}): Promise<void> => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   const root = path.join(directory, "project")
   fs.mkdirSync(path.join(root, "src"), { recursive: true })
@@ -45,19 +46,23 @@ const withProject = async (prefix: string, run: (project: Stage4) => Promise<voi
   const name = prefix.replace(/[^a-z]/g, "")
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root], source)
   const scope = scopeOf(root, name)
-  try {
+  try 
+{
     await repository.initialize()
     // The project row exists once the repository has read its list; that is the production path.
     await repository.getList(scope)
     await run({ directory, root, databasePath, repository, index: repository.dependencyIndex(), scope })
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
 }
 
 /** Records one result the way the chat hook records it, from what the tool actually produced. */
-const recordResult = async (project: Stage4, call: ToolCall, requestId: string): Promise<RecordedObservation> => {
+const recordResult = async (project: Stage4, call: ToolCall, requestId: string): Promise<RecordedObservation> => 
+{
   const result = await workspaceTools(project.root).run(call)
   assert.ok(!result.failed, `${call.name} failed: ${result.output}`)
   const raw = result.rawOutput ?? result.output
@@ -83,14 +88,17 @@ const recordReference = async (project: Stage4, requestId: string, toolName: str
 const classesFor = async (project: Stage4, file: string): Promise<string[]> =>
   (await project.repository.projectObservations(project.scope, { path: file })).map((record) => record.class ?? "none")
 
-test("four reads of one version then a verified edit makes those four current-state reads stale while the historical records survive", async () => {
-  await withProject("stage4-four-reads-", async (project) => {
+test("four reads of one version then a verified edit makes those four current-state reads stale while the historical records survive", async () => 
+{
+  await withProject("stage4-four-reads-", async (project) => 
+{
     const file = "src/parser.ts"
     const first = "export function parse() {}\n"
     fs.writeFileSync(path.join(project.root, file), first)
     const hash = await fingerprintContent(first)
     const recorded: string[] = []
-    for (let pass = 0; pass < 4; pass += 1) {
+    for (let pass = 0; pass < 4; pass += 1) 
+{
       const observation = await recordResult(project, { name: "read_file", args: { path: file, start_line: 1, end_line: 1 } }, `version-a-read-${pass}`)
       assert.equal(observation.class, "current", `the read of the version it saw is current before any change (pass ${pass})`)
       recorded.push(observation.id)
@@ -111,8 +119,10 @@ test("four reads of one version then a verified edit makes those four current-st
   })
 })
 
-test("a derived claim is invalidated only when its recorded dependency is invalidated; an unrelated claim keeps its state", async () => {
-  await withProject("stage4-derived-claim-", async (project) => {
+test("a derived claim is invalidated only when its recorded dependency is invalidated; an unrelated claim keeps its state", async () => 
+{
+  await withProject("stage4-derived-claim-", async (project) => 
+{
     const x = "export const x = 1\n"
     const y = "export const y = 1\n"
     fs.writeFileSync(path.join(project.root, "src/x.ts"), x)
@@ -130,8 +140,10 @@ test("a derived claim is invalidated only when its recorded dependency is invali
   })
 })
 
-test("no dependency exists that the code did not establish: the edge table stays empty for a command run with unknown side effects", async () => {
-  await withProject("stage4-no-invented-edge-", async (project) => {
+test("no dependency exists that the code did not establish: the edge table stays empty for a command run with unknown side effects", async () => 
+{
+  await withProject("stage4-no-invented-edge-", async (project) => 
+{
     const text = "export const a = 1\n"
     fs.writeFileSync(path.join(project.root, "src/a.ts"), text)
     const read = await recordResult(project, { name: "read_file", args: { path: "src/a.ts", start_line: 1, end_line: 1 } }, "edge-read")
@@ -145,8 +157,10 @@ test("no dependency exists that the code did not establish: the edge table stays
   })
 })
 
-test("a stale notice names the original hash and the UUID and never contains the new hash", async () => {
-  await withProject("stage4-notice-hash-", async (project) => {
+test("a stale notice names the original hash and the UUID and never contains the new hash", async () => 
+{
+  await withProject("stage4-notice-hash-", async (project) => 
+{
     const file = "src/notice.ts"
     const old = "export const value = 1\n"
     const fresh = "export const value = 2\n"
@@ -166,8 +180,10 @@ test("a stale notice names the original hash and the UUID and never contains the
   })
 })
 
-test("renamed sources resolve to their recorded link; identical-content files at different paths stay separate", async () => {
-  await withProject("stage4-rename-link-", async (project) => {
+test("renamed sources resolve to their recorded link; identical-content files at different paths stay separate", async () => 
+{
+  await withProject("stage4-rename-link-", async (project) => 
+{
     const content = "export const marker = 1\n"
     const hash = await fingerprintContent(content)
     fs.writeFileSync(path.join(project.root, "src/from.ts"), content)
@@ -184,8 +200,10 @@ test("renamed sources resolve to their recorded link; identical-content files at
   })
 })
 
-test("deleted sources report invalid and stale with reason source_deleted, and the record is still listed", async () => {
-  await withProject("stage4-deleted-source-", async (project) => {
+test("deleted sources report invalid and stale with reason source_deleted, and the record is still listed", async () => 
+{
+  await withProject("stage4-deleted-source-", async (project) => 
+{
     const file = "src/gone.ts"
     const text = "export const gone = 1\n"
     fs.writeFileSync(path.join(project.root, file), text)
@@ -201,8 +219,10 @@ test("deleted sources report invalid and stale with reason source_deleted, and t
   })
 })
 
-test("external change reports unknown until reconciled, then the reconciled state", async () => {
-  await withProject("stage4-external-change-", async (project) => {
+test("external change reports unknown until reconciled, then the reconciled state", async () => 
+{
+  await withProject("stage4-external-change-", async (project) => 
+{
     const file = "src/watched.ts"
     const text = "export const watched = 1\n"
     fs.writeFileSync(path.join(project.root, file), text)
@@ -221,8 +241,10 @@ test("external change reports unknown until reconciled, then the reconciled stat
   })
 })
 
-test("Git operation invalidation is recorded only when it touched the recorded source", async () => {
-  await withProject("stage4-git-operation-", async (project) => {
+test("Git operation invalidation is recorded only when it touched the recorded source", async () => 
+{
+  await withProject("stage4-git-operation-", async (project) => 
+{
     const file = "src/git.ts"
     const text = "export const git = 1\n"
     fs.writeFileSync(path.join(project.root, file), text)
@@ -239,9 +261,11 @@ test("Git operation invalidation is recorded only when it touched the recorded s
   })
 })
 
-test("buffer-versus-disk distinction is preserved for every class", async () => {
+test("buffer-versus-disk distinction is preserved for every class", async () => 
+{
   const open = new Map<string, { text: string; version?: number }>()
-  await withProject("stage4-buffer-disk-", async (project) => {
+  await withProject("stage4-buffer-disk-", async (project) => 
+{
     const file = "src/buffer.ts"
     const saved = "export const buffer = 1\n"
     const unsaved = `${saved}// only the open document has this\n`
@@ -264,8 +288,10 @@ test("buffer-versus-disk distinction is preserved for every class", async () => 
   }, { openDocument: (absolute) => open.get(absolute) })
 })
 
-test("a hash collision across two files never resolves to one source", async () => {
-  await withProject("stage4-hash-collision-", async (project) => {
+test("a hash collision across two files never resolves to one source", async () => 
+{
+  await withProject("stage4-hash-collision-", async (project) => 
+{
     const content = "export const shared = 1\n"
     const hash = await fingerprintContent(content)
     fs.writeFileSync(path.join(project.root, "src/one.ts"), content)
@@ -280,8 +306,10 @@ test("a hash collision across two files never resolves to one source", async () 
   })
 })
 
-test("a claim whose dependency was never recorded is judged only by its own reference", async () => {
-  await withProject("stage4-unrecorded-claim-", async (project) => {
+test("a claim whose dependency was never recorded is judged only by its own reference", async () => 
+{
+  await withProject("stage4-unrecorded-claim-", async (project) => 
+{
     const text = "export const claim = 1\n"
     fs.writeFileSync(path.join(project.root, "src/claim.ts"), text)
     const claim = await recordReference(project, "claim-alone", "grep", "one hit in src/claim.ts", [{ path: "src/claim.ts", role: "read", observedVersion: "disk", contentHash: await fingerprintContent(text) }])
@@ -292,7 +320,8 @@ test("a claim whose dependency was never recorded is judged only by its own refe
   })
 })
 
-test("an event for a file outside the authorized roots records nothing and names no candidate", async () => {
+test("an event for a file outside the authorized roots records nothing and names no candidate", async () => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "stage4-outside-roots-"))
   const root = path.join(directory, "project")
   const other = path.join(directory, "other")
@@ -302,7 +331,8 @@ test("an event for a file outside the authorized roots records nothing and names
   fs.writeFileSync(path.join(other, "src", "outside.ts"), text)
   const repository = new TodoRepository(path.join(root, ".twinny", "project.sqlite"), DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
   const scope = scopeOf(root, "stage4out")
-  try {
+  try 
+{
     await repository.initialize()
     await repository.getList(scope)
     const index = repository.dependencyIndex()
@@ -312,14 +342,18 @@ test("an event for a file outside the authorized roots records nothing and names
     assert.equal(denied.event, undefined, "the event is refused for a root this repository was not given")
     assert.ok((denied.reason ?? "").includes("outside the roots"), denied.reason ?? "")
     assert.ok(!(denied.reason ?? "").includes(path.posix.resolve(root).replace(/\\/g, "/")), "the refusal names no candidate it cannot name")
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
 })
 
-test("a file restored to matching content reads valid again and is not resurrected as freshly authorized evidence", async () => {
-  await withProject("stage4-restored-", async (project) => {
+test("a file restored to matching content reads valid again and is not resurrected as freshly authorized evidence", async () => 
+{
+  await withProject("stage4-restored-", async (project) => 
+{
     const file = "src/restored.ts"
     const original = "export const restored = 1\n"
     fs.writeFileSync(path.join(project.root, file), original)
@@ -337,8 +371,10 @@ test("a file restored to matching content reads valid again and is not resurrect
   })
 })
 
-test("the aggregate order stays invalid over stale over valid and unknown is reported separately", async () => {
-  await withProject("stage4-aggregate-", async (project) => {
+test("the aggregate order stays invalid over stale over valid and unknown is reported separately", async () => 
+{
+  await withProject("stage4-aggregate-", async (project) => 
+{
     const text = "export const value = 1\n"
     const hash = await fingerprintContent(text)
     for (const file of ["gone.ts", "kept.ts"]) fs.writeFileSync(path.join(project.root, "src", file), text)

@@ -28,15 +28,19 @@ interface Reply {
   text: string
 }
 
-const serve = async (handler: Handler, body?: string): Promise<Reply> => {
+const serve = async (handler: Handler, body?: string): Promise<Reply> => 
+{
   const server = http.createServer((req, res) => void handler(req, res))
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   const { port } = server.address() as AddressInfo
-  try {
-    return await new Promise<Reply>((resolve, reject) => {
+  try 
+{
+    return await new Promise<Reply>((resolve, reject) => 
+{
       const req = http.request(
         { host: "127.0.0.1", port, method: body === undefined ? "GET" : "POST", path: "/" },
-        (res) => {
+        (res) => 
+{
           let text = ""
           res.setEncoding("utf8")
           res.on("data", (chunk: string) => (text += chunk))
@@ -46,13 +50,17 @@ const serve = async (handler: Handler, body?: string): Promise<Reply> => {
       req.on("error", reject)
       req.end(body)
     })
-  } finally {
+  }
+ finally 
+{
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 }
 
-suite("Gateway replies", () => {
-  test("JSON carries its length, no-store, and any headers the caller adds", async () => {
+suite("Gateway replies", () => 
+{
+  test("JSON carries its length, no-store, and any headers the caller adds", async () => 
+{
     const reply = await serve((_req, res) => sendJson(res, 201, { ok: true }, { "X-Extra": "1" }))
     assert.strictEqual(reply.status, 201)
     assert.strictEqual(reply.headers["content-type"], "application/json")
@@ -62,7 +70,8 @@ suite("Gateway replies", () => {
     assert.deepStrictEqual(JSON.parse(reply.text), { ok: true })
   })
 
-  test("a message is one line under error, and 405 names the verbs", async () => {
+  test("a message is one line under error, and 405 names the verbs", async () => 
+{
     const refused = await serve((_req, res) => sendMessage(res, 404, "Not found.", { "Retry-After": "5" }))
     assert.strictEqual(refused.status, 404)
     assert.strictEqual(refused.headers["retry-after"], "5")
@@ -74,7 +83,8 @@ suite("Gateway replies", () => {
     assert.deepStrictEqual(JSON.parse(wrongVerb.text), { error: { message: "Use GET or PUT." } })
   })
 
-  test("an inference error takes its kind's status, or the one the caller picks", async () => {
+  test("an inference error takes its kind's status, or the one the caller picks", async () => 
+{
     const byKind = await serve((_req, res) => sendError(res, new InferenceError("authentication", "Who?")))
     assert.strictEqual(byKind.status, 401)
     const body = JSON.parse(byKind.text) as { error: { kind: string; message: string } }
@@ -87,7 +97,8 @@ suite("Gateway replies", () => {
     assert.strictEqual((JSON.parse(chosen.text) as { error: { kind: string } }).error.kind, "authentication")
   })
 
-  test("a plugin answers with a page, a redirect, or JSON", async () => {
+  test("a plugin answers with a page, a redirect, or JSON", async () => 
+{
     const page = await serve((_req, res) => sendPlugin(res, { status: 200, html: "<p>hi</p>" }))
     assert.strictEqual(page.status, 200)
     assert.strictEqual(page.headers["content-type"], "text/html; charset=utf-8")
@@ -104,12 +115,17 @@ suite("Gateway replies", () => {
     assert.deepStrictEqual(JSON.parse(json.text), { items: [] })
   })
 
-  test("a JSON body must be an object within the cap; an empty body is an empty object", async () => {
+  test("a JSON body must be an object within the cap; an empty body is an empty object", async () => 
+{
     const read = (body: string | undefined, maxBytes?: number) =>
-      serve(async (req, res) => {
-        try {
+      serve(async (req, res) => 
+{
+        try 
+{
           sendJson(res, 200, await readJsonBody(req, maxBytes))
-        } catch (error) {
+        }
+ catch (error) 
+{
           sendMessage(res, 400, error instanceof Error ? error.message : String(error))
         }
       }, body)

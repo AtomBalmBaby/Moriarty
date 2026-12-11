@@ -62,7 +62,8 @@ const ROUTES: Record<string, { method: string; route: GatewayRoute }> = {
 export const matchGatewayRoute = (
   method: string | undefined,
   pathname: string
-): GatewayMatch | undefined => {
+): GatewayMatch | undefined => 
+{
   const match = /^\/p2p\/([0-9a-f]{32})\/([0-9a-f]{64})\/(.+?)\/?$/i.exec(
     pathname
   )
@@ -101,9 +102,11 @@ export const toOpenAiModels = (models: RemoteModel[]) => ({
 })
 
 /** HTTP status for a P2P failure, so existing error handling reads well. */
-export const statusForError = (error: unknown): number => {
+export const statusForError = (error: unknown): number => 
+{
   const code = error instanceof P2pRequestError ? error.code : undefined
-  switch (code) {
+  switch (code) 
+{
     case "unauthorized":
     case "pairing-closed":
     case "pairing-failed":
@@ -121,26 +124,32 @@ export const statusForError = (error: unknown): number => {
   }
 }
 
-export class P2pGateway {
+export class P2pGateway 
+{
   private readonly _token = randomBytes(16).toString("hex")
   private _server?: http.Server
   private _port = 0
 
-  constructor(private readonly _resolveClient: ClientResolver) {}
+  constructor(private readonly _resolveClient: ClientResolver) 
+{}
 
-  public get running(): boolean {
+  public get running(): boolean 
+{
     return !!this._server && this._port > 0
   }
 
-  public get port(): number {
+  public get port(): number 
+{
     return this._port
   }
 
-  public get token(): string {
+  public get token(): string 
+{
     return this._token
   }
 
-  public addressFor(deviceId: string): GatewayAddress | undefined {
+  public addressFor(deviceId: string): GatewayAddress | undefined 
+{
     if (!this.running || !/^[0-9a-f]{64}$/i.test(deviceId)) return undefined
     return {
       hostname: "127.0.0.1",
@@ -149,7 +158,8 @@ export class P2pGateway {
     }
   }
 
-  public start(): Promise<number> {
+  public start(): Promise<number> 
+{
     if (this._server) return Promise.resolve(this._port)
     const server = http.createServer((req, res) => void this.handle(req, res))
     server.keepAliveTimeout = 65_000
@@ -157,9 +167,11 @@ export class P2pGateway {
     // Streams can be quiet for a long time while a model loads.
     server.requestTimeout = 0
     this._server = server
-    return new Promise<number>((resolve, reject) => {
+    return new Promise<number>((resolve, reject) => 
+{
       server.once("error", reject)
-      server.listen(0, "127.0.0.1", () => {
+      server.listen(0, "127.0.0.1", () => 
+{
         server.removeListener("error", reject)
         this._port = (server.address() as AddressInfo).port
         logger.info(`p2p gateway listening on 127.0.0.1:${this._port}`)
@@ -168,12 +180,14 @@ export class P2pGateway {
     })
   }
 
-  public stop(): Promise<void> {
+  public stop(): Promise<void> 
+{
     const server = this._server
     this._server = undefined
     this._port = 0
     if (!server) return Promise.resolve()
-    return new Promise((resolve) => {
+    return new Promise((resolve) => 
+{
       (server as unknown as { closeAllConnections?: () => void }).closeAllConnections?.()
       server.close(() => resolve())
     })
@@ -181,25 +195,32 @@ export class P2pGateway {
 
   /* ------------------------------------------------------------------------ */
 
-  private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
+  private async handle(req: http.IncomingMessage, res: http.ServerResponse) 
+{
     const url = new URL(req.url || "/", "http://127.0.0.1")
     const match = matchGatewayRoute(req.method, url.pathname)
-    if (!match || match.token !== this._token) {
+    if (!match || match.token !== this._token) 
+{
       this.fail(res, 404, "Not found.")
       return
     }
 
     let client: P2pClient
-    try {
+    try 
+{
       client = await this._resolveClient(match.deviceId)
       await client.connect(CONNECT_TIMEOUT_MS)
-    } catch (error) {
+    }
+ catch (error) 
+{
       this.fail(res, statusForError(error), this.describe(error))
       return
     }
 
-    try {
-      switch (match.route) {
+    try 
+{
+      switch (match.route) 
+{
         case "tags":
           this.json(res, 200, toOllamaTags(await client.listModels()))
           return
@@ -209,7 +230,9 @@ export class P2pGateway {
         default:
           await this.relay(req, res, client, match.route)
       }
-    } catch (error) {
+    }
+ catch (error) 
+{
       if (!res.headersSent)
         this.fail(res, statusForError(error), this.describe(error))
       else res.destroy()
@@ -221,23 +244,29 @@ export class P2pGateway {
     res: http.ServerResponse,
     client: P2pClient,
     kind: InferenceKind
-  ) {
-    if (!isInferenceKind(kind)) {
+  ) 
+{
+    if (!isInferenceKind(kind)) 
+{
       this.fail(res, 404, "Not found.")
       return
     }
 
     let body: InferenceBody
-    try {
+    try 
+{
       body = await this.readJson(req)
-    } catch (error) {
+    }
+ catch (error) 
+{
       this.fail(res, 400, this.describe(error))
       return
     }
 
     let finished = false
     const handle = client.infer(kind, body, {
-      onHead: (head) => {
+      onHead: (head) => 
+{
         if (res.headersSent) return
         res.writeHead(head.status, {
           "Content-Type": head.contentType,
@@ -246,20 +275,24 @@ export class P2pGateway {
         })
         res.flushHeaders()
       },
-      onChunk: (chunk) => {
+      onChunk: (chunk) => 
+{
         if (!res.headersSent)
           res.writeHead(200, { "Content-Type": "application/json" })
         res.write(chunk)
       },
-      onEnd: () => {
+      onEnd: () => 
+{
         finished = true
         if (!res.headersSent)
           res.writeHead(200, { "Content-Type": "application/json" })
         res.end()
       },
-      onError: (error) => {
+      onError: (error) => 
+{
         finished = true
-        if (error.code === "cancelled") {
+        if (error.code === "cancelled") 
+{
           res.destroy()
           return
         }
@@ -271,18 +304,23 @@ export class P2pGateway {
 
     // The caller going away (a stop button, an aborted completion) must stop
     // the GPU too, not just the pipe.
-    res.on("close", () => {
+    res.on("close", () => 
+{
       if (!finished) handle.cancel()
     })
   }
 
-  private readJson(req: http.IncomingMessage): Promise<InferenceBody> {
-    return new Promise((resolve, reject) => {
+  private readJson(req: http.IncomingMessage): Promise<InferenceBody> 
+{
+    return new Promise((resolve, reject) => 
+{
       const chunks: Buffer[] = []
       let size = 0
-      req.on("data", (chunk: Buffer) => {
+      req.on("data", (chunk: Buffer) => 
+{
         size += chunk.length
-        if (size > MAX_BODY_BYTES) {
+        if (size > MAX_BODY_BYTES) 
+{
           reject(
             new P2pRequestError("bad-request", "The request body is too large.")
           )
@@ -291,8 +329,10 @@ export class P2pGateway {
         }
         chunks.push(chunk)
       })
-      req.on("end", () => {
-        try {
+      req.on("end", () => 
+{
+        try 
+{
           const parsed: unknown = JSON.parse(
             Buffer.concat(chunks as Uint8Array[]).toString("utf8") || "{}"
           )
@@ -300,7 +340,8 @@ export class P2pGateway {
             typeof parsed !== "object" ||
             parsed === null ||
             typeof (parsed as { model?: unknown }).model !== "string"
-          ) {
+          ) 
+{
             reject(
               new P2pRequestError(
                 "bad-request",
@@ -310,7 +351,9 @@ export class P2pGateway {
             return
           }
           resolve(parsed as InferenceBody)
-        } catch {
+        }
+ catch 
+{
           reject(
             new P2pRequestError("bad-request", "The request body is not JSON.")
           )
@@ -322,17 +365,20 @@ export class P2pGateway {
     })
   }
 
-  private describe(error: unknown): string {
+  private describe(error: unknown): string 
+{
     return messageOf(error)
   }
 
-  private json(res: http.ServerResponse, status: number, value: unknown) {
+  private json(res: http.ServerResponse, status: number, value: unknown) 
+{
     res.writeHead(status, { "Content-Type": "application/json" })
     res.end(JSON.stringify(value))
   }
 
   /** Both Ollama's and OpenAI's error shapes, so either client reads it. */
-  private fail(res: http.ServerResponse, status: number, message: string) {
+  private fail(res: http.ServerResponse, status: number, message: string) 
+{
     this.json(res, status, { error: { message, type: "twinny_p2p" } })
   }
 }

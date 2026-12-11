@@ -1,12 +1,12 @@
-import type { AnswerRequirement, CaptureCompleteness, ResultStream, StorageCompleteness, TodoEvaluation, TodoEvidence, TodoItem, TodoPriority, TodoSourceFact, TodoStatus, TodoToolObservation, TodoVerification, ToolResultIntegrity, TypedCriterion } from "../../common/types"
+import type { AnswerRequirement, CaptureCompleteness, ResultStream, StorageCompleteness, TodoEvidence, TodoItem, TodoPriority, TodoSourceFact, TodoStatus, TodoToolObservation, TodoVerification, ToolResultIntegrity, TypedCriterion } from "../../common/types"
 import type { ToolErrorDetail } from "../tools/arguments"
 
 import type { EvidenceHit, EvidenceSource, ObservedSourceReference, ObservedVersion } from "./evidence"
 import type { CapturedResult, StoredOutcome } from "./evidence-store"
 import type { SourceRootRecord, SourceRoots } from "./source-roots"
-import type { SourceValidity, SourceValidityAssessment, ValidityClass } from "./source-validity"
+import type { SourceValidity, SourceValidityAssessment, StaleReason, ValidityClass } from "./source-validity"
 /** Stage 4's validity contract (§6): the classes, what an operation recorded as a dependency, and the notice a stale record may be rendered as. */
-export type { TodoAssessmentReaction, TodoAssessmentScoreValue, TodoAssessmentView, TodoEvaluation, TodoEvaluationCriterion, TodoEvaluationDecision, TodoEvidence, TodoItem, TodoListSnapshot, TodoObservation, TodoObservationStatus, TodoPriority, TodoSource, TodoStatus, TodoToolEvidenceStatus, TodoToolObservation, TodoVerification } from "../../common/types"
+export type { TodoEvidence, TodoItem, TodoListSnapshot, TodoPriority, TodoSource, TodoStatus, TodoToolEvidenceStatus, TodoToolObservation, TodoVerification } from "../../common/types"
 export type { ClassificationContext, ClassifiedSourceReference, DependencyEdge, DependencyKind, RecordedContextSource, StaleNotice, StaleReason, ValidityClass, ValidityEvent } from "./source-validity"
 export type TodoActor = "user" | "model"
 
@@ -18,7 +18,6 @@ export interface IntentPlanOutline {
   revision: number
   goal: string
   tasks: IntentPlanOutlineTask[]
-  /** Child TODOs Feedback accepted under plan tasks. They are not plan tasks and add no dependencies. */
   children: IntentPlanOutlineChild[]
 }
 
@@ -29,54 +28,6 @@ export interface IntentPlanOutlineChild {
   status: TodoStatus
 }
 
-/** An agent's request to add a child under a plan TODO, before Feedback reviews it. */
-export interface ChildTodoProposal {
-  parentId: string
-  title: string
-  details?: string
-  reason: string
-  priority: TodoPriority
-  requestId: string
-}
-
-export type ChildTodoDecisionKind = "accepted" | "existing_task" | "revised" | "rejected" | "needs_clarification"
-
-/** A Feedback decision after the host has validated it. `revised` may change the title, details, or parent. */
-export interface ChildTodoDecision {
-  decision: ChildTodoDecisionKind
-  itemId?: string
-  title?: string
-  details?: string
-  parentId?: string
-  instruction: string
-}
-
-/** The authoritative result of a child TODO proposal, as stored and returned to the agent. */
-export interface ChildTodoOutcome {
-  decision: ChildTodoDecisionKind
-  parentId: string
-  itemId?: string
-  planRevision: number
-  instruction: string
-}
-
-/** The plan state Feedback reviews a child proposal against. */
-export interface ChildTodoContext {
-  planId: string
-  revision: number
-  goal: string
-  parent: { id: string; title: string; details?: string; status: TodoStatus; acceptance: string[]; dependsOn: string[] }
-  children: IntentPlanOutlineChild[]
-  planItems: { id: string; title: string; status: TodoStatus }[]
-}
-
-export type ChildTodoReviewOutcome =
-  | { ok: true; decision: ChildTodoDecision }
-  | { ok: false; error: string }
-
-/** Reviews an agent's child proposal on the Feedback provider. A failure never authorizes a mutation. */
-export type ChildTodoReview = (proposal: ChildTodoProposal, context: ChildTodoContext, signal?: AbortSignal) => Promise<ChildTodoReviewOutcome>
-
 export interface IntentPlanOutlineTask {
   taskId: string
   itemId: string
@@ -85,10 +36,6 @@ export interface IntentPlanOutlineTask {
   verification: TodoVerification
   version: number
   blockedReason?: string
-  /** Criteria the latest Feedback evaluation did not pass, with the reason it gave. */
-  unmetCriteria: string[]
-  problems: string[]
-  /** Titles of prerequisite tasks that are not yet completed; a claim waits on these rather than failing review. */
   awaitingDependencies: string[]
 }
 
@@ -104,7 +51,6 @@ export interface IntentPlanContext {
   dependencies: { id: string; title: string; status: TodoItem["status"] }[]
   evidence: TodoEvidence[]
   observations?: TodoToolObservation[]
-  lastEvaluation?: TodoEvaluation
 }
 
 export interface TodoListRequest {
@@ -157,13 +103,16 @@ export interface AddTodoEvidenceInput {
 /** Host record of the effective tool definitions sent to the model; proves exposure, not source registration. */
 export const RUNTIME_INVENTORY_TOOL = "twinny_runtime_inventory"
 
+/** The one name the retrieval tool is registered under. Response guidance can only recommend a tool that is actually registered here, so the name lives in the contract layer, not in a message string. */
+export const QUERY_EVIDENCE_TOOL_NAME = "query_evidence"
+
 export interface TodoToolObservationInput {
   /** Provenance only: the task active when the result came in. An observation does not need a task or a plan. */
   itemId?: string
   toolName: string
   arguments: Record<string, string>
   output: string
-  /** Full tool output, kept for Feedback retrieval; `output` remains the bounded summary. */
+  /** Full tool output kept for evidence retrieval; `output` remains the bounded summary. */
   evidenceOutput?: string
   /** Raw and model-observed completeness metadata for the same tool operation. */
   integrity?: ToolResultIntegrity
@@ -303,41 +252,10 @@ export interface SymbolAlias {
   createdAt: string
 }
 
-export interface TodoReviewPackage {
-  projectFingerprint: string
-  conversationId: string
-  planId: string
-  planRevision: number
-  goal: string
-  constraints: string[]
-  planTaskId: string
-  task: TodoItem
-  criteria: TypedCriterion[]
-  dependencies: { id: string; title: string; status: TodoItem["status"] }[]
-  evidence: TodoEvidence[]
-  observations: TodoToolObservation[]
-  /**
-   * The observations this review can use: this task's own tool records plus the retained observations of the
-   * other tasks on its plan. A record keeps the item it was recorded under, and relevance to a criterion is
-   * decided by what the criterion names, never by which task recorded it. Model notes are shown as context
-   * but cannot satisfy a criterion on their own.
-   */
-  retainedEvidence: RetainedObservationEvidence[]
-  /** Current accepted source facts for this conversation, so verification can reuse them across TODOs. */
-  acceptedEvidence: AcceptedFact[]
-  /** Proven tool-name to implementation relationships in this project. */
-  symbolAliases: SymbolAlias[]
-  /** The latest requirement activation or renewal for this task, if any. */
-  requirementActivation?: RequirementActivation
-  lastEvaluation?: TodoEvaluation
-}
-
 /** Outcome of a completion claim: recorded once, then acknowledged idempotently. */
 export interface TodoCompletionClaim {
   disposition: "accepted"
   item: TodoItem
-  /** Legacy historical field; new autonomous completions do not use review paths. */
-  review?: "feedback_turn_end" | "user_approval"
 }
 
 /** Outcome of a create: a model create that matches an existing task reuses it. */
@@ -347,8 +265,10 @@ export interface TodoCreateOutcome {
   matchedBy?: "title" | "plan_overlap" | "plan_umbrella"
 }
 
-export class TodoConflictError extends Error {
-  constructor(message: string) {
+export class TodoConflictError extends Error 
+{
+  constructor(message: string) 
+{
     super(message)
     this.name = "TodoConflictError"
   }
@@ -434,6 +354,167 @@ export interface EvidenceAccess {
   search(observationId: string, request: SearchRequest): Promise<SearchPage>
   /** Filter observations by source path, fingerprint, tool, time, status, project - bounded. */
   find(filter: EvidenceFilter): Promise<EvidenceMatch[]>
+  /** Boundary facts for request projection, decided from recorded references and the scoped evidence store. */
+  projectionFacts(observationIds: readonly string[]): Promise<Map<string, EvidenceProjectionFacts>>
+  /** Stage 11: lazy consolidation of compatible retained observations of one source version. It writes one derived record, never an observation or a copy of bytes. */
+  consolidate(request: ConsolidationRequest): Promise<ConsolidatedRecord | ConsolidationRefusal>
+  /** Read a range of the shared content version through the contributors that hold it. Content the store no longer holds is never reconstructed. */
+  readDerived(derivedRecordId: string, request: DerivedRangeRequest): Promise<DerivedSpan>
+  /** What a lookup can report without reading current source: accepted facts and recorded observations, counted apart. */
+  /** What a lookup can report without reading current source: accepted facts and recorded observations, counted apart. `registeredTools` is what this reply actually has, so a tool outside it is never named. */
+  lookupSummary(path: string, acceptedFacts: number, registeredTools?: readonly string[]): Promise<EvidenceLookupSummary>
+  /** The cheapest honest way to answer a request: reuse what already covers it, consolidate compatible contributors, or acquire current state. */
+  planRetrieval(request: RetrievalPlanRequest): Promise<RetrievalPlan>
+  /** Whether the recorded source for this observation still matches what the boundary reads now. Unknown is never read as current. */
+  /** The validity class and stale reason the existing boundary decided for this observation. */
+  freshnessOf(observationId: string): Promise<{ class: import("./source-validity").ValidityClass; reason?: import("./source-validity").StaleReason }>
+  matchesCurrentSource(observationId: string): Promise<boolean>
+  /** The derived record already proved for these contributors, read-only. A projection carries its id and runs, never the whole contributor graph. */
+  derivedReference(observationIds: readonly string[]): Promise<DerivedReference | undefined>
+}
+
+/** Stage 11: a derived record is not a tool execution and never enters `todo_tool_observations`. */
+export interface ConsolidationRequest {
+  /** Contributors, deduplicated. They must share project, source identity and source content hash. */
+  observationIds: readonly string[]
+  stream?: ResultStream
+}
+
+/** One merged piece of the shared content version, attributed to the contributor that holds its bytes. */
+export interface ConsolidatedSegment {
+  /** Source lines in the shared version, 1-based inclusive. */
+  fromLine: number
+  toLine: number
+  holderObservationId: string
+  blobDigest: string
+  /** Zero-based half-open stored-byte range inside that contributor's byte object. */
+  fromByte: number
+  toByte: number
+}
+
+export type ConsolidationCompleteness = "complete" | "partial" | "gap"
+
+export interface ConsolidatedRecord {
+  derivedRecordId: string
+  /** True when this request matched a record already written for the same contributors. */
+  reused: boolean
+  project: string
+  source: { rootId: string; path: string; contentHash: string }
+  stream: ResultStream
+  contributors: string[]
+  segments: ConsolidatedSegment[]
+  /** Lines the contributors claim but no contributor holds. */
+  gaps: { fromLine: number; toLine: number }[]
+  completeness: ConsolidationCompleteness
+  /** What was not compatible, and why. An exclusion is reported, never silently dropped. */
+  excluded?: { observationId: string; reason: string }[]
+  createdAt: string
+}
+
+export interface ConsolidationRefusal {
+  state: "refused"
+  reason: string
+  components: { observationId: string; reason: string }[]
+}
+
+/** A component that could not take part, with the reason it was left out. An exclusion is reported, never silently dropped. */
+export type ConsolidationExclusion = { observationId: string; reason: string }
+
+/** The honest next action a lookup can name. It is decided from what the store holds and what this reply has registered. */
+export type HonestNextAction = "reuse" | "consolidate" | "retrieve" | "acquire" | "authorized_operation"
+
+/** Stage 11: what a projection may carry in place of several contributor ids: one derived record and the runs it proved. */
+export interface DerivedReference {
+  derivedRecordId: string
+  contributors: string[]
+  coverage: { fromLine: number; toLine: number }[]
+  gaps: { fromLine: number; toLine: number }[]
+  completeness: ConsolidationCompleteness
+}
+
+export interface DerivedRangeRequest {
+  startLine?: number
+  endLine?: number
+}
+
+/** What a retrieval request names, so the answer can say which of the three ways it can be served. */
+export interface RetrievalPlanRequest {
+  observationIds: string[]
+  stream?: ResultStream
+  startLine?: number
+  endLine?: number
+  /** Set when the caller needs the source as it is now, not as it was recorded. Only then does dispatch prefer a fresh read over stored coverage. */
+  wantsCurrent?: boolean
+}
+
+export type RetrievalPlanAction = "reuse" | "consolidate" | "acquire"
+
+/** The decision, with the reason it was made. Current acquisition is never presented as a reconstruction. */
+export interface RetrievalPlan {
+  action: RetrievalPlanAction
+  /** The recorded observation whose own bytes already cover the request, when reuse is enough. */
+  throughObservationId?: string
+  /** A derived record already written for the contributors named here, when one exists and still verifies. */
+  derivedRecordId?: string
+  /** The class the boundary decided for the records named here, when the decision turned on current state. */
+  freshness?: ValidityClass
+  /** Why a record is not current: rename, deletion or an unreadable source, as the existing boundary established it. */
+  freshnessReason?: StaleReason
+  reason: string
+}
+
+/** A read answered through a derived record: the piece each contributor holds, and what no one holds. */
+export interface DerivedSpan {
+  derivedRecordId: string
+  requested: { fromLine: number; toLine: number }
+  served: { fromLine: number; toLine: number; throughObservationId: string }[]
+  gaps: { fromLine: number; toLine: number }[]
+  text?: string
+  state: RetrievalState
+  redactionApplied?: boolean
+  reason?: string
+}
+
+/** What a lookup reports: facts, recorded observations, coverage and retrievability as separate counts. */
+export interface EvidenceLookupSummary {
+  acceptedFacts: number
+  observations: number
+  items: {
+    observationId: string
+    validity: ValidityClass
+    /** What the store still holds for this record, in its own words (Rule 6). */
+    retained: RetrievalState
+    /** Why it is not current, as the existing boundary established it: rename, deletion, a dependency or nothing. An unreadable source stays unknown, never read as current (Rule 3). */
+    validityReason?: StaleReason
+    /** What the boundary could not decide, in its own words: an unreadable source is reported as `unknown` with this note, never as current. */
+    validityDetail?: string
+    /** The runs the store can still serve. Nothing is written as an empty claim (Rule 4). */
+    coverage?: { fromLine: number; toLine: number }[]
+    gaps?: { fromLine: number; toLine: number }[]
+    /** Whether the store can serve this record's content. Unknown is not read as yes (Rule 6). */
+    retrievable: boolean
+  }[]
+  /** Stated only when the two counts disagree, so an empty fact set is not read as empty evidence. */
+  statement?: string
+  /** How this lookup can be answered: stored content, a derived record, or a fresh authorized read. */
+  currentResolution?: "retained_content" | "consolidated_record" | "fresh_acquisition"
+  /** The honest next action for this source, and the registered tool it can be done through. A tool outside the registration is never named. */
+  nextAction?: "reuse" | "consolidate" | "retrieve" | "acquire" | "authorized_operation"
+  retrievableThrough?: string
+}
+
+/** Only measured store and source-boundary facts supplied for one projected evidence segment. */
+export interface EvidenceProjectionFacts {
+  /** The projector's own segment field, so a boundary decision reaches the tier decision. */
+  validity: ValidityClass
+  staleReason?: StaleReason
+  observedHash?: string
+  retrievable: boolean
+  storedRange?: { fromLine: number; toLine: number }
+  favourite: boolean
+  /** Stage 11: the derived record already written for this source version, when one exists. Read-only; the projector writes nothing. */
+  derivedRecordId?: string
+  consolidatedCoverage?: { fromLine: number; toLine: number }[]
 }
 
 /** One observation as the store can prove it, with no content attached. */
@@ -456,6 +537,8 @@ export interface EvidenceObservation {
   lineIndex?: { lines: number; bounded: boolean }
   /** Set when the recorded source no longer matches: historical evidence, not current source. */
   historical?: boolean
+  /** Stage 6's retention preference for this record, reported only when it is held. Absence is the default, so it is never written as false (Rule 4). */
+  favourite?: boolean
   /** Reported only when something is claimed it cannot, or a scope refused the lookup. */
   reason?: string
 }
@@ -563,6 +646,57 @@ export interface EvidenceMatch {
   historical?: boolean
   /** The page position, so a bounded lookup can be continued without dumping the whole list. */
   cursor?: string
+}
+
+/**
+ * §4.5's single-item contract, as Stage 6 applies it: one observation, one preference, and the request id
+ * that makes a retry recognisable as the same call. The answer is the state, not the evidence body.
+ */
+export type FavouriteState = "changed" | "already" | "unknown" | "denied"
+
+export interface FavouriteOperation {
+  observationId: string
+  /** false releases the preference. An input may say so; an answer never echoes `favourite: false`. */
+  favourite: boolean
+  requestId: string
+}
+
+export interface FavouriteOutcome {
+  /** Omitted when naming it would confirm an identity this call cannot reach. */
+  observationId?: string
+  state: FavouriteState
+  /** Additive, as the earlier stages did: what a refusal or a replay says, without naming anything restricted. */
+  reason?: string
+  /** Additive: set only when this answer came from the request already recorded for this id. */
+  replay?: boolean
+}
+
+/**
+ * Stage 6's protection record (design §7): one row per segment of what the model is shown, with the
+ * preference and the protection a caller cannot change. The text itself stays in the transcript; this row
+ * names where the segment came from, so the record is not a copy of the conversation.
+ */
+export type SegmentKind = "user_instruction" | "system_policy" | "task_state" | "assistant_reply" | "evidence_projection"
+
+export interface StoredContextSegment {
+  id: string
+  projectId: string
+  conversationId: string
+  executionId?: string
+  kind: SegmentKind
+  /** The record this segment came from, when an operation produced one. Never invented here. */
+  observationId?: string
+  protected: boolean
+  favourite: boolean
+  ageOrder: number
+  approxTokens: number
+  createdAt: string
+}
+
+/** Whether a retention rule may drop this segment. User input never can, whatever the setting says (Rule 0). */
+export interface SegmentProtection {
+  segment: StoredContextSegment
+  prunable: boolean
 }
 
 /**

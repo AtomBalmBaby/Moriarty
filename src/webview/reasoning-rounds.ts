@@ -26,7 +26,8 @@ export interface ReasoningView {
  */
 let lastOrder = Date.now() * 1000
 
-export const nextActivityOrder = (): number => {
+export const nextActivityOrder = (): number => 
+{
   lastOrder += 1
   return lastOrder
 }
@@ -41,9 +42,11 @@ export const appendReasoning = (
   text: string,
   now: number,
   place: () => RoundPlace = () => ({})
-): LiveReasoningRound[] => {
+): LiveReasoningRound[] => 
+{
   const index = rounds.findIndex((item) => item.id === round)
-  if (index !== -1) {
+  if (index !== -1) 
+{
     // Text for a round that already closed arrived late, and does not reopen it.
     if (rounds[index].endedAt !== undefined) return rounds
     return rounds.map((item, position) => (position === index ? { ...item, text: item.text + text } : item))
@@ -75,7 +78,8 @@ export const toReasoningViews = (rounds: LiveReasoningRound[]): ReasoningRoundVi
 export const mergeReasoningRounds = (
   earlier: ReasoningRoundView[] | undefined,
   later: ReasoningRoundView[] | undefined
-): ReasoningRoundView[] | undefined => {
+): ReasoningRoundView[] | undefined => 
+{
   if (!earlier?.length) return later?.length ? later : undefined
   if (!later?.length) return earlier
   const kept = new Set(later.map((item) => item.id))

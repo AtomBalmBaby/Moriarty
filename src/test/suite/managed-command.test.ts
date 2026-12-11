@@ -5,7 +5,7 @@ import * as path from "node:path"
 import * as vscode from "vscode"
 
 import { ACTIVE_CHAT_PROVIDER_STORAGE_KEY } from "../../common/constants"
-import type { AuthorizationSnapshot, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
+import type { AuthorizationSnapshot, EngineExecutionRecord, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import type { TwinnyProvider } from "../../common/types"
 import { Chat } from "../../extension/chat/index"
 import { managedTerminalCommands } from "../../extension/chat/tool-sinks"
@@ -14,17 +14,23 @@ import { CommandEvidenceAdapter } from "../../extension/command/evidence-adapter
 import { memoryEvidenceWriter } from "../../extension/command/evidence-writer"
 import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
 import { GenerationTracker } from "../../extension/generations"
-import { providerRegistry, type ChatRequest, type InferenceProvider } from "../../extension/inference"
+import { type ChatRequest, type InferenceProvider,providerRegistry } from "../../extension/inference"
 import { ExtensionBridge } from "../../extension/messaging/bridge"
 import { PROJECT_FINGERPRINT, TodoRepository } from "../../extension/todos/repository"
 import { SqliteFile } from "../../extension/todos/sqlite"
 
-suite("managed-command VS Code integration", function () {
+suite("managed-command VS Code integration", function () 
+{
   this.timeout(30000)
-  test("production Chat native tools background wait and completion continuation", async () => {
+  test("production Chat native tools background wait and completion continuation", async () => 
+{
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "managed-command-vscode-chat-"))
-    class ChatIn extends Chat {
-      protected workspaceRoot() { return cwd }
+    class ChatIn extends Chat 
+{
+      protected workspaceRoot() 
+{
+ return cwd 
+}
     }
 
     let turn = 0
@@ -32,19 +38,26 @@ suite("managed-command VS Code integration", function () {
     let subsequentRequestSawHostEvent = false
     let subsequentRequestText = ""
     let waitRequested = false
-    class MockProvider implements InferenceProvider {
+    class MockProvider implements InferenceProvider 
+{
       readonly id = "managed-chat-mock"
-      capabilities() { return ["chat" as const] }
-      async *chat(request: ChatRequest) {
+      capabilities() 
+{
+ return ["chat" as const] 
+}
+      async *chat(request: ChatRequest) 
+{
         turn += 1
-        if (turn === 1) {
+        if (turn === 1) 
+{
           yield { content: "```tool\n" + JSON.stringify({
             name: "run_command",
             arguments: { command: "printf other-work; printf completed-to-stderr >&2", mode: "background" }
           }) + "\n```" }
           return
         }
-        if (turn === 2) {
+        if (turn === 2) 
+{
           const text = request.messages.map((message) => `${message.role}:${message.content ?? ""}`).join("\n")
           const match = text.match(/executionId["']?\s*[:=]\s*["']?([A-Za-z0-9_-]+)/)
           const fallback = text.match(/execution-[A-Za-z0-9_-]+/)
@@ -82,7 +95,10 @@ suite("managed-command VS Code integration", function () {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
       globalStorageUri: vscode.Uri.file(path.join(cwd, "global")),
       storageUri: vscode.Uri.file(path.join(cwd, "workspace")),
-      globalState: { get: (key: string) => stored[key], update: async (key: string, value: unknown) => { stored[key] = value } },
+      globalState: { get: (key: string) => stored[key], update: async (key: string, value: unknown) => 
+{
+ stored[key] = value 
+} },
       workspaceState: { get: () => undefined, update: async () => undefined },
       subscriptions: []
     } as unknown as vscode.ExtensionContext
@@ -104,7 +120,7 @@ suite("managed-command VS Code integration", function () {
         id: "managed-vscode-task",
         title: "Verify managed command completion",
         description: "Launch, wait, and process completion.",
-        criteria: [{ id: "managed-vscode-criterion", description: "The provider receives the completion host event.", verification: { kind: "semantic_review" } }],
+        criteria: [{ id: "managed-vscode-criterion", description: "The provider receives the completion host event.", verification: { kind: "evidence_lookup_completed" } }],
         dependencies: []
       }]
     }
@@ -112,7 +128,8 @@ suite("managed-command VS Code integration", function () {
     const chat = new ChatIn(new GenerationTracker(), undefined, context, bridge, undefined, undefined, repository)
     const settings = vscode.workspace.getConfiguration("twinny")
     const previousCommands = settings.inspect<string>("chatToolsCommands")
-    try {
+    try 
+{
       await settings.update("chatToolsCommands", "allow", vscode.ConfigurationTarget.Global)
       await chat.completion(
         [{ role: "user", content: "Launch a background command, do useful work, wait for it, and process completion." }],
@@ -132,16 +149,20 @@ suite("managed-command VS Code integration", function () {
       assert.equal(evidenceRecord?.status, "exited", "production evidence did not finalize the background command")
       assert.equal(envelopes?.some((envelope) => envelope.event.executionId === executionId) ?? false, true, "production host delivery did not persist the completion envelope")
       assert.equal(subsequentRequestSawHostEvent, true, `the provider's subsequent request did not contain the completion host event:\n${subsequentRequestText.slice(-3000)}`)
-    } finally {
+    }
+ finally 
+{
       chat.dispose()
-      if (previousCommands) {
+      if (previousCommands) 
+{
         await settings.update("chatToolsCommands", previousCommands.globalValue, vscode.ConfigurationTarget.Global)
       }
       fs.rmSync(cwd, { recursive: true, force: true })
     }
   })
 
-  test("managed-command launch reuse and exact output", async () => {
+  test("managed-command launch reuse and exact output", async () => 
+{
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "managed-command-vscode-"))
     const scope: ManagedCommandScope = {
       projectId: "project-vscode",
@@ -174,14 +195,17 @@ suite("managed-command VS Code integration", function () {
       nativeToolPreference: "off",
       terminalPresentation: "none",
       recovery: "host_restart_lost",
-      platformTarget: "linux"
+      platformTarget: "linux",
+  synchronousWait: { allowanceMs: 0, enforce: false },
+  pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false }
     }
     const engine = new ManagedExecutionEngine({ config })
-    try {
+    try 
+{
       const first = await engine.start({
         invocationId: "inv-vscode-1" as never,
         scope,
-        command: "export MI_VSCODE=kept; printf first",
+        command: "export MI_VSCODE=kept; printf first", cwd,
         mode: "foreground",
         toolCallWaitMs: 1500,
         executionTimeoutMs: 3000,
@@ -196,20 +220,23 @@ suite("managed-command VS Code integration", function () {
         toolCallWaitMs: 1500,
         executionTimeoutMs: 3000,
         authorization
-      })
+      }) as EngineExecutionRecord
       assert.equal(second.state, "exited")
       assert.equal(second.sessionId, first.sessionId)
       const page = await engine.readOutput(second.executionId)
       const text = Buffer.concat(page.chunks.filter((chunk) => chunk.stream === "stdout").map((chunk) => Buffer.from(chunk.bytes))).toString()
       assert.equal(text, "kept")
       assert.ok(vscode.workspace)
-    } finally {
+    }
+ finally 
+{
       for (const session of await engine.sessions.list(scope)) await engine.sessions.close(session.sessionId, "host_shutdown")
       fs.rmSync(cwd, { recursive: true, force: true })
     }
   })
 
-  test("managed-command production sink persists evidence and host delivery", async () => {
+  test("managed-command production sink persists evidence and host delivery", async () => 
+{
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "managed-command-vscode-production-"))
     const scope: ManagedCommandScope = {
       projectId: "project-vscode-production",
@@ -242,7 +269,7 @@ suite("managed-command VS Code integration", function () {
       nativeToolPreference: "off",
       terminalPresentation: "none",
       recovery: "host_restart_lost",
-      platformTarget: "linux"
+      platformTarget: "linux", synchronousWait: { allowanceMs: 0, enforce: false }, pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false }
     }
     const engine = new ManagedExecutionEngine({ config })
     const sqlite = new SqliteFile(path.join(cwd, "host-events.sqlite"))
@@ -255,7 +282,8 @@ suite("managed-command VS Code integration", function () {
     })
     const delivery = new CompletedDelivery({
       store: hostStore,
-      evidenceFinalized: async (executionId) => {
+      evidenceFinalized: async (executionId) => 
+{
         const record = await evidence.retrieve(executionId as never)
         return { finalized: !!record?.observationId, reason: record?.reason }
       }
@@ -270,7 +298,8 @@ suite("managed-command VS Code integration", function () {
       async () => true,
       { evidence: () => evidence, hostDelivery: () => delivery }
     )
-    try {
+    try 
+{
       const background = await sink.run("printf background-start", undefined, { mode: "background" })
       assert.equal(background.ran, true)
       assert.equal(typeof background.executionId, "string")
@@ -281,7 +310,8 @@ suite("managed-command VS Code integration", function () {
         condition: "one",
         hostWaitTimeoutMs: 1000
       })
-      for (let attempt = 0; attempt < 1000; attempt++) {
+      for (let attempt = 0; attempt < 1000; attempt++) 
+{
         const record = await evidence.retrieve(background.executionId as never)
         if (record?.status === "exited") break
         await new Promise<void>((resolve) => setImmediate(resolve))
@@ -304,7 +334,9 @@ suite("managed-command VS Code integration", function () {
       assert.equal((await delivery.offerAtStepBoundary(scope, "paused-operation")).length, 0)
       await delivery.lifecycle(scope, "stopped")
       assert.equal((await delivery.offerAtStepBoundary(scope, "stopped-operation")).length, 0)
-    } finally {
+    }
+ finally 
+{
       await delivery.lifecycle(scope, "closed")
       sqlite.close()
       for (const session of await engine.sessions.list(scope)) await engine.sessions.close(session.sessionId, "host_shutdown")

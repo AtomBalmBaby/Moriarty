@@ -14,23 +14,28 @@ import { contentHash, LineEditRequest } from "../../extension/tools/line-edit"
 import { WorkspaceView } from "../../extension/tools/view"
 import { IndexChange, IndexRefreshOutcome, workspaceTools } from "../../extension/tools/workspace"
 
-suite("Hash-verified native line edits", () => {
+suite("Hash-verified native line edits", () => 
+{
   let root: string
   let file: string
   let originalFolders: { uri: vscode.Uri, name: string }[] = []
 
-  const setWorkspaceFolders = (folders: { uri: vscode.Uri, name: string }[]) => new Promise<void>((resolve, reject) => {
-    const subscription = vscode.workspace.onDidChangeWorkspaceFolders(() => {
+  const setWorkspaceFolders = (folders: { uri: vscode.Uri, name: string }[]) => new Promise<void>((resolve, reject) => 
+{
+    const subscription = vscode.workspace.onDidChangeWorkspaceFolders(() => 
+{
       subscription.dispose()
       resolve()
     })
-    if (!vscode.workspace.updateWorkspaceFolders(0, vscode.workspace.workspaceFolders?.length ?? 0, ...folders)) {
+    if (!vscode.workspace.updateWorkspaceFolders(0, vscode.workspace.workspaceFolders?.length ?? 0, ...folders)) 
+{
       subscription.dispose()
       reject(new Error("Could not update VS Code test workspace folders."))
     }
   })
 
-  setup(async () => {
+  setup(async () => 
+{
     root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-editor-lines-"))
     file = path.join(root, "source.txt")
     fs.writeFileSync(file, "first\nsecond\nthird\nfourth\n")
@@ -38,8 +43,10 @@ suite("Hash-verified native line edits", () => {
     await setWorkspaceFolders([{ uri: vscode.Uri.file(root), name: "line-edit-test" }])
   })
 
-  teardown(async () => {
-    for (const document of vscode.workspace.textDocuments.filter((entry) => entry.uri.fsPath.startsWith(root + path.sep))) {
+  teardown(async () => 
+{
+    for (const document of vscode.workspace.textDocuments.filter((entry) => entry.uri.fsPath.startsWith(root + path.sep))) 
+{
       await vscode.window.showTextDocument(document)
       await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor")
     }
@@ -50,13 +57,18 @@ suite("Hash-verified native line edits", () => {
   const request = async (text: string, edits: unknown): Promise<LineEditRequest> => ({ expected_hash: await contentHash(text), edits })
 
   // Disabled: VS Code's undo stack does not reliably restore a just-revealed document or its full transaction in this harness.
-  test.skip("a closed document is revealed, edited and saved in one undoable transaction", async () => {
+  test.skip("a closed document is revealed, edited and saved in one undoable transaction", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     assert.strictEqual(vscode.window.visibleTextEditors.some((editor) => editor.document === document), false)
     let events = 0
-    const listener = vscode.workspace.onDidChangeTextDocument((event) => { if (event.document === document && event.contentChanges.length) events++ })
-    try {
+    const listener = vscode.workspace.onDidChangeTextDocument((event) => 
+{
+ if (event.document === document && event.contentChanges.length) events++ 
+})
+    try 
+{
       const result = await applyDocumentLineEdits(file, await request(original, [
         { operation: "replace", start_line: 2, end_line: 2, content: ["SECOND", "extra"] },
         { operation: "delete", start_line: 3, end_line: 3 },
@@ -75,10 +87,15 @@ suite("Hash-verified native line edits", () => {
       await vscode.window.showTextDocument(document)
       await vscode.commands.executeCommand("undo")
       assert.strictEqual(document.getText(), original, "one undo restores the entire batch")
-    } finally { listener.dispose() }
+    }
+ finally 
+{
+ listener.dispose() 
+}
   })
 
-  test("background closed document is edited successfully without becoming visible", async () => {
+  test("background closed document is edited successfully without becoming visible", async () => 
+{
     const other = path.join(root, "other.txt")
     fs.writeFileSync(other, "keep\n")
     const otherDocument = await vscode.workspace.openTextDocument(other)
@@ -88,10 +105,12 @@ suite("Hash-verified native line edits", () => {
     const document = await vscode.workspace.openTextDocument(file)
     const activeEvents: string[] = []
     const visibleEvents: string[] = []
-    const activeListener = vscode.window.onDidChangeActiveTextEditor((editor) => {
+    const activeListener = vscode.window.onDidChangeActiveTextEditor((editor) => 
+{
       if (editor) activeEvents.push(editor.document.uri.toString())
     })
-    const visibleListener = vscode.window.onDidChangeVisibleTextEditors((editors) => {
+    const visibleListener = vscode.window.onDidChangeVisibleTextEditors((editors) => 
+{
       visibleEvents.push(...editors.map((editor) => editor.document.uri.toString()))
     })
     const result = await applyDocumentLineEdits(file, await request(document.getText(), [{ operation: "delete", start_line: 2, end_line: 2 }]))
@@ -107,7 +126,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), "first\nthird\nfourth\n")
   })
 
-  test("an already open document is edited in place without a duplicate tab", async () => {
+  test("an already open document is edited in place without a duplicate tab", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const editor = await vscode.window.showTextDocument(document, { preview: false })
     const tabsBefore = vscode.window.tabGroups.all.flatMap((group) => group.tabs).filter((tab) => tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === document.uri.toString()).length
@@ -118,7 +138,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), "first\nthird\nfourth\n")
   })
 
-  test("unique replace_text persists one exact substring and reports exact bytes", async () => {
+  test("unique replace_text persists one exact substring and reports exact bytes", async () => 
+{
     fs.writeFileSync(file, "first\nconst timeout = 500;\nlast\n")
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
@@ -131,7 +152,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), expected)
   })
 
-  test("unique replace_text uses authoritative unsaved editor content", async () => {
+  test("unique replace_text uses authoritative unsaved editor content", async () => 
+{
     fs.writeFileSync(file, "first\nsecond\n")
     const document = await vscode.workspace.openTextDocument(file)
     const editor = await vscode.window.showTextDocument(document)
@@ -145,7 +167,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), "first\nresolved\n")
   })
 
-  test("ambiguous unique replace_text rejects without buffer or disk modification", async () => {
+  test("ambiguous unique replace_text rejects without buffer or disk modification", async () => 
+{
     fs.writeFileSync(file, "target\nmiddle target\n")
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
@@ -157,7 +180,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), original)
   })
 
-  test("stale unique replace_text rejects before document modification", async () => {
+  test("stale unique replace_text rejects before document modification", async () => 
+{
     fs.writeFileSync(file, "one unique two\n")
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
@@ -171,7 +195,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), original)
   })
 
-  test("mixed unique and conventional edits apply atomically against the original snapshot", async () => {
+  test("mixed unique and conventional edits apply atomically against the original snapshot", async () => 
+{
     fs.writeFileSync(file, "alpha\nbeta\ngamma\n")
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
@@ -186,7 +211,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), expected)
   })
 
-  test("overlapping mixed unique and conventional edits are rejected atomically", async () => {
+  test("overlapping mixed unique and conventional edits are rejected atomically", async () => 
+{
     fs.writeFileSync(file, "prefix target suffix\n")
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
@@ -199,7 +225,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), original)
   })
 
-  test("existing line-specific replace_text behavior remains compatible", async () => {
+  test("existing line-specific replace_text behavior remains compatible", async () => 
+{
     fs.writeFileSync(file, "before\nold value\nafter\n")
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
@@ -212,7 +239,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), expected)
   })
 
-  test("a dirty document keeps the user's unsaved changes and saves the complete result", async () => {
+  test("a dirty document keeps the user's unsaved changes and saves the complete result", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const editor = await vscode.window.showTextDocument(document)
     await editor.edit((builder) => builder.insert(new vscode.Position(0, 0), "user: "))
@@ -229,7 +257,8 @@ suite("Hash-verified native line edits", () => {
   })
 
   // Disabled: VS Code's text-model undo state is unreliable for unsaved editor buffers in this harness.
-  test.skip("save false leaves the edit unsaved for review and the disk file unchanged", async () => {
+  test.skip("save false leaves the edit unsaved for review and the disk file unchanged", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     const result = await applyDocumentLineEdits(file, await request(original, [{ operation: "delete", start_line: 2, end_line: 2 }]), { save: false, visibility: "visible" })
@@ -245,7 +274,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(document.getText(), original, "the unsaved edit is undoable")
   })
 
-  test("save false keeps the user's unsaved changes unsaved as well", async () => {
+  test("save false keeps the user's unsaved changes unsaved as well", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const editor = await vscode.window.showTextDocument(document)
     await editor.edit((builder) => builder.insert(new vscode.Position(0, 0), "user: "))
@@ -260,19 +290,26 @@ suite("Hash-verified native line edits", () => {
   const sinkFor = (visibility: "visible" | "background", ledger?: EditOperationLedger) => editorEdits(
     new WorkspaceView(root), "apply", async () => true, undefined, { recordEditOperation: ledger }, visibility
   )
-  const ledgerRecording = () => {
+  const ledgerRecording = () => 
+{
     const recorded: { preDigest: string; settled: string[] }[] = []
-    const ledger: EditOperationLedger = async (operation) => {
+    const ledger: EditOperationLedger = async (operation) => 
+{
       const entry = { preDigest: operation.preDigest, settled: [] as string[] }
       recorded.push(entry)
-      return { settle: async (status) => { entry.settled.push(status) } }
+      return { settle: async (status) => 
+{
+ entry.settled.push(status) 
+} }
     }
     return { ledger, recorded }
   }
   /** What the fake refresh was told and in what order. It reads the file from disk, as the index does. */
-  const refreshSpy = (order: string[], saw: string[] = []) => {
+  const refreshSpy = (order: string[], saw: string[] = []) => 
+{
     const calls: IndexChange[][] = []
-    const refreshIndex = async (changes: readonly IndexChange[]): Promise<IndexRefreshOutcome> => {
+    const refreshIndex = async (changes: readonly IndexChange[]): Promise<IndexRefreshOutcome> => 
+{
       calls.push([...changes])
       order.push("refresh")
       for (const change of changes) saw.push(fs.readFileSync(change.path, "utf8"))
@@ -281,12 +318,15 @@ suite("Hash-verified native line edits", () => {
     return { calls, saw, refreshIndex }
   }
   /** What the fake refresh was told, keeping the kind of each path; a delete names a file that is already gone. */
-  const changeSpy = (order: string[], saw: string[] = []) => {
+  const changeSpy = (order: string[], saw: string[] = []) => 
+{
     const calls: IndexChange[][] = []
-    const refreshIndex = async (changes: readonly IndexChange[]): Promise<IndexRefreshOutcome> => {
+    const refreshIndex = async (changes: readonly IndexChange[]): Promise<IndexRefreshOutcome> => 
+{
       calls.push([...changes])
       order.push("refresh")
-      for (const change of changes) {
+      for (const change of changes) 
+{
         if (change.kind !== "write") continue
         saw.push(fs.readFileSync(change.path, "utf8"))
       }
@@ -295,26 +335,35 @@ suite("Hash-verified native line edits", () => {
     return { calls, saw, refreshIndex }
   }
   /** The test host has no trash on this filesystem, so the editor deletes straight away. */
-  const withoutTrash = async (run: () => Promise<void>) => {
+  const withoutTrash = async (run: () => Promise<void>) => 
+{
     const filesConfig = vscode.workspace.getConfiguration("files")
     const original = filesConfig.inspect("enableTrash")?.globalValue
-    try {
+    try 
+{
       await filesConfig.update("enableTrash", false, vscode.ConfigurationTarget.Global)
       await run()
-    } finally {
+    }
+ finally 
+{
       await filesConfig.update("enableTrash", original, vscode.ConfigurationTarget.Global)
     }
   }
 
   /** The same recorder as `ledgerRecording`, keeping the order the calls happened in. */
-  const orderRecording = () => {
+  const orderRecording = () => 
+{
     const order: string[] = []
     const recorded: Array<{ settled: string[] }> = []
-    const ledger: EditOperationLedger = async () => {
+    const ledger: EditOperationLedger = async () => 
+{
       const entry = { settled: [] as string[] }
       recorded.push(entry)
       order.push("recorded")
-      return { settle: async (status) => { entry.settled.push(status); order.push("settled") } }
+      return { settle: async (status) => 
+{
+ entry.settled.push(status); order.push("settled") 
+} }
     }
     return { order, recorded, ledger }
   }
@@ -327,7 +376,8 @@ suite("Hash-verified native line edits", () => {
     .find((tab) => tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === uri.toString())
   const shownFor = (document: vscode.TextDocument) => vscode.window.visibleTextEditors.some((editor) => editor.document === document)
 
-  test("background mode refuses save false before anything changes, without opening a tab", async () => {
+  test("background mode refuses save false before anything changes, without opening a tab", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     const { ledger, recorded } = ledgerRecording()
@@ -342,7 +392,8 @@ suite("Hash-verified native line edits", () => {
   })
 
   // Disabled: VS Code's text-model undo state is unreliable for visible unsaved buffers in this harness.
-  test.skip("visible save false is an intentionally unsaved success recorded as succeeded, not failed", async () => {
+  test.skip("visible save false is an intentionally unsaved success recorded as succeeded, not failed", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     const { ledger, recorded } = ledgerRecording()
@@ -359,7 +410,8 @@ suite("Hash-verified native line edits", () => {
   })
 
   // Disabled: VS Code's text-model undo stack does not reliably expose the pre-edit buffer after saved edits in this harness.
-  for (const visibility of ["background", "visible"] as const) test.skip(`${visibility} mode saves the edit, keeps undo and settles the ledger as succeeded`, async () => {
+  for (const visibility of ["background", "visible"] as const) test.skip(`${visibility} mode saves the edit, keeps undo and settles the ledger as succeeded`, async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     const { ledger, recorded } = ledgerRecording()
@@ -375,25 +427,30 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(document.getText(), original, "one undo restores the buffer")
   })
 
-  test("a save failure is never settled as a successful ledger operation", async function () {
+  test("a save failure is never settled as a successful ledger operation", async function () 
+{
     if (process.getuid?.() === 0) this.skip()
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     const { ledger, recorded } = ledgerRecording()
     fs.chmodSync(file, 0o444)
-    try {
+    try 
+{
       const outcome = await sinkFor("background", ledger).editLines!(file, await request(original, [{ operation: "delete", start_line: 2, end_line: 2 }]), true)
       assert.strictEqual(outcome.ok, false, outcome.message)
       assert.strictEqual(outcome.error?.code, "save_failed", outcome.message)
       assert.strictEqual(fs.readFileSync(file, "utf8"), original, "the file on disk is unchanged")
       assert.strictEqual(recorded.length, 1)
       assert.ok(!recorded[0].settled.includes("succeeded"), "a failed save is not a successful edit")
-    } finally {
+    }
+ finally 
+{
       fs.chmodSync(file, 0o644)
     }
   })
 
-  test("background mode edits a dirty open document in place and saves the user's changes with the edit", async () => {
+  test("background mode edits a dirty open document in place and saves the user's changes with the edit", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const editor = await vscode.window.showTextDocument(document)
     await editor.edit((builder) => builder.insert(new vscode.Position(0, 0), "user: "))
@@ -406,7 +463,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(tabFor(document.uri)?.isPreview, false, "the already open tab is not replaced by a preview")
   })
 
-  test("background mode edits a closed document without replacing or opening an editor", async () => {
+  test("background mode edits a closed document without replacing or opening an editor", async () => 
+{
     const otherFile = path.join(root, "other.txt")
     fs.writeFileSync(otherFile, "other\n")
     const other = await vscode.workspace.openTextDocument(otherFile)
@@ -420,7 +478,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(tabFor(other.uri)?.isPreview, false, "the user's persistent tab is not replaced")
   })
 
-  test("background production path edits an already open target while another editor stays active", async () => {
+  test("background production path edits an already open target while another editor stays active", async () => 
+{
     const targetFile = path.join(root, "target.txt")
     const activeFile = path.join(root, "active.txt")
     fs.writeFileSync(targetFile, "target\n")
@@ -438,7 +497,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(vscode.window.tabGroups.all.flatMap((group) => group.tabs).length, tabsBefore)
   })
 
-  test("background production path repeats and multiple-file edits keep the active editor", async () => {
+  test("background production path repeats and multiple-file edits keep the active editor", async () => 
+{
     const firstFile = path.join(root, "first.txt")
     const secondFile = path.join(root, "second.txt")
     const activeFile = path.join(root, "active.txt")
@@ -453,7 +513,8 @@ suite("Hash-verified native line edits", () => {
     for (const [target, text, edits] of [
       [firstFile, "one\nfirst\n", [{ operation: "replace", start_line: 2, end_line: 2, content: ["FIRST"] }] as unknown[]],
       [secondFile, "two\nsecond\n", [{ operation: "replace", start_line: 2, end_line: 2, content: ["SECOND"] }] as unknown[]]
-    ] as const) {
+    ] as const) 
+{
       const document = await vscode.workspace.openTextDocument(target)
       const outcome = await sink.editLines!(target, await request(text, edits), true)
       assert.strictEqual(outcome.ok, true, outcome.message)
@@ -466,7 +527,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(vscode.window.tabGroups.all.flatMap((group) => group.tabs).length, tabsBefore)
   })
 
-  test("background reveal shows a closed document as a preview tab without taking focus", async () => {
+  test("background reveal shows a closed document as a preview tab without taking focus", async () => 
+{
     const otherFile = path.join(root, "other.txt")
     fs.writeFileSync(otherFile, "other\n")
     const other = await vscode.workspace.openTextDocument(otherFile)
@@ -479,7 +541,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(tabFor(other.uri)?.isPreview, false, "the user's persistent tab is not replaced")
   })
 
-  test("visible mode reveals a closed document in a persistent tab and gives it focus", async () => {
+  test("visible mode reveals a closed document in a persistent tab and gives it focus", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const outcome = await sinkFor("visible").editLines!(file, await request(document.getText(), [{ operation: "delete", start_line: 2, end_line: 2 }]), true)
     assert.strictEqual(outcome.ok, true, outcome.message)
@@ -487,7 +550,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(tabFor(document.uri)?.isPreview, false, "shown in a persistent tab")
   })
 
-  test("visible mode pins an open preview tab and edits it in place", async () => {
+  test("visible mode pins an open preview tab and edits it in place", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     await vscode.window.showTextDocument(document, { preview: true })
     const outcome = await sinkFor("visible").editLines!(file, await request(document.getText(), [{ operation: "delete", start_line: 2, end_line: 2 }]), true)
@@ -496,33 +560,42 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(tabFor(document.uri)?.isPreview, false, "the preview tab is pinned")
   })
 
-  for (const visibility of ["background", "visible"] as const) test(`${visibility} mode handles diagnostics at the changed line of a closed document`, async function () {
+  for (const visibility of ["background", "visible"] as const) test(`${visibility} mode handles diagnostics at the changed line of a closed document`, async function () 
+{
     this.timeout(20000)
     file = path.join(root, `diagnostics-${visibility}.ts`)
     const source = "export const value = 1\n"
     fs.writeFileSync(file, source)
     const diagnostics = vscode.languages.createDiagnosticCollection("line-edit-diagnostics-visible")
-    const listener = vscode.workspace.onDidChangeTextDocument((event) => {
+    const listener = vscode.workspace.onDidChangeTextDocument((event) => 
+{
       if (event.document.uri.fsPath !== file) return
       diagnostics.set(event.document.uri, event.document.getText().includes("BROKEN") ? [
         new vscode.Diagnostic(new vscode.Range(0, 0, 0, 6), "Synthetic type error", vscode.DiagnosticSeverity.Error)
       ] : [])
     })
-    try {
+    try 
+{
       const outcome = await sinkFor(visibility).editLines!(file, await request(source, [{ operation: "replace", start_line: 1, end_line: 1, content: ["export const BROKEN = 1"] }]), true)
       assert.strictEqual(outcome.ok, true, outcome.message)
-      if (visibility === "visible") {
+      if (visibility === "visible") 
+{
         assert.match(outcome.message, /reports an error in diagnostics-visible\.ts that was not there before:\n1: Synthetic type error/)
-      } else {
+      }
+ else 
+{
         assert.strictEqual(vscode.window.visibleTextEditors.some((editor) => editor.document.uri.fsPath === file), false)
       }
-    } finally {
+    }
+ finally 
+{
       listener.dispose()
       diagnostics.dispose()
     }
   })
 
-  test("background mode edits a closed document and accurately reports no diagnostic snapshot", async function () {
+  test("background mode edits a closed document and accurately reports no diagnostic snapshot", async function () 
+{
     this.timeout(20000)
     file = path.join(root, "typed-background.ts")
     const source = "export const value: number = 1\n"
@@ -532,7 +605,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(vscode.window.visibleTextEditors.some((editor) => editor.document.uri.fsPath === file), false)
   })
 
-  test("visible mode reports a real TypeScript error introduced into a closed document", async function () {
+  test("visible mode reports a real TypeScript error introduced into a closed document", async function () 
+{
     this.timeout(20000)
     file = path.join(root, "typed-visible.ts")
     const source = "export const value: number = 1\n"
@@ -542,7 +616,8 @@ suite("Hash-verified native line edits", () => {
     assert.match(outcome.message, /reports an error in typed-visible\.ts (that was not there before|on the lines you changed):\n1: Type 'string' is not assignable to type 'number'/)
   })
 
-  test("a stale hash from before the user's unsaved change is refused and nothing is applied", async () => {
+  test("a stale hash from before the user's unsaved change is refused and nothing is applied", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const clean = document.getText()
     const editor = await vscode.window.showTextDocument(document)
@@ -556,17 +631,20 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), clean, "nothing was saved")
   })
 
-  test("on-save formatting is success when the requested edit survives and includes final ranges", async function () {
+  test("on-save formatting is success when the requested edit survives and includes final ranges", async function () 
+{
     this.timeout(20000)
     const document = await vscode.workspace.openTextDocument(file)
     await vscode.window.showTextDocument(document)
     let applied = false
-    const listener = vscode.workspace.onWillSaveTextDocument((event) => {
+    const listener = vscode.workspace.onWillSaveTextDocument((event) => 
+{
       if (event.document !== document || applied) return
       applied = true
       event.waitUntil(Promise.resolve([vscode.TextEdit.insert(new vscode.Position(0, 0), "formatted:\n")]))
     })
-    try {
+    try 
+{
       const result = await applyDocumentLineEdits(file, await request(document.getText(), [{ operation: "replace", start_line: 2, end_line: 2, content: ["SECOND"] }]))
       assert.strictEqual(result.ok, true, result.message)
       assert.strictEqual(result.postSave, "applied_and_transformed")
@@ -576,24 +654,29 @@ suite("Hash-verified native line edits", () => {
       assert.ok(result.refreshedRanges?.some((range) => range.startLine <= 2 && range.endLine >= 2))
       assert.strictEqual(result.previousHash, await contentHash("first\nsecond\nthird\nfourth\n"))
       assert.strictEqual(result.finalText, "formatted:\nfirst\nSECOND\nthird\nfourth\n")
-    } finally {
+    }
+ finally 
+{
       listener.dispose()
     }
   })
 
-  test("on-save actions that contradict the requested edit are reported as conflicts", async function () {
+  test("on-save actions that contradict the requested edit are reported as conflicts", async function () 
+{
     this.timeout(20000)
     const document = await vscode.workspace.openTextDocument(file)
     await vscode.window.showTextDocument(document)
     let applied = false
-    const listener = vscode.workspace.onWillSaveTextDocument((event) => {
+    const listener = vscode.workspace.onWillSaveTextDocument((event) => 
+{
       if (event.document !== document || applied) return
       applied = true
       event.waitUntil(Promise.resolve([
         vscode.TextEdit.replace(new vscode.Range(new vscode.Position(1, 0), new vscode.Position(1, 6)), "CONFLICT")
       ]))
     })
-    try {
+    try 
+{
       const result = await applyDocumentLineEdits(file, await request(document.getText(), [{ operation: "replace", start_line: 2, end_line: 2, content: ["SECOND"] }]))
       assert.strictEqual(result.ok, false)
       assert.strictEqual(result.postSave, "conflicted")
@@ -601,17 +684,21 @@ suite("Hash-verified native line edits", () => {
       assert.strictEqual(result.error?.code, "application_failed")
       assert.strictEqual(document.getText(), "first\nCONFLICT\nthird\nfourth\n")
       assert.strictEqual(result.contentHash, await contentHash("first\nCONFLICT\nthird\nfourth\n"))
-    } finally {
+    }
+ finally 
+{
       listener.dispose()
     }
   })
 
-  test("save failure is reported as save_failed and the edit stays unsaved", async function () {
+  test("save failure is reported as save_failed and the edit stays unsaved", async function () 
+{
     if (process.getuid?.() === 0) this.skip()
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     fs.chmodSync(file, 0o444)
-    try {
+    try 
+{
       const result = await applyDocumentLineEdits(file, await request(original, [{ operation: "delete", start_line: 2, end_line: 2 }]))
       assert.strictEqual(result.ok, false, result.message)
       assert.strictEqual(result.error?.code, "save_failed", result.message)
@@ -619,12 +706,15 @@ suite("Hash-verified native line edits", () => {
       assert.strictEqual(document.getText(), "first\nthird\nfourth\n", "the edit is in the buffer")
       assert.ok(document.isDirty, "the edit is not saved")
       assert.strictEqual(fs.readFileSync(file, "utf8"), original, "the file on disk is unchanged")
-    } finally {
+    }
+ finally 
+{
       fs.chmodSync(file, 0o644)
     }
   })
 
-  for (const eol of ["\n", "\r\n"]) test(`real editor retains ${eol === "\n" ? "LF" : "CRLF"} and unaffected lines`, async () => {
+  for (const eol of ["\n", "\r\n"]) test(`real editor retains ${eol === "\n" ? "LF" : "CRLF"} and unaffected lines`, async () => 
+{
     fs.writeFileSync(file, ["one", "two", "three", ""].join(eol))
     const document = await vscode.workspace.openTextDocument(file)
     const result = await applyDocumentLineEdits(file, await request(document.getText(), [
@@ -635,27 +725,38 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), ["one", "TWO", "inserted", "three", ""].join(eol), "the persisted bytes keep the line endings")
   })
 
-  test("real editor rejects stale hashes, invalid later edits and overlaps without any document event", async () => {
+  test("real editor rejects stale hashes, invalid later edits and overlaps without any document event", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     let events = 0
-    const listener = vscode.workspace.onDidChangeTextDocument((event) => { if (event.document === document && event.contentChanges.length) events++ })
-    try {
+    const listener = vscode.workspace.onDidChangeTextDocument((event) => 
+{
+ if (event.document === document && event.contentChanges.length) events++ 
+})
+    try 
+{
       for (const [expected, edits, code] of [
         [await contentHash("outdated"), [{ operation: "delete", start_line: 1, end_line: 1 }], "stale_hash"],
         [await contentHash(original), [{ operation: "delete", start_line: 1, end_line: 1 }, { operation: "delete", start_line: 99, end_line: 99 }], "invalid_range"],
         [await contentHash(original), [{ operation: "delete", start_line: 1, end_line: 2 }, { operation: "delete", start_line: 2, end_line: 3 }], "overlapping_edits"]
-      ] as const) {
+      ] as const) 
+{
         const result = await applyDocumentLineEdits(file, { expected_hash: expected, edits })
         assert.strictEqual(result.ok, false)
         assert.strictEqual(result.error?.code, code)
         assert.strictEqual(document.getText(), original)
       }
       assert.strictEqual(events, 0)
-    } finally { listener.dispose() }
+    }
+ finally 
+{
+ listener.dispose() 
+}
   })
 
-  test("hidden background edit rejects a concurrent document change", async () => {
+  test("hidden background edit rejects a concurrent document change", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     await vscode.commands.executeCommand("workbench.action.closeAllEditors")
@@ -670,7 +771,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), original, "nothing was saved")
   })
 
-  test("native dispatcher reads dirty buffers, requests review approval and uses checkpoints", async function () {
+  test("native dispatcher reads dirty buffers, requests review approval and uses checkpoints", async function () 
+{
     this.timeout(15000)
     const document = await vscode.workspace.openTextDocument(file)
     const editor = await vscode.window.showTextDocument(document)
@@ -683,9 +785,15 @@ suite("Hash-verified native line edits", () => {
     const checkpoints = createSafeEditCheckpoints(vscode.Uri.file(path.join(root, "storage")))
     const captured: string[] = []
     const capture = checkpoints.capture.bind(checkpoints)
-    checkpoints.capture = async (files) => { captured.push(...files); return capture(files) }
+    checkpoints.capture = async (files) => 
+{
+ captured.push(...files); return capture(files) 
+}
     const tools = workspaceTools(root, [], {
-      edits: editorEdits(new WorkspaceView(root), "review", async (detail) => { asked.push(detail); return approved }, undefined, { checkpoints }),
+      edits: editorEdits(new WorkspaceView(root), "review", async (detail) => 
+{
+ asked.push(detail); return approved 
+}, undefined, { checkpoints }),
       git: false, instructions: false
     })
     const read = await tools.run({ name: "read_file", args: { path: "source.txt", start_line: "1", end_line: "1" } })
@@ -707,7 +815,8 @@ suite("Hash-verified native line edits", () => {
     await checkpoints.clear()
   })
 
-  test("authoritative native reads decode UTF-16 and line edits retain the document encoding", async () => {
+  test("authoritative native reads decode UTF-16 and line edits retain the document encoding", async () => 
+{
     file = path.join(root, "encoded.txt")
     const source = "before\r\nuntouched\r\n"
     fs.writeFileSync(file, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(source, "utf16le")]))
@@ -723,7 +832,8 @@ suite("Hash-verified native line edits", () => {
     await checkpoints.clear()
   })
 
-  test("a long JSX batch reaches diagnostics only after the complete transaction", async function () {
+  test("a long JSX batch reaches diagnostics only after the complete transaction", async function () 
+{
     this.timeout(15000)
     file = path.join(root, "panel.tsx")
     const jsx = "<section>" + "<div><span>repeat</span></div>".repeat(60) + "</section>"
@@ -732,10 +842,17 @@ suite("Hash-verified native line edits", () => {
     const document = await vscode.workspace.openTextDocument(file)
     await vscode.window.showTextDocument(document)
     const observed: string[] = []
-    const listener = vscode.workspace.onDidChangeTextDocument((event) => { if (event.document === document && event.contentChanges.length) observed.push(document.getText()) })
+    const listener = vscode.workspace.onDidChangeTextDocument((event) => 
+{
+ if (event.document === document && event.contentChanges.length) observed.push(document.getText()) 
+})
     let recoveries = 0
-    const tools = workspaceTools(root, [], { edits: editorEdits(new WorkspaceView(root), "apply", async () => true, undefined, { onCatastrophic: () => { recoveries++ } }), git: false, instructions: false })
-    try {
+    const tools = workspaceTools(root, [], { edits: editorEdits(new WorkspaceView(root), "apply", async () => true, undefined, { onCatastrophic: () => 
+{
+ recoveries++ 
+} }), git: false, instructions: false })
+    try 
+{
       const result = await tools.run({ name: "edit_lines", args: { path: "panel.tsx", expected_hash: await contentHash(source), edits: [
         { operation: "replace", start_line: 2, end_line: 2, content: ["export function Panel() {"] },
         { operation: "replace", start_line: 3, end_line: 3, content: ["  return " + jsx] },
@@ -745,10 +862,15 @@ suite("Hash-verified native line edits", () => {
       assert.deepStrictEqual(observed, ["// @ts-nocheck\nexport function Panel() {\n  return " + jsx + "\n}\n"])
       assert.strictEqual(recoveries, 0)
       assert.strictEqual(JSON.parse(result.output).content_hash, await contentHash(document.getText()))
-    } finally { listener.dispose() }
+    }
+ finally 
+{
+ listener.dispose() 
+}
   })
 
-  test("line edits keep legitimate work when diagnostics spike and allow a corrected edit", async function () {
+  test("line edits keep legitimate work when diagnostics spike and allow a corrected edit", async function () 
+{
     this.timeout(20000)
     file = path.join(root, "regression.ts")
     const source = "export const value = 1\n"
@@ -756,7 +878,8 @@ suite("Hash-verified native line edits", () => {
     const document = await vscode.workspace.openTextDocument(file)
     await vscode.window.showTextDocument(document)
     const diagnostics = vscode.languages.createDiagnosticCollection("line-edit-regression")
-    const listener = vscode.workspace.onDidChangeTextDocument((event) => {
+    const listener = vscode.workspace.onDidChangeTextDocument((event) => 
+{
       if (event.document !== document) return
       diagnostics.set(document.uri, document.getText().includes("BROKEN") ? Array.from({ length: 20 }, (_, i) =>
         new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), "Synthetic regression " + i, vscode.DiagnosticSeverity.Error)
@@ -766,10 +889,14 @@ suite("Hash-verified native line edits", () => {
     let recoveries = 0
     const changes = new ReplyChanges(root, openDocumentText)
     const tools = workspaceTools(root, [], {
-      edits: editorEdits(new WorkspaceView(root), "apply", async () => true, changes, { checkpoints, onCatastrophic: () => { recoveries++ } }),
+      edits: editorEdits(new WorkspaceView(root), "apply", async () => true, changes, { checkpoints, onCatastrophic: () => 
+{
+ recoveries++ 
+} }),
       git: false, instructions: false
     })
-    try {
+    try 
+{
       const invalid = await tools.run({ name: "edit_lines", args: { path: "regression.ts", expected_hash: await contentHash(source), edits: "{not-json" } })
       assert.strictEqual(invalid.failed, true, invalid.output)
       assert.strictEqual(recoveries, 0, "invalid arguments must not trigger recovery")
@@ -790,7 +917,9 @@ suite("Hash-verified native line edits", () => {
       const undone = await new ReplyChangesEditor(store, openDocumentText).undo(record.id)
       assert.strictEqual(undone.error, undefined)
       assert.strictEqual(document.getText(), source, "Undo all remains available after verified rollback")
-    } finally {
+    }
+ finally 
+{
       listener.dispose()
       diagnostics.dispose()
       await checkpoints.clear()
@@ -798,7 +927,8 @@ suite("Hash-verified native line edits", () => {
   })
 
 
-  test("asynchronous diagnostic changes do not block subsequent valid edits", async function () {
+  test("asynchronous diagnostic changes do not block subsequent valid edits", async function () 
+{
     this.timeout(20000)
     file = path.join(root, "refused.ts")
     const source = "export const value = 1\n"
@@ -806,7 +936,8 @@ suite("Hash-verified native line edits", () => {
     const document = await vscode.workspace.openTextDocument(file)
     await vscode.window.showTextDocument(document)
     const diagnostics = vscode.languages.createDiagnosticCollection("line-edit-refused")
-    const listener = vscode.workspace.onDidChangeTextDocument((event) => {
+    const listener = vscode.workspace.onDidChangeTextDocument((event) => 
+{
       if (event.document !== document) return
       diagnostics.set(document.uri, document.getText().includes("BROKEN") ? Array.from({ length: 20 }, (_, i) =>
         new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), "Synthetic regression " + i, vscode.DiagnosticSeverity.Error)
@@ -815,10 +946,14 @@ suite("Hash-verified native line edits", () => {
     const checkpoints = createSafeEditCheckpoints(vscode.Uri.file(path.join(root, "storage")))
     let recoveries = 0
     const tools = workspaceTools(root, [], {
-      edits: editorEdits(new WorkspaceView(root), "apply", async () => true, undefined, { checkpoints, onCatastrophic: () => { recoveries++ } }),
+      edits: editorEdits(new WorkspaceView(root), "apply", async () => true, undefined, { checkpoints, onCatastrophic: () => 
+{
+ recoveries++ 
+} }),
       git: false, instructions: false
     })
-    try {
+    try 
+{
       const result = await tools.run({ name: "edit_lines", args: { path: "refused.ts", expected_hash: await contentHash(source), edits: [{ operation: "replace", start_line: 1, end_line: 1, content: ["export const BROKEN = 1"] }] } })
       assert.strictEqual(result.failed, undefined, result.output)
       assert.strictEqual(recoveries, 0)
@@ -833,14 +968,17 @@ suite("Hash-verified native line edits", () => {
       const unrelatedEdit = await tools.run({ name: "edit_lines", args: { path: "unrelated.ts", expected_hash: await contentHash("export const safe = 1\n"), edits: [{ operation: "replace", start_line: 1, end_line: 1, content: ["export const safe = 2"] }] } })
       assert.strictEqual(unrelatedEdit.failed, undefined, unrelatedEdit.output)
       assert.strictEqual(unrelatedDocument.getText(), "export const safe = 2\n")
-    } finally {
+    }
+ finally 
+{
       listener.dispose()
       diagnostics.dispose()
       await checkpoints.clear()
     }
   })
 
-  test("diagnostics on one file do not affect another verified edit", async function () {
+  test("diagnostics on one file do not affect another verified edit", async function () 
+{
     this.timeout(20000)
     const brokenPath = path.join(root, "isolated-broken.ts")
     const cleanPath = path.join(root, "isolated-clean.ts")
@@ -852,7 +990,8 @@ suite("Hash-verified native line edits", () => {
     await vscode.window.showTextDocument(brokenDocument)
     const cleanDocument = await vscode.workspace.openTextDocument(cleanPath)
     const diagnostics = vscode.languages.createDiagnosticCollection("line-edit-isolated")
-    const listener = vscode.workspace.onDidChangeTextDocument((event) => {
+    const listener = vscode.workspace.onDidChangeTextDocument((event) => 
+{
       if (event.document !== brokenDocument) return
       diagnostics.set(brokenDocument.uri, brokenDocument.getText().includes("BROKEN") ? Array.from({ length: 20 }, (_, i) =>
         new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), "Synthetic regression " + i, vscode.DiagnosticSeverity.Error)
@@ -861,10 +1000,14 @@ suite("Hash-verified native line edits", () => {
     const checkpoints = createSafeEditCheckpoints(vscode.Uri.file(path.join(root, "storage")))
     let recoveries = 0
     const tools = workspaceTools(root, [], {
-      edits: editorEdits(new WorkspaceView(root), "apply", async () => true, undefined, { checkpoints, onCatastrophic: () => { recoveries++ } }),
+      edits: editorEdits(new WorkspaceView(root), "apply", async () => true, undefined, { checkpoints, onCatastrophic: () => 
+{
+ recoveries++ 
+} }),
       git: false, instructions: false
     })
-    try {
+    try 
+{
       const verified = await tools.run({ name: "edit_lines", args: { path: "isolated-clean.ts", expected_hash: await contentHash(cleanSource), edits: [{ operation: "replace", start_line: 1, end_line: 1, content: ["export const other = 2"] }] } })
       assert.strictEqual(verified.failed, undefined, verified.output)
       const broke = await tools.run({ name: "edit_lines", args: { path: "isolated-broken.ts", expected_hash: await contentHash(brokenSource), edits: [{ operation: "replace", start_line: 1, end_line: 1, content: ["export const BROKEN = 1"] }] } })
@@ -872,14 +1015,17 @@ suite("Hash-verified native line edits", () => {
       assert.strictEqual(recoveries, 0)
       assert.strictEqual(brokenDocument.getText(), "export const BROKEN = 1\n", "diagnostics keep the valid edit applied")
       assert.strictEqual(cleanDocument.getText(), "export const other = 2\n", "the unaffected file keeps its verified edit")
-    } finally {
+    }
+ finally 
+{
       listener.dispose()
       diagnostics.dispose()
       await checkpoints.clear()
     }
   })
 
-  test("refreshIndex runs once with the edited file after a successful edit_lines and before the ledger settles", async () => {
+  test("refreshIndex runs once with the edited file after a successful edit_lines and before the ledger settles", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     const { order, recorded, ledger } = orderRecording()
@@ -893,7 +1039,8 @@ suite("Hash-verified native line edits", () => {
     assert.deepStrictEqual(outcome.indexRefresh, { status: "synced" }, "the outcome carries what the refresh answered")
   })
 
-  test("a stale expected_hash does not refresh and leaves file and index untouched", async () => {
+  test("a stale expected_hash does not refresh and leaves file and index untouched", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     const { order, recorded, ledger } = orderRecording()
@@ -910,7 +1057,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), original, "nothing was saved")
   })
 
-  test("two edit_lines from the same expected_hash: the second conflicts and only one refresh happens", async () => {
+  test("two edit_lines from the same expected_hash: the second conflicts and only one refresh happens", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     const hash = await contentHash(original)
@@ -926,7 +1074,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), "first\nSECOND\nthird\nfourth\n", "the second edit changed nothing")
   })
 
-  test("after a catastrophic-edit rollback refreshIndex sees the restored content on disk", async function () {
+  test("after a catastrophic-edit rollback refreshIndex sees the restored content on disk", async function () 
+{
     this.timeout(20000)
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
@@ -937,7 +1086,8 @@ suite("Hash-verified native line edits", () => {
     // Diagnostics alone never ask for a rollback, so the recovery is requested here. Its content
     // check is recorded by `markChanged` after the simulated change, and the fake refresh
     // reads the file back from disk and compares it with the original.
-    const runEditCommand: EditCommandRunner = async <T>(command: string, ...args: unknown[]): Promise<T | undefined> => {
+    const runEditCommand: EditCommandRunner = async <T>(command: string, ...args: unknown[]): Promise<T | undefined> => 
+{
       const outcome = await vscode.commands.executeCommand<T>(command, ...args)
       await checkpoints.markChanged([file])
       recovery = await recoverSignificantEdit({
@@ -963,7 +1113,8 @@ suite("Hash-verified native line edits", () => {
     await checkpoints.clear()
   })
 
-  test("an unsaved edit (save false) does not refresh", async () => {
+  test("an unsaved edit (save false) does not refresh", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const original = document.getText()
     const { order, recorded, ledger } = orderRecording()
@@ -981,7 +1132,8 @@ suite("Hash-verified native line edits", () => {
     assert.deepStrictEqual(recorded.map((entry) => entry.settled), [["succeeded"]])
   })
 
-  test("a dirty UTF-16 document keeps the user's change and saves the complete result in its encoding", async () => {
+  test("a dirty UTF-16 document keeps the user's change and saves the complete result in its encoding", async () => 
+{
     file = path.join(root, "dirty-encoded.txt")
     const source = "before \u00e9\r\nuntouched\r\n"
     const bytes = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(source, "utf16le")])
@@ -1000,12 +1152,14 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(persisted.subarray(2).toString("utf16le"), expected)
   })
 
-  test("a user change during approval is rejected by final hash revalidation", async () => {
+  test("a user change during approval is rejected by final hash revalidation", async () => 
+{
     const document = await vscode.workspace.openTextDocument(file)
     const editor = await vscode.window.showTextDocument(document)
     const original = document.getText()
     const tools = workspaceTools(root, [], {
-      edits: editorEdits(new WorkspaceView(root), "review", async () => {
+      edits: editorEdits(new WorkspaceView(root), "review", async () => 
+{
         await editor.edit((builder) => builder.insert(new vscode.Position(0, 0), "user: "))
         return true
       }), git: false, instructions: false
@@ -1018,7 +1172,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(document.getText(), "user: " + original)
   })
 
-  const orderingFile = (name: string, text: string) => {
+  const orderingFile = (name: string, text: string) => 
+{
     const target = path.join(root, name)
     fs.writeFileSync(target, text)
     return target
@@ -1030,7 +1185,8 @@ suite("Hash-verified native line edits", () => {
     atEnd: { operation: "insert_before", line: 6, content: ["E"] }
   }
 
-  test("the same ranges read ascending and descending leave identical content", async () => {
+  test("the same ranges read ascending and descending leave identical content", async () => 
+{
     const source = "one\ntwo\nthree\nfour\nfive\nsix\n"
     const expected = "one\nA\nB\nC\nfive\nE\nsix\n"
     const ascending = orderingFile("order-ascending.txt", source)
@@ -1044,7 +1200,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(up.contentHash, down.contentHash, "both orders answer with the same hash")
   })
 
-  test("a range that changes the line count does not move the ranges after it", async () => {
+  test("a range that changes the line count does not move the ranges after it", async () => 
+{
     const source = "one\ntwo\nthree\nfour\nfive\nsix\n"
     const expected = "one\nA\nB\nC\nD\nsix\nlast\n"
     const target = orderingFile("shift.txt", source)
@@ -1059,15 +1216,18 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(target, "utf8"), expected, "the saved file matches")
   })
 
-  test("several ranges of different sizes stay one undoable editor operation", async function () {
+  test("several ranges of different sizes stay one undoable editor operation", async function () 
+{
     const target = orderingFile("batch.txt", "one\ntwo\nthree\nfour\nfive\n")
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(target))
     const original = document.getText()
     const batches: number[] = []
-    const listener = vscode.workspace.onDidChangeTextDocument((event) => {
+    const listener = vscode.workspace.onDidChangeTextDocument((event) => 
+{
       if (event.document === document && event.contentChanges.length) batches.push(event.contentChanges.length)
     })
-    try {
+    try 
+{
       const result = await applyDocumentLineEdits(target, await request(original, [
         { operation: "replace", start_line: 1, end_line: 1, content: ["ONE", "extra"] },
         { operation: "insert_after", line: 2, content: ["two-b"] },
@@ -1082,49 +1242,74 @@ suite("Hash-verified native line edits", () => {
       // A test window with no reachable undo stack answers the command without acting;
       // the single change event above is what shows the batch was one operation.
       this.skip()
-    } finally { listener.dispose() }
+    }
+ finally 
+{
+ listener.dispose() 
+}
   })
 
-  test("ranges that overlap in either input order are refused before anything changes", async () => {
+  test("ranges that overlap in either input order are refused before anything changes", async () => 
+{
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
     const original = document.getText()
     let events = 0
-    const listener = vscode.workspace.onDidChangeTextDocument((event) => { if (event.document === document && event.contentChanges.length) events++ })
-    try {
+    const listener = vscode.workspace.onDidChangeTextDocument((event) => 
+{
+ if (event.document === document && event.contentChanges.length) events++ 
+})
+    try 
+{
       for (const edits of [
         [{ operation: "replace", start_line: 2, end_line: 3, content: ["x"] }, { operation: "delete", start_line: 3, end_line: 4 }],
         [{ operation: "delete", start_line: 3, end_line: 4 }, { operation: "replace", start_line: 2, end_line: 3, content: ["x"] }]
-      ]) {
+      ]) 
+{
         const result = await applyDocumentLineEdits(file, await request(original, edits))
         assert.strictEqual(result.ok, false, result.message)
         assert.strictEqual(result.error?.code, "overlapping_edits")
         assert.strictEqual(document.getText(), original)
       }
       assert.strictEqual(events, 0, "a refused batch changes nothing")
-    } finally { listener.dispose() }
+    }
+ finally 
+{
+ listener.dispose() 
+}
   })
 
-  test("an invalid range in either input order is refused before anything changes", async () => {
+  test("an invalid range in either input order is refused before anything changes", async () => 
+{
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
     const original = document.getText()
     let events = 0
-    const listener = vscode.workspace.onDidChangeTextDocument((event) => { if (event.document === document && event.contentChanges.length) events++ })
-    try {
+    const listener = vscode.workspace.onDidChangeTextDocument((event) => 
+{
+ if (event.document === document && event.contentChanges.length) events++ 
+})
+    try 
+{
       for (const edits of [
         [{ operation: "replace", start_line: 2, end_line: 2, content: ["x"] }, { operation: "delete", start_line: 9, end_line: 9 }],
         [{ operation: "delete", start_line: 9, end_line: 9 }, { operation: "replace", start_line: 2, end_line: 2, content: ["x"] }],
         [{ operation: "delete", start_line: 3, end_line: 2 }]
-      ]) {
+      ]) 
+{
         const result = await applyDocumentLineEdits(file, await request(original, edits))
         assert.strictEqual(result.ok, false, result.message)
         assert.strictEqual(result.error?.code, "invalid_range")
         assert.strictEqual(document.getText(), original)
       }
       assert.strictEqual(events, 0, "a refused batch changes nothing")
-    } finally { listener.dispose() }
+    }
+ finally 
+{
+ listener.dispose() 
+}
   })
 
-  test("an expected_hash that does not match the document leaves the file unchanged", async () => {
+  test("an expected_hash that does not match the document leaves the file unchanged", async () => 
+{
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
     const original = document.getText()
     const result = await applyDocumentLineEdits(file, {
@@ -1138,7 +1323,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), original, "nothing was saved")
   })
 
-  test("a single range is applied exactly as it always was", async () => {
+  test("a single range is applied exactly as it always was", async () => 
+{
     const target = orderingFile("single.txt", "one\ntwo\nthree\n")
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(target))
     const result = await applyDocumentLineEdits(target, await request(document.getText(), [{ operation: "replace", start_line: 2, end_line: 2, content: ["TWO", "added"] }]))
@@ -1150,7 +1336,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(result.persisted, true)
   })
 
-  test("the create sink catches the index up with the file it saved before the record settles, and reports its hash", async function () {
+  test("the create sink catches the index up with the file it saved before the record settles, and reports its hash", async function () 
+{
     this.timeout(20000)
     const target = path.join(root, "created-by-the-sink.txt")
     const content = "created\nsecond\n"
@@ -1168,7 +1355,8 @@ suite("Hash-verified native line edits", () => {
     assert.deepStrictEqual(recorded.map((entry) => entry.settled), [["succeeded"]])
   })
 
-  test("a create whose saved file cannot be read back is still the change, with no hash", async function () {
+  test("a create whose saved file cannot be read back is still the change, with no hash", async function () 
+{
     this.timeout(20000)
     const target = path.join(root, "unreadable-create.txt")
     const { order, recorded, ledger } = orderRecording()
@@ -1176,7 +1364,8 @@ suite("Hash-verified native line edits", () => {
     // The fake refresh takes the file away, so the read-back has nothing to read.
     const sink = editorEdits(new WorkspaceView(root), "apply", async () => true, undefined, {
       recordEditOperation: ledger,
-      refreshIndex: async (changes: readonly IndexChange[]) => {
+      refreshIndex: async (changes: readonly IndexChange[]) => 
+{
         const answer = await refreshIndex(changes)
         fs.rmSync(changes[0].path)
         return answer
@@ -1191,13 +1380,15 @@ suite("Hash-verified native line edits", () => {
     assert.deepStrictEqual(recorded.map((entry) => entry.settled), [["succeeded"]], "the record settles as a successful change")
   })
 
-  test("the delete sink reports the path as a delete and carries the refresh on the success outcome", async function () {
+  test("the delete sink reports the path as a delete and carries the refresh on the success outcome", async function () 
+{
     this.timeout(20000)
     const target = path.join(root, "deleted-by-the-sink.txt")
     fs.writeFileSync(target, "deleted\n")
     const order: string[] = []
     const { calls, refreshIndex } = changeSpy(order)
-    await withoutTrash(async () => {
+    await withoutTrash(async () => 
+{
       const outcome = await refreshSinkFor(undefined, refreshIndex).remove(target)
       assert.ok(outcome.ok, outcome.message)
       assert.deepStrictEqual(calls, [[{ path: target, kind: "delete" }]], "the path as gone, not as changed")
@@ -1207,7 +1398,8 @@ suite("Hash-verified native line edits", () => {
     })
   })
 
-  test("the move sink reports both paths, the old one as gone and the new one as written, and its hash is the moved file's", async function () {
+  test("the move sink reports both paths, the old one as gone and the new one as written, and its hash is the moved file's", async function () 
+{
     this.timeout(20000)
     const source = path.join(root, "moved-by-the-sink.txt")
     const target = path.join(root, "moved-into.txt")
@@ -1223,7 +1415,8 @@ suite("Hash-verified native line edits", () => {
     assert.deepStrictEqual(outcome.indexRefresh, { status: "synced" })
   })
 
-  test("a review-mode create does not refresh", async function () {
+  test("a review-mode create does not refresh", async function () 
+{
     this.timeout(20000)
     const target = path.join(root, "proposed-by-the-sink.txt")
     const order: string[] = []
@@ -1232,10 +1425,13 @@ suite("Hash-verified native line edits", () => {
     const original = config.inspect<string>("chatToolsEditorVisibility")?.globalValue
     await config.update("chatToolsEditorVisibility", "visible", vscode.ConfigurationTarget.Global)
     let outcome
-    try {
+    try 
+{
       outcome = await editorEdits(new WorkspaceView(root), "review", async () => true, undefined, { refreshIndex }, "visible")
         .create(target, "proposed\n")
-    } finally {
+    }
+ finally 
+{
       await config.update("chatToolsEditorVisibility", original, vscode.ConfigurationTarget.Global)
     }
     assert.ok(outcome.ok, outcome.message)
@@ -1248,7 +1444,8 @@ suite("Hash-verified native line edits", () => {
     await vscode.commands.executeCommand(TWINNY_COMMAND_NAME.rejectEdit)
   })
 
-  const renamePair = (name: string) => {
+  const renamePair = (name: string) => 
+{
     const first = path.join(root, `rename-test-${name}-a.ts`)
     const second = path.join(root, `rename-test-${name}-b.ts`)
     fs.writeFileSync(first, "alpha = 1\n")
@@ -1259,7 +1456,8 @@ suite("Hash-verified native line edits", () => {
   const renameProviderFor = (second: string) => vscode.languages.registerRenameProvider(
     { scheme: "file", pattern: "**/rename-test-*.ts" },
     {
-      provideRenameEdits(document, position, newName) {
+      provideRenameEdits(document, position, newName) 
+{
         const edit = new vscode.WorkspaceEdit()
         const range = document.getWordRangeAtPosition(position)
         if (range) edit.replace(document.uri, range, newName)
@@ -1272,14 +1470,16 @@ suite("Hash-verified native line edits", () => {
   const openForRename = async (file: string) =>
     vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(file)))
 
-  test("the rename refreshes both files the language server reached, with the new text already saved", async function () {
+  test("the rename refreshes both files the language server reached, with the new text already saved", async function () 
+{
     this.timeout(20000)
     const { first, second } = renamePair("refreshed")
     await openForRename(first)
     const provider = renameProviderFor(second)
     const order: string[] = []
     const { calls, saw, refreshIndex } = changeSpy(order)
-    try {
+    try 
+{
       const tools = workspaceTools(root, [], {
         edits: editorEdits(new WorkspaceView(root), "apply", async () => true, undefined, { refreshIndex }, "background"),
         editor: editorKnowledge(new WorkspaceView(root), "apply", async () => true, undefined, { refreshIndex }),
@@ -1302,10 +1502,15 @@ suite("Hash-verified native line edits", () => {
           `\ncontent_hash(rename-test-refreshed-b.ts): ${await contentHash("beta = 2\n")}`,
         "the message and one hash line per file"
       )
-    } finally { provider.dispose() }
+    }
+ finally 
+{
+ provider.dispose() 
+}
   })
 
-  test("a rename the recovery put back refreshes every file it reached as the recovery left it", async function () {
+  test("a rename the recovery put back refreshes every file it reached as the recovery left it", async function () 
+{
     this.timeout(20000)
     const { first, second } = renamePair("restored")
     await openForRename(first)
@@ -1318,8 +1523,10 @@ suite("Hash-verified native line edits", () => {
     const { calls, saw, refreshIndex } = changeSpy(order)
     let recovery: SignificantEditRecoveryResult | undefined
     const replyChanges = {
-      touch: async () => {},
-      hold: async <T>(work: Promise<T>): Promise<T> => {
+      touch: async () => 
+{},
+      hold: async <T>(work: Promise<T>): Promise<T> => 
+{
         const applied = await work
         await checkpoints.markChanged([first, second])
         recovery = await recoverSignificantEdit({
@@ -1330,7 +1537,8 @@ suite("Hash-verified native line edits", () => {
         return applied
       }
     }
-    try {
+    try 
+{
       const outcome = await editorKnowledge(new WorkspaceView(root), "apply", async () => true, replyChanges, { refreshIndex })
         .rename(first, 0, 0, "beta")
       assert.ok(recovery?.restored, recovery?.reason)
@@ -1343,20 +1551,24 @@ suite("Hash-verified native line edits", () => {
         "rename-test-restored-b.ts": await contentHash("alpha = 2\n")
       }, "and the hashes the model is given are the restored ones")
       assert.strictEqual(fs.readFileSync(second, "utf8"), "alpha = 2\n", "the second file is back as it was on disk")
-    } finally {
+    }
+ finally 
+{
       provider.dispose()
       await checkpoints.clear()
     }
   })
 
-  test("a rename refused before anything was attempted is not caught up with the index", async function () {
+  test("a rename refused before anything was attempted is not caught up with the index", async function () 
+{
     this.timeout(20000)
     const { first, second } = renamePair("refused")
     await openForRename(first)
     const provider = renameProviderFor(second)
     const order: string[] = []
     const { calls, saw, refreshIndex } = changeSpy(order)
-    try {
+    try 
+{
       const outcome = await editorKnowledge(new WorkspaceView(root), "review", async () => false, undefined, { refreshIndex })
         .rename(first, 0, 0, "beta")
       assert.strictEqual(outcome.ok, false, outcome.message)
@@ -1367,12 +1579,17 @@ suite("Hash-verified native line edits", () => {
       assert.strictEqual(outcome.fileHashes, undefined)
       assert.strictEqual(fs.readFileSync(first, "utf8"), "alpha = 1\n")
       assert.strictEqual(fs.readFileSync(second, "utf8"), "alpha = 2\n")
-    } finally { provider.dispose() }
+    }
+ finally 
+{
+ provider.dispose() 
+}
   })
 
   const rowText = "| Stage | " + "x".repeat(4_200) + " scratch logs in `/tmp` only. |"
 
-  test("a substring inside a long table row is edited in the real editor without retyping the row", async () => {
+  test("a substring inside a long table row is edited in the real editor without retyping the row", async () => 
+{
     const target = orderingFile("plan-row.md", "heading\n" + rowText + "\nfooter\n")
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(target))
     const expected = "heading\n" + rowText.replace("only.", "only. Closing verification completed.") + "\nfooter\n"
@@ -1385,7 +1602,8 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(result.persisted, true)
   })
 
-  for (const eol of ["\n", "\r\n"]) test(`a substring edit retains ${eol === "\n" ? "LF" : "CRLF"} and the lines around it`, async () => {
+  for (const eol of ["\n", "\r\n"]) test(`a substring edit retains ${eol === "\n" ? "LF" : "CRLF"} and the lines around it`, async () => 
+{
     fs.writeFileSync(file, ["one", "two|target|three", "four", ""].join(eol))
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
     const expected = ["one", "two|replaced|three", "four", ""].join(eol)
@@ -1395,17 +1613,23 @@ suite("Hash-verified native line edits", () => {
     assert.strictEqual(fs.readFileSync(file, "utf8"), expected, "the persisted bytes keep the line endings")
   })
 
-  test("a refused replace_text batch never reaches the editor", async () => {
+  test("a refused replace_text batch never reaches the editor", async () => 
+{
     const ambiguous = orderingFile("ambiguous-row.txt", "one\ntwo two\nthree\n")
     let events = 0
-    const listener = vscode.workspace.onDidChangeTextDocument((event) => { if (event.contentChanges.length) events++ })
-    try {
+    const listener = vscode.workspace.onDidChangeTextDocument((event) => 
+{
+ if (event.contentChanges.length) events++ 
+})
+    try 
+{
       for (const [target, edits, code, named] of [
         [file, [{ operation: "replace_text", line: 2, old_text: "first", content: "FIRST" }], "invalid_range", /Edit 1/],
         [file, [{ operation: "replace_text", line: 1, old_text: "first", content: "F" }, { operation: "replace_text", line: 3, old_text: "nobody", content: "x" }], "invalid_range", /Edit 2/],
         [ambiguous, [{ operation: "replace_text", line: 2, old_text: "two", content: "TWO" }], "invalid_range", /Edit 1/],
         [file, [{ operation: "replace_text", line: 1, old_text: "first", content: "F" }, { operation: "delete", start_line: 1, end_line: 1 }], "overlapping_edits", /overlap/]
-      ] as const) {
+      ] as const) 
+{
         const text = fs.readFileSync(target, "utf8")
         const result = await applyDocumentLineEdits(target, await request(text, edits))
         assert.strictEqual(result.ok, false, result.message)
@@ -1414,16 +1638,22 @@ suite("Hash-verified native line edits", () => {
         assert.strictEqual(fs.readFileSync(target, "utf8"), text, "nothing was written")
       }
       assert.strictEqual(events, 0, "a refused batch changes nothing in the buffer or on disk")
-    } finally { listener.dispose() }
+    }
+ finally 
+{
+ listener.dispose() 
+}
   })
 
-  test("a substring edit whose save fails keeps the recovery guarantees", async function () {
+  test("a substring edit whose save fails keeps the recovery guarantees", async function () 
+{
     if (process.getuid?.() === 0) this.skip()
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
     const original = document.getText()
     const { ledger, recorded } = ledgerRecording()
     fs.chmodSync(file, 0o444)
-    try {
+    try 
+{
       const result = await sinkFor("background", ledger).editLines!(file, await request(original, [{ operation: "replace_text", line: 2, old_text: "second", content: "SECOND" }]), true)
       assert.strictEqual(result.ok, false, result.message)
       assert.strictEqual(result.error?.code, "save_failed", result.message)
@@ -1433,12 +1663,15 @@ suite("Hash-verified native line edits", () => {
       assert.strictEqual(fs.readFileSync(file, "utf8"), original, "the file on disk is unchanged")
       assert.strictEqual(recorded.length, 1)
       assert.ok(!recorded[0].settled.includes("succeeded"), "a failed save is not settled as a successful edit")
-    } finally {
+    }
+ finally 
+{
       fs.chmodSync(file, 0o644)
     }
   })
 
-  test("the index is caught up with a saved substring edit and not with one refused before the change", async function () {
+  test("the index is caught up with a saved substring edit and not with one refused before the change", async function () 
+{
     this.timeout(20000)
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
     const original = document.getText()
@@ -1461,7 +1694,8 @@ suite("Hash-verified native line edits", () => {
     assert.deepStrictEqual(recorded.map((entry) => entry.settled), [["succeeded"]], "the ledger settles as it always did")
   })
 
-  test("a batch mixing a substring edit with ranges of different sizes leaves the same content in either input order", async () => {
+  test("a batch mixing a substring edit with ranges of different sizes leaves the same content in either input order", async () => 
+{
     const source = "one\ntwo\nthree\nfour\nfive\nsix\n"
     const expected = "one\nTWO\nthree\nFOUR\nextra\nfive\nsix\nlast\n"
     const batch = [

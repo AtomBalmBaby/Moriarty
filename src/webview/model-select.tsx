@@ -11,9 +11,11 @@ interface Props {
   models: ApiModel[] | undefined
 }
 
-export const ModelSelect = ({ model, models, setModel }: Props) => {
+export const ModelSelect = ({ model, models, setModel }: Props) => 
+{
   const { t } = useTranslation()
-  const handleOnChange = (e: unknown): void => {
+  const handleOnChange = (e: unknown): void => 
+{
     const event = e as React.ChangeEvent<HTMLSelectElement>
     const selectedValue = event?.target.value
     if (!selectedValue) return
@@ -26,7 +28,8 @@ export const ModelSelect = ({ model, models, setModel }: Props) => {
   return (
     <VSCodeDropdown onChange={handleOnChange} value={selectedModel}>
       {models && models.length > 0 ? (
-        models.map((model, index) => {
+        models.map((model, index) => 
+{
           return (
             <option value={model.name} key={`${index}`}>
               {getModelShortName(model.name)}

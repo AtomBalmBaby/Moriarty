@@ -40,16 +40,21 @@ import { Backend, STALL, startBackend } from "./support/backend"
 const TOKEN = "shared-token-for-peer-tests"
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const until = async (check: () => boolean, ms = 4_000, what = "condition") => {
+const until = async (check: () => boolean, ms = 4_000, what = "condition") => 
+{
   const deadline = Date.now() + ms
   while (!check() && Date.now() < deadline) await wait(20)
   assert.ok(check(), `${what} not met in time`)
 }
 
-const expectKind = async (run: () => Promise<unknown>, kind: string): Promise<InferenceError> => {
-  try {
+const expectKind = async (run: () => Promise<unknown>, kind: string): Promise<InferenceError> => 
+{
+  try 
+{
     await run()
-  } catch (error) {
+  }
+ catch (error) 
+{
     assert.ok(isInferenceError(error), `expected an InferenceError, got ${String(error)}`)
     assert.strictEqual(error.kind, kind, error.message)
     return error
@@ -75,7 +80,8 @@ interface Harness {
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-peers-test-"))
 let harnessCount = 0
 
-const startHarness = async (backendPort: number, options: { pingIntervalMs?: number; helloTimeoutMs?: number; maxActiveRequests?: number } = {}): Promise<Harness> => {
+const startHarness = async (backendPort: number, options: { pingIntervalMs?: number; helloTimeoutMs?: number; maxActiveRequests?: number } = {}): Promise<Harness> => 
+{
   const dir = path.join(scratch, `h${harnessCount++}`)
   fs.mkdirSync(dir, { recursive: true })
   const lines: string[] = []
@@ -105,7 +111,8 @@ const startHarness = async (backendPort: number, options: { pingIntervalMs?: num
     log,
     wanted: () => ["backend-coder:7b", "backend-embed"],
     configured: () => true,
-    keyActive: (name) => {
+    keyActive: (name) => 
+{
       keys.reload()
       return keys.active().some((record) => record.name === name)
     },
@@ -128,7 +135,8 @@ const startHarness = async (backendPort: number, options: { pingIntervalMs?: num
     key,
     usageDir: config.usage.dir,
     lines,
-    stop: async () => {
+    stop: async () => 
+{
       await server.stop()
       await usage.stop()
     }
@@ -140,16 +148,20 @@ const startHarness = async (backendPort: number, options: { pingIntervalMs?: num
 /* -------------------------------------------------------------------------- */
 
 /** A provider that never answers until cancelled: a peer whose server hangs. */
-class HangingProvider implements InferenceProvider {
+class HangingProvider implements InferenceProvider 
+{
   public readonly id = "hanging"
   public aborted = 0
-  capabilities(): InferenceCapability[] {
+  capabilities(): InferenceCapability[] 
+{
     return ["fim", "chat", "embeddings"]
   }
-  async models() {
+  async models() 
+{
     return [{ id: "backend-coder:7b", name: "backend-coder:7b", capabilities: this.capabilities() }]
   }
-  async *fim(_request: FimRequest, options?: { signal?: AbortSignal }) {
+  async *fim(_request: FimRequest, options?: { signal?: AbortSignal }) 
+{
     await new Promise<void>((resolve) => options?.signal?.addEventListener("abort", () => resolve(), { once: true }))
     this.aborted++
     yield { text: "" }
@@ -161,7 +173,8 @@ const sharerFor = (
   name: string,
   backendPort: number,
   extra: { models?: string[]; slots?: number; provider?: InferenceProvider; machine?: string } = {}
-): Sharer => {
+): Sharer => 
+{
   const models = extra.models ?? ["backend-coder:7b", "backend-embed"]
   const endpoint = { provider: API_PROVIDERS.Ollama, apiHostname: "127.0.0.1", apiPort: backendPort }
   return new Sharer({
@@ -182,7 +195,8 @@ const sharerFor = (
   })
 }
 
-const online = async (sharer: Sharer) => {
+const online = async (sharer: Sharer) => 
+{
   await sharer.start()
   await until(() => sharer.state === "online", 4_000, `${sharer.status().error ?? "online"}`)
 }
@@ -205,33 +219,39 @@ const fimRequest = (prompt = "def add(a, b):"): FimRequest => ({ model: "coder",
 
 /* -------------------------------------------------------------------------- */
 
-suite("Gateway: teammates' computers as a backend", function () {
+suite("Gateway: teammates' computers as a backend", function () 
+{
   this.timeout(30_000)
 
   let backend: Backend
   let harness: Harness
   const sharers: Sharer[] = []
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     backend = await startBackend()
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await backend.close()
     providerRegistry.unregister("hanging-kind")
   })
 
-  setup(async () => {
+  setup(async () => 
+{
     backend.requests.length = 0
     harness = await startHarness(backend.port, { pingIntervalMs: 300, helloTimeoutMs: 400 })
   })
 
-  teardown(async () => {
+  teardown(async () => 
+{
     for (const sharer of sharers.splice(0)) sharer.stop()
     await harness.stop()
   })
 
-  test("with nobody sharing, the pool's aliases fail with provider-unavailable and status says so", async () => {
+  test("with nobody sharing, the pool's aliases fail with provider-unavailable and status says so", async () => 
+{
     const failure = await expectKind(() => readText(requester(harness, "alice").fim(fimRequest())), "provider-unavailable")
     assert.match(failure.message, /No teammate is sharing backend-coder:7b/)
     const status = await new RemoteInferenceProvider({ baseUrl: harness.url, token: harness.key.alice }).status()
@@ -242,7 +262,8 @@ suite("Gateway: teammates' computers as a backend", function () {
     assert.deepStrictEqual(team.policy?.peers, ["coder", "embed"])
   })
 
-  test("FIM, chat and embeddings flow through a sharer, and usage names who served", async () => {
+  test("FIM, chat and embeddings flow through a sharer, and usage names who served", async () => 
+{
     const alice = sharerFor(harness, "alice", backend.port)
     sharers.push(alice)
     await online(alice)
@@ -269,13 +290,15 @@ suite("Gateway: teammates' computers as a backend", function () {
     assert.strictEqual(status.backends.find((b) => b.provider === "pool")?.peers, 1)
   })
 
-  test("a tool conversation runs on a sharer: tools go out, the model's calls come back", async () => {
+  test("a tool conversation runs on a sharer: tools go out, the model's calls come back", async () => 
+{
     const alice = sharerFor(harness, "alice", backend.port)
     sharers.push(alice)
     await online(alice)
     const tools = [{ name: "read_file", description: "Reads a file.", parameters: { type: "object", properties: { path: { type: "string" } } } }]
     const calls: unknown[] = []
-    for await (const chunk of requester(harness, "bob", "chat").chat({ model: "coder", messages: [{ role: "user", content: "read it" }], tools })) {
+    for await (const chunk of requester(harness, "bob", "chat").chat({ model: "coder", messages: [{ role: "user", content: "read it" }], tools })) 
+{
       calls.push(...(chunk.toolCalls ?? []))
     }
     assert.deepStrictEqual(calls, [{ id: "call_a", name: "read_file", arguments: "{\"path\":\"src/a.ts\"}" }])
@@ -283,7 +306,8 @@ suite("Gateway: teammates' computers as a backend", function () {
     assert.strictEqual(sent[0].function.name, "read_file", "the sharer's own server was offered the tools")
   })
 
-  test("a sharer from before tool calls is not sent one: the refusal names tools, and plain chat still reaches it", async () => {
+  test("a sharer from before tool calls is not sent one: the refusal names tools, and plain chat still reaches it", async () => 
+{
     const raw = await dialWebSocket(`${harness.url}/twinny/v1/peers`, { Authorization: `Bearer ${harness.key.alice}` })
     const frames: string[] = []
     raw.on("message", (text) => frames.push(text))
@@ -303,7 +327,8 @@ suite("Gateway: teammates' computers as a backend", function () {
     await plain
   })
 
-  test("the least-loaded peer is chosen; every slot busy is rate-limited, not queued", async () => {
+  test("the least-loaded peer is chosen; every slot busy is rate-limited, not queued", async () => 
+{
     const alice = sharerFor(harness, "alice", backend.port, { slots: 1 })
     const bob = sharerFor(harness, "bob", backend.port, { slots: 1 })
     sharers.push(alice, bob)
@@ -326,7 +351,8 @@ suite("Gateway: teammates' computers as a backend", function () {
     await until(() => backend.requests.every((r) => r.cancelled), 4_000, "cancel reached the sharers")
   })
 
-  test("a requester cancelling reaches the sharer's local server", async () => {
+  test("a requester cancelling reaches the sharer's local server", async () => 
+{
     const alice = sharerFor(harness, "alice", backend.port)
     sharers.push(alice)
     await online(alice)
@@ -339,7 +365,8 @@ suite("Gateway: teammates' computers as a backend", function () {
     await until(() => harness.peers.snapshot()[0].inflight === 0)
   })
 
-  test("a sharer lost mid-stream ends the request with provider-unavailable", async () => {
+  test("a sharer lost mid-stream ends the request with provider-unavailable", async () => 
+{
     const alice = sharerFor(harness, "alice", backend.port)
     sharers.push(alice)
     await online(alice)
@@ -351,7 +378,8 @@ suite("Gateway: teammates' computers as a backend", function () {
     await until(() => harness.peers.online() === 0)
   })
 
-  test("a sharer lost before its first chunk is replaced by another once", async () => {
+  test("a sharer lost before its first chunk is replaced by another once", async () => 
+{
     const hanging = new HangingProvider()
     providerRegistry.register("hanging-kind", { id: "hanging-kind", create: () => hanging })
     const stuck = sharerFor(harness, "alice", backend.port, { provider: hanging, models: ["backend-coder:7b"] })
@@ -368,7 +396,8 @@ suite("Gateway: teammates' computers as a backend", function () {
     assert.strictEqual(backend.requests.length, 1)
   })
 
-  test("a model the sharer did not announce is never sent to it", async () => {
+  test("a model the sharer did not announce is never sent to it", async () => 
+{
     const alice = sharerFor(harness, "alice", backend.port, { models: ["backend-coder:7b"] })
     sharers.push(alice)
     await online(alice)
@@ -377,31 +406,40 @@ suite("Gateway: teammates' computers as a backend", function () {
     assert.strictEqual(backend.requests.length, 0)
   })
 
-  test("the shared token cannot share; a bad key and a wrong path are refused at the handshake", async () => {
+  test("the shared token cannot share; a bad key and a wrong path are refused at the handshake", async () => 
+{
     for (const [token, status] of [
       [TOKEN, 403],
       ["tsk_00000000_" + "0".repeat(64), 401],
       ["", 401]
-    ] as const) {
-      try {
+    ] as const) 
+{
+      try 
+{
         await dialWebSocket(`${harness.url}/twinny/v1/peers`, token ? { Authorization: `Bearer ${token}` } : {})
         assert.fail("expected a refusal")
-      } catch (error) {
+      }
+ catch (error) 
+{
         assert.ok(error instanceof WebSocketHandshakeError, String(error))
         assert.strictEqual(error.status, status)
       }
     }
-    try {
+    try 
+{
       await dialWebSocket(`${harness.url}/twinny/v1/elsewhere`, { Authorization: `Bearer ${harness.key.alice}` })
       assert.fail("expected a refusal")
-    } catch (error) {
+    }
+ catch (error) 
+{
       assert.ok(error instanceof WebSocketHandshakeError)
       assert.strictEqual(error.status, 404)
     }
     assert.strictEqual(harness.peers.online(), 0)
   })
 
-  test("no hello in time, and junk frames, close the socket with a protocol error", async () => {
+  test("no hello in time, and junk frames, close the socket with a protocol error", async () => 
+{
     const silent = await dialWebSocket(`${harness.url}/twinny/v1/peers`, { Authorization: `Bearer ${harness.key.alice}` })
     const closed = new Promise<number>((resolve) => silent.once("close", (code) => resolve(code)))
     assert.strictEqual(await closed, PEER_CLOSE.protocol)
@@ -422,7 +460,8 @@ suite("Gateway: teammates' computers as a backend", function () {
     assert.strictEqual(harness.peers.online(), 0)
   })
 
-  test("a revoked key is closed with 4001 and the sharer does not come back", async () => {
+  test("a revoked key is closed with 4001 and the sharer does not come back", async () => 
+{
     const alice = sharerFor(harness, "alice", backend.port)
     sharers.push(alice)
     await online(alice)
@@ -435,7 +474,8 @@ suite("Gateway: teammates' computers as a backend", function () {
     assert.ok(harness.lines.some((line) => /event=peer\.disconnected .*code=4001/.test(line)))
   })
 
-  test("the admin API lists peers and can disconnect one; the sharer reconnects", async () => {
+  test("the admin API lists peers and can disconnect one; the sharer reconnects", async () => 
+{
     const alice = sharerFor(harness, "alice", backend.port)
     sharers.push(alice)
     await online(alice)
@@ -457,7 +497,8 @@ suite("Gateway: teammates' computers as a backend", function () {
     assert.notStrictEqual(harness.peers.snapshot()[0].id, listed.peers[0].id)
   })
 
-  test("a sharer whose local server is down is degraded and the request fails with provider-unavailable", async () => {
+  test("a sharer whose local server is down is degraded and the request fails with provider-unavailable", async () => 
+{
     const dead = await startBackend()
     await dead.close()
     const alice = sharerFor(harness, "alice", dead.port)
@@ -468,7 +509,8 @@ suite("Gateway: teammates' computers as a backend", function () {
     assert.strictEqual(alice.status().backendOk, false)
   })
 
-  test("the pool's models are the union of what peers offer; an unrelated alias still goes direct", async () => {
+  test("the pool's models are the union of what peers offer; an unrelated alias still goes direct", async () => 
+{
     const alice = sharerFor(harness, "alice", backend.port, { models: ["backend-coder:7b"] })
     const bob = sharerFor(harness, "bob", backend.port, { models: ["backend-embed", "other"] })
     sharers.push(alice, bob)
@@ -481,7 +523,8 @@ suite("Gateway: teammates' computers as a backend", function () {
     assert.strictEqual(records.find((r) => r.alias === "direct")?.peer, undefined)
   })
 
-  test("stopping the gateway closes peers with 1001 after their jobs finish", async () => {
+  test("stopping the gateway closes peers with 1001 after their jobs finish", async () => 
+{
     const alice = sharerFor(harness, "alice", backend.port)
     sharers.push(alice)
     await online(alice)
@@ -498,7 +541,8 @@ suite("Gateway: teammates' computers as a backend", function () {
     assert.match(alice.status().error ?? "", /stopping|dropped|closed|ECONNREFUSED/)
   })
 
-  test("a raw peer that does not answer pings is dropped and its jobs fail", async () => {
+  test("a raw peer that does not answer pings is dropped and its jobs fail", async () => 
+{
     const raw = await dialWebSocket(`${harness.url}/twinny/v1/peers`, { Authorization: `Bearer ${harness.key.alice}` })
     const frames: string[] = []
     raw.on("message", (text) => frames.push(text))

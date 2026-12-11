@@ -31,7 +31,8 @@ export const agentPolicyIsEmpty = (agent: TeamAgentPolicy | undefined): boolean 
 const MAX_PATHS_NAMED = 5
 
 /** The agent rules in sentences, for consent screens and the banner. */
-export const describeAgentPolicy = (agent: TeamAgentPolicy | undefined): string[] => {
+export const describeAgentPolicy = (agent: TeamAgentPolicy | undefined): string[] => 
+{
   if (!agent) return []
   if (agent.off) return ["Agent mode is off: the chat cannot read or change your workspace."]
   const lines: string[] = []
@@ -40,7 +41,8 @@ export const describeAgentPolicy = (agent: TeamAgentPolicy | undefined): string[
   if (agent.edits === "review") lines.push("Every change agent mode makes waits for your review.")
   if (agent.mcp === "off" && agent.commands !== "off") lines.push("Agent mode uses no MCP servers.")
   const paths = agent.blockedPaths ?? []
-  if (paths.length) {
+  if (paths.length) 
+{
     const named = paths.slice(0, MAX_PATHS_NAMED).join(", ")
     const more = paths.length > MAX_PATHS_NAMED ? ` and ${paths.length - MAX_PATHS_NAMED} more` : ""
     lines.push(`Agent mode cannot read or change ${named}${more}.`)
@@ -61,12 +63,15 @@ export const describePooling = (aliases: string[] | undefined): string | undefin
     : undefined
 
 /** One line per rule, for consent screens and the providers tab. */
-export const describePolicy = (policy: TeamPolicy): string[] => {
+export const describePolicy = (policy: TeamPolicy): string[] => 
+{
   const lines: string[] = []
-  if (policy.teamOnly) {
+  if (policy.teamOnly) 
+{
     lines.push("Only the team gateway may be used: no other providers can be added or made active.")
   }
-  if (policy.lockDefaults) {
+  if (policy.lockDefaults) 
+{
     lines.push("The team's default models stay active for chat, autocomplete and embeddings.")
   }
   const recording = describeRecording(policy.recording)
@@ -82,7 +87,8 @@ let currentPolicy: TeamPolicy | undefined
 let currentState: TeamPolicyState | undefined
 
 /** What the extension applies right now: set by the team connection whenever the policy loads or goes. */
-export const rememberTeamPolicy = (policy: TeamPolicy | undefined, state?: TeamPolicyState): void => {
+export const rememberTeamPolicy = (policy: TeamPolicy | undefined, state?: TeamPolicyState): void => 
+{
   currentPolicy = policy && !policyIsEmpty(policy) ? policy : undefined
   currentState = state
 }
@@ -111,15 +117,18 @@ export const policyRefusal = (
   action: "add" | "activate",
   provider: TwinnyProvider,
   type?: ProviderType
-): string | undefined => {
+): string | undefined => 
+{
   if (!state) return undefined
   if (provider.id && state.providerIds.includes(provider.id)) return undefined
   const { policy } = state
   const kind = provider.provider
-  if (policy.teamOnly && kind !== API_PROVIDERS.TwinnyRemote) {
+  if (policy.teamOnly && kind !== API_PROVIDERS.TwinnyRemote) 
+{
     return `Your team (${state.url}) does not allow ${kind} providers. Only the team gateway may be used. ${leaveHint}`
   }
-  if (action === "activate" && policy.lockDefaults && type && teamProviderIdFor(state, type)) {
+  if (action === "activate" && policy.lockDefaults && type && teamProviderIdFor(state, type)) 
+{
     return `Your team (${state.url}) keeps its default ${JOB_LABEL[type]} model active. ${leaveHint}`
   }
   return undefined

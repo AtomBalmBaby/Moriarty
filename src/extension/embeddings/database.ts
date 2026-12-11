@@ -77,19 +77,24 @@ const fileFilter = (files: string[]) =>
 let lanceModule: Promise<typeof lancedb> | undefined
 const loadLance = () => (lanceModule ??= import("@lancedb/lancedb"))
 
-export class EmbeddingDatabase {
+export class EmbeddingDatabase 
+{
   private _db: lancedb.Connection | null = null
   private _manifest: IndexManifest | null = null
 
-  constructor(private readonly _dbPath: string) {}
+  constructor(private readonly _dbPath: string) 
+{}
 
-  public async connect() {
+  public async connect() 
+{
     const lance = await loadLance()
     this._db = await lance.connect(this._dbPath)
     // Indexes from before the manifest existed are one table per workspace
     // name; they cannot be updated incrementally, so start over.
-    if (!fs.existsSync(this.manifestPath)) {
-      for (const name of await this._db.tableNames()) {
+    if (!fs.existsSync(this.manifestPath)) 
+{
+      for (const name of await this._db.tableNames()) 
+{
         await this._db.dropTable(name).catch(() => undefined)
       }
     }
@@ -99,25 +104,31 @@ export class EmbeddingDatabase {
   /*  Manifest                                                                 */
   /* ------------------------------------------------------------------------ */
 
-  private get manifestPath() {
+  private get manifestPath() 
+{
     return path.join(this._dbPath, MANIFEST_FILE)
   }
 
-  public get manifest(): IndexManifest {
+  public get manifest(): IndexManifest 
+{
     if (this._manifest) return this._manifest
-    try {
+    try 
+{
       const parsed = JSON.parse(
         fs.readFileSync(this.manifestPath, "utf-8")
       ) as IndexManifest
       this._manifest =
         parsed.version === MANIFEST_VERSION ? parsed : emptyManifest()
-    } catch {
+    }
+ catch 
+{
       this._manifest = emptyManifest()
     }
     return this._manifest
   }
 
-  public async saveManifest(manifest: IndexManifest) {
+  public async saveManifest(manifest: IndexManifest) 
+{
     this._manifest = manifest
     await fs.promises.mkdir(this._dbPath, { recursive: true })
     const tmp = `${this.manifestPath}.tmp`
@@ -126,7 +137,8 @@ export class EmbeddingDatabase {
   }
 
   /** Whether anything has been indexed. */
-  public get hasIndex(): boolean {
+  public get hasIndex(): boolean 
+{
     return Object.keys(this.manifest.files).length > 0
   }
 
@@ -134,7 +146,8 @@ export class EmbeddingDatabase {
   /*  Writes                                                                   */
   /* ------------------------------------------------------------------------ */
 
-  private async table(): Promise<lancedb.Table | undefined> {
+  private async table(): Promise<lancedb.Table | undefined> 
+{
     if (!this._db) return undefined
     const names = await this._db.tableNames()
     if (!names.includes(CHUNK_TABLE)) return undefined
@@ -142,30 +155,39 @@ export class EmbeddingDatabase {
   }
 
   /** Replaces every chunk of the given files with `rows`. */
-  public async replaceFiles(files: string[], rows: ChunkRow[]) {
+  public async replaceFiles(files: string[], rows: ChunkRow[]) 
+{
     if (!this._db) throw new Error("The embedding database is not open.")
     const table = await this.table()
-    if (table && files.length) {
+    if (table && files.length) 
+{
       await table.delete(fileFilter(files))
     }
     if (!rows.length) return
-    if (table) {
+    if (table) 
+{
       await table.add(rows)
-    } else {
+    }
+ else 
+{
       await this._db.createTable(CHUNK_TABLE, rows, { mode: "overwrite" })
     }
   }
 
-  public async removeFiles(files: string[]) {
+  public async removeFiles(files: string[]) 
+{
     if (!files.length) return
     const table = await this.table()
     await table?.delete(fileFilter(files))
   }
 
   /** Drops everything, ready for a rebuild. */
-  public async reset() {
-    if (this._db) {
-      for (const name of await this._db.tableNames()) {
+  public async reset() 
+{
+    if (this._db) 
+{
+      for (const name of await this._db.tableNames()) 
+{
         await this._db.dropTable(name).catch(() => undefined)
       }
     }
@@ -176,7 +198,8 @@ export class EmbeddingDatabase {
    * Builds the keyword index over what was written and compacts the table.
    * Cheap on an unchanged table; run it at the end of every index run.
    */
-  public async finishWrites() {
+  public async finishWrites() 
+{
     const table = await this.table()
     if (!table) return
     await this.ensureTextIndex(table)
@@ -184,7 +207,8 @@ export class EmbeddingDatabase {
   }
 
   /** The BM25 index over `keywords`; built when missing. Returns whether it was. */
-  private async ensureTextIndex(table: lancedb.Table): Promise<boolean> {
+  private async ensureTextIndex(table: lancedb.Table): Promise<boolean> 
+{
     const indices = await table.listIndices()
     if (indices.some((index) => index.columns.includes(KEYWORD_COLUMN))) return false
     const started = Date.now()
@@ -211,15 +235,20 @@ export class EmbeddingDatabase {
   /* ------------------------------------------------------------------------ */
 
   /** Chunks in the store, each counted once however many windows it has. */
-  public async countChunks(): Promise<number> {
-    try {
+  public async countChunks(): Promise<number> 
+{
+    try 
+{
       return (await (await this.table())?.countRows("part = 0")) ?? 0
-    } catch {
+    }
+ catch 
+{
       return 0
     }
   }
 
-  private toCandidates(rows: Record<string, unknown>[]): Candidate[] {
+  private toCandidates(rows: Record<string, unknown>[]): Candidate[] 
+{
     return rows.map((row) => ({
       file: String(row.file),
       content: String(row.content),
@@ -237,22 +266,27 @@ export class EmbeddingDatabase {
     vector: number[],
     limit: number,
     files?: string[]
-  ): Promise<Candidate[]> {
-    try {
+  ): Promise<Candidate[]> 
+{
+    try 
+{
       const table = await this.table()
       if (!table) return []
       let query = table.vectorSearch(vector)
       if (files?.length) query = query.where(fileFilter(files))
       const rows = await query.limit(limit * 2).toArray()
       const seen = new Set<string>()
-      const unique = rows.filter((row) => {
+      const unique = rows.filter((row) => 
+{
         const key = `${row.file}:${row.startLine}-${row.endLine}`
         if (seen.has(key)) return false
         seen.add(key)
         return true
       })
       return this.toCandidates(unique.slice(0, limit))
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.error(`Vector search failed: ${error}`)
       return []
     }
@@ -267,19 +301,25 @@ export class EmbeddingDatabase {
     query: string,
     limit: number,
     files?: string[]
-  ): Promise<Candidate[]> {
+  ): Promise<Candidate[]> 
+{
     if (!query.trim()) return []
-    try {
+    try 
+{
       const table = await this.table()
       if (!table) return []
-      const run = async () => {
+      const run = async () => 
+{
         let search = table.search(query, "fts", KEYWORD_COLUMN)
         search = search.where(files?.length ? `part = 0 AND ${fileFilter(files)}` : "part = 0")
         return this.toCandidates(await search.limit(limit).toArray())
       }
-      try {
+      try 
+{
         return await run()
-      } catch (error) {
+      }
+ catch (error) 
+{
         // An index run that died before its last step leaves rows with no
         // keyword index. Build it now rather than failing every search.
         if (!/no inverted index/i.test(String(error))) throw error
@@ -287,7 +327,9 @@ export class EmbeddingDatabase {
         if (!(await this.ensureTextIndex(table))) throw error
         return await run()
       }
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.error(`Keyword search failed, results come from vector search only: ${error}`)
       return []
     }

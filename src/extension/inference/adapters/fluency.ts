@@ -47,11 +47,13 @@ export const getFluencyProvider = (provider: TwinnyProvider): LLMProvider =>
     : provider.provider) as LLMProvider
 
 /** Strata's OpenAI-compatible endpoint can be configured directly or through the llama.cpp provider. */
-export const isStrataProvider = (provider: TwinnyProvider): boolean => {
+export const isStrataProvider = (provider: TwinnyProvider): boolean => 
+{
   if (
     provider.provider !== API_PROVIDERS.LlamaCpp &&
     !isOpenAICompatibleProvider(provider.provider)
-  ) {
+  ) 
+{
     return false
   }
   return (
@@ -78,7 +80,8 @@ export const strataPrefixForRequest = (
     : undefined
 
 /** Some hosted models refuse `stream: true`; the catalogue says which. */
-export const supportsStreaming = (provider: TwinnyProvider): boolean => {
+export const supportsStreaming = (provider: TwinnyProvider): boolean => 
+{
   const entry = catalogue[provider.provider as keyof typeof catalogue]
   const streaming = entry?.supportsStreaming
   return Array.isArray(streaming)
@@ -94,7 +97,8 @@ export const supportsStreaming = (provider: TwinnyProvider): boolean => {
  * Messages with images keep their parts.
  */
 export const flattenTextContent = (messages: ChatMessage[]): ChatMessage[] =>
-  messages.map((message) => {
+  messages.map((message) => 
+{
     const content = message.content as unknown
     if (!Array.isArray(content) || !content.length) return message
     const parts = content as Array<{ type?: string; text?: string }>
@@ -119,24 +123,30 @@ export const flattenTextContent = (messages: ChatMessage[]): ChatMessage[] =>
  * would fail the same way, so it is wrapped rather than dropped.
  */
 export const parsableToolArguments = (messages: ChatMessage[]): ChatMessage[] =>
-  messages.map((message) => {
+  messages.map((message) => 
+{
     const calls = (
       message as { tool_calls?: Array<{ function?: { arguments?: unknown } }> }
     ).tool_calls
     if (!Array.isArray(calls) || !calls.length) return message
     return {
       ...message,
-      tool_calls: calls.map((call) => {
+      tool_calls: calls.map((call) => 
+{
         const raw =
           typeof call.function?.arguments === "string"
             ? call.function.arguments.trim()
             : ""
         let args = "{}"
-        if (raw) {
-          try {
+        if (raw) 
+{
+          try 
+{
             JSON.parse(raw)
             args = raw
-          } catch {
+          }
+ catch 
+{
             args = JSON.stringify({ input: raw })
           }
         }
@@ -152,10 +162,13 @@ type ChatParameters = Pick<
 
 const llamaCppSchema = (
   schema: Record<string, unknown>
-): Record<string, unknown> => {
-  const clone = (value: unknown): unknown => {
+): Record<string, unknown> => 
+{
+  const clone = (value: unknown): unknown => 
+{
     if (Array.isArray(value)) return value.map(clone)
-    if (value && typeof value === "object") {
+    if (value && typeof value === "object") 
+{
       return Object.fromEntries(
         Object.entries(value as Record<string, unknown>).map(([key, child]) => [key, clone(child)])
       )
@@ -175,7 +188,8 @@ const requiresCompatibilitySystemMessage = (provider: TwinnyProvider) =>
 const maybeWithSystemMessage = (
   provider: TwinnyProvider,
   messages: ChatMessage[]
-): ChatMessage[] => {
+): ChatMessage[] => 
+{
   if (!requiresCompatibilitySystemMessage(provider)) return messages
   if (messages.some((message) => message.role === "system")) return messages
   return [
@@ -187,9 +201,11 @@ const maybeWithSystemMessage = (
 const ensureContentForCompatibility = (
   messages: ChatMessage[]
 ): ChatMessage[] =>
-  messages.map((message) => {
+  messages.map((message) => 
+{
     const copy = { ...message } as ChatMessage
-    if (copy.content === null || copy.content === undefined) {
+    if (copy.content === null || copy.content === undefined) 
+{
       copy.content = ""
     }
     return copy
@@ -199,7 +215,8 @@ const withReasoningHistory = (
   provider: TwinnyProvider,
   messages: ChatMessage[]
 ): ChatMessage[] =>
-  messages.map((message): ChatMessage => {
+  messages.map((message): ChatMessage => 
+{
     if (message.role !== "assistant") return message
     const reasoning = (message as { reasoning?: unknown }).reasoning
     if (
@@ -224,16 +241,21 @@ const requestParameters = (
   provider: TwinnyProvider,
   request: ChatParameters,
   omitReasoningEffort = false
-) => {
+) => 
+{
   let reasoningEffort: TwinnyProvider["reasoningEffort"] | undefined
   if (
     !omitReasoningEffort &&
     !refusedReasoningEffort.has(serverKey(provider)) &&
     supportsReasoningEffort(provider.provider)
-  ) {
-    if (request.think === false && provider.provider === API_PROVIDERS.Ollama) {
+  ) 
+{
+    if (request.think === false && provider.provider === API_PROVIDERS.Ollama) 
+{
       reasoningEffort = "none"
-    } else {
+    }
+ else 
+{
       reasoningEffort = normalizeReasoningEffort(
         provider.provider,
         request.reasoningEffort ?? provider.reasoningEffort
@@ -284,12 +306,15 @@ type ToolCallDelta = {
  * once, the arguments as fragments (Ollama sends each call whole; llama.cpp,
  * vLLM and LM Studio split them).
  */
-const toolCallCollector = () => {
+const toolCallCollector = () => 
+{
   const calls: { id: string; name: string; arguments: string }[] = []
   return {
-    add(deltas: unknown) {
+    add(deltas: unknown) 
+{
       if (!Array.isArray(deltas)) return
-      for (const delta of deltas as ToolCallDelta[]) {
+      for (const delta of deltas as ToolCallDelta[]) 
+{
         const index = delta.index ?? calls.length
         const call = (calls[index] ??= { id: "", name: "", arguments: "" })
         if (delta.id) call.id = delta.id
@@ -298,14 +323,16 @@ const toolCallCollector = () => {
           call.arguments += delta.function.arguments
       }
     },
-    take(): ChatToolCall[] | undefined {
+    take(): ChatToolCall[] | undefined 
+{
       const done = calls
         .filter((call) => call?.name)
         .map((call, i) => ({ ...call, id: call.id || `call_${i}` }))
       calls.length = 0
       return done.length ? done : undefined
     },
-    snapshot(): ChatToolCall[] | undefined {
+    snapshot(): ChatToolCall[] | undefined 
+{
       const prepared = calls
         .filter((call) => call?.name)
         .map((call, i) => ({ ...call, id: call.id || `call_${i}` }))
@@ -323,7 +350,8 @@ const finishReasonOf = (reason: unknown): ChatFinishReason | undefined =>
       : undefined
 
 /** The thinking a reasoning model streams beside its answer, under whichever name the server uses. */
-const reasoningOf = (delta: unknown): string | undefined => {
+const reasoningOf = (delta: unknown): string | undefined => 
+{
   if (!delta || typeof delta !== "object") return undefined
   const part = delta as {
     reasoning?: unknown
@@ -335,7 +363,8 @@ const reasoningOf = (delta: unknown): string | undefined => {
 }
 
 /** Normalize llama.cpp-compatible prompt progress without inventing missing counters. */
-const promptProgressOf = (part: unknown): ChatChunk["promptProgress"] | undefined => {
+const promptProgressOf = (part: unknown): ChatChunk["promptProgress"] | undefined => 
+{
   if (!part || typeof part !== "object") return undefined
   const progress = (part as { prompt_progress?: unknown }).prompt_progress
   if (!progress || typeof progress !== "object") return undefined
@@ -376,9 +405,11 @@ const refusedStreamOptions = new Set<string>()
 /** Servers that rejected `reasoning_effort`; it is not sent to them again. */
 const refusedReasoningEffort = new Set<string>()
 
-const rejectedReasoningEffort = (error: unknown) => {
+const rejectedReasoningEffort = (error: unknown) => 
+{
   const text = error instanceof Error ? error.message : String(error)
-  if (/reasoning_effort|reasoning effort|unsupported.*reasoning|unknown.*reasoning|invalid.*reasoning/i.test(text)) {
+  if (/reasoning_effort|reasoning effort|unsupported.*reasoning|unknown.*reasoning|invalid.*reasoning/i.test(text)) 
+{
     return true
   }
   const status = (error as { status?: number })?.status
@@ -401,7 +432,8 @@ const llamaCppChat = async function* (
   config: TwinnyProvider,
   request: ChatRequest,
   options?: InferenceOptions
-): AsyncGenerator<ChatChunk> {
+): AsyncGenerator<ChatChunk> 
+{
   const trace = createInferenceTrace(options?.trace)
   const origin = getProviderOrigin({
     ...config,
@@ -411,8 +443,10 @@ const llamaCppChat = async function* (
   const url = `${origin}${basePath}/chat/completions`
   let attempt = 0
 
-  for (;;) {
-    if (options?.signal?.aborted) {
+  for (;;) 
+{
+    if (options?.signal?.aborted) 
+{
       inferenceEvent(
         "request.cancelled_before_dispatch",
         {
@@ -433,7 +467,8 @@ const llamaCppChat = async function* (
       Object.entries(body).filter(([key]) => key !== "provider")
     )
     reportSerializedProviderBoundary(attemptTrace, wireBody)
-    try {
+    try 
+{
       const lines = streamJsonLines({
         url,
         headers: {
@@ -448,7 +483,8 @@ const llamaCppChat = async function* (
         model: config.modelName
       })
       const toolCalls = toolCallCollector()
-      for await (const part of lines) {
+      for await (const part of lines) 
+{
         const promptProgress = promptProgressOf(part)
         const choice = part.choices?.[0] as unknown as
           | {
@@ -478,19 +514,24 @@ const llamaCppChat = async function* (
       const unfinished = toolCalls.take()
       if (unfinished) yield { content: "", toolCalls: unfinished }
       return
-    } catch (error) {
+    }
+ catch (error) 
+{
       const message = error instanceof Error ? error.message : String(error)
-      if (options?.signal?.aborted) {
+      if (options?.signal?.aborted) 
+{
         throw error
       }
-      if (error instanceof Error && error.name === "TimeoutError") {
+      if (error instanceof Error && error.name === "TimeoutError") 
+{
         throw error
       }
       if (
         attempt === 1 &&
         "stream_options" in body &&
         /stream_options|include_usage/i.test(message)
-      ) {
+      ) 
+{
         refusedStreamOptions.add(serverKey(config))
         inferenceEvent("http_attempt.retry_decision", {
           operation_id: trace.operationId,
@@ -521,7 +562,8 @@ const startSdkAttempt = (
   request: ChatRequest,
   attemptNumber: number,
   signal?: AbortSignal
-) => {
+) => 
+{
   const attemptId = createInferenceAttemptId()
   const started = performance.now()
   const endpoint = trace.endpoint ?? "sdk-managed"
@@ -546,7 +588,8 @@ const startSdkAttempt = (
   })
   let terminal = false
   let onAbort: () => void = () => undefined
-  const finish = (state: string, error?: unknown) => {
+  const finish = (state: string, error?: unknown) => 
+{
     if (terminal) return
     terminal = true
     signal?.removeEventListener("abort", onAbort)
@@ -580,7 +623,8 @@ const startSdkAttempt = (
       state === "failed" ? "warn" : "debug"
     )
   }
-  onAbort = () => {
+  onAbort = () => 
+{
     inferenceEvent(
       "provider_attempt.cancellation_requested",
       {
@@ -613,7 +657,8 @@ const startSdkAttempt = (
  * cache on their own or not at all, and plain chats are too short-lived to
  * be worth the write.
  */
-const withCacheBreakpoints = (messages: ChatMessage[]): ChatMessage[] => {
+const withCacheBreakpoints = (messages: ChatMessage[]): ChatMessage[] => 
+{
   const system = messages.findIndex((message) => message.role === "system")
   const result = messages
     .map((message) => message.role as string)
@@ -628,11 +673,13 @@ const withCacheBreakpoints = (messages: ChatMessage[]): ChatMessage[] => {
 
 const serializedBoundaryPrevious = new Map<string, unknown>()
 
-const serializedFingerprint = (value: unknown): string => {
+const serializedFingerprint = (value: unknown): string => 
+{
   const text = JSON.stringify(value)
   let hash1 = 0x811c9dc5
   let hash2 = 0x9e3779b9
-  for (let i = 0; i < text.length; i++) {
+  for (let i = 0; i < text.length; i++) 
+{
     const code = text.charCodeAt(i)
     hash1 = Math.imul(hash1 ^ code, 0x01000193)
     hash2 = Math.imul(hash2 ^ code, 0x85ebca6b)
@@ -646,7 +693,8 @@ const serializedRecord = (body: unknown): Record<string, unknown> =>
     : {}
 
 export const firstSerializedDifference = (previous: unknown, current: unknown):
-  { field?: string; messageIndex?: number; role?: string; unchangedPrefix: number } => {
+  { field?: string; messageIndex?: number; role?: string; unchangedPrefix: number } => 
+{
   const prior = serializedRecord(previous)
   const next = serializedRecord(current)
   const priorMessages = Array.isArray(prior.messages) ? prior.messages as unknown[] : []
@@ -657,10 +705,12 @@ export const firstSerializedDifference = (previous: unknown, current: unknown):
   let field: string | undefined
 
   const messageCount = Math.min(priorMessages.length, nextMessages.length)
-  for (let index = 0; index < messageCount; index++) {
+  for (let index = 0; index < messageCount; index++) 
+{
     const before = serializedRecord(priorMessages[index])
     const after = serializedRecord(nextMessages[index])
-    if (JSON.stringify(before) !== JSON.stringify(after)) {
+    if (JSON.stringify(before) !== JSON.stringify(after)) 
+{
       messageIndex = index
       role = typeof after.role === "string" ? after.role : typeof before.role === "string" ? before.role : undefined
       const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
@@ -670,7 +720,8 @@ export const firstSerializedDifference = (previous: unknown, current: unknown):
     }
     unchangedPrefix = index + 1
   }
-  if (messageIndex === undefined && priorMessages.length !== nextMessages.length) {
+  if (messageIndex === undefined && priorMessages.length !== nextMessages.length) 
+{
     messageIndex = messageCount
     const after = serializedRecord(nextMessages[messageCount])
     const before = serializedRecord(priorMessages[messageCount])
@@ -678,7 +729,8 @@ export const firstSerializedDifference = (previous: unknown, current: unknown):
     field = `messages[${messageCount}]`
   }
 
-  if (field === undefined) {
+  if (field === undefined) 
+{
     const keys = [...new Set([...Object.keys(prior), ...Object.keys(next)])]
       .filter((key) => key !== "provider")
     field = keys.find((key) => JSON.stringify(prior[key]) !== JSON.stringify(next[key]))
@@ -689,7 +741,8 @@ export const firstSerializedDifference = (previous: unknown, current: unknown):
 const reportSerializedProviderBoundary = (
   trace: { operationId: string; requestId: string; toolLoopStep?: number },
   body: unknown
-): void => {
+): void => 
+{
   const wireBody = serializedRecord(body)
   const { provider: _provider, ...serialized } = wireBody
   void _provider
@@ -723,21 +776,26 @@ const reportSerializedProviderBoundary = (
     reconstructsExistingContent: previous !== undefined && !appendOnly,
     distinction: "provider_bound_serialized_request"
   }
-  if (diagnosticCategoryEnabled("prompts")) {
+  if (diagnosticCategoryEnabled("prompts")) 
+{
     diagnosticEvent("prompts", "provider.prompt_continuity.serialized", {
       operationId: trace.operationId,
       requestId: trace.requestId,
       step: trace.toolLoopStep
     }, data)
   }
-  if (diagnosticCategoryEnabled("prompts")) {
-    if (appendOnly || previous === undefined) {
+  if (diagnosticCategoryEnabled("prompts")) 
+{
+    if (appendOnly || previous === undefined) 
+{
       logger.debug(
         `[PromptContinuity] operation=${trace.operationId} request=${trace.requestId} step=${trace.toolLoopStep ?? 0} ` +
         `appendOnly=${appendOnly ? "true" : "false"} unchangedMessages=${difference.unchangedPrefix} ` +
         `firstDiff=${difference.field ?? "none"} fingerprint=${serializedFingerprint(current)}`
       )
-    } else {
+    }
+ else 
+{
       logger.debug(
         `[PromptContinuity] operation=${trace.operationId} request=${trace.requestId} step=${trace.toolLoopStep ?? 0} ` +
         `appendOnly=false reconstruct=true unchangedMessages=${difference.unchangedPrefix} ` +
@@ -745,7 +803,8 @@ const reportSerializedProviderBoundary = (
       )
     }
   }
-  if (serializedBoundaryPrevious.size >= 128) {
+  if (serializedBoundaryPrevious.size >= 128) 
+{
     serializedBoundaryPrevious.delete(serializedBoundaryPrevious.keys().next().value as string)
   }
   serializedBoundaryPrevious.set(trace.operationId, current)
@@ -760,7 +819,8 @@ export const buildStreamingRequest = (
   messages: ChatMessage[],
   parameters: ChatParameters = {},
   omitReasoningEffort = false
-): CompletionStreaming<LLMProvider> => {
+): CompletionStreaming<LLMProvider> => 
+{
   const flat = ensureContentForCompatibility(
     parsableToolArguments(flattenTextContent(messages))
   )
@@ -794,7 +854,8 @@ export const buildBlockingRequest = (
   messages: ChatMessage[],
   parameters: ChatParameters = {},
   omitReasoningEffort = false
-): CompletionNonStreaming<LLMProvider> => {
+): CompletionNonStreaming<LLMProvider> => 
+{
   const prepared = withReasoningHistory(
     provider,
     maybeWithSystemMessage(
@@ -824,7 +885,8 @@ export const buildBlockingRequest = (
  * (OpenRouter). Models it does not list yet are tried as well; the tool
  * loop falls back to text when one refuses.
  */
-export const hostedTakesTools = (providerKind: string): boolean => {
+export const hostedTakesTools = (providerKind: string): boolean => 
+{
   const entry = catalogue[providerKind as keyof typeof catalogue] as
     { supportsToolCalls?: boolean | readonly string[] } | undefined
   const tools = entry?.supportsToolCalls
@@ -841,7 +903,8 @@ export async function* fluencyChat(
   config: TwinnyProvider,
   request: ChatRequest,
   options?: InferenceOptions
-): AsyncGenerator<ChatChunk> {
+): AsyncGenerator<ChatChunk> 
+{
   const messages = request.messages
   const directPromptProgress =
     config.provider === API_PROVIDERS.LlamaCpp ||
@@ -853,12 +916,14 @@ export async function* fluencyChat(
         /strata/i.test(config.apiHostname ?? "")
       )
     )
-  if (directPromptProgress) {
+  if (directPromptProgress) 
+{
     yield* llamaCppChat(config, request, options)
     return
   }
   const trace = createInferenceTrace(options?.trace)
-  if (supportsStreaming(config)) {
+  if (supportsStreaming(config)) 
+{
     const body = buildStreamingRequest(config, messages, request)
     reportSerializedProviderBoundary(trace, Object.fromEntries(
       Object.entries(body).filter(([key]) => key !== "provider")
@@ -875,7 +940,8 @@ export async function* fluencyChat(
     }, { provider: config.provider, model: body.model, payload: body })
     logRequest(`${config.provider}/chat.completions (stream)`, body)
     let attemptNumber = 1
-    if (options?.signal?.aborted) {
+    if (options?.signal?.aborted) 
+{
       throw new DOMException("The request was cancelled.", "AbortError")
     }
     let attempt = startSdkAttempt(
@@ -886,16 +952,21 @@ export async function* fluencyChat(
       options?.signal
     )
     let parts: Awaited<ReturnType<typeof client.chat.completions.create>>
-    try {
+    try 
+{
       parts = await client.chat.completions.create(body)
-    } catch (error) {
-      if (options?.signal?.aborted) {
+    }
+ catch (error) 
+{
+      if (options?.signal?.aborted) 
+{
         attempt.finish("cancelled", error)
         throw error
       }
       const askedReasoningEffort = "reasoning_effort" in body
       const rejection = rejectedReasoningEffort(error)
-      if (askedReasoningEffort && rejection) {
+      if (askedReasoningEffort && rejection) 
+{
         attempt.finish("retrying-compatibility", error)
         refusedReasoningEffort.add(serverKey(config))
         attemptNumber++
@@ -907,7 +978,8 @@ export async function* fluencyChat(
           reason: "reasoning-effort-unsupported",
           retry_bounded: true
         })
-        if (options?.signal?.aborted) {
+        if (options?.signal?.aborted) 
+{
           throw new DOMException("The request was cancelled.", "AbortError")
         }
         attempt = startSdkAttempt(
@@ -917,18 +989,23 @@ export async function* fluencyChat(
           attemptNumber,
           options?.signal
         )
-        try {
+        try 
+{
           parts = await client.chat.completions.create(
             buildStreamingRequest(config, messages, request, true)
           )
-        } catch (retryError) {
+        }
+ catch (retryError) 
+{
           attempt.finish(
             options?.signal?.aborted ? "cancelled" : "failed",
             retryError
           )
           throw retryError
         }
-      } else {
+      }
+ else 
+{
         // A strict server that does not know `stream_options` says so by
         // name; it is asked again without, and not asked for counts again.
         const asked = "stream_options" in body
@@ -937,7 +1014,8 @@ export async function* fluencyChat(
           !/stream_options|include_usage/i.test(
             error instanceof Error ? error.message : String(error)
           )
-        ) {
+        ) 
+{
           attempt.finish(options?.signal?.aborted ? "cancelled" : "failed", error)
           throw error
         }
@@ -952,7 +1030,8 @@ export async function* fluencyChat(
           reason: "stream-options-unsupported",
           retry_bounded: true
         })
-        if (options?.signal?.aborted) {
+        if (options?.signal?.aborted) 
+{
           throw new DOMException("The request was cancelled.", "AbortError")
         }
         attempt = startSdkAttempt(
@@ -962,11 +1041,13 @@ export async function* fluencyChat(
           attemptNumber,
           options?.signal
         )
-        try {
+        try 
+{
           parts = await client.chat.completions.create(
             buildStreamingRequest(config, messages, request)
           )
-          if (options?.signal?.aborted) {
+          if (options?.signal?.aborted) 
+{
             inferenceEvent(
               "provider_attempt.late_response",
               {
@@ -979,7 +1060,9 @@ export async function* fluencyChat(
             )
             return
           }
-        } catch (retryError) {
+        }
+ catch (retryError) 
+{
           attempt.finish(
             options?.signal?.aborted ? "cancelled" : "failed",
             retryError
@@ -988,7 +1071,8 @@ export async function* fluencyChat(
         }
       }
     }
-    if (options?.signal?.aborted) {
+    if (options?.signal?.aborted) 
+{
       inferenceEvent(
         "provider_attempt.late_response",
         {
@@ -1005,14 +1089,17 @@ export async function* fluencyChat(
     const toolCalls = toolCallCollector()
     let firstChunk = true
     let terminalState = "completed"
-    try {
-      for await (const part of parts) {
+    try 
+{
+      for await (const part of parts) 
+{
         diagnosticEvent("transport", "provider.raw_event", {
           operationId: trace.operationId,
           requestId: trace.requestId,
           step: trace.toolLoopStep
         }, { part })
-        if (options?.signal?.aborted) {
+        if (options?.signal?.aborted) 
+{
           inferenceEvent(
             "provider_attempt.late_stream_chunk",
             {
@@ -1026,7 +1113,8 @@ export async function* fluencyChat(
           terminalState = "cancelled"
           break
         }
-        if (firstChunk) {
+        if (firstChunk) 
+{
           firstChunk = false
           inferenceEvent("provider_attempt.first_chunk", {
             operation_id: trace.operationId,
@@ -1090,26 +1178,33 @@ export async function* fluencyChat(
       // A server that ends the stream without a finish reason still made its calls.
       const unfinished = toolCalls.take()
       if (unfinished) yield { content: "", toolCalls: unfinished }
-    } catch (error) {
+    }
+ catch (error) 
+{
       terminalState = options?.signal?.aborted ? "cancelled" : "failed"
       attempt.finish(terminalState, error)
       throw error
-    } finally {
+    }
+ finally 
+{
       attempt.finish(terminalState)
     }
     return
   }
   const body = buildBlockingRequest(config, messages, request)
   logRequest(`${config.provider}/chat.completions`, body)
-  if (options?.signal?.aborted) {
+  if (options?.signal?.aborted) 
+{
     throw new DOMException("The request was cancelled.", "AbortError")
   }
   let attemptNumber = 1
   let attempt = startSdkAttempt(trace, config, request, attemptNumber, options?.signal)
   let result: Awaited<ReturnType<typeof client.chat.completions.create>>
-  try {
+  try 
+{
     result = await client.chat.completions.create(body)
-    if (options?.signal?.aborted) {
+    if (options?.signal?.aborted) 
+{
       inferenceEvent(
         "provider_attempt.late_response",
         {
@@ -1124,13 +1219,16 @@ export async function* fluencyChat(
       throw new DOMException("The request was cancelled.", "AbortError")
     }
     attempt.finish("completed")
-  } catch (error) {
+  }
+ catch (error) 
+{
     const rejection = rejectedReasoningEffort(error)
     if (
       options?.signal?.aborted ||
       !("reasoning_effort" in body) ||
       !rejection
-    ) {
+    ) 
+{
       attempt.finish(options?.signal?.aborted ? "cancelled" : "failed", error)
       throw error
     }
@@ -1145,20 +1243,25 @@ export async function* fluencyChat(
       reason: "reasoning-effort-unsupported",
       retry_bounded: true
     })
-    if (options?.signal?.aborted) {
+    if (options?.signal?.aborted) 
+{
       throw new DOMException("The request was cancelled.", "AbortError")
     }
     attempt = startSdkAttempt(trace, config, request, attemptNumber, options?.signal)
-    try {
+    try 
+{
       result = await client.chat.completions.create(
         buildBlockingRequest(config, messages, request, true)
       )
-      if (options?.signal?.aborted) {
+      if (options?.signal?.aborted) 
+{
         attempt.finish("cancelled")
         throw new DOMException("The request was cancelled.", "AbortError")
       }
       attempt.finish("completed")
-    } catch (retryError) {
+    }
+ catch (retryError) 
+{
       attempt.finish(options?.signal?.aborted ? "cancelled" : "failed", retryError)
       throw retryError
     }
@@ -1191,7 +1294,8 @@ export async function* fluencyChat(
 }
 
 /** What fluency.js knows a hosted API serves, for the model dropdown. */
-export const hostedModels = (providerId: string): InferenceModel[] => {
+export const hostedModels = (providerId: string): InferenceModel[] => 
+{
   // The catalogue types `models` as a tuple per provider, or `true` for the
   // open-ended ones (OpenRouter); only the tuples are listable.
   const entry = (catalogue as unknown as Record<string, { models?: unknown }>)[

@@ -35,7 +35,8 @@ export interface GitAnswer {
 }
 
 export const runGitInRepository = (cwd: string, args: string[], env?: NodeJS.ProcessEnv) =>
-  new Promise<GitAnswer>((resolve) => {
+  new Promise<GitAnswer>((resolve) => 
+{
     const child = execFile(
       "git",
       ["-c", "core.quotepath=false", ...args],
@@ -49,7 +50,8 @@ export const runGitInRepository = (cwd: string, args: string[], env?: NodeJS.Pro
 export interface RepositoryLocation { top: string; gitDir: string }
 
 /** The working tree's top and its git directory, when `cwd` is in one. */
-export const repositoryOf = async (cwd: string): Promise<RepositoryLocation | undefined> => {
+export const repositoryOf = async (cwd: string): Promise<RepositoryLocation | undefined> => 
+{
   const answer = await runGitInRepository(cwd, ["rev-parse", "--show-toplevel", "--absolute-git-dir"])
   if (!answer.ok) return undefined
   const [top, gitDir] = answer.stdout.toString("utf8").trim().split("\n")
@@ -63,15 +65,20 @@ export interface TreeSnapshot {
 }
 
 /** The working tree as a git tree, or undefined outside a repository or when git fails. */
-export const snapshotTree = async (cwd: string): Promise<TreeSnapshot | undefined> => {
+export const snapshotTree = async (cwd: string): Promise<TreeSnapshot | undefined> => 
+{
   const repository = await repositoryOf(cwd)
   if (!repository) return undefined
   const index = path.join(os.tmpdir(), `twinny-index-${randomUUID()}`)
-  try {
+  try 
+{
     // A copy of the real index: its file stats spare git rehashing what did not change.
-    try {
+    try 
+{
       fs.copyFileSync(path.join(repository.gitDir, "index"), index)
-    } catch {
+    }
+ catch 
+{
       // A repository with nothing staged yet has no index; git makes one.
     }
     const env = { GIT_INDEX_FILE: index }
@@ -79,7 +86,9 @@ export const snapshotTree = async (cwd: string): Promise<TreeSnapshot | undefine
     const written = await runGitInRepository(repository.top, ["write-tree"], env)
     const tree = written.stdout.toString("utf8").trim()
     return written.ok && /^[0-9a-f]{40,64}$/.test(tree) ? { top: repository.top, tree } : undefined
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(index, { force: true })
   }
 }
@@ -92,7 +101,8 @@ export interface TreeChange {
 }
 
 /** A file in `tree` as text, or undefined when it is binary or too large to keep. */
-const textAt = async (top: string, tree: string, relative: string): Promise<string | undefined> => {
+const textAt = async (top: string, tree: string, relative: string): Promise<string | undefined> => 
+{
   const answer = await runGitInRepository(top, ["cat-file", "-p", `${tree}:${relative}`])
   if (!answer.ok || answer.stdout.length > MAX_KEPT_FILE_BYTES || looksBinary(answer.stdout)) return undefined
   const text = answer.stdout.toString("utf8")
@@ -103,7 +113,8 @@ const textAt = async (top: string, tree: string, relative: string): Promise<stri
  * The files that differ between two snapshots of the same tree, with what
  * each was before; undefined when there are too many to list.
  */
-export const changesBetween = async (before: TreeSnapshot, after: TreeSnapshot): Promise<TreeChange[] | undefined> => {
+export const changesBetween = async (before: TreeSnapshot, after: TreeSnapshot): Promise<TreeChange[] | undefined> => 
+{
   if (before.tree === after.tree) return []
   const answer = await runGitInRepository(before.top, ["diff-tree", "-r", "--no-renames", "--name-status", "-z", before.tree, after.tree])
   if (!answer.ok) return []
@@ -112,7 +123,8 @@ export const changesBetween = async (before: TreeSnapshot, after: TreeSnapshot):
   for (let i = 0; i + 1 < fields.length; i += 2) entries.push({ status: fields[i], relative: fields[i + 1] })
   if (entries.length > MAX_COMMAND_CHANGES) return undefined
   const changes: TreeChange[] = []
-  for (const { status, relative } of entries) {
+  for (const { status, relative } of entries) 
+{
     changes.push({
       file: path.join(before.top, ...relative.split("/")),
       before: status.startsWith("A") ? null : await textAt(before.top, before.tree, relative)

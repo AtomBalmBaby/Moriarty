@@ -15,8 +15,10 @@ import { readJsonBody, sendJson, sendMessage } from "../../gateway/reply"
 
 const TIMEOUT_MS = 150
 
-const serve = async (maxBytes: number) => {
-  const server = http.createServer((req, res) => {
+const serve = async (maxBytes: number) => 
+{
+  const server = http.createServer((req, res) => 
+{
     readJsonBody(req, maxBytes, TIMEOUT_MS).then(
       (body) => sendJson(res, 200, body),
       (error: Error) => sendMessage(res, 400, error.message)
@@ -29,7 +31,8 @@ const serve = async (maxBytes: number) => {
   return {
     port,
     close: () =>
-      new Promise<void>((resolve) => {
+      new Promise<void>((resolve) => 
+{
         (server as unknown as { closeAllConnections?: () => void }).closeAllConnections?.()
         server.close(() => resolve())
       })
@@ -38,17 +41,20 @@ const serve = async (maxBytes: number) => {
 
 /** Sends raw bytes and collects what comes back until the server closes the socket. */
 const raw = (port: number, payload: string, limitMs = 5_000) =>
-  new Promise<{ text: string; closedAfterMs: number }>((resolve, reject) => {
+  new Promise<{ text: string; closedAfterMs: number }>((resolve, reject) => 
+{
     const started = Date.now()
     let text = ""
     const socket: net.Socket = net.connect(port, "127.0.0.1", () => socket.write(payload))
-    const guard = setTimeout(() => {
+    const guard = setTimeout(() => 
+{
       socket.destroy()
       reject(new Error(`the server kept the connection open for ${limitMs} ms; got: ${text}`))
     }, limitMs)
     socket.on("data", (chunk: Buffer) => (text += chunk.toString("utf8")))
     socket.on("error", () => undefined)
-    socket.on("close", () => {
+    socket.on("close", () => 
+{
       clearTimeout(guard)
       resolve({ text, closedAfterMs: Date.now() - started })
     })
@@ -57,46 +63,60 @@ const raw = (port: number, payload: string, limitMs = 5_000) =>
 const head = (length: number) =>
   `POST /x HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: ${length}\r\n\r\n`
 
-test("a body that never arrives is refused and the connection closed", async () => {
+test("a body that never arrives is refused and the connection closed", async () => 
+{
   const server = await serve(1024)
-  try {
+  try 
+{
     const { text, closedAfterMs } = await raw(server.port, head(64))
     assert.match(text, /^HTTP\/1\.1 400 /)
     assert.ok(text.includes("did not arrive in time"), text)
     assert.ok(closedAfterMs >= TIMEOUT_MS, `closed after ${closedAfterMs} ms`)
-  } finally {
+  }
+ finally 
+{
     await server.close()
   }
 })
 
-test("a body that trickles past the deadline is refused too", async () => {
+test("a body that trickles past the deadline is refused too", async () => 
+{
   const server = await serve(1024)
-  try {
+  try 
+{
     const { text } = await raw(server.port, head(64) + "{\"a\":")
     assert.match(text, /^HTTP\/1\.1 400 /)
     assert.ok(text.includes("did not arrive in time"), text)
-  } finally {
+  }
+ finally 
+{
     await server.close()
   }
 })
 
-test("an oversized body is refused as soon as it is over, and a stalled one still closes", async () => {
+test("an oversized body is refused as soon as it is over, and a stalled one still closes", async () => 
+{
   const server = await serve(16)
-  try {
+  try 
+{
     const started = Date.now()
     // Claims 4096 bytes, sends 64 and stalls: over the limit, never ended.
     const { text } = await raw(server.port, head(4096) + "x".repeat(64))
     assert.match(text, /^HTTP\/1\.1 400 /)
     assert.ok(text.includes("too large"), text)
     assert.ok(Date.now() - started < 4_000)
-  } finally {
+  }
+ finally 
+{
     await server.close()
   }
 })
 
-test("a body that arrives in time is read as before", async () => {
+test("a body that arrives in time is read as before", async () => 
+{
   const server = await serve(1024)
-  try {
+  try 
+{
     const answer = await fetch(`http://127.0.0.1:${server.port}/x`, {
       method: "POST",
       body: JSON.stringify({ name: "alice" })
@@ -109,7 +129,9 @@ test("a body that arrives in time is read as before", async () => {
     await new Promise((resolve) => setTimeout(resolve, TIMEOUT_MS * 2))
     const again = await fetch(`http://127.0.0.1:${server.port}/x`, { method: "POST", body: "{}" })
     assert.strictEqual(again.status, 200)
-  } finally {
+  }
+ finally 
+{
     await server.close()
   }
 })

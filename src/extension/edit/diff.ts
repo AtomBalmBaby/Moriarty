@@ -28,14 +28,16 @@ const add = op("add")
  * With `early`, a line of `b` that could match in several places matches
  * the earliest; the hunk order flips, so only use it to locate things.
  */
-export const diffLines = (a: string[], b: string[], early = false): DiffOp[] => {
+export const diffLines = (a: string[], b: string[], early = false): DiffOp[] => 
+{
   let start = 0
   while (start < a.length && start < b.length && a[start] === b[start]) start++
   let endA = a.length
   let endB = b.length
   // Trimming a shared suffix would pin it to the end of `a`, which is the
   // late match early mode exists to avoid.
-  while (!early && endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+  while (!early && endA > start && endB > start && a[endA - 1] === b[endB - 1]) 
+{
     endA--
     endB--
   }
@@ -46,7 +48,8 @@ export const diffLines = (a: string[], b: string[], early = false): DiffOp[] => 
   ]
 }
 
-const lcsDiff = (a: string[], b: string[], early: boolean): DiffOp[] => {
+const lcsDiff = (a: string[], b: string[], early: boolean): DiffOp[] => 
+{
   if (!a.length) return b.map(add)
   if (!b.length) return a.map(remove)
   if (a.length * b.length > MAX_CELLS) return [...a.map(remove), ...b.map(add)]
@@ -54,8 +57,10 @@ const lcsDiff = (a: string[], b: string[], early: boolean): DiffOp[] => {
   // table[i][j] = length of the LCS of a[i:] and b[j:]
   const width = b.length + 1
   const table = new Uint32Array((a.length + 1) * width)
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
+  for (let i = a.length - 1; i >= 0; i--) 
+{
+    for (let j = b.length - 1; j >= 0; j--) 
+{
       table[i * width + j] =
         a[i] === b[j]
           ? table[(i + 1) * width + j + 1] + 1
@@ -66,17 +71,23 @@ const lcsDiff = (a: string[], b: string[], early: boolean): DiffOp[] => {
   const ops: DiffOp[] = []
   let i = 0
   let j = 0
-  while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) {
+  while (i < a.length && j < b.length) 
+{
+    if (a[i] === b[j]) 
+{
       ops.push(equal(a[i++]))
       j++
-    } else if (
+    }
+ else if (
       early
         ? table[(i + 1) * width + j] > table[i * width + j + 1]
         : table[(i + 1) * width + j] >= table[i * width + j + 1]
-    ) {
+    ) 
+{
       ops.push(remove(a[i++]))
-    } else {
+    }
+ else 
+{
       ops.push(add(b[j++]))
     }
   }
@@ -114,7 +125,8 @@ const TOKEN = /\w+|\s+|[^\w\s]/g
 export const diffWords = (
   before: string,
   after: string
-): { removed: [number, number][]; added: [number, number][] } => {
+): { removed: [number, number][]; added: [number, number][] } => 
+{
   const none = { removed: [], added: [] }
   if (before === after) return none
   const ops = diffLines(before.match(TOKEN) ?? [], after.match(TOKEN) ?? [])
@@ -124,19 +136,26 @@ export const diffWords = (
   const added: [number, number][] = []
   let i = 0
   let j = 0
-  const push = (spans: [number, number][], start: number, end: number) => {
+  const push = (spans: [number, number][], start: number, end: number) => 
+{
     const last = spans[spans.length - 1]
     if (last && last[1] === start) last[1] = end
     else spans.push([start, end])
   }
-  for (const op of ops) {
-    if (op.kind === "equal") {
+  for (const op of ops) 
+{
+    if (op.kind === "equal") 
+{
       i += op.line.length
       j += op.line.length
-    } else if (op.kind === "remove") {
+    }
+ else if (op.kind === "remove") 
+{
       push(removed, i, i + op.line.length)
       i += op.line.length
-    } else {
+    }
+ else 
+{
       push(added, j, j + op.line.length)
       j += op.line.length
     }
@@ -156,14 +175,16 @@ export const layoutDiff = (
   original: string,
   edited: string,
   streaming = false
-): DiffLayout => {
+): DiffLayout => 
+{
   const oldLines = original ? original.split("\n") : []
   const newLines = edited.split("\n")
   // The last line of a stream is unfinished (or empty, right after a newline).
   const partial = streaming ? newLines.pop() || undefined : undefined
   // Inserting: a trailing line break is not an extra line, but it stays.
   let tail = ""
-  if (!oldLines.length && !streaming && newLines[newLines.length - 1] === "") {
+  if (!oldLines.length && !streaming && newLines[newLines.length - 1] === "") 
+{
     newLines.pop()
     tail = "\n"
   }
@@ -174,7 +195,8 @@ export const layoutDiff = (
   const lines: string[] = []
   const removed: number[] = []
   const added: number[] = []
-  for (const { kind, line } of ops) {
+  for (const { kind, line } of ops) 
+{
     if (kind === "remove") removed.push(lines.length)
     if (kind === "add") added.push(lines.length)
     lines.push(line)
@@ -184,7 +206,8 @@ export const layoutDiff = (
 }
 
 /** How much of two lines their word diff keeps; below half, they differ. */
-const similar = (before: string, after: string, ops: DiffOp[]) => {
+const similar = (before: string, after: string, ops: DiffOp[]) => 
+{
   const shared = ops
     .filter((op) => op.kind === "equal" && op.line.trim())
     .reduce((n, op) => n + op.line.length, 0)
@@ -197,13 +220,16 @@ const similar = (before: string, after: string, ops: DiffOp[]) => {
  * nothing stay a solid tint. A streaming partial line is never paired,
  * since it is not where it will end up.
  */
-const highlightWords = (ops: DiffOp[], skipLast: boolean) => {
+const highlightWords = (ops: DiffOp[], skipLast: boolean) => 
+{
   const removedWords: Span[] = []
   const addedWords: Span[] = []
   const end = skipLast ? ops.length - 1 : ops.length
   let i = 0
-  while (i < end) {
-    if (ops[i].kind !== "remove") {
+  while (i < end) 
+{
+    if (ops[i].kind !== "remove") 
+{
       i++
       continue
     }
@@ -213,23 +239,28 @@ const highlightWords = (ops: DiffOp[], skipLast: boolean) => {
     while (i < end && ops[i].kind === "add") adds.push(i++)
 
     const candidates: { remove: number; add: number; score: number }[] = []
-    for (const remove of removes) {
-      for (const add of adds) {
+    for (const remove of removes) 
+{
+      for (const add of adds) 
+{
         const score = likeness(ops[remove].line, ops[add].line)
         if (score > 0) candidates.push({ remove, add, score })
       }
     }
     candidates.sort((a, b) => b.score - a.score)
     const taken = new Set<number>()
-    for (const { remove, add } of candidates) {
+    for (const { remove, add } of candidates) 
+{
       if (taken.has(remove) || taken.has(add)) continue
       taken.add(remove)
       taken.add(add)
       const words = diffWords(ops[remove].line, ops[add].line)
-      for (const [start, stop] of words.removed) {
+      for (const [start, stop] of words.removed) 
+{
         removedWords.push({ line: remove, start, end: stop })
       }
-      for (const [start, stop] of words.added) {
+      for (const [start, stop] of words.added) 
+{
         addedWords.push({ line: add, start, end: stop })
       }
     }
@@ -240,7 +271,8 @@ const highlightWords = (ops: DiffOp[], skipLast: boolean) => {
 }
 
 /** Shared non-blank characters of two lines, or 0 when they differ too much. */
-const likeness = (before: string, after: string): number => {
+const likeness = (before: string, after: string): number => 
+{
   const ops = diffLines(before.match(TOKEN) ?? [], after.match(TOKEN) ?? [])
   if (!similar(before, after, ops)) return 0
   return ops
@@ -259,7 +291,8 @@ const ELISION = /^\s*(\/\/|#|--|\/\*|<!--)?\s*(\.\.\.|…)/
 export const locateSnippet = (
   fileLines: string[],
   snippet: string[]
-): { start: number; end: number } | undefined => {
+): { start: number; end: number } | undefined => 
+{
   const wanted = snippet.filter((line) => line.trim() && !ELISION.test(line))
   if (!wanted.length) return undefined
 
@@ -267,9 +300,11 @@ export const locateSnippet = (
   let first: number | undefined
   let last: number | undefined
   let line = 0
-  for (const op of diffLines(fileLines, snippet, true)) {
+  for (const op of diffLines(fileLines, snippet, true)) 
+{
     if (op.kind === "add") continue
-    if (op.kind === "equal" && op.line.trim()) {
+    if (op.kind === "equal" && op.line.trim()) 
+{
       matched++
       first ??= line
       last = line

@@ -13,11 +13,13 @@ const IDLE: EmbeddingProgress = {
 }
 
 /** The workspace index: what is there, and what is happening to it. */
-export const useEmbeddings = () => {
+export const useEmbeddings = () => 
+{
   const status = useServerState(EMBEDDING_EVENT_NAME.getStatus)
   const [progress, setProgress] = useState<EmbeddingProgress>(IDLE)
 
-  useServerEvent(EMBEDDING_EVENT_NAME.progress, (update) => {
+  useServerEvent(EMBEDDING_EVENT_NAME.progress, (update) => 
+{
     setProgress(update)
     if (!update.running) status.refetch()
   })

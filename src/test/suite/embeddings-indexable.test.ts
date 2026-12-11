@@ -2,8 +2,10 @@ import * as assert from "assert"
 
 import { isIndexablePath, looksBinary } from "../../extension/embeddings/indexable"
 
-suite("Embeddings: indexable files", () => {
-  test("indexes source, config and docs", () => {
+suite("Embeddings: indexable files", () => 
+{
+  test("indexes source, config and docs", () => 
+{
     for (const file of [
       "src/index.ts",
       "src/types.d.ts",
@@ -20,12 +22,14 @@ suite("Embeddings: indexable files", () => {
       ".prettierrc",
       "config.yaml.example",
       "CMakeLists.txt"
-    ]) {
+    ]) 
+{
       assert.ok(isIndexablePath(file), `${file} should be indexed`)
     }
   })
 
-  test("skips binaries, media and generated files", () => {
+  test("skips binaries, media and generated files", () => 
+{
     for (const file of [
       "fonts/inter.woff",
       "fonts/inter.woff2",
@@ -46,12 +50,14 @@ suite("Embeddings: indexable files", () => {
       "secrets.env",
       ".env",
       "binary-with-no-extension"
-    ]) {
+    ]) 
+{
       assert.ok(!isIndexablePath(file), `${file} should be skipped`)
     }
   })
 
-  test("sniffs binary content", () => {
+  test("sniffs binary content", () => 
+{
     assert.ok(!looksBinary(Buffer.from("const a = 1\n")))
     assert.ok(!looksBinary(Buffer.from("héllo wörld ✓")))
     assert.ok(looksBinary(Buffer.from([0x77, 0x4f, 0x46, 0x32, 0x00, 0x01])))

@@ -61,15 +61,18 @@ export interface BoundedRange {
 const TERMINAL_EXIT = new Set(["exited", "completed"])
 const NOT_EXECUTED = new Set(["refused", "unknown", "lost"])
 
-export class CommandResultProjector {
+export class CommandResultProjector 
+{
   private readonly ports: ProjectorPorts
 
-  constructor(ports: ProjectorPorts) {
+  constructor(ports: ProjectorPorts) 
+{
     this.ports = ports
   }
 
   /** The result for one execution, from what the adapter measured and the store holds. */
-  async project(record: CommandEvidenceRecord): Promise<ModelFacingResult> {
+  async project(record: CommandEvidenceRecord): Promise<ModelFacingResult> 
+{
     const redact = this.ports.redact ?? ((text: string) => text)
     const previewChars = this.ports.config.maxOutputPreviewChars
     const streams = record.streams.map((stream) => ({
@@ -94,25 +97,32 @@ export class CommandResultProjector {
     }
     if (record.batchId) output.batch_id = record.batchId
     // An exit code belongs to a process that reached a terminal exit; a refusal or an unknown state has none.
-    if (TERMINAL_EXIT.has(record.status) && record.exitCode !== undefined) {
+    if (TERMINAL_EXIT.has(record.status) && record.exitCode !== undefined) 
+{
       output.exit_code = record.exitCode
       if (record.signal !== undefined) output.signal = record.signal
       if (record.terminationReason !== undefined) output.termination_reason = record.terminationReason
-    } else if (record.signal !== undefined || record.terminationReason !== undefined) {
+    }
+ else if (record.signal !== undefined || record.terminationReason !== undefined) 
+{
       if (record.signal !== undefined) output.signal = record.signal
       if (record.terminationReason !== undefined) output.termination_reason = record.terminationReason
       if (NOT_EXECUTED.has(record.status)) output.reason = `no exit code is reported: the call ended as ${record.status}`
     }
     const preview: NonNullable<ModelFacingResult["output_preview"]> = { stdout_truncated: false, stderr_truncated: false }
-    for (const stream of record.streams) {
+    for (const stream of record.streams) 
+{
       if (stream.stream === "payload") continue
       const bytes = await this.ports.retained(record.executionId, stream.stream)
       if (!bytes || bytes.length === 0) continue
       const text = redact(bytes.toString("utf8"))
-      if (text.length > previewChars) {
+      if (text.length > previewChars) 
+{
         preview[stream.stream] = text.slice(0, previewChars)
         preview[`${stream.stream}_truncated` as "stdout_truncated" | "stderr_truncated"] = true
-      } else {
+      }
+ else 
+{
         preview[stream.stream] = text
       }
     }
@@ -122,7 +132,8 @@ export class CommandResultProjector {
   }
 
   /** A soft refusal is reported as what it was: nothing ran, and a native tool could answer instead. */
-  projectRefusal(outcome: PolicyOutcome): ModelFacingResult {
+  projectRefusal(outcome: PolicyOutcome): ModelFacingResult 
+{
     return {
       execution_id: "" as ExecutionId,
       session_id: "",
@@ -140,7 +151,8 @@ export class CommandResultProjector {
   }
 
   /** A bounded read of retained bytes, from the coverage the store recorded. */
-  async readRange(record: CommandEvidenceRecord, stream: OutputStream | "payload", startByte: number, endByte: number): Promise<BoundedRange> {
+  async readRange(record: CommandEvidenceRecord, stream: OutputStream | "payload", startByte: number, endByte: number): Promise<BoundedRange> 
+{
     const view = record.streams.find((entry) => entry.stream === stream)
     const request = { startByte, endByte }
     if (!view) return { executionId: record.executionId, stream, request, coverage: [], text: "", truncated: false, state: "missing", reason: `the store has no ${stream} record for this execution` }
@@ -149,11 +161,13 @@ export class CommandResultProjector {
     const served: { fromByte: number; toByte: number }[] = []
     const parts: string[] = []
     let retainedOffset = 0
-    for (const range of view.coverage) {
+    for (const range of view.coverage) 
+{
       const rangeLength = range.toByte - range.fromByte
       const overlapFrom = Math.max(range.fromByte, startByte)
       const overlapTo = Math.min(range.toByte, endByte)
-      if (overlapTo > overlapFrom) {
+      if (overlapTo > overlapFrom) 
+{
         const bufferFrom = retainedOffset + (overlapFrom - range.fromByte)
         const bufferTo = bufferFrom + (overlapTo - overlapFrom)
         served.push({ fromByte: overlapFrom, toByte: overlapTo })
@@ -175,7 +189,8 @@ export class CommandResultProjector {
     }
   }
 
-  private actionsFor(record: CommandEvidenceRecord): string[] {
+  private actionsFor(record: CommandEvidenceRecord): string[] 
+{
     const actions = ["status"]
     if (record.executed) actions.push("read_output")
     if (record.evidenceRefs.some((ref) => ref.kind !== "observation")) actions.push("read_evidence")

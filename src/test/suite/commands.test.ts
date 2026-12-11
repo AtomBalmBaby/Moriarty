@@ -6,8 +6,10 @@ import * as vscode from "vscode"
  * extension is active. One that is not still shows in the command palette
  * and fails with "command not found" (twinny.templates did until 4.3.5).
  */
-suite("Commands", () => {
-  test("every contributed command is registered", async function () {
+suite("Commands", () => 
+{
+  test("every contributed command is registered", async function () 
+{
     this.timeout(30_000)
     const extension = vscode.extensions.getExtension("rjmacarthy.twinny")
     assert.ok(extension, "the extension under test is loaded")

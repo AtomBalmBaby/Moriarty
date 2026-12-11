@@ -18,7 +18,8 @@ import styles from "./styles/message.module.css"
 const choices = new Map<string, boolean>()
 const CHOICE_LIMIT = 500
 
-const rememberChoice = (id: string, open: boolean) => {
+const rememberChoice = (id: string, open: boolean) => 
+{
   if (choices.size >= CHOICE_LIMIT) choices.clear()
   choices.set(id, open)
 }
@@ -29,14 +30,16 @@ interface ReasoningRoundProps {
   interrupted?: "paused" | "stopped"
 }
 
-export const ReasoningRound = ({ round, active, interrupted }: ReasoningRoundProps) => {
+export const ReasoningRound = ({ round, active, interrupted }: ReasoningRoundProps) => 
+{
   const { t } = useTranslation()
   const [choice, setChoice] = useState<boolean | undefined>(() => choices.get(round.id))
   // Thinking stays open while it is arriving; the fold at the end is a layout change only.
   const open = choice ?? active
   const reasoningScroll = useReasoningScroll(round.text, open)
 
-  const toggle = () => {
+  const toggle = () => 
+{
     rememberChoice(round.id, !open)
     setChoice(!open)
   }
@@ -64,8 +67,10 @@ export const ReasoningRound = ({ round, active, interrupted }: ReasoningRoundPro
           tabIndex={0}
           aria-expanded={open}
           onClick={toggle}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
+          onKeyDown={(event) => 
+{
+            if (event.key === "Enter" || event.key === " ") 
+{
               event.preventDefault()
               toggle()
             }
@@ -107,7 +112,8 @@ interface ReasoningBlockProps {
 }
 
 /** The provider's reasoning for a reply, one collapsible block per round. Nothing renders where there is none. */
-const ReasoningBlock = ({ reasoning, interrupted }: ReasoningBlockProps) => {
+const ReasoningBlock = ({ reasoning, interrupted }: ReasoningBlockProps) => 
+{
   if (!reasoning.rounds.length) return null
   return (
     <>

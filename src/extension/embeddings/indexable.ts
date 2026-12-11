@@ -54,7 +54,8 @@ const SKIPPED_FILENAMES = new Set([
 const SKIPPED_SUFFIXES = [".min.js", ".min.css", ".map", ".snap", ".lock", ".svg"]
 
 /** Should this path be read and embedded, judging by its name alone? */
-export function isIndexablePath(filePath: string): boolean {
+export function isIndexablePath(filePath: string): boolean 
+{
   const name = path.basename(filePath).toLowerCase()
   if (SKIPPED_FILENAMES.has(name)) return false
   if (SKIPPED_SUFFIXES.some((suffix) => name.endsWith(suffix))) return false
@@ -79,9 +80,11 @@ const SNIFF_BYTES = 8000
  * few KB means the file isn't text. Catches misnamed files and things like
  * `.svg` files that are really gzipped.
  */
-export function looksBinary(buffer: Buffer): boolean {
+export function looksBinary(buffer: Buffer): boolean 
+{
   const end = Math.min(buffer.length, SNIFF_BYTES)
-  for (let i = 0; i < end; i++) {
+  for (let i = 0; i < end; i++) 
+{
     if (buffer[i] === 0) return true
   }
   return false

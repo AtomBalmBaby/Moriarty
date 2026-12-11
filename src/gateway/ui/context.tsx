@@ -20,7 +20,8 @@ interface Overview {
   searchPath: string
 }
 
-export const ContextPanel = ({ apiKey }: { apiKey: string }) => {
+export const ContextPanel = ({ apiKey }: { apiKey: string }) => 
+{
   const base = "/twinny/v1/admin/plugins/context/api"
   const [overview, setOverview] = useState<Overview | null>(null)
   const [error, setError] = useState<string | undefined>()
@@ -34,43 +35,57 @@ export const ContextPanel = ({ apiKey }: { apiKey: string }) => {
   const [query, setQuery] = useState("")
   const [hits, setHits] = useState<ContextHit[] | null>(null)
 
-  const load = useCallback(async () => {
-    try {
+  const load = useCallback(async () => 
+{
+    try 
+{
       setOverview(await api<Overview>(`${base}/`, apiKey))
       setError(undefined)
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
     }
   }, [apiKey])
 
   // Poll every two seconds while anything is indexing, so the progress bar moves.
   const indexing = overview?.repos.some((repo) => repo.syncing) ?? false
-  useEffect(() => {
+  useEffect(() => 
+{
     void load()
-    const timer = setInterval(() => {
+    const timer = setInterval(() => 
+{
       if (document.visibilityState === "visible") void load()
     }, indexing ? 2_000 : 30_000)
     return () => clearInterval(timer)
   }, [load, indexing])
 
-  const run = async (what: string, action: () => Promise<unknown>, done?: string) => {
+  const run = async (what: string, action: () => Promise<unknown>, done?: string) => 
+{
     setBusy(what)
     setError(undefined)
     setNotice(undefined)
-    try {
+    try 
+{
       await action()
       await load()
       if (done) setNotice(done)
-    } catch (e) {
+    }
+ catch (e) 
+{
       setError(messageOf(e))
-    } finally {
+    }
+ finally 
+{
       setBusy(null)
     }
   }
 
-  const add = (e: FormEvent) => {
+  const add = (e: FormEvent) => 
+{
     e.preventDefault()
-    void run("add", async () => {
+    void run("add", async () => 
+{
       await api(`${base}/repos`, apiKey, { method: "POST", body: { url: url.trim(), ...(name.trim() ? { name: name.trim() } : {}), ...(branch.trim() ? { branch: branch.trim() } : {}), ...(token.trim() ? { token: token.trim() } : {}) } })
       setUrl("")
       setName("")
@@ -79,9 +94,11 @@ export const ContextPanel = ({ apiKey }: { apiKey: string }) => {
     }, "Cloning and indexing; the table shows the progress.")
   }
 
-  const search = (e: FormEvent) => {
+  const search = (e: FormEvent) => 
+{
     e.preventDefault()
-    void run("search", async () => {
+    void run("search", async () => 
+{
       const answer = await api<{ hits: ContextHit[] }>(`${base}/search`, apiKey, { method: "POST", body: { query, k: 8 } })
       setHits(answer.hits)
     })

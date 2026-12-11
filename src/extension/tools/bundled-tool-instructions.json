@@ -600,7 +600,7 @@
       },
       {
         "name": "cwd",
-        "description": "Optional initial working directory for a new session.",
+        "description": "Working directory for a new session. Required when no session_id is given; must be a valid, authorized directory.",
         "optional": true
       },
       {
@@ -609,7 +609,7 @@
         "optional": true
       }
     ],
-    "guidance": "Use run_command for tests, type checks and builds. Give direct commands: set cwd instead of `cd`, mode=background instead of `&`/`nohup`, temporary=true for an isolated shell and session_id for persistent state. Do not merge stderr or capture disposable output into a log. Use run_command_status for authoritative state, run_command_wait for managed completion, and run_command_read_output for retained stdout/stderr text. A tool-call wait is not process completion."
+    "guidance": "Use run_command for tests, type checks and builds. Give direct commands: set cwd instead of `cd` (cwd is required for new sessions when no session_id is given), mode=background instead of `&`/`nohup`, temporary=true for an isolated shell and session_id for persistent state. Do not merge stderr or capture disposable output into a log. Use run_command_status for authoritative state, run_command_wait for managed completion, and run_command_read_output for retained stdout/stderr text. A tool-call wait is not process completion. When a foreground command exceeds the synchronous allowance, the engine returns a claim ticket: execution continues in background and results are delivered automatically at the next inference boundary without polling. Polling backoff increases exponentially per execution; independent state prevents busy loops."
   },
   {
     "name": "run_command_batch",
@@ -768,7 +768,7 @@
         }
       }
     ],
-    "guidance": "The host wait timeout does not cancel executions."
+    "guidance": "The host wait timeout does not cancel executions. Polling backoff enforces exponential minimum intervals per execution ID independently. Completion or cancellation interrupts the current wait regardless of remaining backoff. When results are delivered automatically, polling is not required."
   },
   {
     "name": "search_code",
@@ -870,7 +870,7 @@
         "optional": true
       }
     ],
-    "guidance": "Call this before searching or reading source for a fact that a previous task may already have established. A current fact is proven: cite its observation_id in your completion claim instead of searching again, or attach it to the TODO with twinny_todo_evidence using accepted_fact_id set to its evidence_id. A historical fact no longer matches the source; read only the listed lines again. Provide at least one of symbol or path.",
+    "guidance": "Call this before searching or reading source for a fact that a previous task may already have established. A current fact is proven: cite its observation_id in your completion claim instead of searching again, or attach it to the TODO with twinny_todo_evidence using accepted_fact_id set to its evidence_id. Accepted-fact results are separate from recorded tool observations: zero facts does not mean zero retained observations. A historical fact no longer matches the source; read only the listed lines again. Provide at least one of symbol or path.",
     "schema": {
       "type": "object",
       "additionalProperties": false,

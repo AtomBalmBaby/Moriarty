@@ -6,12 +6,19 @@ import { test } from "node:test"
 
 import { GitApprovalStore } from "../../extension/chat/git-approval-store"
 
-test("Git push approvals distinguish one, session and project lifetimes", async () => {
+test("Git push approvals distinguish one, session and project lifetimes", async () => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "git-approval-store-"))
   const values = new Map<string, unknown>()
   const memento = {
-    get<T>(key: string): T | undefined { return values.get(key) as T | undefined },
-    async update(key: string, value: unknown): Promise<void> { values.set(key, value) }
+    get<T>(key: string): T | undefined 
+{
+ return values.get(key) as T | undefined 
+},
+    async update(key: string, value: unknown): Promise<void> 
+{
+ values.set(key, value) 
+}
   }
   const repository = path.join(directory, "repo")
   fs.mkdirSync(repository)
@@ -40,12 +47,19 @@ test("Git push approvals distinguish one, session and project lifetimes", async 
   fs.rmSync(directory, { recursive: true, force: true })
 })
 
-test("session grants survive conversation reopening but not conversation switching", async () => {
+test("session grants survive conversation reopening but not conversation switching", async () => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "git-approval-session-"))
   const values = new Map<string, unknown>()
   const memento = {
-    get<T>(key: string): T | undefined { return values.get(key) as T | undefined },
-    async update(key: string, value: unknown): Promise<void> { values.set(key, value) }
+    get<T>(key: string): T | undefined 
+{
+ return values.get(key) as T | undefined 
+},
+    async update(key: string, value: unknown): Promise<void> 
+{
+ values.set(key, value) 
+}
   }
   const repository = path.join(directory, "outer", "nested")
   fs.mkdirSync(repository, { recursive: true })
@@ -62,7 +76,8 @@ test("session grants survive conversation reopening but not conversation switchi
   fs.rmSync(directory, { recursive: true, force: true })
 })
 
-test("narrow approval buttons wrap and keep full labels readable", () => {
+test("narrow approval buttons wrap and keep full labels readable", () => 
+{
   const cssPath = path.resolve(process.cwd(), "src/webview/styles/tool-steps.module.css")
   const css = fs.readFileSync(cssPath, "utf8")
   assert.match(css, /\.actions\s*\{[^}]*flex-wrap:\s*wrap/)

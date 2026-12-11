@@ -7,11 +7,13 @@ import {
   getAllFilePaths,
 } from "../utils"
 
-export class FileTreeProvider {
+export class FileTreeProvider 
+{
   private _ignoreRules: Ignore
   private _workspaceRoot = ""
 
-  constructor() {
+  constructor() 
+{
     this._ignoreRules = this.setupIgnoreRules()
 
     const workspaceFolders = vscode.workspace.workspaceFolders
@@ -21,20 +23,24 @@ export class FileTreeProvider {
     this._workspaceRoot = workspaceFolders[0].uri.fsPath
   }
 
-  getWorkSpaceTree(): string {
+  getWorkSpaceTree(): string 
+{
     return this.generateFileTree(this._workspaceRoot)
   }
 
-  getAllFiles = async (): Promise<string[]> => {
+  getAllFiles = async (): Promise<string[]> => 
+{
     return getAllFilePaths(this._workspaceRoot)
   }
 
-  private setupIgnoreRules(): Ignore {
+  private setupIgnoreRules(): Ignore 
+{
     const ig = ignore()
     ig.add([".git", ".git/**"])
 
     const gitIgnorePath = path.join(this._workspaceRoot, ".gitignore")
-    if (fs.existsSync(gitIgnorePath)) {
+    if (fs.existsSync(gitIgnorePath)) 
+{
       const ignoreContent = fs.readFileSync(gitIgnorePath, "utf8")
       const rules = ignoreContent
         .split("\n")
@@ -46,11 +52,13 @@ export class FileTreeProvider {
     return ig
   }
 
-  private generateFileTree(dir: string, prefix = ""): string {
+  private generateFileTree(dir: string, prefix = ""): string 
+{
     let output = ""
     const entries = fs.readdirSync(dir, { withFileTypes: true })
 
-    const filteredEntries = entries.filter((entry) => {
+    const filteredEntries = entries.filter((entry) => 
+{
       const relativePath = path.relative(
         this._workspaceRoot,
         path.join(dir, entry.name)
@@ -58,12 +66,14 @@ export class FileTreeProvider {
       return !this._ignoreRules.ignores(relativePath)
     })
 
-    filteredEntries.forEach((entry, index) => {
+    filteredEntries.forEach((entry, index) => 
+{
       const isLast = index === filteredEntries.length - 1
       const marker = isLast ? "└── " : "├── "
       output += `${prefix}${marker}${entry.name}\n`
 
-      if (entry.isDirectory()) {
+      if (entry.isDirectory()) 
+{
         const newPrefix = prefix + (isLast ? "    " : "│   ")
         output += this.generateFileTree(path.join(dir, entry.name), newPrefix)
       }

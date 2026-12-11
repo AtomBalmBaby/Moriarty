@@ -9,7 +9,6 @@
  * (see `view.ts`). Every result is capped, and says so, because a small
  * model's context fills after a couple of whole files.
  */
-import { toolInstructionCatalog } from "./tool-instructions"
 import type { AuthorizationSnapshot, BatchId,EngineExecutionRecord, ExecutionId, InvocationId, ManagedCommandConfig, ManagedCommandScope, SessionId } from "../../common/managed-command-contract"
 import type { CaptureMode, ToolResultIntegrity, ToolResultSeverity } from "../../common/types"
 import { BatchCoordinator } from "../command/batch-coordinator"
@@ -17,12 +16,14 @@ import type { ManagedExecutionEngine } from "../command/managed-execution"
 import { diagnosticEvent } from "../diagnostics"
 import type { GitServiceOptions } from "../git/service"
 import type { SourceEvent } from "../todos/dependency-index"
+import type { FavouriteService } from "../todos/favourites"
 import { TodoRepository } from "../todos/repository"
 import type { EvidenceAccess, TodoWriteRequest } from "../todos/types"
 
 import { AccessPreflight,accessTargetsOf } from "./access-preflight"
 import { argumentFailure, argumentObject, argumentReader, checkDeclaredArguments, getArgumentRecoveryNotes, jsonType, normalizeDeclaredArguments, normalizeToolArguments, positiveNumberArgument, structuredErrorResult, textArgument, ToolArgumentError, type ToolArguments, type ToolErrorDetail } from "./arguments"
 import { formatResultIntegrity } from "./budget"
+import { captureNotes, type CommandCaptureFacts } from "./command-evidence"
 import { planReplacement, Replacement } from "./edit"
 import { evidenceTools } from "./evidence"
 import { getContentHashAlgorithm } from "./fingerprint"
@@ -49,6 +50,7 @@ import { ToolCall, ToolSpec } from "./protocol"
 import { type FingerprintCandidates, normalizeFingerprint, type ResolvedSource, type ResolvedTarget, resolveSourceTarget, type SourceResolverOptions } from "./source-resolver"
 import { type TodoToolOptions,todoTools } from "./todos"
 import { ToolCallRepairOptions, ToolCallRepairRegistry } from "./tool-call-repair"
+import { toolInstructionCatalog } from "./tool-instructions"
 import { clip, linesOf, MAX_SEARCH_FILES, plural, ToolInputError, WorkspaceView } from "./view"
 
 export interface ToolResult {
@@ -89,6 +91,8 @@ export interface ToolResult {
   /** The bytes as they arrived on each stream, before any presentation view. Stage 10 fills these from the real command sink. */
   rawStreams?: { stdout?: Buffer; stderr?: Buffer; terminal?: Buffer }
   /** The observation this result is an account of: the one the host recorded for this call, or the one a retrieval answered from. Written only when there is a real one. */
+  /** What the transport actually delivered for this call, in arrival order. Only a real execution has one; it grants nothing (Rule 7). */
+  capture?: CommandCaptureFacts
   observationId?: string
   /** Structured fields the host records with this observation. Verification reads them; the model does not see them. */
   observation?: { arguments: Record<string, string> }
@@ -189,7 +193,8 @@ export interface EditOutcome {
 const errorsNote = (outcome: EditOutcome) =>
   outcome.newErrors ? ` · ${plural(outcome.newErrors, "new error")}` : ""
 /** What the model is told when a change landed but the index could not be told about it: the edit stands and is not to be repeated. Failed calls are logged by the loop. */
-const indexRefreshNote = (outcome: EditOutcome) => {
+const indexRefreshNote = (outcome: EditOutcome) => 
+{
   const refresh = outcome.indexRefresh
   if (!refresh || refresh.status !== "failed") return ""
   return ` Saved, but the search index could not be refreshed (${refresh.reason}); the edit is complete and must not be repeated. search_workspace may show stale results for this file until the index recovers.`
@@ -202,16 +207,21 @@ const literalPattern = (pattern: string) =>
   new RegExp(escapeRegex(pattern), pattern === pattern.toLowerCase() ? "i" : "")
 
 /** A pattern as a regex; one that does not compile is searched for literally. Lowercase means any case. */
-const searchPattern = (pattern: string) => {
-  try {
+const searchPattern = (pattern: string) => 
+{
+  try 
+{
     return new RegExp(pattern, pattern === pattern.toLowerCase() ? "i" : "")
-  } catch {
+  }
+ catch 
+{
     return literalPattern(pattern)
   }
 }
 
 /** Lines that declare `name` in the languages people mostly write. */
-const definitionPattern = (name: string) => {
+const definitionPattern = (name: string) => 
+{
   const n = escapeRegex(name)
   return new RegExp(
     [
@@ -230,10 +240,11 @@ const listDir = (view: WorkspaceView): Tool => ({
   readOnly: true,
 
 
-  async run(raw) {
+  async run(raw) 
+{
     const a = argumentReader("list_dir", raw)
     const dir = a.text("path")
-    const absolute = view.resolve(dir, "dir")
+    const absolute = view.resolveExplicit(dir, "dir")
     const entries = view.entries(absolute)
     const shown = entries.slice(0, MAX_LIST_ENTRIES)
     const more = entries.length - shown.length
@@ -247,7 +258,8 @@ const listDir = (view: WorkspaceView): Tool => ({
   }
 })
 
-const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>): Tool[] => {
+const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>): Tool[] => 
+{
   const { engine, config, scope, authorization, onWait, onWaitSettled, onCancel } = managed
   const status = (executionId: ExecutionId) => engine.status(executionId)
   const jsonResult = (summary: string, value: unknown): ToolResult => ({
@@ -261,7 +273,8 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
 
 
 
-      async run(raw) {
+      async run(raw) 
+{
         const args = argumentObject(raw, "run_command_status")
         const executionId = textArgument("run_command_status", "execution_id", args)?.trim()
         if (!executionId) throw new ToolInputError("run_command_status needs execution_id.")
@@ -274,7 +287,8 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
 
 
 
-      async run(raw) {
+      async run(raw) 
+{
         const args = argumentObject(raw, "run_command_wait")
         const ids = args.execution_ids
         if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) throw new ToolInputError("run_command_wait needs execution_ids.")
@@ -298,7 +312,8 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
 
 
 
-      async run(raw) {
+      async run(raw) 
+{
         const args = argumentObject(raw, "run_command_read_output")
         const executionId = textArgument("run_command_read_output", "execution_id", args)?.trim()
         if (!executionId) throw new ToolInputError("run_command_read_output needs execution_id.")
@@ -327,7 +342,8 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
 
 
 
-      async run(raw) {
+      async run(raw) 
+{
         const args = argumentObject(raw, "run_command_cancel")
         const executionId = textArgument("run_command_cancel", "execution_id", args)?.trim()
         if (!executionId) throw new ToolInputError("run_command_cancel needs execution_id.")
@@ -341,12 +357,14 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
 
 
 
-      async run(raw) {
+      async run(raw) 
+{
         const args = argumentObject(raw, "run_command_session")
         const action = textArgument("run_command_session", "action", args)?.trim()
         const currentScope = scope()
         if (action === "list") return jsonResult("managed sessions", await engine.sessions.list(currentScope))
-        if (action === "create") {
+        if (action === "create") 
+{
           const cwd = textArgument("run_command_session", "cwd", args)
           const temporary = textArgument("run_command_session", "temporary", args) === "true"
           return jsonResult("managed session", await engine.sessions.create({
@@ -359,11 +377,13 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
         const sessionId = textArgument("run_command_session", "session_id", args)?.trim() as SessionId | undefined
         if (!sessionId) throw new ToolInputError("run_command_session needs session_id for reset, close or cancel.")
         if (action === "reset") return jsonResult("reset managed session", await engine.sessions.reset(sessionId))
-        if (action === "close") {
+        if (action === "close") 
+{
           await engine.sessions.close(sessionId, "requested")
           return jsonResult("closed managed session", await engine.sessions.get(sessionId))
         }
-        if (action === "cancel") {
+        if (action === "cancel") 
+{
           const cancelled = await engine.cancelSession(sessionId)
           onCancel?.(cancelled.map((record) => record.executionId))
           return jsonResult("cancelled managed session", cancelled)
@@ -377,18 +397,21 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
 
 
 
-      async run(raw) {
+      async run(raw) 
+{
         const args = argumentObject(raw, "run_command_batch")
         const commands = args.commands
         if (!Array.isArray(commands) || !commands.every((command) => typeof command === "string")) throw new ToolInputError("run_command_batch needs commands.")
         const batchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2)}` as BatchId
         const sessionId = typeof args.session_id === "string" ? args.session_id as SessionId : undefined
+        const cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : undefined
         const coordinator = new BatchCoordinator(engine)
         const result = await coordinator.execute({
           invocationId: `inv-batch-${batchId}` as InvocationId,
           batchId,
           scope: scope(),
           sessionId,
+          cwd,
           commands,
           stopOnFailure: args.stop_on_failure !== false,
           executionTimeoutMsPerCommand: config.executionTimeoutMs,
@@ -401,7 +424,8 @@ const managedCommandTools = (managed: NonNullable<ToolExtras["managedCommands"]>
   ]
 }
 
-const clampReadLines = (limit: number | undefined) => {
+const clampReadLines = (limit: number | undefined) => 
+{
   const value = Number.isFinite(limit) ? Math.round(limit as number) : DEFAULT_READ_LINES
   return Math.min(MAX_READ_LINES, Math.max(MIN_READ_LINES, value))
 }
@@ -420,10 +444,12 @@ export const readFileSettings = (get: <T>(key: string, fallback: T) => T) => ({
 const MAX_SUGGESTED_READS = 5
 
 /** The read calls covering lines from..last, at most `limit` each and at most MAX_SUGGESTED_READS named. */
-const suggestedReads = (from: number, last: number, limit: number) => {
+const suggestedReads = (from: number, last: number, limit: number) => 
+{
   const shown: string[] = []
   let next = from
-  while (next <= last && shown.length < MAX_SUGGESTED_READS) {
+  while (next <= last && shown.length < MAX_SUGGESTED_READS) 
+{
     shown.push(`  start_line=${next}, end_line=${Math.min(last, next + limit - 1)}`)
     next += limit
   }
@@ -432,7 +458,8 @@ const suggestedReads = (from: number, last: number, limit: number) => {
   return shown.join("\n")
 }
 
-const overLimitMessage = (rel: string, from: number, last: number, total: number, limit: number, wholeFile: boolean) => {
+const overLimitMessage = (rel: string, from: number, last: number, total: number, limit: number, wholeFile: boolean) => 
+{
   const subject = wholeFile
     ? `${rel} contains ${plural(total, "line")}.`
     : `${rel} lines ${from}–${last} are ${plural(last - from + 1, "line")}.`
@@ -442,7 +469,8 @@ const overLimitMessage = (rel: string, from: number, last: number, total: number
   return `read_file: ${subject}\nConfigured maximum: ${plural(limit, "line")}.\n\nUse multiple read_file calls:\n${suggestedReads(from, last, limit)}\n\n${remedy}`
 }
 
-const readFile = (view: WorkspaceView, maxLines = DEFAULT_READ_LINES, sink?: EditSink, allowFullFile = false): Tool => {
+const readFile = (view: WorkspaceView, maxLines = DEFAULT_READ_LINES, sink?: EditSink, allowFullFile = false): Tool => 
+{
   const limit = clampReadLines(maxLines)
   const MAX_LINE_FRAGMENT_CHARS = 10_000
   return {
@@ -455,14 +483,16 @@ const readFile = (view: WorkspaceView, maxLines = DEFAULT_READ_LINES, sink?: Edi
 
     // full_line is still accepted for earlier calls but is not advertised: start_line and end_line set to the same number already read one line.
 
-    async run(raw, context) {
+    async run(raw, context) 
+{
       const a = argumentReader("read_file", raw)
       const file = a.text("path") ?? context?.source?.path
       if (!file) throw new ToolInputError("read_file needs a path, or an expected_hash that names exactly one file.")
-      const absolute = view.resolve(file, "file")
+      const absolute = view.resolveExplicit(file, "file")
       const rel = view.relative(absolute)
       /** A character offset: the number as it came, or its text spelling. Anything else is refused, not made into text. */
-      const offsetText = (name: string): string | undefined => {
+      const offsetText = (name: string): string | undefined => 
+{
         const value = raw[name]
         if (!a.sent(name)) return undefined
         if (value === null)
@@ -481,7 +511,8 @@ const readFile = (view: WorkspaceView, maxLines = DEFAULT_READ_LINES, sink?: Edi
       const lines = linesOf(text)
       const fingerprint = await contentHash(text)
       const metadata = `content_hash: ${fingerprint}; total_lines: ${lines.length}`
-      if (!lines.length) {
+      if (!lines.length) 
+{
         const integrity: ToolResultIntegrity = {
           status: "complete",
           requested: { kind: "whole_file" },
@@ -493,14 +524,18 @@ const readFile = (view: WorkspaceView, maxLines = DEFAULT_READ_LINES, sink?: Edi
         }
         return { output: `${rel} (lines 0–0 of 0)\n${metadata}`, summary: `read \`${rel}\` · empty`, integrity, rawOutput: `${rel} (lines 0–0 of 0)\n${metadata}` }
       }
-      if (single) {
-        if (start === undefined) {
+      if (single) 
+{
+        if (start === undefined) 
+{
           throw new ToolInputError(`${rel}: full_line needs start_line, the one line to read. full_line does not choose a line; pass start_line, or drop full_line to read a range.`)
         }
-        if (start > lines.length) {
+        if (start > lines.length) 
+{
           throw new ToolInputError(`${rel}: full_line start_line ${start} is past the last line, ${lines.length}. Pass a start_line from 1 to ${lines.length}.`)
         }
-        if (end !== undefined && end !== start) {
+        if (end !== undefined && end !== start) 
+{
           throw new ToolInputError(`${rel}: full_line returns exactly one line, but end_line ${end} differs from start_line ${start}. For a range, drop full_line and pass start_line and end_line. For one line, drop end_line.`)
         }
         const line = lines[start - 1]
@@ -509,16 +544,20 @@ const readFile = (view: WorkspaceView, maxLines = DEFAULT_READ_LINES, sink?: Edi
         const charStart = charStartRaw === undefined || charStartRaw === "" ? undefined : Number(charStartRaw)
         const charEnd = charEndRaw === undefined || charEndRaw === "" ? undefined : Number(charEndRaw)
         if ((charStart !== undefined && (!Number.isSafeInteger(charStart) || charStart < 1)) ||
-            (charEnd !== undefined && (!Number.isSafeInteger(charEnd) || charEnd < 1))) {
+            (charEnd !== undefined && (!Number.isSafeInteger(charEnd) || charEnd < 1))) 
+{
           throw new ToolInputError(`${rel}: start_char and end_char must be positive character offsets within line ${start}.`)
         }
-        if (charStart !== undefined && charEnd !== undefined && charEnd < charStart) {
+        if (charStart !== undefined && charEnd !== undefined && charEnd < charStart) 
+{
           throw new ToolInputError(`${rel}: end_char ${charEnd} is before start_char ${charStart} on line ${start}.`)
         }
-        if (charStart === undefined && charEnd !== undefined) {
+        if (charStart === undefined && charEnd !== undefined) 
+{
           throw new ToolInputError(`${rel}: end_char needs start_char for line ${start}.`)
         }
-        if (charStart === undefined && line.length > MAX_LINE_FRAGMENT_CHARS) {
+        if (charStart === undefined && line.length > MAX_LINE_FRAGMENT_CHARS) 
+{
           const endChar = Math.min(MAX_LINE_FRAGMENT_CHARS, line.length)
           const fragment = line.slice(0, endChar)
           const integrity: ToolResultIntegrity = {
@@ -539,7 +578,8 @@ const readFile = (view: WorkspaceView, maxLines = DEFAULT_READ_LINES, sink?: Edi
             rawOutput
           }
         }
-        if (charStart !== undefined) {
+        if (charStart !== undefined) 
+{
           const requestedEnd = charEnd ?? Math.min(line.length, charStart + MAX_LINE_FRAGMENT_CHARS - 1)
           const endChar = Math.min(requestedEnd, line.length)
           const fragment = line.slice(charStart - 1, endChar)
@@ -579,19 +619,24 @@ const readFile = (view: WorkspaceView, maxLines = DEFAULT_READ_LINES, sink?: Edi
         return { output: rawOutput, summary: `read \`${rel}:${start}\` · full line`, integrity, rawOutput }
       }
       const from = start ?? 1
-      if (from > lines.length) {
+      if (from > lines.length) 
+{
         throw new ToolInputError(`${rel} has only ${plural(lines.length, "line")}.`)
       }
-      if (end !== undefined && end < from) {
+      if (end !== undefined && end < from) 
+{
         throw new ToolInputError(`${rel}: end_line ${end} is before start_line ${from}. Pass an end_line from ${from} onward, or drop end_line to read from start_line.`)
       }
       const last = Math.min(end ?? lines.length, lines.length)
       const wholeFile = fullFile || (start === undefined && end === undefined)
-      if (last - from + 1 > limit && !(wholeFile && allowFullFile)) {
+      if (last - from + 1 > limit && !(wholeFile && allowFullFile)) 
+{
         throw new ToolInputError(overLimitMessage(rel, from, last, lines.length, limit, wholeFile))
       }
-      if (offsetText("start_char") !== undefined || offsetText("end_char") !== undefined) {
-        if (from !== last) {
+      if (offsetText("start_char") !== undefined || offsetText("end_char") !== undefined) 
+{
+        if (from !== last) 
+{
           throw new ToolInputError(`${rel}: start_char and end_char must be positive character offsets within the one source line; character offsets are only valid for exactly one source line; set start_line and end_line to the same line.`)
         }
         const charStartRaw = offsetText("start_char")
@@ -600,10 +645,12 @@ const readFile = (view: WorkspaceView, maxLines = DEFAULT_READ_LINES, sink?: Edi
         const charStart = Number(charStartRaw)
         const charEnd = charEndRaw === undefined || charEndRaw === "" ? undefined : Number(charEndRaw)
         if (!Number.isSafeInteger(charStart) || charStart < 1 ||
-            (charEnd !== undefined && (!Number.isSafeInteger(charEnd) || charEnd < 1))) {
+            (charEnd !== undefined && (!Number.isSafeInteger(charEnd) || charEnd < 1))) 
+{
           throw new ToolInputError(`${rel}: start_char and end_char must be positive character offsets within line ${from}.`)
         }
-        if (charEnd !== undefined && charEnd < charStart) {
+        if (charEnd !== undefined && charEnd < charStart) 
+{
           throw new ToolInputError(`${rel}: end_char ${charEnd} is before start_char ${charStart} on line ${from}.`)
         }
         const line = lines[from - 1]
@@ -662,8 +709,10 @@ const readFile = (view: WorkspaceView, maxLines = DEFAULT_READ_LINES, sink?: Edi
 const INTERNAL_IDENTIFIER = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** A bare UUID is a TODO or other internal identifier, which is never workspace text; the TODO list and evidence lookup hold it. */
-const rejectInternalIdentifier = (tool: string, query: string) => {
-  if (INTERNAL_IDENTIFIER.test(query)) {
+const rejectInternalIdentifier = (tool: string, query: string) => 
+{
+  if (INTERNAL_IDENTIFIER.test(query)) 
+{
     throw new ToolInputError(`${tool} was given an internal identifier, not workspace text. Task and evidence records are not in the workspace; search for the source name, such as a function, tool, or file name, instead.`)
   }
 }
@@ -674,7 +723,8 @@ const grep = (view: WorkspaceView): Tool => ({
   readOnly: true,
 
 
-  async run(raw, context) {
+  async run(raw, context) 
+{
     const a = argumentReader("grep", raw)
     const pattern = a.text("pattern")
     const dir = a.text("path")
@@ -683,12 +733,13 @@ const grep = (view: WorkspaceView): Tool => ({
       recovery: "Send pattern as a JSON regular expression."
     }))
     rejectInternalIdentifier("grep", pattern.trim())
-    const target = dir ? view.resolve(dir, "any") : undefined
+    const target = dir ? view.resolveExplicit(dir, "any") : undefined
     /** An authorized folder outside the root is searched by walking it here; `files()` stays the workspace's own. */
     const outside = target !== undefined && view.isExternal(target)
     const scope = target ? view.relative(target) : "."
     const started = Date.now()
-    const search = async (regex: RegExp) => {
+    const search = async (regex: RegExp) => 
+{
       /** Files whose matches are shown: their lines, and which of them matched (0-based). */
       const shownFiles: { file: string; lines: string[]; hits: number[]; count: number }[] = []
       /** Files with matches that got no lines of their own, with how many each has. */
@@ -696,13 +747,15 @@ const grep = (view: WorkspaceView): Tool => ({
       let shown = 0
       let total = 0
       let unsearched = 0
-      const all = outside && target ? await view.filesUnder(target) : await view.files()
+      const all = target ? await view.filesUnder(target) : await view.files()
       /** A walk that stopped at its limit is not an empty search; the model needs to know which one it got. */
       const capped = outside && target !== undefined && all.length >= MAX_SEARCH_FILES
-      for (const [index, file] of all.entries()) {
+      for (const [index, file] of all.entries()) 
+{
         const rel = view.relative(file)
         if (scope !== "." && rel !== scope && !rel.startsWith(`${scope}/`)) continue
-        if (context?.signal?.aborted || Date.now() - started > SEARCH_BUDGET_MS) {
+        if (context?.signal?.aborted || Date.now() - started > SEARCH_BUDGET_MS) 
+{
           unsearched = all.length - index
           break
         }
@@ -711,7 +764,8 @@ const grep = (view: WorkspaceView): Tool => ({
         const lines = linesOf(text)
         const hits: number[] = []
         let count = 0
-        lines.forEach((line, i) => {
+        lines.forEach((line, i) => 
+{
           const probe = line.length > MAX_MATCHED_LINE_CHARS ? line.slice(0, MAX_MATCHED_LINE_CHARS) : line
           if (!regex.test(probe)) return
           count++
@@ -719,7 +773,8 @@ const grep = (view: WorkspaceView): Tool => ({
         })
         if (!count) continue
         total += count
-        if (!hits.length) {
+        if (!hits.length) 
+{
           others.push({ file: rel, count })
           continue
         }
@@ -730,13 +785,16 @@ const grep = (view: WorkspaceView): Tool => ({
       // prints them: what the model wants next is nearly always right there,
       // and a read to fetch it would cost a whole request.
       const around = total <= GREP_CONTEXT_MATCHES ? GREP_CONTEXT_LINES : 0
-      const blocks = shownFiles.map(({ file, lines, hits, count }) => {
+      const blocks = shownFiles.map(({ file, lines, hits, count }) => 
+{
         const rows: string[] = []
         let printed = -1
-        for (const hit of hits) {
+        for (const hit of hits) 
+{
           const from = Math.max(printed + 1, hit - around)
           if (around && printed !== -1 && from > printed + 1) rows.push("--")
-          for (let i = from; i <= Math.min(lines.length - 1, hit + around); i++) {
+          for (let i = from; i <= Math.min(lines.length - 1, hit + around); i++) 
+{
             // A later match inside this one's context is printed as a match when its turn comes.
             if (i > hit && hits.includes(i)) break
             // With context the indentation stays, so the lines read as the code they are.
@@ -774,7 +832,8 @@ const grep = (view: WorkspaceView): Tool => ({
     ]
     let found = await search(attempts[0].regex)
     let note: string | undefined
-    for (const attempt of attempts.slice(1)) {
+    for (const attempt of attempts.slice(1)) 
+{
       if (found.total) break
       const again = await search(attempt.regex)
       if (again.total) [found, note] = [again, attempt.note]
@@ -810,7 +869,8 @@ const findSymbol = (view: WorkspaceView): Tool => ({
   readOnly: true,
 
 
-  async run(raw, context) {
+  async run(raw, context) 
+{
     const a = argumentReader("find_symbol", raw)
     const name = a.text("name")
     const wanted = name?.trim()
@@ -818,13 +878,16 @@ const findSymbol = (view: WorkspaceView): Tool => ({
     const regex = definitionPattern(wanted)
     const found: string[] = []
     const started = Date.now()
-    for (const file of await view.files()) {
+    for (const file of await view.files()) 
+{
       if (found.length >= MAX_SYMBOL_MATCHES) break
       if (context?.signal?.aborted || Date.now() - started > SEARCH_BUDGET_MS) break
       const text = await view.text(file)
       if (!text?.includes(wanted)) continue
-      linesOf(text).forEach((line, i) => {
-        if (found.length < MAX_SYMBOL_MATCHES && line.length <= MAX_MATCHED_LINE_CHARS && regex.test(line)) {
+      linesOf(text).forEach((line, i) => 
+{
+        if (found.length < MAX_SYMBOL_MATCHES && line.length <= MAX_MATCHED_LINE_CHARS && regex.test(line)) 
+{
           found.push(`${view.relative(file)}:${i + 1}: ${clip(line.trim())}`)
         }
       })
@@ -855,7 +918,8 @@ const createFile = (view: WorkspaceView, sink: EditSink): Tool => ({
       ? "Create a new file with the given content, or replace the entire contents of an existing file. Missing folders are made and changes are written straight away."
       : "Propose a new file with the given content, or replace the entire contents of an existing file. The user reviews the change before it is saved."),
 
-  async run(raw, context) {
+  async run(raw, context) 
+{
     const a = argumentReader("create_file", raw)
     const file = a.text("path")
     const content = a.text("content")
@@ -864,7 +928,8 @@ const createFile = (view: WorkspaceView, sink: EditSink): Tool => ({
     const absolute = view.resolveNew(file)
     const rel = view.relative(absolute)
     const outcome = await sink.create(absolute, content, context?.write, context?.diagnostic?.requestId)
-    if (!outcome.ok) {
+    if (!outcome.ok) 
+{
       const rich = outcome.createStatus || outcome.contentHash
       if (!rich) return { output: outcome.message, summary: `\`${rel}\` not created · ${outcome.message}`, failed: true }
       const rawOutput = [
@@ -878,7 +943,8 @@ const createFile = (view: WorkspaceView, sink: EditSink): Tool => ({
       return { output: rawOutput, summary: `\`${rel}\` not created · ${outcome.message}`, failed: true, rawOutput }
     }
     view.forgetFiles()
-    if (outcome.createStatus) {
+    if (outcome.createStatus) 
+{
       const totalLines = outcome.totalLines ?? linesOf(content).length
       const rawOutput = [
         ...((outcome.createStatus === "replaced" || outcome.createStatus === "replaced_and_transformed" || outcome.createStatus === "replaced_noop") ? ["File was not created. Existing file contents have been replaced instead."] : []),
@@ -919,14 +985,16 @@ const createFile = (view: WorkspaceView, sink: EditSink): Tool => ({
 
 // Shared by tool sets/conversations: checkpoint, transaction and recovery stay together.
 let mutationTail: Promise<unknown> = Promise.resolve()
-const serializeMutation = <T>(run: () => Promise<T>): Promise<T> => {
+const serializeMutation = <T>(run: () => Promise<T>): Promise<T> => 
+{
   const result = mutationTail.then(run)
   mutationTail = result.then(() => undefined, () => undefined)
   return result
 }
 
 /** The one-line result for an edit_lines refusal: the error as JSON, for the model to read. Failed calls are logged by the loop. */
-const lineEditErrorResult = (error: LineEditFailure): ToolResult => {
+const lineEditErrorResult = (error: LineEditFailure): ToolResult => 
+{
   const detail: ToolErrorDetail = {
     code: error.code,
     message: error.message,
@@ -953,13 +1021,15 @@ const lineEditErrorResult = (error: LineEditFailure): ToolResult => {
   }
 }
 
-const lineEditOutcomeErrorResult = (view: WorkspaceView, absolute: string, outcome: EditOutcome): ToolResult => {
+const lineEditOutcomeErrorResult = (view: WorkspaceView, absolute: string, outcome: EditOutcome): ToolResult => 
+{
   if (!outcome.error) return lineEditErrorResult(lineEditFailure("application_failed", outcome.message))
   const sourceVersion = outcome.sourceVersion ?? outcome.error.source_version ?? "unchanged"
   const mutationOccurred = outcome.error.mutation_occurred
     ?? (outcome.postSave === "conflicted" ? true : outcome.postSave === "unresolved" ? undefined : false)
   const rel = view.relative(absolute)
-  const refreshed = (outcome.refreshedRanges ?? outcome.error.refreshed_ranges ?? []).map((range) => {
+  const refreshed = (outcome.refreshedRanges ?? outcome.error.refreshed_ranges ?? []).map((range) => 
+{
     const raw = range as RefreshedRange & { start_line?: number; end_line?: number }
     return {
       path: rel,
@@ -1015,7 +1085,8 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     hashAddressable: true,
 
 
-  async run(raw, context) {
+  async run(raw, context) 
+{
     const a = argumentReader("edit_lines", raw)
     if (!a.sent("expected_hash")) return lineEditErrorResult(lineEditFailure("missing_argument", "edit_lines requires expected_hash: the whole-file content fingerprint read_file gave for this source.", undefined, { required_argument: "expected_hash", recovery: "Read the file with read_file, then send its content_hash as expected_hash." }))
     const hash = normalizeFingerprint(a.raw("expected_hash"))
@@ -1029,24 +1100,31 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
       { required_argument: "edits", recovery: "Read the file again if stale, then send edits as an array, for example [{\"operation\":\"replace\",\"start_line\":1,\"end_line\":1,\"content\":[\"new\"]}]." }
     ))
     const normalizedOperations = normalizeEditLinesArguments({ ...raw, edits: operations }).edits as unknown[]
-    for (let index = 0; index < normalizedOperations.length; index++) {
+    for (let index = 0; index < normalizedOperations.length; index++) 
+{
       const edit = normalizedOperations[index]
-      if (!edit || typeof edit !== "object" || Array.isArray(edit)) {
+      if (!edit || typeof edit !== "object" || Array.isArray(edit)) 
+{
         return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1} must be an operation object.`, undefined, { required_argument: "operation" }))
       }
       const record = edit as Record<string, unknown>
-      if (!Object.prototype.hasOwnProperty.call(record, "operation")) {
+      if (!Object.prototype.hasOwnProperty.call(record, "operation")) 
+{
         return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1} has no "operation" key. Set "operation" to replace, delete, insert_before, insert_after, or replace_text; "type" and "op" are not operation keys.`, undefined, { required_argument: "operation" }))
       }
       const operation = record.operation
-      if (typeof operation !== "string" || !LINE_EDIT_OPERATIONS.includes(operation)) {
+      if (typeof operation !== "string" || !LINE_EDIT_OPERATIONS.includes(operation)) 
+{
         return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1}: "operation" must name one of ${LINE_EDIT_OPERATIONS.join(", ")}; received ${JSON.stringify(operation)}. "type" and "op" are not operation keys.`, undefined, { required_argument: "operation" }))
       }
-      if (operation === "replace_text") {
-        if (!Object.prototype.hasOwnProperty.call(record, "content") || typeof record.content !== "string") {
+      if (operation === "replace_text") 
+{
+        if (!Object.prototype.hasOwnProperty.call(record, "content") || typeof record.content !== "string") 
+{
           return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1}: replace_text requires content as a string; an empty string removes old_text.`, undefined, { required_argument: "content" }))
         }
-        if (!Object.prototype.hasOwnProperty.call(record, "old_text") || typeof record.old_text !== "string" || !record.old_text) {
+        if (!Object.prototype.hasOwnProperty.call(record, "old_text") || typeof record.old_text !== "string" || !record.old_text) 
+{
           return lineEditErrorResult(lineEditFailure("invalid_range", `Edit ${index + 1}: replace_text requires a nonempty old_text.`, undefined, { required_argument: "old_text" }))
         }
       }
@@ -1063,13 +1141,15 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
     // A real boolean stays a boolean: false means do not save, and an absent field keeps the default.
     const save = a.sent("save") ? a.flag("save") : true
     const outcome = await apply(source.absolute, { expected_hash: hash, edits: normalizedOperations }, save, context?.write ?? source.write)
-    if (outcome.message.toLowerCase().includes("only some requested")) {
+    if (outcome.message.toLowerCase().includes("only some requested")) 
+{
       outcome.requestedEdits = "partial"
       outcome.postSave = "partially_applied"
     }
     if (!outcome.ok) return lineEditOutcomeErrorResult(view, absolute, outcome)
     if (!outcome.contentHash) return lineEditErrorResult(lineEditFailure("application_failed", "The editor did not return the resulting document hash."))
-    if (outcome.postSave || outcome.finalText !== undefined) {
+    if (outcome.postSave || outcome.finalText !== undefined) 
+{
       const rel = view.relative(absolute)
       const discrepancyRanges = outcome.postSave === "conflicted" ||
         outcome.postSave === "partially_applied" ||
@@ -1151,13 +1231,15 @@ const editFile = (view: WorkspaceView, sink: EditSink): Tool => ({
   description: `${EDIT_DESCRIPTION[sink.mode]} Copy find from read_file output, without the line numbers, with enough lines that it matches once.`,
 
 
-  async run(raw, context) {
+  async run(raw, context) 
+{
     const a = argumentReader("edit_file", raw)
     const file = a.text("path")
     const find = a.text("find")
     const replace = a.text("replace")
     if (!file) throw new ToolInputError("edit_file needs a path.")
-    if (find === undefined || replace === undefined) {
+    if (find === undefined || replace === undefined) 
+{
       throw new ToolInputError("edit_file needs find and replace.")
     }
     const absolute = view.resolve(file, "file")
@@ -1169,7 +1251,8 @@ const editFile = (view: WorkspaceView, sink: EditSink): Tool => ({
     const lines =
       plan.startLine === plan.endLine ? `${plan.startLine + 1}` : `${plan.startLine + 1}–${plan.endLine + 1}`
     const outcome = await sink.edit(absolute, plan, context?.write)
-    if (!outcome.ok) {
+    if (!outcome.ok) 
+{
       return { output: outcome.message, summary: `\`${rel}\` not changed · ${outcome.message}`, failed: true }
     }
     return {
@@ -1231,6 +1314,8 @@ export interface CommandOutcome {
    */
   streams?: { stdout?: string | Uint8Array; stderr?: string | Uint8Array; terminal?: string | Uint8Array }
   captureMode?: CaptureMode
+  /** The bytes each stream actually gave, recorded in arrival order, with what the bound lost. A merged transcript is one stream, named as one. */
+  capture?: CommandCaptureFacts
 }
 
 /** A hit from the embeddings index. Lines are 0-based, inclusive. */
@@ -1272,7 +1357,8 @@ const runCommand = (sink: CommandSink): Tool => ({
     (sink.mode === "ask" ? " The user is asked before it runs and may skip it." : " It runs straight away."),
 
 
-  async run(raw, context) {
+  async run(raw, context) 
+{
     const a = argumentReader("run_command", raw)
     const command = a.text("command")
     const line = command?.trim()
@@ -1283,13 +1369,15 @@ const runCommand = (sink: CommandSink): Tool => ({
     const cwd = a.text("cwd")?.trim() || undefined
     const temporary = a.text("temporary") === "true"
     const outcome = await sink.run(line, context?.signal, { mode, sessionId, cwd, temporary })
-    if (!outcome.ran) {
+    if (!outcome.ran) 
+{
       return {
         output: "The user chose not to run this command. Carry on without it, or ask the user.",
         summary: `\`${line}\` skipped`
       }
     }
-    if (outcome.busy) {
+    if (outcome.busy) 
+{
       const recovery = {
         ok: false,
         recovery: "session_busy",
@@ -1310,7 +1398,8 @@ const runCommand = (sink: CommandSink): Tool => ({
         summary: `session ${outcome.busy.sessionId} is busy`
       }
     }
-    if (outcome.rejected) {
+    if (outcome.rejected) 
+{
       const guidance = outcome.rejected.suggestedTool
         ? `suggested_native=${outcome.rejected.suggestedTool} ${JSON.stringify(outcome.rejected.suggestedArgs ?? {})}`
         : "restructure the invocation"
@@ -1320,7 +1409,8 @@ const runCommand = (sink: CommandSink): Tool => ({
         summary: "command rejected; nothing ran"
       }
     }
-    if (outcome.stoppedByUser) {
+    if (outcome.stoppedByUser) 
+{
       return {
         execution: { command: line, output: outcome.output },
         output: `$ ${line}\n(stopped by the user before it ended; this is its output so far)\n${outcome.output.trim() || "(no output)"}`,
@@ -1351,6 +1441,10 @@ const runCommand = (sink: CommandSink): Tool => ({
           terminalText === undefined ? undefined : `terminal:\n${terminalText}`
         ].filter((section): section is string => !!section).join("\n")
       : outcome.output
+    const facts = outcome.capture
+    const notes = facts ? captureNotes(facts) : []
+    // A call that never ran is not reported as if it had; the state the transport reached is what is said.
+    const statusLine = facts && !facts.executed ? `never ran (${facts.state})` : status
     return {
       failed: outcome.timedOut === "running"
         ? undefined
@@ -1377,7 +1471,8 @@ const runCommand = (sink: CommandSink): Tool => ({
         ...(stderrBytes === undefined ? {} : { stderr: stderrBytes }),
         ...(terminalBytes === undefined ? {} : { terminal: terminalBytes })
       } : undefined,
-      output: `$ ${line}\n(${status})${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}${outcome.cwd === undefined ? "" : `\ncwd=${outcome.cwd}`}\n${visibleOutput.trim() || "(no output)"}`,
+      ...(facts === undefined ? {} : { capture: facts }),
+      output: `$ ${line}\n(${statusLine})${outcome.executionId === undefined ? "" : `\nexecution_id=${outcome.executionId}`}${outcome.sessionId === undefined ? "" : `\nsession_id=${outcome.sessionId}`}${outcome.cwd === undefined ? "" : `\ncwd=${outcome.cwd}`}\n${visibleOutput.trim() || "(no output)"}${notes.length > 0 ? `\n${notes.join("\n")}` : ""}`,
       summary: `ran \`${line}\` · ${outcomeWord}`
     }
   }
@@ -1390,7 +1485,8 @@ const searchCode = (view: WorkspaceView, index: CodeSearch): Tool => ({
 
 
 
-  async run(raw) {
+  async run(raw) 
+{
     const a = argumentReader("search_code", raw)
     const query = a.text("query")
     const wanted = query?.trim()
@@ -1400,10 +1496,12 @@ const searchCode = (view: WorkspaceView, index: CodeSearch): Tool => ({
     const hits = (await index.search(wanted)).filter((hit) => view.visible(hit.file))
     const blocks: string[] = []
     let used = 0
-    for (const hit of hits) {
+    for (const hit of hits) 
+{
       const header = `${view.relative(hit.file)}:${hit.startLine + 1}-${hit.endLine + 1} (relevance ${hit.score.toFixed(2)})`
       const block = `${header}\n${hit.content.trimEnd()}`
-      if (used + block.length > MAX_SEARCH_OUTPUT_CHARS) {
+      if (used + block.length > MAX_SEARCH_OUTPUT_CHARS) 
+{
         blocks.push(`${header}\n… (not shown; read_file it)`)
         continue
       }
@@ -1427,7 +1525,8 @@ const searchWorkspace = (view: WorkspaceView, index: WorkspaceSearchProvider): T
 
 
 
-  async run(raw, context) {
+  async run(raw, context) 
+{
     const a = argumentReader("search_workspace", raw)
     const query = a.text("query")
     const mode = a.text("mode")
@@ -1438,12 +1537,14 @@ const searchWorkspace = (view: WorkspaceView, index: WorkspaceSearchProvider): T
     if (!wanted) throw new ToolInputError("search_workspace needs a nonempty query.")
     rejectInternalIdentifier("search_workspace", wanted)
     const selectedMode = mode || "auto"
-    if (selectedMode !== "auto" && selectedMode !== "path" && selectedMode !== "symbol" && selectedMode !== "literal" && selectedMode !== "regex") {
+    if (selectedMode !== "auto" && selectedMode !== "path" && selectedMode !== "symbol" && selectedMode !== "literal" && selectedMode !== "regex") 
+{
       throw new ToolInputError("search_workspace mode must be auto, path, symbol, literal, or regex.")
     }
     const pageSize = limit === undefined ? 20 : Number(limit)
     const pageOffset = offset === undefined ? 0 : Number(offset)
-    if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100 || !Number.isSafeInteger(pageOffset) || pageOffset < 0) {
+    if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100 || !Number.isSafeInteger(pageOffset) || pageOffset < 0) 
+{
       throw new ToolInputError("limit must be 1-100 and offset must be a nonnegative integer.")
     }
     const result = await index.search({ query: wanted, mode: selectedMode, path: pathArg || undefined, limit: pageSize, offset: pageOffset }, view.root, context?.signal)
@@ -1517,8 +1618,8 @@ export interface ToolExtras {
   fingerprintIndex?: FingerprintCandidates
   /** Files open in the editor, whose buffer may not be what the index recorded. */
   openFiles?: () => string[]
-  /** Stage 2's read-only access service for this project, when the host holds one: it registers `query_evidence`. Without it the tool is not offered, so no message may recommend it. */
-  evidence?: { access: EvidenceAccess }
+  /** Stage 2's read-only access service for this project, when the host holds one: it registers `query_evidence`. Without it the tool is not offered, so no message may recommend it. Stage 6's single-item preference write is registered only when the host also holds the project scope (design §7). */
+  evidence?: { access: EvidenceAccess; favourites?: FavouriteService }
   /** Stage 3's Git service options, when the host has the stores and the conversation this call belongs to. */
   gitOptions?: Omit<GitServiceOptions, "view">
   /** Stage 7: what the settings and this conversation's recorded restriction decide for one git call. The host supplies it; nothing a model writes can add to it. */
@@ -1555,7 +1656,8 @@ export const workspaceTools = (
   root: string | WorkspaceView,
   ignoredGlobs: string[] = [],
   extras: ToolExtras = {}
-): WorkspaceTools => {
+): WorkspaceTools => 
+{
   const { edits, commands, codeSearch, workspaceSearch, editor, readFileMaxLines, readFileAllowFullFile } = extras
   const view =
     typeof root === "string" ? new WorkspaceView(root, ignoredGlobs, edits?.read?.bind(edits)) : root
@@ -1571,7 +1673,8 @@ export const workspaceTools = (
   }
 
   /** What a mutating tool does to the file it names, for the write that allows it. */
-  const mutationOperationOf = (name: string): WriteOperation | undefined => {
+  const mutationOperationOf = (name: string): WriteOperation | undefined => 
+{
     if (name === "create_file") return "create"
     if (name === "delete_file") return "remove"
     if (name === "move_file") return "move"
@@ -1596,7 +1699,8 @@ export const workspaceTools = (
   ]
   if (edits && extras.legacyEditFile) tools.push(editFile(view, edits))
   if (edits) tools.push(createFile(view, edits))
-  if (edits?.editLines) {
+  if (edits?.editLines) 
+{
     tools.push(editLines(view, (file, request, save, write) =>
       edits.editLines!(file, request, save, write), resolveFor("edit_lines", "write", "edit")))
   }
@@ -1608,10 +1712,12 @@ export const workspaceTools = (
 
 
     readOnly: true,
-    async run(args, context) {
+    async run(args, context) 
+{
       const id = typeof args.repair_call_id === "string" ? args.repair_call_id : ""
       const repaired = repairRegistry.repair(id, args.corrections)
-      if ("error" in repaired) {
+      if ("error" in repaired) 
+{
         return structuredErrorResult(argumentFailure("missing_argument", `repair_tool_call: ${repaired.error}`, {
           required_argument: "repair_call_id",
           recovery: "Use a current repair_call_id returned with a validation failure, or call the original tool again."
@@ -1634,13 +1740,16 @@ export const workspaceTools = (
           invocationId: repaired.originalCallId
         }
       })
-      if (!result.failed) {
+      if (!result.failed) 
+{
         repairRegistry.release(repaired.originalCallId)
       }
       return {
         ...result,
-        output: (() => {
-          try {
+        output: (() => 
+{
+          try 
+{
             const parsed = JSON.parse(result.output) as Record<string, unknown>
             return JSON.stringify({
               ...parsed,
@@ -1653,7 +1762,9 @@ export const workspaceTools = (
                 corrections: args.corrections
               }
             })
-          } catch {
+          }
+ catch 
+{
             return result.output
           }
         })()
@@ -1661,23 +1772,28 @@ export const workspaceTools = (
     }
   })
   if (edits && editor) tools.push(renameSymbol(view, editor, extras.access))
-  if (edits?.remove && edits.move) {
+  if (edits?.remove && edits.move) 
+{
     const ops = { remove: edits.remove.bind(edits), move: edits.move.bind(edits) }
     tools.push(moveFile(view, ops), deleteFile(view, ops))
   }
   if (commands) tools.push(runCommand(commands))
   if (extras.managedCommands) tools.push(...managedCommandTools(extras.managedCommands))
   if (extras.todos) tools.push(...todoTools(extras.todos.repository, extras.todos.scope, extras.todos.onChanged, extras.todos.options))
-  if (extras.evidence) tools.push(...evidenceTools(extras.evidence.access))
+  if (extras.evidence) tools.push(...evidenceTools(extras.evidence.access, undefined, extras.evidence.favourites))
   for (const spec of extras.mcp?.tools ?? []) tools.push(mcpTool(spec, extras.mcp!))
   const top = view.entries(view.root).map((e) => (e.dir ? `${e.name}/` : e.name))
   const reading = extras.instructions !== false
   const instructions = reading ? readRootInstructions(view.root) : undefined
   const folders = reading ? new FolderInstructions(view) : undefined
   /** A finished call with the instructions of the folders it reached, the first time the reply reaches them. */
-  const withFolderInstructions = (call: ToolCall, result: ToolResult): ToolResult => {
+  const withFolderInstructions = (call: ToolCall, result: ToolResult): ToolResult => 
+{
     if (!folders || result.failed) return result
-    const found = PLACE_ARGUMENTS.flatMap((name) => { const place = textArgument("workspace", name, call.args); return place ? folders.for(place) : [] })
+    const found = PLACE_ARGUMENTS.flatMap((name) => 
+{
+ const place = textArgument("workspace", name, call.args); return place ? folders.for(place) : [] 
+})
     return found.length ? { ...result, preface: found.map(folderInstructionsNote).join("\n\n") } : result
   }
   return {
@@ -1686,9 +1802,11 @@ export const workspaceTools = (
     instructions,
     instructionFiles: () => [...(instructions ? [instructions.path] : []), ...(folders?.given ?? [])],
     invalidateRepairs: () => repairRegistry.invalidateAll(),
-    async run(call, context) {
+    async run(call, context) 
+{
       const tool = tools.find((t) => t.name === call.name)
-      if (!tool) {
+      if (!tool) 
+{
         return {
           output: `There is no tool called ${call.name}. The tools are ${tools.map((t) => t.name).join(", ")}.`,
           summary: `asked for an unknown tool \`${call.name}\``,
@@ -1699,7 +1817,8 @@ export const workspaceTools = (
     }
   }
 
-  async function runTool(tool: Tool, call: ToolCall, context?: ToolContext): Promise<ToolResult> {
+  async function runTool(tool: Tool, call: ToolCall, context?: ToolContext): Promise<ToolResult> 
+{
     let write: OperationAuthorization | undefined
     let invocationId = context?.diagnostic?.invocationId
     const startedAt = Date.now()
@@ -1709,7 +1828,8 @@ export const workspaceTools = (
       parsedArguments: call.args,
       authorizationDecision: "checking"
     })
-    try {
+    try 
+{
       const rawArgs = argumentObject(call.args, call.name)
       const batchKey = context?.diagnostic?.operationId && context?.diagnostic?.requestId
         ? `${context.diagnostic.operationId}:${context.diagnostic.requestId}:${context.diagnostic.step ?? 0}`
@@ -1721,9 +1841,11 @@ export const workspaceTools = (
         : repairRegistry.retain(call, context?.diagnostic?.invocationId, batchKey)
       invocationId = retainedInvocation?.id ?? context?.diagnostic?.invocationId
       const requestedPath = textArgument(call.name, "path", rawArgs)
-      if (requestedPath) {
+      if (requestedPath) 
+{
         const blocked = view.blocked(requestedPath)
-        if (blocked) {
+        if (blocked) 
+{
           const write = call.name === "create_file" || call.name === "edit_file" || call.name === "edit_lines"
           const message = write
             ? `${requestedPath} is kept from the agent by the team's rules; twinny does not write there.`
@@ -1735,9 +1857,11 @@ export const workspaceTools = (
           }
         }
       }
-      if (call.name === "create_file") {
+      if (call.name === "create_file") 
+{
         const content = rawArgs.content
-        if (typeof content !== "string" || content.trim().length === 0) {
+        if (typeof content !== "string" || content.length === 0) 
+{
           const message = "Operation requires non-empty content."
           const result: ToolResult = {
             output: message,
@@ -1764,7 +1888,8 @@ export const workspaceTools = (
       args = normalizeToolArguments(call.name, args)
       const argumentRecovery = getArgumentRecoveryNotes(args)
       checkDeclaredArguments(call.name, tool.parameters, args)
-      if (call.name === "edit_lines" && !Object.prototype.hasOwnProperty.call(args, "expected_hash")) {
+      if (call.name === "edit_lines" && !Object.prototype.hasOwnProperty.call(args, "expected_hash")) 
+{
         return structuredErrorResult(
           argumentFailure("missing_argument", "edit_lines requires expected_hash: the whole-file content fingerprint read_file gave for this source.", {
             required_argument: "expected_hash",
@@ -1777,14 +1902,18 @@ export const workspaceTools = (
       const reads = tool.readOnlyFor ? tool.readOnlyFor(args) : tool.readOnly
       /** The file this call is about: the one it named, or the one its content fingerprint names. */
       let source: ResolvedSource | undefined
-      if (tool.hashAddressable && !textArgument(call.name, "path", args)) {
+      if (tool.hashAddressable && !textArgument(call.name, "path", args)) 
+{
         const resolved = await resolveSourceTarget(resolverOptions, { tool: call.name, args, kind: reads ? "read" : "write", operation: mutationOperationOf(call.name), signal: context?.signal })
-        if (!resolved.ok) {
+        if (!resolved.ok) 
+{
           const repairable = ["missing_target","invalid_hash","hash_unproven","hash_not_found","ambiguous_hash","stale_hash","hash_mismatch"].includes(resolved.detail.code)
-          if (invocationId && repairable) {
+          if (invocationId && repairable) 
+{
             repairRegistry.mark(invocationId, "failed_validation")
             const retained = repairRegistry.get(invocationId)
-            if (retained) {
+            if (retained) 
+{
               const detail = {
                 ...resolved.detail,
                 repair_call_id: retained.id,
@@ -1808,11 +1937,13 @@ export const workspaceTools = (
         }
         source = resolved
       }
-      if (extras.access && !source?.write) {
+      if (extras.access && !source?.write) 
+{
         /* The host's decision for this call, read from the settings and the recorded restriction - never from what the model wrote. It decides which requests this call can be approved for. */
         const decision = call.name === "git" ? await extras.gitCallDecision?.(args) : undefined
         const outcome = await extras.access.authorize(accessTargetsOf(call.name, args, view.root, decision), call.name, context?.signal)
-        if (!outcome.ok) {
+        if (!outcome.ok) 
+{
           const refused = structuredErrorResult(
             argumentFailure("permission_denied", outcome.message, { required_argument: "path" }),
             call.name
@@ -1828,39 +1959,57 @@ export const workspaceTools = (
           return refused
         }
         write = outcome.write
-      } else if (source?.write) {
+      }
+ else if (source?.write) 
+{
         write = source.write
       }
-      const run = () => {
+      const run = () => 
+{
         if (!reads && context?.signal?.aborted) throw new ToolInputError("The execution stopped before this tool could run.")
         // The write approval comes only from this call's authorization, never from the caller's context.
         return tool.run(args, { ...context, write, source })
       }
       let result = withFolderInstructions(call, await (reads ? run() : serializeMutation(run)))
-      if (invocationId) {
+      if (invocationId) 
+{
         let detail = result.error
-        if (!detail) {
-          try {
+        if (!detail) 
+{
+          try 
+{
             const parsed = JSON.parse(result.output) as { error?: ToolErrorDetail }
             detail = parsed?.error
-          } catch {
+          }
+ catch 
+{
             // Text-only failures have no structured execution classification.
           }
         }
-        if (detail) {
+        if (detail) 
+{
           const repairable = ["missing_argument", "invalid_argument_type", "invalid_range", "malformed_arguments", "invalid_hash", "stale_hash", "hash_mismatch", "hash_unproven", "hash_not_found", "ambiguous_hash"].includes(detail.code)
-          if (detail.executed === false && repairable) {
+          if (detail.executed === false && repairable) 
+{
             repairRegistry.mark(invocationId, "failed_validation")
-          } else if (!result.failed) {
+          }
+ else if (!result.failed) 
+{
             repairRegistry.completeSuccess(invocationId, batchKey)
-          } else if (detail.executed === true) {
+          }
+ else if (detail.executed === true) 
+{
             repairRegistry.mark(invocationId, "executed")
-          } else {
+          }
+ else 
+{
             repairRegistry.mark(invocationId, "unknown")
           }
-          if (detail.executed === false && repairable) {
+          if (detail.executed === false && repairable) 
+{
             const retained = repairRegistry.get(invocationId)
-            if (retained) {
+            if (retained) 
+{
               const repairDetail = {
                 ...detail,
                 repair_call_id: retained.id,
@@ -1870,8 +2019,10 @@ export const workspaceTools = (
               result = {
                 ...result,
                 error: repairDetail,
-                output: (() => {
-                  try {
+                output: (() => 
+{
+                  try 
+{
                     const parsed = JSON.parse(result.output) as Record<string, unknown>
                     return JSON.stringify({
                       ...parsed,
@@ -1879,43 +2030,59 @@ export const workspaceTools = (
                       repair_instructions: repairDetail.repair_instructions,
                       original_arguments_available: true
                     })
-                  } catch {
+                  }
+ catch 
+{
                     return result.output
                   }
                 })()
               }
             }
           }
-        } else if (!result.failed) {
+        }
+ else if (!result.failed) 
+{
           repairRegistry.completeSuccess(invocationId, batchKey)
-        } else {
+        }
+ else 
+{
           repairRegistry.mark(invocationId, "unknown")
         }
       }
-      if (argumentRecovery.length) {
-        try {
+      if (argumentRecovery.length) 
+{
+        try 
+{
           const parsed = JSON.parse(result.output) as unknown
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) 
+{
             const recoveredOutput = { ...(parsed as Record<string, unknown>), argument_recovery: argumentRecovery }
             result = { ...result, output: JSON.stringify(recoveredOutput), rawOutput: JSON.stringify(recoveredOutput) }
           }
-        } catch {
+        }
+ catch 
+{
           // Text-only tool results keep their existing shape; recovery remains in diagnostics.
         }
       }
-      if (call.name === "edit_lines" && !result.failed) {
+      if (call.name === "edit_lines" && !result.failed) 
+{
         let partial = result.output.includes("only some requested")
-        try {
+        try 
+{
           const parsed = JSON.parse(result.output) as Record<string, unknown>
           partial = partial ||
             parsed.post_save === "partially_applied" ||
             parsed.requested_edits === "partial" ||
             parsed.requested_edits === "conflicted" ||
             parsed.requested_edits === "unresolved"
-        } catch {
+        }
+ catch 
+{
           // Text-only results keep their existing shape; only JSON results can carry partial verification.
         }
-        if (partial) {
+        if (partial) 
+{
           result = {
             ...result,
             severity: "warning",
@@ -1933,24 +2100,31 @@ export const workspaceTools = (
         modelVisibleResult: result.output
       })
       return result
-    } catch (error) {
+    }
+ catch (error) 
+{
       // Whatever goes wrong inside a tool is the model's to read and work
       // around; it never ends the reply. A refusal of the model's input is
       // given whole (it may show the lines to use instead); anything else,
       // and the step's summary, keeps to the first line.
-      if (error instanceof ToolArgumentError) {
-        if (invocationId) {
+      if (error instanceof ToolArgumentError) 
+{
+        if (invocationId) 
+{
           repairRegistry.mark(invocationId, "failed_validation")
         }
-        if (call.name === "edit_lines") {
+        if (call.name === "edit_lines") 
+{
           let result = lineEditErrorResult(lineEditFailure(error.detail.code as LineEditFailureCode, error.detail.message, error.detail.current_hash, {
             required_argument: error.detail.required_argument,
             candidates: error.detail.candidates,
             recovery: error.detail.recovery
           }))
-          if (invocationId) {
+          if (invocationId) 
+{
             const retained = repairRegistry.get(invocationId)
-            if (retained) {
+            if (retained) 
+{
               result = {
                 ...result,
                 output: JSON.stringify({
@@ -1979,7 +2153,8 @@ export const workspaceTools = (
           })
           return result
         }
-          if (!context?.diagnostic) {
+          if (!context?.diagnostic) 
+{
             return {
               output: error.detail.message,
               summary: `${call.name} failed · ${error.detail.message.split("\n")[0]}`,
@@ -1987,9 +2162,11 @@ export const workspaceTools = (
             }
           }
         let result = structuredErrorResult(error.detail, call.name)
-        if (invocationId) {
+        if (invocationId) 
+{
           const retained = repairRegistry.get(invocationId)
-          if (retained) {
+          if (retained) 
+{
             result = {
               ...result,
               output: JSON.stringify({
@@ -2024,30 +2201,37 @@ export const workspaceTools = (
         })
         return result
       }
-      if (error instanceof LineEditError) {
-        if (invocationId) {
+      if (error instanceof LineEditError) 
+{
+        if (invocationId) 
+{
           const repairable = ["missing_argument", "invalid_argument_type", "invalid_range", "malformed_arguments", "invalid_hash", "stale_hash", "hash_mismatch", "hash_unproven", "hash_not_found", "ambiguous_hash"].includes(error.detail.code)
           repairRegistry.mark(invocationId, repairable ? "failed_validation" : "unknown")
         }
         let detail = error.detail
-        if (detail.code === "stale_hash" || detail.code === "hash_mismatch") {
+        if (detail.code === "stale_hash" || detail.code === "hash_mismatch") 
+{
           detail = {
             ...detail,
             source_version: "unchanged",
             mutation_occurred: false
           }
         }
-        if ((detail.code === "stale_hash" || detail.code === "hash_mismatch") && context?.source?.absolute) {
+        if ((detail.code === "stale_hash" || detail.code === "hash_mismatch") && context?.source?.absolute) 
+{
           const text = await view.text(context.source.absolute)
-          if (text !== undefined) {
+          if (text !== undefined) 
+{
             const lines = linesOf(text)
             const requested = typeof call.args.edits === "string" ? [] : Array.isArray(call.args.edits) ? call.args.edits as Array<Record<string, unknown>> : []
-            const targets = requested.flatMap((edit) => {
+            const targets = requested.flatMap((edit) => 
+{
               const line = typeof edit.line === "number" ? edit.line : typeof edit.start_line === "number" ? edit.start_line : undefined
               return line === undefined ? [] : [{ startLine: Math.max(1, line - 3), endLine: Math.min(Math.max(1, lines.length), line + 3) }]
             })
             const ranges = targets.length
-              ? targets.sort((a, b) => a.startLine - b.startLine).reduce<Array<{ startLine: number, endLine: number }>>((merged, range) => {
+              ? targets.sort((a, b) => a.startLine - b.startLine).reduce<Array<{ startLine: number, endLine: number }>>((merged, range) => 
+{
                   const last = merged[merged.length - 1]
                   if (last && range.startLine <= last.endLine + 1) last.endLine = Math.max(last.endLine, range.endLine)
                   else merged.push({ ...range })
@@ -2063,9 +2247,11 @@ export const workspaceTools = (
           }
         }
         let result = lineEditErrorResult(detail)
-        if (invocationId) {
+        if (invocationId) 
+{
           const retained = repairRegistry.get(invocationId)
-          if (retained && ["missing_argument","invalid_argument_type","invalid_range","malformed_arguments","invalid_hash","stale_hash","hash_mismatch","hash_unproven","hash_not_found","ambiguous_hash"].includes(detail.code)) {
+          if (retained && ["missing_argument","invalid_argument_type","invalid_range","malformed_arguments","invalid_hash","stale_hash","hash_mismatch","hash_unproven","hash_not_found","ambiguous_hash"].includes(detail.code)) 
+{
             result = {
               ...result,
               output: JSON.stringify({
@@ -2099,7 +2285,8 @@ export const workspaceTools = (
         })
         return result
       }
-      if (call.name === "edit_lines") {
+      if (call.name === "edit_lines") 
+{
         const message = error instanceof Error ? error.message : String(error)
         const result = lineEditErrorResult(lineEditFailure("application_failed", message))
         diagnosticEvent("toolcalls", "tool.native.execution.finish", context?.diagnostic ?? {}, {
@@ -2128,7 +2315,9 @@ export const workspaceTools = (
         error: { name: error instanceof Error ? error.name : "Error", message: full }
       })
       return result
-    } finally {
+    }
+ finally 
+{
       // A once grant was for this call alone, and so is its write approval.
       extras.access?.endCall()
       write?.end()

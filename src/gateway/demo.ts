@@ -56,7 +56,8 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"])
  * socket is loopback and the proxy's `X-Forwarded-For` names the visitor;
  * from anywhere else the header is the caller's own claim and is ignored.
  */
-export const clientAddress = (req: http.IncomingMessage): string => {
+export const clientAddress = (req: http.IncomingMessage): string => 
+{
   const remote = req.socket.remoteAddress ?? "unknown"
   if (!LOOPBACK.has(remote)) return remote
   const header = req.headers["x-forwarded-for"]
@@ -70,14 +71,18 @@ export const clientAddress = (req: http.IncomingMessage): string => {
 const HOUR_MS = 60 * 60_000
 
 /** Guest invites per address in the last hour. */
-export class InviteThrottle {
+export class InviteThrottle 
+{
   private readonly _asked = new Map<string, number[]>()
 
-  constructor(private readonly _perHour: number) {}
+  constructor(private readonly _perHour: number) 
+{}
 
   /** Whether the address may have another now; counts it when it may. */
-  public admit(address: string, now = Date.now()): boolean {
-    for (const [known, times] of this._asked) {
+  public admit(address: string, now = Date.now()): boolean 
+{
+    for (const [known, times] of this._asked) 
+{
       const recent = times.filter((at) => now - at < HOUR_MS)
       if (recent.length) this._asked.set(known, recent)
       else this._asked.delete(known)
@@ -93,7 +98,8 @@ export class InviteThrottle {
 export const capOutputTokens = (
   target: RemoteRouteTarget,
   max: number
-): RemoteRouteTarget => {
+): RemoteRouteTarget => 
+{
   const cap = <T extends { maxTokens?: number }>(request: T): T => ({
     ...request,
     maxTokens: Math.min(request.maxTokens ?? max, max)

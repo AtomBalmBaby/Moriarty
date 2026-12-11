@@ -51,10 +51,12 @@ export const hashOf = (text: string | null): string | null =>
 
 const linesOf = (text: string | null) => (text === null || text === "" ? [] : text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n"))
 
-const counts = (before: string | null, after: string | null) => {
+const counts = (before: string | null, after: string | null) => 
+{
   let added = 0
   let removed = 0
-  for (const op of diffLines(linesOf(before), linesOf(after))) {
+  for (const op of diffLines(linesOf(before), linesOf(after))) 
+{
     if (op.kind === "add") added++
     else if (op.kind === "remove") removed++
   }
@@ -68,10 +70,12 @@ const counts = (before: string | null, after: string | null) => {
 export const readState = async (
   file: string,
   open?: (file: string) => Promise<string | undefined>
-): Promise<FileState> => {
+): Promise<FileState> => 
+{
   const editor = await open?.(file)
   if (editor !== undefined) return editor.length > MAX_KEPT_FILE_BYTES ? undefined : editor
-  try {
+  try 
+{
     const stat = await fs.promises.stat(file)
     if (!stat.isFile()) return undefined
     if (stat.size > MAX_KEPT_FILE_BYTES) return undefined
@@ -81,13 +85,16 @@ export const readState = async (
     // apart and writes back itself.
     const text = buffer.toString("utf8")
     return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
-  } catch (error) {
+  }
+ catch (error) 
+{
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined
   }
 }
 
 /** The files one reply touches, kept as they were before it first did. */
-export class ReplyChanges {
+export class ReplyChanges 
+{
   readonly id = randomUUID()
   /** Absolute path → what it was; `undefined` when it could not be kept. */
   private readonly _before = new Map<string, FileState>()
@@ -97,10 +104,12 @@ export class ReplyChanges {
   constructor(
     readonly root: string,
     private readonly _open?: (file: string) => Promise<string | undefined>
-  ) {}
+  ) 
+{}
 
   /** Keep a file as it is, the first time the reply is about to change it. */
-  async touch(file: string): Promise<void> {
+  async touch(file: string): Promise<void> 
+{
     const absolute = path.resolve(file)
     if (this._before.has(absolute)) return
     this._before.set(absolute, await readState(absolute, this._open))
@@ -110,17 +119,20 @@ export class ReplyChanges {
    * Keep a file as it was before a change already made (by a command),
    * unless the reply kept it earlier: the first copy is the one undo needs.
    */
-  touchWith(file: string, before: FileState): void {
+  touchWith(file: string, before: FileState): void 
+{
     const absolute = path.resolve(file)
     if (!this._before.has(absolute)) this._before.set(absolute, before)
   }
 
-  get touched(): number {
+  get touched(): number 
+{
     return this._before.size
   }
 
   /** A change being made; `record` waits for it (a while), so one still landing after a stop is listed. */
-  hold<T>(work: Promise<T>): Promise<T> {
+  hold<T>(work: Promise<T>): Promise<T> 
+{
     this._pending.add(work)
     const done = () => this._pending.delete(work)
     work.then(done, done)
@@ -128,8 +140,10 @@ export class ReplyChanges {
   }
 
   /** What the reply changed, read now; undefined when nothing did. */
-  async record(): Promise<ChangeRecord | undefined> {
-    if (this._pending.size) {
+  async record(): Promise<ChangeRecord | undefined> 
+{
+    if (this._pending.size) 
+{
       let timer: ReturnType<typeof setTimeout> | undefined
       await Promise.race([
         Promise.allSettled([...this._pending]),
@@ -138,7 +152,8 @@ export class ReplyChanges {
       clearTimeout(timer)
     }
     const files: ChangedFile[] = []
-    for (const [absolute, before] of this._before) {
+    for (const [absolute, before] of this._before) 
+{
       const after = await readState(absolute, this._open)
       if (before !== undefined && after !== undefined && before === after) continue
       if (before === null && after === null) continue
@@ -179,7 +194,8 @@ export const viewOf = (record: ChangeRecord): ReplyChangesView => ({
 /** Replace serialized change summaries with the authoritative persisted record on conversation hydration. */
 export const hydrateConversationChanges = (conversation: Conversation, store: ChangeStore): Conversation => ({
   ...conversation,
-  messages: conversation.messages.map((message) => {
+  messages: conversation.messages.map((message) => 
+{
     if (!message.changes) return message
     const record = store.load(message.changes.id)
     return record ? { ...message, changes: viewOf(record) } : message
@@ -203,9 +219,11 @@ export const planUndo = async (
   record: ChangeRecord,
   paths: string[] | undefined,
   open?: (file: string) => Promise<string | undefined>
-): Promise<UndoStep[]> => {
+): Promise<UndoStep[]> => 
+{
   const steps: UndoStep[] = []
-  for (const file of record.files) {
+  for (const file of record.files) 
+{
     if (file.undone || file.accepted || file.noUndo || (paths && !paths.includes(file.path))) continue
     const absolute = path.join(record.root, ...file.path.split("/"))
     const now = await readState(absolute, open)
@@ -220,34 +238,43 @@ export const planUndo = async (
 }
 
 /** One JSON file per reply, the newest `max` kept. */
-export class ChangeStore {
+export class ChangeStore 
+{
   constructor(
     private readonly _dir: string,
     private readonly _max = MAX_KEPT_REPLIES
-  ) {}
+  ) 
+{}
 
-  private fileOf(id: string) {
+  private fileOf(id: string) 
+{
     // Ids are ours (uuids), but they come back from the webview.
     if (!/^[\w-]+$/.test(id)) throw new Error("Not a change id.")
     return path.join(this._dir, `${id}.json`)
   }
 
-  save(record: ChangeRecord): void {
+  save(record: ChangeRecord): void 
+{
     fs.mkdirSync(this._dir, { recursive: true })
     fs.writeFileSync(this.fileOf(record.id), JSON.stringify(record))
     this.prune()
   }
 
-  load(id: string): ChangeRecord | undefined {
-    try {
+  load(id: string): ChangeRecord | undefined 
+{
+    try 
+{
       return JSON.parse(fs.readFileSync(this.fileOf(id), "utf8")) as ChangeRecord
-    } catch {
+    }
+ catch 
+{
       return undefined
     }
   }
 
   /** Mark files put back; the record is kept, so the chat shows them as undone. */
-  markUndone(id: string, paths: string[]): ChangeRecord | undefined {
+  markUndone(id: string, paths: string[]): ChangeRecord | undefined 
+{
     const record = this.load(id)
     if (!record) return undefined
     for (const file of record.files) if (paths.includes(file.path)) file.undone = true
@@ -256,21 +283,27 @@ export class ChangeStore {
   }
 
   /** Mark files accepted without touching their contents or Git state. */
-  markAccepted(id: string, paths?: string[]): ChangeRecord | undefined {
+  markAccepted(id: string, paths?: string[]): ChangeRecord | undefined 
+{
     const record = this.load(id)
     if (!record) return undefined
-    for (const file of record.files) {
+    for (const file of record.files) 
+{
       if (!file.undone && (!paths || paths.includes(file.path))) file.accepted = true
     }
     fs.writeFileSync(this.fileOf(id), JSON.stringify(record))
     return record
   }
 
-  private prune() {
+  private prune() 
+{
     let names: string[]
-    try {
+    try 
+{
       names = fs.readdirSync(this._dir).filter((name) => name.endsWith(".json"))
-    } catch {
+    }
+ catch 
+{
       return
     }
     if (names.length <= this._max) return

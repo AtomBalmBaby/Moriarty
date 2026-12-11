@@ -61,15 +61,20 @@ const HEALTH_INTERVAL_MS = 30_000
 // A hole punch that fails takes ~10s; leave room for a retry before giving up.
 const PAIR_CONNECT_TIMEOUT_MS = 40_000
 
-const hostName = () => {
-  try {
+const hostName = () => 
+{
+  try 
+{
     return os.hostname()
-  } catch {
+  }
+ catch 
+{
     return "VS Code"
   }
 }
 
-export class P2pRuntime implements Disposable {
+export class P2pRuntime implements Disposable 
+{
   public readonly gateway: P2pGateway
   /** This machine sharing its own Ollama. */
   public readonly host: P2pHost
@@ -80,29 +85,36 @@ export class P2pRuntime implements Disposable {
   private _healthTimer?: ReturnType<typeof setInterval>
   private _disposed = false
 
-  constructor(private readonly _context: ExtensionContext) {
+  constructor(private readonly _context: ExtensionContext) 
+{
     this.gateway = new P2pGateway((deviceId) => this.clientFor(deviceId))
     this.host = new P2pHost(_context)
   }
 
   /** Starts the gateway and, if devices are paired, begins connecting. */
-  public async start(): Promise<void> {
-    try {
+  public async start(): Promise<void> 
+{
+    try 
+{
       await this.gateway.start()
       setP2pGateway(this.gateway)
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.error(
         `p2p gateway failed to start: ${messageOf(error)}`
       )
     }
-    if (this.devices().length) {
+    if (this.devices().length) 
+{
       void this.connectAll()
       this._healthTimer = setInterval(() => void this.healthCheck(), HEALTH_INTERVAL_MS)
     }
     void this.host.autoStart()
   }
 
-  public dispose() {
+  public dispose() 
+{
     this._disposed = true
     this.host.dispose()
     if (this._healthTimer) clearInterval(this._healthTimer)
@@ -116,24 +128,28 @@ export class P2pRuntime implements Disposable {
   /*  Devices                                                                  */
   /* ------------------------------------------------------------------------ */
 
-  public devices(): PairedDevice[] {
+  public devices(): PairedDevice[] 
+{
     const stored = this._context.globalState.get<Record<string, PairedDevice>>(
       P2P_DEVICES_STORAGE_KEY
     )
     return stored ? Object.values(stored).filter((d) => isPublicKeyHex(d.id)) : []
   }
 
-  public device(id: string): PairedDevice | undefined {
+  public device(id: string): PairedDevice | undefined 
+{
     return this.devices().find((device) => device.id === id)
   }
 
-  public statuses(): P2pDeviceStatus[] {
+  public statuses(): P2pDeviceStatus[] 
+{
     return this.devices()
       .map((device) => this.statusOf(device))
       .sort((a, b) => a.name.localeCompare(b.name))
   }
 
-  private statusOf(device: PairedDevice): P2pDeviceStatus {
+  private statusOf(device: PairedDevice): P2pDeviceStatus 
+{
     const live = this._live.get(device.id)
     const state: P2pDeviceStatus["state"] =
       live?.state === "connected"
@@ -154,13 +170,15 @@ export class P2pRuntime implements Disposable {
     }
   }
 
-  private async saveDevice(device: PairedDevice) {
+  private async saveDevice(device: PairedDevice) 
+{
     const stored = { ...(this._context.globalState.get<Record<string, PairedDevice>>(P2P_DEVICES_STORAGE_KEY) || {}) }
     stored[device.id] = device
     await this._context.globalState.update(P2P_DEVICES_STORAGE_KEY, stored)
   }
 
-  private async patchDevice(id: string, patch: Partial<PairedDevice>) {
+  private async patchDevice(id: string, patch: Partial<PairedDevice>) 
+{
     const device = this.device(id)
     if (device) await this.saveDevice({ ...device, ...patch })
   }
@@ -169,14 +187,16 @@ export class P2pRuntime implements Disposable {
    * Pair with the node behind a code. Connects, proves the secret, stores
    * the device, and comes back with its first status (models included).
    */
-  public async pair(code: string, name?: string): Promise<P2pDeviceStatus> {
+  public async pair(code: string, name?: string): Promise<P2pDeviceStatus> 
+{
     const { publicKey, secret } = decodePairingCode(code)
     const id = toHex(publicKey)
     const network = await this.network()
     const client = network.client(publicKey)
     this.watch(client)
 
-    try {
+    try 
+{
       await client.connect(PAIR_CONNECT_TIMEOUT_MS)
       const info = await client.pair(secret, hostName())
       const device: PairedDevice = {
@@ -186,21 +206,27 @@ export class P2pRuntime implements Disposable {
         lastSeenAt: Date.now()
       }
       await this.saveDevice(device)
-      if (!this._healthTimer) {
+      if (!this._healthTimer) 
+{
         this._healthTimer = setInterval(() => void this.healthCheck(), HEALTH_INTERVAL_MS)
       }
       await this.probe(id, client)
       return this.statusOf(this.device(id) || device)
-    } catch (error) {
+    }
+ catch (error) 
+{
       if (!this.device(id)) network.forget(id)
       throw error
-    } finally {
+    }
+ finally 
+{
       this.changed()
     }
   }
 
   /** Forget a device: drop the connection, the trust on our side, its status. */
-  public async remove(id: string): Promise<void> {
+  public async remove(id: string): Promise<void> 
+{
     const stored = { ...(this._context.globalState.get<Record<string, PairedDevice>>(P2P_DEVICES_STORAGE_KEY) || {}) }
     delete stored[id]
     await this._context.globalState.update(P2P_DEVICES_STORAGE_KEY, stored)
@@ -211,14 +237,18 @@ export class P2pRuntime implements Disposable {
   }
 
   /** Reconnect if needed and take fresh readings. */
-  public async refresh(id: string): Promise<P2pDeviceStatus | undefined> {
+  public async refresh(id: string): Promise<P2pDeviceStatus | undefined> 
+{
     const device = this.device(id)
     if (!device) return undefined
-    try {
+    try 
+{
       const client = await this.clientFor(id)
       await client.connect()
       await this.probe(id, client)
-    } catch (error) {
+    }
+ catch (error) 
+{
       this.setLive(id, {
         state: "disconnected",
         error: messageOf(error)
@@ -232,9 +262,11 @@ export class P2pRuntime implements Disposable {
   /* ------------------------------------------------------------------------ */
 
   /** The client for a paired device. Unknown ids are refused. */
-  public async clientFor(deviceId: string): Promise<P2pClient> {
+  public async clientFor(deviceId: string): Promise<P2pClient> 
+{
     const device = this.device(deviceId)
-    if (!device) {
+    if (!device) 
+{
       throw new P2pRequestError(
         "unauthorized",
         "That device is no longer paired with this Twinny. Pair it again from the providers tab."
@@ -247,8 +279,10 @@ export class P2pRuntime implements Disposable {
     return client
   }
 
-  private network(): Promise<PeerNetwork> {
-    if (!this._network) {
+  private network(): Promise<PeerNetwork> 
+{
+    if (!this._network) 
+{
       // Any free port: this side only dials out, and it must not take the
       // fixed port the host shares on when it happens to start first.
       this._network = this.loadSeed().then(
@@ -258,7 +292,8 @@ export class P2pRuntime implements Disposable {
     return this._network
   }
 
-  private async loadSeed(): Promise<Buffer> {
+  private async loadSeed(): Promise<Buffer> 
+{
     const stored = await this._context.secrets.get(P2P_IDENTITY_SECRET_KEY)
     if (stored && /^[0-9a-f]{64}$/.test(stored)) return Buffer.from(stored, "hex")
     const seed = createSeed()
@@ -266,8 +301,10 @@ export class P2pRuntime implements Disposable {
     return seed
   }
 
-  private watch(client: P2pClient) {
-    client.on(CLIENT_EVENT.dialFailed, (error: Error) => {
+  private watch(client: P2pClient) 
+{
+    client.on(CLIENT_EVENT.dialFailed, (error: Error) => 
+{
       const code = (error as { code?: unknown }).code
       logger.info(
         `p2p dial to ${client.remotePublicKeyHex.slice(0, 8)} failed: ${
@@ -275,7 +312,8 @@ export class P2pRuntime implements Disposable {
         }${error.message}`
       )
     })
-    client.on(CLIENT_EVENT.state, (state: ClientState) => {
+    client.on(CLIENT_EVENT.state, (state: ClientState) => 
+{
       const id = client.remotePublicKeyHex
       const previous = this._live.get(id)
       this.setLive(id, {
@@ -290,30 +328,41 @@ export class P2pRuntime implements Disposable {
     })
   }
 
-  private async connectAll() {
-    for (const device of this.devices()) {
-      try {
+  private async connectAll() 
+{
+    for (const device of this.devices()) 
+{
+      try 
+{
         const client = await this.clientFor(device.id)
-        void client.connect().catch((error) => {
+        void client.connect().catch((error) => 
+{
           this.setLive(device.id, {
             state: "disconnected",
             error: messageOf(error)
           })
         })
-      } catch {
+      }
+ catch 
+{
         // Not paired any more; nothing to connect.
       }
     }
   }
 
   /** Ping and list models; the readings become the device's status. */
-  private async probe(id: string, client: P2pClient) {
-    try {
+  private async probe(id: string, client: P2pClient) 
+{
+    try 
+{
       const pong = await client.ping()
       let models = this._live.get(id)?.models
-      try {
+      try 
+{
         models = (await client.listModels()).map((model) => model.name)
-      } catch {
+      }
+ catch 
+{
         // Ollama may be down; the ping already says so.
       }
       this.setLive(id, {
@@ -326,7 +375,9 @@ export class P2pRuntime implements Disposable {
         lastSeenAt: Date.now(),
         ...(models ? { models } : {})
       })
-    } catch (error) {
+    }
+ catch (error) 
+{
       this.setLive(id, {
         state: client.connected ? "connected" : "disconnected",
         error: messageOf(error)
@@ -334,28 +385,38 @@ export class P2pRuntime implements Disposable {
     }
   }
 
-  private async healthCheck() {
+  private async healthCheck() 
+{
     if (this._disposed) return
-    for (const device of this.devices()) {
-      try {
+    for (const device of this.devices()) 
+{
+      try 
+{
         const client = await this.clientFor(device.id)
-        if (client.connected) {
+        if (client.connected) 
+{
           await this.probe(device.id, client)
-        } else if (client.state === "disconnected") {
+        }
+ else if (client.state === "disconnected") 
+{
           void client.connect().catch(() => undefined)
         }
-      } catch {
+      }
+ catch 
+{
         // Skipped this round.
       }
     }
   }
 
-  private setLive(id: string, status: LiveStatus) {
+  private setLive(id: string, status: LiveStatus) 
+{
     this._live.set(id, status)
     this.changed()
   }
 
-  private changed() {
+  private changed() 
+{
     if (this._disposed) return
     this._onDidChange.fire(this.statuses())
   }

@@ -30,7 +30,8 @@ const shownArgs = (args: Record<string, string>) =>
 const omitted = (text: string, limit: number) => Math.max(0, text.length - limit)
 
 
-export class ToolSteps {
+export class ToolSteps 
+{
   private _steps: ToolStepView[] = []
   private readonly _preparations = new Map<string, ToolCallPreparationView[]>()
   private readonly _waiting = new Map<string, (run: boolean) => void>()
@@ -43,10 +44,12 @@ export class ToolSteps {
   /** The reply was discarded: its late steps are not sent, until the next reply starts. */
   private _muted = false
 
-  constructor(private readonly _emit: (steps: ToolStepView[]) => void) {}
+  constructor(private readonly _emit: (steps: ToolStepView[]) => void) 
+{}
 
   /** A new reply: forget the last one's steps and any command still waiting. */
-  public reset() {
+  public reset() 
+{
     this.cancelWaiting()
     this._muted = false
     this._steps = []
@@ -60,7 +63,8 @@ export class ToolSteps {
     this._lastSentSignature = undefined
   }
 
-  public get steps(): ToolStepView[] {
+  public get steps(): ToolStepView[] 
+{
     return this._steps
   }
 
@@ -71,7 +75,8 @@ export class ToolSteps {
     processingRate?: number,
     argumentsText?: string,
     callId?: string
-  ) {
+  ) 
+{
     if (!toolName) return
     const preparation: ToolCallPreparationView = {
       toolName,
@@ -83,14 +88,17 @@ export class ToolSteps {
         : {}),
       ...(argumentsText !== undefined ? { arguments: argumentsText } : {})
     }
-    if (argumentsText === undefined && callId === undefined) {
+    if (argumentsText === undefined && callId === undefined) 
+{
       const queue = this._preparations.get(toolName) ?? []
       queue.push(preparation)
       this._preparations.set(toolName, queue)
     }
-    if (argumentsText === undefined && callId === undefined) {
+    if (argumentsText === undefined && callId === undefined) 
+{
       const existing = [...this._steps].reverse().find((step) => step.status === "preparing" && step.name === toolName)
-      if (existing) {
+      if (existing) 
+{
         this._steps = this._steps.map((step) => step.id === existing.id
           ? { ...step, preparation: { ...existing.preparation, ...preparation } }
           : step)
@@ -121,7 +129,8 @@ export class ToolSteps {
     this.send()
   }
 
-  public start(start: ToolStart) {
+  public start(start: ToolStart) 
+{
     const argsOmitted = Object.values(start.args).reduce((total, value) => total + omitted(value, MAX_SHOWN_ARG), 0)
     const matching = this._preparations.get(start.name)
     const livePreparation = [...this._steps].reverse().find((step) => step.status === "preparing" && step.name === start.name)
@@ -145,7 +154,8 @@ export class ToolSteps {
     this.send()
   }
 
-  public finish(step: ToolStep) {
+  public finish(step: ToolStep) 
+{
     const output = shown(step.output, MAX_SHOWN_OUTPUT)
     const outputOmitted = omitted(step.output, MAX_SHOWN_OUTPUT)
     this._stoppers.delete(step.id)
@@ -173,33 +183,16 @@ export class ToolSteps {
     })
   }
 
-  /**
-   * An independent Feedback review of the active task, in the same timeline:
-   * shown as running while it is evaluated, then as done or failed (rejected).
-   * `output` is the whole verdict when `summary` had to be cut short.
-   */
-  public review(id: string, summary: string, status: "running" | "done" | "failed", output?: string) {
-    const exists = this._steps.some((step) => step.id === id)
-    const change = {
-      summary,
-      status,
-      ...(status !== "running" ? { endedAtMs: Date.now() } : {}),
-      ...(output ? { output } : {})
-    }
-    this._steps = exists
-      ? this._steps.map((step) => (step.id === id ? { ...step, ...change } : step))
-      : [...this._steps, { id, name: "feedback", args: {}, startedAtMs: Date.now(), ...(status !== "running" ? { endedAtMs: Date.now() } : {}), ...change }]
-    this.send()
-  }
-
   /** A message the user sent mid-reply, shown where the model read it. */
-  public said(id: string, text: string) {
+  public said(id: string, text: string) 
+{
     this._steps = [...this._steps, { id: `said.${id}`, name: "said", summary: text, status: "done", said: true }]
     this.send()
   }
 
   /** How to stop the running step's command alone; its step gets a stop button. */
-  public stoppable(stop: () => void) {
+  public stoppable(stop: () => void) 
+{
     const step = [...this._steps].reverse().find((s) => s.status === "running")
     if (!step) return
     this._stoppers.set(step.id, stop)
@@ -208,9 +201,10 @@ export class ToolSteps {
 
   /**
    * The reply's steps were saved with it: the list starts again, so the
-   * steps that follow (a Feedback review, the next turn) are not sent twice.
+   * later steps are not sent twice.
    */
-  public handOff() {
+  public handOff() 
+{
     this._steps = []
     this._preparations.clear()
     this._skipped.clear()
@@ -222,7 +216,8 @@ export class ToolSteps {
   }
 
   /** The user's stop on a running step: that command ends, the reply goes on. */
-  public stop(id: string) {
+  public stop(id: string) 
+{
     const stop = this._stoppers.get(id)
     if (!stop) return
     this._stoppers.delete(id)
@@ -235,12 +230,14 @@ export class ToolSteps {
    * What the running step has printed so far (a command's output), sent
    * at most a few times a second; `finish` replaces it with the result.
    */
-  public progress(output: string) {
+  public progress(output: string) 
+{
     const step = [...this._steps].reverse().find((s) => s.status === "running")
     if (!step) return
     this._live = { id: step.id, output: output.slice(-MAX_LIVE_OUTPUT) }
     if (this._liveTimer) return
-    this._liveTimer = setTimeout(() => {
+    this._liveTimer = setTimeout(() => 
+{
       this._liveTimer = undefined
       const live = this._live
       if (!live || !this._steps.some((s) => s.id === live.id && s.status === "running")) return
@@ -257,11 +254,14 @@ export class ToolSteps {
     detail: string,
     approval: "command" | "change" = "command",
     options: { always?: boolean; mcpTool?: string; operation?: "remove" | "move" | "rename" | "delete-recreate"; resource?: string } = {}
-  ): Promise<boolean> {
+  ): Promise<boolean> 
+{
     const step = [...this._steps].reverse().find((s) => s.status === "running")
     if (!step) return Promise.resolve(false)
-    return new Promise((resolve) => {
-      this._waiting.set(step.id, (run) => {
+    return new Promise((resolve) => 
+{
+      this._waiting.set(step.id, (run) => 
+{
         if (!run) this._skipped.add(step.id)
         resolve(run)
       })
@@ -279,7 +279,8 @@ export class ToolSteps {
   }
 
   /** The user's Run or Skip, from the webview. */
-  public answer(id: string, run: boolean) {
+  public answer(id: string, run: boolean) 
+{
     const resolve = this._waiting.get(id)
     if (!resolve) return
     this._waiting.delete(id)
@@ -288,7 +289,8 @@ export class ToolSteps {
   }
 
   /** Stopping the reply skips whatever is waiting. */
-  public cancelWaiting() {
+  public cancelWaiting() 
+{
     for (const id of [...this._waiting.keys()]) this.answer(id, false)
   }
 
@@ -297,7 +299,8 @@ export class ToolSteps {
    * stop or a failure, and says so rather than spinning for ever in the
    * saved conversation.
    */
-  public settle() {
+  public settle() 
+{
     this.cancelWaiting()
     if (!this._steps.some((step) => step.status === "running" || step.status === "waiting")) return
     this._steps = this._steps.map((step) =>
@@ -308,7 +311,8 @@ export class ToolSteps {
     this.send()
   }
 
-  private update(id: string, change: Partial<ToolStepView>) {
+  private update(id: string, change: Partial<ToolStepView>) 
+{
     this._steps = this._steps.map((step) => (step.id === id ? { ...step, ...change } : step))
     this.send()
   }
@@ -317,7 +321,8 @@ export class ToolSteps {
    * The reply is being thrown away (the user left its conversation):
    * whatever waits is skipped, and nothing more is sent for it.
    */
-  public discard() {
+  public discard() 
+{
     this.cancelWaiting()
     this._muted = true
     this._steps = []
@@ -325,7 +330,8 @@ export class ToolSteps {
     this._lastSentSignature = undefined
   }
 
-  private send() {
+  private send() 
+{
     if (this._muted) return
     const signature = JSON.stringify(this._steps)
     if (this._lastSentSignature === signature) return

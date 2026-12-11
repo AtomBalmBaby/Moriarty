@@ -116,7 +116,8 @@ export const ABSENT_INDEX_DIGEST = createHash("sha256").update("twinny:git-index
  */
 export const contentDigest = (text: string): string => createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex")
 
-const entryOf = async (top: string, code: string, relative: string, side: "staged" | "unstaged", from?: string): Promise<GitChange> => {
+const entryOf = async (top: string, code: string, relative: string, side: "staged" | "unstaged", from?: string): Promise<GitChange> => 
+{
   const change: GitChange = { path: relative, side, code, status: STATUS_OF_CODE[code] ?? "unknown" }
   if (from !== undefined) change.from = from
   const state = await readState(path.join(top, ...relative.split("/")))
@@ -125,10 +126,12 @@ const entryOf = async (top: string, code: string, relative: string, side: "stage
 }
 
 /** One porcelain v1 record: `XY path`, with the source path following for a rename or a copy. */
-export const parsePorcelain = (stdout: Buffer): { code: string; path: string; from?: string }[] => {
+export const parsePorcelain = (stdout: Buffer): { code: string; path: string; from?: string }[] => 
+{
   const fields = stdout.toString("utf8").split("\0").filter(Boolean)
   const entries: { code: string; path: string; from?: string }[] = []
-  for (let i = 0; i < fields.length; i++) {
+  for (let i = 0; i < fields.length; i++) 
+{
     const field = fields[i]
     const code = field.slice(0, 2)
     const named = field.slice(3)
@@ -149,7 +152,8 @@ export const captureGitSessionBaseline = async (
   workspaceRoot: string,
   configSource: GitConfigSource,
   host: GitSessionHost = {}
-): Promise<GitSessionCapture | GitRefusal> => {
+): Promise<GitSessionCapture | GitRefusal> => 
+{
   if (!conversationId) return refuse("git_baseline_no_conversation", "Baseline refused: no conversation to tie it to", "A baseline belongs to one conversation; without one its changes could be mixed with another session's.")
   const repository = await repositoryOf(workspaceRoot)
   if (!repository) return refuse("git_baseline_no_repository", `Baseline refused: ${workspaceRoot} is not inside a git repository`, "Nothing was read. A session that is not in a repository has no git baseline to keep.")
@@ -159,9 +163,12 @@ export const captureGitSessionBaseline = async (
   // left there.
   const indexFile = path.join(repository.gitDir, "index")
   let realIndexDigest = ABSENT_INDEX_DIGEST
-  try {
+  try 
+{
     realIndexDigest = createHash("sha256").update(await fs.readFile(indexFile)).digest("hex")
-  } catch {
+  }
+ catch 
+{
     // A repository with nothing staged yet has no index file; that is a state, not a failure.
   }
   const status = await runGitInRepository(repository.top, ["status", "--porcelain=v1", "-z"])
@@ -177,8 +184,12 @@ export const captureGitSessionBaseline = async (
   const staged: GitChange[] = []
   const unstaged: GitChange[] = []
   const untracked: string[] = []
-  for (const entry of entries) {
-    if (entry.code === "??") { untracked.push(entry.path); continue }
+  for (const entry of entries) 
+{
+    if (entry.code === "??") 
+{
+ untracked.push(entry.path); continue 
+}
     if (entry.code.charAt(0) !== " ") staged.push(await entryOf(repository.top, entry.code.charAt(0), entry.path, "staged", entry.from))
     if (entry.code.charAt(1) !== " ") unstaged.push(await entryOf(repository.top, entry.code.charAt(1), entry.path, "unstaged", entry.from))
   }
@@ -229,10 +240,12 @@ export interface GitBaselineStore {
   persistedFor(conversationId: string): Promise<StoredGitSession | undefined>
 }
 
-export const createGitBaselineStore = (configSource: GitConfigSource, defaultHost: GitSessionHost = {}, options: GitBaselineStoreOptions = {}): GitBaselineStore => {
+export const createGitBaselineStore = (configSource: GitConfigSource, defaultHost: GitSessionHost = {}, options: GitBaselineStoreOptions = {}): GitBaselineStore => 
+{
   const captured = new Map<string, GitSessionCapture>()
   /** Records what the capture read. A second call answers with the row the project already has; it cannot replace it. */
-  const persist = async (capture: GitSessionCapture): Promise<void> => {
+  const persist = async (capture: GitSessionCapture): Promise<void> => 
+{
     if (options.durable === undefined) return
     await options.durable.recordSession({
       id: capture.baseline.id,
@@ -247,9 +260,11 @@ export const createGitBaselineStore = (configSource: GitConfigSource, defaultHos
     })
   }
   return {
-    capture: async (conversationId, workspaceRoot, host) => {
+    capture: async (conversationId, workspaceRoot, host) => 
+{
       const known = captured.get(conversationId)
-      if (known) {
+      if (known) 
+{
         const repository = await repositoryOf(workspaceRoot)
         if (repository && repository.top !== known.baseline.repositoryTop)
           return refuse("git_baseline_other_repository", `Baseline kept: ${conversationId} belongs to ${known.baseline.repositoryTop}`, `${workspaceRoot} is in another repository (${repository.top}). Two conversations do not share one baseline.`)
@@ -264,7 +279,8 @@ export const createGitBaselineStore = (configSource: GitConfigSource, defaultHos
     capturedFor: (conversationId) => captured.get(conversationId),
     bySessionId: (id) => [...captured.values()].find((capture) => capture.baseline.id === id),
     conversations: () => [...captured.keys()],
-    describe: (conversationId) => {
+    describe: (conversationId) => 
+{
       const capture = captured.get(conversationId)
       if (!capture) return `${conversationId}: no baseline was captured`
       const baseline = capture.baseline

@@ -24,7 +24,8 @@ export const resolveStartupAgentSelection = (
   startup: AgentStartupSelection,
   lastUsed: unknown,
   available: ReadonlySet<string>
-): AgentSelection => {
+): AgentSelection => 
+{
   if (startup !== "lastUsed") return startup
   const previous = normalizeAgentSelection(lastUsed)
   if (previous === undefined || previous === "off") return "default"
@@ -50,7 +51,8 @@ export const nextAgentSelection = (
   current: AgentSelection,
   last: unknown,
   available: ReadonlySet<string>
-): AgentSelection => {
+): AgentSelection => 
+{
   if (current !== "off") return "off"
   const previous = normalizeAgentSelection(last)
   return previous === "default" || (previous !== undefined && available.has(previous)) ? previous : "default"
@@ -84,7 +86,7 @@ export const AGENT_GLYPHS: Record<AgentGlyphState, { glyph: string; label: strin
   blocked: { glyph: "🚧", label: "Blocked or failed" },
   waiting: { glyph: "💤", label: "Waiting for you" },
   tools: { glyph: "🚀", label: "Running tools" },
-  verifying: { glyph: "🔍", label: "Feedback is reviewing the plan" },
+  verifying: { glyph: "🔍", label: "Verifying work" },
   thinking: { glyph: "🧠", label: "Thinking" },
   milestone: { glyph: "🎆", label: "A task was verified" },
   complete: { glyph: "🎉", label: "The plan was verified complete" },
@@ -95,7 +97,8 @@ export const AGENT_GLYPHS: Record<AgentGlyphState, { glyph: string; label: strin
  * Blocked and failed come before any activity so they are never hidden;
  * a celebration waits until nothing else is in progress.
  */
-export const agentGlyphState = (input: AgentGlyphInput): AgentGlyphState => {
+export const agentGlyphState = (input: AgentGlyphInput): AgentGlyphState => 
+{
   if (!input.enabled) return "off"
   if (input.todoBlocked || input.toolFailed) return "blocked"
   if (input.toolsWaiting) return "waiting"
@@ -126,7 +129,8 @@ export interface AgentStepLimit {
  * not a usable number keeps `fallback`, which is the setting's default; any number
  * is bounded by the declared range.
  */
-export const agentStepLimit = (configured: number | undefined, fallback: number): AgentStepLimit => {
+export const agentStepLimit = (configured: number | undefined, fallback: number): AgentStepLimit => 
+{
   const setting = typeof configured === "number" && Number.isFinite(configured) ? Math.round(configured) : Math.round(fallback)
   return { configured: setting, effective: Math.min(MAX_STEPS_SETTING, Math.max(MIN_STEPS_SETTING, setting)) }
 }

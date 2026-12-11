@@ -25,9 +25,11 @@ const EXTENSION = ".hbs"
 const compiled = new Map<string, HandlebarsTemplateDelegate>()
 const MAX_COMPILED = 64
 
-const compile = (source: string): HandlebarsTemplateDelegate => {
+const compile = (source: string): HandlebarsTemplateDelegate => 
+{
   let template = compiled.get(source)
-  if (!template) {
+  if (!template) 
+{
     if (compiled.size >= MAX_COMPILED) compiled.clear()
     // Prompts go to a model, not a browser: nothing should be HTML-escaped.
     template = handlebars.compile(source, { noEscape: true })
@@ -57,28 +59,39 @@ const NON_INTERACTIVE = new Set(
  * A template's `{{systemMessage}}` is `<name>-system.hbs` when there is
  * one, otherwise `system.hbs`.
  */
-export class TemplateProvider {
+export class TemplateProvider 
+{
   private readonly _basePath: string | undefined
 
-  constructor(basePath: string | undefined) {
+  constructor(basePath: string | undefined) 
+{
     this._basePath = basePath
   }
 
   /** Creates the template folder and writes any built-in template missing from it. */
-  public init() {
+  public init() 
+{
     if (!this._basePath) return
-    try {
+    try 
+{
       fs.mkdirSync(this._basePath, { recursive: true })
-    } catch (error) {
+    }
+ catch (error) 
+{
       logger.error(`Could not create the template folder ${this._basePath}: ${error}`)
       return
     }
-    for (const { name, template } of defaultTemplates) {
-      try {
+    for (const { name, template } of defaultTemplates) 
+{
+      try 
+{
         // "wx" never overwrites: the developer's edits are theirs.
         fs.writeFileSync(this.fileFor(name) as string, template, { encoding: "utf8", flag: "wx" })
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      }
+ catch (error) 
+{
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") 
+{
           logger.warn(`Could not write the default template "${name}": ${error}`)
         }
       }
@@ -86,7 +99,8 @@ export class TemplateProvider {
   }
 
   /** A template-specific system message, when one exists. */
-  public async readSystemMessageTemplate(templateName?: string): Promise<string> {
+  public async readSystemMessageTemplate(templateName?: string): Promise<string> 
+{
     const own =
       templateName && !isSystemTemplate(templateName)
         ? await this.readSource(`${templateName}-${SYSTEM}`)
@@ -102,21 +116,26 @@ export class TemplateProvider {
   public async readTemplate<T extends object>(
     templateName: string,
     data: T
-  ): Promise<string> {
+  ): Promise<string> 
+{
     const [source, systemMessage] = await Promise.all([
       this.readSource(templateName),
       this.readSystemMessageTemplate(templateName)
     ])
-    if (source === undefined) {
+    if (source === undefined) 
+{
       logger.warn(`No template named "${templateName}"`)
       return ""
     }
 
     const context: Record<string, unknown> = { ...(data as Record<string, unknown>) }
     if (context.systemMessage == null) context.systemMessage = systemMessage
-    try {
+    try 
+{
       return compile(source)(context)
-    } catch (error) {
+    }
+ catch (error) 
+{
       const fallback = builtIn(templateName)
       logger.error(
         `The template "${templateName}" did not render` +
@@ -124,9 +143,12 @@ export class TemplateProvider {
           `: ${messageOf(error)}`
       )
       if (fallback === undefined || fallback === source) return ""
-      try {
+      try 
+{
         return compile(fallback)(context)
-      } catch {
+      }
+ catch 
+{
         return ""
       }
     }
@@ -136,12 +158,16 @@ export class TemplateProvider {
    * The templates the chat offers as code actions: every file in the folder
    * except system messages and the built-ins another feature fills in.
    */
-  public listTemplates(): string[] {
+  public listTemplates(): string[] 
+{
     if (!this._basePath) return []
     let files: string[]
-    try {
+    try 
+{
       files = fs.readdirSync(this._basePath, "utf8")
-    } catch {
+    }
+ catch 
+{
       return []
     }
     return files
@@ -152,7 +178,8 @@ export class TemplateProvider {
   }
 
   /** Where a template lives on disk; undefined for names that are not plain file names. */
-  private fileFor(name: string): string | undefined {
+  private fileFor(name: string): string | undefined 
+{
     if (!this._basePath || !name || path.basename(name) !== name) return undefined
     return path.join(this._basePath, `${name}${EXTENSION}`)
   }
@@ -161,14 +188,20 @@ export class TemplateProvider {
    * A template's text: the developer's file, or the built-in copy when the
    * file is missing or blank. Undefined when neither exists.
    */
-  private async readSource(name: string): Promise<string | undefined> {
+  private async readSource(name: string): Promise<string | undefined> 
+{
     const file = this.fileFor(name)
     let text: string | undefined
-    if (file) {
-      try {
+    if (file) 
+{
+      try 
+{
         text = await fs.promises.readFile(file, "utf8")
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      }
+ catch (error) 
+{
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") 
+{
           logger.warn(`Could not read the template ${file}: ${error}`)
         }
       }

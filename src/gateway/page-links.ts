@@ -32,18 +32,22 @@ export interface PageLinkOpened {
   name: string
 }
 
-export class PageLinks {
+export class PageLinks 
+{
   private readonly _records = new Map<string, Record_>()
 
-  constructor(private readonly _now: () => number = Date.now) {}
+  constructor(private readonly _now: () => number = Date.now) 
+{}
 
-  public get size(): number {
+  public get size(): number 
+{
     this.prune()
     return this._records.size
   }
 
   /** A fresh code for this key. The oldest outstanding code gives way when there are too many. */
-  public mint(key: string, name: string): { code: string; expiresAt: string } {
+  public mint(key: string, name: string): { code: string; expiresAt: string } 
+{
     this.prune()
     const mine = [...this._records.entries()].filter(([, record]) => record.name === name)
     if (mine.length >= MAX_PAGE_LINKS_PER_NAME) this.dropOldest(mine)
@@ -55,7 +59,8 @@ export class PageLinks {
   }
 
   /** The key behind a code, once; undefined for a code that is used, expired, unknown or malformed. */
-  public open(code: unknown): PageLinkOpened | undefined {
+  public open(code: unknown): PageLinkOpened | undefined 
+{
     this.prune()
     if (typeof code !== "string" || !CODE_PATTERN.test(code)) return undefined
     const record = this._records.get(code)
@@ -64,12 +69,14 @@ export class PageLinks {
     return { key: record.key, name: record.name }
   }
 
-  private dropOldest(entries: Array<[string, Record_]>) {
+  private dropOldest(entries: Array<[string, Record_]>) 
+{
     const oldest = entries.sort((a, b) => a[1].createdAt - b[1].createdAt)[0]
     if (oldest) this._records.delete(oldest[0])
   }
 
-  private prune() {
+  private prune() 
+{
     const now = this._now()
     for (const [code, record] of this._records) if (record.expiresAt <= now) this._records.delete(code)
   }

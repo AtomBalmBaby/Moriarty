@@ -9,22 +9,30 @@ const KEY = "twinny-server.host-names"
 
 type Hosts = { github?: string }
 
-const read = (): Hosts => {
-  try {
+const read = (): Hosts => 
+{
+  try 
+{
     const value = JSON.parse(sessionStorage.getItem(KEY) ?? "{}") as Hosts
     return value && typeof value === "object" ? value : {}
-  } catch {
+  }
+ catch 
+{
     return {}
   }
 }
 
 /** Remembers the names a sign-in link carried. */
-export const rememberHostNames = (params: URLSearchParams): void => {
+export const rememberHostNames = (params: URLSearchParams): void => 
+{
   const github = params.get("github")
   if (!github || !GITHUB_LOGIN_PATTERN.test(github)) return
-  try {
+  try 
+{
     sessionStorage.setItem(KEY, JSON.stringify({ ...read(), github }))
-  } catch {
+  }
+ catch 
+{
     // The developer types it instead.
   }
 }
@@ -33,12 +41,16 @@ export const rememberHostNames = (params: URLSearchParams): void => {
 export const hostNameHint = (host: string): string | undefined => (host === "github" ? read().github : undefined)
 
 /** Used or refused: never offered again in this tab. */
-export const forgetHostName = (host: string): void => {
-  try {
+export const forgetHostName = (host: string): void => 
+{
+  try 
+{
     const rest: Record<string, string | undefined> = { ...read() }
     delete rest[host]
     sessionStorage.setItem(KEY, JSON.stringify(rest))
-  } catch {
+  }
+ catch 
+{
     // Nothing kept.
   }
 }

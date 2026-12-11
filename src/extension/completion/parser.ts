@@ -11,9 +11,12 @@ let isInitialized = false
 
 export const getParser = async (
   filePath: string
-): Promise<Parser | undefined> => {
-  try {
-    if (!isInitialized) {
+): Promise<Parser | undefined> => 
+{
+  try 
+{
+    if (!isInitialized) 
+{
       await Parser.init()
       isInitialized = true
     }
@@ -23,7 +26,8 @@ export const getParser = async (
 
     if (!language) return undefined
 
-    if (parserCache[language]) {
+    if (parserCache[language]) 
+{
       return parserCache[language]
     }
 
@@ -38,7 +42,9 @@ export const getParser = async (
 
     parserCache[language] = parser
     return parser
-  } catch (e) {
+  }
+ catch (e) 
+{
     console.error("Error in getParser:", e)
     throw e
   }
@@ -47,20 +53,25 @@ export const getParser = async (
 export function getNodeAtPosition(
   tree: Parser.Tree | undefined,
   position: Position
-): SyntaxNode | null {
+): SyntaxNode | null 
+{
   let foundNode: SyntaxNode | null = null
   const visitedNodes: SyntaxNode[] = []
-  if (!tree || !position) {
+  if (!tree || !position) 
+{
     return null
   }
 
-  function searchNode(node: SyntaxNode): boolean {
+  function searchNode(node: SyntaxNode): boolean 
+{
     if (
       position.line >= node.startPosition.row &&
       position.line <= node.endPosition.row
-    ) {
+    ) 
+{
       foundNode = node
-      for (const child of node.children) {
+      for (const child of node.children) 
+{
         visitedNodes.push(child)
         if (searchNode(child)) break
       }

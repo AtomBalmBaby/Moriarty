@@ -33,10 +33,12 @@ const ACTIVE_KEYS: Record<ProviderType, string> = {
  * Nothing here talks to the webview: the store is usable from activation,
  * before any sidebar exists, which is when first-run setup happens.
  */
-export class ProviderStore {
+export class ProviderStore 
+{
   private readonly _location: string
 
-  constructor(private readonly _context: ExtensionContext) {
+  constructor(private readonly _context: ExtensionContext) 
+{
     this._location =
       workspace.getConfiguration("twinny").get("providerStorageLocation") ||
       "globalState"
@@ -46,7 +48,8 @@ export class ProviderStore {
   /*  The list                                                               */
   /* ---------------------------------------------------------------------- */
 
-  public async getProviders(): Promise<Providers> {
+  public async getProviders(): Promise<Providers> 
+{
     const providers =
       this._location === "file"
         ? await this._readFile()
@@ -54,10 +57,14 @@ export class ProviderStore {
     return providers && typeof providers === "object" ? providers : {}
   }
 
-  public async saveProviders(providers: Providers): Promise<void> {
-    if (this._location === "file") {
+  public async saveProviders(providers: Providers): Promise<void> 
+{
+    if (this._location === "file") 
+{
       await this._writeFile(providers)
-    } else {
+    }
+ else 
+{
       await this._context.globalState.update(
         INFERENCE_PROVIDERS_STORAGE_KEY,
         providers
@@ -65,7 +72,8 @@ export class ProviderStore {
     }
   }
 
-  public async hasProviders(): Promise<boolean> {
+  public async hasProviders(): Promise<boolean> 
+{
     return Object.keys(await this.getProviders()).length > 0
   }
 
@@ -73,7 +81,8 @@ export class ProviderStore {
    * A file-backed store that is empty may be a fresh switch from global
    * state; carry the old list over rather than starting from nothing.
    */
-  public async migrateLegacy(): Promise<boolean> {
+  public async migrateLegacy(): Promise<boolean> 
+{
     if (this._location !== "file") return false
     if (await this.hasProviders()) return false
     const legacy = this._context.globalState.get<Providers>(
@@ -88,13 +97,16 @@ export class ProviderStore {
   /*  Active providers                                                       */
   /* ---------------------------------------------------------------------- */
 
-  public getActive(type: ProviderType): TwinnyProvider | undefined {
+  public getActive(type: ProviderType): TwinnyProvider | undefined 
+{
     return this._context.globalState.get<TwinnyProvider>(ACTIVE_KEYS[type])
   }
 
-  public async setActive(type: ProviderType, provider?: TwinnyProvider) {
+  public async setActive(type: ProviderType, provider?: TwinnyProvider) 
+{
     await this._context.globalState.update(ACTIVE_KEYS[type], provider)
-    if (type === "chat") {
+    if (type === "chat") 
+{
       await this._context.globalState.update(
         `${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.selectedModel}`,
         provider?.modelName
@@ -107,12 +119,14 @@ export class ProviderStore {
    * where that job has none yet. Returns the types whose active entry
    * changed, so a caller with a webview can announce them.
    */
-  public async addAll(providers: TwinnyProvider[]): Promise<ProviderType[]> {
+  public async addAll(providers: TwinnyProvider[]): Promise<ProviderType[]> 
+{
     const all = await this.getProviders()
     const activated: ProviderType[] = []
     for (const provider of providers) all[provider.id] = provider
     await this.saveProviders(all)
-    for (const provider of providers) {
+    for (const provider of providers) 
+{
       const type = asType(provider.type)
       if (this.getActive(type)) continue
       await this.setActive(type, provider)
@@ -126,9 +140,11 @@ export class ProviderStore {
    * from a file, or an older build that never cleared it). Fall back to any
    * provider of the same type so the feature keeps working.
    */
-  public async repairActive(): Promise<void> {
+  public async repairActive(): Promise<void> 
+{
     const providers = Object.values(await this.getProviders())
-    for (const type of PROVIDER_TYPES) {
+    for (const type of PROVIDER_TYPES) 
+{
       const active = this.getActive(type)
       if (active && providers.some((p) => p.id === active.id)) continue
       const replacement = providers.find((p) => p.type === type)
@@ -140,28 +156,37 @@ export class ProviderStore {
   /*  File backing                                                            */
   /* ---------------------------------------------------------------------- */
 
-  private _fileUri() {
+  private _fileUri() 
+{
     return Uri.joinPath(this._context.globalStorageUri, TWINNY_PROVIDERS_FILENAME)
   }
 
-  private async _readFile(): Promise<Providers | undefined> {
-    try {
+  private async _readFile(): Promise<Providers | undefined> 
+{
+    try 
+{
       const content = await workspace.fs.readFile(this._fileUri())
       return JSON.parse(new TextDecoder().decode(content)) as Providers
-    } catch {
+    }
+ catch 
+{
       return undefined
     }
   }
 
-  private async _writeFile(providers: Providers): Promise<void> {
-    try {
+  private async _writeFile(providers: Providers): Promise<void> 
+{
+    try 
+{
       await workspace.fs.createDirectory(this._context.globalStorageUri)
       const content = JSON.stringify(providers, null, 2)
       await workspace.fs.writeFile(
         this._fileUri(),
         new TextEncoder().encode(content)
       )
-    } catch (e) {
+    }
+ catch (e) 
+{
       console.error(e)
       window.showErrorMessage(
         `twinny could not write ${TWINNY_PROVIDERS_FILENAME}: ${

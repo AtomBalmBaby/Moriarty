@@ -21,19 +21,25 @@ import { GatewayServer } from "../../gateway/server"
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-audit-test-"))
 
 const request = (target: string, method: string, token: string | undefined, body?: unknown): Promise<{ status: number; body: Record<string, unknown>; text: string; type: string }> =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject) => 
+{
     const url = new URL(target)
     const req = http.request(
       { host: url.hostname, port: url.port, path: url.pathname + url.search, method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), "Content-Type": "application/json" } },
-      (res) => {
+      (res) => 
+{
         let text = ""
         res.setEncoding("utf8")
         res.on("data", (chunk: string) => (text += chunk))
-        res.on("end", () => {
+        res.on("end", () => 
+{
           let parsed: Record<string, unknown> = {}
-          try {
+          try 
+{
             parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
-          } catch {
+          }
+ catch 
+{
             // Not JSON.
           }
           resolve({ status: res.statusCode ?? 0, body: parsed, text, type: String(res.headers["content-type"] ?? "") })
@@ -44,8 +50,10 @@ const request = (target: string, method: string, token: string | undefined, body
     req.end(body === undefined ? undefined : JSON.stringify(body))
   })
 
-suite("Audit log", () => {
-  test("lines chain by hash, queries filter, and an edit or a removal is found", () => {
+suite("Audit log", () => 
+{
+  test("lines chain by hash, queries filter, and an edit or a removal is found", () => 
+{
     let clock = Date.parse("2026-09-20T10:00:00Z")
     const dir = path.join(scratch, "chain")
     const log = AuditLog.open(dir, () => clock)
@@ -82,8 +90,10 @@ suite("Audit log", () => {
   })
 })
 
-suite("Metrics", () => {
-  test("renders the Prometheus text format from what the gateway reports", () => {
+suite("Metrics", () => 
+{
+  test("renders the Prometheus text format from what the gateway reports", () => 
+{
     const metrics = new GatewayMetrics()
     metrics.request({ key: "alice", route: "chat", alias: "coder", outcome: "ok", status: 200, ms: 1200, chunks: 40, promptTokens: 300, completionTokens: 80 })
     metrics.request({ key: "bob", route: "fim", alias: "coder", outcome: "cancelled", status: 499, ms: 30 })
@@ -110,7 +120,8 @@ suite("Metrics", () => {
   })
 })
 
-suite("Read-only admins, audit routes and /metrics (in process)", function () {
+suite("Read-only admins, audit routes and /metrics (in process)", function () 
+{
   this.timeout(20_000)
   let server: GatewayServer
   let plugins: PluginHost
@@ -120,7 +131,8 @@ suite("Read-only admins, audit routes and /metrics (in process)", function () {
   let dev: string
   const dir = path.join(scratch, "server")
 
-  suiteSetup(async () => {
+  suiteSetup(async () => 
+{
     const config = parseGatewayConfig(
       {
         listen: { host: "127.0.0.1", port: 0 },
@@ -152,12 +164,14 @@ suite("Read-only admins, audit routes and /metrics (in process)", function () {
     url = (await server.start()).url
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     await plugins.stop()
     await server.stop()
   })
 
-  test("a read-only admin reads everything and changes nothing; admin actions land in the audit log", async () => {
+  test("a read-only admin reads everything and changes nothing; admin actions land in the audit log", async () => 
+{
     // The admin makes a key; the viewer cannot.
     const made = await request(`${url}/twinny/v1/admin/keys`, "POST", admin, { name: "bob", admin: true, readOnly: true })
     assert.strictEqual(made.status, 201)
@@ -185,7 +199,8 @@ suite("Read-only admins, audit routes and /metrics (in process)", function () {
     assert.ok(exported.text.includes("\"action\":\"key.created\""))
   })
 
-  test("/metrics answers admins in the Prometheus text format and refuses others", async () => {
+  test("/metrics answers admins in the Prometheus text format and refuses others", async () => 
+{
     const ok = await request(`${url}/metrics`, "GET", viewer)
     assert.strictEqual(ok.status, 200)
     assert.match(ok.type, /text\/plain; version=0\.0\.4/)

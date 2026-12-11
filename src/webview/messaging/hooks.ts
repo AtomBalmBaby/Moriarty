@@ -22,7 +22,8 @@ import { bridge } from "./bridge"
 export const useServerEvent = <K extends ServerEventName>(
   type: K,
   handler: (data: ServerPayloadOf<K>) => void
-): void => {
+): void => 
+{
   const handlerRef = useRef(handler)
   handlerRef.current = handler
 
@@ -45,38 +46,45 @@ export const useServerQuery = <K extends RequestableEvent & VoidPayloadEvent>(
   initial?: ReplyOf<K>,
   /** When set, the channel is also watched for unsolicited updates. */
   subscribe = false
-): Query<ReplyOf<K>> => {
+): Query<ReplyOf<K>> => 
+{
   const [data, setData] = useState<ReplyOf<K> | undefined>(initial)
   const [error, setError] = useState<Error | undefined>()
   const [isLoading, setIsLoading] = useState(true)
   const [nonce, setNonce] = useState(0)
 
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!subscribe) return
     return bridge.on(type as unknown as ServerEventName, (value) =>
       setData(value as ReplyOf<K>)
     )
   }, [type, subscribe])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
     setIsLoading(true)
 
     bridge
       .request(type)
-      .then((value) => {
+      .then((value) => 
+{
         if (cancelled) return
         setData(value as ReplyOf<K>)
         setError(undefined)
       })
-      .catch((reason: Error) => {
+      .catch((reason: Error) => 
+{
         if (!cancelled) setError(reason)
       })
-      .finally(() => {
+      .finally(() => 
+{
         if (!cancelled) setIsLoading(false)
       })
 
-    return () => {
+    return () => 
+{
       cancelled = true
     }
   }, [type, nonce])

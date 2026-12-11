@@ -24,17 +24,22 @@ const runManifestFile =
     ? path.join(process.env.TWINNY_TEST_REPORT_ROOT, "run.json")
     : path.resolve(process.cwd(), "test-results", "run.json")
 
-const appendResult = (value: Record<string, unknown>) => {
+const appendResult = (value: Record<string, unknown>) => 
+{
   fs.mkdirSync(path.dirname(resultFile), { recursive: true })
   fs.appendFileSync(resultFile, `${JSON.stringify(value)}\n`)
 }
 
-const updateManifest = (patch: Record<string, unknown>) => {
-  try {
+const updateManifest = (patch: Record<string, unknown>) => 
+{
+  try 
+{
     const manifest = JSON.parse(fs.readFileSync(runManifestFile, "utf8"))
     for (const [key, value] of Object.entries(patch)) manifest[key] = value
     fs.writeFileSync(runManifestFile, `${JSON.stringify(manifest, null, 2)}\n`)
-  } catch {
+  }
+ catch 
+{
     // The terminal result remains authoritative if no harness manifest exists.
   }
 }
@@ -53,12 +58,15 @@ const finalTests: ResultTest[] = []
 const hookFailures: Array<{ suite: string, title: string, assertionMessage?: string, stack?: string }> = []
 let mochaSuiteDiscoveredCount = 0
 
-class MoriartyReporter extends Mocha.reporters.Base {
+class MoriartyReporter extends Mocha.reporters.Base 
+{
   private readonly started = new Map<string, number>()
 
-  public constructor(runner: Mocha.Runner) {
+  public constructor(runner: Mocha.Runner) 
+{
     super(runner)
-    runner.on("start", () => {
+    runner.on("start", () => 
+{
       mochaSuiteDiscoveredCount = runner.suite?.total() || 0
       appendResult({
         schemaVersion: 1,
@@ -67,7 +75,8 @@ class MoriartyReporter extends Mocha.reporters.Base {
         time: new Date().toISOString()
       })
     })
-    runner.on("suite", (suite: Mocha.Suite) => {
+    runner.on("suite", (suite: Mocha.Suite) => 
+{
       if (suite.root) return
       appendResult({
         event: "suite_started",
@@ -75,7 +84,8 @@ class MoriartyReporter extends Mocha.reporters.Base {
         time: new Date().toISOString()
       })
     })
-    runner.on("test", (test: Mocha.Test) => {
+    runner.on("test", (test: Mocha.Test) => 
+{
       const key = test.fullTitle()
       this.started.set(key, Date.now())
       appendResult({
@@ -85,12 +95,15 @@ class MoriartyReporter extends Mocha.reporters.Base {
         time: new Date().toISOString()
       })
     })
-    runner.on("pass", (test: Mocha.Test) => {
+    runner.on("pass", (test: Mocha.Test) => 
+{
       const result = this.record(test, "pass")
       console.log(`  ✔ ${test.fullTitle()} (${result.durationMs}ms)`)
     })
-    runner.on("fail", (test: Mocha.Test, error: Error) => {
-      if (test.constructor.name === "Hook") {
+    runner.on("fail", (test: Mocha.Test, error: Error) => 
+{
+      if (test.constructor.name === "Hook") 
+{
         const hookFailure = {
           suite: test.parent?.fullTitle() || "",
           title: test.title,
@@ -112,11 +125,13 @@ class MoriartyReporter extends Mocha.reporters.Base {
       console.error(`  ✖ ${test.fullTitle()}`)
       console.error(error.stack || error.message)
     })
-    runner.on("pending", (test: Mocha.Test) => {
+    runner.on("pending", (test: Mocha.Test) => 
+{
       this.record(test, "pending")
       console.log(`  - ${test.fullTitle()}`)
     })
-    runner.on("end", () => {
+    runner.on("end", () => 
+{
       const tests = [...finalTests]
       const discovered = mochaSuiteDiscoveredCount
       const pass = tests.filter((test) => test.state === "pass").length
@@ -162,7 +177,8 @@ class MoriartyReporter extends Mocha.reporters.Base {
     })
   }
 
-  private record(test: Mocha.Test, state: ResultState, error?: Error): ResultTest {
+  private record(test: Mocha.Test, state: ResultState, error?: Error): ResultTest 
+{
     const fullTitle = test.fullTitle()
     const start = this.started.get(fullTitle) || Date.now()
     const durationMs = Date.now() - start
@@ -187,9 +203,12 @@ class MoriartyReporter extends Mocha.reporters.Base {
   }
 }
 
-export function run(): Promise<void> {
-  return new Promise((resolve, reject) => {
-    try {
+export function run(): Promise<void> 
+{
+  return new Promise((resolve, reject) => 
+{
+    try 
+{
       finalTests.length = 0
       hookFailures.length = 0
       const mocha = new Mocha({ ui: "tdd", reporter: MoriartyReporter })
@@ -204,7 +223,8 @@ export function run(): Promise<void> {
         .filter(Boolean)
       const allFiles = globSync("**/*.test.js", { cwd: testsRoot })
       const files = fileSelection.length
-        ? allFiles.filter((file) => fileSelection.some((selected) => {
+        ? allFiles.filter((file) => fileSelection.some((selected) => 
+{
             const normalized = selected.replace(/\\/g, "/")
             return file === normalized ||
               file.endsWith(`/${normalized.replace(/^\.\//, "")}`) ||
@@ -215,7 +235,8 @@ export function run(): Promise<void> {
 
       files.forEach((file) => mocha.addFile(path.resolve(testsRoot, file)))
 
-      mocha.run(() => {
+      mocha.run(() => 
+{
         const summary = finalSummary
         updateManifest({
           discovered: summary.discovered,
@@ -228,7 +249,8 @@ export function run(): Promise<void> {
           tests: [...finalTests],
           hookFailures
         })
-        if (summary.selected === 0) {
+        if (summary.selected === 0) 
+{
           const message = grep
             ? `No tests selected by filter: ${grep}`
             : "No tests were discovered"
@@ -241,14 +263,19 @@ export function run(): Promise<void> {
           reject(new Error(message))
           return
         }
-        if (summary.fail > 0 || hookFailures.length > 0) {
+        if (summary.fail > 0 || hookFailures.length > 0) 
+{
           const failureCount = summary.fail + hookFailures.length
           reject(new Error(`${failureCount} test or hook failures. See ${resultFile}`))
-        } else {
+        }
+ else 
+{
           resolve()
         }
       })
-    } catch (err) {
+    }
+ catch (err) 
+{
       console.error(err)
       reject(err)
     }

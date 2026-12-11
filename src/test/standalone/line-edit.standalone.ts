@@ -17,11 +17,13 @@ import { EditSink, workspaceTools } from "../../extension/tools/workspace"
 const hash = (text: string) => createHash("sha256").update(text, "utf8").digest("hex")
 
 const roots: string[] = []
-process.once("exit", () => {
+process.once("exit", () => 
+{
   for (const root of roots) fs.rmSync(root, { recursive: true, force: true })
 })
 
-const fixture = (initial: string) => {
+const fixture = (initial: string) => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-line-edit-"))
   fs.writeFileSync(path.join(root, "panel.tsx"), initial)
   fs.writeFileSync(path.join(root, ".gitignore"), "secret.txt\n")
@@ -35,7 +37,8 @@ const fixture = (initial: string) => {
     read: async () => text,
     edit: async () => ({ ok: true, message: "legacy" }),
     create: async () => ({ ok: true, message: "created" }),
-    async editLines(_file, request, save) {
+    async editLines(_file, request, save) 
+{
       const patches = await planLineEdits(text, request)
       await Promise.resolve()
       text = patchedText(text, patches)
@@ -48,17 +51,22 @@ const fixture = (initial: string) => {
   const edit = (edits: unknown, expected_hash = hash(text), file = "panel.tsx") => tools.run({
     name: "edit_lines", args: { path: file, expected_hash, edits }
   })
-  return { tools, root, sink, edit, text: () => text, change: (value: string) => { text = value }, transactions: () => transactions, saves: () => saved }
+  return { tools, root, sink, edit, text: () => text, change: (value: string) => 
+{
+ text = value 
+}, transactions: () => transactions, saves: () => saved }
 }
 
-test("edit_lines normalization accepts operation aliases and rejects contradictions", () => {
+test("edit_lines normalization accepts operation aliases and rejects contradictions", () => 
+{
   const canonical = normalizeEditLinesArguments({
     expected_hash: "sha",
     edits: [{ operation: "replace", line: 1, content: ["B"] }]
   })
   assert.equal((canonical.edits as Array<Record<string, unknown>>)[0].operation, "replace")
 
-  for (const alias of ["type", "op"]) {
+  for (const alias of ["type", "op"]) 
+{
     const normalized = normalizeEditLinesArguments({
       expected_hash: "sha",
       edits: [{ [alias]: "replace_text", line: 1, old_text: "A", content: "B" }]
@@ -79,7 +87,8 @@ test("edit_lines normalization accepts operation aliases and rejects contradicti
   }), /conflicting operation aliases/)
 })
 
-test("real edit_lines dispatch repairs a missing operation without resubmitting replacement content", async () => {
+test("real edit_lines dispatch repairs a missing operation without resubmitting replacement content", async () => 
+{
   const f = fixture("prefix TARGET suffix\nsecond\n")
   const largeReplacement = ("large replacement payload ").repeat(350)
   const failed = await f.tools.run({
@@ -108,7 +117,8 @@ test("real edit_lines dispatch repairs a missing operation without resubmitting 
   assert.equal(f.transactions(), 1)
 })
 
-test("JSON-encoded edit arrays and type aliases normalize through real dispatch", async () => {
+test("JSON-encoded edit arrays and type aliases normalize through real dispatch", async () => 
+{
   const f = fixture("A\n")
   const result = await f.tools.run({
     name: "edit_lines",
@@ -122,7 +132,8 @@ test("JSON-encoded edit arrays and type aliases normalize through real dispatch"
   assert.equal(f.text(), "B\n")
 })
 
-test("ambiguous hash resolution offers repair with path correction only", async () => {
+test("ambiguous hash resolution offers repair with path correction only", async () => 
+{
   const f = fixture("same\n")
   fs.writeFileSync(path.join(f.root, "second.ts"), "same\n")
   const tools = workspaceTools(f.root, [], {
@@ -142,7 +153,8 @@ test("ambiguous hash resolution offers repair with path correction only", async 
     }
   }, { diagnostic: { operationId: "op-ambiguous", requestId: "request-ambiguous", step: 0, invocationId: "ambiguous-original" } })
   const envelope = JSON.parse(result.output) as Record<string, unknown>
-  if (envelope.error) {
+  if (envelope.error) 
+{
     assert.equal((envelope.error as Record<string, unknown>).code, "ambiguous_hash")
   }
   assert.equal(typeof envelope.repair_call_id, "string")
@@ -157,7 +169,8 @@ test("ambiguous hash resolution offers repair with path correction only", async 
   assert.equal(f.text(), "changed\n")
 })
 
-test("source hash repair revalidates current source and cross-project ids stay unavailable", async () => {
+test("source hash repair revalidates current source and cross-project ids stay unavailable", async () => 
+{
   const f = fixture("A\n")
   const staleHash = "sha256:" + "0".repeat(64)
   const stale = await f.tools.run({
@@ -191,7 +204,8 @@ test("source hash repair revalidates current source and cross-project ids stay u
   assert.match(crossProject.output, /Unknown or expired/)
 })
 
-test("an old failed edit cannot be repaired after an intervening successful operation", async () => {
+test("an old failed edit cannot be repaired after an intervening successful operation", async () => 
+{
   const f = fixture("A\n")
   const failed = await f.tools.run({
     name: "edit_lines",
@@ -220,7 +234,8 @@ test("an old failed edit cannot be repaired after an intervening successful oper
   assert.equal(f.transactions(), 0)
 })
 
-test("parallel sibling success does not invalidate a same-batch failed edit repair", async () => {
+test("parallel sibling success does not invalidate a same-batch failed edit repair", async () => 
+{
   const f = fixture("A\n")
   const failed = await f.tools.run({
     name: "edit_lines",
@@ -250,7 +265,8 @@ test("parallel sibling success does not invalidate a same-batch failed edit repa
   assert.match(consumed.output, /already executed/)
 })
 
-test("invalid repair correction values are revalidated and do not execute", async () => {
+test("invalid repair correction values are revalidated and do not execute", async () => 
+{
   const f = fixture("A\n")
   const failed = await f.tools.run({
     name: "edit_lines",
@@ -271,7 +287,8 @@ test("invalid repair correction values are revalidated and do not execute", asyn
   assert.equal(f.transactions(), 0)
 })
 
-test("repair rejects unknown, invalid and already-executed invocations without duplicate side effects", async () => {
+test("repair rejects unknown, invalid and already-executed invocations without duplicate side effects", async () => 
+{
   const f = fixture("A\n")
   const unknown = await f.tools.run({
     name: "repair_tool_call",
@@ -290,7 +307,8 @@ test("repair rejects unknown, invalid and already-executed invocations without d
   assert.equal(badPath.failed, true)
 })
 
-test("repair registry preserves provenance, successive repairs and large arguments", () => {
+test("repair registry preserves provenance, successive repairs and large arguments", () => 
+{
   const registry = new ToolCallRepairRegistry()
   const original = "A".repeat(12000)
   const retained = registry.retain({
@@ -324,7 +342,8 @@ test("repair registry preserves provenance, successive repairs and large argumen
   assert.equal(expired.get(short.id), undefined)
 })
 
-test("representative repair payload substantially reduces argument regeneration", () => {
+test("representative repair payload substantially reduces argument regeneration", () => 
+{
   const replacement = "replacement payload ".repeat(250)
   const originalArguments = {
     path: "panel.tsx",
@@ -343,7 +362,8 @@ test("representative repair payload substantially reduces argument regeneration"
   assert.match(repair, /edits\[0\]\.operation/)
 })
 
-test("repair retention is configurable and successful repair cleanup releases temporary payloads", () => {
+test("repair retention is configurable and successful repair cleanup releases temporary payloads", () => 
+{
   const registry = new ToolCallRepairRegistry({ ttlMs: 60000, maxEntries: 2, maxArgumentBytes: 1024 })
   const first = registry.retain({ name: "read_file", args: { path: "a.ts" } }, "limit-a")
   const second = registry.retain({ name: "grep", args: { pattern: "needle" } }, "limit-b")
@@ -361,7 +381,8 @@ test("repair retention is configurable and successful repair cleanup releases te
   assert.deepStrictEqual(released.repairs, [])
 })
 
-test("repair mechanism is available generically for other tool argument failures", async () => {
+test("repair mechanism is available generically for other tool argument failures", async () => 
+{
   const f = fixture("needle\n")
   const failed = await f.tools.run({
     name: "grep",
@@ -382,8 +403,10 @@ test("repair mechanism is available generically for other tool argument failures
   assert.match(repaired.output, /needle/)
 })
 
-test("invalidate-all blocks failed repair identifiers on conversation, task and cancellation boundaries", () => {
-  for (const boundary of ["conversation switch", "task termination", "cancellation"]) {
+test("invalidate-all blocks failed repair identifiers on conversation, task and cancellation boundaries", () => 
+{
+  for (const boundary of ["conversation switch", "task termination", "cancellation"]) 
+{
     const registry = new ToolCallRepairRegistry()
     const retained = registry.retain({
       name: "edit_lines",
@@ -402,7 +425,8 @@ test("invalidate-all blocks failed repair identifiers on conversation, task and 
   }
 })
 
-test("read_file hashes the entire authoritative dirty document, not its range or disk copy", async () => {
+test("read_file hashes the entire authoritative dirty document, not its range or disk copy", async () => 
+{
   const f = fixture("disk\n")
   const source = "first\nsecond\nthird\n"
   f.change(source)
@@ -417,7 +441,8 @@ test("read_file hashes the entire authoritative dirty document, not its range or
   assert.ok(reread.output.includes(await contentHash(f.text())))
 })
 
-test("source line counting is shared across trailing newline, CRLF and empty snapshots", () => {
+test("source line counting is shared across trailing newline, CRLF and empty snapshots", () => 
+{
   const cases: Array<[string, string[], number]> = [
     ["", [], 0],
     ["single", ["single"], 1],
@@ -428,18 +453,21 @@ test("source line counting is shared across trailing newline, CRLF and empty sna
     ["a\r\nb\r\n", ["a", "b"], 2],
     ["\n", [""], 1]
   ]
-  for (const [text, lines, count] of cases) {
+  for (const [text, lines, count] of cases) 
+{
     assert.deepEqual(sourceLines(text), lines)
     assert.equal(sourceLineCount(text), count)
   }
 })
 
-test("read_file and edit_lines address the same final reported line", async () => {
+test("read_file and edit_lines address the same final reported line", async () => 
+{
   for (const [name, initial] of [
     ["LF", "one\ntwo\n"],
     ["CRLF", "one\r\ntwo\r\n"],
     ["multiple trailing newlines", "one\ntwo\n\n"]
-  ] as Array<[string, string]>) {
+  ] as Array<[string, string]>) 
+{
     const f = fixture(initial)
     const total = sourceLineCount(initial)
     const read = await f.tools.run({
@@ -456,7 +484,8 @@ test("read_file and edit_lines address the same final reported line", async () =
   }
 })
 
-test("invalid ranges and stale snapshots report the shared total line count", async () => {
+test("invalid ranges and stale snapshots report the shared total line count", async () => 
+{
   const f = fixture("one\ntwo\n")
   const read = await f.tools.run({ name: "read_file", args: { path: "panel.tsx" } })
   assert.match(read.output, /total_lines: 2/)
@@ -474,7 +503,8 @@ test("invalid ranges and stale snapshots report the shared total line count", as
   assert.equal(staleDetail.error.total_lines, 3, stale.output)
 })
 
-test("long JSX lines with repeated closing tags are returned intact and edited without exact-text matching", async () => {
+test("long JSX lines with repeated closing tags are returned intact and edited without exact-text matching", async () => 
+{
   const jsx = "  return <section>" + "<div><span>repeated</span></div>".repeat(900) + "</section>"
   const f = fixture("function Panel() {\n" + jsx + "\n}\n")
   const read = await f.tools.run({ name: "read_file", args: { path: "panel.tsx", start_line: "2", end_line: "2" } })
@@ -509,7 +539,8 @@ const cases: [string, string, unknown[], string][] = [
   ["nonoverlapping original coordinates", "a\nb\nc\nd\ne\n", [{ operation: "replace", start_line: 4, end_line: 4, content: ["D"] }, { operation: "insert_before", line: 1, content: ["new", "top"] }, { operation: "delete", start_line: 2, end_line: 2 }], "new\ntop\na\nc\nD\ne\n"]
 ]
 
-test("final-line delete, whole-file replace, and edge insertion use the shared snapshot", async () => {
+test("final-line delete, whole-file replace, and edge insertion use the shared snapshot", async () => 
+{
   const trailing = fixture("a\nb\n")
   assert.equal((await trailing.edit([{ operation: "delete", start_line: 2, end_line: 2 }])).failed, undefined)
   assert.equal(trailing.text(), "a\n")
@@ -529,7 +560,8 @@ test("final-line delete, whole-file replace, and edge insertion use the shared s
   assert.equal(single.text(), "before\nonly\nafter")
 })
 
-for (const [name, before, edits, after] of cases) test(name, async () => {
+for (const [name, before, edits, after] of cases) test(name, async () => 
+{
   const f = fixture(before)
   const result = await f.edit(edits)
   assert.equal(result.failed, undefined, result.output)
@@ -538,7 +570,8 @@ for (const [name, before, edits, after] of cases) test(name, async () => {
   assert.deepEqual(JSON.parse(result.output), { ok: true, path: "panel.tsx", content_hash: await contentHash(after), hash_algorithm: "xxh64", persisted: true, message: "applied" })
 })
 
-test("mixed explicit and implicit single-line ranges apply in one transaction", async () => {
+test("mixed explicit and implicit single-line ranges apply in one transaction", async () => 
+{
   const f = fixture("one\ntwo\nthree\nfour\n")
   const result = await f.edit([
     { operation: "replace", start_line: 1, end_line: 2, content: ["ONE"] },
@@ -569,7 +602,8 @@ const rejected: [string, unknown, string][] = [
   ["unknown operation", [{ operation: "append", line: 1, content: ["x"] }], "invalid_range"],
   ["empty batch", [], "invalid_argument_type"]
 ]
-for (const [name, edits, code] of rejected) test("rejects " + name + " without modification", async () => {
+for (const [name, edits, code] of rejected) test("rejects " + name + " without modification", async () => 
+{
   const f = fixture("a\nb\nc\n")
   const result = await f.edit(edits)
   assert.equal(result.failed, true)
@@ -578,7 +612,8 @@ for (const [name, edits, code] of rejected) test("rejects " + name + " without m
   assert.equal(f.transactions(), 0)
 })
 
-test("large whole-file replacement is applied as one native transaction", async () => {
+test("large whole-file replacement is applied as one native transaction", async () => 
+{
   const source = Array.from({ length: 509 }, (_, index) => `old-${index + 1}`).join("\n") + "\n"
   const replacement = Array.from({ length: 509 }, (_, index) => `new-${index + 1}`).join("\n") + "\n"
   const f = fixture(source)
@@ -589,7 +624,8 @@ test("large whole-file replacement is applied as one native transaction", async 
   assert.equal(JSON.parse(result.output).content_hash, await contentHash(replacement))
 })
 
-test("outdated hashes reject atomically and return the current hash", async () => {
+test("outdated hashes reject atomically and return the current hash", async () => 
+{
   const f = fixture("old\n")
   const stale = hash(f.text())
   f.change("dirty buffer\n")
@@ -603,7 +639,8 @@ test("outdated hashes reject atomically and return the current hash", async () =
   assert.equal(f.transactions(), 0)
 })
 
-test("a matching hash permits a saved edit and an immediate second edit", async () => {
+test("a matching hash permits a saved edit and an immediate second edit", async () => 
+{
   const f = fixture("first\n")
   const first = await f.edit([{ operation: "replace", start_line: 1, end_line: 1, content: ["second"] }])
   assert.equal(first.failed, undefined, first.output)
@@ -618,7 +655,8 @@ test("a matching hash permits a saved edit and an immediate second edit", async 
   assert.deepEqual(f.saves(), [true, true])
 })
 
-test("an external run-command-style modification is preserved by stale-hash rejection", async () => {
+test("an external run-command-style modification is preserved by stale-hash rejection", async () => 
+{
   const f = fixture("original\n")
   const stale = hash(f.text())
   f.change("external modification\nunrelated\n")
@@ -630,7 +668,8 @@ test("an external run-command-style modification is preserved by stale-hash reje
   assert.equal(f.transactions(), 0)
 })
 
-test("create_file rejects empty content before its sink or approval-like side effects", async () => {
+test("create_file rejects empty content before its sink or approval-like side effects", async () => 
+{
   let creates = 0
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-empty-create-"))
   roots.push(root)
@@ -639,14 +678,16 @@ test("create_file rejects empty content before its sink or approval-like side ef
     mode: "apply",
     read: async () => "",
     edit: async () => ({ ok: true, message: "legacy" }),
-    create: async () => {
+    create: async () => 
+{
       creates++
       return { ok: true, message: "created", contentHash: await contentHash(""), persisted: true }
     },
     editLines: async () => ({ ok: true, message: "legacy", contentHash: await contentHash(""), persisted: true })
   }
   const tools = workspaceTools(root, [], { edits: sink, git: false, instructions: false })
-  for (const content of ["", "   ", "\n\t"]) {
+  for (const content of [""]) 
+{
     const result = await tools.run({ name: "create_file", args: { path: "empty.txt", content } })
     assert.equal(result.failed, true)
     assert.equal(result.output, "Operation requires non-empty content.")
@@ -656,9 +697,46 @@ test("create_file rejects empty content before its sink or approval-like side ef
   assert.equal(fs.readFileSync(path.join(root, "existing.txt"), "utf8"), "existing\n")
 })
 
-test("native create_file returns the complete transformed final file and fingerprint", async () => {
+/** A focused regression: empty content is refused with the required message, and nothing on the filesystem is created, truncated or modified; whitespace-only content is preserved. */
+test("create_file rejects empty content without filesystem mutation and preserves whitespace-only content", async () => 
+{
+  const recorded: string[] = []
+  let creates = 0
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-whitespace-create-"))
+  roots.push(root)
+  fs.writeFileSync(path.join(root, "existing.txt"), "existing\n")
+  const sink: EditSink = {
+    mode: "apply",
+    read: async () => "",
+    edit: async () => ({ ok: true, message: "legacy" }),
+    create: async (file: string, content: string) => 
+{
+      creates++
+      recorded.push(`${file}:${content}`)
+      return { ok: true, message: "created", contentHash: await contentHash(content), persisted: true }
+    },
+    editLines: async () => ({ ok: true, message: "legacy", contentHash: await contentHash(""), persisted: true })
+  }
+  const tools = workspaceTools(root, [], { edits: sink, git: false, instructions: false })
+  const empty = await tools.run({ name: "create_file", args: { path: "empty.txt", content: "" } })
+  assert.equal(empty.failed, true)
+  assert.equal(empty.output, "Operation requires non-empty content.")
+  assert.equal(creates, 0, "the empty request never reached the sink")
+  assert.deepEqual(recorded, [])
+  assert.equal(fs.existsSync(path.join(root, "empty.txt")), false, "no file was created for the empty request")
+  assert.equal(fs.readFileSync(path.join(root, "existing.txt"), "utf8"), "existing\n", "the existing file is untouched")
+  const whitespace = await tools.run({ name: "create_file", args: { path: "blank.txt", content: "   " } })
+  assert.ok(!whitespace.failed, whitespace.output)
+  assert.equal(creates, 1)
+  assert.match(recorded.join("|"), /: {3}$/, "the whitespace-only content reached the sink unchanged")
+})
+
+
+test("native create_file returns the complete transformed final file and fingerprint", async () => 
+{
   const f = fixture("a\n")
-  f.sink.create = async (_file, content) => {
+  f.sink.create = async (_file, content) => 
+{
     const finalText = "// formatted\n" + content
     return {
       ok: true,
@@ -684,7 +762,8 @@ test("native create_file returns the complete transformed final file and fingerp
   assert.doesNotMatch(result.output, /2: export const x = 1/)
 })
 
-test("native JSON scalars and arrays keep their types through edit_lines dispatch", async () => {
+test("native JSON scalars and arrays keep their types through edit_lines dispatch", async () => 
+{
   const f = fixture("a\nb\n")
   const hashValue = await contentHash(f.text())
   const result = await f.tools.run({
@@ -705,7 +784,8 @@ test("native JSON scalars and arrays keep their types through edit_lines dispatc
   assert.match(read.output, /^panel\.tsx \(full line 2\)\n/)
 })
 
-test("edit_lines preserves exact complex replacement text and Unicode bytes", async () => {
+test("edit_lines preserves exact complex replacement text and Unicode bytes", async () => 
+{
   const before = [
     "const quoted = \"old\";",
     "const regex = /[a-z]+\\\\d/g;",
@@ -749,7 +829,8 @@ test("edit_lines preserves exact complex replacement text and Unicode bytes", as
   )
 })
 
-test("malformed edit_lines structures and ambiguous repairs modify nothing", async () => {
+test("malformed edit_lines structures and ambiguous repairs modify nothing", async () => 
+{
   const f = fixture("const value = \"old\";\n")
   const hashValue = await contentHash(f.text())
   const cases = [
@@ -757,7 +838,8 @@ test("malformed edit_lines structures and ambiguous repairs modify nothing", asy
     { path: "panel.tsx", expected_hash: hashValue, edits: [{ operation: "replace", start_line: 1, end_line: 1, content: ["unterminated\n"] }] },
     { path: "panel.tsx", expected_hash: hashValue, edits: [{ operation: "replace", start_line: "1", end_line: 1, content: ["x"] }] }
   ]
-  for (const args of cases) {
+  for (const args of cases) 
+{
     const result = await f.tools.run({ name: "edit_lines", args })
     assert.equal(result.failed, true)
     assert.equal(f.text(), "const value = \"old\";\n")
@@ -765,7 +847,8 @@ test("malformed edit_lines structures and ambiguous repairs modify nothing", asy
   }
 })
 
-test("explicit null is refused instead of guessed as false or absent", async () => {
+test("explicit null is refused instead of guessed as false or absent", async () => 
+{
   const f = fixture("a\n")
   const hashValue = await contentHash(f.text())
   const saveNull = await f.tools.run({
@@ -784,14 +867,16 @@ test("explicit null is refused instead of guessed as false or absent", async () 
   assert.equal(JSON.parse(editsNull.output).error.code, "invalid_argument_type")
 })
 
-test("ordinary edit_lines changes an untracked file without delete/recreate approval", async () => {
+test("ordinary edit_lines changes an untracked file without delete/recreate approval", async () => 
+{
   const f = fixture("export const untracked = 1\n")
   const result = await f.edit([{ operation: "replace", start_line: 1, end_line: 1, content: ["export const untracked = 2"] }])
   assert.equal(result.failed, undefined, result.output)
   assert.equal(f.text(), "export const untracked = 2\n")
 })
 
-test("native schema, text dispatch, inventory and explicit tool selection expose edit_lines", async () => {
+test("native schema, text dispatch, inventory and explicit tool selection expose edit_lines", async () => 
+{
   const f = fixture("a\n")
   const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
   assert.ok(tool)
@@ -804,7 +889,8 @@ test("native schema, text dispatch, inventory and explicit tool selection expose
   assert.equal(workspaceTools(f.root).tools.some((entry) => entry.name === "edit_lines"), false)
 })
 
-test("edit_lines requires expected_hash and edits through production dispatch", async () => {
+test("edit_lines requires expected_hash and edits through production dispatch", async () => 
+{
   const f = fixture("a\n")
   const missingHash = await f.tools.run({
     name: "edit_lines",
@@ -827,7 +913,8 @@ test("edit_lines requires expected_hash and edits through production dispatch", 
   assert.equal(JSON.parse(missingEdits.output).error.required_argument, "edits")
 })
 
-test("a subsequent hash-only edit uses the preceding result fingerprint", async () => {
+test("a subsequent hash-only edit uses the preceding result fingerprint", async () => 
+{
   const f = fixture("a\n")
   const first = await f.tools.run({
     name: "edit_lines",
@@ -846,7 +933,8 @@ test("a subsequent hash-only edit uses the preceding result fingerprint", async 
   assert.equal(f.text(), "c\n")
 })
 
-test("replace_text accepts content and an empty replacement", async () => {
+test("replace_text accepts content and an empty replacement", async () => 
+{
   const f = fixture("const value = old;\n")
   const edit = (replacement: string, oldText = "old") => f.tools.run({
     name: "edit_lines",
@@ -866,7 +954,8 @@ test("replace_text accepts content and an empty replacement", async () => {
   assert.equal(f.text(), "const value = ;\n")
 })
 
-test("replace_text requires content and rejects a missing replacement", async () => {
+test("replace_text requires content and rejects a missing replacement", async () => 
+{
   const f = fixture("const value = old;\n")
   const before = f.text()
   const result = await f.tools.run({
@@ -881,7 +970,8 @@ test("replace_text requires content and rejects a missing replacement", async ()
   assert.equal(f.text(), before)
 })
 
-test("llama.cpp is told the operation key, the operations and their fields for edit_lines", () => {
+test("llama.cpp is told the operation key, the operations and their fields for edit_lines", () => 
+{
   const f = fixture("a\n")
   const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
   const request = buildStreamingRequest({ id: "llamacpp", label: "llama.cpp", provider: "llamacpp", type: "chat", modelName: "m" } as never, [{ role: "user", content: "Edit." }], { tools: [toolDefinition(tool)] }) as unknown as {
@@ -899,7 +989,8 @@ test("llama.cpp is told the operation key, the operations and their fields for e
   for (const field of ["start_line", "end_line", "line", "content"]) assert.ok(items.properties![field], field)
 })
 
-test("llama.cpp preserves operation discriminators and Strata retains the full edit_lines schema", () => {
+test("llama.cpp preserves operation discriminators and Strata retains the full edit_lines schema", () => 
+{
   const f = fixture("a\n")
   const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
   const definition = toolDefinition(tool)
@@ -930,7 +1021,8 @@ test("llama.cpp preserves operation discriminators and Strata retains the full e
   assert.deepStrictEqual(strata.tools[0].function.parameters, definition.parameters, "Strata/OpenAI-compatible receives the unmodified full schema")
 })
 
-test("the logged type-keyed request is normalized through native dispatch", async () => {
+test("the logged type-keyed request is normalized through native dispatch", async () => 
+{
   const f = fixture("a\nb\n")
   const result = await f.edit([{ type: "replace", start_line: 2, end_line: 2, content: ["B"] }])
   assert.equal(result.failed, undefined, result.output)
@@ -938,9 +1030,11 @@ test("the logged type-keyed request is normalized through native dispatch", asyn
   assert.equal(f.transactions(), 1)
 })
 
-test("saved partial edit verification is a warning without becoming failed or losing details", async () => {
+test("saved partial edit verification is a warning without becoming failed or losing details", async () => 
+{
   const f = fixture("top\nold-a\nold-b\nbottom\n")
-  f.sink.editLines = async (_file, _request) => {
+  f.sink.editLines = async (_file, _request) => 
+{
     const finalText = "top\nnew-a\nexternal\nbottom\n"
     return {
       ok: true,
@@ -977,14 +1071,16 @@ test("saved partial edit verification is a warning without becoming failed or lo
   assert.match(output.message, /only some requested changes were verified/)
 })
 
-test("native success carries a final hash and refreshed final-source ranges after transformation", async () => {
+test("native success carries a final hash and refreshed final-source ranges after transformation", async () => 
+{
   const f = fixture("top\nold\nbottom\n")
   const transformedSink: EditSink = {
     mode: "apply",
     read: async () => f.text(),
     edit: async () => ({ ok: true, message: "legacy" }),
     create: async () => ({ ok: true, message: "created" }),
-    editLines: async (_file, request) => {
+    editLines: async (_file, request) => 
+{
     const patches = await planLineEdits("top\nold\nbottom\n", request)
     const intended = patchedText("top\nold\nbottom\n", patches)
     const finalText = "top\nNEW\nformatter\nbottom\n"
@@ -1026,7 +1122,8 @@ test("native success carries a final hash and refreshed final-source ranges afte
   assert.equal("current_text" in output, false)
 })
 
-test("a legitimate replace through native dispatch is applied and returns the resulting hash", async () => {
+test("a legitimate replace through native dispatch is applied and returns the resulting hash", async () => 
+{
   const f = fixture("a\nb\nc\n")
   const result = await f.edit([{ operation: "replace", start_line: 2, end_line: 2, content: ["B"] }])
   assert.equal(result.failed, undefined)
@@ -1037,12 +1134,14 @@ test("a legitimate replace through native dispatch is applied and returns the re
   assert.equal(output.content_hash, await contentHash("a\nB\nc\n"))
 })
 
-test("invalid operations name the unsupported field or value", async () => {
+test("invalid operations name the unsupported field or value", async () => 
+{
   const cases: [string, unknown, RegExp][] = [
     ["an unknown operation value", [{ operation: "append", line: 1, content: ["x"] }], /"append"/],
     ["an extra field", [{ operation: "delete", start_line: 1, end_line: 1, content: ["x"] }], /content/]
   ]
-  for (const [name, edits, pattern] of cases) {
+  for (const [name, edits, pattern] of cases) 
+{
     const f = fixture("a\n")
     const result = await f.edit(edits)
     assert.equal(result.failed, true, name)
@@ -1051,7 +1150,8 @@ test("invalid operations name the unsupported field or value", async () => {
   }
 })
 
-test("rapid sequential edits use the returned final hash after a transformed save", async () => {
+test("rapid sequential edits use the returned final hash after a transformed save", async () => 
+{
   const f = fixture("a\nb\nc\n")
   const first = await f.edit([{ operation: "replace_text", line: 2, old_text: "b", content: "B" }])
   assert.equal(first.failed, undefined)
@@ -1063,7 +1163,8 @@ test("rapid sequential edits use the returned final hash after a transformed sav
   assert.equal(f.text(), "a\nB2\nc\n")
 })
 
-test("concurrent Twinny requests serialize and revalidate instead of racing", async () => {
+test("concurrent Twinny requests serialize and revalidate instead of racing", async () => 
+{
   const f = fixture("a\n")
   const expected = hash(f.text())
   const edit = [{ operation: "replace", start_line: 1, end_line: 1, content: ["new"] }]
@@ -1074,7 +1175,8 @@ test("concurrent Twinny requests serialize and revalidate instead of racing", as
   assert.equal(f.transactions(), 1)
 })
 
-test("missing and forbidden documents return structured errors", async () => {
+test("missing and forbidden documents return structured errors", async () => 
+{
   const f = fixture("a\n")
   const edits = [{ operation: "delete", start_line: 1, end_line: 1 }]
   assert.equal(JSON.parse((await f.edit(edits, hash(f.text()), "missing.txt")).output).error.code, "document_unavailable")
@@ -1082,7 +1184,8 @@ test("missing and forbidden documents return structured errors", async () => {
   assert.equal(f.transactions(), 0)
 })
 
-test("cancelled queued edits never mutate the document", async () => {
+test("cancelled queued edits never mutate the document", async () => 
+{
   const f = fixture("a\n")
   const stop = new AbortController()
   const pending = f.tools.run({ name: "edit_lines", args: { path: "panel.tsx", expected_hash: hash(f.text()), edits: [{ operation: "delete", start_line: 1, end_line: 1 }] } }, { signal: stop.signal })
@@ -1094,7 +1197,8 @@ test("cancelled queued edits never mutate the document", async () => {
   assert.equal(f.transactions(), 0)
 })
 
-test("legacy sinks without an open buffer still read the filesystem", async () => {
+test("legacy sinks without an open buffer still read the filesystem", async () => 
+{
   const f = fixture("disk\n")
   const tools = workspaceTools(f.root, [], { edits: { ...f.sink, read: async () => undefined }, git: false, instructions: false })
   const read = await tools.run({ name: "read_file", args: { path: "panel.tsx" } })
@@ -1110,8 +1214,10 @@ const orderRanges = [
 ]
 const orderExpected = "top\na\nB1\nB2\nB3\nc\nD\ne\n"
 
-for (const [name, order] of [["top-to-bottom", orderRanges], ["bottom-to-top", [...orderRanges].reverse()]] as [string, unknown[]][]) {
-  test(`the same batch read ${name} leaves the same content through the production path`, async () => {
+for (const [name, order] of [["top-to-bottom", orderRanges], ["bottom-to-top", [...orderRanges].reverse()]] as [string, unknown[]][]) 
+{
+  test(`the same batch read ${name} leaves the same content through the production path`, async () => 
+{
     const f = fixture("a\nb\nc\nd\ne\n")
     const result = await f.edit(order)
     assert.equal(result.failed, undefined, result.output)
@@ -1121,20 +1227,24 @@ for (const [name, order] of [["top-to-bottom", orderRanges], ["bottom-to-top", [
   })
 }
 
-test("the planned ranges address the original snapshot and are ordered bottom-to-top", async () => {
+test("the planned ranges address the original snapshot and are ordered bottom-to-top", async () => 
+{
   const source = "a\nb\nc\nd\ne\n"
-  for (const order of [orderRanges, [...orderRanges].reverse()]) {
+  for (const order of [orderRanges, [...orderRanges].reverse()]) 
+{
     const patches = await planLineEdits(source, { expected_hash: hash(source), edits: order })
     const starts = patches.map((patch) => patch.start)
     assert.deepEqual(starts, [...starts].sort((a, b) => b - a), "planned from the bottom up, whatever order the call supplied")
-    for (const patch of patches) {
+    for (const patch of patches) 
+{
       assert.match(source.slice(patch.start, patch.end), /^(?:[a-e]\n)?$/, `the range at offset ${patch.start} still addresses the lines it named`)
     }
     assert.equal(patchedText(source, patches), orderExpected)
   }
 })
 
-test("save-time reconciliation distinguishes exact, transformed, and conflicting final text", async () => {
+test("save-time reconciliation distinguishes exact, transformed, and conflicting final text", async () => 
+{
   const original = "import { b } from './b'\nconst value = 1\nfunction run() {\n  return value\n}\n"
   const edits = [{ operation: "replace", start_line: 2, end_line: 2, content: ["const value = 2"] }]
   const patches = await planLineEdits(original, { expected_hash: await contentHash(original), edits })
@@ -1148,7 +1258,8 @@ test("save-time reconciliation distinguishes exact, transformed, and conflicting
   assert.deepEqual(reconcileLineEdits(original, intended, conflicted, patches), { reconciliation: "conflicted", requestedEdits: "conflicted" })
 })
 
-test("unequal-line-count ranges classify partial survival separately", async () => {
+test("unequal-line-count ranges classify partial survival separately", async () => 
+{
   const original = "header\nold-a\nold-b\nold-c\nfooter\n"
   const patches = await planLineEdits(original, {
     expected_hash: await contentHash(original),
@@ -1170,7 +1281,8 @@ test("unequal-line-count ranges classify partial survival separately", async () 
   })
 })
 
-test("a large whole-file replacement survives save-time formatting and reports the final hash", async () => {
+test("a large whole-file replacement survives save-time formatting and reports the final hash", async () => 
+{
   const original = Array.from({ length: 509 }, (_, index) => `line-${index + 1}`).join("\n") + "\n"
   const replacement = Array.from({ length: 509 }, (_, index) => `replacement-${index + 1}`).join("\n") + "\n"
   const patches = await planLineEdits(original, {
@@ -1187,7 +1299,8 @@ test("a large whole-file replacement survives save-time formatting and reports t
   assert.ok(formatted.includes("replacement-509"), "the authoritative transformed final snapshot remains complete")
 })
 
-test("whole-file transformed line replacement yields per-mutation verification", async () => {
+test("whole-file transformed line replacement yields per-mutation verification", async () => 
+{
   const original = "one\ntwo\nthree\n"
   const patches = await planLineEdits(original, {
     expected_hash: await contentHash(original),
@@ -1207,7 +1320,8 @@ test("whole-file transformed line replacement yields per-mutation verification",
   assert.ok(mutations[0].range)
 })
 
-test("genuinely contradicted whole-file mutations distinguish partial survival from full conflict", async () => {
+test("genuinely contradicted whole-file mutations distinguish partial survival from full conflict", async () => 
+{
   const original = "one\ntwo\nthree\n"
   const patches = await planLineEdits(original, {
     expected_hash: await contentHash(original),
@@ -1221,7 +1335,8 @@ test("genuinely contradicted whole-file mutations distinguish partial survival f
   })
 })
 
-test("fresh external modifications are preserved and do not become false edit success", async () => {
+test("fresh external modifications are preserved and do not become false edit success", async () => 
+{
   const original = "a\nb\nc\n"
   const patches = await planLineEdits(original, {
     expected_hash: await contentHash(original),
@@ -1240,9 +1355,11 @@ test("fresh external modifications are preserved and do not become false edit su
   })
 })
 
-test("a genuinely contradicted native sink reports the authoritative final hash and changed source evidence", async () => {
+test("a genuinely contradicted native sink reports the authoritative final hash and changed source evidence", async () => 
+{
   const f = fixture("a\nb\nc\n")
-  f.sink.editLines = async (_file, request) => {
+  f.sink.editLines = async (_file, request) => 
+{
     await planLineEdits("a\nb\nc\n", request)
     const finalText = "a\nOTHER\nc\n"
     return {
@@ -1278,7 +1395,8 @@ test("a genuinely contradicted native sink reports the authoritative final hash 
   assert.deepEqual(output.refreshed_ranges, [{ path: "panel.tsx", start_line: 2, end_line: 2 }])
 })
 
-test("refreshed ranges use final line coordinates and merge adjacent or distant regions", async () => {
+test("refreshed ranges use final line coordinates and merge adjacent or distant regions", async () => 
+{
   const original = "top\nold\nmiddle\nbottom\n"
   const edits = [
     { operation: "replace_text", line: 2, old_text: "old", content: "NEW" },
@@ -1294,7 +1412,8 @@ test("refreshed ranges use final line coordinates and merge adjacent or distant 
   assert.deepEqual(refreshedRangesForEdit(original, intended, finalText, patches), ranges)
 })
 
-test("a range that changes the line count does not shift the ranges after it", async () => {
+test("a range that changes the line count does not shift the ranges after it", async () => 
+{
   const source = "1\n2\n3\n4\n5\n6\n"
   const expected = "1\nA\nB\nC\n6\ntail\n"
   const f = fixture(source)
@@ -1308,7 +1427,8 @@ test("a range that changes the line count does not shift the ranges after it", a
   assert.equal(JSON.parse(result.output).content_hash, await contentHash(expected))
 })
 
-test("an expected_hash that does not match leaves every range unapplied", async () => {
+test("an expected_hash that does not match leaves every range unapplied", async () => 
+{
   const f = fixture("a\nb\nc\n")
   const result = await f.edit([{ operation: "replace", start_line: 1, end_line: 1, content: ["x"] }, { operation: "delete", start_line: 3, end_line: 3 }], hash("other text\n"))
   assert.equal(result.failed, true)
@@ -1318,7 +1438,8 @@ test("an expected_hash that does not match leaves every range unapplied", async 
   assert.equal(f.transactions(), 0)
 })
 
-test("a single range is planned and applied as it always was", async () => {
+test("a single range is planned and applied as it always was", async () => 
+{
   const source = "a\nb\nc\n"
   const edits = [{ operation: "replace", start_line: 2, end_line: 2, content: ["B", "extra"] }]
   const f = fixture(source)
@@ -1336,8 +1457,10 @@ const orderRejections: [string, unknown[], string][] = [
   ["invalid range given bottom-to-top", [{ operation: "delete", start_line: 9, end_line: 9 }, { operation: "replace", start_line: 2, end_line: 2, content: ["x"] }], "invalid_range"]
 ]
 
-for (const [name, edits, code] of orderRejections) {
-  test(`rejects ${name} without modification`, async () => {
+for (const [name, edits, code] of orderRejections) 
+{
+  test(`rejects ${name} without modification`, async () => 
+{
     const f = fixture("a\nb\nc\nd\n")
     const result = await f.edit(edits)
     assert.equal(result.failed, true, result.output)
@@ -1357,7 +1480,8 @@ const substringCases: [string, string, unknown[], string][] = [
   ["mixed ranges of different sizes in one batch", "one\ntwo\nthree\nfour\nfive\n", [{ operation: "replace_text", line: 2, old_text: "two", content: "TWO" }, { operation: "delete", start_line: 3, end_line: 4 }, { operation: "insert_after", line: 5, content: ["last"] }], "one\nTWO\nfive\nlast\n"],
   ["stays compatible with insert, replace and delete in one batch", "a\nb\nc\n", [{ operation: "replace_text", line: 1, old_text: "a", content: "A" }, { operation: "delete", start_line: 2, end_line: 2 }, { operation: "insert_after", line: 3, content: ["end"] }], "A\nc\nend\n"]
 ]
-for (const [name, before, edits, after] of substringCases) test(`replace_text ${name}`, async () => {
+for (const [name, before, edits, after] of substringCases) test(`replace_text ${name}`, async () => 
+{
   const f = fixture(before)
   const result = await f.edit(edits)
   assert.equal(result.failed, undefined, result.output)
@@ -1387,7 +1511,8 @@ const substringRejections: [string, string, unknown[], string][] = [
   ["a substring inside a deleted line", "a\nb\n", [{ operation: "delete", start_line: 1, end_line: 1 }, { operation: "replace_text", line: 1, old_text: "a", content: "A" }], "overlapping_edits"],
   ["an invalid edit later in the batch", "a\nb\nc\n", [{ operation: "replace_text", line: 1, old_text: "a", content: "A" }, { operation: "replace_text", line: 9, old_text: "z", content: "y" }], "invalid_range"]
 ]
-for (const [name, before, edits, code] of substringRejections) test(`rejects replace_text ${name} without modification`, async () => {
+for (const [name, before, edits, code] of substringRejections) test(`rejects replace_text ${name} without modification`, async () => 
+{
   const f = fixture(before)
   const result = await f.edit(edits)
   assert.equal(result.failed, true, result.output)
@@ -1396,7 +1521,8 @@ for (const [name, before, edits, code] of substringRejections) test(`rejects rep
   assert.equal(f.transactions(), 0, "nothing was applied")
 })
 
-test("replace_text names the line it was asked for and the edit that failed", async () => {
+test("replace_text names the line it was asked for and the edit that failed", async () => 
+{
   const source = "one\ntwo two\nthree\n"
   const f = fixture(source)
   const absent = await f.edit([{ operation: "replace_text", line: 1, old_text: "two", content: "TWO" }])
@@ -1411,7 +1537,8 @@ test("replace_text names the line it was asked for and the edit that failed", as
   assert.equal(f.text(), source)
 })
 
-test("a stale expected_hash refuses a replace_text batch before anything is planned", async () => {
+test("a stale expected_hash refuses a replace_text batch before anything is planned", async () => 
+{
   const f = fixture("first\nsecond\n")
   const stale = hash(f.text())
   f.change("dirty buffer\nsecond\n")
@@ -1423,7 +1550,8 @@ test("a stale expected_hash refuses a replace_text batch before anything is plan
   assert.equal(f.transactions(), 0)
 })
 
-test("a substring inside a 4,000 character table row is changed without retyping the row", async () => {
+test("a substring inside a 4,000 character table row is changed without retyping the row", async () => 
+{
   const row = "| Stage | " + "x".repeat(4_200) + " scratch logs in `/tmp` only. |"
   assert.ok(row.length > 4_000, "the row is the long one the failure was about")
   const source = "heading\n" + row + "\nfooter\n"
@@ -1440,12 +1568,14 @@ test("a substring inside a 4,000 character table row is changed without retyping
   assert.equal(f.transactions(), 1)
 })
 
-test("replace_text patches address the original snapshot and are planned bottom-to-top", async () => {
+test("replace_text patches address the original snapshot and are planned bottom-to-top", async () => 
+{
   const source = "one\ntwo\nthree\nfour\nfive\n"
   const substringEdit = { operation: "replace_text", line: 2, old_text: "two", content: "TWO" }
   const edits = [substringEdit, { operation: "replace", start_line: 4, end_line: 4, content: ["FOUR", "extra"] }, { operation: "insert_after", line: 5, content: ["five-b"] }]
   const expected = "one\nTWO\nthree\nFOUR\nextra\nfive\nfive-b\n"
-  for (const order of [edits, [...edits].reverse()]) {
+  for (const order of [edits, [...edits].reverse()]) 
+{
     const patches = await planLineEdits(source, { expected_hash: hash(source), edits: order })
     const starts = patches.map((patch) => patch.start)
     assert.deepEqual(starts, [...starts].sort((a, b) => b - a), "planned from the bottom up whatever order the call supplied")
@@ -1456,13 +1586,15 @@ test("replace_text patches address the original snapshot and are planned bottom-
   }
 })
 
-test("two replace_text targets on one line stay separately identified", async () => {
+test("two replace_text targets on one line stay separately identified", async () => 
+{
   const source = "one two three\n"
   const edits = [{ operation: "replace_text", line: 1, old_text: "two", content: "TWO" }, { operation: "replace_text", line: 1, old_text: "three", content: "THREE" }]
   assert.equal(patchedText(source, await planLineEdits(source, { expected_hash: hash(source), edits })), "one TWO THREE\n")
 })
 
-test("unique replace_text replaces one exact substring without a line number", async () => {
+test("unique replace_text replaces one exact substring without a line number", async () => 
+{
   const source = "first\nconst timeout = 500;\nlast\n"
   const f = fixture(source)
   const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "timeout = 500", content: "timeout = 2000" }])
@@ -1471,7 +1603,8 @@ test("unique replace_text replaces one exact substring without a line number", a
   assert.equal(f.transactions(), 1)
 })
 
-test("unique replace_text handles very long lines and unsaved authoritative text", async () => {
+test("unique replace_text handles very long lines and unsaved authoritative text", async () => 
+{
   const f = fixture("disk stale\n")
   f.change("unsaved prefix\n" + ("x".repeat(4000)) + " UNIQUE_TARGET suffix\n")
   const result = await f.edit([
@@ -1482,7 +1615,8 @@ test("unique replace_text handles very long lines and unsaved authoritative text
   assert.equal(f.transactions(), 1)
 })
 
-test("unique replace_text matching is case-sensitive", async () => {
+test("unique replace_text matching is case-sensitive", async () => 
+{
   const f = fixture("Unique\n")
   const result = await f.edit([
     { operation: "replace_text", match_scope: "unique", old_text: "unique", content: "other" }
@@ -1494,13 +1628,15 @@ test("unique replace_text matching is case-sensitive", async () => {
   assert.equal(f.transactions(), 0)
 })
 
-test("unique replace_text supports empty replacement, quotes, backslashes, regex text and Unicode", async () => {
+test("unique replace_text supports empty replacement, quotes, backslashes, regex text and Unicode", async () => 
+{
   const source = "const a = \"C:\\\\tmp\\\\a\";\nconst re = /a[bc]+/;\nconst u = \"😀𠜎\";\n"
   for (const [oldText, content, after] of [
     ["C:\\\\tmp\\\\a", "C:\\\\work\\\\b", "const a = \"C:\\\\work\\\\b\";\nconst re = /a[bc]+/;\nconst u = \"😀𠜎\";\n"],
     ["/a[bc]+/", "/z+/g", "const a = \"C:\\\\tmp\\\\a\";\nconst re = /z+/g;\nconst u = \"😀𠜎\";\n"],
     ["😀𠜎", "", "const a = \"C:\\\\tmp\\\\a\";\nconst re = /a[bc]+/;\nconst u = \"\";\n"]
-  ] as Array<[string, string, string]>) {
+  ] as Array<[string, string, string]>) 
+{
     const f = fixture(source)
     const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: oldText, content: content }])
     assert.equal(result.failed, undefined, result.output)
@@ -1508,10 +1644,12 @@ test("unique replace_text supports empty replacement, quotes, backslashes, regex
   }
 })
 
-test("unique replace_text rejects missing and ambiguous matches without modification", async () => {
+test("unique replace_text rejects missing and ambiguous matches without modification", async () => 
+{
   const f = fixture("alpha\nbeta alpha\nalpha\n")
   const hashValue = await contentHash(f.text())
-  for (const [oldText, code] of [["missing", "invalid_range"], ["alpha", "invalid_range"]] as Array<[string, string]>) {
+  for (const [oldText, code] of [["missing", "invalid_range"], ["alpha", "invalid_range"]] as Array<[string, string]>) 
+{
     const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: oldText, content: "X" }], hashValue)
     assert.equal(result.failed, true)
     assert.equal(JSON.parse(result.output).error.code, code)
@@ -1520,7 +1658,8 @@ test("unique replace_text rejects missing and ambiguous matches without modifica
   }
 })
 
-test("unique replace_text handles large documents and bounds repeated-match diagnostics", async () => {
+test("unique replace_text handles large documents and bounds repeated-match diagnostics", async () => 
+{
   const large = ("x".repeat(20_000) + "\n").repeat(20)
   const f = fixture(large + "ONLY_ONCE\n")
   const result = await f.edit([
@@ -1543,7 +1682,8 @@ test("unique replace_text handles large documents and bounds repeated-match diag
   assert.equal(ambiguous.transactions(), 0)
 })
 
-test("unique replace_text rejects overlapping occurrences on one line", async () => {
+test("unique replace_text rejects overlapping occurrences on one line", async () => 
+{
   const f = fixture("aaaa\n")
   const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "aaa", content: "x" }])
   assert.equal(result.failed, true)
@@ -1552,7 +1692,8 @@ test("unique replace_text rejects overlapping occurrences on one line", async ()
   assert.equal(f.transactions(), 0)
 })
 
-test("unique replace_text rejects line and unique targeting conflicts", async () => {
+test("unique replace_text rejects line and unique targeting conflicts", async () => 
+{
   const f = fixture("one unique two\n")
   const result = await f.edit([{ operation: "replace_text", match_scope: "unique", line: 1, old_text: "unique", content: "X" }])
   assert.equal(result.failed, true)
@@ -1561,7 +1702,8 @@ test("unique replace_text rejects line and unique targeting conflicts", async ()
   assert.equal(f.transactions(), 0)
 })
 
-test("unique replace_text revalidates stale fingerprints before target resolution", async () => {
+test("unique replace_text revalidates stale fingerprints before target resolution", async () => 
+{
   const f = fixture("old unique\n")
   const stale = await contentHash("different\n")
   const result = await f.edit([{ operation: "replace_text", match_scope: "unique", old_text: "unique", content: "new" }], stale)
@@ -1571,7 +1713,8 @@ test("unique replace_text revalidates stale fingerprints before target resolutio
   assert.equal(f.transactions(), 0)
 })
 
-test("multiple and mixed unique replacements apply against the original snapshot", async () => {
+test("multiple and mixed unique replacements apply against the original snapshot", async () => 
+{
   const f = fixture("alpha\nbeta\ngamma\n")
   const result = await f.edit([
     { operation: "replace_text", match_scope: "unique", old_text: "gamma", content: "GAMMA" },
@@ -1583,7 +1726,8 @@ test("multiple and mixed unique replacements apply against the original snapshot
   assert.equal(f.transactions(), 1)
 })
 
-test("mixed targeting detects overlap between unique and conventional patches", async () => {
+test("mixed targeting detects overlap between unique and conventional patches", async () => 
+{
   const f = fixture("prefix target suffix\n")
   const result = await f.edit([
     { operation: "replace_text", match_scope: "unique", old_text: "target", content: "TARGET" },
@@ -1596,7 +1740,8 @@ test("mixed targeting detects overlap between unique and conventional patches", 
 })
 
 
-test("the edit_lines schema and instructions advertise replace_text with its own fields", async () => {
+test("the edit_lines schema and instructions advertise replace_text with its own fields", async () => 
+{
   const f = fixture("a\n")
   const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
   const advertised = "Do not reproduce the complete line."
@@ -1621,7 +1766,8 @@ test("the edit_lines schema and instructions advertise replace_text with its own
   assert.ok(!deletion.properties.content, "delete neither requires nor accepts content")
 })
 
-test("native and text guidance distinguish whole-line and surgical replacements with complete examples", () => {
+test("native and text guidance distinguish whole-line and surgical replacements with complete examples", () => 
+{
   const f = fixture("a\n")
   const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
   const native = `${tool.description}\n${tool.guidance ?? ""}`
@@ -1639,12 +1785,14 @@ test("native and text guidance distinguish whole-line and surgical replacements 
   assert.ok(native.includes("{\"operation\":\"replace\""), "native guidance includes a whole-line replace JSON example")
 
   const text = toolInstructions([tool], "", false)
-  for (const needle of ["Whole-line/line-block", "replace_text", "old_text", "content", "newline", "1-based", "original snapshot", "match_scope"]) {
+  for (const needle of ["Whole-line/line-block", "replace_text", "old_text", "content", "newline", "1-based", "original snapshot", "match_scope"]) 
+{
     assert.ok(text.includes(needle), `text guidance names ${needle}`)
   }
 })
 
-test("the actual native provider request receives edit_lines description and guidance with restored operational facts", () => {
+test("the actual native provider request receives edit_lines description and guidance with restored operational facts", () => 
+{
   const f = fixture("a\n")
   const tool = f.tools.tools.find((entry) => entry.name === "edit_lines")!
   const nativePrompt = toolInstructions([tool], "", true)
@@ -1673,7 +1821,8 @@ test("the actual native provider request receives edit_lines description and gui
     "touching"
   ]) assert.ok(`${functionDescription}\n${system}`.includes(needle), `actual provider request names ${needle}`)
 
-  for (const operation of ["replace", "delete", "insert_before", "insert_after", "replace_text"]) {
+  for (const operation of ["replace", "delete", "insert_before", "insert_after", "replace_text"]) 
+{
     assert.ok(system.includes(`"operation":"${operation}"`), `actual native guidance includes ${operation} example`)
   }
 
@@ -1684,7 +1833,8 @@ test("the actual native provider request receives edit_lines description and gui
     {}
   ) as unknown as { messages: Array<{ role: string; content: string }> }
   const textSystem = textRequest.messages.filter((message) => message.role === "system").map((message) => message.content).join("\n")
-  for (const operation of ["replace", "delete", "insert_before", "insert_after", "replace_text"]) {
+  for (const operation of ["replace", "delete", "insert_before", "insert_after", "replace_text"]) 
+{
     assert.ok(textSystem.includes(`"operation":"${operation}"`), `actual text-protocol guidance includes ${operation} example`)
   }
   assert.ok(textSystem.includes("save_failed") && textSystem.includes("persisted"), "actual text-protocol guidance includes save/result states")

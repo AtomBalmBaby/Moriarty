@@ -47,25 +47,32 @@ interface KeysFile {
 export const hashSecret = (secret: string): string =>
   createHash("sha256").update(secret, "utf8").digest("hex")
 
-const parseKeysFile = (text: string, file: string): KeysFile => {
+const parseKeysFile = (text: string, file: string): KeysFile => 
+{
   let parsed: unknown
-  try {
+  try 
+{
     parsed = JSON.parse(text)
-  } catch (error) {
+  }
+ catch (error) 
+{
     throw new Error(`${file} is not valid JSON: ${messageOf(error)}`)
   }
-  if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.keys)) {
+  if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.keys)) 
+{
     throw new Error(`${file} is not a twinny-server keys file.`)
   }
   const keys: KeyRecord[] = []
-  for (const entry of parsed.keys) {
+  for (const entry of parsed.keys) 
+{
     if (
       !isRecord(entry) ||
       typeof entry.id !== "string" ||
       typeof entry.name !== "string" ||
       typeof entry.hash !== "string" ||
       typeof entry.createdAt !== "string"
-    ) {
+    ) 
+{
       throw new Error(`${file} has a malformed key entry.`)
     }
     keys.push({
@@ -81,7 +88,8 @@ const parseKeysFile = (text: string, file: string): KeysFile => {
   return { version: 1, keys }
 }
 
-export class KeyStore {
+export class KeyStore 
+{
   private _keys: KeyRecord[] = []
   private _mtimeMs = -1
   private _checkedAt = 0
@@ -90,20 +98,24 @@ export class KeyStore {
     public readonly file: string,
     /** How often `refresh()` bothers to stat the file. */
     private readonly _minRefreshMs = 1_000
-  ) {}
+  ) 
+{}
 
   /** Loads the file; a missing file is an empty store. */
-  public static open(file: string, minRefreshMs?: number): KeyStore {
+  public static open(file: string, minRefreshMs?: number): KeyStore 
+{
     const store = new KeyStore(file, minRefreshMs)
     store.reload()
     return store
   }
 
-  public list(): KeyRecord[] {
+  public list(): KeyRecord[] 
+{
     return this._keys.map((key) => ({ ...key }))
   }
 
-  public active(): KeyRecord[] {
+  public active(): KeyRecord[] 
+{
     return this.list().filter((key) => !key.revokedAt)
   }
 
@@ -111,13 +123,16 @@ export class KeyStore {
    * Makes a key. The returned `key` is the only copy of the secret. Names
    * are unique among active keys, so a revoked name can be reused.
    */
-  public create(name: string, options: { admin?: boolean; readOnly?: boolean } = {}): { key: string; record: KeyRecord } {
-    if (!KEY_NAME_PATTERN.test(name)) {
+  public create(name: string, options: { admin?: boolean; readOnly?: boolean } = {}): { key: string; record: KeyRecord } 
+{
+    if (!KEY_NAME_PATTERN.test(name)) 
+{
       throw new Error(
         `"${name}" is not a valid key name: letters, digits, . _ @ - and up to 64 characters.`
       )
     }
-    if (this.active().some((key) => key.name === name)) {
+    if (this.active().some((key) => key.name === name)) 
+{
       throw new Error(`An active key named "${name}" already exists. Revoke it first, or pick another name.`)
     }
     let id = randomBytes(ID_BYTES).toString("hex")
@@ -137,7 +152,8 @@ export class KeyStore {
   }
 
   /** Revokes by id or by active name. Returns the record, or undefined when nothing matched. */
-  public revoke(idOrName: string): KeyRecord | undefined {
+  public revoke(idOrName: string): KeyRecord | undefined 
+{
     const record =
       this._keys.find((key) => key.id === idOrName && !key.revokedAt) ??
       this._keys.find((key) => key.name === idOrName && !key.revokedAt)
@@ -148,7 +164,8 @@ export class KeyStore {
   }
 
   /** Drops revoked records for good; active keys are never dropped. Returns how many went. */
-  public forget(ids: string[]): number {
+  public forget(ids: string[]): number 
+{
     const before = this._keys.length
     this._keys = this._keys.filter((key) => !key.revokedAt || !ids.includes(key.id))
     if (this._keys.length !== before) this.save()
@@ -156,7 +173,8 @@ export class KeyStore {
   }
 
   /** The active record a presented key belongs to, or undefined. */
-  public verify(presented: string | undefined): KeyRecord | undefined {
+  public verify(presented: string | undefined): KeyRecord | undefined 
+{
     const match = presented ? KEY_PATTERN.exec(presented) : null
     if (!match) return undefined
     const [, id, secret] = match
@@ -173,42 +191,54 @@ export class KeyStore {
    * key id is not secret, so saying "revoked" rather than "invalid" costs
    * nothing and saves a developer a confused hour.
    */
-  public explain(presented: string): string {
+  public explain(presented: string): string 
+{
     const match = KEY_PATTERN.exec(presented)
     if (!match) return "This gateway key is not in the expected form."
     const record = this._keys.find((key) => key.id === match[1])
     if (!record) return "This gateway key is not known to the gateway."
-    if (record.revokedAt) {
+    if (record.revokedAt) 
+{
       return `This gateway key was revoked on ${record.revokedAt.slice(0, 10)}. Ask the gateway operator for a new one.`
     }
     return "This gateway key is not valid."
   }
 
   /** Whether a string is shaped like one of these keys at all. */
-  public static looksLikeKey(presented: string | undefined): boolean {
+  public static looksLikeKey(presented: string | undefined): boolean 
+{
     return isPersonalKey(presented)
   }
 
   /** Rereads the file when it changed on disk, at most every `minRefreshMs`. */
-  public refresh(now = Date.now()): void {
+  public refresh(now = Date.now()): void 
+{
     if (now - this._checkedAt < this._minRefreshMs) return
     this._checkedAt = now
     let mtimeMs = -1
-    try {
+    try 
+{
       mtimeMs = fs.statSync(this.file).mtimeMs
-    } catch {
+    }
+ catch 
+{
       // Gone: every key is gone with it.
     }
     if (mtimeMs !== this._mtimeMs) this.reload()
   }
 
-  public reload(): void {
-    try {
+  public reload(): void 
+{
+    try 
+{
       const text = fs.readFileSync(this.file, "utf8")
       this._keys = parseKeysFile(text, this.file).keys
       this._mtimeMs = fs.statSync(this.file).mtimeMs
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    }
+ catch (error) 
+{
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") 
+{
         this._keys = []
         this._mtimeMs = -1
         return
@@ -217,7 +247,8 @@ export class KeyStore {
     }
   }
 
-  private save(): void {
+  private save(): void 
+{
     const content: KeysFile = { version: 1, keys: this._keys }
     writePrivateJson(this.file, content)
     this._mtimeMs = fs.statSync(this.file).mtimeMs

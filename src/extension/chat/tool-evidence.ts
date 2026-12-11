@@ -16,7 +16,7 @@ import {
 import { type CapturedResult, type EvidenceStream, textCapture } from "../todos/evidence-store"
 import type { TodoRepository } from "../todos/repository"
 import type { GitDurableBackend, TodoToolObservation, TodoToolObservationInput, TodoWriteRequest } from "../todos/types"
-import { QUERY_EVIDENCE_TOOL } from "../tools/evidence"
+import { QUERY_EVIDENCE_TOOL, RESOLVE_CURRENT_TOOL } from "../tools/evidence"
 import type { ToolCall } from "../tools/protocol"
 import type { ToolResult } from "../tools/workspace"
 
@@ -45,16 +45,17 @@ export interface ToolResultRecord {
  * result stays recordable. A command refused before execution is still an attempt: the record keeps what was asked for and says that nothing ran.
  * A retrieval by `query_evidence` is not recorded as model-visible evidence content (§4.3): the service already
  * records it as one access event with its arguments and outcome, and the content it serves is already stored,
- * so storing it again would make an evidence-of-evidence chain.
+ * so storing it again would make an evidence-of-evidence chain; the same holds for `resolve_current_evidence`, whose lookup is recorded as one access event and whose read, when it performs one, is already stored as the observation the answer names.
  */
 export const isRecordableToolResult = (call: ToolCall, result: ToolResult): boolean =>
-  !call.name.startsWith("twinny_todo_") && call.name !== QUERY_EVIDENCE_TOOL && !(call.name === "run_command" && result.execution === undefined && result.error?.executed !== false)
+  !call.name.startsWith("twinny_todo_") && call.name !== QUERY_EVIDENCE_TOOL && call.name !== RESOLVE_CURRENT_TOOL && !(call.name === "run_command" && result.execution === undefined && result.error?.executed !== false)
 
 /**
  * A tool result as it reached the host: the bytes as they were produced, before any fitting. A failed
  * call carries them too, because what a call printed is evidence even when the call went wrong.
  */
-const captureOf = (call: ToolCall, result: ToolResult, rawOutput: string, invocationId: string, executionId?: string): CapturedResult => {
+const captureOf = (call: ToolCall, result: ToolResult, rawOutput: string, invocationId: string, executionId?: string): CapturedResult => 
+{
   const base = textCapture({
     toolName: call.name,
     arguments: call.args,
@@ -67,6 +68,39 @@ const captureOf = (call: ToolCall, result: ToolResult, rawOutput: string, invoca
     error: result.error,
     executed: result.error?.executed ?? true
   })
+  /**
+   * A call that printed on its own streams is stored stream by stream, in the order the bytes arrived, so a
+   * range or a search can answer from it later without running anything again.
+   */
+  if (result.capture) 
+{
+    const buffers: Record<"stdout" | "stderr" | "terminal", Buffer | undefined> = { stdout: undefined, stderr: undefined, terminal: undefined }
+    const recorded = result.capture.streams.flatMap((stream) => stream.chunks.map((chunk) => 
+{
+      buffers[stream.stream] = Buffer.concat([buffers[stream.stream] ?? Buffer.alloc(0), chunk.bytes])
+      return { stream: stream.stream, seq: chunk.seq, bytes: chunk.bytes, receivedAt: chunk.receivedAt }
+    }))
+    const arrived = result.capture.streams.reduce((sum, stream) => sum + stream.arrivedBytes, 0)
+    const accepted = result.capture.streams.reduce((sum, stream) => sum + stream.acceptedBytes, 0)
+    if (recorded.length === 0 && arrived === 0) return base
+    return {
+      ...base,
+      streams: buffers,
+      chunks: recorded,
+      captureMode: result.capture.captureMode,
+      status: result.capture.state,
+      executionId: result.capture.executionId ?? base.executionId,
+      startedAt: result.capture.startedAt,
+      finishedAt: result.capture.finishedAt ?? base.finishedAt,
+      exitCode: result.capture.exitCode,
+      signal: result.capture.signal,
+      terminationReason: result.capture.terminationReason,
+      ...(result.capture.sessionId === undefined ? {} : { sessionId: result.capture.sessionId }),
+      ...(result.capture.batchId === undefined ? {} : { batchId: result.capture.batchId }),
+      ...(result.capture.inputEvents.length === 0 ? {} : { inputEvents: result.capture.inputEvents.map((event) => ({ kind: event.kind, byteCount: event.byteCount, result: event.result, receivedAt: event.occurredAt })) }),
+      capture: { originalBytes: Math.max(arrived, base.capture.originalBytes), capturedBytes: accepted, storedBytes: 0, redaction: base.capture.redaction, encoding: base.capture.encoding }
+    }
+  }
   const streams = result.rawStreams ?? {}
   const received = Object.entries(streams).filter(([, bytes]) => bytes !== undefined) as [EvidenceStream, Buffer][]
   if (received.length === 0) return base
@@ -86,7 +120,8 @@ export const toolObservationInput = (
   result: ToolResult,
   invocationId: string,
   executionId?: string
-): TodoToolObservationInput => {
+): TodoToolObservationInput => 
+{
   const rawOutput = result.rawOutput ?? result.execution?.output ?? result.output
   const evidence = compactToolEvidence({
     name: call.name,
@@ -129,11 +164,13 @@ export const recordToolResult = async (
   call: ToolCall,
   result: ToolResult,
   record: ToolResultRecord
-): Promise<TodoToolObservation> => {
+): Promise<TodoToolObservation> => 
+{
   const input = toolObservationInput(recorder, call, result, record.invocationId, record.executionId)
   const first = input.sources?.[0]
   const observation = await recorder.repository.recordToolObservation(recorder.scope, { ...input, itemId: record.itemId })
-  if (record.gitOperationId !== undefined && recorder.durable !== undefined) {
+  if (record.gitOperationId !== undefined && recorder.durable !== undefined) 
+{
     // Stage 6: the stored record points at the observation this call produced, in its own transaction.
     await recorder.durable.linkObservation(record.gitOperationId, observation.id)
   }
@@ -146,7 +183,8 @@ export const recordToolResult = async (
 }
 
 /** A result whose storage failed is reported as what the host saw, not as model evidence. */
-export const reportRecordFailure = async (recorder: ToolResultRecorder, call: ToolCall, invocationId: string, reason: string, itemId?: string): Promise<void> => {
+export const reportRecordFailure = async (recorder: ToolResultRecorder, call: ToolCall, invocationId: string, reason: string, itemId?: string): Promise<void> => 
+{
   logger.error(`[Todo] todo.evidence.missing ${JSON.stringify({ tool_name: call.name, invocation_id: invocationId, reason })}`)
   if (!itemId) return
   await recorder.repository.addEvidence(recorder.scope, {

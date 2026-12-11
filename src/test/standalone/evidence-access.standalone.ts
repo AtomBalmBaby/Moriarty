@@ -13,13 +13,15 @@ import path from "node:path"
 import { test } from "node:test"
 
 import { recordToolResult } from "../../extension/chat/tool-evidence"
+import { project, type ProjectedSegment } from "../../extension/context/projector"
+import { readProjectorSettings } from "../../extension/context/settings"
 import { MAX_RETAINED_EVIDENCE_CHARS } from "../../extension/todos/evidence"
 import { createPolicySource } from "../../extension/todos/evidence-config"
 import { type CapturedResult, type EvidenceStream, ProjectEvidenceStore, type StoredOutcome } from "../../extension/todos/evidence-store"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
 import { prepareProjectTodoStorage, resolveProjectTodoStorage, SqliteFile } from "../../extension/todos/sqlite"
-import type { EvidenceAccess } from "../../extension/todos/types"
-import { fitResult } from "../../extension/tools/budget"
+import type { EvidenceAccess, EvidenceProjectionFacts } from "../../extension/todos/types"
+import { DEFAULT_CHARS_PER_TOKEN, fitResult, planContext, TokenEstimator } from "../../extension/tools/budget"
 import { fingerprintContent } from "../../extension/tools/fingerprint"
 import { ToolCall } from "../../extension/tools/protocol"
 import { workspaceTools } from "../../extension/tools/workspace"
@@ -38,11 +40,15 @@ interface ScratchProject {
 /** The plan Stage 0 measured: 1,374 lines, read whole through the production tool path. */
 const PLAN_FILE = path.join(path.resolve(__dirname, "..", "..", ".."), "docs", "Moriarty_Unified_Index_Evidence_Implementation_Plan.md")
 
-const withSqlite = <T>(file: string, action: (database: BetterSqlite.Database) => T): T => {
+const withSqlite = <T>(file: string, action: (database: BetterSqlite.Database) => T): T => 
+{
   const database = new BetterSqlite(file, { fileMustExist: true })
-  try {
+  try 
+{
     return action(database)
-  } finally {
+  }
+ finally 
+{
     database.close()
   }
 }
@@ -56,7 +62,8 @@ const countOf = (file: string, sql: string, value: unknown): number =>
 const streamOf = (outcome: StoredOutcome, name: EvidenceStream) => outcome.streams.find((state) => state.stream === name)
 
 /** A capture as the host would build one for bytes that arrived on separate streams. */
-const capturedOf = (invocationId: string, entries: { stream: EvidenceStream; bytes: Buffer; seq?: number; receivedAt?: string }[], extra: Partial<CapturedResult> = {}): CapturedResult => {
+const capturedOf = (invocationId: string, entries: { stream: EvidenceStream; bytes: Buffer; seq?: number; receivedAt?: string }[], extra: Partial<CapturedResult> = {}): CapturedResult => 
+{
   const received = entries.reduce((sum, entry) => sum + entry.bytes.length, 0)
   const arrivedAt = new Date().toISOString()
   return {
@@ -77,7 +84,8 @@ const capturedOf = (invocationId: string, entries: { stream: EvidenceStream; byt
   }
 }
 
-const withProject = async (prefix: string, run: (project: ScratchProject) => Promise<void>): Promise<void> => {
+const withProject = async (prefix: string, run: (project: ScratchProject) => Promise<void>): Promise<void> => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   const root = path.join(directory, "project")
   fs.mkdirSync(path.join(root, "src"), { recursive: true })
@@ -86,7 +94,8 @@ const withProject = async (prefix: string, run: (project: ScratchProject) => Pro
   const conversation = prefix.replace(/[^a-z]/g, "")
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root], {}, { hostKey: "stage2-host" })
   const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: conversation, writer: conversation }
-  try {
+  try 
+{
     await repository.initialize()
     await repository.getList(scope)
     await run({
@@ -94,7 +103,9 @@ const withProject = async (prefix: string, run: (project: ScratchProject) => Pro
       store: new ProjectEvidenceStore(new SqliteFile(databasePath), createPolicySource(root), root),
       access: await repository.evidenceAccess(scope), scope
     })
-  } finally {
+  }
+ finally 
+{
     repository.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
@@ -105,8 +116,10 @@ const storedLines = (text: string): string[] => text.split("\n")
 const eventOf = (file: string, projectId: string, operation: string) =>
   withSqlite(file, (database) => database.prepare("SELECT operation, arguments_json, outcome, execution_id FROM evidence_access_events WHERE project_id = ? AND operation = ? ORDER BY created_at, id LIMIT 1").get(projectId, operation)) as { operation: string; arguments_json: string; outcome: string; execution_id: string | null } | undefined
 
-test("the large plan reproduction answers beginning, line 687 and the final non-empty line from durable evidence without repeating read_file", async () => {
-  await withProject("stage2-reproduction-", async (project) => {
+test("the large plan reproduction answers beginning, line 687 and the final non-empty line from durable evidence without repeating read_file", async () => 
+{
+  await withProject("stage2-reproduction-", async (project) => 
+{
     const plan = fs.readFileSync(PLAN_FILE, "utf8")
     const fileLines = storedLines(plan.replace(/\n$/, ""))
     assert.ok(fileLines.length >= 1374, "the reproduction case remains a large implementation plan")
@@ -167,8 +180,29 @@ test("the large plan reproduction answers beginning, line 687 and the final non-
   })
 })
 
-test("long-line fragments and exact byte offsets round-trip, and a query beyond stored coverage returns the state that is true", async () => {
-  await withProject("stage2-fragments-", async (project) => {
+test("repeated evidence lookups write audit events only and never become evidence about evidence", async () => 
+{
+  await withProject("stage11-recursion-", async (project) => 
+{
+    const capture = capturedOf("stage11-read", [{ stream: "payload", bytes: Buffer.from("alpha beta\n", "utf8") }], { toolName: "read_file" })
+    const stored = await project.store.record(capture, { projectId: project.projectId })
+    const observationsBefore = countOf(project.databasePath, "SELECT COUNT(*) AS n FROM todo_tool_observations WHERE project_id = ?", project.projectId)
+    const blobsBefore = countOf(project.databasePath, "SELECT COUNT(*) AS n FROM evidence_blobs WHERE project_id = ?", project.projectId)
+    await project.access.get(stored.observationId)
+    await project.access.range(stored.observationId, { startLine: 1, endLine: 1 })
+    await project.access.search(stored.observationId, { query: "alpha" })
+    await project.access.find({ toolName: "read_file" })
+    assert.equal(countOf(project.databasePath, "SELECT COUNT(*) AS n FROM todo_tool_observations WHERE project_id = ?", project.projectId), observationsBefore)
+    assert.equal(countOf(project.databasePath, "SELECT COUNT(*) AS n FROM evidence_blobs WHERE project_id = ?", project.projectId), blobsBefore, "no bytes are copied for a retrieval")
+    assert.equal(countOf(project.databasePath, "SELECT COUNT(*) AS n FROM evidence_access_events WHERE project_id = ?", project.projectId), 4)
+  })
+})
+
+
+test("long-line fragments and exact byte offsets round-trip, and a query beyond stored coverage returns the state that is true", async () => 
+{
+  await withProject("stage2-fragments-", async (project) => 
+{
     const long = "a".repeat(20_000)
     const captured = `first line\n${long}\nlast line\n`
     const outcome = await project.store.record(capturedOf("fragment-read", [{ stream: "payload", bytes: Buffer.from(captured, "utf8") }], { toolName: "read_file" }), { projectId: project.projectId })
@@ -193,8 +227,10 @@ test("long-line fragments and exact byte offsets round-trip, and a query beyond 
   })
 })
 
-test("stdout and stderr selection returns each stream on its own, and merged presentation is only offered where chunk order allows it", async () => {
-  await withProject("stage2-streams-", async (project) => {
+test("stdout and stderr selection returns each stream on its own, and merged presentation is only offered where chunk order allows it", async () => 
+{
+  await withProject("stage2-streams-", async (project) => 
+{
     const out = Buffer.from("printed on fd 1\n", "utf8")
     const err = Buffer.from("warning on fd 2\n", "utf8")
     const outcome = await project.store.record(capturedOf("two-streams", [
@@ -224,8 +260,10 @@ test("stdout and stderr selection returns each stream on its own, and merged pre
   })
 })
 
-test("search over retained output returns zero matches as a successful result with match_count 0", async () => {
-  await withProject("stage2-zero-matches-", async (project) => {
+test("search over retained output returns zero matches as a successful result with match_count 0", async () => 
+{
+  await withProject("stage2-zero-matches-", async (project) => 
+{
     const text = "one line\nanother line\n"
     const outcome = await project.store.record(capturedOf("searched", [{ stream: "payload", bytes: Buffer.from(text, "utf8") }], { toolName: "grep", status: "exited", exitCode: 0, captureMode: "not_applicable" }), { projectId: project.projectId })
     const page = await project.access.search(outcome.observationId, { query: "absent needle", mode: "literal" })
@@ -241,8 +279,10 @@ test("search over retained output returns zero matches as a successful result wi
   })
 })
 
-test("pagination is deterministic: the same cursor returns the same page, and a page that cannot fit reports its continuation", async () => {
-  await withProject("stage2-pagination-", async (project) => {
+test("pagination is deterministic: the same cursor returns the same page, and a page that cannot fit reports its continuation", async () => 
+{
+  await withProject("stage2-pagination-", async (project) => 
+{
     const lines = new Array(40).fill("needle " + "x".repeat(150))
     const text = `${lines.join("\n")}\n`
     const outcome = await project.store.record(capturedOf("paged", [{ stream: "payload", bytes: Buffer.from(text, "utf8") }], { toolName: "grep" }), { projectId: project.projectId })
@@ -264,8 +304,10 @@ test("pagination is deterministic: the same cursor returns the same page, and a 
   })
 })
 
-test("an evicted blob, a missing tail and an inaccessible record each report their own state and never advertise retrieval they cannot perform", async () => {
-  await withProject("stage2-states-", async (project) => {
+test("an evicted blob, a missing tail and an inaccessible record each report their own state and never advertise retrieval they cannot perform", async () => 
+{
+  await withProject("stage2-states-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, ".twinny", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 500, maxBlobBytes: 10_000 } } }))
     const kept = await project.store.record(capturedOf("kept-then-evicted", [{ stream: "stdout", bytes: Buffer.from("a".repeat(400), "utf8") }]), { projectId: project.projectId })
     await project.store.record(capturedOf("needed-room", [{ stream: "stderr", bytes: Buffer.from("b".repeat(200), "utf8") }]), { projectId: project.projectId })
@@ -291,7 +333,8 @@ test("an evicted blob, a missing tail and an inaccessible record each report the
   })
 })
 
-test("cross-project and unauthorized access is refused without naming restricted candidates", async () => {
+test("cross-project and unauthorized access is refused without naming restricted candidates", async () => 
+{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "stage2-scope-"))
   const inside = path.join(directory, "inside")
   const outside = path.join(directory, "outside")
@@ -301,7 +344,8 @@ test("cross-project and unauthorized access is refused without naming restricted
   const reader = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [inside], {}, { hostKey: "reader-host" })
   const writerScope = { projectFingerprint: workspaceProjectFingerprint([`file://${inside}`]), conversationId: "writer-chat", writer: "writer-chat" }
   const readerScope = { projectFingerprint: workspaceProjectFingerprint([`file://${inside}`]), conversationId: "reader-chat", writer: "reader-chat" }
-  try {
+  try 
+{
     await writer.initialize()
     await writer.getList(writerScope)
     const recorded = await recordToolResult({ repository: writer, scope: writerScope }, { name: "read_file", args: { path: outside + "/secret.md" } }, { output: "a reference under a root the reader does not hold", summary: "read", failed: false, rawOutput: "the stored text\n" }, { invocationId: "outside-reference" })
@@ -317,7 +361,8 @@ test("cross-project and unauthorized access is refused without naming restricted
     assert.equal(otherProject.access, "missing")
     assert.ok(!JSON.stringify(otherProject).includes(projectOf(databasePath)), "a foreign identity does not say which project it belongs to")
     assert.equal(countOf(databasePath, "SELECT COUNT(*) AS n FROM evidence_access_events WHERE operation = ?", "get"), 1, "the cross-project lookup records no event, because it names nothing this project can reference")
-    const foreignHost = withSqlite(databasePath, (database) => {
+    const foreignHost = withSqlite(databasePath, (database) => 
+{
       const id = "11111111-1111-4111-8111-111111111111"
       database.prepare("INSERT INTO todo_tool_observations(id, project_id, request_id, tool_name, arguments_json, output, failed, created_at, executed, host_key) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 1, ?)").run(id, projectOf(databasePath), "host-claim", "read_file", "{}", "", new Date().toISOString(), "other-host")
       return id
@@ -325,15 +370,19 @@ test("cross-project and unauthorized access is refused without naming restricted
     assert.equal((await readerAccess.get(foreignHost)).access, "denied", "an observation recorded on another extension host is not read here")
     const legacy = await recordToolResult({ repository: writer, scope: writerScope }, { name: "read_file", args: { path: "inside/a.md" } }, { output: "a reference inside both scopes", summary: "read", failed: false, rawOutput: "shared text\n" }, { invocationId: "inside-reference" })
     assert.equal((await readerAccess.get(legacy.id)).access, "found", "a row that names no host makes no claim on it")
-  } finally {
+  }
+ finally 
+{
     writer.close()
     reader.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
 })
 
-test("retrieval records an execution event without duplicating the stored blob", async () => {
-  await withProject("stage2-events-", async (project) => {
+test("retrieval records an execution event without duplicating the stored blob", async () => 
+{
+  await withProject("stage2-events-", async (project) => 
+{
     const text = "the stored output\nwith a needle line\n"
     const outcome = await project.store.record(capturedOf("event-read", [{ stream: "payload", bytes: Buffer.from(text, "utf8") }], { toolName: "read_file" }), { projectId: project.projectId })
     const blobBefore = withSqlite(project.databasePath, (database) => database.prepare("SELECT id, inline_bytes, stored_bytes FROM evidence_blobs WHERE project_id = ?").all(project.projectId)) as { id: string; inline_bytes: Buffer | null; stored_bytes: number }[]
@@ -360,8 +409,10 @@ test("retrieval records an execution event without duplicating the stored blob",
   })
 })
 
-test("every state §4.3 names is reachable by a real request", async () => {
-  await withProject("stage2-every-state-", async (project) => {
+test("every state §4.3 names is reachable by a real request", async () => 
+{
+  await withProject("stage2-every-state-", async (project) => 
+{
     const reached = new Set<string>()
     const text = `${"line one\n".repeat(1_000)}needle line\n`
     const outcome = await project.store.record(capturedOf("state-reader", [{ stream: "payload", bytes: Buffer.from(text, "utf8") }], { toolName: "grep" }), { projectId: project.projectId })
@@ -385,8 +436,10 @@ test("every state §4.3 names is reachable by a real request", async () => {
   })
 })
 
-test("binary stderr queried by byte offsets and invalid UTF-8 in a returned range stay honest about what they are", async () => {
-  await withProject("stage2-binary-", async (project) => {
+test("binary stderr queried by byte offsets and invalid UTF-8 in a returned range stay honest about what they are", async () => 
+{
+  await withProject("stage2-binary-", async (project) => 
+{
     const raw = Buffer.from([0xff, 0xfe, 0x00, 0x41, 0x0a, 0xc3, 0x28])
     const outcome = await project.store.record(capturedOf("binary-run", [{ stream: "stderr", bytes: raw }]), { projectId: project.projectId })
     const byBytes = await project.access.range(outcome.observationId, { stream: "stderr", startByte: 0, endByte: raw.length })
@@ -405,8 +458,10 @@ test("binary stderr queried by byte offsets and invalid UTF-8 in a returned rang
   })
 })
 
-test("a policy that forbids exposing a raw secret reports the count while withholding the text", async () => {
-  await withProject("stage2-secret-line-", async (project) => {
+test("a policy that forbids exposing a raw secret reports the count while withholding the text", async () => 
+{
+  await withProject("stage2-secret-line-", async (project) => 
+{
     const line = "apiKey: \"sk-ant-abcdefghijklmnopqrstuvwx\","
     const outcome = await project.store.record(capturedOf("secret-line", [{ stream: "payload", bytes: Buffer.from(`${line}\nsecond line\n`, "utf8") }], { toolName: "grep" }), { projectId: project.projectId })
     assert.equal(outcome.streams[0].redaction, "none", "the bytes were retained whole under the policy in force at the write")
@@ -422,8 +477,10 @@ test("a policy that forbids exposing a raw secret reports the count while withho
   })
 })
 
-test("a query against an observation for a failed tool reports the state that is true for it", async () => {
-  await withProject("stage2-failed-tool-", async (project) => {
+test("a query against an observation for a failed tool reports the state that is true for it", async () => 
+{
+  await withProject("stage2-failed-tool-", async (project) => 
+{
     const call: ToolCall = { name: "read_file", args: { path: "src/a.ts" } }
     const observation = await recordToolResult({ repository: project.repository, scope: project.scope }, call, { output: "could not be read", summary: "read", failed: true }, { invocationId: "failed-tool" })
     assert.equal(observation.failed, true)
@@ -443,8 +500,10 @@ test("a query against an observation for a failed tool reports the state that is
   })
 })
 
-test("two observations sharing one content blob are each retrievable by their own UUID", async () => {
-  await withProject("stage2-shared-blob-", async (project) => {
+test("two observations sharing one content blob are each retrievable by their own UUID", async () => 
+{
+  await withProject("stage2-shared-blob-", async (project) => 
+{
     const text = "same content in two places\n"
     const first = await project.store.record(capturedOf("share-a", [{ stream: "payload", bytes: Buffer.from(text, "utf8") }], { toolName: "read_file", args: { path: "src/a.ts" } }), { projectId: project.projectId })
     const second = await project.store.record(capturedOf("share-b", [{ stream: "payload", bytes: Buffer.from(text, "utf8") }], { toolName: "read_file", args: { path: "src/b.ts" } }), { projectId: project.projectId })
@@ -460,9 +519,12 @@ test("two observations sharing one content blob are each retrievable by their ow
   })
 })
 
-test("a bounded filter stays discoverable and its page is deterministic", async () => {
-  await withProject("stage2-filter-", async (project) => {
-    for (let index = 0; index < 6; index += 1) {
+test("a bounded filter stays discoverable and its page is deterministic", async () => 
+{
+  await withProject("stage2-filter-", async (project) => 
+{
+    for (let index = 0; index < 6; index += 1) 
+{
       await project.store.record(capturedOf(`filter-${index}`, [{ stream: "payload", bytes: Buffer.from(`row ${index}\n`, "utf8") }], { toolName: "grep", args: { pattern: "needle" } }), { projectId: project.projectId })
     }
     const page = await project.access.find({ toolName: "grep", limit: 3 })
@@ -482,8 +544,10 @@ test("a bounded filter stays discoverable and its page is deterministic", async 
   })
 })
 
-test("the service never reads current source to answer a query, and labels stale content as historical", async () => {
-  await withProject("stage2-historical-", async (project) => {
+test("the service never reads current source to answer a query, and labels stale content as historical", async () => 
+{
+  await withProject("stage2-historical-", async (project) => 
+{
     fs.writeFileSync(path.join(project.root, "src", "a.ts"), "the text as it was read\n")
     const tools = workspaceTools(project.root)
     const call: ToolCall = { name: "read_file", args: { path: "src/a.ts" } }
@@ -501,5 +565,144 @@ test("the service never reads current source to answer a query, and labels stale
     assert.ok(!JSON.stringify(span).includes(changedHash), "no replacement fingerprint travels with a stale result")
     const looked = await project.access.get(observation.id)
     assert.equal(looked.historical, true)
+  })
+})
+
+test("the invocation id resolves as an optional alias for the UUID and both identities reach the event", async () => 
+{
+  await withProject("stage2-invocation-alias-", async (project) => 
+{
+    fs.writeFileSync(path.join(project.root, "src", "a.ts"), "the stored output\nsecond stored line\n")
+    const tools = workspaceTools(project.root)
+    const call: ToolCall = { name: "read_file", args: { path: "src/a.ts" } }
+    const result = await tools.run(call)
+    const observation = await recordToolResult({ repository: project.repository, scope: project.scope }, call, result, { invocationId: "invocation-alias" })
+    const stored = storedLines(result.rawOutput!)
+    const secondLine = stored.findIndex((line) => line === "2: second stored line")
+    assert.ok(secondLine > 0, "the recorded output numbers its lines")
+    const byUuid = await project.access.get(observation.id)
+    assert.equal(byUuid.access, "found", "resolving by UUID is the primary path")
+    assert.equal(byUuid.invocationId, "invocation-alias", "the UUID stays the identity and the alias is reported with it")
+    const byAlias = await project.access.get("invocation-alias")
+    assert.equal(byAlias.observationId, observation.id, "the invocation id names the same row as the UUID")
+    const throughOption = await project.access.get("an-identity-that-is-not-a-row", { invocationId: "invocation-alias" })
+    assert.equal(throughOption.observationId, observation.id, "the alias resolves only as an option on a lookup that cannot resolve alone")
+    const span = await project.access.range("invocation-alias", { startLine: secondLine + 1, endLine: secondLine + 1 })
+    assert.equal(span.state, "retained")
+    assert.equal(span.text, stored[secondLine], "resolving through the alias answers from the same stored bytes")
+    assert.equal(countOf(project.databasePath, "SELECT COUNT(*) AS n FROM todo_tool_observations WHERE project_id = ?", project.projectId), 1, "the alias path runs nothing again")
+    const events = withSqlite(project.databasePath, (database) => database.prepare("SELECT arguments_json FROM evidence_access_events WHERE project_id = ? AND operation = ? ORDER BY created_at, id").all(project.projectId, "get")) as { arguments_json: string }[]
+    assert.equal(events.length, 3, "each resolving get recorded one event")
+    assert.ok(events.some((event) => event.arguments_json.includes("invocation-alias")), "the event records the identity it was asked with")
+    assert.ok(events.some((event) => event.arguments_json.includes("an-identity-that-is-not-a-row") && event.arguments_json.includes("invocation-alias")), "and names both when the alias is what resolved the row")
+    const unknown = await project.access.get("nothing-here", { invocationId: "no-such-alias" })
+    assert.equal(unknown.access, "missing", "an alias that names nothing answers missing, without content")
+    assert.equal(countOf(project.databasePath, "SELECT COUNT(*) AS n FROM evidence_access_events WHERE project_id = ?", project.projectId), events.length + 1, "a lookup that resolves to no row records no event: the three gets plus this range")
+  })
+})
+
+test("regex search runs over retained output and reports exact counts where its bound allows", async () => 
+{
+  await withProject("stage2-regex-search-", async (project) => 
+{
+    const text = "run 1 passed\nno numeric match here\nrun 42 passed and 7 failed\n"
+    const outcome = await project.store.record(capturedOf("regex-search", [{ stream: "stdout", bytes: Buffer.from(text, "utf8") }], { toolName: "grep" }), { projectId: project.projectId })
+    const request = { query: "[0-9]+ passed", mode: "regex" as const, contextLines: 2 }
+    const page = await project.access.search(outcome.observationId, request)
+    assert.equal(page.mode, "regex", "the mode the caller asked for is the mode that ran")
+    assert.equal(page.state, "retained", "the whole stored output was scanned, so the count is exact, not a bound")
+    assert.equal(page.matchCount, 2, "a regex that matches two lines reports two")
+    assert.deepEqual(page.matches.map((match) => match.line), [1, 3], "matches report the stored line each came from")
+    assert.ok(page.matches.every((match) => match.byte !== undefined && match.preview.includes("passed")), "and the byte position is the stored one")
+    assert.deepEqual(page.matches.map((match) => match.context), [["no numeric match here"], ["no numeric match here"]], "regex matches carry their surrounding lines")
+    assert.equal(page.scannedBytes, Buffer.byteLength(text), "what was scanned is reported as itself")
+    const again = await project.access.search(outcome.observationId, request)
+    assert.deepEqual(again, page, "the same request on the same stored content returns the same page")
+    const literal = await project.access.search(outcome.observationId, { query: "[0-9]+ passed" })
+    assert.equal(literal.mode, "literal", "the pattern is only a pattern when regex is asked for")
+    assert.equal(literal.matchCount, 0)
+    assert.ok((literal.reason ?? "").includes("successful result"), "zero matches in regex coverage stays a success")
+    const bounded = await project.access.search(outcome.observationId, { ...request, limit: 1 })
+    assert.equal(bounded.state, "partial_prefix", "a search that runs out of its bound reports the bound")
+    assert.equal(bounded.matchCount, 1)
+    assert.equal(bounded.matchLimit, 1)
+    assert.ok((bounded.reason ?? "").includes("not the whole output"), "the count is never presented as a total over content it did not reach")
+    const next = await project.access.search(outcome.observationId, { ...request, limit: 1, cursor: bounded.cursor })
+    assert.equal(next.matches.length, 1)
+    assert.equal(next.matches[0].line, 3, "continuation reaches the second match without a rerun")
+    assert.ok(next.matches[0].byte! > bounded.matches[0].byte!, "continuation moves forward in (stream, byte) order")
+    assert.equal(countOf(project.databasePath, "SELECT COUNT(*) AS n FROM todo_tool_observations WHERE project_id = ?", project.projectId), 1, "the regex search stored no observation and ran no tool")
+  })
+})
+
+test("boundary facts feed projector decisions", async () => 
+{
+  await withProject("stage9-facts-", async (state) => 
+{
+    fs.writeFileSync(path.join(state.root, "src", "a.ts"), "the text as it was read\n")
+    const tools = workspaceTools(state.root)
+    const call: ToolCall = { name: "read_file", args: { path: "src/a.ts" } }
+    const result = await tools.run(call)
+    const observation = await recordToolResult({ repository: state.repository, scope: state.scope }, call, result, { invocationId: "facts-read" })
+    const storedSource = (await state.repository.projectObservations(state.scope))[0].sources[0]?.contentHash
+    assert.ok(storedSource !== undefined, "the recording stored the hash it read the source at")
+    const factsOf = async (id: string) => (await state.access.projectionFacts([id])).get(id)
+    const segmentOf = (facts?: EvidenceProjectionFacts): ProjectedSegment => 
+{
+      const base: ProjectedSegment = {
+        id: "call-1",
+        kind: "evidence_projection",
+        observationId: observation.id,
+        protected: false,
+        favourite: facts?.favourite ?? false,
+        ageOrder: 1,
+        chars: 250_000,
+        tokens: Math.ceil(250_000 / DEFAULT_CHARS_PER_TOKEN),
+        relevance: 0
+      }
+      if (facts === undefined) return base
+      return { ...base, validity: facts.validity, staleReason: facts.staleReason, observedHash: facts.observedHash, retrievable: facts.retrievable, storedRange: facts.storedRange }
+    }
+    const registered: Record<string, unknown> = { chatContextAutoPruning: true, chatContextMaxUtilization: 80, chatContextPruneStrategy: "two-tier", chatContextHysteresisPoints: 5 }
+    const settings = readProjectorSettings((key, fallback) => (registered[key] as typeof fallback) ?? fallback).settings
+
+    const whileCurrent = await factsOf(observation.id)
+    assert.ok(whileCurrent !== undefined, "a real recorded observation answers with its own facts")
+    assert.equal(whileCurrent?.validity, "current", "the source still matches what was read")
+    assert.equal(whileCurrent?.retrievable, true, "content the store holds is reported as retrievable")
+    assert.ok(whileCurrent?.storedRange !== undefined, "and its recorded range travels with the segment")
+    assert.equal(whileCurrent?.favourite, false, "ordinary evidence starts unfavoured")
+
+    fs.writeFileSync(path.join(state.root, "src", "a.ts"), "the text as it is now\n")
+    const currentHash = await fingerprintContent(fs.readFileSync(path.join(state.root, "src", "a.ts"), "utf8"), "xxh64")
+    const afterChange = await factsOf(observation.id)
+    assert.equal(afterChange?.validity, "stale", "the boundary's own decision is the field the projector reads")
+    assert.equal(afterChange?.observedHash, storedSource, "with the hash as this record observed it")
+    assert.ok(!JSON.stringify(afterChange).includes(currentHash), "never the replacement hash (Rule 3)")
+
+    const pruned = project([segmentOf(afterChange)], settings, { plan: planContext(100_000), estimator: new TokenEstimator(), overheadChars: 0 })
+    assert.equal(pruned.removedStale, 1, "the fact the service decided makes this a stale body at the threshold")
+    const reference = pruned.references[0]
+    assert.equal(reference?.observationId, observation.id, "the reference names the real observation")
+    assert.equal(reference?.originalHash, storedSource, "and the hash as it was observed")
+    assert.equal(reference?.retrieve?.tool, "query_evidence", "with only the call the store can answer")
+    assert.equal(reference?.retrieve?.startLine, afterChange?.storedRange?.fromLine)
+
+    const service = await state.repository.favourites(state.scope)
+    const marked = await service.apply({ observationId: observation.id, favourite: true, requestId: "facts-favourite" })
+    assert.equal(marked.state, "changed", "the real preference service wrote the preference")
+    const favoured = await factsOf(observation.id)
+    assert.equal(favoured?.favourite, true, "the store's preference reaches the segment, and stays stale (Rule 5)")
+
+    const nothing = await state.store.record(capturedOf("facts-nothing", [], { toolName: "read_file", status: "exited", executed: true }), { projectId: state.projectId })
+    const notRetained = await factsOf(nothing.observationId)
+    assert.equal(notRetained?.retrievable, false, "content nothing was retained for is not advertised as retrievable")
+    const unretained = project([segmentOf(notRetained)], settings, { plan: planContext(100_000), estimator: new TokenEstimator(), overheadChars: 0 })
+    assert.equal(unretained.references[0]?.retrieve, undefined, "so the reference advertises no retrieval (Rule 6)")
+    assert.equal(unretained.segments[0]?.decision, "compact_reference")
+
+    const unknown = project([segmentOf(await factsOf("nothing-here"))], settings, { plan: planContext(100_000), estimator: new TokenEstimator(), overheadChars: 0 })
+    assert.equal(unknown.segments[0]?.validity, undefined, "a fact the service did not answer for stays unknown")
+    assert.ok((unknown.reason ?? "").length > 0, "and the projection says what it decided with that unknown, not with a guess")
   })
 })

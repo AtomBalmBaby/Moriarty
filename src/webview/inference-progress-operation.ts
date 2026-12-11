@@ -10,7 +10,8 @@ export const transitionInferenceProgressOperation = (
   activeOperationId: string | undefined,
   nextOperationId: string | undefined,
   progress: InferenceProgressView | undefined
-): InferenceProgressOperationTransition => {
+): InferenceProgressOperationTransition => 
+{
   const sameOperation = nextOperationId !== undefined && nextOperationId === activeOperationId
   return {
     activeOperationId: nextOperationId,

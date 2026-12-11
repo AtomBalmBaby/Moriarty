@@ -76,7 +76,8 @@ const ProviderEditor = ({
   kinds: ProviderKind[]
   onApply: (name: string, value: GatewayProviderConfig) => void
   onCancel: () => void
-}) => {
+}) => 
+{
   const [name, setName] = useState(originalName)
   const [value, setValue] = useState(initial)
   const [error, setError] = useState("")
@@ -86,13 +87,18 @@ const ProviderEditor = ({
   ) => setValue((old) => ({ ...old, [key]: next }))
   // The team pool has no address: teammates' extensions dial the gateway.
   const pooled = value.provider === "team"
-  const submit = (event: FormEvent) => {
+  const submit = (event: FormEvent) => 
+{
     event.preventDefault()
     const cleaned: GatewayProviderConfig = { provider: value.provider }
-    if (pooled) {
-      try {
+    if (pooled) 
+{
+      try 
+{
         onApply(name.trim(), cleaned)
-      } catch (error) {
+      }
+ catch (error) 
+{
         setError(messageOf(error))
       }
       return
@@ -108,9 +114,12 @@ const ProviderEditor = ({
         .map(([k, v]) => [k, v.trim()])
     )
     if (Object.keys(paths).length) cleaned.paths = paths
-    try {
+    try 
+{
       onApply(name.trim(), cleaned)
-    } catch (error) {
+    }
+ catch (error) 
+{
       setError(messageOf(error))
     }
   }
@@ -134,7 +143,8 @@ const ProviderEditor = ({
           <select
             aria-label="Adapter"
             value={value.provider}
-            onChange={(e) => {
+            onChange={(e) => 
+{
               const defaults = kinds.find(
                 (kind) => kind.id === e.target.value
               )!.defaults
@@ -250,7 +260,8 @@ const ModelEditor = ({
   apiKey: string
   onApply: (value: GatewayModelConfig) => void
   onCancel: () => void
-}) => {
+}) => 
+{
   const [value, setValue] = useState(initial)
   const [error, setError] = useState("")
   const [models, setModels] = useState<Array<{ id: string; name: string }>>([])
@@ -259,40 +270,53 @@ const ModelEditor = ({
   const [manual, setManual] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const selectedProvider = providers[value.provider]
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
     setListing(true)
     setListError("")
     setModels([])
     api<{ models: Array<{ id: string; name: string }> }>("/twinny/v1/admin/provider-models", apiKey, {
       method: "POST", body: { provider: selectedProvider }
-    }).then((result) => {
+    }).then((result) => 
+{
       if (!cancelled) setModels(result.models)
-    }).catch((error) => {
+    }).catch((error) => 
+{
       if (!cancelled) setListError(messageOf(error))
-    }).finally(() => {
+    }).finally(() => 
+{
       if (!cancelled) setListing(false)
     })
-    return () => { cancelled = true }
+    return () => 
+{
+ cancelled = true 
+}
   }, [apiKey, selectedProvider, refresh])
   const manualEntry = manual || (!listing && (listError !== "" || models.length === 0))
-  const submit = (event: FormEvent) => {
+  const submit = (event: FormEvent) => 
+{
     event.preventDefault()
-    if (!value.model.trim()) {
+    if (!value.model.trim()) 
+{
       setError("Select or enter a backend model.")
       return
     }
-    if (!value.capabilities.length) {
+    if (!value.capabilities.length) 
+{
       setError("Choose at least one capability.")
       return
     }
-    try {
+    try 
+{
       onApply({
         ...value,
         alias: value.alias.trim(),
         model: value.model.trim()
       })
-    } catch (error) {
+    }
+ catch (error) 
+{
       setError(messageOf(error))
     }
   }
@@ -315,7 +339,10 @@ const ModelEditor = ({
           <select
             aria-label="Provider"
             value={value.provider}
-            onChange={(e) => { setValue({ ...value, provider: e.target.value, model: "" }); setManual(false) }}
+            onChange={(e) => 
+{
+ setValue({ ...value, provider: e.target.value, model: "" }); setManual(false) 
+}}
             required
           >
             {Object.keys(providers).map((name) => (
@@ -436,7 +463,8 @@ export const ConfigurationPanel = ({
   usage?: UsageSummary
   period?: string
   onNavigate?: (view: "plan") => void
-}) => {
+}) => 
+{
   const [saved, setSaved] = useState<ConfigurationSnapshot | null>(null)
   const [draft, setDraft] = useState<InferenceConfiguration | null>(null)
   const [editor, setEditor] = useState<Editor | null>(null)
@@ -449,52 +477,67 @@ export const ConfigurationPanel = ({
     !!draft &&
     JSON.stringify(draft) !==
       JSON.stringify({ providers: saved.providers, models: saved.models, teamDefaults: saved.teamDefaults ?? {}, policy: saved.policy ?? {} })
-  const accept = (snapshot: ConfigurationSnapshot) => {
+  const accept = (snapshot: ConfigurationSnapshot) => 
+{
     setSaved(snapshot)
     setDraft({ providers: snapshot.providers, models: snapshot.models, teamDefaults: snapshot.teamDefaults ?? {}, policy: snapshot.policy ?? {} })
     setEditor(null)
     setConfirming(null)
     setError("")
   }
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
     api<ConfigurationSnapshot>(CONFIG_URL, apiKey)
-      .then((snapshot) => {
+      .then((snapshot) => 
+{
         if (!cancelled) accept(snapshot)
       })
-      .catch((error) => {
+      .catch((error) => 
+{
         if (!cancelled) setError(messageOf(error))
       })
-    return () => {
+    return () => 
+{
       cancelled = true
     }
   }, [apiKey])
-  useEffect(() => {
+  useEffect(() => 
+{
     if (!dirty && !editor) return
-    const warn = (event: BeforeUnloadEvent) => {
+    const warn = (event: BeforeUnloadEvent) => 
+{
       event.preventDefault()
       event.returnValue = ""
     }
     window.addEventListener("beforeunload", warn)
     return () => window.removeEventListener("beforeunload", warn)
   }, [dirty, editor])
-  const reload = async () => {
+  const reload = async () => 
+{
     setBusy(true)
-    try {
+    try 
+{
       accept(await api<ConfigurationSnapshot>(CONFIG_URL, apiKey))
       setNotice("")
-    } catch (error) {
+    }
+ catch (error) 
+{
       setError(messageOf(error))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
-  const save = async () => {
+  const save = async () => 
+{
     if (!saved || !draft || busy) return
     setBusy(true)
     setError("")
     setNotice("")
-    try {
+    try 
+{
       accept(
         await api<ConfigurationSnapshot>(CONFIG_URL, apiKey, {
           method: "PUT",
@@ -503,25 +546,33 @@ export const ConfigurationPanel = ({
       )
       setNotice("Saved. New requests now use this configuration.")
       onSaved()
-    } catch (error) {
+    }
+ catch (error) 
+{
       setError(messageOf(error))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }
-  const edit = (next: Editor) => {
+  const edit = (next: Editor) => 
+{
     setEditor(next)
     setConfirming(null)
     setNotice("")
     setError("")
   }
-  const remove = () => {
+  const remove = () => 
+{
     if (!draft || !confirming || confirming === "reload") return
-    if (confirming.type === "provider") {
+    if (confirming.type === "provider") 
+{
       const providers = { ...draft.providers }
       delete providers[confirming.name]
       setDraft({ ...draft, providers })
-    } else
+    }
+ else
       setDraft({
         ...draft,
         models: draft.models.filter((_, index) => index !== confirming.index),
@@ -556,7 +607,8 @@ export const ConfigurationPanel = ({
   const licensedPolicy = features.includes("policy")
   const agentRules: TeamAgentPolicy = draft.policy?.agent ?? {}
   /** A change to the agent rules; an empty set of rules leaves `policy.agent` out. */
-  const setAgentRules = (change: (agent: TeamAgentPolicy) => void) => {
+  const setAgentRules = (change: (agent: TeamAgentPolicy) => void) => 
+{
     const agent: TeamAgentPolicy = { ...agentRules }
     change(agent)
     const policy: GatewayPolicy = { ...draft.policy }
@@ -622,7 +674,8 @@ export const ConfigurationPanel = ({
           <span className="muted">What a developer gets the moment they connect</span>
         </div>
         <div className="slots">
-          {CAPABILITIES.map((capability) => {
+          {CAPABILITIES.map((capability) => 
+{
             const alias = draft.teamDefaults?.[capability] ?? ""
             const model = draft.models.find((m) => m.alias === alias)
             const backend = model ? backendOf(model.provider) : undefined
@@ -631,7 +684,8 @@ export const ConfigurationPanel = ({
             return (
               <div key={capability} className={`slot ${alias ? "" : "unset"}`}>
                 <div className="slot-label">{CAPABILITY_LABELS[capability]}</div>
-                <select aria-label={`${CAPABILITY_LABELS[capability]} default`} disabled={locked || !candidates.length} value={alias} onChange={(event) => {
+                <select aria-label={`${CAPABILITY_LABELS[capability]} default`} disabled={locked || !candidates.length} value={alias} onChange={(event) => 
+{
                   const teamDefaults = { ...draft.teamDefaults }
                   if (event.target.value) teamDefaults[capability] = event.target.value
                   else delete teamDefaults[capability]
@@ -682,7 +736,8 @@ export const ConfigurationPanel = ({
               [true, "Team gateway only", "Developers cannot add or activate any other provider while connected."]
             ] as const).map(([teamOnly, title, detail]) => (
               <label key={String(teamOnly)} className="policy-option">
-                <input type="radio" name="policy-team-only" checked={(draft.policy?.teamOnly === true) === teamOnly} disabled={locked} onChange={() => {
+                <input type="radio" name="policy-team-only" checked={(draft.policy?.teamOnly === true) === teamOnly} disabled={locked} onChange={() => 
+{
                   const policy: TeamPolicy = { ...draft.policy }
                   if (teamOnly) policy.teamOnly = true
                   else delete policy.teamOnly
@@ -695,7 +750,8 @@ export const ConfigurationPanel = ({
           <fieldset className="policy-rule">
             <legend>Default models</legend>
             <label className="policy-option">
-              <input type="checkbox" checked={draft.policy?.lockDefaults === true} disabled={locked} onChange={(event) => {
+              <input type="checkbox" checked={draft.policy?.lockDefaults === true} disabled={locked} onChange={(event) => 
+{
                 const policy: TeamPolicy = { ...draft.policy }
                 if (event.target.checked) policy.lockDefaults = true
                 else delete policy.lockDefaults
@@ -718,7 +774,8 @@ export const ConfigurationPanel = ({
               [true, "Off", "The chat answers without reading or changing the workspace. The agent switch is turned off and cannot be turned on."]
             ] as const).map(([off, title, detail]) => (
               <label key={String(off)} className="policy-option">
-                <input type="radio" name="policy-agent-off" checked={(agentRules.off === true) === off} disabled={locked} onChange={() => setAgentRules((agent) => {
+                <input type="radio" name="policy-agent-off" checked={(agentRules.off === true) === off} disabled={locked} onChange={() => setAgentRules((agent) => 
+{
                   if (off) agent.off = true
                   else delete agent.off
                 })} />
@@ -734,7 +791,8 @@ export const ConfigurationPanel = ({
               ["off", "Never", "The agent cannot run commands. Reading git history still works."]
             ] as const).map(([mode, title, detail]) => (
               <label key={mode ?? "own"} className="policy-option">
-                <input type="radio" name="policy-agent-commands" checked={agentRules.commands === mode} disabled={locked} onChange={() => setAgentRules((agent) => {
+                <input type="radio" name="policy-agent-commands" checked={agentRules.commands === mode} disabled={locked} onChange={() => setAgentRules((agent) => 
+{
                   if (mode) agent.commands = mode
                   else delete agent.commands
                 })} />
@@ -749,7 +807,8 @@ export const ConfigurationPanel = ({
               ["review", "Always review", "Every change waits in the editor as a diff to accept or reject, and the agent stops until it is answered."]
             ] as const).map(([mode, title, detail]) => (
               <label key={mode ?? "own"} className="policy-option">
-                <input type="radio" name="policy-agent-edits" checked={agentRules.edits === mode} disabled={locked} onChange={() => setAgentRules((agent) => {
+                <input type="radio" name="policy-agent-edits" checked={agentRules.edits === mode} disabled={locked} onChange={() => setAgentRules((agent) => 
+{
                   if (mode) agent.edits = mode
                   else delete agent.edits
                 })} />
@@ -764,7 +823,8 @@ export const ConfigurationPanel = ({
               ["off", "Off", "Agent mode uses no MCP servers. Taking commands away (Never) does this too."]
             ] as const).map(([mode, title, detail]) => (
               <label key={mode ?? "own"} className="policy-option">
-                <input type="radio" name="policy-agent-mcp" checked={agentRules.mcp === mode} disabled={locked} onChange={() => setAgentRules((agent) => {
+                <input type="radio" name="policy-agent-mcp" checked={agentRules.mcp === mode} disabled={locked} onChange={() => setAgentRules((agent) => 
+{
                   if (mode) agent.mcp = mode
                   else delete agent.mcp
                 })} />
@@ -774,9 +834,11 @@ export const ConfigurationPanel = ({
           </fieldset>
           <label className="config-field">
             <span>paths the agent may not touch, one per line</span>
-            <textarea rows={3} value={(agentRules.blockedPaths ?? []).join("\n")} disabled={locked || agentRules.off === true} placeholder={"e.g.\n.env*\ninfra/\nsecrets/**"} onChange={(event) => {
+            <textarea rows={3} value={(agentRules.blockedPaths ?? []).join("\n")} disabled={locked || agentRules.off === true} placeholder={"e.g.\n.env*\ninfra/\nsecrets/**"} onChange={(event) => 
+{
               const lines = event.target.value.split("\n")
-              setAgentRules((agent) => {
+              setAgentRules((agent) => 
+{
                 if (lines.some((line) => line.trim())) agent.blockedPaths = lines
                 else delete agent.blockedPaths
               })
@@ -800,7 +862,8 @@ export const ConfigurationPanel = ({
               ["off", "Off", "Prompts are forwarded as they arrive."]
             ] as const).map(([mode, title, detail]) => (
               <label key={mode} className="policy-option">
-                <input type="radio" name="secret-shield" checked={(draft.policy?.secretShield ?? "offMachine") === mode} disabled={locked} onChange={() => {
+                <input type="radio" name="secret-shield" checked={(draft.policy?.secretShield ?? "offMachine") === mode} disabled={locked} onChange={() => 
+{
                   const policy: GatewayPolicy = { ...draft.policy }
                   if (mode === "offMachine") delete policy.secretShield
                   else policy.secretShield = mode
@@ -819,7 +882,8 @@ export const ConfigurationPanel = ({
           </div>
           <label className="config-field">
             <span>team system prompt</span>
-            <textarea rows={4} value={draft.policy?.systemPrompt ?? ""} disabled={locked} placeholder="e.g. We write TypeScript with strict mode. Prefer small functions. Never suggest adding dependencies without saying why." onChange={(event) => {
+            <textarea rows={4} value={draft.policy?.systemPrompt ?? ""} disabled={locked} placeholder="e.g. We write TypeScript with strict mode. Prefer small functions. Never suggest adding dependencies without saying why." onChange={(event) => 
+{
               const policy: GatewayPolicy = { ...draft.policy }
               if (event.target.value.trim()) policy.systemPrompt = event.target.value
               else delete policy.systemPrompt
@@ -838,7 +902,8 @@ export const ConfigurationPanel = ({
             <div className="config-fields">
               <label className="config-field">
                 <span>workspace (glob, e.g. payments-*)</span>
-                <input value={rule.workspace} disabled={locked} onChange={(event) => {
+                <input value={rule.workspace} disabled={locked} onChange={(event) => 
+{
                   const routing = [...(draft.policy?.routing ?? [])]
                   routing[index] = { ...rule, workspace: event.target.value }
                   setDraft({ ...draft, policy: { ...draft.policy, routing } }); setNotice("")
@@ -846,7 +911,8 @@ export const ConfigurationPanel = ({
               </label>
               <label className="config-field">
                 <span>only these aliases (comma-separated; blank: any)</span>
-                <input value={(rule.aliases ?? []).join(", ")} disabled={locked} onChange={(event) => {
+                <input value={(rule.aliases ?? []).join(", ")} disabled={locked} onChange={(event) => 
+{
                   const routing = [...(draft.policy?.routing ?? [])]
                   const aliases = event.target.value.split(",").map((a) => a.trim()).filter(Boolean)
                   routing[index] = { ...rule, ...(aliases.length ? { aliases } : {}) }
@@ -857,7 +923,8 @@ export const ConfigurationPanel = ({
             </div>
             <div className="backup-options">
               <label className="policy-option">
-                <input type="checkbox" checked={rule.localOnly === true} disabled={locked} onChange={(event) => {
+                <input type="checkbox" checked={rule.localOnly === true} disabled={locked} onChange={(event) => 
+{
                   const routing = [...(draft.policy?.routing ?? [])]
                   routing[index] = { ...rule }
                   if (event.target.checked) routing[index].localOnly = true
@@ -866,7 +933,8 @@ export const ConfigurationPanel = ({
                 }} />
                 <span><b>local backends only</b><small>never a hosted provider</small></span>
               </label>
-              <button type="button" className="ghost mini" disabled={locked} onClick={() => {
+              <button type="button" className="ghost mini" disabled={locked} onClick={() => 
+{
                 const routing = (draft.policy?.routing ?? []).filter((_, i) => i !== index)
                 const policy: GatewayPolicy = { ...draft.policy }
                 if (routing.length) policy.routing = routing
@@ -876,7 +944,8 @@ export const ConfigurationPanel = ({
             </div>
             </div>
           ))}
-          <button type="button" disabled={locked} onClick={() => {
+          <button type="button" disabled={locked} onClick={() => 
+{
             const routing = [...(draft.policy?.routing ?? []), { workspace: "", localOnly: true }]
             setDraft({ ...draft, policy: { ...draft.policy, routing } }); setNotice("")
           }}>+ Add rule</button>
@@ -890,7 +959,8 @@ export const ConfigurationPanel = ({
         <div className="newkey">
           <label>
             <span className="muted">currency</span>
-            <input value={draft.pricing?.currency ?? ""} placeholder="USD" maxLength={3} disabled={locked} style={{ width: 80 }} onChange={(event) => {
+            <input value={draft.pricing?.currency ?? ""} placeholder="USD" maxLength={3} disabled={locked} style={{ width: 80 }} onChange={(event) => 
+{
               const currency = event.target.value.toUpperCase()
               const next = { ...draft }
               if (currency) next.pricing = { currency }
@@ -929,7 +999,8 @@ export const ConfigurationPanel = ({
               </tr>
             </thead>
             <tbody>
-              {Object.entries(draft.providers).map(([name, provider]) => {
+              {Object.entries(draft.providers).map(([name, provider]) => 
+{
                 const linked = draft.models.filter(
                   (model) => model.provider === name
                 )
@@ -960,7 +1031,8 @@ export const ConfigurationPanel = ({
                           : "Managed by adapter"}
                       </td>
                       <td>
-                        {(() => {
+                        {(() => 
+{
                           const b = backendOf(name)
                           if (!saved.providers[name]) return <span className="pill-s warn">unsaved</span>
                           if (!b) return <span className="muted">–</span>
@@ -1041,7 +1113,8 @@ export const ConfigurationPanel = ({
                 .defaults
             }
             onCancel={() => setEditor(null)}
-            onApply={(name, value) => {
+            onApply={(name, value) => 
+{
               if (!name) throw new Error("Enter a provider name.")
               if (name !== editor.name && Object.prototype.hasOwnProperty.call(draft.providers, name))
                 throw new Error("That provider name is already in use.")
@@ -1098,7 +1171,8 @@ export const ConfigurationPanel = ({
               </tr>
             </thead>
             <tbody>
-              {draft.models.map((model, index) => {
+              {draft.models.map((model, index) => 
+{
                 const confirmingThis =
                   confirming !== "reload" &&
                   confirming?.type === "model" &&
@@ -1120,7 +1194,8 @@ export const ConfigurationPanel = ({
                       </td>
                       <td className="muted">{model.provider}</td>
                       <td>
-                        {model.capabilities.map((capability) => {
+                        {model.capabilities.map((capability) => 
+{
                           const isDefault = defaultsFor(model.alias).includes(capability)
                           return (
                             <span className={isDefault ? "capability-tag default" : "capability-tag"} key={capability} title={isDefault ? `Team default for ${CAPABILITY_LABELS[capability].toLowerCase()}` : undefined}>
@@ -1205,7 +1280,8 @@ export const ConfigurationPanel = ({
             providers={draft.providers}
             apiKey={apiKey}
             onCancel={() => setEditor(null)}
-            onApply={(value) => {
+            onApply={(value) => 
+{
               if (
                 draft.models.some(
                   (model, index) =>

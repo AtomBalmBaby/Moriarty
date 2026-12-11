@@ -13,21 +13,25 @@ const STOP_KEY = mac ? "⌃⇧/" : "Ctrl+Shift+/"
  * The buttons above an inline edit: "Stop" while it streams, then
  * "Accept" and "Reject" while the diff waits for a verdict.
  */
-export class InlineEditCodeLensProvider implements vscode.CodeLensProvider {
+export class InlineEditCodeLensProvider implements vscode.CodeLensProvider 
+{
   public readonly onDidChangeCodeLenses: vscode.Event<void>
 
-  constructor(private readonly _service: InlineEditService) {
+  constructor(private readonly _service: InlineEditService) 
+{
     this.onDidChangeCodeLenses = _service.onDidChangePending
   }
 
-  public provideCodeLenses(document: vscode.TextDocument): vscode.CodeLens[] {
+  public provideCodeLenses(document: vscode.TextDocument): vscode.CodeLens[] 
+{
     const pending = this._service.pendingFor(document)
     if (!pending) return []
     const range = new vscode.Range(pending.line, 0, pending.line, 0)
     const lens = (title: string, command: string, tooltip?: string) =>
       new vscode.CodeLens(range, { title, command, tooltip })
 
-    if (pending.streaming) {
+    if (pending.streaming) 
+{
       return [
         lens("$(loading~spin) Twinny is editing…", ""),
         lens(
@@ -37,7 +41,8 @@ export class InlineEditCodeLensProvider implements vscode.CodeLensProvider {
         )
       ]
     }
-    if (pending.hunks.length <= 1) {
+    if (pending.hunks.length <= 1) 
+{
       return [
         lens(
           `$(check) Accept (${ACCEPT_KEY})`,
@@ -64,7 +69,8 @@ export class InlineEditCodeLensProvider implements vscode.CodeLensProvider {
         "Delete every new line and keep every old one"
       )
     ]
-    pending.hunks.forEach((line, index) => {
+    pending.hunks.forEach((line, index) => 
+{
       const at = new vscode.Range(line, 0, line, 0)
       lenses.push(
         new vscode.CodeLens(at, {

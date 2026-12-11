@@ -18,7 +18,8 @@ export interface ProviderSummary {
   apiPath?: string
 }
 
-export const providerUrl = (provider: ProviderSummary) => {
+export const providerUrl = (provider: ProviderSummary) => 
+{
   if (!provider.apiHostname) return ""
   const protocol = provider.apiProtocol || "http"
   const port = provider.apiPort ? `:${provider.apiPort}` : ""
@@ -28,7 +29,8 @@ export const providerUrl = (provider: ProviderSummary) => {
 export const describeProviderError = (
   error: unknown,
   provider: ProviderSummary
-): string => {
+): string => 
+{
   const failure = toInferenceError(error)
   const raw = failure.message || "Unknown error"
   const lower = raw.toLowerCase()
@@ -39,14 +41,16 @@ export const describeProviderError = (
 
   let summary: string
 
-  if (provider.provider === "twinny-p2p" && /\b(50[234])\b|twinny node|device/i.test(raw)) {
+  if (provider.provider === "twinny-p2p" && /\b(50[234])\b|twinny node|device/i.test(raw)) 
+{
     // The local gateway already wrote a sentence about the device; the
     // usual "check the hostname" advice would point at the wrong thing.
     summary = `${name}: ${raw.replace(/^\d{3}\s*/, "").replace(/^status code \d+:?\s*/i, "")}`
     return summary
   }
 
-  switch (failure.kind) {
+  switch (failure.kind) 
+{
     case "unsupported-capability":
       summary =
         provider.provider === API_PROVIDERS.ChatGPTPlan &&
@@ -96,13 +100,18 @@ export const describeProviderError = (
       summary = `The request to ${name} was cancelled.`
       break
     default:
-      if (status === 404 || /not found/.test(lower)) {
+      if (status === 404 || /not found/.test(lower)) 
+{
         summary = `${name} returned 404${where}. Check the API path on the provider.`
-      } else if (/context length|too many tokens|maximum context|token limit/.test(lower)) {
+      }
+ else if (/context length|too many tokens|maximum context|token limit/.test(lower)) 
+{
         summary =
           `The prompt was too long for \`${provider.modelName}\`. ` +
           "Start a new conversation or remove some context files."
-      } else {
+      }
+ else 
+{
         summary = `${name} returned an error.`
       }
   }

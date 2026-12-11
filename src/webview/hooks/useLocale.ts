@@ -4,11 +4,13 @@ import i18next from "i18next"
 import { EVENT_NAME } from "../../common/constants"
 import { bridge, useServerEvent } from "../messaging"
 
-export const useLocale = () => {
+export const useLocale = () => 
+{
   const [locale, setLocale] = useState<string>("en")
   const [renderKey, setRenderKey] = useState<number>(0)
 
-  const applyLocale = (next: string) => {
+  const applyLocale = (next: string) => 
+{
     i18next.changeLanguage(next)
     setLocale(next)
     // Remounting the tree is how translated strings baked into component
@@ -16,7 +18,8 @@ export const useLocale = () => {
     setRenderKey((key) => key + 1)
   }
 
-  useEffect(() => {
+  useEffect(() => 
+{
     bridge.request(EVENT_NAME.twinntGetLocale).then(applyLocale)
   }, [])
 

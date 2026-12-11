@@ -8,8 +8,10 @@ import {
 } from "../../extension/chat/symbol-ref"
 import { composerText, withoutSources } from "../../extension/chat/turn"
 
-suite("@git context", () => {
-  test("shows branch, status and a fenced diff", () => {
+suite("@git context", () => 
+{
+  test("shows branch, status and a fenced diff", () => 
+{
     const text = formatGitSnapshot({
       branch: "main",
       status: " M src/a.ts\n?? new.ts\n",
@@ -20,7 +22,8 @@ suite("@git context", () => {
     assert.ok(text.includes("```diff\ndiff --git"))
   })
 
-  test("says so when the tree is clean and cuts a long diff", () => {
+  test("says so when the tree is clean and cuts a long diff", () => 
+{
     const clean = formatGitSnapshot({ branch: "main", status: "", diff: "" })
     assert.ok(clean.includes("working tree clean"))
     assert.ok(!clean.includes("```diff"))
@@ -37,8 +40,10 @@ suite("@git context", () => {
   })
 })
 
-suite("@symbol references", () => {
-  test("round-trips path, line and name, including odd names", () => {
+suite("@symbol references", () => 
+{
+  test("round-trips path, line and name, including odd names", () => 
+{
     const ref = { path: "src/a b/c.ts", line: 41, name: "Foo::bar<T>" }
     const id = encodeSymbolRef(ref)
     assert.ok(isSymbolRef(id))
@@ -48,8 +53,10 @@ suite("@symbol references", () => {
   })
 })
 
-suite("Mention text clean-up", () => {
-  test("drops every source mention from the text the model sees", () => {
+suite("Mention text clean-up", () => 
+{
+  test("drops every source mention from the text the model sees", () => 
+{
     const html =
       "<p>why does <span data-type=\"mention\" data-id=\"git\">@git</span> " +
       "and <span data-type=\"mention\" data-id=\"terminal\">@terminal</span> " +

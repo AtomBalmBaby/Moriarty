@@ -11,7 +11,8 @@ import { readFileSettings, ToolExtras, workspaceTools } from "../../extension/to
 
 const TEXT = "const a = 1\nconst b = 2\nconst c = 3\n"
 
-const fixture = () => {
+const fixture = () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-read-args-"))
   fs.writeFileSync(path.join(root, "three.ts"), TEXT)
   return workspaceTools(root)
@@ -21,8 +22,10 @@ const read = (tools: ReturnType<typeof fixture>, args: Record<string, string>) =
   tools.run({ name: "read_file", args: { path: "three.ts", ...args } })
 
 const isFailure = (result: { failed?: boolean }) => assert.equal(result.failed, true)
+const isSuccess = (result: { failed?: boolean }) => assert.notEqual(result.failed, true)
 
-test("read_file's original native schema keeps every optional argument out of required", () => {
+test("read_file's original native schema keeps every optional argument out of required", () => 
+{
   const tool = fixture().tools.find((entry) => entry.name === "read_file")!
   const definition = toolDefinition(tool)
   const schema = definition.parameters as {
@@ -36,7 +39,8 @@ test("read_file's original native schema keeps every optional argument out of re
   assert.equal(schema.properties.start_char.type, "integer")
 })
 
-test("a range read returns the requested lines with their numbers", async () => {
+test("a range read returns the requested lines with their numbers", async () => 
+{
   const result = await read(fixture(), { start_line: "1", end_line: "2" })
   assert.notEqual(result.failed, true)
   assert.match(result.output, /^three\.ts \(lines 1–2 of 3\)\n/)
@@ -46,7 +50,8 @@ test("a range read returns the requested lines with their numbers", async () => 
   assert.deepEqual(result.integrity?.delivered, { startLine: 1, endLine: 2, totalLines: 3 })
 })
 
-test("read_file rejects zero offsets, and character offsets cannot accompany multi-line or whole-file reads", async () => {
+test("read_file rejects zero offsets, and character offsets cannot accompany multi-line or whole-file reads", async () => 
+{
   const tools = fixture()
   const zeroStart = await tools.run({ name: "read_file", args: { path: "three.ts", start_char: 0 } })
   isFailure(zeroStart)
@@ -75,21 +80,24 @@ test("read_file rejects zero offsets, and character offsets cannot accompany mul
   assert.match(omitted.output, /^three\.ts \(lines 1–3 of 3\)/)
 })
 
-test("a single-line read is start_line and end_line set to the same number", async () => {
+test("a single-line read is start_line and end_line set to the same number", async () => 
+{
   const result = await read(fixture(), { start_line: "2", end_line: "2" })
   assert.notEqual(result.failed, true)
   assert.match(result.output, /^three\.ts \(lines 2–2 of 3\)\n/)
   assert.ok(result.output.endsWith("2: const b = 2"), result.output)
 })
 
-test("a valid full_line read returns exactly the line at start_line", async () => {
+test("a valid full_line read returns exactly the line at start_line", async () => 
+{
   const result = await read(fixture(), { start_line: "2", full_line: "true" })
   assert.notEqual(result.failed, true)
   assert.match(result.output, /^three\.ts \(full line 2\)\n/)
   assert.ok(result.output.endsWith("2: const b = 2"), result.output)
 })
 
-test("full_line with an end_line equal to start_line is the same single-line read, and the flag is read in any case", async () => {
+test("full_line with an end_line equal to start_line is the same single-line read, and the flag is read in any case", async () => 
+{
   const tools = fixture()
   const plain = await read(tools, { start_line: "2", full_line: "true" })
   const redundant = await read(tools, { start_line: "2", end_line: "2", full_line: "true" })
@@ -99,14 +107,16 @@ test("full_line with an end_line equal to start_line is the same single-line rea
   assert.equal(spelled.output, plain.output)
 })
 
-test("full_line with a genuinely conflicting end_line is rejected, and the message says how to ask for a range", async () => {
+test("full_line with a genuinely conflicting end_line is rejected, and the message says how to ask for a range", async () => 
+{
   const result = await read(fixture(), { start_line: "1", end_line: "3", full_line: "true" })
   isFailure(result)
   assert.match(result.output, /full_line returns exactly one line, but end_line 3 differs from start_line 1/)
   assert.match(result.output, /For a range, drop full_line and pass start_line and end_line/)
 })
 
-test("a line number that cannot be inferred is rejected, never guessed", async () => {
+test("a line number that cannot be inferred is rejected, never guessed", async () => 
+{
   const tools = fixture()
   const bare = await read(tools, { full_line: "true" })
   isFailure(bare)
@@ -119,7 +129,8 @@ test("a line number that cannot be inferred is rejected, never guessed", async (
   assert.match(unknownFlag.output, /full_line must be true or false, got "maybe"/)
 })
 
-test("line numbers outside the file are rejected with the valid bounds", async () => {
+test("line numbers outside the file are rejected with the valid bounds", async () => 
+{
   const tools = fixture()
   const pastEnd = await read(tools, { start_line: "4", full_line: "true" })
   isFailure(pastEnd)
@@ -138,13 +149,15 @@ test("line numbers outside the file are rejected with the valid bounds", async (
   assert.match(backwards.output, /end_line 1 is before start_line 3/)
 })
 
-test("an end_line past the end of the file is clamped, and the header shows the lines actually read", async () => {
+test("an end_line past the end of the file is clamped, and the header shows the lines actually read", async () => 
+{
   const result = await read(fixture(), { start_line: "2", end_line: "9" })
   assert.notEqual(result.failed, true)
   assert.match(result.output, /^three\.ts \(lines 2–3 of 3\)\n/)
 })
 
-test("the source coverage of a normalized read is the lines it showed, in the evidence and the observation", async () => {
+test("the source coverage of a normalized read is the lines it showed, in the evidence and the observation", async () => 
+{
   const tools = fixture()
   const ranged = await read(tools, { start_line: "2", end_line: "9" })
   const sources = preserveEvidence(ranged.output).sources
@@ -163,7 +176,8 @@ test("the source coverage of a normalized read is the lines it showed, in the ev
   assert.deepEqual(singleObserved.lineRange, { start: 2, end: 2 })
 })
 
-test("the whole-file fingerprint is the same for a normalized line read as for the whole document", async () => {
+test("the whole-file fingerprint is the same for a normalized line read as for the whole document", async () => 
+{
   const tools = fixture()
   const hash = await contentHash(TEXT)
   const line = await read(tools, { start_line: "2", end_line: "2", full_line: "true" })
@@ -173,7 +187,8 @@ test("the whole-file fingerprint is the same for a normalized line read as for t
   assert.equal(preserveEvidence(line.output).sources[0].totalLines, 3)
 })
 
-test("a failed read produces no accepted source evidence", async () => {
+test("a failed read produces no accepted source evidence", async () => 
+{
   const tools = fixture()
   const invalid: Record<string, string>[] = [
     { start_line: "1", end_line: "3", full_line: "true" },
@@ -182,7 +197,8 @@ test("a failed read produces no accepted source evidence", async () => {
     { start_line: "3", end_line: "1" },
     { start_line: "0" }
   ]
-  for (const args of invalid) {
+  for (const args of invalid) 
+{
     const result = await read(tools, args)
     isFailure(result)
     assert.deepEqual(preserveEvidence(result.output).sources, [], JSON.stringify(args))
@@ -195,7 +211,8 @@ const HUGE = Array.from({ length: 1200 }, (_, i) => `line ${i + 1}`).join("\n") 
 const LIMIT = 120
 
 /** A workspace with one file per case, plus a file outside it and an ignored file beside it. */
-const makeRoot = () => {
+const makeRoot = () => 
+{
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-full-file-"))
   const root = path.join(base, "root")
   fs.mkdirSync(root)
@@ -213,14 +230,16 @@ const workspace = (extras: ToolExtras = {}, ignored: string[] = []) =>
 const readFrom = (tools: ReturnType<typeof workspace>, args: Record<string, string>, file = "long.ts") =>
   tools.run({ name: "read_file", args: { path: file, ...args } })
 
-test("a path-only read returns the whole file when it is within the line limit", async () => {
+test("a path-only read returns the whole file when it is within the line limit", async () => 
+{
   const result = await readFrom(workspace(), {}, "three.ts")
   assert.notEqual(result.failed, true)
   assert.equal(result.output.split("\n")[0], "three.ts (lines 1–3 of 3)")
   assert.ok(result.output.endsWith("1: const a = 1\n2: const b = 2\n3: const c = 3"), result.output)
 })
 
-test("full_file true reads the same whole file as a path-only read", async () => {
+test("full_file true reads the same whole file as a path-only read", async () => 
+{
   const tools = workspace()
   const plain = await readFrom(tools, {}, "three.ts")
   const explicit = await readFrom(tools, { full_file: "true" }, "three.ts")
@@ -229,7 +248,8 @@ test("full_file true reads the same whole file as a path-only read", async () =>
   assert.equal(explicit.summary, plain.summary)
 })
 
-test("a whole file over the line limit is refused with its size, the limit, suggested ranges and the override setting, not truncated", async () => {
+test("a whole file over the line limit is refused with its size, the limit, suggested ranges and the override setting, not truncated", async () => 
+{
   const result = await readFrom(workspace(), {})
   isFailure(result)
   assert.equal(result.output, [
@@ -248,7 +268,8 @@ test("a whole file over the line limit is refused with its size, the limit, sugg
   assert.equal(explicit.output, result.output)
 })
 
-test("a very large file gets a bounded list of suggested ranges, with a count of the rest", async () => {
+test("a very large file gets a bounded list of suggested ranges, with a count of the rest", async () => 
+{
   const result = await readFrom(workspace(), {}, "huge.ts")
   isFailure(result)
   assert.match(result.output, /^read_file: huge\.ts contains 1200 lines\.\n/)
@@ -256,7 +277,8 @@ test("a very large file gets a bounded list of suggested ranges, with a count of
   assert.ok(result.output.includes("  start_line=481, end_line=600\n  … 5 more reads of up to 120 lines, through line 1200"), result.output)
 })
 
-test("with the full-file override enabled, a whole file over the limit is returned in full, from a path-only or a full_file read", async () => {
+test("with the full-file override enabled, a whole file over the limit is returned in full, from a path-only or a full_file read", async () => 
+{
   const tools = workspace({ readFileAllowFullFile: true })
   const plain = await readFrom(tools, {})
   assert.notEqual(plain.failed, true)
@@ -266,21 +288,25 @@ test("with the full-file override enabled, a whole file over the limit is return
   assert.equal(explicit.output, plain.output)
 })
 
-test("with the full-file override disabled, a whole file over the limit is still refused", async () => {
+test("with the full-file override disabled, a whole file over the limit is still refused", async () => 
+{
   const tools = workspace({ readFileAllowFullFile: false })
   isFailure(await readFrom(tools, {}))
   isFailure(await readFrom(tools, { full_file: "true" }))
 })
 
-test("bounded range reads within the limit return exactly the requested lines", async () => {
+test("bounded range reads within the limit return exactly the requested lines", async () => 
+{
   const range = await readFrom(workspace(), { start_line: "10", end_line: "20" })
   assert.notEqual(range.failed, true)
   assert.match(range.output, /^long\.ts \(lines 10–20 of 250\)\n/)
   assert.ok(range.output.endsWith("10: line 10\n11: line 11\n12: line 12\n13: line 13\n14: line 14\n15: line 15\n16: line 16\n17: line 17\n18: line 18\n19: line 19\n20: line 20"), range.output)
 })
 
-test("a range longer than the limit is refused, not cut short, even when the full-file override is enabled", async () => {
-  for (const tools of [workspace(), workspace({ readFileAllowFullFile: true })]) {
+test("a range longer than the limit is refused, not cut short, even when the full-file override is enabled", async () => 
+{
+  for (const tools of [workspace(), workspace({ readFileAllowFullFile: true })]) 
+{
     const result = await readFrom(tools, { start_line: "1", end_line: "200" })
     isFailure(result)
     assert.match(result.output, /^read_file: long\.ts lines 1–200 are 200 lines\.\nConfigured maximum: 120 lines\./)
@@ -290,7 +316,8 @@ test("a range longer than the limit is refused, not cut short, even when the ful
   }
 })
 
-test("a start_line without end_line reads to the end of the file, subject to the limit and not to the override", async () => {
+test("a start_line without end_line reads to the end of the file, subject to the limit and not to the override", async () => 
+{
   const tools = workspace()
   const tooLong = await readFrom(tools, { start_line: "130" })
   isFailure(tooLong)
@@ -301,7 +328,8 @@ test("a start_line without end_line reads to the end of the file, subject to the
   isFailure(await readFrom(workspace({ readFileAllowFullFile: true }), { start_line: "130" }))
 })
 
-test("full_file takes precedence over range and full_line arguments, which are ignored", async () => {
+test("full_file takes precedence over range and full_line arguments, which are ignored", async () => 
+{
   const tools = workspace()
   const whole = await readFrom(tools, { full_file: "true" }, "three.ts")
   assert.notEqual(whole.failed, true)
@@ -318,7 +346,8 @@ test("full_file takes precedence over range and full_line arguments, which are i
     { full_file: "true", start_line: "1", end_line: "3", full_line: "true" },
     { full_file: "TRUE", start_line: "2", end_line: "2" }
   ]
-  for (const args of conflicting) {
+  for (const args of conflicting) 
+{
     const result = await readFrom(tools, args, "three.ts")
     assert.notEqual(result.failed, true, JSON.stringify(args))
     assert.equal(result.output, whole.output, JSON.stringify(args))
@@ -331,7 +360,8 @@ test("full_file takes precedence over range and full_line arguments, which are i
   assert.equal(falseWithRange.output.split("\n")[0], "three.ts (lines 2–2 of 3)")
 })
 
-test("without full_file, range arguments are validated as before", async () => {
+test("without full_file, range arguments are validated as before", async () => 
+{
   const tools = workspace()
   const invalid: [Record<string, string>, RegExp][] = [
     [{ start_line: "0" }, /start_line must be a line number from 1, got "0"/],
@@ -339,14 +369,16 @@ test("without full_file, range arguments are validated as before", async () => {
     [{ start_line: "3", end_line: "2" }, /end_line 2 is before start_line 3/],
     [{ start_line: "1", end_line: "3", full_line: "true" }, /full_line returns exactly one line/]
   ]
-  for (const [args, pattern] of invalid) {
+  for (const [args, pattern] of invalid) 
+{
     const result = await readFrom(tools, args, "three.ts")
     isFailure(result)
     assert.match(result.output, pattern, JSON.stringify(args))
   }
 })
 
-test("full_file with a range keeps the whole-file limit and the full-file override on a file over the limit", async () => {
+test("full_file with a range keeps the whole-file limit and the full-file override on a file over the limit", async () => 
+{
   const refused = await readFrom(workspace(), { full_file: "true", end_line: "2" })
   isFailure(refused)
   assert.match(refused.output, /^read_file: long\.ts/)
@@ -361,7 +393,8 @@ test("full_file with a range keeps the whole-file limit and the full-file overri
   assert.equal(source.contentHash, await contentHash(LONG))
 })
 
-test("full_line stays accepted but is not advertised, and full_file plus expected_hash are advertised", async () => {
+test("full_line stays accepted but is not advertised, and full_file plus expected_hash are advertised", async () => 
+{
   const tools = workspace()
   const schema = tools.tools.find((tool) => tool.name === "read_file")
   assert.deepEqual(schema?.parameters.map((parameter) => parameter.name), ["path", "full_file", "start_line", "end_line", "start_char", "end_char", "expected_hash"])
@@ -372,7 +405,8 @@ test("full_line stays accepted but is not advertised, and full_file plus expecte
   assert.match(legacy.output, /^three\.ts \(full line 2\)\n/)
 })
 
-test("a whole-file read records the whole file as its coverage, with the authoritative fingerprint", async () => {
+test("a whole-file read records the whole file as its coverage, with the authoritative fingerprint", async () => 
+{
   const whole = await readFrom(workspace({ readFileAllowFullFile: true }), {})
   const [source] = preserveEvidence(whole.output).sources
   assert.equal(source.path, "long.ts")
@@ -384,7 +418,8 @@ test("a whole-file read records the whole file as its coverage, with the authori
   assert.deepEqual(observed.lineRange, { start: 1, end: 250 })
 })
 
-test("a partial read is recorded as the lines it showed, never as the whole file", async () => {
+test("a partial read is recorded as the lines it showed, never as the whole file", async () => 
+{
   const tail = await readFrom(workspace(), { start_line: "200" })
   const [source] = preserveEvidence(tail.output).sources
   assert.equal(source.startLine, 200)
@@ -395,7 +430,8 @@ test("a partial read is recorded as the lines it showed, never as the whole file
   assert.deepEqual(observed.lineRange, { start: 200, end: 250 })
 })
 
-test("partial evidence retains delivered coverage and continuation metadata", async () => {
+test("partial evidence retains delivered coverage and continuation metadata", async () => 
+{
   const raw = "three.ts (lines 1–3 of 3)\ncontent_hash: xxh64:827934a15331760b; total_lines: 3\n1: a\n2: b\n3: c"
   const integrity = {
     status: "partial" as const,
@@ -417,7 +453,8 @@ test("partial evidence retains delivered coverage and continuation metadata", as
   assert.equal(preserved.sources[0].complete, false)
 })
 
-test("an oversized line returns deterministic fragments with source provenance", async () => {
+test("an oversized line returns deterministic fragments with source provenance", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-long-line-"))
   const line = "X".repeat(25_000)
   fs.writeFileSync(path.join(root, "huge-line.md"), `before\n${line}\nafter\n`)
@@ -443,10 +480,12 @@ test("an oversized line returns deterministic fragments with source provenance",
   assert.equal(tail.integrity?.source?.contentHash, await contentHash(`before\n${line}\nafter\n`))
 })
 
-test("a refused oversized read produces no accepted source evidence", async () => {
+test("a refused oversized read produces no accepted source evidence", async () => 
+{
   const tools = workspace()
   const refused: Record<string, string>[] = [{}, { full_file: "true" }, { start_line: "1", end_line: "200" }, { start_line: "130" }]
-  for (const args of refused) {
+  for (const args of refused) 
+{
     const result = await readFrom(tools, args)
     isFailure(result)
     assert.deepEqual(preserveEvidence(result.output).sources, [], JSON.stringify(args))
@@ -455,17 +494,19 @@ test("a refused oversized read produces no accepted source evidence", async () =
   }
 })
 
-test("the full-file override does not reach files outside the workspace or ignored files, with or without range arguments", async () => {
+test("the full-file override remains limited to workspace paths, while ignored files are explicitly readable", async () => 
+{
   const tools = workspace({ readFileAllowFullFile: true }, ["secret.env"])
   isFailure(await readFrom(tools, {}, "../outside.txt"))
   isFailure(await readFrom(tools, { full_file: "true" }, "../outside.txt"))
   isFailure(await readFrom(tools, { full_file: "true", start_line: "1", end_line: "2" }, "../outside.txt"))
-  isFailure(await readFrom(tools, {}, "secret.env"))
-  isFailure(await readFrom(tools, { full_file: "true" }, "secret.env"))
-  isFailure(await readFrom(tools, { full_file: "true", end_line: "2" }, "secret.env"))
+  isSuccess(await readFrom(tools, {}, "secret.env"))
+  isSuccess(await readFrom(tools, { full_file: "true" }, "secret.env"))
+  isSuccess(await readFrom(tools, { full_file: "true", end_line: "2" }, "secret.env"))
 })
 
-test("the configuration reader supplies the maximum and the override to the tool", async () => {
+test("the configuration reader supplies the maximum and the override to the tool", async () => 
+{
   const settings = (values: Record<string, unknown>) =>
     readFileSettings(<T>(key: string, fallback: T): T => (key in values ? values[key] as T : fallback))
   const root = makeRoot()
@@ -486,7 +527,8 @@ test("the configuration reader supplies the maximum and the override to the tool
   assert.match(capped.output, /Configured maximum: 300 lines\./)
 })
 
-test("the override is declared in package.json as an off-by-default boolean beside the read limit", () => {
+test("the override is declared in package.json as an off-by-default boolean beside the read limit", () => 
+{
   const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8"))
   const properties = manifest.contributes.configuration.properties
   assert.equal(properties["twinny.chatToolsAllowFullFileReadsBeyondMaxReadLines"].type, "boolean")

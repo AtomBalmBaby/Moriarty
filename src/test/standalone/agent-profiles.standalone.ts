@@ -23,7 +23,8 @@ import { McpHost } from "../../extension/chat/mcp-host"
 
 const profile = (frontmatter: string, body = "Profile instructions.") => `---\n${frontmatter}\n---\n${body}`
 
-test("parses Copilot-compatible agent frontmatter and preserves unknown fields as warnings", () => {
+test("parses Copilot-compatible agent frontmatter and preserves unknown fields as warnings", () => 
+{
   const parsed = parseAgentProfile(profile([
     "name: LCARS Developer",
     "description: Build the dashboard",
@@ -50,7 +51,8 @@ test("parses Copilot-compatible agent frontmatter and preserves unknown fields a
   assert.strictEqual(serverConfiguration.command, "never-run")
 })
 
-test("rejects malformed or wrongly typed metadata without injecting a partial body", () => {
+test("rejects malformed or wrongly typed metadata without injecting a partial body", () => 
+{
   assert.throws(() => parseAgentProfile("---\nname: [\n---\nunsafe", "/x/bad.agent.md"), /Invalid YAML frontmatter/)
   assert.throws(() => parseAgentProfile(profile("tools: read"), "/x/bad.agent.md"), /tools.*list/)
   assert.throws(() => parseAgentProfile("Body only", "/x/bad.agent.md"), /frontmatter/)
@@ -59,7 +61,8 @@ test("rejects malformed or wrongly typed metadata without injecting a partial bo
   assert.strictEqual(fallback.name, "code-review")
 })
 
-test("discovers only .agent.md files and does not treat AGENTS.md as a selectable profile", () => {
+test("discovers only .agent.md files and does not treat AGENTS.md as a selectable profile", () => 
+{
   assert.deepStrictEqual(discoverAgentFileNames([
     ["AGENTS.md", true],
     ["review.agent.md", true],
@@ -68,7 +71,8 @@ test("discovers only .agent.md files and does not treat AGENTS.md as a selectabl
   ]), ["review.agent.md"])
 })
 
-test("startup selection accepts off, default and lastUsed, and anything else means Default Agent", () => {
+test("startup selection accepts off, default and lastUsed, and anything else means Default Agent", () => 
+{
   assert.strictEqual(normalizeAgentStartupSelection("off"), "off")
   assert.strictEqual(normalizeAgentStartupSelection("default"), "default")
   assert.strictEqual(normalizeAgentStartupSelection("lastUsed"), "lastUsed")
@@ -78,19 +82,22 @@ test("startup selection accepts off, default and lastUsed, and anything else mea
   assert.strictEqual(normalizeAgentStartupSelection(true), "default")
 })
 
-test("startup off and default start a new chat from the preference, ignoring the remembered profile", () => {
+test("startup off and default start a new chat from the preference, ignoring the remembered profile", () => 
+{
   const available = new Set(["custom-a"])
   assert.strictEqual(resolveStartupAgentSelection("off", "custom-a", available), "off")
   assert.strictEqual(resolveStartupAgentSelection("default", "custom-a", available), "default")
   assert.strictEqual(resolveStartupAgentSelection("default", undefined, available), "default")
 })
 
-test("last used restores an enabled custom profile", () => {
+test("last used restores an enabled custom profile", () => 
+{
   assert.strictEqual(resolveStartupAgentSelection("lastUsed", "custom-a", new Set(["custom-a"])), "custom-a")
   assert.strictEqual(resolveStartupAgentSelection("lastUsed", "default", new Set()), "default")
 })
 
-test("last used falls back to Default Agent when the profile is missing or disabled, or nothing is remembered", () => {
+test("last used falls back to Default Agent when the profile is missing or disabled, or nothing is remembered", () => 
+{
   const enabledProfiles = new Set(["custom-a"])
   assert.strictEqual(resolveStartupAgentSelection("lastUsed", "removed-agent", enabledProfiles), "default")
   assert.strictEqual(resolveStartupAgentSelection("lastUsed", "disabled-agent", new Set(["other"])), "default")
@@ -99,19 +106,23 @@ test("last used falls back to Default Agent when the profile is missing or disab
   assert.strictEqual(resolveStartupAgentSelection("lastUsed", 42, enabledProfiles), "default")
 })
 
-test("last used never restores Off, since Off is not remembered as a last-used profile", () => {
+test("last used never restores Off, since Off is not remembered as a last-used profile", () => 
+{
   assert.strictEqual(resolveStartupAgentSelection("lastUsed", "off", new Set(["custom-a"])), "default")
 })
 
-test("only explicit dropdown and Shift+Tab choices count as last used", () => {
+test("only explicit dropdown and Shift+Tab choices count as last used", () => 
+{
   assert.strictEqual(isRememberedAgentSource("dropdown"), true)
   assert.strictEqual(isRememberedAgentSource("shift-tab"), true)
-  for (const source of ["startup", "new-conversation", "history-restore", "legacy-migration", "storage-sync"]) {
+  for (const source of ["startup", "new-conversation", "history-restore", "legacy-migration", "storage-sync"]) 
+{
     assert.strictEqual(isRememberedAgentSource(source), false, `${source} must not change the last-used profile`)
   }
 })
 
-test("resolving an explicit request or stored selection never consults the startup preference", () => {
+test("resolving an explicit request or stored selection never consults the startup preference", () => 
+{
   assert.strictEqual(resolveAgentSelection("off", "custom-a", "default"), "off")
   assert.strictEqual(resolveAgentSelection(undefined, "custom-a", "default"), "custom-a")
   assert.strictEqual(resolveAgentSelection(undefined, undefined, "default"), "default")
@@ -119,7 +130,8 @@ test("resolving an explicit request or stored selection never consults the start
   assert.strictEqual(normalizeAgentSelection("invalid"), "invalid")
 })
 
-test("Shift+Tab toggles Off and back to the last-used profile, or Default when it is gone", () => {
+test("Shift+Tab toggles Off and back to the last-used profile, or Default when it is gone", () => 
+{
   const available = new Set(["custom-a"])
   const turnedOff = nextAgentSelection("custom-a", "custom-a", available)
   assert.strictEqual(turnedOff, "off")
@@ -129,14 +141,16 @@ test("Shift+Tab toggles Off and back to the last-used profile, or Default when i
   assert.strictEqual(nextAgentSelection("off", "default", available), "default")
 })
 
-test("chat payloads carry the exact Off, Default or custom profile selection", () => {
+test("chat payloads carry the exact Off, Default or custom profile selection", () => 
+{
   const base = { messages: [{ role: "user", content: "hello" }], mentions: [], conversationId: "chat-1" }
   assert.deepStrictEqual(withAgentSelection(base, "off"), { ...base, agentSelection: "off" })
   assert.deepStrictEqual(withAgentSelection(base, "default"), { ...base, agentSelection: "default" })
   assert.deepStrictEqual(withAgentSelection(base, "lcars-developer"), { ...base, agentSelection: "lcars-developer" })
 })
 
-test("custom prompt instructions and workspace context are included once, with missing MCP reported", () => {
+test("custom prompt instructions and workspace context are included once, with missing MCP reported", () => 
+{
   const prompt = composeAgentPrompt("Helpful Assistant", "Use the LCARS style.", "Workspace root: file:///workspace", ["ha-mcp (disabled)"])
   assert.strictEqual(prompt.split("Use the LCARS style.").length - 1, 1)
   assert.strictEqual(prompt.split("Workspace root:").length - 1, 1)
@@ -146,11 +160,13 @@ test("custom prompt instructions and workspace context are included once, with m
   assert.strictEqual(offPrompt, "Helpful Assistant")
 })
 
-test("MCP startup is scoped to the selected server and cannot leak a neighboring server tool", async () => {
+test("MCP startup is scoped to the selected server and cannot leak a neighboring server tool", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-agent-mcp-"))
   const fake = { command: process.execPath, args: [path.join(__dirname, "..", "suite", "support", "fake-mcp-server.js")] }
   const host = new McpHost(() => ({ first: fake, second: fake }), () => root)
-  try {
+  try 
+{
     const firstTools = await host.ready(["first"])
     assert.ok(firstTools.length > 0)
     assert.ok(firstTools.every((tool) => tool.server === "first"))
@@ -160,35 +176,45 @@ test("MCP startup is scoped to the selected server and cannot leak a neighboring
     assert.ok(secondTools.every((tool) => tool.server === "second"))
     assert.ok(host.toolsFor(["first"]).length > 0, "switching profiles reuses, rather than kills, shared connections")
     let approvalCalls = 0
-    const sink = host.sink(async () => { approvalCalls++; return true }, () => false, firstTools)
+    const sink = host.sink(async () => 
+{
+ approvalCalls++; return true 
+}, () => false, firstTools)
     const rejected = await sink.call(secondTools[0], {}, undefined)
     assert.strictEqual(rejected.failed, true)
     assert.match(rejected.output, /not permitted/)
     assert.strictEqual(approvalCalls, 0)
-  } finally {
+  }
+ finally 
+{
     host.dispose()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("missing, disabled and invalid MCP servers do not produce invented tools", async () => {
+test("missing, disabled and invalid MCP servers do not produce invented tools", async () => 
+{
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-agent-mcp-error-"))
   const host = new McpHost(() => ({
     disabled: { command: process.execPath, enabled: false },
     invalid: { args: ["no-command"] },
     unavailable: { command: process.execPath, args: ["/path/that/does/not/exist/twinny-mcp-server.js"] }
   }), () => root, { startMs: 1_000 })
-  try {
+  try 
+{
     assert.deepStrictEqual(await host.ready(["disabled", "missing", "invalid"]), [])
     assert.deepStrictEqual(await host.ready(["unavailable"]), [])
     assert.deepStrictEqual(host.tools, [])
-  } finally {
+  }
+ finally 
+{
     host.dispose()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
-test("compiled webview exposes one interactive agent selector and its management UI", () => {
+test("compiled webview exposes one interactive agent selector and its management UI", () => 
+{
   const bundlePath = path.resolve(__dirname, "../../sidebar.js")
   const bundle = fs.readFileSync(bundlePath, "utf8")
   const controlIndex = bundle.indexOf("\"aria-label\": \"Select chat agent\"")
@@ -214,7 +240,8 @@ test("compiled webview exposes one interactive agent selector and its management
   assert.match(settingsStyles, /\.agentAddForm\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\);/)
 })
 
-test("reasoning effort uses the same compact selector pattern as agents", () => {
+test("reasoning effort uses the same compact selector pattern as agents", () => 
+{
   const bundlePath = path.resolve(__dirname, "../../sidebar.js")
   const bundle = fs.readFileSync(bundlePath, "utf8")
   assert.match(bundle, /"aria-label": "Reasoning effort"/)
@@ -239,7 +266,8 @@ test("reasoning effort uses the same compact selector pattern as agents", () => 
   assert.match(chatStyles, /\.reasoningEffort\s*\{[^}]*height: 22px;/)
 })
 
-test("live reasoning and tool activity rows use compact vertical spacing", () => {
+test("live reasoning and tool activity rows use compact vertical spacing", () => 
+{
   const typingStyles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/typing-indicator.module.css"), "utf8")
   assert.match(typingStyles, /\.pending\s*\{[^}]*padding: 6px/)
   assert.match(typingStyles, /\.pendingPart\s*\{[^}]*padding: 0 var\(--tw-pad\) 0/)
@@ -280,7 +308,8 @@ test("live reasoning and tool activity rows use compact vertical spacing", () =>
   assert.doesNotMatch(toolSource, /codicon-chevron-up/)
 })
 
-test("agent glyph precedence keeps blocked states visible and celebrates only when idle", () => {
+test("agent glyph precedence keeps blocked states visible and celebrates only when idle", () => 
+{
   const idle = { enabled: true, toolsRunning: false, toolsWaiting: false, toolFailed: false, todoBlocked: false, generating: false }
   assert.equal(agentGlyphState(idle), "ready")
   assert.equal(agentGlyphState({ ...idle, enabled: false, toolFailed: true }), "off")
@@ -295,7 +324,8 @@ test("agent glyph precedence keeps blocked states visible and celebrates only wh
   assert.equal(agentGlyphState({ ...idle, celebration: "milestone", todoBlocked: true }), "blocked")
 })
 
-test("agent glyph table gives every state one distinct glyph and a label", () => {
+test("agent glyph table gives every state one distinct glyph and a label", () => 
+{
   const entries = Object.entries(AGENT_GLYPHS)
   assert.equal(entries.length, 9)
   assert.equal(new Set(entries.map(([, value]) => value.glyph)).size, entries.length)
@@ -304,12 +334,14 @@ test("agent glyph table gives every state one distinct glyph and a label", () =>
   assert.equal(AGENT_GLYPHS.milestone.glyph, "🎆")
 })
 
-test("agent glyph animations are disabled for reduced motion", () => {
+test("agent glyph animations are disabled for reduced motion", () => 
+{
   const styles = fs.readFileSync(path.resolve(__dirname, "../../../src/webview/styles/chat.module.css"), "utf8")
   assert.doesNotMatch(styles, /agentGlyph/)
 })
 
-test("agents settings schema defaults new profiles to Off and provides registration fields", () => {
+test("agents settings schema defaults new profiles to Off and provides registration fields", () => 
+{
   const packageJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8")) as { contributes: { configuration: { properties: Record<string, { default?: unknown; properties?: Record<string, unknown> }> } } }
   const schema = packageJson.contributes.configuration.properties["twinny.agents"]
   assert.deepStrictEqual(schema.default, { autoDiscover: true, searchPaths: [], definitions: [], excludedPaths: [] })
@@ -319,7 +351,8 @@ test("agents settings schema defaults new profiles to Off and provides registrat
   assert.ok(schema.properties?.excludedPaths)
 })
 
-test("startupSelection is a flat setting with off, default and lastUsed, defaulting to default", () => {
+test("startupSelection is a flat setting with off, default and lastUsed, defaulting to default", () => 
+{
   const packageJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8")) as { contributes: { configuration: { properties: Record<string, { type?: string; enum?: string[]; default?: unknown; scope?: string; deprecationMessage?: string }> } } }
   const properties = packageJson.contributes.configuration.properties
   const startup = properties[`twinny.${AGENT_STARTUP_SELECTION_SETTING}`]

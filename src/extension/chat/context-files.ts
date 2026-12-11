@@ -27,8 +27,10 @@ export const DEFAULT_CONTEXT_BUDGET: ContextBudget = {
 
 const EXTENSION_TO_LANGUAGE: Record<string, string> = Object.entries(
   supportedLanguages
-).reduce<Record<string, string>>((acc, [languageId, details]) => {
-  for (const extension of details.fileExtensions) {
+).reduce<Record<string, string>>((acc, [languageId, details]) => 
+{
+  for (const extension of details.fileExtensions) 
+{
     if (!(extension in acc)) acc[extension] = languageId
   }
   return acc
@@ -41,7 +43,8 @@ const EXTENSION_TO_LANGUAGE: Record<string, string> = Object.entries(
  * dedupe against each other. A path that is genuinely absolute (a file
  * outside the workspace) is returned untouched.
  */
-export const normalizeWorkspacePath = (filePath: string): string => {
+export const normalizeWorkspacePath = (filePath: string): string => 
+{
   const trimmed = filePath.trim()
   if (/^[A-Za-z]:[\\/]/.test(trimmed)) return trimmed
   return trimmed.replace(/^[\\/]+/, "")
@@ -61,27 +64,32 @@ export interface WorkspaceRoot {
 export const workspacePathCandidates = (
   filePath: string,
   roots: WorkspaceRoot[]
-): string[] => {
+): string[] => 
+{
   const relative = normalizeWorkspacePath(filePath)
   if (!relative) return []
   const join = (root: string, rest: string) =>
     `${root.replace(/[\\/]+$/, "")}/${rest}`
   const candidates: string[] = []
-  for (const root of roots) {
+  for (const root of roots) 
+{
     const match = relative.slice(root.name.length, root.name.length + 1)
-    if (relative.startsWith(root.name) && (match === "/" || match === "\\")) {
+    if (relative.startsWith(root.name) && (match === "/" || match === "\\")) 
+{
       candidates.push(join(root.fsPath, relative.slice(root.name.length + 1)))
     }
   }
   for (const root of roots) candidates.push(join(root.fsPath, relative))
-  if (/^([\\/]|[A-Za-z]:[\\/])/.test(filePath.trim())) {
+  if (/^([\\/]|[A-Za-z]:[\\/])/.test(filePath.trim())) 
+{
     candidates.push(filePath.trim())
   }
   return [...new Set(candidates)]
 }
 
 /** Markdown fence hint for a path, so the model knows what it is reading. */
-export const languageForPath = (filePath: string): string => {
+export const languageForPath = (filePath: string): string => 
+{
   const dot = filePath.lastIndexOf(".")
   if (dot === -1) return ""
   return EXTENSION_TO_LANGUAGE[filePath.slice(dot).toLowerCase()] || ""
@@ -98,12 +106,14 @@ const entryKey = (entry: ContextEntry) =>
  */
 export const dedupeContextEntries = (
   entries: ContextEntry[]
-): ContextEntry[] => {
+): ContextEntry[] => 
+{
   const wholeFiles = new Set(
     entries.filter((entry) => !entry.range).map((entry) => entry.path)
   )
   const seen = new Set<string>()
-  return entries.filter((entry) => {
+  return entries.filter((entry) => 
+{
     if (entry.range && wholeFiles.has(entry.path)) return false
     const key = entryKey(entry)
     if (seen.has(key)) return false
@@ -112,7 +122,8 @@ export const dedupeContextEntries = (
   })
 }
 
-const fence = (content: string) => {
+const fence = (content: string) => 
+{
   // Pick a fence longer than any run of backticks inside the content.
   const longest = Math.max(
     2,
@@ -121,7 +132,8 @@ const fence = (content: string) => {
   return "`".repeat(longest + 1)
 }
 
-const formatEntry = (entry: ContextEntry, content: string): string => {
+const formatEntry = (entry: ContextEntry, content: string): string => 
+{
   const language = languageForPath(entry.path)
   const heading = entry.range
     ? `${entry.path} (lines ${entry.range.startLine + 1}-${
@@ -139,23 +151,27 @@ const formatEntry = (entry: ContextEntry, content: string): string => {
 export const formatContextEntries = (
   entries: ContextEntry[],
   budget: ContextBudget = DEFAULT_CONTEXT_BUDGET
-): string => {
+): string => 
+{
   const blocks: string[] = []
   let remaining = budget.maxTotalChars
   let dropped = 0
 
-  for (const entry of dedupeContextEntries(entries)) {
+  for (const entry of dedupeContextEntries(entries)) 
+{
     if (!entry.content.trim()) continue
 
     const limit = Math.min(budget.maxEntryChars, remaining)
-    if (limit <= 0) {
+    if (limit <= 0) 
+{
       dropped++
       continue
     }
 
     const kept = Math.min(entry.content.length, limit)
     let content = entry.content
-    if (kept < content.length) {
+    if (kept < content.length) 
+{
       content =
         content.slice(0, kept) +
         `\n[truncated: ${entry.content.length - kept} more characters not shown]`
@@ -165,7 +181,8 @@ export const formatContextEntries = (
     remaining -= kept
   }
 
-  if (dropped > 0) {
+  if (dropped > 0) 
+{
     blocks.push(
       `[${dropped} more attached ${
         dropped === 1 ? "file was" : "files were"

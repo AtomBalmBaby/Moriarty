@@ -10,26 +10,31 @@ import {
   resolveImport
 } from "../../extension/completion/imports"
 
-suite("Import-aware context", () => {
+suite("Import-aware context", () => 
+{
   let root: string
 
-  const write = (relative: string, content = "") => {
+  const write = (relative: string, content = "") => 
+{
     const file = path.join(root, relative)
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, content)
     return file
   }
 
-  suiteSetup(() => {
+  suiteSetup(() => 
+{
     root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-imports-"))
   })
 
-  suiteTeardown(async () => {
+  suiteTeardown(async () => 
+{
     fs.rmSync(root, { recursive: true, force: true })
     await vscode.commands.executeCommand("workbench.action.closeAllEditors")
   })
 
-  test("extracts relative specifiers from JavaScript and TypeScript", () => {
+  test("extracts relative specifiers from JavaScript and TypeScript", () => 
+{
     const text = `
       import React from "react"
       import { a } from "./a"
@@ -50,7 +55,8 @@ suite("Import-aware context", () => {
     ])
   })
 
-  test("extracts relative specifiers from Python", () => {
+  test("extracts relative specifiers from Python", () => 
+{
     const text = `
 import os
 from .helpers import x
@@ -65,11 +71,13 @@ from typing import List
     ])
   })
 
-  test("returns nothing for languages it does not understand", () => {
+  test("returns nothing for languages it does not understand", () => 
+{
     assert.deepStrictEqual(getRelativeImportSpecifiers("use crate::x;", "rust"), [])
   })
 
-  test("resolves JavaScript specifiers to files on disk", () => {
+  test("resolves JavaScript specifiers to files on disk", () => 
+{
     const a = write("src/a.ts")
     const b = write("src/lib/b.tsx")
     const index = write("src/dir/index.js")
@@ -82,7 +90,8 @@ from typing import List
     assert.strictEqual(resolveImport(doc, "./missing", "typescript"), undefined)
   })
 
-  test("resolves Python relative imports", () => {
+  test("resolves Python relative imports", () => 
+{
     const helpers = write("pkg/helpers.py")
     const models = write("core/models.py")
     const init = write("pkg/__init__.py")
@@ -94,7 +103,8 @@ from typing import List
     assert.strictEqual(resolveImport(doc, ".nope", "python"), undefined)
   })
 
-  test("lists the imported files of an open document, skipping itself", async () => {
+  test("lists the imported files of an open document, skipping itself", async () => 
+{
     const util = write("app/util.ts", "export const x = 1\n")
     const main = write(
       "app/main.ts",
@@ -104,7 +114,8 @@ from typing import List
     assert.deepStrictEqual(getImportedFiles(document), [util])
   })
 
-  test("ignores untitled documents", async () => {
+  test("ignores untitled documents", async () => 
+{
     const document = await vscode.workspace.openTextDocument({
       content: "import { x } from \"./x\"",
       language: "typescript"

@@ -1,5 +1,5 @@
+import { assessAcceptedFacts, type CurrentSource, factNamedBy } from "./deterministic-verifier"
 import { samePath } from "./evidence"
-import { assessAcceptedFacts, type CurrentSource, factNamedBy } from "./feedback"
 import { type AcceptedFact, type AnswerField, type AnswerRequirement } from "./types"
 
 /** An objective value the answer must state, taken from a current accepted fact. */
@@ -26,9 +26,11 @@ const tokenPattern = (value: string) => new RegExp(`(?<![\\w.-])${escapePattern(
 /** The line range `start-end`, with a dash, "to", or "through", and no digit touching either bound. */
 const rangePattern = (start: number, end: number) => new RegExp(`(?<!\\d)L?${start}\\s*(?:-|–|—|to|through|\\.\\.)\\s*L?${end}(?!\\d)`)
 
-const valueFor = (field: AnswerField, fact: AcceptedFact): RequiredValue => {
+const valueFor = (field: AnswerField, fact: AcceptedFact): RequiredValue => 
+{
   if (field === "path") return { field, label: "implementation file", value: fact.path, pattern: tokenPattern(fact.path) }
-  if (field === "range") {
+  if (field === "range") 
+{
     return {
       field,
       label: "implementation line range",
@@ -55,7 +57,8 @@ const resolveRequirement = async (
   requirement: AnswerRequirement,
   facts: AcceptedFact[],
   readCurrent: CurrentSource | undefined
-): Promise<Resolution> => {
+): Promise<Resolution> => 
+{
   const { identity, symbol, path } = requirement.source
   const subject = `${identity} ${symbol} in ${path ?? "any file"}`
   const matching = facts.filter((fact) =>
@@ -63,11 +66,13 @@ const resolveRequirement = async (
   if (matching.length === 0) return { unresolved: `no accepted fact records ${subject}` }
   const statuses = await assessAcceptedFacts(matching, readCurrent)
   const current = statuses.filter((status) => status.freshness === "current").map((status) => status.fact)
-  if (current.length === 0) {
+  if (current.length === 0) 
+{
     return { unresolved: `no current accepted fact for ${subject}: ${statuses.map((status) => status.reason ?? status.freshness).join("; ")}` }
   }
   const fact = current.reduce((latest, next) => (next.acceptedAt > latest.acceptedAt ? next : latest))
-  if (!Number.isInteger(fact.startLine) || !Number.isInteger(fact.endLine) || !fact.sourceHash) {
+  if (!Number.isInteger(fact.startLine) || !Number.isInteger(fact.endLine) || !fact.sourceHash) 
+{
     return { unresolved: `the accepted fact for ${subject} has no measured boundary or fingerprint` }
   }
   const disagrees = current.some((other) =>
@@ -81,10 +86,12 @@ const resolveRequirement = async (
  * against the one current accepted fact that supplies it, so the path, range and fingerprint all describe the same source.
  * Other content in the reply, including other fingerprints, is not checked.
  */
-const replyFault = (reply: string, values: RequiredValue[]): string | undefined => {
+const replyFault = (reply: string, values: RequiredValue[]): string | undefined => 
+{
   const placeholder = PLACEHOLDER.exec(reply)
   if (placeholder) return `the answer contains the placeholder "${placeholder[0]}"`
-  for (const value of values) {
+  for (const value of values) 
+{
     if (!value.pattern.test(reply)) return `the answer does not state the ${value.label}`
   }
   return undefined
@@ -111,12 +118,15 @@ export const checkDelivery = async (
   requirements: AnswerRequirement[],
   facts: AcceptedFact[],
   readCurrent: CurrentSource | undefined
-): Promise<DeliveryVerdict> => {
+): Promise<DeliveryVerdict> => 
+{
   if (requirements.length === 0) return { outcome: "delivered" }
   const values: RequiredValue[] = []
-  for (const requirement of requirements) {
+  for (const requirement of requirements) 
+{
     const resolution = await resolveRequirement(requirement, facts, readCurrent)
-    if ("unresolved" in resolution) {
+    if ("unresolved" in resolution) 
+{
       return { outcome: "unresolved", detail: resolution.unresolved, correction: unresolvedCorrection(resolution.unresolved) }
     }
     values.push(...resolution.values)

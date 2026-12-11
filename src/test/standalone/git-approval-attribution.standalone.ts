@@ -34,7 +34,8 @@ const HUMAN = { name: "Ada Human", email: "ada@example.com" }
 
 const scratch = (prefix: string): string => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
 
-const refused = (decision: unknown): GitRefusal => {
+const refused = (decision: unknown): GitRefusal => 
+{
   assert.ok(typeof decision === "object" && decision !== null && typeof (decision as GitRefusal).code === "string", `expected a refusal, got ${String(decision)}`)
   return decision as GitRefusal
 }
@@ -42,7 +43,8 @@ const refused = (decision: unknown): GitRefusal => {
 const git = (cwd: string, args: string[]): string => execFileSync("git", ["--no-pager", ...args], { cwd, stdio: "pipe" }).toString()
 
 /** A scratch repository with one commit, a project home beside it, and the ownership index the chat would build on its baseline. */
-const withIndex = async (prefix: string, files: Record<string, string>, run: (ctx: { root: string; index: GitOwnershipIndex; write: (file: string, content: string) => void; remove: (file: string) => void }) => Promise<void>): Promise<void> => {
+const withIndex = async (prefix: string, files: Record<string, string>, run: (ctx: { root: string; index: GitOwnershipIndex; write: (file: string, content: string) => void; remove: (file: string) => void }) => Promise<void>): Promise<void> => 
+{
   const home = scratch(prefix)
   fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
   const root = path.join(home, "repo")
@@ -50,7 +52,8 @@ const withIndex = async (prefix: string, files: Record<string, string>, run: (ct
   git(root, ["init", "-q"])
   git(root, ["config", "user.name", "T"])
   git(root, ["config", "user.email", "t@example.com"])
-  const write = (file: string, content: string): void => {
+  const write = (file: string, content: string): void => 
+{
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
     fs.writeFileSync(path.join(root, file), content)
   }
@@ -61,15 +64,19 @@ const withIndex = async (prefix: string, files: Record<string, string>, run: (ct
   const capture = await createGitBaselineStore(createGitConfigSource(home), { hostKey: "local|approval" }).capture(CONVERSATION, root)
   assert.ok(!("code" in capture), `the baseline should have been read: ${JSON.stringify(capture)}`)
   const index = createGitOwnershipIndex(capture as GitSessionCapture)
-  try {
+  try 
+{
     await run({ root, index, write, remove: (file: string) => fs.rmSync(path.join(root, file)) })
-  } finally {
+  }
+ finally 
+{
     fs.rmSync(home, { recursive: true, force: true })
   }
 }
 
 /** One agent-created file, recorded the way the chat records it: the ledger operation first, then the save the editor reports. */
-const agentCreate = (index: GitOwnershipIndex, root: string, file: string, content: string): string => {
+const agentCreate = (index: GitOwnershipIndex, root: string, file: string, content: string): string => 
+{
   const digest = contentDigest(content)
   const operation = { id: "operation-create", target: file, mode: "apply" as const, preDigest: ABSENT_STATE_DIGEST, postDigest: digest }
   const recorded = index.note(factFromEditOperation(CONVERSATION, operation, path.join(root, file)))
@@ -77,8 +84,10 @@ const agentCreate = (index: GitOwnershipIndex, root: string, file: string, conte
   return digest
 }
 
-test("an approval records no contribution, and a denial records nothing at all", async () => {
-  await withIndex("git-approval-none-", { "a.ts": "original\n" }, async ({ root, index, write }) => {
+test("an approval records no contribution, and a denial records nothing at all", async () => 
+{
+  await withIndex("git-approval-none-", { "a.ts": "original\n" }, async ({ root, index, write }) => 
+{
     const file = "test/regression.standalone.ts"
     const content = "the regression the agent wrote\n"
     write(file, content)
@@ -102,8 +111,10 @@ test("an approval records no contribution, and a denial records nothing at all",
   })
 })
 
-test("the save that lands an approved change keeps the agent's contribution", async () => {
-  await withIndex("git-approval-save-", { "a.ts": "original\n" }, async ({ root, index, write }) => {
+test("the save that lands an approved change keeps the agent's contribution", async () => 
+{
+  await withIndex("git-approval-save-", { "a.ts": "original\n" }, async ({ root, index, write }) => 
+{
     const file = "test/regression.standalone.ts"
     const content = "the regression the agent wrote\n"
     write(file, content)
@@ -122,8 +133,10 @@ test("the save that lands an approved change keeps the agent's contribution", as
   })
 })
 
-test("a save that wrote something the agent did not write is still the user's contribution", async () => {
-  await withIndex("git-approval-user-", { "a.ts": "original\n" }, async ({ root, index, write }) => {
+test("a save that wrote something the agent did not write is still the user's contribution", async () => 
+{
+  await withIndex("git-approval-user-", { "a.ts": "original\n" }, async ({ root, index, write }) => 
+{
     const file = "test/regression.standalone.ts"
     const content = "the regression the agent wrote\n"
     write(file, content)
@@ -140,8 +153,10 @@ test("a save that wrote something the agent did not write is still the user's co
   })
 })
 
-test("what a path held before it was emptied does not survive its recreation", async () => {
-  await withIndex("git-approval-recreate-", { "a.ts": "original\n" }, async ({ root, index, write, remove }) => {
+test("what a path held before it was emptied does not survive its recreation", async () => 
+{
+  await withIndex("git-approval-recreate-", { "a.ts": "original\n" }, async ({ root, index, write, remove }) => 
+{
     const file = "test/regression.standalone.ts"
     const created = "the regression the agent wrote\n"
     write(file, created)
@@ -184,8 +199,10 @@ test("what a path held before it was emptied does not survive its recreation", a
   })
 })
 
-test("a verified save-time transformation stays agent-owned and a later independent edit stays human-owned", async () => {
-  await withIndex("git-save-transform-", { "a.ts": "original\n" }, async ({ root, index, write }) => {
+test("a verified save-time transformation stays agent-owned and a later independent edit stays human-owned", async () => 
+{
+  await withIndex("git-save-transform-", { "a.ts": "original\n" }, async ({ root, index, write }) => 
+{
     const file = "test/transformed.ts"
     const intended = "export const value=1\n"
     write(file, intended)
@@ -206,7 +223,8 @@ test("a verified save-time transformation stays agent-owned and a later independ
   })
 })
 
-test("an approval does not make anyone an author of the work it permitted", async () => {
+test("an approval does not make anyone an author of the work it permitted", async () => 
+{
   const config: GitProjectConfig = {
     ...DEFAULT_GIT_PROJECT_CONFIG,
     workflow: { mode: "local-commits", plainCommit: "commit-only" },

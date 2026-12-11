@@ -19,8 +19,10 @@ const provider = {
   apiPath: "/v1"
 }
 
-suite("Provider errors", () => {
-  test("explains a refused connection with the provider's address", () => {
+suite("Provider errors", () => 
+{
+  test("explains a refused connection with the provider's address", () => 
+{
     const error = new Error("fetch failed")
     ;(error as Error & { cause: unknown }).cause = {
       code: "ECONNREFUSED",
@@ -32,12 +34,14 @@ suite("Provider errors", () => {
     assert.ok(text.includes("ECONNREFUSED"), "keeps the raw error for debugging")
   })
 
-  test("points at the API key for 401s", () => {
+  test("points at the API key for 401s", () => 
+{
     const error = Object.assign(new Error("401 Unauthorized"), { status: 401 })
     assert.ok(describeProviderError(error, provider).includes("API key"))
   })
 
-  test("tells ChatGPT Plan users to sign in again instead of checking an API key", () => {
+  test("tells ChatGPT Plan users to sign in again instead of checking an API key", () => 
+{
     const text = describeProviderError(
       new InferenceError("authentication", "session expired"),
       { ...provider, provider: API_PROVIDERS.ChatGPTPlan }
@@ -46,7 +50,8 @@ suite("Provider errors", () => {
     assert.ok(!text.includes("API key"))
   })
 
-  test("explains a ChatGPT plan usage limit", () => {
+  test("explains a ChatGPT plan usage limit", () => 
+{
     const text = describeProviderError(
       new InferenceError(
         "rate-limited",
@@ -57,7 +62,8 @@ suite("Provider errors", () => {
     assert.ok(text.includes("ChatGPT plan usage limit"))
   })
 
-  test("names the model when the server says it is missing", () => {
+  test("names the model when the server says it is missing", () => 
+{
     const error = Object.assign(
       new Error("404 model 'codellama:7b-instruct' not found, try pulling it first"),
       { status: 404 }
@@ -67,18 +73,21 @@ suite("Provider errors", () => {
     assert.ok(text.includes("pull"))
   })
 
-  test("suggests the API path for other 404s", () => {
+  test("suggests the API path for other 404s", () => 
+{
     const error = Object.assign(new Error("404 page not found"), { status: 404 })
     assert.ok(describeProviderError(error, provider).includes("API path"))
   })
 
-  test("falls back to a generic message with the raw text", () => {
+  test("falls back to a generic message with the raw text", () => 
+{
     const text = describeProviderError(new Error("weird"), provider)
     assert.ok(text.startsWith("**Local Ollama** returned an error."))
     assert.ok(text.endsWith("`weird`"))
   })
 
-  test("recognises aborts, including nested ones", () => {
+  test("recognises aborts, including nested ones", () => 
+{
     const abort = new Error("aborted")
     abort.name = "AbortError"
     assert.strictEqual(isAbortError(abort), true)
@@ -87,13 +96,15 @@ suite("Provider errors", () => {
     assert.strictEqual(isAbortError(undefined), false)
   })
 
-  test("plain variant has no markdown", () => {
+  test("plain variant has no markdown", () => 
+{
     const text = describeProviderErrorPlain(new Error("fetch failed"), provider)
     assert.ok(!text.includes("**") && !text.includes("`"))
     assert.ok(text.includes("Local Ollama"))
   })
 
-  test("strips reasoning blocks, closed or not", () => {
+  test("strips reasoning blocks, closed or not", () => 
+{
     assert.strictEqual(
       stripThinking("<think>\nhmm\n</think>\nFix the bug"),
       "Fix the bug"
@@ -102,7 +113,8 @@ suite("Provider errors", () => {
     assert.strictEqual(stripThinking("plain"), "plain")
   })
 
-  test("redacts well-known bare credentials from logs", () => {
+  test("redacts well-known bare credentials from logs", () => 
+{
     const text = redact(
       [
         `ghp_${"aB3".repeat(12)}`,

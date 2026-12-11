@@ -1,11 +1,11 @@
-import { toolInstructionCatalog } from "./tool-instructions"
 import { logger } from "../../common/logger"
-import { assessAcceptedFacts, type CurrentSource, evidenceLookupArguments, factNamedBy, projectCandidateEntries, resolveAcceptedFacts } from "../todos/feedback"
+import { assessAcceptedFacts, type CurrentSource, evidenceLookupArguments, factNamedBy, projectCandidateEntries, resolveAcceptedFacts } from "../todos/deterministic-verifier"
 import { TodoRepository } from "../todos/repository"
 import { aggregateValidity } from "../todos/source-validity"
-import { AcceptedFact, TodoActor, TodoPriority, TodoStatus, TodoWriteRequest } from "../todos/types"
+import { AcceptedFact, QUERY_EVIDENCE_TOOL_NAME, TodoActor, TodoPriority, TodoStatus, TodoWriteRequest } from "../todos/types"
 
 import { argumentFailure, argumentReader, textArgument, ToolArgumentError, type ToolArguments } from "./arguments"
+import { toolInstructionCatalog } from "./tool-instructions"
 import { Tool, ToolResult } from "./workspace"
 
 export interface TodoToolOptions {
@@ -14,6 +14,8 @@ export interface TodoToolOptions {
   /** The boundary the repository owns, or a host override of the current text. A consumer that supplies neither still gets validity decided by the repository. */
   readCurrentSource?: CurrentSource
   executionId?: string
+  /** The tools registered for this reply. A hint may name a tool only when it is on this list. */
+  registeredTools?: () => readonly string[]
 }
 
 /**
@@ -26,10 +28,12 @@ const recordEvidenceUse = (
   options: TodoToolOptions,
   kind: "lookup" | "reuse",
   factIds: string[]
-): Promise<void> => {
+): Promise<void> => 
+{
   if (!options.executionId || !factIds.length) return Promise.resolve()
   return repository.recordEvidenceUse(scope, { kind, executionId: options.executionId, factIds })
-    .then(() => undefined, (error: unknown) => {
+    .then(() => undefined, (error: unknown) => 
+{
       logger.warn(`[Evidence] could not record ${kind} use: ${error instanceof Error ? error.message : String(error)}`)
     })
 }
@@ -51,14 +55,17 @@ const EVIDENCE_LOOKUP_LIMIT = 20
 /** A candidate is a proposal, never a verdict: the model confirms one by reading it, and the fact keeps its recorded path. */
 const MOVED_FILE_HINT = "if the file moved, read a candidate to confirm; this fact keeps its original path as history"
 
-const requestId = (args: ToolArguments) => {
+const requestId = (args: ToolArguments) => 
+{
   const value = textArgument("native TODO tool", "request_id", args)?.trim()
   if (!value) throw new Error("request_id is required; generate a non-empty unique ID and reuse it only when retrying this exact mutation")
   return value
 }
 
-const evidenceResult = (value: string): "observed" | "passed" | "failed" => {
-  switch (value.trim().toLowerCase()) {
+const evidenceResult = (value: string): "observed" | "passed" | "failed" => 
+{
+  switch (value.trim().toLowerCase()) 
+{
     case "observed":
       return "observed"
     case "passed":
@@ -90,18 +97,23 @@ export const todoTools = (
 
 
     readOnly: true,
-    async run(args) {
-      try {
+    async run(args) 
+{
+      try 
+{
         const a = argumentReader("twinny_todo_list", args)
         const includeCompleted = a.flag("include_completed")
         const other = a.text("conversation_id")?.trim()
-        if (other && other !== scope.conversationId) {
+        if (other && other !== scope.conversationId) 
+{
           const snapshot = await repository.readList({ ...scope, conversationId: other, includeCompleted })
           if (!snapshot) throw new Error("No TODO list exists for that conversation in this project")
           return result({ ...snapshot, read_only: true }, "read another conversation's TODO list read-only")
         }
         return result(await repository.getList({ ...scope, includeCompleted }), "read the native TODO list")
-      } catch (error) {
+      }
+ catch (error) 
+{
         return errorResult(error)
       }
     }
@@ -112,27 +124,28 @@ export const todoTools = (
 
 
     readOnly: true,
-    async run(args) {
-      try {
+    async run(args) 
+{
+      try 
+{
         const a = argumentReader("twinny_todo_get", args)
         const itemId = a.text("item_id")
         if (!itemId) throw new Error("item_id is required")
         return result(await repository.getItem(scope, itemId), "read a native TODO")
-      } catch (error) {
+      }
+ catch (error) 
+{
         return errorResult(error)
       }
     }
   },
   {
   ...toolInstructionCatalog.lookupRequired("twinny_evidence_lookup"),
-
-
-
-
-
     readOnly: true,
-    async run(args) {
-      try {
+    async run(args) 
+{
+      try 
+{
         const a = argumentReader("twinny_evidence_lookup", args)
         const symbol = a.text("symbol")?.trim() || undefined
         const path = a.text("path")?.trim() || undefined
@@ -148,7 +161,18 @@ export const todoTools = (
         logger.debug(`[Evidence] lookup project=${scope.projectFingerprint.slice(0, 12)} symbol=${symbol ?? "-"} path=${path ?? "-"} matches=${statuses.length} resolution=${resolution}`)
         if (!statuses.length) logger.trace("[Evidence] lookup found no accepted fact for this project; facts are recorded only after a deterministic proof, so a missing fact means none was proven yet")
         await recordEvidenceUse(repository, scope, options, "lookup", statuses.filter((status) => status.freshness === "current").map((status) => status.fact.id))
-        const found = await Promise.all(statuses.map(async (status) => {
+        // Facts and recorded observations are counted apart, and the lookup itself writes only its own event.
+        const access = await repository.evidenceAccess(scope)
+        const registered = options.registeredTools?.() ?? []
+        const summary = path === undefined ? undefined : await access.lookupSummary(path, statuses.length, registered)
+        const retrievableItem = (observationId?: string) => 
+{
+          if (observationId === undefined || summary === undefined) return undefined
+          const item = summary.items.find((entry) => entry.observationId === observationId)
+          return item !== undefined && item.retrievable ? item : undefined
+        }
+        const found = await Promise.all(statuses.map(async (status) => 
+{
           const { fact, freshness, reason, validity, reference } = status
           const candidates = validity === "invalid" || validity === "stale" ? await repository.findRelocationCandidates({ path: fact.path, contentHash: fact.sourceHash }) : []
           return {
@@ -169,16 +193,36 @@ export const todoTools = (
             validity, reference,
             ...(candidates.length ? { relocation_candidates: candidates } : {}),
             ...(reason ? { reason } : {}),
-            ...(freshness !== "current" && !fact.supersededBy ? { refresh: `read ${fact.path} lines ${fact.startLine}-${fact.endLine} again${candidates.length ? `; ${MOVED_FILE_HINT}` : ""}` } : {}),
+            ...(freshness !== "current" && !fact.supersededBy
+              ? { refresh: retrievableItem(fact.observationId) !== undefined && registered.includes(QUERY_EVIDENCE_TOOL_NAME)
+                ? `read through ${QUERY_EVIDENCE_TOOL_NAME} observation ${fact.observationId} lines ${fact.startLine}-${fact.endLine}, which the store still holds`
+                : `read ${fact.path} lines ${fact.startLine}-${fact.endLine} again${candidates.length ? `; ${MOVED_FILE_HINT}` : ""}` }
+              : {}),
             ...(status.notice === undefined || !(await planDependsOnFact(repository, scope, fact)) ? {} : { notice: status.notice })
           }
         }))
         const referenceValidity = aggregateValidity(statuses.map((status) => status.reference))
         return {
-          ...result({ ok: true, resolution, ...(referenceValidity === undefined ? {} : { referenceValidity }), facts: found, total: found.length, limit: EVIDENCE_LOOKUP_LIMIT, ...(path ? { observations: projectCandidateEntries(await repository.projectObservations(scope, { path, limit: EVIDENCE_LOOKUP_LIMIT })) } : {}) }, `found ${found.length} accepted evidence fact(s), resolution ${resolution}`),
+          ...result({
+            ok: true,
+            resolution,
+            ...(referenceValidity === undefined ? {} : { referenceValidity }),
+            accepted_facts: { count: statuses.length, items: found },
+            ...(summary === undefined ? {} : {
+              recorded_observations: { count: summary.observations, items: summary.items },
+              ...(summary.statement === undefined ? {} : { statement: summary.statement }),
+              ...(summary.currentResolution === undefined ? {} : { current_resolution: summary.currentResolution }),
+              ...(summary.nextAction === undefined ? {} : { next_action: summary.nextAction }),
+              ...(summary.retrievableThrough === undefined ? {} : { retrievable_through: summary.retrievableThrough })
+            }),
+            total: statuses.length,
+            limit: EVIDENCE_LOOKUP_LIMIT
+          }, `accepted facts ${statuses.length}, recorded observations ${summary?.observations ?? 0}, resolution ${resolution}`),
           observation: { arguments: evidenceLookupArguments({ symbol, path, resolution, factCount: found.length }) }
         }
-      } catch (error) {
+      }
+ catch (error) 
+{
         return errorResult(error)
       }
     }
@@ -189,8 +233,10 @@ export const todoTools = (
 
 
 
-    async run(args) {
-      try {
+    async run(args) 
+{
+      try 
+{
         const a = argumentReader("twinny_todo_create", args)
         const title = a.text("title")
         if (!title) throw new Error("title is required")
@@ -199,7 +245,8 @@ export const todoTools = (
         if (priority && !priorities.has(priority)) throw new Error("Invalid priority")
         const key = requestId(args)
         const parentId = a.text("todo_parent_id")?.trim() || undefined
-        if (!(await repository.hasAuthoritativePlan(scope)) || options.isUserAuthorized?.()) {
+        if (!(await repository.hasAuthoritativePlan(scope)) || options.isUserAuthorized?.()) 
+{
           const outcome = await repository.createItemOutcome(scope, {
             title,
             details,
@@ -221,7 +268,6 @@ export const todoTools = (
           }, outcome.reused ? "matched an existing native TODO" : "created a native TODO")
         }
         if (!parentId) throw new Error("todo_parent_id is required: add work beneath an existing plan TODO")
-        await repository.childTodoContext(scope, parentId)
         const outcome = await repository.createItemOutcome(scope, {
           title,
           details,
@@ -237,7 +283,9 @@ export const todoTools = (
           version: outcome.item.version,
           next_action: outcome.reused ? "use_existing_task" : "continue"
         }, outcome.reused ? "matched an existing native TODO" : "created a native TODO")
-      } catch (error) {
+      }
+ catch (error) 
+{
         return errorResult(error)
       }
     }
@@ -248,8 +296,10 @@ export const todoTools = (
 
 
 
-    async run(args) {
-      try {
+    async run(args) 
+{
+      try 
+{
         const a = argumentReader("twinny_todo_update", args)
         const itemId = a.text("item_id")
         if (!itemId) throw new Error("item_id is required")
@@ -260,11 +310,13 @@ export const todoTools = (
         if (status && !statuses.has(status)) throw new Error("Invalid status")
         if (priority && !priorities.has(priority)) throw new Error("Invalid priority")
         const patch: Record<string, string> = {}
-        for (const [source, target] of [["title", "title"], ["details", "details"], ["status", "status"], ["priority", "priority"], ["blocked_reason", "blockedReason"]]) {
+        for (const [source, target] of [["title", "title"], ["details", "details"], ["status", "status"], ["priority", "priority"], ["blocked_reason", "blockedReason"]]) 
+{
           const value = a.text(source)
           if (value !== undefined) patch[target] = value
         }
-        if (status === "completed") {
+        if (status === "completed") 
+{
           const others = Object.keys(patch).filter((key) => key !== "status")
           if (others.length) throw new Error(`A completion update must not change other fields (${others.join(", ")}); update those separately`)
           const claim = await repository.claimCompletion(scope, {
@@ -292,7 +344,9 @@ export const todoTools = (
         })
         onChanged()
         return result(item, "updated a native TODO")
-      } catch (error) {
+      }
+ catch (error) 
+{
         return errorResult(error)
       }
     }
@@ -303,13 +357,16 @@ export const todoTools = (
 
 
 
-    async run(args) {
-      try {
+    async run(args) 
+{
+      try 
+{
         const a = argumentReader("twinny_todo_evidence", args)
         const itemId = a.text("item_id")
         if (!itemId) throw new Error("item_id is required")
         const factId = a.text("accepted_fact_id")?.trim()
-        if (factId) {
+        if (factId) 
+{
           const reference = await acceptedFactReference(repository, scope, options, itemId, factId, requestId(args))
           onChanged()
           return result(reference, "recorded a host-verified accepted fact as native TODO evidence")
@@ -327,7 +384,9 @@ export const todoTools = (
         })
         onChanged()
         return result(evidence, "recorded native TODO evidence")
-      } catch (error) {
+      }
+ catch (error) 
+{
         return errorResult(error)
       }
     }
@@ -338,7 +397,8 @@ export const todoTools = (
  * §6's wire rule: a stale notice is written only when the active plan depends on the fact it names. A fact no
  * active plan task relies on gets no notice, so notices are never inserted indiscriminately.
  */
-const planDependsOnFact = async (repository: TodoRepository, scope: TodoWriteRequest, fact: AcceptedFact): Promise<boolean> => {
+const planDependsOnFact = async (repository: TodoRepository, scope: TodoWriteRequest, fact: AcceptedFact): Promise<boolean> => 
+{
   if (fact.itemId === undefined) return false
   if (!(await repository.itemIsPlanTask(scope, fact.itemId))) return false
   const { item } = await repository.getItem(scope, fact.itemId)
@@ -357,23 +417,28 @@ const acceptedFactReference = async (
   itemId: string,
   factId: string,
   requestId: string
-) => {
+) => 
+{
   const fact = (await repository.listAcceptedEvidence(scope)).find((candidate) => candidate.id === factId)
   if (!fact) throw new Error("accepted fact was not found in this project")
   if (fact.supersededBy) throw new Error(`accepted fact ${factId} was superseded by ${fact.supersededBy}; cite the replacement instead`)
   const [status] = await assessAcceptedFacts([fact], options.readCurrentSource)
-  if (status.freshness !== "current") {
+  if (status.freshness !== "current") 
+{
     throw new Error(`accepted fact ${factId} is ${status.freshness}${status.reason ? `: ${status.reason}` : ""}; read ${fact.path} lines ${fact.startLine}-${fact.endLine} again`)
   }
   const { item } = await repository.getItem(scope, itemId)
-  const named = (item.criteria ?? []).some(({ verification }) => {
+  const named = (item.criteria ?? []).some(({ verification }) => 
+{
     if (verification.kind === "accepted_fact_exists") return factNamedBy(verification.identity, verification.symbol, fact) && (verification.path === undefined || verification.path === fact.path)
-    if (verification.kind === "source_location" || verification.kind === "source_range" || verification.kind === "source_fingerprint") {
+    if (verification.kind === "source_location" || verification.kind === "source_range" || verification.kind === "source_fingerprint") 
+{
       return factNamedBy(verification.identity, verification.symbol, fact) && (verification.path === undefined || verification.path === fact.path)
     }
     return false
   })
-  if (!named) {
+  if (!named) 
+{
     throw new Error(`accepted fact ${factId} is not the subject of a typed criterion of this TODO`)
   }
   const evidence = await repository.addEvidence(scope, {
@@ -392,13 +457,15 @@ export const todoWorkspaceTools = (
   scope: TodoWriteRequest,
   onChanged: () => void,
   options: TodoToolOptions = {}
-): import("./workspace").WorkspaceTools => {
+): import("./workspace").WorkspaceTools => 
+{
   const tools = todoTools(repository, scope, onChanged, options)
   return {
     tools,
     orientation: "Twinny's canonical TODO list for the current conversation is available through native TODO tools, including ordinary chats with Agent mode off. These tools write only to the current conversation's list. Another conversation's list is read-only through twinny_todo_list. Create tasks as top-level items or beneath an existing plan TODO. Mark status completed immediately when the implementing agent considers the task done, reopen with pending or in_progress if needed, and proceed to dependent tasks. Report every native TODO tool error; a retry does not erase an earlier failure.",
     instructionFiles: () => [],
-    async run(call, context) {
+    async run(call, context) 
+{
       const tool = tools.find((candidate) => candidate.name === call.name)
       if (!tool) return { output: `Unknown native TODO tool: ${call.name}`, summary: "rejected an unknown TODO tool", failed: true }
       return tool.run(call.args, context)

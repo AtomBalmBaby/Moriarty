@@ -32,7 +32,8 @@ const config = (limits: Record<string, unknown> = {}): GatewayConfig =>
   )
 
 /** Aliases answer from memory; every chat request is kept. */
-const fakeRoutes = () => {
+const fakeRoutes = () => 
+{
   const chats: ChatRequest[] = []
   const providerOf = (alias: string) => (alias === "gpt" ? "cloud" : "local")
   const routes = {
@@ -45,7 +46,8 @@ const fakeRoutes = () => {
       model: "x",
       provider: providerOf(alias),
       client: {
-        async *chat(request: ChatRequest) {
+        async *chat(request: ChatRequest) 
+{
           chats.push(request)
           yield { content: "ok" }
         },
@@ -63,19 +65,23 @@ const gateFor = (gatewayConfig: GatewayConfig, licensed = true) =>
     policyLicensed: () => licensed
   })
 
-const admitted = (admission: Admission): Ticket => {
+const admitted = (admission: Admission): Ticket => 
+{
   assert.strictEqual(admission.kind, "admitted", JSON.stringify(admission))
   return (admission as { ticket: Ticket }).ticket
 }
 
-const drain = async (stream: AsyncIterable<string>) => {
+const drain = async (stream: AsyncIterable<string>) => 
+{
   let text = ""
   for await (const piece of stream) text += piece
   return text
 }
 
-suite("Inference gate", () => {
-  test("a plugin's chat and embeddings obey the routing rules for its repository", async () => {
+suite("Inference gate", () => 
+{
+  test("a plugin's chat and embeddings obey the routing rules for its repository", async () => 
+{
     const { routes } = fakeRoutes()
     const gate = gateFor(config())
     const inference = gatewayInference({ routes: () => routes, gate: () => gate, principal: "plugin:github" })
@@ -95,7 +101,8 @@ suite("Inference gate", () => {
     assert.strictEqual(await drain(free.chat("gpt", [{ role: "user", content: "diff" }], { signal, workspace })), "ok")
   })
 
-  test("a plugin's chat gets the gateway's output cap", async () => {
+  test("a plugin's chat gets the gateway's output cap", async () => 
+{
     const { routes, chats } = fakeRoutes()
     const gate = gateFor(config({ maxOutputTokens: 256 }))
     const inference = gatewayInference({ routes: () => routes, gate: () => gate, principal: "plugin:gitlab" })
@@ -106,7 +113,8 @@ suite("Inference gate", () => {
     assert.deepStrictEqual(chats.map((chat) => chat.maxTokens), [256, 100, 256])
   })
 
-  test("one slot: the second waits and is admitted when the first finishes, the third finds the queue full", async () => {
+  test("one slot: the second waits and is admitted when the first finishes, the third finds the queue full", async () => 
+{
     const { routes } = fakeRoutes()
     const gate = gateFor(config({ maxActiveRequests: 1, queue: { maxWaiting: 1, chatWaitMs: 5_000, fimWaitMs: 5_000 } }))
     const first = admitted(await gate.admit({ principal: "alice", route: "chat", routes }))
@@ -128,7 +136,8 @@ suite("Inference gate", () => {
     assert.strictEqual(gate.active, 0)
   })
 
-  test("plugins take a slot like anyone, and are counted apart from developers", async () => {
+  test("plugins take a slot like anyone, and are counted apart from developers", async () => 
+{
     const { routes } = fakeRoutes()
     const gate = gateFor(config({ maxActiveRequests: 1, queue: { maxWaiting: 0 } }))
     const plugin = admitted(await gate.admit({ principal: "plugin:github", route: "chat", routes, background: true }))
@@ -142,7 +151,8 @@ suite("Inference gate", () => {
     now.finish()
   })
 
-  test("a caller that stops waiting leaves the queue", async () => {
+  test("a caller that stops waiting leaves the queue", async () => 
+{
     const { routes } = fakeRoutes()
     const gate = gateFor(config({ maxActiveRequests: 1, queue: { maxWaiting: 1, chatWaitMs: 5_000 } }))
     const first = admitted(await gate.admit({ principal: "alice", route: "chat", routes }))
@@ -156,7 +166,8 @@ suite("Inference gate", () => {
     admitted(await again).finish()
   })
 
-  test("the deadline aborts a ticket; closing refuses waiters and newcomers; abortAll stops the rest", async () => {
+  test("the deadline aborts a ticket; closing refuses waiters and newcomers; abortAll stops the rest", async () => 
+{
     const { routes } = fakeRoutes()
     const gatewayConfig = config({ maxActiveRequests: 1, queue: { maxWaiting: 1, chatWaitMs: 5_000 } })
     const gate = new InferenceGate({

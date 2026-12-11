@@ -19,24 +19,33 @@ const OPEN_KEY = "twinny.contextPanelOpen"
 /** Lines of a chunk shown before "show all". */
 const PREVIEW_LINES = 4
 
-const readOpen = (): boolean => {
-  try {
+const readOpen = (): boolean => 
+{
+  try 
+{
     return localStorage.getItem(OPEN_KEY) === "1"
-  } catch {
+  }
+ catch 
+{
     return false
   }
 }
 
-const writeOpen = (open: boolean) => {
-  try {
+const writeOpen = (open: boolean) => 
+{
+  try 
+{
     localStorage.setItem(OPEN_KEY, open ? "1" : "0")
-  } catch {
+  }
+ catch 
+{
     // A webview without storage just forgets the preference.
   }
 }
 
 /** `src/a/b.ts` as its directory and its name, so the name can stand out. */
-const splitPath = (path: string): [string, string] => {
+const splitPath = (path: string): [string, string] => 
+{
   const at = path.lastIndexOf("/")
   return at === -1 ? ["", path] : [path.slice(0, at + 1), path.slice(at + 1)]
 }
@@ -52,7 +61,8 @@ const formatSeconds = (ms: number) =>
   ms < 950 ? `${Math.max(ms, 1)}ms` : `${(ms / 1000).toFixed(1)}s`
 
 /** Strips a common indent so a preview of a method body is not all margin. */
-const dedent = (lines: string[]): string[] => {
+const dedent = (lines: string[]): string[] => 
+{
   const indents = lines
     .filter((line) => line.trim())
     .map((line) => line.match(/^\s*/)?.[0].length ?? 0)
@@ -73,11 +83,13 @@ interface HitRowProps {
   best: boolean
 }
 
-const HitRow = ({ hit, best }: HitRowProps) => {
+const HitRow = ({ hit, best }: HitRowProps) => 
+{
   const { t } = useTranslation()
   const [showAll, setShowAll] = useState(false)
   const [dir, name] = splitPath(hit.path)
-  const lines = useMemo(() => {
+  const lines = useMemo(() => 
+{
     const all = hit.content.replace(/\s+$/, "").split("\n")
     // Leading blank lines say nothing about the chunk.
     const first = all.findIndex((line) => line.trim())
@@ -137,7 +149,8 @@ const HitRow = ({ hit, best }: HitRowProps) => {
 }
 
 /** A hairline meter and the number: how sure the reranker was. */
-const Score = ({ score }: { score: number }) => {
+const Score = ({ score }: { score: number }) => 
+{
   const { t } = useTranslation()
   const level = score >= 0.5 ? "high" : score >= 0.2 ? "mid" : "low"
   return (
@@ -156,7 +169,8 @@ const Score = ({ score }: { score: number }) => {
   )
 }
 
-const NearMissRow = ({ hit }: { hit: WorkspaceNearMiss }) => {
+const NearMissRow = ({ hit }: { hit: WorkspaceNearMiss }) => 
+{
   const { t } = useTranslation()
   const [dir, name] = splitPath(hit.path)
   const range = lineRange(hit.startLine, hit.endLine)
@@ -194,21 +208,26 @@ interface WorkspaceContextProps {
  * Collapsed by default so a chat with the index on stays a chat; the open
  * state is remembered so someone who wants to see sources always does.
  */
-export const WorkspaceContext = ({ report }: WorkspaceContextProps) => {
+export const WorkspaceContext = ({ report }: WorkspaceContextProps) => 
+{
   const { t } = useTranslation()
   const [open, setOpen] = useState(readOpen)
 
   // Another panel toggling keeps this one in step.
-  useEffect(() => {
-    const sync = (event: StorageEvent) => {
+  useEffect(() => 
+{
+    const sync = (event: StorageEvent) => 
+{
       if (event.key === OPEN_KEY) setOpen(readOpen())
     }
     window.addEventListener("storage", sync)
     return () => window.removeEventListener("storage", sync)
   }, [])
 
-  const toggle = useCallback(() => {
-    setOpen((current) => {
+  const toggle = useCallback(() => 
+{
+    setOpen((current) => 
+{
       writeOpen(!current)
       return !current
     })
@@ -218,8 +237,10 @@ export const WorkspaceContext = ({ report }: WorkspaceContextProps) => {
 
   const finished = isSearchFinished(report)
   const files = new Set(report.hits.map((hit) => hit.path)).size
-  const summary = (() => {
-    switch (report.stage) {
+  const summary = (() => 
+{
+    switch (report.stage) 
+{
       case "unavailable":
         return t("workspace-context-unavailable")
       case "embedding":

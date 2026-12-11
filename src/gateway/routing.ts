@@ -3,7 +3,8 @@
  * workspace, matched by a glob on the workspace name the extension sends.
  */
 /** A `*` glob against a name, case-insensitive; `*` alone or an empty pattern matches everything. */
-export const globMatch = (pattern: string, value: string): boolean => {
+export const globMatch = (pattern: string, value: string): boolean => 
+{
   const source = `^${pattern
     .split("*")
     .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
@@ -29,7 +30,8 @@ export const refuseByRouting = (
   workspace: string | undefined,
   alias: string,
   hosted: boolean
-): string | undefined => {
+): string | undefined => 
+{
   if (!rules?.length || !workspace) return undefined
   const rule = rules.find((entry) => globMatch(entry.workspace, workspace))
   if (!rule) return undefined

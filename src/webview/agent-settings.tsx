@@ -7,13 +7,12 @@ import type { AgentProfileSummary, AgentSelection, AgentStartupSelection } from 
 import { AGENT_STARTUP_SELECTION_SETTING, normalizeAgentStartupSelection } from "../common/agents";
 import { AGENT_STEP_PRESETS, DEFAULT_AGENT_STEPS, EVENT_NAME, GLOBAL_STORAGE_KEY } from "../common/constants"
 import {
-  FEEDBACK_ENABLED_KEY,
   PROMPT_COMPILER_ENABLED_KEY,
   PROMPT_COMPILER_INSTRUCTIONS_FILE_KEY,
   PROMPT_COMPILER_INSTRUCTIONS_MODE_KEY,
   PROMPT_COMPILER_MAX_TURNS_KEY,
   PROMPT_COMPILER_TRACE_KEY
-} from "../common/feedback-settings"
+} from "../common/role-settings"
 import type { AgentRegistryRequest, PromptInstructionSnapshot, PromptInstructionsResponse } from "../common/messaging/protocol"
 import type { TeamAgentPolicy } from "../common/team"
 
@@ -40,16 +39,19 @@ const stepChoices = (current: number) =>
  * settings; the panel shows a change at once rather than waiting for the
  * round trip.
  */
-const useSetting = <T,>(key: string, fallback: T): [T, (value: T) => void] => {
+const useSetting = <T,>(key: string, fallback: T): [T, (value: T) => void] => 
+{
   const [value, setValue] = useState<T>(fallback)
-  useEffect(() => {
+  useEffect(() => 
+{
     bridge
       .request(EVENT_NAME.twinnyGetConfigValue, { key })
       .then((answer) => answer?.value !== undefined && setValue(answer.value as T))
       .catch(() => undefined)
   }, [key])
   const write = useCallback(
-    (next: T) => {
+    (next: T) => 
+{
       setValue(next)
       emit(EVENT_NAME.twinnySetConfigValue, { key, value: next })
     },
@@ -104,6 +106,14 @@ const NumberSetting = ({
       <span className={styles.unit}>{unit}</span>
     </span>
   </label>
+ )
+
+const RangeSetting = ({ label, value, min, max, step, title, onChange }: { label: string; value: number; min: number; max: number; step: number; title: string; onChange: (value: number) => void }) => (
+  <label className={styles.row} aria-label={label}>
+    <span className={styles.label} title={title}>{label}</span>
+    <input type="range" min={min} max={max} step={step} value={value} aria-label={label} title={title} onChange={(event) => onChange(Number(event.target.value))} />
+    <span className={styles.unit}>{value}%</span>
+  </label>
 )
 
 const Choices = <T extends string | number>({
@@ -147,7 +157,8 @@ interface AgentSettingsConfig extends Record<string, unknown> {
 const isSettingsRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value)
 
-const AgentRegistryPanel = () => {
+const AgentRegistryPanel = () => 
+{
   const [options, setOptions] = useState<AgentSettingsConfig>({ autoDiscover: true, searchPaths: [], excludedPaths: [] })
   const [startupSelection, setStartupSelection] = useState<AgentStartupSelection>("default")
   const [startupBusy, setStartupBusy] = useState(false)
@@ -161,7 +172,8 @@ const AgentRegistryPanel = () => {
   const [busy, setBusy] = useState(false)
   const configUpdateObserved = useRef(false)
 
-  const applyConfig = useCallback((value: unknown) => {
+  const applyConfig = useCallback((value: unknown) => 
+{
     const settings = isSettingsRecord(value) ? value : {}
     const searchPaths = Array.isArray(settings.searchPaths)
       ? settings.searchPaths.filter((entry): entry is string => typeof entry === "string")
@@ -178,8 +190,10 @@ const AgentRegistryPanel = () => {
     setExcludedPathsDraft(excludedPaths.join("\n"))
   }, [])
 
-  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => {
-    if (key === AGENT_STARTUP_SELECTION_SETTING) {
+  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => 
+{
+    if (key === AGENT_STARTUP_SELECTION_SETTING) 
+{
       setStartupSelection(normalizeAgentStartupSelection(value))
       return
     }
@@ -188,75 +202,111 @@ const AgentRegistryPanel = () => {
     applyConfig(value)
   })
 
-  const perform = useCallback(async (request: AgentRegistryRequest) => {
+  const perform = useCallback(async (request: AgentRegistryRequest) => 
+{
     setBusy(true)
     setError("")
-    try {
+    try 
+{
       setAgents(await bridge.request(EVENT_NAME.twinnyAgentRegistry, request))
-    } catch (reason) {
+    }
+ catch (reason) 
+{
       setError(reason instanceof Error ? reason.message : String(reason))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }, [])
 
-  useEffect(() => { void perform({ action: "list" }) }, [perform])
+  useEffect(() => 
+{
+ void perform({ action: "list" }) 
+}, [perform])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
     bridge.request(EVENT_NAME.twinnyGetConfigValue, { key: "agents" })
-      .then(({ value }) => {
+      .then(({ value }) => 
+{
         if (cancelled || configUpdateObserved.current) return
         applyConfig(value)
       })
-      .catch((reason) => {
+      .catch((reason) => 
+{
         if (!cancelled) setError(`Could not load agent settings: ${reason instanceof Error ? reason.message : String(reason)}`)
       })
-    return () => { cancelled = true }
+    return () => 
+{
+ cancelled = true 
+}
   }, [applyConfig])
 
-  useEffect(() => {
+  useEffect(() => 
+{
     let cancelled = false
     bridge.request(EVENT_NAME.twinnyGetConfigValue, { key: AGENT_STARTUP_SELECTION_SETTING })
-      .then(({ value }) => {
+      .then(({ value }) => 
+{
         if (!cancelled) setStartupSelection(normalizeAgentStartupSelection(value))
       })
-      .catch((reason) => {
+      .catch((reason) => 
+{
         if (!cancelled) setError(`Could not load agent settings: ${reason instanceof Error ? reason.message : String(reason)}`)
       })
-    return () => { cancelled = true }
+    return () => 
+{
+ cancelled = true 
+}
   }, [])
 
-  const updateStartupSelection = useCallback(async (next: AgentStartupSelection) => {
+  const updateStartupSelection = useCallback(async (next: AgentStartupSelection) => 
+{
     setStartupBusy(true)
     setError("")
-    try {
+    try 
+{
       await bridge.request(EVENT_NAME.twinnySetConfigValue, { key: AGENT_STARTUP_SELECTION_SETTING, value: next })
       setStartupSelection(next)
-    } catch (reason) {
+    }
+ catch (reason) 
+{
       setError(`Could not save agent settings: ${reason instanceof Error ? reason.message : String(reason)}`)
-    } finally {
+    }
+ finally 
+{
       setStartupBusy(false)
     }
   }, [])
 
-  const updateOptions = useCallback(async (patch: Partial<AgentSettingsConfig>) => {
+  const updateOptions = useCallback(async (patch: Partial<AgentSettingsConfig>) => 
+{
     setSettingsBusy(true)
     setError("")
-    try {
+    try 
+{
       const { value } = await bridge.request(EVENT_NAME.twinnyGetConfigValue, { key: "agents" })
       const settings = isSettingsRecord(value) ? value : {}
       const next = { ...settings, ...patch }
       await bridge.request(EVENT_NAME.twinnySetConfigValue, { key: "agents", value: next })
       setOptions((current) => ({ ...current, ...patch }))
-      try {
+      try 
+{
         setAgents(await bridge.request(EVENT_NAME.twinnyAgentRegistry, { action: "refresh" }))
-      } catch (reason) {
+      }
+ catch (reason) 
+{
         setError(`Settings saved, but profiles could not be refreshed: ${reason instanceof Error ? reason.message : String(reason)}`)
       }
-    } catch (reason) {
+    }
+ catch (reason) 
+{
       setError(`Could not save agent settings: ${reason instanceof Error ? reason.message : String(reason)}`)
-    } finally {
+    }
+ finally 
+{
       setSettingsBusy(false)
     }
   }, [])
@@ -324,10 +374,16 @@ const AgentRegistryPanel = () => {
       </div>
       <div className={styles.agentAddForm}>
         <input className={styles.agentInput} aria-label="Agent file path" placeholder="path/to/profile.agent.md" value={path} onChange={(event) => setPath(event.target.value)} />
-        <button type="button" className={styles.choice} disabled={busy || !path.trim()} onClick={() => { void perform({ action: "add", path: path.trim(), ...(name.trim() ? { name: name.trim() } : {}) }); setPath("") }}>Register path</button>
+        <button type="button" className={styles.choice} disabled={busy || !path.trim()} onClick={() => 
+{
+ void perform({ action: "add", path: path.trim(), ...(name.trim() ? { name: name.trim() } : {}) }); setPath("") 
+}}>Register path</button>
         <button type="button" className={styles.choice} disabled={busy} onClick={() => void perform({ action: "pick" })}>Choose file…</button>
         <input className={styles.agentInput} aria-label="Agent display name" placeholder="Agent name" value={name} onChange={(event) => setName(event.target.value)} />
-        <button type="button" className={styles.choice} disabled={busy || !name.trim()} onClick={() => { void perform({ action: "create", name: name.trim() }); setName("") }}>Create new</button>
+        <button type="button" className={styles.choice} disabled={busy || !name.trim()} onClick={() => 
+{
+ void perform({ action: "create", name: name.trim() }); setName("") 
+}}>Create new</button>
       </div>
       {error && <div className={styles.agentError} role="alert">{error}</div>}
       {!agents.length && !busy && <div className={styles.agentStatus}>No registered or discovered agent profiles.</div>}
@@ -360,68 +416,94 @@ const promptConfigKeys = {
   intent: { mode: PROMPT_COMPILER_INSTRUCTIONS_MODE_KEY, file: PROMPT_COMPILER_INSTRUCTIONS_FILE_KEY }
 } as const
 
-const PromptInstructionsPanel = ({ agentSelection }: { agentSelection: AgentSelection }) => {
+const PromptInstructionsPanel = ({ agentSelection }: { agentSelection: AgentSelection }) => 
+{
   const [inspection, setInspection] = useState<PromptInstructionsResponse>()
   const [previewRoute, setPreviewRoute] = useState<PromptRoute>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const reloadSequence = useRef(0)
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async () => 
+{
     const sequence = ++reloadSequence.current
     setBusy(true)
     setError("")
-    try {
+    try 
+{
       const result = await bridge.request(EVENT_NAME.twinnyPromptInstructions, { action: "inspect", agentSelection })
       if (sequence === reloadSequence.current) setInspection(result)
-    } catch (reason) {
+    }
+ catch (reason) 
+{
       if (sequence === reloadSequence.current) setError("Could not load prompt instructions: " + (reason instanceof Error ? reason.message : String(reason)))
-    } finally {
+    }
+ finally 
+{
       if (sequence === reloadSequence.current) setBusy(false)
     }
   }, [agentSelection])
 
-  useEffect(() => { void reload() }, [reload])
-  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key }) => {
+  useEffect(() => 
+{
+ void reload() 
+}, [reload])
+  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key }) => 
+{
     if (Object.values(promptConfigKeys).some((route) => key === route.mode || key === route.file)) void reload()
   })
 
-  const save = useCallback(async (key: string, value: unknown) => {
+  const save = useCallback(async (key: string, value: unknown) => 
+{
     setBusy(true)
     setError("")
-    try {
+    try 
+{
       await bridge.request(EVENT_NAME.twinnySetConfigValue, { key, value })
       await reload()
-    } catch (reason) {
+    }
+ catch (reason) 
+{
       setError("Could not save prompt settings: " + (reason instanceof Error ? reason.message : String(reason)))
       setBusy(false)
     }
   }, [reload])
 
-  const pick = useCallback(async (route: PromptRoute) => {
+  const pick = useCallback(async (route: PromptRoute) => 
+{
     setBusy(true)
     setError("")
-    try {
+    try 
+{
       const result = await bridge.request(EVENT_NAME.twinnyPromptInstructions, { action: "pick", route })
-      if (result.selectedFile) {
+      if (result.selectedFile) 
+{
         await bridge.request(EVENT_NAME.twinnySetConfigValue, { key: promptConfigKeys[route].file, value: result.selectedFile })
         await bridge.request(EVENT_NAME.twinnySetConfigValue, { key: promptConfigKeys[route].mode, value: "custom" })
       }
       await reload()
-    } catch (reason) {
+    }
+ catch (reason) 
+{
       setError("Could not select the Markdown file: " + (reason instanceof Error ? reason.message : String(reason)))
       setBusy(false)
     }
   }, [reload])
 
-  const open = useCallback(async (route: PromptRoute) => {
+  const open = useCallback(async (route: PromptRoute) => 
+{
     setBusy(true)
     setError("")
-    try {
+    try 
+{
       await bridge.request(EVENT_NAME.twinnyPromptInstructions, { action: "open", route })
-    } catch (reason) {
+    }
+ catch (reason) 
+{
       setError("Could not open the Markdown file: " + (reason instanceof Error ? reason.message : String(reason)))
-    } finally {
+    }
+ finally 
+{
       setBusy(false)
     }
   }, [])
@@ -462,7 +544,10 @@ const PromptInstructionsPanel = ({ agentSelection }: { agentSelection: AgentSele
       </label>
       <div className={styles.promptActions}>
         <button type="button" className={styles.choice} disabled={busy} onClick={() => void reload()}>Refresh Preview</button>
-        <button type="button" className={styles.choice} disabled={busy} onClick={() => { setPreviewRoute(route); void reload() }}>Preview Effective Prompt</button>
+        <button type="button" className={styles.choice} disabled={busy} onClick={() => 
+{
+ setPreviewRoute(route); void reload() 
+}}>Preview Effective Prompt</button>
         <button type="button" className={styles.choice} disabled={busy || snapshot?.mode === "default"} onClick={() => void save(promptConfigKeys[route].mode, "default")}>Restore Default</button>
       </div>
       {previewRoute === route && inspection && (
@@ -506,7 +591,8 @@ interface AgentSettingsProps {
  * back to their settings; a rule the team sets shows, and cannot be
  * loosened here.
  */
-export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onClose, agentSelection }: AgentSettingsProps) => {
+export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onClose, agentSelection }: AgentSettingsProps) => 
+{
   const { t } = useTranslation()
   const panel = useRef<HTMLDivElement>(null)
   const [edits, setEdits] = useSetting<string>("chatToolsEdits", "apply")
@@ -515,7 +601,9 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
   const [maxSteps, setMaxSteps] = useSetting<number>("chatToolsMaxSteps", DEFAULT_AGENT_STEPS)
   const [maxReadLines, setMaxReadLines] = useSetting<number>("chatToolsMaxReadLines", 1000)
   const [maxResultChars, setMaxResultChars] = useSetting<number>("chatToolsMaxResultChars", 100000)
-  const [feedbackEnabled, setFeedbackEnabled] = useSetting<boolean>(FEEDBACK_ENABLED_KEY, true)
+  const [autoPruning, setAutoPruning] = useSetting<boolean>("chatContextAutoPruning", true)
+  const [maxUtilization, setMaxUtilization] = useSetting<number>("chatContextMaxUtilization", 80)
+  const [pruneStrategy, setPruneStrategy] = useSetting<string>("chatContextPruneStrategy", "two-tier")
   const [promptCompilerEnabled, setPromptCompilerEnabled] = useSetting<boolean>(PROMPT_COMPILER_ENABLED_KEY, false)
   const [promptCompilerMaxTurns, setPromptCompilerMaxTurns] = useSetting<number>(PROMPT_COMPILER_MAX_TURNS_KEY, 3)
   const [promptCompilerTrace, setPromptCompilerTrace] = useSetting<boolean>(PROMPT_COMPILER_TRACE_KEY, false)
@@ -532,28 +620,33 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
   const servers = Object.keys(mcpServers ?? {}).length
 
   // Escape or a click elsewhere puts it away.
-  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => {
-    if (key === FEEDBACK_ENABLED_KEY && typeof value === "boolean") setFeedbackEnabled(value)
+  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => 
+{
     if (key === PROMPT_COMPILER_ENABLED_KEY && typeof value === "boolean") setPromptCompilerEnabled(value)
     if (key === PROMPT_COMPILER_TRACE_KEY && typeof value === "boolean") setPromptCompilerTrace(value)
-    if (key === "mcpNeverAskAgain" && typeof value === "boolean") {
+    if (key === "mcpNeverAskAgain" && typeof value === "boolean") 
+{
       setMcpNeverAskAgain(value)
     }
   })
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
+  useEffect(() => 
+{
+    const onKey = (event: KeyboardEvent) => 
+{
       if (event.key !== "Escape") return
       event.stopPropagation()
       onClose()
     }
-    const onPointer = (event: MouseEvent) => {
+    const onPointer = (event: MouseEvent) => 
+{
       const target = event.target as HTMLElement | null
       if (!panel.current?.contains(target) && !target?.closest("[data-agent-picker]")) onClose()
     }
     window.addEventListener("keydown", onKey, true)
     window.addEventListener("mousedown", onPointer)
-    return () => {
+    return () => 
+{
       window.removeEventListener("keydown", onKey, true)
       window.removeEventListener("mousedown", onPointer)
     }
@@ -565,8 +658,10 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
   const kept = always?.length ?? 0
   const keptMcp = alwaysMcp?.length ?? 0
 
-  const chooseCommands = (mode: string) => {
-    if (mode === "off") {
+  const chooseCommands = (mode: string) => 
+{
+    if (mode === "off") 
+{
       setCommands("off")
       return
     }
@@ -588,15 +683,6 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
         <summary>Agents</summary>
         <AgentRegistryPanel />
       </details>
-      <label className={styles.row}>
-        <span className={styles.label}>Feedback</span>
-        <input
-          type="checkbox"
-          checked={feedbackEnabled}
-          title="Plan TODOs for agent tasks, track their progress and evaluate completion. Independent of the Prompt Compiler."
-          onChange={(event) => setFeedbackEnabled(event.target.checked)}
-        />
-      </label>
       <label className={styles.row}>
         <span className={styles.label}>Prompt Compiler</span>
         <input
@@ -695,6 +781,12 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
           title: t("agent-settings-steps-title", { count: steps })
         }))}
       />
+      <label className={styles.row}>
+        <span className={styles.label} title={t("agent-settings-pruning-title")}>{t("agent-settings-pruning")}</span>
+        <input type="checkbox" checked={autoPruning} onChange={(event) => setAutoPruning(event.target.checked)} />
+      </label>
+      <RangeSetting label={t("agent-settings-max-utilization")} title={t("agent-settings-max-utilization-title")} value={maxUtilization} min={40} max={95} step={5} onChange={setMaxUtilization} />
+      <Choices label={t("agent-settings-strategy")} value={pruneStrategy} onChange={setPruneStrategy} choices={[{ value: "two-tier", label: t("agent-settings-strategy-two-tier") }, { value: "stale-first", label: t("agent-settings-strategy-stale-first") }]} />
       <NumberSetting
         label={t("agent-settings-read-lines")}
         value={maxReadLines}
@@ -750,7 +842,8 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
           <button
             type="button"
             className={styles.link}
-            onClick={() => {
+            onClick={() => 
+{
               if (kept) setAlways([])
               if (keptMcp) setAlwaysMcp([])
             }}
