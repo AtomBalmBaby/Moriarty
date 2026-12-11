@@ -72,10 +72,13 @@ import { currentProjectTodoStorage } from "./extension/todos/project-storage"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, PROJECT_FINGERPRINT, TodoRepository } from "./extension/todos/repository"
 import { closeTodoDatabases, prepareProjectTodoStorage } from "./extension/todos/sqlite"
 import { ContentHashAlgorithm, isContentHashAlgorithm, setContentHashAlgorithmProvider } from "./extension/tools/fingerprint"
+import { UiFrameworkAgentBench } from "./extension/ui-framework/agent-bench"
 import { uiFrameworkPipeline } from "./extension/ui-framework/pipeline-hub"
 import { defaultSessionJournalDirectory, WidgetZeroSessionJournal } from "./extension/ui-framework/session-journal"
+import { UiFrameworkWidgetRegistry } from "./extension/ui-framework/widget-registry"
+import { UiFrameworkWidgetRuntime } from "./extension/ui-framework/widget-runtime"
 import { delayExecution } from "./extension/utils"
-import { shouldAutoloadMoriartyUiLab,UiLabProvider } from "./extension/webview/lab"
+import { shouldAutoloadMoriartyUiLab, UiLabProvider } from "./extension/webview/lab"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
 import { WorkspaceIntelligenceIndex } from "./extension/workspace-index"
@@ -266,6 +269,10 @@ async function activateInner(context: ExtensionContext)
     databaseDirectory: journalDirectory,
     workSessionId: "moriarty-live-session"
   })
+  const agentBenchRegistry = new UiFrameworkWidgetRegistry()
+  agentBenchRegistry.registerInstance({ id: "moriarty-agent-bench", typeId: "widget-one", workSessionId: "moriarty-live-session", parameters: {} })
+  const agentBenchRuntime = new UiFrameworkWidgetRuntime(widgetZeroJournal, agentBenchRegistry)
+  const agentBench = new UiFrameworkAgentBench(widgetZeroJournal, agentBenchRuntime)
   context.subscriptions.push(widgetZeroJournal)
   void migrateIntentSettings().catch((error) => logger.warn("Intent settings migration failed: " + messageOf(error)))
   const store = new ProviderStore(context)
@@ -365,7 +372,7 @@ async function activateInner(context: ExtensionContext)
     teamPlugins,
     workspaceSearchIndex
   )
-  const uiLabProvider = new UiLabProvider(context)
+  const uiLabProvider = new UiLabProvider(context, agentBench)
   if (shouldAutoloadMoriartyUiLab()) 
 {
     void Promise.resolve().then(() => uiLabProvider.createOrShow())
@@ -864,6 +871,9 @@ async function activateInner(context: ExtensionContext)
     // Kept alive while hidden, so a draft, a reply still streaming and the
     // scroll position survive switching to another view.
     window.registerWebviewViewProvider("twinny.sidebar", sidebarProvider, {
+      webviewOptions: { retainContextWhenHidden: true }
+    }),
+    window.registerWebviewViewProvider("moriarty.agentBench", uiLabProvider, {
       webviewOptions: { retainContextWhenHidden: true }
     }),
     window.onDidChangeTextEditorSelection(() => 

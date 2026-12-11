@@ -5,10 +5,14 @@ import * as vscode from "vscode"
 import { EVENT_NAME } from "../../common/constants"
 import { CONVERSATION_STORAGE_KEY } from "../../common/constants/storage"
 import { logger } from "../../common/logger"
+import type { UiLabPresentationState } from "../../common/messaging/protocol"
+import type { UiFrameworkSource } from "../../common/ui-framework/pipeline"
 import type { Conversation } from "../../common/types"
+import { UiFrameworkAgentBench } from "../ui-framework/agent-bench"
 import { redactLiveObservationPayload } from "../live-observation"
 import { liveObservationHub } from "../live-observation-hub"
 import { ExtensionBridge } from "../messaging/bridge"
+import { syntheticWorkloadGenerator } from "../synthetic-workload"
 import { getNonce } from "../utils"
 
 export const MORIARTY_PLAYGROUND_AUTOLOAD_SETTING = "moriarty.playground.autoload"
@@ -22,9 +26,11 @@ export class UiLabProvider
   private _panel?: vscode.WebviewPanel
   private _bridge?: ExtensionBridge
   private _unsubscribe?: () => void
-
-  public constructor(private readonly _context: vscode.ExtensionContext) 
-{
+  private _benchHostRelease?: () => void
+  private readonly _benchInstanceId = "moriarty-agent-bench"
+  private readonly _bench?: UiFrameworkAgentBench
+  public constructor(private readonly _context: vscode.ExtensionContext, bench?: UiFrameworkAgentBench) {
+    this._bench = bench
     liveObservationHub.configureReplayStorage(_context)
   }
 
@@ -48,6 +54,7 @@ export class UiLabProvider
     )
 
     this._panel.webview.html = this.getHtml(this._panel.webview)
+    this.acquireBenchHost()
     this._bridge = new ExtensionBridge(this._panel.webview)
     this._bridge.handle(EVENT_NAME.twinnyUiLabReady, () => liveObservationHub.snapshot())
     this._bridge.handle(EVENT_NAME.twinnyUiLabGetUnfiltered, () =>
@@ -176,18 +183,92 @@ export class UiLabProvider
     })
     this._unsubscribe = liveObservationHub.subscribe(this._bridge)
 
+    this._bridge.handle(EVENT_NAME.twinnyUiLabGetSyntheticScenarios, () =>
+      syntheticWorkloadGenerator.scenarios())
+    this._bridge.handle(EVENT_NAME.twinnyUiLabGenerateSynthetic, (config) =>
+      syntheticWorkloadGenerator.generate(config))
+    this._bridge.handle(EVENT_NAME.twinnyUiLabGetSyntheticFixtures, () =>
+      syntheticWorkloadGenerator.fixtureSummaries())
+    this._bridge.handle(EVENT_NAME.twinnyUiLabGetSyntheticFixture, (id) =>
+      syntheticWorkloadGenerator.fixtureById(id))
+    this._bridge.handle(EVENT_NAME.twinnyUiLabClearSynthetic, () =>
+      ({ cleared: syntheticWorkloadGenerator.clear() }))
+    this._bridge.handle(EVENT_NAME.twinnyUiLabGetPosition, () =>
+      vscode.workspace.getConfiguration("moriarty").get<"panel" | "editor">("playground.position", "panel"))
+    this._bridge.handle(EVENT_NAME.twinnyUiLabSetPosition, (position) => {
+      const normalized = position === "editor" ? "editor" : "panel"
+      void vscode.workspace.getConfiguration("moriarty").update(
+        "playground.position", normalized, vscode.ConfigurationTarget.Global)
+      return normalized
+    })
+    this._bridge.handle(EVENT_NAME.twinnyUiLabGetPresentationState, () =>
+      this.getPresentationState())
+    this._bridge.handle(EVENT_NAME.twinnyUiLabSetPresentationState, (state) =>
+      this.setPresentationState(state))
+    this._bridge.handle(EVENT_NAME.twinnyUiFrameworkGetSnapshot, (request) =>
+      this.getFrameworkSnapshot(request?.source))
     this._panel.onDidDispose(
-      () => 
-{
+      () => {
         this._unsubscribe?.()
         this._unsubscribe = undefined
         this._bridge?.dispose()
         this._bridge = undefined
         this._panel = undefined
+        this.releaseBenchHost()
       },
       null,
       this._context.subscriptions
     )
+  }
+
+  public resolveWebviewView(view: vscode.WebviewView): void {
+    view.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [this._context.extensionUri]
+    }
+    view.webview.html = this.getHtml(view.webview)
+    const bridge = new ExtensionBridge(view.webview)
+    this.acquireBenchHost()
+    bridge.handle(EVENT_NAME.twinnyUiLabReady, () => liveObservationHub.snapshot())
+    bridge.handle(EVENT_NAME.twinnyUiLabGetUnfiltered, () => liveObservationHub.unfilteredSnapshot())
+    bridge.handle(EVENT_NAME.twinnyUiLabGetSyntheticScenarios, () => syntheticWorkloadGenerator.scenarios())
+    bridge.handle(EVENT_NAME.twinnyUiLabGenerateSynthetic, (config) => syntheticWorkloadGenerator.generate(config))
+    bridge.handle(EVENT_NAME.twinnyUiLabGetSyntheticFixtures, () => syntheticWorkloadGenerator.fixtureSummaries())
+    bridge.handle(EVENT_NAME.twinnyUiLabGetSyntheticFixture, (id) => syntheticWorkloadGenerator.fixtureById(id))
+    bridge.handle(EVENT_NAME.twinnyUiLabGetPosition, () =>
+      vscode.workspace.getConfiguration("moriarty").get<"panel" | "editor">("playground.position", "panel"))
+    bridge.handle(EVENT_NAME.twinnyUiLabGetPresentationState, () => this.getPresentationState())
+    bridge.handle(EVENT_NAME.twinnyUiLabSetPresentationState, (state) => this.setPresentationState(state))
+    bridge.handle(EVENT_NAME.twinnyUiFrameworkGetSnapshot, (request) =>
+      this.getFrameworkSnapshot(request?.source))
+    const unsubscribe = liveObservationHub.subscribe(bridge)
+    view.onDidDispose(() => {
+      unsubscribe()
+      bridge.dispose()
+      this.releaseBenchHost()
+    })
+  }
+
+  private getPresentationState(): UiLabPresentationState {
+    return this._context.globalState.get<UiLabPresentationState>(
+      "moriarty.uiLab.presentationState") ?? {}
+  }
+  private setPresentationState(state: UiLabPresentationState): void {
+    const next = { ...state }
+    this._bench?.setPresentation(next)
+    void this._context.globalState.update(
+      "moriarty.uiLab.presentationState", next)
+  }
+  private acquireBenchHost(): void {
+    if (!this._bench || this._benchHostRelease) return
+    this._benchHostRelease = this._bench.acquireHost(this._benchInstanceId)
+  }
+  private getFrameworkSnapshot(source: UiFrameworkSource = "live") {
+    return this._bench?.view(source, 10_000).events ?? []
+  }
+  private releaseBenchHost(): void {
+    this._benchHostRelease?.()
+    this._benchHostRelease = undefined
   }
 
   private getConversations(): Record<string, Conversation> 
