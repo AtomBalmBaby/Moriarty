@@ -1181,17 +1181,17 @@ test("webview payload diagnostics aggregate repeated payload types", () =>
 
 test("ToolSteps suppresses duplicate unchanged snapshots", () => 
 {
-  // Pin the clock so two identical finish calls stamp the same endedAtMs and the snapshot deduplication is
-  // exercised deterministically; without this the assertion depends on both calls landing in one millisecond,
-  // which full-suite parallel load can straddle. This makes the test stricter, not weaker.
+  // Advance the clock between two identical finish calls: a redundant finish must keep the original completion
+  // timestamp and emit no new snapshot. This exercises real idempotency deterministically under any load.
+  let now = 1_700_000_000_000
   const realNow = Date.now
-  Date.now = () => 1_700_000_000_000
+  Date.now = () => now
   try
 {
   let emissions = 0
-  const steps = new ToolSteps(() => 
+  const steps = new ToolSteps(() =>
 {
-   emissions++ 
+   emissions++
  })
   steps.start({ id: "0.0", name: "read_file", args: { path: "src/a.ts" } })
   assert.equal(emissions, 1)
@@ -1206,8 +1206,12 @@ test("ToolSteps suppresses duplicate unchanged snapshots", () =>
   }
   steps.finish(finish)
   assert.equal(emissions, 2)
+  const endedAtMs = steps.steps[0].endedAtMs
+  assert.ok(typeof endedAtMs === "number" && endedAtMs > 0)
+  now += 5_000
   steps.finish(finish)
-  assert.equal(emissions, 2, "an unchanged finish is suppressed even when the clock is pinned")
+  assert.equal(emissions, 2, "an unchanged finish emits nothing even when the clock has advanced")
+  assert.equal(steps.steps[0].endedAtMs, endedAtMs, "a redundant finish keeps the original completion timestamp")
   }
  finally
 {
