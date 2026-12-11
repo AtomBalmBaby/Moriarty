@@ -12,6 +12,7 @@ import {
   FIM_TEMPLATE_FORMAT,
   OPEN_AI_COMPATIBLE_PROVIDERS
 } from "./constants"
+import { normalizeReasoningBudget } from "./reasoning-budget"
 import { TwinnyProvider } from "./types"
 
 export type ProviderType = "chat" | "intent" | "fim" | "embedding"
@@ -59,6 +60,35 @@ export const isCopilotProvider = (provider: string) =>
 
 export const isOpenAICompatibleProvider = (provider: string) =>
   (Object.values(OPEN_AI_COMPATIBLE_PROVIDERS) as string[]).includes(provider)
+
+/**
+ * Strata: an OpenAI-style server that is asked for an explicit reasoning token
+ * budget. It can be configured directly as OpenAI-compatible or through the
+ * llama.cpp provider, and is recognised by its usual port or by its name.
+ */
+export const isStrataProvider = (provider: TwinnyProvider): boolean =>
+{
+  if (
+    provider.provider !== API_PROVIDERS.LlamaCpp &&
+    !isOpenAICompatibleProvider(provider.provider)
+  )
+  {
+    return false
+  }
+  return (
+    provider.apiPort === 8081 ||
+    /strata/i.test(provider.label ?? "") ||
+    /strata/i.test(provider.apiHostname ?? "")
+  )
+}
+
+/**
+ * Whether the provider is asked how many tokens the model may think for, as a
+ * count. Those providers take a reasoning budget rather than a reasoning
+ * effort, so their reasoning picker offers the budget ladder instead.
+ */
+export const supportsReasoningTokenBudget = (provider: TwinnyProvider): boolean =>
+  isStrataProvider(provider)
 
 /**
  * A paired device. Requests still go to an address (the extension's local
@@ -378,14 +408,29 @@ export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider =>
       (input as TwinnyProvider & { copilotAutoLowestCost?: unknown }).copilotAutoLowestCost === true
   }
 
-  if (supportsReasoningEffort(providerName)) 
-{
+  if (supportsReasoningTokenBudget(input))
+  {
+    // This provider is asked for a token count, not an effort word, so the
+    // reasoning picker's budget is what is kept and no effort is saved beside
+    // it. Explicit Auto means no budget is asked for and the server decides.
+    if (input.reasoningEffortAuto === true)
+    {
+      normalized.reasoningEffortAuto = true
+    }
+    else
+    {
+      const budget = normalizeReasoningBudget(input.reasoningBudgetTokens)
+      if (budget !== undefined) normalized.reasoningBudgetTokens = budget
+    }
+  }
+  else if (supportsReasoningEffort(providerName))
+  {
     normalized.reasoningEffort = normalizeReasoningEffort(
       providerName,
       input.reasoningEffort
     )
-    if (input.reasoningEffortAuto === true) 
-{
+    if (input.reasoningEffortAuto === true)
+    {
       normalized.reasoningEffortAuto = true
       normalized.reasoningEffort = undefined
     }

@@ -135,8 +135,13 @@ export interface ContextDiagnostics {
   }
   reason: string
   exhausted: boolean
+  /** Tokens the request reserves for the model's thinking, held apart from the answer's reserve. */
+  reasoningTokens: number
+  /** The answer's own maximum as configuration asked for it, held apart from the reasoning allocation. */
   configuredOutputTokens: number
+  /** The answer's allocation actually asked for after the context safety cap. */
   effectiveOutputTokens: number
+  /** Whether the configured answer maximum was capped. */
   outputCapped: boolean
 }
 
@@ -145,7 +150,13 @@ const clamp = (value: number, low: number, high: number) => Math.min(high, Math.
 export interface ContextPlan {
   /** Tokens the model's context holds. */
   window: number
-  /** Tokens kept for the reply, at least the output cap; capped so `limit` keeps 512 tokens when the window allows. */
+  /**
+   * Tokens the window holds for the model's thinking, as its own allocation; 0
+   * when none is asked for. Never more than the room holds, so a budget larger
+   * than the window reserves what it can and says so here rather than elsewhere.
+   */
+  reasoningTokens: number
+  /** Tokens kept for the reply and its thinking together, at least the output cap; capped so `limit` keeps 512 tokens when the window allows. */
   reserved: number
   /** Tokens held back from the window against estimate error. */
   margin: number
@@ -171,24 +182,34 @@ export interface ContextPlan {
   refused?: string
 }
 
-/** How a context of `window` tokens is shared out, given the output cap each request sends and the ratio the estimator learned. */
+/**
+ * How a context of `window` tokens is shared out, given the reasoning allocation
+ * the request asks for, the output cap each request sends, and the ratio the
+ * estimator learned. The two allocations are kept apart: thinking is reserved on
+ * its own and the answer under its own, so neither figure is ever read as the
+ * other's, and the prompt budget is what is left of the window once both are
+ * held back.
+ */
 export const planContext = (
   window: number,
   maxResultChars = 100_000,
   outputTokens = 0,
-  charsPerToken = DEFAULT_CHARS_PER_TOKEN
-): ContextPlan => 
+  charsPerToken = DEFAULT_CHARS_PER_TOKEN,
+  reasoningTokens = 0
+): ContextPlan =>
 {
   const margin = Math.floor(window * ESTIMATION_MARGIN_SHARE)
   const configured = Number.isFinite(outputTokens) && outputTokens > 0 ? Math.floor(outputTokens) : 0
+  const thinking = Number.isFinite(reasoningTokens) && reasoningTokens > 0 ? Math.floor(reasoningTokens) : 0
   const wanted = configured > 0 ? configured : DEFAULT_REPLY_RESERVE_TOKENS
   const room = window - margin - MINIMUM_PROMPT_TOKENS
   const ceiling = Number.isFinite(maxResultChars) ? Math.max(2000, Math.min(200_000, Math.round(maxResultChars))) : 100_000
-  if (room < 0) 
-{
+  if (room < 0)
+  {
     // The margin and the smallest usable prompt already fill the window: refuse to plan rather than report a negative budget.
     return {
       window,
+      reasoningTokens: Math.min(thinking, Math.max(0, room)),
       reserved: 0,
       margin,
       limit: 0,
@@ -204,11 +225,16 @@ export const planContext = (
         `${OUTPUT_TOKENS_SETTING} asks ${wanted} tokens for the reply, but a ${window}-token window holds back ${margin} for estimation margin against the ${MINIMUM_PROMPT_TOKENS} its smallest usable prompt needs. The reservation cannot fit; nothing was planned. This is a reservation problem, not context in use.`
     }
   }
-  const effective = Math.min(wanted, Math.floor(window * OUTPUT_RESERVE_SHARE), room)
-  const limit = window - margin - effective
+  // Thinking is reserved out of the room first, and never more of it than the
+  // room holds, so the answer's reserve and the prompt budget stay non-negative
+  // when a budget is larger than the window can carry.
+  const reservedThinking = Math.min(thinking, Math.max(0, room))
+  const effective = Math.min(wanted, Math.floor(window * OUTPUT_RESERVE_SHARE), Math.max(0, room - reservedThinking))
+  const limit = window - margin - reservedThinking - effective
   return {
     window,
-    reserved: effective,
+    reasoningTokens: reservedThinking,
+    reserved: reservedThinking + effective,
     margin,
     limit,
     threshold: limit,
@@ -218,7 +244,12 @@ export const planContext = (
     configuredOutputTokens: configured,
     effectiveOutputTokens: effective,
     outputCapped: configured > 0 && effective < configured,
-    reservation: { setting: OUTPUT_TOKENS_SETTING, configured, effective, cannotFit: configured > 0 && configured > room }
+    reservation: {
+      setting: OUTPUT_TOKENS_SETTING,
+      configured,
+      effective,
+      cannotFit: configured > 0 && configured > room - reservedThinking
+    }
   }
 }
 

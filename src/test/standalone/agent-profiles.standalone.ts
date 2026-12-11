@@ -244,7 +244,12 @@ test("reasoning effort uses the same compact selector pattern as agents", () =>
 {
   const bundlePath = path.resolve(__dirname, "../../sidebar.js")
   const bundle = fs.readFileSync(bundlePath, "utf8")
-  assert.match(bundle, /"aria-label": "Reasoning effort"/)
+  // The picker names what it holds: a token budget where the provider is asked for
+  // a count, an effort word everywhere else. The binding is what proves it is the
+  // same compact selector, so both names are checked beside it.
+  assert.match(bundle, /"aria-label": reasoningPickerTitle/)
+  assert.match(bundle, /"Reasoning budget"/)
+  assert.match(bundle, /"Reasoning effort"/)
   assert.match(bundle, /"aria-haspopup": "menu"/)
   assert.match(bundle, /"aria-expanded": reasoningMenuOpen/)
   assert.match(bundle, /setReasoningMenuOpen/)
