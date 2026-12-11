@@ -2471,6 +2471,7 @@ test("projection diagnostics reach the log and the display counters with actual 
     removed: { olderResults: { results: 0, chars: 0, tokens: 0 }, freshResults: { results: 0, chars: 0, tokens: 0 } },
     reason: "still over budget after trimming",
     exhausted: true,
+    reasoningTokens: 0,
     configuredOutputTokens: 1024,
     effectiveOutputTokens: 819,
     outputCapped: true

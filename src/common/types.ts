@@ -645,6 +645,12 @@ export interface TwinnyProvider {
     | "max"
   /** Explicit Auto means omit reasoning_effort even if endpoint discovery suggests a default. */
   reasoningEffortAuto?: boolean
+  /**
+   * Explicit reasoning token budget, for the providers that are asked for a
+   * count rather than an effort word. Unset is Auto: nothing is asked for, so
+   * the server decides how long the model may think.
+   */
+  reasoningBudgetTokens?: number
   provider: string
   repositoryLevel?: boolean
   type: string

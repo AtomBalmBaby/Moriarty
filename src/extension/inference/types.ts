@@ -227,6 +227,12 @@ export interface ChatRequest {
    */
   reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
   /**
+   * How many tokens the model may spend thinking, as a count, for the providers
+   * that are asked that way. It is separate from `maxTokens`, which is the
+   * answer's own allowance; adapters combine them where the server counts both.
+   */
+  reasoningBudgetTokens?: number
+  /**
    * `json` asks the server for a JSON object (structured output) where the
    * provider supports it. Servers that refuse it get the plain request.
    */

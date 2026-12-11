@@ -1440,10 +1440,14 @@
         },
         "twinny.chatInferenceMaxOutputTokens": {
           "order": 23,
-          "type": "number",
-          "default": 6144,
+          "type": [
+            "number",
+            "string"
+          ],
+          "default": "auto",
           "minimum": 0,
-          "markdownDescription": "Output tokens asked of the server for each model request. The default is `6144`; `0` keeps the server's own limit. Legitimate provider, model and context limits still apply. A request that reaches it is stopped, and a tool call it was still writing is not run.",
+          "pattern": "^[0-9]+$|^[Aa][Uu][Tt][Oo]$",
+          "markdownDescription": "Output tokens asked of the server for the answer of each model request, held apart from the reasoning budget. `Auto` matches the reasoning budget the picker chose; `0` keeps the server's own limit; a positive whole number asks for exactly that many. Legitimate provider, model and context limits still apply. A request that reaches it is stopped, and a tool call it was still writing is not run.",
           "scope": "machine"
         },
         "twinny.prefillProgressFillColor": {

@@ -26,7 +26,15 @@ import { formatCount, logger, redact } from "../../common/logger"
 import type { AgentLifecycleState, AuthorizationSnapshot, ExecutionId, HostEventId, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import { isContinuationText, isResumableReply, requestBehindContinuation } from "../../common/messaging/chat-continuation"
 import type { ChatContinuation, ComposerTurn, ContextWindowStatus, GitStatusDisplay, PromptCompileRequest, PromptCompileResult, ToolInventoryItem } from "../../common/messaging/protocol"
-import { isOpenAICompatibleProvider, normalizeReasoningEffort } from "../../common/provider-validation"
+import {
+  isOpenAICompatibleProvider,
+  normalizeReasoningEffort,
+  supportsReasoningTokenBudget
+} from "../../common/provider-validation"
+import {
+  OUTPUT_ALLOWANCE_AUTO,
+  positiveTokens
+} from "../../common/reasoning-budget"
 import {
   findProviderBySelection,
   isPromptCompilerEnabled,
@@ -2310,14 +2318,32 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     }
   }
 
-  private generationOptions() 
-{
+  /**
+   * The reasoning allocation `provider` is asked for: the token count its picker
+   * chose, and only for the providers that are asked for a count. Undefined means
+   * the server decides how long the model thinks.
+   */
+  private reasoningBudgetFor(provider: TwinnyProvider): number | undefined
+  {
+    return supportsReasoningTokenBudget(provider)
+      ? positiveTokens(provider.reasoningBudgetTokens)
+      : undefined
+  }
+
+  private generationOptions(provider?: TwinnyProvider)
+  {
+    // Auto is resolved here, where both the setting and the provider are known,
+    // so the loop reads one figure rather than a mode. The reasoning budget is
+    // passed beside it and is never folded into it.
+    const reasoningBudgetTokens = provider
+      ? this.reasoningBudgetFor(provider)
+      : undefined
     return {
       generationLimits: () => generationLimitsFrom({
         durationSeconds: this.config.get<number>("chatInferenceMaxDurationSeconds", GENERATION_LIMIT_DEFAULTS.durationSeconds),
         noProgressSeconds: this.config.get<number>("chatInferenceNoProgressSeconds", GENERATION_LIMIT_DEFAULTS.noProgressSeconds),
-        outputTokens: this.config.get<number>("chatInferenceMaxOutputTokens", GENERATION_LIMIT_DEFAULTS.outputTokens)
-      }),
+        outputTokens: this.config.get<unknown>("chatInferenceMaxOutputTokens", OUTPUT_ALLOWANCE_AUTO)
+      }, reasoningBudgetTokens),
       onProgress: (progress: import("../inference").InferenceProgressSnapshot) => 
 {
         const operationId = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
@@ -2371,8 +2397,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     }
   }
 
-  private async reasoningEffortFor(provider: TwinnyProvider): Promise<ChatRequest["reasoningEffort"]> 
-{
+  private async reasoningEffortFor(provider: TwinnyProvider): Promise<ChatRequest["reasoningEffort"]>
+  {
+    // A provider that is asked for a reasoning token budget is not also asked for
+    // an effort word; the budget travels beside the answer's own allowance.
+    if (supportsReasoningTokenBudget(provider)) return undefined
     if (provider.reasoningEffortAuto === true) return undefined
     const selected = normalizeReasoningEffort(
       provider.provider,
@@ -3601,16 +3630,17 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       abeInstruction: await this.abeInstructionFor(provider),
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
-      ...this.generationOptions(),
+      ...this.generationOptions(provider),
       ...this.repetitionOptions(),
-      reasoningInterruption: () => 
-{
+      reasoningInterruption: () =>
+      {
         void this.refreshReasoningInterruptionConfig()
         return this._reasoningInterruptionConfig
       },
       onReasoningInterruption: (metrics) => this.recordReasoningInterruptionMetrics(metrics),
       maxResultChars,
       reasoningEffort: await this.reasoningEffortFor(provider),
+      reasoningBudgetTokens: this.reasoningBudgetFor(provider),
       contextWindow: () => this.contextCapacity(provider),
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,
@@ -4015,16 +4045,17 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       abeInstruction: await this.abeInstructionFor(provider),
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
-      ...this.generationOptions(),
+      ...this.generationOptions(provider),
       ...this.repetitionOptions(),
-      reasoningInterruption: () => 
-{
+      reasoningInterruption: () =>
+      {
         void this.refreshReasoningInterruptionConfig()
         return this._reasoningInterruptionConfig
       },
       onReasoningInterruption: (metrics) => this.recordReasoningInterruptionMetrics(metrics),
       maxResultChars,
       reasoningEffort: await this.reasoningEffortFor(provider),
+      reasoningBudgetTokens: this.reasoningBudgetFor(provider),
       contextWindow: () => this.contextCapacity(provider),
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,

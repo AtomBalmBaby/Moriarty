@@ -19,6 +19,12 @@
 import { API_PROVIDERS, ASSISTANT, DEFAULT_AGENT_STEPS, OPEN_AI_COMPATIBLE_PROVIDERS, SYSTEM, USER } from "../../common/constants"
 import { logger } from "../../common/logger"
 import { HOSTED_PROVIDERS } from "../../common/provider-validation"
+import {
+  DEFAULT_OUTPUT_ALLOWANCE_TOKENS,
+  parseOutputAllowance,
+  positiveTokens,
+  resolveOutputAllowance
+} from "../../common/reasoning-budget"
 import type { ToolResultIntegrity } from "../../common/types"
 import {
   CooperativeReasoningInterrupt,
@@ -118,24 +124,40 @@ export interface GenerationLimits {
   maxDurationSeconds: number
   /** Confirmed-progress inactivity, in seconds; 0 turns the limit off. */
   noProgressSeconds: number
-  /** Output tokens asked of the server for one request; 0 keeps the server's own limit. */
+  /**
+   * Non-reasoning output tokens asked of the server for one request, held apart
+   * from the reasoning budget; 0 keeps the server's own limit.
+   */
   maxOutputTokens: number
 }
 
 export const NO_GENERATION_LIMITS: GenerationLimits = { maxDurationSeconds: 0, noProgressSeconds: 0, maxOutputTokens: 0 }
 
 /** Defaults for the `twinny.chatInference*` settings, in whole seconds and tokens. */
-export const GENERATION_LIMIT_DEFAULTS = { durationSeconds: 900, noProgressSeconds: 300, outputTokens: 6144 }
+export const GENERATION_LIMIT_DEFAULTS = { durationSeconds: 900, noProgressSeconds: 300, outputTokens: DEFAULT_OUTPUT_ALLOWANCE_TOKENS }
 /** How often a running request is compared with its limits. */
 const GENERATION_CHECK_MS = 1000
 
 const wholeSetting = (value: number, fallback: number) =>
   Number.isSafeInteger(value) && value >= 0 ? value : fallback
 
-export const generationLimitsFrom = (settings: { durationSeconds: number; noProgressSeconds: number; outputTokens: number }): GenerationLimits => ({
+/**
+ * The limits one request is held to. `outputTokens` is the setting's answer
+ * allowance: "auto", or a whole token count where `0` keeps the server's own
+ * limit. Auto is resolved here against the reasoning budget the provider was
+ * given, so what the loop reads is always a figure rather than a mode. The
+ * reasoning budget is never folded into it: the two stay separate allocations.
+ */
+export const generationLimitsFrom = (
+  settings: { durationSeconds: number; noProgressSeconds: number; outputTokens: unknown },
+  reasoningBudgetTokens?: number
+): GenerationLimits => ({
   maxDurationSeconds: wholeSetting(settings.durationSeconds, GENERATION_LIMIT_DEFAULTS.durationSeconds),
   noProgressSeconds: wholeSetting(settings.noProgressSeconds, GENERATION_LIMIT_DEFAULTS.noProgressSeconds),
-  maxOutputTokens: wholeSetting(settings.outputTokens, GENERATION_LIMIT_DEFAULTS.outputTokens)
+  maxOutputTokens: resolveOutputAllowance(
+    parseOutputAllowance(settings.outputTokens),
+    positiveTokens(reasoningBudgetTokens)
+  )
 })
 
 /** Tracks one request against its limits. The clock is injected, so the limits test without waiting. */
@@ -349,6 +371,12 @@ export interface ToolLoopOptions {
    * refuses it (models that do not reason).
    */
   reasoningEffort?: ChatRequest["reasoningEffort"]
+  /**
+   * How many tokens the model may think for, on the providers that are asked for
+   * a count. Sent beside the answer's own allowance, never folded into it, and
+   * reserved in the context plan on its own. Unset means the server decides.
+   */
+  reasoningBudgetTokens?: number
   /**
    * Current host state added to the system prompt of every request, not
    * kept in the conversation, so it stays fresh and never grows the history.
@@ -823,6 +851,8 @@ class ToolLoop
   private readonly _logicalRequestId = createInferenceTrace().operationId
   private _mode: ToolMode
   private _effort: ChatRequest["reasoningEffort"]
+  /** The reasoning allocation this reply asks for, when the provider is asked for a count. */
+  private _reasoningBudget: number | undefined
   private _messages: ChatMessage[] = []
   /**
    * The tool messages of this reply, the same objects `_messages` holds from the first tool step on, so trimming
@@ -864,6 +894,7 @@ class ToolLoop
 {
     this._mode = _options.mode ?? "text"
     this._effort = _options.reasoningEffort
+    this._reasoningBudget = positiveTokens(_options.reasoningBudgetTokens)
     toolInstructionService.registerBundledTools(_workspace.tools)
     this._effectiveTools = _workspace.tools.map((tool) => 
 {
@@ -1113,6 +1144,7 @@ class ToolLoop
         tools: tools ?? [],
         maxOutputTokens: maxOutputTokensBeforeRequest,
         reasoningEffort: this._effort,
+        reasoningBudgetTokens: this._reasoningBudget,
         temperature: request.temperature,
         responseFormat: request.responseFormat,
         closing
@@ -1136,7 +1168,8 @@ class ToolLoop
           limits.maxDurationSeconds === 0 ? "disabled" : `${limits.maxDurationSeconds}s`
         } · noProgress=${
           limits.noProgressSeconds === 0 ? "disabled" : `${limits.noProgressSeconds}s`
-        } · maxOutputTokens=${limits.maxOutputTokens === 0 ? "server" : limits.maxOutputTokens}`
+        } · maxOutputTokens=${limits.maxOutputTokens === 0 ? "server" : limits.maxOutputTokens}` +
+          (this._reasoningBudget === undefined ? "" : ` · reasoningBudgetTokens=${this._reasoningBudget}`)
       )
       tracker.setPhase("connecting")
       let lastProgressSignature: string | undefined
@@ -1184,6 +1217,7 @@ class ToolLoop
             ...request,
             messages: sent,
             ...(this._effort ? { reasoningEffort: this._effort } : {}),
+            ...(this._reasoningBudget ? { reasoningBudgetTokens: this._reasoningBudget } : {}),
             ...(maxOutputTokens ? { maxTokens: maxOutputTokens } : {}),
             ...(tools ? { tools } : {}),
             ...(interruptionContinuation && preservedPrefixMessages
@@ -2121,13 +2155,24 @@ class ToolLoop
     }
     const capacity = toCapacity(raw)
     const limits = this._options.generationLimits?.() ?? NO_GENERATION_LIMITS
+    // The answer's cap and the reasoning allocation are held apart here, as they
+    // are on the wire: the plan reserves each on its own and neither is read as
+    // the other's. What the host resolved Auto to is already a figure by now.
     const outputCap =
       limits.maxOutputTokens > 0
         ? limits.maxOutputTokens
         : capacity?.outputTokens && capacity.outputTokens > 0
           ? capacity.outputTokens
           : 0
-    this._plan = capacity ? planContext(capacity.tokens, this._options.maxResultChars, outputCap, this._estimator.charsPerToken) : undefined
+    this._plan = capacity
+      ? planContext(
+          capacity.tokens,
+          this._options.maxResultChars,
+          outputCap,
+          this._estimator.charsPerToken,
+          this._reasoningBudget ?? 0
+        )
+      : undefined
     const plan = this._plan
     if (!capacity || !plan) return undefined
     if (plan.refused) return `Context admission refused: ${plan.refused}`
@@ -2218,7 +2263,7 @@ class ToolLoop
       cut ? `${cut} fresh result(s) cut` : undefined,
       omitted ? `${omitted} fresh result(s) omitted` : undefined,
       plan.reservation.cannotFit
-        ? `${OUTPUT_TOKENS_SETTING} asks ${plan.configuredOutputTokens} tokens for the reply, and ${plan.effectiveOutputTokens} is what fits beside a ${plan.threshold}-token prompt budget. That is a reservation, not context in use.`
+        ? `${OUTPUT_TOKENS_SETTING} asks ${plan.configuredOutputTokens} tokens for the reply, and ${plan.effectiveOutputTokens} is what fits beside a ${plan.threshold}-token prompt budget${plan.reasoningTokens ? ` that a ${plan.reasoningTokens}-token reasoning budget leaves` : ""}. That is a reservation, not context in use.`
         : undefined,
       exhausted ? "still over budget after trimming" : undefined
     ].filter((reason): reason is string => reason !== undefined)
@@ -2234,6 +2279,7 @@ class ToolLoop
         slots: capacity.slots
       },
       reserved: plan.reserved,
+      reasoningTokens: plan.reasoningTokens,
       margin: plan.margin,
       promptBudget: plan.limit,
       estimatedPromptTokens: used,
