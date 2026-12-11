@@ -17,6 +17,7 @@ import { ChatCompletionMessage, ToolStepView } from "../../common/types"
 import { recordToolResult } from "../../extension/chat/tool-evidence"
 import { ToolSteps } from "../../extension/chat/tool-steps"
 import { buildChatTurn } from "../../extension/chat/turn"
+import { OperationContextDiagnostics } from "../../extension/context/diagnostics"
 import { project, type ProjectedSegment, type ProjectorSettings } from "../../extension/context/projector"
 import { readProjectorSettings, TARGET_RANGE } from "../../extension/context/settings"
 import { ChatChunk, ChatRequest, InferenceClient, InferenceError, InferenceErrorKind, InferenceOptions, isCancelled, isInferenceError } from "../../extension/inference"
@@ -2535,6 +2536,130 @@ test("Stage 11: a trimmed result whose content is still stored sends the model t
     assert.ok(said(second).every((content) => !content.includes("query_evidence")), `no tool outside what this reply registered is named:\n${said(second).join("\n---\n")}`)
   }
  finally 
+{
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("manual /compact forces compaction through the shared machinery and is recorded as an explicit trigger", async () =>
+{
+  const body = "x".repeat(40_000)
+  const root = workspace({ "a.ts": body, "b.ts": body })
+  try
+{
+    const diagnostics = new OperationContextDiagnostics("op-compact", 0, () => 0)
+    // Two reads: the first result is in the conversation when the second arrival forces compaction,
+    // so the projection has an older body to reclaim rather than nothing to prune.
+    const { client } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, "Done."])
+    const projectorSettings: ProjectorSettings = { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 }
+    await collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings,
+      project: (segments, settings, context) => project(segments, settings, context),
+      forceCompaction: () => true,
+      contextDiagnostics: diagnostics
+    }).chat(ask("Read a.ts, then b.ts.")))
+    const records = diagnostics.recentCompactions()
+    assert.ok(records.length >= 1, `the forced compaction was recorded: ${JSON.stringify(records.map((record) => record.trigger))}`)
+    assert.ok(records.every((record) => record.trigger === "explicit"), `an explicit /compact is its own trigger, not proactive or context-forced: ${records.map((record) => record.trigger).join(",")}`)
+    assert.ok(records.every((record) => record.strategy === "two-tier"), "the record names the strategy that decided")
+  }
+ finally
+{
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("context-driven tool-result truncation records its own trigger under the selected strategy", async () =>
+{
+  const body = "x".repeat(40_000)
+  const root = workspace({ "a.ts": body, "b.ts": body })
+  try
+{
+    const diagnostics = new OperationContextDiagnostics("op-truncation", 0, () => 0)
+    // Two different reads: the second arrival cannot fit beside the first result,
+    // so the context itself forces the compaction that reclaims the older body.
+    const { client } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, "Done."])
+    const projectorSettings: ProjectorSettings = { enabled: true, thresholdPercent: 80, strategy: "aggressive", hysteresisPoints: 5, targetPercent: 40 }
+    await collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings,
+      project: (segments, settings, context) => project(segments, settings, context),
+      contextDiagnostics: diagnostics
+    }).chat(ask("Read a.ts, then b.ts.")))
+    const records = diagnostics.recentCompactions()
+    assert.ok(records.length >= 1, `the truncation-driven compaction was recorded: ${records.length}`)
+        assert.ok(records.some((record) => record.trigger === "tool-result-truncation"), `the context forced a compaction, distinct from any proactive one: ${records.map((record) => record.trigger).join(",")}`)
+    assert.ok(records.every((record) => record.strategy === "aggressive"), "the record names the selected strategy")
+  }
+ finally
+{
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("diagnostics logging enabled versus disabled does not change compaction behaviour", async () =>
+{
+  const body = "x".repeat(40_000)
+  const root = workspace({ "a.ts": body })
+  try
+{
+  const run = (withSink: boolean) =>
+  {
+    const decisions: string[] = []
+    const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, "Done."])
+    const projectorSettings: ProjectorSettings = { enabled: true, thresholdPercent: 80, strategy: "aggressive", hysteresisPoints: 5, targetPercent: 40 }
+    const result = collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings,
+      project: (segments, settings, context) =>
+      {
+        const projection = project(segments, settings, context)
+        decisions.push(...projection.segments.map((segment) => `${segment.id}:${String(segment.decision)}:${String(segment.reason)}`))
+        return projection
+      },
+      ...(withSink ? { contextDiagnostics: new OperationContextDiagnostics("op-sink", 0, () => 0) } : {})
+    }).chat(ask("Read a.ts.")))
+    return result.then((outcome) => ({ decisions, text: outcome.text, lastMessages: requests[requests.length - 1]?.messages }))
+  }
+  const withSink = await run(true)
+  const withoutSink = await run(false)
+  assert.deepStrictEqual(withSink.decisions, withoutSink.decisions, "the projector decided identically with and without the diagnostics sink")
+  assert.strictEqual(withSink.text, withoutSink.text, "the reply is the same either way")
+  assert.deepStrictEqual(withSink.lastMessages, withoutSink.lastMessages, "the request the model saw is the same either way")
+  }
+ finally
+{
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("provider-reported context exhaustion is recorded, forces recovery, and the reply still ends", async () =>
+{
+  const root = workspace({ "a.ts": "x".repeat(200) })
+  try
+{
+    const diagnostics = new OperationContextDiagnostics("op-exhaust", 0, () => 0)
+    const exhaustion = new InferenceError("inference-failure", "provider: context length exceeded", { status: 400 })
+    const { client, requests } = scripted([{ error: exhaustion }, "Done."])
+    const projectorSettings: ProjectorSettings = { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 }
+    const result = await collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings,
+      project: (segments, settings, context) => project(segments, settings, context),
+      contextDiagnostics: diagnostics
+    }).chat(ask("Say hi.")))
+    assert.strictEqual(result.text, "Done.", "the reply still ends after recovery")
+    const stats = diagnostics.statistics()
+    assert.strictEqual(stats.exhaustionEvents, 1, "the provider-reported exhaustion was counted once")
+    assert.strictEqual(stats.forcedRecoveryAttempts, 1, "and one forced recovery was attempted")
+    assert.ok(requests.length >= 2, `the request was resent after forced compaction: ${requests.length}`)
+  }
+ finally
 {
     fs.rmSync(root, { recursive: true, force: true })
   }
