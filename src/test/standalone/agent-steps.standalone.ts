@@ -194,6 +194,6 @@ test("both agent-loop construction paths take the limit from the same place", ()
 {
   const source = fs.readFileSync(path.join(process.cwd(), "src/extension/chat/index.ts"), "utf8")
   assert.equal((source.match(/maxSteps: this\.agentStepsForReply\(\)/g) ?? []).length, 2, "the native TODO tools path and the agent tools path")
-  assert.ok(/private agentStepsForReply\(\): number \{/.test(source), "the two paths share one resolution")
+  assert.ok(/private agentStepsForReply\(\): number\s*\{/.test(source), "the two paths share one resolution")
   assert.ok(!/Math\.min\(MAX_STEPS_SETTING/.test(source), "neither path applies a ceiling of its own")
 })

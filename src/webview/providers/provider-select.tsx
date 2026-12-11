@@ -11,7 +11,7 @@ import {
   copilotPricingTooltip,
   sortCopilotModels
 } from "../../common/copilot-model-pricing"
-import { ContextWindowStatus } from "../../common/messaging/protocol"
+import { ContextUsageStatus, ContextWindowStatus } from "../../common/messaging/protocol"
 import { usesEndpoint } from "../../common/provider-validation"
 import type { CopilotModelBilling } from "../../extension/inference/types"
 import { useModels } from "../hooks/useModels"
@@ -23,10 +23,12 @@ import styles from "../styles/providers.module.css"
 
 export const ProviderSelect = ({
   contextWindow,
-  conversationModelName
+  conversationModelName,
+  contextUsage,
 }: {
   contextWindow?: ContextWindowStatus | null
   conversationModelName?: string
+    contextUsage?: ContextUsageStatus | null
 }) => 
 {
   const { t } = useTranslation()
@@ -165,7 +167,17 @@ export const ProviderSelect = ({
         contextWindow.advertised === undefined
           ? ""
           : t("context-size-advertised", { advertised: compactCount(contextWindow.advertised) }),
-        contextWindow.slots === undefined ? "" : t("context-size-slots", { slots: contextWindow.slots })
+                contextWindow.slots === undefined ? "" : t("context-size-slots", { slots: contextWindow.slots }),
+        ...(contextUsage ? [t("context-projection-display", {
+            capacity: compactCount(contextUsage.capacity ?? contextWindow?.tokens ?? 0),
+            planningBudget: compactCount(contextUsage.planningBudget ?? 0),
+            used: compactCount(contextUsage.tokens),
+            projectedThreshold: compactCount(contextUsage.projectedThreshold ?? 0),
+            thresholdPercent: contextUsage.thresholdPercent ?? 0,
+            stale: contextUsage.removedStale ?? 0,
+            valid: contextUsage.removedValid ?? 0,
+            favourites: compactCount(contextUsage.compactedFavourites ?? 0)
+          })] : [])
       ]
         .filter(Boolean)
         .join(" · ")

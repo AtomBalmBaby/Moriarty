@@ -512,6 +512,11 @@
           "default": false,
           "markdownDescription": "Writes Moriarty UI Bench recording import diagnostics to the extension log."
         },
+        "moriarty.debug.context.stats": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Writes compact context statistics for each chat model request to the Moriarty output channel at info level. Prompt-token estimates only; never physical memory or KV-cache occupancy."
+        },
         "twinny.enabled": {
           "order": 0,
           "type": "boolean",

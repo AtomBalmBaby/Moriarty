@@ -1396,6 +1396,8 @@ test("the composer row renders the projector's counters as estimates, not as mem
 {
   outbound.length = 0
   hostAnswers.clear()
+  // Register the chat provider so ProviderSelect renders its footer instead of bailing with the no-provider notice.
+  hostAnswers.set(PROVIDER_EVENT_NAME.getAllProviders, { "p-render": { id: "p-render", label: "Test", provider: "test", type: "chat", modelName: "test-model" } })
   hostAnswers.set(PROVIDER_EVENT_NAME.getActiveChatProvider, { id: "p-render", provider: "test", type: "chat", modelName: "test-model" })
   hostAnswers.set(EVENT_NAME.twinnyGetContextWindow, { tokens: 4096, source: "override", confirmed: true, assumed: false, basis: "user-setting" })
   hostAnswers.set(EVENT_NAME.twinnyGetContextUsage, {
@@ -1418,21 +1420,23 @@ test("the composer row renders the projector's counters as estimates, not as mem
   try 
 {
     // Providers reach the webview on a pushed channel, not one the harness answers per request.
+    await sendHost(PROVIDER_EVENT_NAME.getAllProviders, { "p-render": { id: "p-render", label: "Test", provider: "test", type: "chat", modelName: "test-model" } })
     await sendHost(PROVIDER_EVENT_NAME.getActiveChatProvider, { id: "p-render", provider: "test", type: "chat", modelName: "test-model" })
     const { act } = await loadWebview()
-    await act(async () => 
-{
- await Promise.resolve() 
-})
+    // Flush enough ticks so the context-window and usage requests resolve and setState commits before asserting.
+    await act(async () => {
+      for (let tick = 0; tick < 3; tick += 1) await new Promise((resolve) => window.setTimeout(resolve, 0))
+    })
     const row = chat.document.querySelector("[class~=\"contextStatus\"]")
-    assert.ok(row, "the composer shows the context row once a provider and a usage answer are in place")
-    const text = row.textContent ?? ""
-    for (const part of ["4.1k", "3.0k", "2.5k", "2.4k", "80%", "stale 2, valid 1, favourites compacted 0"]) 
-{
-      assert.ok(text.includes(part), `the row carries ${part}: ${text}`)
+    assert.equal(row, null, "the stats message is no longer shown in the chat entry box")
+    const sizeRow = chat.document.querySelector("[class~=\"contextSize\"]")
+    assert.ok(sizeRow, "the bottom bar carries the context capacity number with its tooltip")
+    const title = sizeRow?.getAttribute("title") ?? ""
+    for (const part of ["4.1k", "3.0k", "2.5k", "2.4k", "80%", "stale 2, valid 1, favourites compacted 0"]) {
+      assert.ok(title.includes(part), `the tooltip carries ${part}: ${title}`)
     }
-    assert.match(text, /not physical memory or KV-cache occupancy/, "the rendered row keeps the estimate distinction")
-    assert.doesNotMatch(text, /memory in use|cache is full|GPU/i, "and does not present the estimate as occupancy")
+    assert.match(title, /not physical memory or KV-cache occupancy/, "the tooltip keeps the estimate distinction")
+    assert.doesNotMatch(title, /memory in use|cache is full|GPU/i, "and does not present the estimate as occupancy")
   }
  finally 
 {

@@ -117,7 +117,7 @@ import { AccessStore } from "../tools/access-grants"
 import { currentAccessHostKey } from "../tools/access-host"
 import { createAccessPreflight } from "../tools/access-preflight"
 import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, FALLBACK_CONTEXT_TOKENS, TokenEstimator, usageForDisplay } from "../tools/budget"
-import { formatContextLog, formatCountedTokens, formatFullRequestTrace, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
+import { formatContextLog, formatContextStats, formatCountedTokens, formatFullRequestTrace, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
 import { evidenceTools, storedResultAnswerer, withEvidenceTools } from "../tools/evidence"
 import { DEFAULT_MAX_STEPS, describeResultBudget, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
 import type { McpToolSpec } from "../tools/mcp"
@@ -2231,10 +2231,13 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
   }
 
   /** Each model request's estimate becomes the live usage until the server reports its own count. */
-  private observeContext(provider: TwinnyProvider, conversationId: string | undefined, entry: ContextDiagnostics) 
-{
+  /** Each model request's estimate becomes the live usage until the server reports its own count. */
+  private observeContext(provider: TwinnyProvider, conversationId: string | undefined, entry: ContextDiagnostics)
+  {
     this.logContext(provider, entry)
-    this._contextUsage.record(conversationId, usageForDisplay(entry))
+    const usage = usageForDisplay(entry)
+    this._contextUsage.record(conversationId, usage)
+    if (this.contextStatsEnabled()) logger.info(formatContextStats(provider.modelName, usage))
   }
 
   private observeCounted(conversationId: string | undefined, step: number, breakdown: RequestBreakdown, promptTokens: number) 
@@ -2265,6 +2268,13 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
   private logContext(provider: TwinnyProvider, entry: ContextDiagnostics) 
 {
     logger.debug(formatContextLog(provider.modelName, entry))
+  }
+
+  /** Whether the compact context statistics go to the info log. */
+  private contextStatsEnabled(): boolean
+  {
+    return workspace.getConfiguration("moriarty")
+      .get<boolean>("debug.context.stats", false)
   }
 
   /** Thresholds the provider-independent guard reads, and what it records. */

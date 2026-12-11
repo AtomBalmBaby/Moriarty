@@ -5,7 +5,7 @@
  * (see `formatCountedTokens`) is the real figure.
  */
 
-import type { ContextDiagnostics } from "./budget"
+import type { ContextDiagnostics, ContextUsage } from "./budget"
 
 export const BREAKDOWN_ROWS = {
   system: "system / agent instructions",
@@ -115,4 +115,11 @@ export const formatContextLog = (model: string, entry: ContextDiagnostics): stri
     pruning,
     `fresh ${fresh.retained}/${fresh.total} cut=${fresh.cut} omitted=${fresh.omitted} removedOlder=${removed.olderResults.results} removedFresh=${removed.freshResults.results} exhausted=${entry.exhausted}; reason=${entry.reason}`
   ].join(" · ")
+}
+
+/** Compact context statistics for the info log: capacity, planning budget and prompt usage in one line. */
+export const formatContextStats = (model: string, usage: ContextUsage): string =>
+{
+  const counted = usage.counted ? "server counted" : "Twinny estimate"
+  return `[Context] ${model} · capacity ${groupDigits(usage.capacity ?? 0)} · planning budget ${groupDigits(usage.planningBudget ?? 0)} · prompt used ${usage.tokens} (${counted}) · threshold ${usage.thresholdPercent ?? 0}% (${groupDigits(usage.projectedThreshold ?? 0)} tokens)`
 }
