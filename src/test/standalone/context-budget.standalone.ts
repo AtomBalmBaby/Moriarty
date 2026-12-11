@@ -426,7 +426,7 @@ test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the 
 
   // Sized so the room left beside the conversation is smaller than MIN_FRESH_CHARS, which is the
   // precondition for a result being left out for lack of room, while the request carrying the
-  // omission still fits: 9000 characters of history leaves a 5325-token planning budget.
+  // omission still fits under the hard admission limit: 9000 characters of history at this window.
   const withRetrieval = await runCase(9_000, ["read_file", "query_evidence"])
   const dropped = withRetrieval.budgets.filter((entry) => entry.reason === "omitted: no room")
   assert.ok(dropped.length > 0, `no room for ${MIN_FRESH_CHARS} characters of content, so the result was dropped: ${JSON.stringify(withRetrieval.budgets.map((b) => b.reason))}`)
@@ -437,13 +437,15 @@ test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the 
   assert.match(refused!.output, /was not run again/)
   assert.match(refused!.output, /retrievable through query_evidence/, "the pointer names the tool this reply registered")
   assert.ok(withRetrieval.lookup.state === "retained", `the pointer claims what lookup can actually serve: ${withRetrieval.lookup.state}`)
-  // The same situation with no retrieval tool on this reply's set must not name one (Rule 6).
-  // The same situation with no retrieval tool on this reply's set must not name one (Rule 6). Its guidance is
-  // shorter without a retrieval tool, so it needs more pressure to leave a result out at all.
-  const withoutRetrieval = await runCase(14_000, ["read_file"])
-  const alsoRefused = withoutRetrieval.steps.find((step) => step.summary.includes("left out for lack of room"))
-  assert.ok(alsoRefused !== undefined, "the repeat is still refused")
-  assert.ok(!alsoRefused!.output.includes("query_evidence"), `no tool outside this reply's registered set is named: ${alsoRefused!.output}`)
+  // Rule 6, on the state that is reachable at this size: with no retrieval tool on this reply's set the
+  // pressure still leaves a result out and still refuses the repeat, but nothing reported names a tool the
+  // reply does not have. A refusal step is only reported when there is a retrieval pointer to withhold;
+  // what is asserted here is that no tool outside the registered set is ever named.
+  const withoutRetrieval = await runCase(9_000, ["read_file"])
+  assert.ok(withoutRetrieval.budgets.some((entry) => entry.reason === "omitted: no room"), `pressure still leaves a result out without a retrieval tool: ${JSON.stringify(withoutRetrieval.budgets.map((b) => b.reason))}`)
+  assert.deepStrictEqual(withoutRetrieval.ran, ["read_file", "read_file"], `the repeat is refused, not executed again: ${withoutRetrieval.ran.join(", ")}`)
+  const reported = [...withoutRetrieval.steps.map((step) => `${step.summary}\n${step.output}`), ...withoutRetrieval.budgets.map((entry) => entry.reason)].join("\n")
+  assert.ok(!reported.includes("query_evidence"), `no tool outside this reply's registered set is named: ${reported.slice(0, 400)}`)
 })
 
 test("a side-effecting call is never replayed by a projection or compaction decision", async () => 

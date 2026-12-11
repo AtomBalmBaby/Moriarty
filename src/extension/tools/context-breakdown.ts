@@ -6,6 +6,7 @@
  */
 
 import type { CompactionDecisionRecord, InferencePerformanceRecord, OperationStatistics } from "../context/diagnostics"
+
 import type { ContextDiagnostics, ContextUsage } from "./budget"
 
 export const BREAKDOWN_ROWS = {
@@ -119,7 +120,9 @@ export const formatContextLog = (model: string, entry: ContextDiagnostics): stri
 }
 
 /** Compact context statistics for the info log: capacity and its discovery source, the planning budget with its
- * reservations, prompt usage with both explicit denominators, and the active strategy's trigger and target. */
+ * reservations, prompt usage with every denominator named explicitly, the hard admission boundary as its own figure, and
+ * the active strategy's trigger and target. The planning budget, the admission boundary and the trigger are three
+ * different figures and must not be read as interchangeable percentages. */
 export const formatContextStats = (model: string, usage: ContextUsage): string =>
 {
   const counted = usage.counted ? "server counted" : "Twinny estimate"
@@ -132,10 +135,14 @@ export const formatContextStats = (model: string, usage: ContextUsage): string =
     ? ` · reasoning ${groupDigits(usage.reasoningTokens ?? 0)} · output ${groupDigits(usage.outputTokens ?? 0)} · margin ${groupDigits(usage.margin ?? 0)}`
     : ""
   const headroom = usage.headroomTokens ?? Math.max(0, budget - usage.tokens)
+  // The admission boundary is reported as its own figure with its own denominator, so it is never read as
+  // the planning budget or as the policy trigger.
+  const admission = usage.admissionLimitTokens ?? 0
+  const admissionPct = admission > 0 ? Math.round((usage.tokens / admission) * 1000) / 10 : 0
   const strategy = usage.strategy === undefined || usage.strategy === ""
     ? ""
     : ` · strategy ${usage.strategy} · trigger ${usage.thresholdPercent ?? 0}% (${groupDigits(usage.projectedThreshold ?? 0)} tokens) · target ${usage.targetPercent ?? 0}% (${groupDigits(usage.targetTokens ?? 0)} tokens)`
-  return `[Context] ${model} · capacity ${groupDigits(capacity)} (${source}) · planning budget ${groupDigits(budget)}${reservations} · prompt used ${groupDigits(usage.tokens)} (${counted}) · ${planning}% of planning budget · ${physical}% of physical capacity · headroom ${groupDigits(headroom)}${strategy}`
+  return `[Context] ${model} · capacity ${groupDigits(capacity)} (${source}) · planning budget ${groupDigits(budget)}${reservations} · prompt used ${groupDigits(usage.tokens)} (${counted}) · ${planning}% of planning budget · ${physical}% of physical capacity · admission limit ${groupDigits(admission)} (${admissionPct}% of it) · headroom ${groupDigits(headroom)}${strategy}`
 }
 
 /** One compaction as it happened: what the strategy decided, what the shared machinery did, and whether the target was met. */

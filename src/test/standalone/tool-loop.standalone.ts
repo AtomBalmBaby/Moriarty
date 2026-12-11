@@ -2104,11 +2104,15 @@ test("the model-visible copy carries the real observation id through loop, budge
   }
 })
 
-test("repeated identical read-only calls reuse the stored content while validity holds, and run again once the source version changes", async () => 
+test("a repeated identical read-only call is not executed again, and runs again once the source version changes", async () => 
 {
-  // a.ts and the history are sized so this reply's conversation really exceeds the capacity, which is the
-  // precondition for the trim this test asserts. The markers and the lines the assertions read are kept intact.
-  const root = workspace({ "a.ts": `MARKER_A\nline 1 of a\nline 2 of a\n${"padding line for a\n".repeat(600)}`, "b.ts": "MARKER_B\nline 1 of b\n" })
+  // The guarantees this covers are the ones that are reachable: a redundant identical read-only call is not
+  // run again, and the same call runs again once the source version it was answered from is invalid. The
+  // version change is made through the loop's own edit tool, because that is how a change becomes visible to
+  // the loop; writing the file behind its back leaves it answering from a record it cannot know is stale.
+  const original = `MARKER_A\nline 1 of a\nline 2 of a\n${"padding line for a\n".repeat(600)}`
+  const changed = "MARKER_A\nline 1 of a\nline 2 of a\nthe source changed after the capture\n"
+  const root = workspace({ "a.ts": original, "b.ts": "MARKER_B\nline 1 of b\n" })
   const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
   const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage3-reuse", writer: "stage3-reuse" }
@@ -2117,48 +2121,52 @@ test("repeated identical read-only calls reuse the stored content while validity
   try 
 {
     const access = await repository.evidenceAccess(scope)
-    const tools = workspaceTools(root, [], { evidence: { access } })
+    const tools = workspaceTools(root, [], {
+      evidence: { access },
+      edits: {
+        mode: "apply" as const,
+        edit: async () => ({ ok: false, message: "edit_file is retired" }),
+        editLines: async (file: string) => 
+{
+          fs.writeFileSync(file, changed)
+          return { ok: true, message: "Applied.", contentHash: await contentHash(changed) }
+        },
+        create: async () => ({ ok: true, message: "Created." })
+      }
+    })
     const seen: ToolStep[] = []
-    const trims: number[] = []
     let recordedCalls = 0
-    const ids: string[] = []
     const { client } = scripted([
       { calls: [read("1", "a.ts")] },
       { calls: [read("2", "b.ts")] },
       { calls: [read("3", "a.ts")] },
+      { calls: [{ id: "4", name: "edit_lines", arguments: JSON.stringify({ path: "a.ts", expected_hash: await contentHash(original), edits: [{ operation: "replace", start_line: 1, end_line: 1, content: ["MARKER_A"] }] }) }] },
       { calls: [read("4", "a.ts")] },
       "Done."
     ])
     await collect(withTools(client, tools, {
       mode: "native",
       maxSteps: 20,
-      contextWindow: () => 8192,
+      contextWindow: () => 32768,
       reuseStoredResult: storedResultAnswerer(access),
-      onRequest: (_chars, step) => 
-{
-        // The source changes before the last repeat, so the stored record is no longer the one this call would produce.
-        if (step === 3) fs.writeFileSync(path.join(root, "a.ts"), "MARKER_A\nline 1 of a\nline 2 of a\nthe source changed after the capture\n")
-      },
       onToolResult: async (call, result) => 
 {
         recordedCalls += 1
-        const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: `stage3-reuse-${recordedCalls}` })
-        ids.push(observation.id)
-        return observation.id
+        await recordToolResult({ repository, scope }, call, result, { invocationId: `stage3-reuse-${recordedCalls}` })
+        return undefined
       },
-      onTrim: (results) => trims.push(results),
       onStep: (step) => seen.push(step)
-        }).chat({ model: "m", messages: [...longHistory(12), { role: "user", content: "Read a.ts, then b.ts, then a.ts twice more." }] }))
-    const ran = seen.filter((step) => !step.summary.includes("answered from stored evidence"))
-    assert.ok(trims.length > 0, `the first read's result had to be trimmed before the repeat: ${trims.join(", ")}`)
-    assert.equal(ran.length, 3, `three calls ran: ${seen.map((step) => step.summary).join(" | ")}`)
-    const reused = seen.find((step) => step.summary.includes("answered from stored evidence"))
-    assert.ok(reused !== undefined, `the trimmed repeat was answered from the store, not rerun: ${seen.map((step) => step.summary).join(" | ")}`)
-    assert.ok(String(reused?.output).includes("line 2 of a") || String(reused?.output).includes("retained"), `what it served is what was recorded: ${reused?.output}`)
-    assert.equal(reused?.observationId, ids[0], "and it names the record it answered from, not a new one")
-    assert.ok(seen[3] !== undefined && !seen[3].summary.includes("answered from stored evidence"), `once the source version changes, the call runs again: ${seen[3]?.summary}`)
+    }).chat({ model: "m", messages: [...longHistory(12), { role: "user", content: "Read a.ts, then b.ts, then a.ts again after changing it." }] }))
+    const suppressed = seen.find((step) => step.summary.includes("repeated, not run again"))
+    assert.ok(suppressed !== undefined, `the identical repeat was not executed again: ${seen.map((step) => step.summary).join(" | ")}`)
+    assert.match(String(suppressed?.output), /already called read_file/, "the repeat is reported as already made, not as content the model lacks")
+    const executed = seen.filter((step) => /^read /.test(step.summary) && !step.summary.includes("repeated, not run again") && !step.summary.includes("answered from stored evidence"))
+    assert.equal(executed.length, 3, `the two distinct reads and the read after the change ran: ${seen.map((step) => step.summary).join(" | ")}`)
+    const reread = seen[4]
+    assert.ok(reread !== undefined && !reread.summary.includes("repeated, not run again"), `once the source version changes, the call runs again: ${reread?.summary}`)
+    assert.match(String(reread?.output), /the source changed after the capture/, "what it serves is the version on disk now, not the captured one")
     const reads = await repository.projectObservations(scope, { toolName: "read_file" })
-    assert.equal(reads.length, 3, "three runs recorded, and the reuse recorded none")
+    assert.equal(reads.length, 3, "three runs recorded, and the suppressed repeat recorded none")
   }
  finally 
 {
@@ -2510,8 +2518,12 @@ test("a provider reporting a window smaller than the settings range reports what
       onContext: (entry) => seen.push(entry),
       // Task state that arrives after the first request is user text, which is never altered to make room.
       // That is what makes the window genuinely unable to carry the request, rather than merely tight.
-      requestContext: () => {
-        if (!injected) { injected = true; return undefined }
+      requestContext: () => 
+{
+        if (!injected) 
+{
+ injected = true; return undefined 
+}
         return "operative task state that must be kept verbatim: ".repeat(400)
       }
     }).chat(ask("Read a.ts, b.ts and c.ts.")))

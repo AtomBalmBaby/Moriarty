@@ -134,6 +134,10 @@ export interface ContextDiagnostics {
   threshold: number
   /** The estimate as a share of that threshold, kept apart from utilization against raw capacity. */
   thresholdUtilizationPercent: number
+  /** The hard admission boundary as tokens: whether a request may proceed at all. Not the trigger and not the planning budget. */
+  admissionLimitTokens?: number
+  /** Utilization against that boundary, kept apart from utilization against capacity and against the trigger. */
+  admissionUtilizationPercent?: number
   projection?: ProjectionReport
   fresh: { total: number; retained: number; cut: number; omitted: number }
   removed: {
@@ -493,6 +497,9 @@ export interface ContextUsage {
   /** Utilization against the planning capacity, and against the projected threshold: both estimates. */
   utilizationPercent?: number
   thresholdUtilizationPercent?: number
+  /** The hard admission boundary as tokens, and utilization against it. A capacity figure: it decides whether a request proceeds. */
+  admissionLimitTokens?: number
+  admissionUtilizationPercent?: number
   reason?: string
   pruningEnabled?: boolean
   projectionReason?: string
@@ -533,6 +540,8 @@ export const usageForDisplay = (entry: ContextDiagnostics): ContextUsage => ({
   projectedThreshold: entry.projection?.projectedThreshold ?? entry.threshold,
   utilizationPercent: entry.utilizationPercent,
   thresholdUtilizationPercent: entry.thresholdUtilizationPercent,
+  admissionLimitTokens: entry.admissionLimitTokens ?? 0,
+  admissionUtilizationPercent: entry.admissionUtilizationPercent ?? 0,
   reason: entry.reason,
   pruningEnabled: entry.projection?.enabled ?? false,
   projectionReason: entry.projection?.reason,

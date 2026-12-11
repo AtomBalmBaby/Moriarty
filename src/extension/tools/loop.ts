@@ -2328,6 +2328,9 @@ class ToolLoop
       utilizationPercent: Math.round((used / capacity.tokens) * 1000) / 10,
       threshold: plan.threshold,
       thresholdUtilizationPercent: plan.threshold ? Math.round((used / plan.threshold) * 1000) / 10 : 0,
+      // The admission boundary is a capacity figure, reported apart from the planning budget and the policy trigger.
+      admissionLimitTokens: plan.admissionLimit,
+      admissionUtilizationPercent: plan.admissionLimit ? Math.round((used / plan.admissionLimit) * 1000) / 10 : 0,
       projection: projection === undefined ? undefined : {
         enabled: projectorSettings?.enabled ?? false,
         thresholdPercent: projectorSettings?.thresholdPercent ?? 0,

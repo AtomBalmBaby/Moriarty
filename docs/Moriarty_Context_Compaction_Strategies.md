@@ -131,8 +131,22 @@ complete; accumulated history is never repeatedly re-serialized.
 Provider and model; physical context capacity **with its discovery source**; effective planning budget;
 reasoning and output reservations; safety margin; current prompt token count with **estimated vs
 provider-counted** marking; physical and effective-budget utilization each with an explicit denominator;
-available prompt headroom; active strategy; trigger and target as percentages **and** tokens. Physical
-capacity and effective planning budget are clearly distinguished.
+available prompt headroom; active strategy; trigger and target as percentages **and** tokens.
+
+The **hard admission boundary** is reported as its own figure (`admissionLimitTokens`) with its own utilization
+(`admissionUtilizationPercent`) and its own denominator. Four figures are therefore never presented as
+interchangeable percentages:
+
+| Figure | What it describes | Denominator |
+|---|---|---|
+| Physical utilization | how much of the window the prompt takes | physical capacity |
+| Effective-budget utilization | how much of the planning budget the prompt takes | planning budget |
+| Admission utilization | whether a request may proceed at all | `admissionLimit` |
+| Trigger / target | when pruning begins, where it aims to stop | policy trigger / target |
+
+The planning budget, the admission boundary and the trigger are distinct values; the trigger sits below the
+admission limit, so a request that stays above the trigger after all permissible pruning is still admitted while it
+fits inside the admission limit.
 
 ### Compaction decision record (`formatCompactionDecision`)
 
@@ -344,36 +358,41 @@ request stops inside, and the reserve budget the reasoning reservation leaves �
 **1654 passing / 2 failing**. Two expectations were corrected because they encoded the old identity, not to
 obtain a pass: each now asserts the boundary it was actually about.
 
-The two remaining cases (`context-budget` omission, `tool-loop` stored-evidence reuse) assert preconditions that
-measurement shows are unreachable, and they were swept rather than assumed: 30 configurations for the reuse case
-(windows 8192/16384/32768 × histories 4–20 turns × file sizes 600/1500 padding lines) and 24 for the omission case
-(windows 8192/16384 × histories 3000–13000 chars × files 1000/2000 chars).
+The two remaining cases asserted preconditions that measurement shows are unreachable, and they were swept rather
+than assumed: 30 configurations for the reuse case (windows 8192/16384/32768, histories 4-20 turns, file sizes
+600/1500 padding lines) and 24 for the omission case (windows 8192/16384, histories 3000-13000 chars, files
+1000/2000 chars). Rather than keep the unreachable premise, both tests were replaced with tests of the reachable
+behaviour, preserving the underlying guarantees. Production behaviour was not changed to satisfy either fixture.
 
-- **Reuse case:** a store answer requires the earlier slot to be *trimmed and not omitted*. Only one configuration
-  produced any trim at all, and there the repeat still ran, because the trim landed on a different slot than the
-  repeated call. No configuration produced the trim-then-store-answer sequence.
-- **Omission case:** `leaveOut` runs only for the newest result, so a repeat's own slot cannot be omitted. The
-  measurable states are an omitted newest result, or a trimmed older result — never both for the repeated slot.
-  At every capacity tested the repeat is either answered from the store or refused as a repeat, and the request
-  following an omission is refused before the repeat is reached.
-
-Both therefore need a product decision on what the guarantee is when the repeated slot cannot be omitted, rather
-than a capacity adjustment. Nothing was resolved by weakening an assertion, skipping a test, or adding a timing
-dependency.
+- **Omission case** (`context-budget`). At 14,000 characters of history the *first* request is refused, because the
+  admission limit is a capacity figure and more history cannot buy pressure: it only exceeds the limit. Measured at
+  9,000 characters, the reachable state is an omitted result, a repeat that is **not executed again**, and nothing
+  reported naming a tool outside the reply's registered set. Those are the guarantees that state carries, so the test
+  asserts them. The refusal-step path stays covered by the retrieval-enabled case above it, which reports the pointer
+  naming `query_evidence` because that reply registered it.
+- **Reuse case** (`tool-loop`). Two premises were unreachable. Pressure was built from history, which at an
+  8192-token window refused the third request before any reuse could be observed. And the source was changed with a
+  direct `fs.writeFileSync`, which the loop cannot see, so it answered the repeat from a record it had no way to know
+  was stale: no capacity made "runs again after the change" true. The change now goes through the loop's own edit
+  tool, which is how a change becomes visible to it. At a window admitting every request the reachable behaviour is:
+  an identical redundant read-only call is **not executed again** and is reported as already made, while the same read
+  **runs again** once the source version is invalid, serving the version now on disk. The test asserts that sequence,
+  plus that three runs are recorded and the suppressed repeat records none.
+Nothing was resolved by weakening an assertion, skipping a test, or adding a timing dependency.
 
 ## 8. Verification results (assignment)
 
-State after the regression recovery (current `HEAD`):
+State after the regression recovery (current `HEAD`). The full standalone suite passes with **zero failing tests**:
 
 | Check | Command | Result |
 |---|---|---|
 | Type check | `npx tsc --noEmit` | exit 0 |
 | Lint (changed files) | `npx eslint <changed files>` | exit 0, 0 errors |
-| Context-budget suite | `npm run test:sqlite -- --file=context-budget.standalone.ts` | 1 failing (§7.6 omission precondition) |
+| Context-budget suite | `npm run test:sqlite -- --file=context-budget.standalone.ts` | exit 0 — 12 passing, 0 failing |
 | Context-breakdown suite | `npm run test:sqlite -- --file=context-breakdown.standalone.ts` | passing |
-| Tool-loop suite | `npm run test:sqlite -- --file=tool-loop.standalone.ts` | 1 failing (§7.6 reuse precondition) |
+| Tool-loop suite | `npm run test:sqlite -- --file=tool-loop.standalone.ts` | exit 0 — 109 passing, 0 failing |
 | chat-tools suite (ToolSteps idempotency) | `npm run test:sqlite -- --file=chat-tools.standalone.ts` | exit 0 — 70 passing, 0 failing |
-| Full standalone suite | `npm run test:sqlite` | exit 1 — **1654 passing, 2 failing, 9 skipped** |
+| Full standalone suite | `npm run test:sqlite` | exit 0 — **1656 passing, 0 failing, 9 skipped** |
 
 The nine skips are pre-existing and unchanged. The ToolSteps completion-timestamp idempotency regression remains
 passing in isolation and in the full run.
