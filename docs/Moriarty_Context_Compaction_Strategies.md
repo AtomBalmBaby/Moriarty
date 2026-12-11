@@ -291,7 +291,68 @@ report), `tools/loop.ts` +86 (strategy framework, per-compaction and per-request
 `test/standalone/tool-loop.standalone.ts` +154 (new regression tests). No file was rewritten wholesale, and no
 published commit history was rewritten.
 
+### 7.5 Resolution of the remaining failures
+
+After the two settled decisions (one context record per dispatched request, separate correlated records for every
+compaction decision; hysteresis as configurable policy rather than a minimum-interval guarantee) and the fixture
+corrections below, the full standalone suite moved from **1633 passing / 23 failing** to **1651 passing / 5 failing**.
+
+Resolved:
+
+- **Dead provider retries (production defect).** `55755647` inserted an unconditional `if (!isCancelled(error)) throw`,
+  before the continuation/retry block, making retries unreachable for every non-cancelled error. Removed; the three
+  retry cases pass.
+- **Refused plans emitted no diagnostic (production defect).** `fit` returned the admission refusal before `onContext`,
+  so the one case an operator most needs explained produced no record. The refusal is now deferred past the
+  diagnostic. Verified: `refused=false, used=5358, thr=5325` reports its refusal instead of disappearing.
+- **One record per dispatched request.** Forced compaction paths (`loop.ts` provider exhaustion and
+  context-driven truncation) were emitting a second normal record for the same request. They now record through the
+  diagnostics sink as correlated decision records only; the per-request record is emitted for requests actually
+  dispatched, and a refused request emits none because it is not an inference request.
+- **Closing-request fixtures (`maxSteps`).** `last` is `step >= maxSteps` with 0-based steps, so a step count above
+  the number of tool steps never produces a closing request. `context-budget` was restored to the baseline `maxSteps: 3`,
+  which does produce it; that case now passes.
+- **Omission fixture capacity.** The case was sized at 20,000 characters of history, which alone exceeds an
+  8192-token window's 5325-token planning budget, so the first request was refused and no tool ran. Measured the
+  reachable capacity: 9,000 characters produces an omitted result, a refused repeat naming the registered retrieval
+  tool, and a retained lookup record. Its first assertions now pass.
+
+Five failures remain, and each was traced rather than assumed:
+
+1. **Unreachable precondition (1).** The `read_file`-only variant of the omission case asserts that a repeat is
+   refused because *the repeated slot* was omitted. A slot is omitted only while it is the newest result, and a
+   repeat's slot is by then older, so the repeated slot is cut or trimmed rather than omitted. Measured across
+   windows 6000–65536 and histories 6000–110000 characters: whenever the repeated slot is omitted the following
+   request is refused, and whenever the request is admitted the slot is cut instead. The precondition is not
+   reachable at any capacity, so this needs a product decision on what the guarantee should be.
+2. **Unsatisfiable fixture premise (1).** The closing-prompt case in `context-breakdown` wants a request that crosses
+   the threshold *only* because of the closing prompt, while an earlier request bearing the tool definitions is
+   admitted. That requires `FINAL_ANSWER_PROMPT` (~205 characters) to exceed the whole tool-definition set, which it
+   does not; any history that fits beside the definitions also fits beside the shorter closing prompt. The file is
+   unchanged from the baseline, so this is a pre-existing fixture defect rather than a regression.
+3. **Pressure/capacity tension (3).** The trim-family cases need enough pressure to trim an older result while still
+   admitting the request. At 4096 tokens the newest result is cut rather than trimmed; at 8192 tokens the budget
+   (5325) exceeds the largest result the per-result cap allows, so no pressure ever arises. Because
+   `plan.threshold === plan.limit`, the compaction trigger and the admission bar are the same figure, which is what
+   makes this a single lever rather than two.
+
+None of these was resolved by weakening an assertion, skipping a test, or adding a timing dependency.
+
 ## 8. Verification results (assignment)
+
+State after the regression recovery (current `HEAD`):
+
+| Check | Command | Result |
+|---|---|---|
+| Type check | `npx tsc --noEmit` | exit 0 |
+| Lint (changed files) | `npx eslint <changed files>` | exit 0, 0 errors |
+| Context-budget suite | `npm run test:sqlite -- --file=context-budget.standalone.ts` | exit 1 — 11 passing, 1 failing (§7.5 item 1) |
+| Context-breakdown suite | `npm run test:sqlite -- --file=context-breakdown.standalone.ts` | exit 1 — 11 passing, 1 failing (§7.5 item 2) |
+| chat-tools suite (ToolSteps idempotency) | `npm run test:sqlite -- --file=chat-tools.standalone.ts` | exit 0 — 70 passing, 0 failing |
+| Full standalone suite | `npm run test:sqlite` | exit 1 — **1651 passing, 5 failing, 9 skipped** |
+
+The nine skips are pre-existing and unchanged. The ToolSteps completion-timestamp idempotency regression remains
+passing in isolation and in the full run.
 
 All runs on the repository-local harness, current working tree, actual exit codes reported. The rows below record
 the state at the start of this regression-recovery assignment (`b54e996b`); §7.2 records the state after the
