@@ -46,6 +46,7 @@ import {
   renameSymbol
 } from "./more"
 import type { GitHostCallDecision, OperationAuthorization, WriteOperation } from "./operation-authorization"
+import { gitV2 } from "../git/v2"
 import { ToolCall, ToolSpec } from "./protocol"
 import { type FingerprintCandidates, normalizeFingerprint, type ResolvedSource, type ResolvedTarget, resolveSourceTarget, type SourceResolverOptions } from "./source-resolver"
 import { type TodoToolOptions,todoTools } from "./todos"
@@ -1622,6 +1623,8 @@ export interface ToolExtras {
   evidence?: { access: EvidenceAccess; favourites?: FavouriteService }
   /** Stage 3's Git service options, when the host has the stores and the conversation this call belongs to. */
   gitOptions?: Omit<GitServiceOptions, "view">
+  /** Opt-in hierarchical Moriarty tool implementation. When enabled, public tool identity remains git and the legacy implementation is hidden. */
+  hierarchicalToolsEnabled?: boolean
   /** Stage 7: what the settings and this conversation's recorded restriction decide for one git call. The host supplies it; nothing a model writes can add to it. */
   gitCallDecision?: (args: Record<string, unknown>) => Promise<GitHostCallDecision>
   /** In-memory bounds and lifetime for validation-failed calls that can be repaired. */
@@ -1695,7 +1698,7 @@ export const workspaceTools = (
     grep(view),
     findSymbol(view),
     ...(editor ? [goToDefinition(view, editor), findReferences(view, editor), diagnostics(view, editor)] : []),
-    ...(extras.git !== false && insideGitRepository(view.root) ? [git(view, { ...(extras.gitOptions ?? {}), access: extras.access })] : [])
+    ...(extras.git !== false && insideGitRepository(view.root) ? [extras.hierarchicalToolsEnabled ? gitV2(view, { ...(extras.gitOptions ?? {}), access: extras.access }) : git(view, { ...(extras.gitOptions ?? {}), access: extras.access })] : [])
   ]
   if (edits && extras.legacyEditFile) tools.push(editFile(view, edits))
   if (edits) tools.push(createFile(view, edits))

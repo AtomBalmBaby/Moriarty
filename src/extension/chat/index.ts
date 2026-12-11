@@ -2880,6 +2880,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       // A live sink still owns its edit and settles it itself, including any rollback it performs after the editor answers.
       if (owned && isEditOperationInFlight(operation.id)) continue
       const outcome = await this.decideEditOutcome(operation, path.join(root, operation.target))
+      // Rule 0: a matching successful post-mutation hash establishes Moriarty attribution even after host, session or operation ownership changes.
       if (!owned && outcome.status !== "reconciled_applied" && operation.ownerLiveness !== "abandoned") 
 {
         logger.info("Edit operation " + operation.id + " on " + operation.target + " is owned by a live or uncertain host and is not settled here.")
@@ -3582,6 +3583,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     const team = currentTeamPolicy()?.agent
     const managedConfig = await this._managedCommandConfig()
     const managed = workspaceTools(managedView, [], {
+      hierarchicalToolsEnabled: this.config.get<boolean>("moriarty.hierarchicalToolsEnabled", false),
       commands: team?.commands === "off"
         ? undefined
         : managedTerminalCommands(
@@ -3894,6 +3896,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     let available = workspaceTools(view, [], {
       /* Stage 7: the git tool's stores and the host-derived policy for this conversation, on the same tool name and the same approval path as every other call. */
       gitOptions: this.gitOptionsFor(),
+      hierarchicalToolsEnabled: this.config.get<boolean>("moriarty.hierarchicalToolsEnabled", false),
       gitCallDecision: () => this.gitCallDecision(),
       fingerprintIndex: fingerprintIndexOf(this._workspaceSearch),
       openFiles: () => workspace.textDocuments
