@@ -21,6 +21,10 @@ export class UiFrameworkWidgetRegistry {
     this.registerType({ id: "widget-flex", title: "Widget Flex", kind: "widget-flex", readOnly: true })
     this.registerType({ id: "resource-monitor", title: "Resource Monitor", kind: "custom", readOnly: true })
     this.registerType({ id: "pipeline-monitor", title: "Pipeline Monitor", kind: "custom", readOnly: true })
+    this.registerType({ id: "classic-conversation", title: "Classic Conversation", kind: "custom", readOnly: true })
+    this.registerType({ id: "classic-composer", title: "Classic Composer", kind: "custom", readOnly: true })
+    this.registerType({ id: "classic-live-status", title: "Classic Live Status", kind: "custom", readOnly: true })
+    this.registerType({ id: "classic-todo", title: "Classic TODO", kind: "custom", readOnly: true })
   }
 
   public registerType(registration: UiFrameworkWidgetTypeRegistration): void {

@@ -536,6 +536,12 @@
           "markdownDescription": "Optional absolute or ~-prefixed directory for the disposable recoverable Moriarty session journal. Empty uses VS Code extension global-storage/session-journal; this setting never redirects the permanent project database.",
           "scope": "machine"
         },
+        "moriarty.interface.classic": {
+          "order": 3,
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Uses the Stage 11 framework-composed Classic chat presentation. The existing production Chat remains available as an explicit fallback."
+        },
         "moriarty.debug.playground.import": {
           "order": 1,
           "type": "boolean",
