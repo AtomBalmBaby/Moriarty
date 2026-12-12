@@ -21,15 +21,22 @@ const asTab = (tab: unknown): BrowserTabLike => tab as BrowserTabLike
 
 export const vscodeBrowserHost = (): NativeBrowserHost => {
   const win = vscode.window as unknown as Record<string, unknown>
-  const proposed = Array.isArray(win.browserTabs) && typeof win.openBrowserTab === "function"
   const lm = vscode.lm as unknown as Record<string, unknown>
-  const tools = Array.isArray(lm.tools) ? (lm.tools as Array<{ name?: string }>).map((tool) => tool?.name ?? "").filter(Boolean) : []
-  const invokeTool = typeof lm.invokeTool === "function" ? (lm.invokeTool as (toolId: string, options: { input: Record<string, unknown> }) => Promise<unknown>) : undefined
+  const proposed = Array.isArray(win.browserTabs) && typeof win.openBrowserTab === "function"
+  // The LM tool surface and invoke function are read live: the native browser tools
+  // register when the workbench browser tool set activates, which may happen after the
+  // adapter is constructed, so capabilities are re-probed rather than frozen once.
+  const liveToolIds = (): readonly string[] =>
+    Array.isArray(lm.tools) ? (lm.tools as Array<{ name?: string }>).map((tool) => tool?.name ?? "").filter(Boolean) : []
+  const liveInvoke = (): ((toolId: string, options: { input: Record<string, unknown> }) => Promise<unknown>) | undefined =>
+    typeof lm.invokeTool === "function" ? (lm.invokeTool as (toolId: string, options: { input: Record<string, unknown> }) => Promise<unknown>) : undefined
 
   return {
     product: vscode.env?.appHost ?? "editor",
     version: vscode.version,
-    browserTabs: proposed ? ((win.browserTabs as unknown[]).map(asTab)) : [],
+    get browserTabs(): readonly BrowserTabLike[] {
+      return proposed ? ((win.browserTabs as unknown[]).map(asTab)) : []
+    },
     ...(proposed
       ? {
         openBrowserTab: async (url: string, options?: BrowserTabShowOptions) =>
@@ -45,15 +52,17 @@ export const vscodeBrowserHost = (): NativeBrowserHost => {
           : {})
       }
       : {}),
-    lmToolIds: tools,
-    ...(invokeTool
-      ? {
-        invokeLmTool: async (toolId: string, input: Record<string, unknown>): Promise<LmToolResultLike> => {
-          const result = (await invokeTool(toolId, { input })) as { parts?: unknown[] }
-          return { parts: (result?.parts ?? []) as LmToolPartLike[] }
-        }
+    get lmToolIds(): readonly string[] {
+      return liveToolIds()
+    },
+    get invokeLmTool(): NativeBrowserHost["invokeLmTool"] {
+      const invoke = liveInvoke()
+      if (!invoke) return undefined
+      return async (toolId: string, input: Record<string, unknown>): Promise<LmToolResultLike> => {
+        const result = (await invoke(toolId, { input })) as { parts?: unknown[] }
+        return { parts: (result?.parts ?? []) as LmToolPartLike[] }
       }
-      : {}),
+    },
     executeCommand: async (command: string, ...args: unknown[]) => vscode.commands.executeCommand(command, ...args)
   }
 }

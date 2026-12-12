@@ -245,6 +245,39 @@ test("screenshot falls through to the LM tool when CDP capture is unsupported; r
   assert.ok(shot, "the LM screenshot tool was invoked after the CDP verb was unsupported")
   assert.strictEqual(typeof shot.input.pageId, "string")
 })
+test("capabilities are re-probed: an LM screenshot tool that registers after construction is used", async () => {
+  const host = new FakeHost()
+  host.tabs.push(new FakeTab(host, "https://dashboard.example.test/"))
+  // Models the live failure: the host serves a CDP session but not the capture verb,
+  // and screenshot_page is not yet in vscode.lm.tools when the adapter is constructed.
+  host.cdpScreenshotUnsupported = true
+  let toolIds: string[] = ["list_browser_pages", "open_browser_page"]
+  const surface: NativeBrowserHost = {
+    product: "fake",
+    version: "0.0.0",
+    get browserTabs(): readonly BrowserTabLike[] { return host.liveTabs() },
+    openBrowserTab: (url, options) => host.openBrowserTab(url, options),
+    onDidCloseBrowserTab: (listener) => { host.closeListeners.push(listener as (tab: FakeTab) => void); return { dispose: () => undefined } },
+    get lmToolIds(): readonly string[] { return toolIds },
+    invokeLmTool: (toolId, input) => host.invokeLmTool(toolId, input)
+  }
+  const adapter = new NativeBrowserAdapter(surface)
+  const listed = await adapter.list()
+  const tabId = listed.tabs[0].id
+  // While the LM tool is genuinely absent and the CDP verb unsupported, it refuses cleanly.
+  await assert.rejects(adapter.screenshot(tabId), (error: unknown) =>
+    error instanceof BrowserCapabilityError && /no available capture surface/.test(error.message))
+
+  // The workbench browser tool set now registers screenshot_page. Capabilities are
+  // re-probed on access, so the next screenshot falls through to the LM tool instead of
+  // staying frozen out — the exact live -32601 / late-registration case.
+  toolIds = [...toolIds, "screenshot_page"]
+  host.lmPages.set(randomUUID(), "https://dashboard.example.test/")
+  const captured = await adapter.screenshot(tabId)
+  assert.strictEqual(captured.mode, "lm")
+  const shot = host.lmCalls.find((entry) => entry.tool === "screenshot_page")
+  assert.ok(shot, "the lazily-registered screenshot_page tool was invoked")
+})
 
 test("LM-only host: screenshot uses the page identity, and ambiguous correlation is refused", async () => {
   const host = new FakeHost()

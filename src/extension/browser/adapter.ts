@@ -70,13 +70,16 @@ export class NativeBrowserAdapter {
   private readonly maxImageBytes: number
   private readonly refreshWaitMs: number
   private readonly lmInvokeTimeoutMs: number
-  readonly capabilities: BrowserCapabilities
+  /** Re-probed on every read: the native LM tool surface registers lazily once the
+   * workbench browser tool set activates, so a probe frozen at construction can miss it. */
+  get capabilities(): BrowserCapabilities {
+    return this.probeCapabilities()
+  }
 
   constructor(readonly host: NativeBrowserHost, options: NativeBrowserAdapterOptions = {}) {
     this.maxImageBytes = options.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES
     this.refreshWaitMs = options.refreshWaitMs ?? DEFAULT_REFRESH_WAIT_MS
     this.lmInvokeTimeoutMs = options.lmInvokeTimeoutMs ?? DEFAULT_LM_TIMEOUT_MS
-    this.capabilities = this.probeCapabilities()
     this.subscribe()
   }
 
@@ -274,30 +277,41 @@ this.sync()
     if (!entry) throw new BrowserNotFoundError(`No open browser tab with id ${tabId}; call browser.list() to see current ids`)
     // Preferred: CDP capture on the tab handle. Identity comes from the handle, never from
     // a URL correlation with LM page ids. A missing or unsupported capture verb is not a
-    // failure: it falls through to the LM screenshot tool rather than throwing.
+    // failure: it falls through to the LM screenshot tool rather than throwing, and the
+    // reason the CDP path produced is recorded for the diagnostic below.
+    let cdpNote = "the tab handle exposes no CDP session"
     if (entry.handle?.startCDPSession) {
       const session = await entry.handle.startCDPSession()
       if (session) {
         try {
           const response = await this.sendCdp(session, { id: this.cdpId++, method: "Page.captureScreenshot", params: { format: "png" } }, this.lmInvokeTimeoutMs)
-          const data = response && typeof response === "object" ? (response as { result?: { data?: string } }).result?.data : undefined
+          const record = response && typeof response === "object" ? (response as { result?: { data?: string }; error?: { code?: number; message?: string } }) : undefined
+          const data = record?.result?.data
           if (typeof data === "string") {
             const bytes = Buffer.from(data, "base64")
             if (bytes.length > this.maxImageBytes)
               throw new BrowserCapabilityError(`browser.screenshot capture is ${bytes.length} bytes, above the ${this.maxImageBytes}-byte bound; it was refused, not shrunk`)
             return { image: this.toImage(bytes, "image/png", `viewport capture of tab ${entry.id} (${entry.url}) via CDP Page.captureScreenshot`), mode: "cdp", tabId: entry.id, url: entry.url }
           }
-          // No bytes and no error, or an unsupported verb (e.g. -32601 Method not found):
-          // fall through to the LM screenshot tool. The CDP error, when present, is reported
-          // as the reason below — never mislabelled as a refresh failure.
+          cdpNote = record?.error
+            ? `CDP Page.captureScreenshot returned error ${record.error.code ?? "?"}: ${record.error.message ?? "no message"}`
+            : "CDP Page.captureScreenshot returned no data"
         } finally {
           await session.close().catch(() => undefined)
         }
+      } else {
+        cdpNote = "startCDPSession returned no session for this tab"
       }
     }
-    // Fallback: the native LM screenshot tool, with an explicit or unambiguously listed page id.
-    if (!this.capabilities.lmScreenshot || !this.host.invokeLmTool)
-      throw new BrowserCapabilityError(`browser.screenshot has no available capture surface for tab ${entry.id}: this host does not serve CDP Page.captureScreenshot and exposes no screenshot_page LM tool`)
+    // Fallback: the native LM screenshot_page tool, with an explicit or unambiguously
+    // listed page id. Capabilities are re-probed on access, so a tool that registered
+    // after the adapter was constructed is now visible. Identity is never correlated by URL alone.
+    if (!this.capabilities.lmScreenshot || !this.host.invokeLmTool) {
+      const lmState = this.capabilities.lmScreenshot
+        ? "the screenshot_page tool is listed but the invoke surface is absent"
+        : "screenshot_page is not exposed in vscode.lm.tools on this host; enable the workbench browser chat tools (workbench.browser.enableChatTools) and an active chat agent session"
+      throw new BrowserCapabilityError(`browser.screenshot has no available capture surface for tab ${entry.id}. ${cdpNote}. Native LM screenshot_page: ${lmState}. Pass pageId explicitly if this tab maps to an LM page id; tabs are never correlated by URL alone.`)
+    }
     let resolvedPageId = options.pageId ?? entry.pageId ?? entry.observedPageId
     if (!resolvedPageId) {
       const listed = await this.pageIdsFor(entry)

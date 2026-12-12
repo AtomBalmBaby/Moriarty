@@ -4,8 +4,9 @@ Branch: `feature/native-integrated-browser-investigation`. Investigation baselin
 `docs/Moriarty_Native_Integrated_Browser_Feasibility.md` (commit `90841b1e`).
 Deferred-surface investigation: `docs/Moriarty_Native_Integrated_Browser_Background_Rendering.md`.
 
-**Status: implementation complete for Stages 2 and 3, focused verification passed, Stage 1
-runtime probe prepared but not executed in this environment, Stage 4 investigation only.
+**Status: implementation complete for Stages 2 and 3, focused verification passed (11 browser
+tests; 1719-test full standalone suite), live VSCodium verification confirmed tab discovery and
+refresh and fixed the screenshot fallback via capability re-probing, Stage 4 investigation only.
 Not merged into `week50`; stopped for maintainer evaluation.**
 
 ---
@@ -22,7 +23,7 @@ Not merged into `week50`; stopped for maintainer evaluation.**
 | `src/extension/tools/loop.ts` | Image-bearing tool results delivered as image parts beside the result. |
 | `src/extension/chat/index.ts` | Capability-probed construction of the browser tool per window; approval wiring. |
 | `package.json` | `"enabledApiProposals": ["browser"]` on the shipped manifest. |
-| `src/test/standalone/native-browser.standalone.ts` | 9 adapter/tool tests against a fake host. |
+| `src/test/standalone/native-browser.standalone.ts` | 11 adapter/tool tests against a fake host. |
 | `src/test/standalone/tool-image-results.standalone.ts` | 4 tool-loop image-delivery tests. |
 | `scripts/native-browser-probe/` | The bounded runtime probe extension (Stage 1). |
 
@@ -96,12 +97,15 @@ surface is absent, so an unproven surface costs an operation, not a failure.
 
 ### Capability discovery and degradation
 
-Capabilities are probed once at construction (`BrowserCapabilities`): `proposedApi`, the three LM
-tool ids, and the per-operation `canList/canOpen/canRefresh/canScreenshot/canClose`. `canRefresh`
-is true only when a CDP session exists on a handle — the `workbench.action.browser.reload` command
-exists but its argument contract is unverified, so it is not counted as a proven capability and is
-not used. A host exposing nothing yields clean `CAPABILITY_UNAVAILABLE` refusals, and the tool is
-not offered at all (`hostHasBrowserCapability` gates registration in the chat host).
+Capabilities are **re-probed on every read** (`BrowserCapabilities` is a getter): `proposedApi`, the
+three LM tool ids, and the per-operation `canList/canOpen/canRefresh/canScreenshot/canClose`. This is
+deliberate: the native browser LM tools register lazily when the workbench browser tool set
+activates, which can happen after the adapter is constructed, so a probe frozen at construction can
+miss `screenshot_page` and strand the LM screenshot fallback. `canRefresh` is true only when a CDP
+session exists on a handle — the `workbench.action.browser.reload` command exists but its argument
+contract is unverified, so it is not counted as a proven capability and is not used. A host exposing
+nothing yields clean `CAPABILITY_UNAVAILABLE` refusals, and the tool is not offered at all
+(`hostHasBrowserCapability` gates registration in the chat host).
 
 ### Authorization boundary
 
@@ -176,9 +180,9 @@ Bounded, repository-local harness runs on this working tree (no assertions weake
 
 | Run | Result | Exit code |
 |---|---|---|
-| `npm run test:sqlite -- --file=src/test/standalone/native-browser.standalone.ts` | 9 passing, 0 failing, 0 skipped | 0 |
+| `npm run test:sqlite -- --file=src/test/standalone/native-browser.standalone.ts` | 11 passing, 0 failing, 0 skipped | 0 |
 | `npm run test:sqlite -- --file=src/test/standalone/tool-image-results.standalone.ts` | 4 passing, 0 failing, 0 skipped | 0 |
-| `npm run test:sqlite` (full standalone suite, `TWINNY_TEST_WORKERS=4`) | 1717 passing, 0 failing, 9 skipped (1726 discovered) | 0 |
+| `npm run test:sqlite` (full standalone suite, `TWINNY_TEST_WORKERS=4`) | 1719 passing, 0 failing, 9 skipped (1728 discovered) | 0 |
 
 Defects found and fixed by reading the actual failure output rather than hypothesising:
 
@@ -202,6 +206,14 @@ Defects found and fixed by reading the actual failure output rather than hypothe
 7. **Page-list URL parsing** — `parsePageList` captured the wrapping `)` from a paren-wrapped
    `Page ID: <uuid> (url)` listing line, so the parsed URL never matched the tab URL and the LM
    fallback found zero candidates. The URL extraction now stops at wrapping punctuation.
+8. **Frozen capability / late LM tool registration** — the live VSCodium run refused
+   `browser.screenshot` with "exposes no screenshot_page LM tool" even though the tool exists in
+   the bundle. The adapter froze `capabilities` at construction and the host surface snapshotted
+   `lm.tools`/`invokeTool` once, so a `screenshot_page` that registered after the adapter was built
+   was never seen and the LM fallback stayed stranded. `capabilities` is now a getter re-probed on
+   every read, and the host exposes `lmToolIds`, `invokeLmTool` and `browserTabs` as live getters.
+   A regression test models the exact live case: tool absent at construction (clean refusal), then
+   registered (LM fallback used).
 
 Screenshot delivery through a **real multimodal provider request** is not demonstrated here: it
 needs a configured vision model and a maintainer-authorized browser tab. The delivery path is proven
