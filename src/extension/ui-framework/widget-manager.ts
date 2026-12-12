@@ -60,7 +60,7 @@ export class UiFrameworkWidgetManager {
   public capabilities(): UiFrameworkCanvasCapabilities {
     return {
       primarySidebar: true,
-      secondarySidebar: false,
+      secondarySidebar: true,
       lowerPanel: true,
       editorArea: true,
       floating: false
@@ -194,8 +194,7 @@ export class UiFrameworkWidgetManager {
   private validCanvas(canvas: UiFrameworkCanvas | undefined): canvas is UiFrameworkCanvas {
     if (!canvas) return false
     if (canvas === "floating") return false
-    if (canvas === "secondary-sidebar") return false
-    return canvas === "primary-sidebar" || canvas === "lower-panel" || canvas === "editor-area"
+    return canvas === "primary-sidebar" || canvas === "secondary-sidebar" || canvas === "lower-panel" || canvas === "editor-area"
   }
 
   private persist(): void {

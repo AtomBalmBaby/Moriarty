@@ -114,16 +114,17 @@ test("Stage 9 native resize/reopen remains independent and no live source change
   cleanup(root, journal)
 })
 
-test("Stage 9 floating window is explicitly unavailable and secondary sidebar is not claimed", () => {
-  const { root, journal, registry, runtime } = fixture("stage9-floating")
-  registry.registerInstance({ id: "bench", typeId: "widget-one", workSessionId: "stage9-floating", parameters: {} })
+test("Stage 11 secondary sidebar is supported and floating remains unavailable", () => {
+  const { root, journal, registry, runtime } = fixture("stage11-secondary")
+  registry.registerInstance({ id: "bench", typeId: "widget-one", workSessionId: "stage11-secondary", parameters: {} })
   runtime.mount("bench")
   const manager = new UiFrameworkWidgetManager(runtime, registry)
   const capabilities = manager.capabilities()
   assert.equal(capabilities.lowerPanel, true)
   assert.equal(capabilities.editorArea, true)
+  assert.equal(capabilities.secondarySidebar, true)
   assert.equal(capabilities.floating, false)
   assert.throws(() => manager.move("bench", "floating"), /unavailable|unsupported/)
-  assert.throws(() => manager.move("bench", "secondary-sidebar"), /unavailable|unsupported/)
+  assert.equal(manager.move("bench", "secondary-sidebar").canvas, "secondary-sidebar")
   cleanup(root, journal)
 })

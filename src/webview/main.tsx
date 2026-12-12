@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 
 import "./i18n"
 
@@ -6,7 +6,6 @@ import { EVENT_NAME, PROVIDER_EVENT_NAME, WEBUI_TABS } from "../common/constants
 
 import { useLocale } from "./hooks/useLocale"
 import { Chat } from "./chat"
-import { ClassicChat } from "./classic"
 import { EmbeddingOptions } from "./embeddings"
 import { ConversationHistory } from "./history"
 import { bridge, useServerEvent } from "./messaging"
@@ -29,20 +28,7 @@ interface MainProps {
 export const Main = ({ fullScreen }: MainProps) => 
 {
   const [tab, setTab] = useState<string | undefined>(WEBUI_TABS.chat)
-  const [classicEnabled, setClassicEnabled] = useState(false)
   const { locale, renderKey } = useLocale()
-
-  useEffect(() =>
-  {
-    void bridge.request(EVENT_NAME.twinnyGetConfigValue, { key: "moriarty.interface.classic" })
-      .then(({ value }) => setClassicEnabled(value === true))
-      .catch(() => setClassicEnabled(false))
-  }, [])
-
-  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) =>
-  {
-    if (key === "moriarty.interface.classic") setClassicEnabled(value === true)
-  })
 
   useServerEvent(EVENT_NAME.twinnySetTab, setTab)
   useServerEvent(PROVIDER_EVENT_NAME.focusProviderTab, setTab)
@@ -64,12 +50,7 @@ export const Main = ({ fullScreen }: MainProps) =>
   return (
     <div key={renderKey} data-locale={locale}>
       <div hidden={!onChat}>
-        {classicEnabled
-          ? <ClassicChat fullScreen={fullScreen} active={onChat} onFallback={() => {
-              void bridge.request(EVENT_NAME.twinnySetConfigValue, { key: "moriarty.interface.classic", value: false })
-              setClassicEnabled(false)
-            }} />
-          : <Chat fullScreen={fullScreen} active={onChat} />}
+        <Chat fullScreen={fullScreen} active={onChat} />
       </div>
       {!onChat && <div className={styles.page}>{page}</div>}
     </div>

@@ -80,6 +80,7 @@ import { UiFrameworkWidgetRegistry } from "./extension/ui-framework/widget-regis
 import { UiFrameworkWidgetRuntime } from "./extension/ui-framework/widget-runtime"
 import { delayExecution } from "./extension/utils"
 import { shouldAutoloadMoriartyUiLab, UiLabProvider } from "./extension/webview/lab"
+import { MoriartyCanvasProvider } from "./extension/webview/canvas"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
 import { WorkspaceIntelligenceIndex } from "./extension/workspace-index"
@@ -388,7 +389,6 @@ async function activateInner(context: ExtensionContext)
 
   const workspaceIndex = await WorkspaceIndex.open(context)
   if (workspaceIndex) context.subscriptions.push(workspaceIndex)
-
   const sidebarProvider = new SidebarProvider(
     generations,
     context,
@@ -400,6 +400,7 @@ async function activateInner(context: ExtensionContext)
     teamPlugins,
     workspaceSearchIndex
   )
+  const canvasProvider = new MoriartyCanvasProvider(context, sidebarProvider, agentBenchManager)
 
   const completionProvider = new CompletionProvider(
     generations,
@@ -759,6 +760,10 @@ async function activateInner(context: ExtensionContext)
       commands.executeCommand("workbench.action.closeSidebar")
       fullScreenProvider.createOrShowPanel()
     }),
+    commands.registerCommand(TWINNY_COMMAND_NAME.openCanvasPrimary, () => canvasProvider.openPrimary()),
+    commands.registerCommand(TWINNY_COMMAND_NAME.openCanvasSecondary, () => canvasProvider.openSecondary()),
+    commands.registerCommand(TWINNY_COMMAND_NAME.openCanvasEditor, () => canvasProvider.openEditor()),
+    commands.registerCommand(TWINNY_COMMAND_NAME.openCanvasPanel, () => canvasProvider.openPanel()),
     commands.registerCommand(TWINNY_COMMAND_NAME.openUiLab, () => 
 {
       uiLabProvider.createOrShow()
@@ -877,8 +882,13 @@ async function activateInner(context: ExtensionContext)
       fileInteractionCache.incrementStrokes(currentLine, currentCharacter)
     }),
     // Kept alive while hidden, so a draft, a reply still streaming and the
-    // scroll position survive switching to another view.
     window.registerWebviewViewProvider("twinny.sidebar", sidebarProvider, {
+      webviewOptions: { retainContextWhenHidden: true }
+    }),
+    window.registerWebviewViewProvider("moriarty.canvas.primary", canvasProvider, {
+      webviewOptions: { retainContextWhenHidden: true }
+    }),
+    window.registerWebviewViewProvider("moriarty.canvas.panel", canvasProvider, {
       webviewOptions: { retainContextWhenHidden: true }
     }),
     window.registerWebviewViewProvider("moriarty.agentBench", uiLabProvider, {

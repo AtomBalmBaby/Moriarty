@@ -1253,37 +1253,38 @@ prematurely selecting or freezing a framework.
 **Closeout:** publish the recommendation record and measured budgets. Rendering
 lock-in occurs only through a later authorized stage.
 
-### Stage 11 - Classic composition
+### Stage 11 - Independent canvas reconciliation
 
-**Purpose:** assemble Classic chat from reusable framework objects while retaining
-existing production Chat fallback.
+**Purpose:** establish the canvas as an independent, native VS Code interface surface that hosts future compositions without replacing or depending on Chat.
 
-**Dependencies:** Stages 6-10 and context contract availability.
+**Dependencies:** Stages 6-10 widget framework, journal, subscriptions, runtime and placement infrastructure.
 
 **Implementation objectives:**
 
-1. Compose TODO/status/conversation/composer widgets from framework objects.
-2. Preserve existing user/assistant/reasoning/tool/change presentation.
-3. Add one outer viewport authority and independent reasoning scrolling.
-4. Preserve Tiptap draft, attachments, steering and prompt history.
-5. Connect approval, pause/continue/stop and change controls to existing truth.
+1. Register and launch the Moriarty Canvas independently in the primary sidebar, secondary sidebar, editor area and bottom panel.
+2. Keep the existing production Chat implementation independently accessible and unchanged.
+3. Remove any settings.json mechanism that substitutes a framework Classic presentation for Chat.
+4. Make the canvas the blank foundational host for widget placement, sizing and lifecycle.
+5. Host future Classic and Dashboard arrangements through the same canvas and widget infrastructure.
+6. Bind view lifecycle to existing authoritative session, provider, generation and tool services without duplicating inference or host operations.
 
 **Acceptance:**
 
-- Existing chat functionality passes or has explicit accepted manual evidence.
-- Outer/inner scroll authorities do not compete.
-- Live status remains visible during following.
-- Composer state survives placement/view changes.
-- Existing and framework surfaces cannot duplicate sends or host operations.
+- Native commands and view registrations open or relocate the canvas in all four placements.
+- Chat and Canvas coexist without restarting inference or changing provider/session state.
+- Widget creation, placement and view recreation preserve authoritative state.
+- Closing or recreating presentation views does not duplicate sends or host operations.
+- No settings.json edit is required to access the canvas.
+- Stage 12 and further Classic/Dashboard presentation development remain separate follow-on work.
 
 **Regression tests:**
 
-- Browser frame geometry and settled/settlement-independent scroll tests.
-- Standalone lifecycle/attachment/projection tests.
-- VS Code send/continue/stop/approval/change integration.
-- 10,000-event and 2 MB payload stress.
+- Manifest/native registration tests.
+- Widget manager placement and recreation tests.
+- Standalone lifecycle and shared-session state tests.
+- VS Code command and view integration evidence.
 
-**Closeout:** independent Classic visual acceptance and fallback report.
+**Closeout:** independent canvas architecture and native-placement review. Classic remains deferred until canvas acceptance.
 
 ### Stage 12 - Dashboard composition
 
@@ -1983,7 +1984,7 @@ Never retire host services merely because an interface no longer calls them dire
 | 8 — Agent Bench reconstruction | complete, pending maintainer review | `96e2b5207d2c87050c5781c3c1537eb0171c4acc` / `interface-overhaul` | 7/7 acceptance gates | `docs/Moriarty_Interface_Overhaul_Stage8_Closeout.md`; Stage 8 standalone 9/9; existing UI Lab standalone 24/24; targeted VS Code UI Lab integration 3/3; build/build-tests; touched-file lint 0 errors | Reconstructed Live, History, Replay and Synthetic views over the framework journal/runtime, preserved presentation and relocation, and retained the existing production interface; no Stage 9 work started |
 | 9 — Widget Manager and canvas placement | complete, pending maintainer review | `73c244e11ebafa0ebe005373605f086059f7d30a` / `interface-overhaul` | 6/6 acceptance gates | `docs/Moriarty_Interface_Overhaul_Stage9_Closeout.md`; Stage 9 standalone 6/6; Stage 8 9/9; Stage 7 10/10; build/build-tests; touched-file lint 0 errors | Widget Manager discovery/create/remove/move/clone/reset, layout/presentation persistence, lower-panel/editor/native repositioning and explicit unavailable floating/secondary capacities; no Stage 10 work started |
 | 10 — Resource monitoring and rendering feasibility | complete, pending maintainer review | `dabed27a0ca69dbb7fc5a91dcfbcf2c6c6da246f` / `interface-overhaul` | 6/6 acceptance gates | `docs/Moriarty_Interface_Overhaul_Stage10_Closeout.md`; Stage 10 standalone 6/6; build/build-tests; touched lint; 10k pipeline/journal, 2 MB and 34 MB recording evidence | Retained existing React Virtuoso with explicit browser geometry and frame measurements unresolved; no production interface or dependency replacement; no Stage 11 work started |
-| 11 — Classic composition | implemented, browser visual acceptance unresolved | `interface-overhaul`, implementation uncommitted | 5/7 implementation gates; 2 browser/visual gates unresolved | `docs/Moriarty_Interface_Overhaul_Stage11_Closeout.md`; Stage 11 standalone 6/6; build/build-tests | Separate ordinary-document-flow React Classic composition, framework widget registrations/composition and bounded incremental journal/viewports; production Chat/Virtuoso fallback preserved; no Stage 12 work started |
+| 11 — Independent canvas reconciliation | complete, maintainer review pending | `interface-overhaul`, implementation uncommitted | 8/8 acceptance gates exercised; maintainer visual review pending | `docs/Moriarty_Interface_Overhaul_Stage11_Closeout.md`; build/build-tests, standalone widget suites and VS Code Canvas 2/2 | Independent blank Canvas surface with native primary/secondary/editor/panel registrations, framework-backed widget lifecycle and layout persistence; production Chat preserved, Stage 11 replacement setting removed; no Stage 12 work started |
 | 12 — Dashboard composition | planned | — | 0/6 acceptance gates | — | Independent visual gate |
 | 13 — Context/evidence/service integration | planned | — | 0/6 acceptance gates | — | Depends on `context-management` contract |
 | 14 — Cross-interface acceptance | planned | — | 0/6 acceptance gates | — | No retirement implied |

@@ -1,35 +1,37 @@
-# Moriarty Interface Overhaul - Stage 11 Closeout
+# Moriarty Interface Overhaul - Stage 11 Canvas Reconciliation
 
 ## Status
 
-Stage 11 - Classic composition: implemented, browser visual acceptance unresolved.
+Stage 11's original Chat replacement mechanism is rejected and removed. The reconciliation establishes an independent Moriarty canvas and is ready for maintainer native placement review.
 
-## Scope delivered
+## Architecture delivered
 
-- Added a separate framework-composed React Classic chat entry selected by `moriarty.interface.classic`.
-- Retained `Chat` as the existing production fallback with React Virtuoso unchanged and independently selectable.
-- Added ordinary-document-flow Classic rendering without React Virtuoso in the new presentation.
-- Added one outer viewport authority for following, manual scroll suspension and return-to-latest behavior.
-- Added Classic conversation, composer, live-status and TODO widget registrations.
-- Added bounded incremental journal composition and Widget Manager placement integration.
-- Added a Stage 11 setting and explicit production-chat fallback control.
+- Added an independently registered Moriarty Canvas with primary-sidebar, secondary-sidebar, editor-tab and bottom-panel launch paths.
+- Retained the existing production Chat implementation and React Virtuoso transcript unchanged.
+- Removed `moriarty.interface.classic`; no settings.json flag substitutes or replaces Chat.
+- The canvas is a blank presentation host. Classic remains a future composition and is not the canvas implementation.
+- Canvas add/remove lifecycle delegates widget creation and disposal to the existing widget manager, registry and runtime.
+- Canvas placements use existing layout/presentation persistence infrastructure, while active conversation identity is read from authoritative global session state.
+- Canvas lifecycle is presentation-only: moving, closing or recreating a view does not own or restart inference, provider selection or authoritative session state.
+- Native commands open or relocate the canvas without settings.json changes; it coexists with the existing Chat view.
 
+
+## Native placement
+
+- Primary sidebar: `moriarty.canvas.primary`.
+- Secondary sidebar: `moriarty.canvas.secondary` moves the registered primary view to VS Code's secondary sidebar.
+- Editor area: `moriarty.canvas.editor` creates or reveals an independent webview panel.
+- Bottom panel: `moriarty.canvas.panel` uses an independently registered panel view.
+
+## Boundaries
+
+- No Stage 12 Dashboard implementation.
+- No provider repair or unrelated interface modernization.
+- No retirement or rewrite of the original Chat interface.
 ## Verification
 
-- `npm run build`: passed.
-- `npm run build-tests`: passed.
-- Stage 11 standalone: 6/6 passing.
-- Existing production Chat and React Virtuoso dependencies remain unchanged.
-
-## Browser and visual gates
-
-Actual browser DOM count, browser heap, layout/long tasks, frame latency, token-to-frame latency, subscriber delivery latency and intermediate-frame scroll geometry remain unavailable in this environment. `/home/stark/source/moriarty-inference` was not present, and no browser executable was available for the repository browser/CDP fixture.
-
-These values are unresolved, not estimated. The corresponding visual acceptance gate remains open.
-
-## Limitations
-
-- Classic currently composes the existing message, reasoning, tool and live-operation presentation components, but it is not yet a full migration of every legacy composer feature.
-- Attachments, prompt compiler, steering, provider/agent controls and change review remain integration boundaries for follow-up implementation rather than competing systems.
-- No Stage 12 Dashboard work was started.
-- Existing production Chat remains available indefinitely.
+- `npm run build-tests` and `npm run build` pass.
+- Focused standalone widget/Classic suites pass.
+- VS Code native Canvas suite passes 2/2: all four native placements and production Chat coexistence.
+- Package `moriarty-canvas-stage11.vsix` is installable for maintainer evaluation.
+- Native placement was exercised through VS Code commands and manifest registration; final visual interaction remains a maintainer review.

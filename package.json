@@ -53,6 +53,12 @@
     "onStartupFinished",
     "onUri",
     "onView:twinny.sidebar",
+    "onView:moriarty.canvas.primary",
+    "onView:moriarty.canvas.panel",
+    "onCommand:moriarty.canvas.primary",
+    "onCommand:moriarty.canvas.secondary",
+    "onCommand:moriarty.canvas.editor",
+    "onCommand:moriarty.canvas.panel",
     "onCommand:twinny.addTests",
     "onCommand:twinny.addTypes",
     "onCommand:twinny.conversationHistory",
@@ -340,6 +346,22 @@
         "icon": "$(screen-full)"
       },
       {
+        "command": "moriarty.canvas.primary",
+        "title": "Moriarty: Open Canvas in Primary Sidebar"
+      },
+      {
+        "command": "moriarty.canvas.secondary",
+        "title": "Moriarty: Open Canvas in Secondary Sidebar"
+      },
+      {
+        "command": "moriarty.canvas.editor",
+        "title": "Moriarty: Open Canvas in Editor"
+      },
+      {
+        "command": "moriarty.canvas.panel",
+        "title": "Moriarty: Open Canvas in Bottom Panel"
+      },
+      {
         "command": "twinny.openUiLab",
         "shortTitle": "Open Moriarty UI Lab",
         "title": "Moriarty: Open UI Lab",
@@ -490,6 +512,11 @@
           "id": "moriarty-agent-bench",
           "title": "Agent Bench",
           "icon": "assets/twinny.svg"
+        },
+        {
+          "id": "moriarty-canvas-panel",
+          "title": "Moriarty Canvas",
+          "icon": "assets/twinny.svg"
         }
       ]
     },
@@ -501,6 +528,13 @@
           "name": "Moriarty",
           "icon": "assets/twinny.svg",
           "contextualTitle": "Moriarty"
+        },
+        {
+          "type": "webview",
+          "id": "moriarty.canvas.primary",
+          "name": "Canvas",
+          "icon": "assets/twinny.svg",
+          "contextualTitle": "Moriarty Canvas"
         }
       ],
       "moriarty-agent-bench": [
@@ -510,6 +544,15 @@
           "name": "Agent Bench",
           "icon": "assets/twinny.svg",
           "contextualTitle": "Moriarty Agent Bench"
+        }
+      ],
+      "moriarty-canvas-panel": [
+        {
+          "type": "webview",
+          "id": "moriarty.canvas.panel",
+          "name": "Canvas",
+          "icon": "assets/twinny.svg",
+          "contextualTitle": "Moriarty Canvas"
         }
       ]
     },
@@ -535,12 +578,6 @@
           "default": "",
           "markdownDescription": "Optional absolute or ~-prefixed directory for the disposable recoverable Moriarty session journal. Empty uses VS Code extension global-storage/session-journal; this setting never redirects the permanent project database.",
           "scope": "machine"
-        },
-        "moriarty.interface.classic": {
-          "order": 3,
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Uses the Stage 11 framework-composed Classic chat presentation. The existing production Chat remains available as an explicit fallback."
         },
         "moriarty.debug.playground.import": {
           "order": 1,
