@@ -2,12 +2,8 @@ import { useEffect, useState } from "react"
 
 import "./styles/theme.css"
 
+import { CanvasWidgetMenu, type CanvasWidgetType } from "./canvas-menu"
 import { widgetRendererFor } from "./widget-renderers"
-
-interface CanvasWidgetType {
-  id: string
-  title: string
-}
 
 interface CanvasLayout {
   instanceId: string
@@ -23,7 +19,6 @@ interface CanvasVsCodeApi {
 export const MoriartyCanvas = () => {
   const [layouts, setLayouts] = useState<CanvasLayout[]>([])
   const [types, setTypes] = useState<CanvasWidgetType[]>([])
-  const [selectedType, setSelectedType] = useState("widget-one")
   const [vscode, setVscode] = useState<CanvasVsCodeApi | undefined>()
 
   useEffect(() => {
@@ -48,23 +43,10 @@ export const MoriartyCanvas = () => {
   return (
     <main className="moriarty-canvas">
       <header className="moriarty-canvas-controls">
-        {types.length > 0 && (
-          <select
-            aria-label="Widget type"
-            value={selectedType}
-            onChange={(event) => setSelectedType(event.target.value)}
-          >
-            {types.map((type) => (
-              <option key={type.id} value={type.id}>{type.title}</option>
-            ))}
-          </select>
-        )}
-        <button
-          type="button"
-          onClick={() => vscode?.postMessage({ type: "moriarty-canvas-add", typeId: selectedType })}
-        >
-          Add widget
-        </button>
+        <CanvasWidgetMenu
+          types={types}
+          onAddWidget={(typeId) => vscode?.postMessage({ type: "moriarty-canvas-add", typeId })}
+        />
       </header>
       <section className="moriarty-canvas-grid">
         {visibleLayouts.length === 0 ? (

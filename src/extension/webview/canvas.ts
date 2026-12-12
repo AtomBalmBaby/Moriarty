@@ -148,6 +148,14 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     .moriarty-canvas-controls { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--vscode-panel-border); }
     .moriarty-canvas-controls select { color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border); padding: 4px 6px; }
     .moriarty-canvas-controls button { color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 0; padding: 6px 10px; cursor: pointer; }
+    .moriarty-canvas-menu-root { position: relative; }
+    .moriarty-canvas-menu-gear { color: var(--vscode-foreground); background: transparent; border: 0; padding: 4px 6px; cursor: pointer; opacity: 0.6; }
+    .moriarty-canvas-menu-gear:hover, .moriarty-canvas-menu-gear[aria-expanded="true"] { opacity: 1; background: var(--vscode-editorWidget-background); }
+    .moriarty-canvas-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 10; min-width: 180px; background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-panel-border); padding: 4px 0; display: flex; flex-direction: column; }
+    .moriarty-canvas-menu-item { text-align: left; color: var(--vscode-foreground); background: transparent; border: 0; padding: 5px 10px; cursor: pointer; font: inherit; }
+    .moriarty-canvas-menu-item:hover:not([disabled]) { background: var(--vscode-list-hoverBackground); }
+    .moriarty-canvas-menu-item[disabled] { opacity: 0.45; cursor: default; }
+    .moriarty-canvas-menu-children { padding-left: 14px; border-left: 1px solid var(--vscode-panel-border); margin-left: 10px; }
     .moriarty-canvas-grid { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; align-content: start; padding: 12px; overflow: auto; }
     .moriarty-canvas-empty { grid-column: 1 / -1; min-height: 180px; display: grid; place-items: center; border: 1px dashed var(--vscode-panel-border); color: var(--vscode-descriptionForeground); }
     .moriarty-canvas-widget { min-height: 120px; border: 1px solid var(--vscode-panel-border); background: var(--vscode-editorWidget-background); padding: 12px; container-type: inline-size; display: flex; flex-direction: column; }
