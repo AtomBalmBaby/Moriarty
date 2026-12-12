@@ -63,7 +63,7 @@ A browser geometry revision is required before any rendering lock-in, replacemen
 
 ## Commit
 
-- Implementation commit: pending.
+- Implementation commit: `dabed27a0ca69dbb7fc5a91dcfbcf2c6c6da246f`.
 - Reconciliation commit: pending.
 
 ## Boundary
