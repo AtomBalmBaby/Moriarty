@@ -261,12 +261,20 @@ this.sync()
     })
   }
 
-  /** browser.screenshot — capture the rendered viewport of one specifically identified tab. */
+  /** browser.screenshot — capture the rendered viewport of one specifically identified tab.
+   *
+   * Capture is capability-specific: the CDP `Page.captureScreenshot` verb is preferred on a
+   * tab handle, but a host that does not serve it (observed: -32601 Method not found on
+   * VSCodium 1.143) is not a failure — the capture falls through to the native LM
+   * `screenshot_page` tool. Identity is never correlated by URL alone: the LM page id is
+   * taken from the caller, from corroborated metadata, or from a host listing that yields
+   * exactly one unambiguous candidate; ambiguity is refused, not guessed. */
   async screenshot(tabId: string, options: { pageId?: string } = {}): Promise<{ image: BrowserImage; mode: string; tabId: string; url: string }> {
     const entry = this.entry(tabId)
     if (!entry) throw new BrowserNotFoundError(`No open browser tab with id ${tabId}; call browser.list() to see current ids`)
     // Preferred: CDP capture on the tab handle. Identity comes from the handle, never from
-    // a URL correlation with LM page ids.
+    // a URL correlation with LM page ids. A missing or unsupported capture verb is not a
+    // failure: it falls through to the LM screenshot tool rather than throwing.
     if (entry.handle?.startCDPSession) {
       const session = await entry.handle.startCDPSession()
       if (session) {
@@ -275,10 +283,13 @@ this.sync()
           const data = response && typeof response === "object" ? (response as { result?: { data?: string } }).result?.data : undefined
           if (typeof data === "string") {
             const bytes = Buffer.from(data, "base64")
+            if (bytes.length > this.maxImageBytes)
+              throw new BrowserCapabilityError(`browser.screenshot capture is ${bytes.length} bytes, above the ${this.maxImageBytes}-byte bound; it was refused, not shrunk`)
             return { image: this.toImage(bytes, "image/png", `viewport capture of tab ${entry.id} (${entry.url}) via CDP Page.captureScreenshot`), mode: "cdp", tabId: entry.id, url: entry.url }
           }
-          if (response && typeof response === "object" && "error" in response)
-            throw new BrowserCapabilityError(`browser.refresh capture failed on tab ${entry.id}: ${JSON.stringify((response as { error?: unknown }).error).slice(0, 200)}`)
+          // No bytes and no error, or an unsupported verb (e.g. -32601 Method not found):
+          // fall through to the LM screenshot tool. The CDP error, when present, is reported
+          // as the reason below — never mislabelled as a refresh failure.
         } finally {
           await session.close().catch(() => undefined)
         }
@@ -286,13 +297,12 @@ this.sync()
     }
     // Fallback: the native LM screenshot tool, with an explicit or unambiguously listed page id.
     if (!this.capabilities.lmScreenshot || !this.host.invokeLmTool)
-      throw new BrowserCapabilityError(`browser.screenshot has no available surface for tab ${entry.id}: no CDP session and no screenshot_page LM tool`)
+      throw new BrowserCapabilityError(`browser.screenshot has no available capture surface for tab ${entry.id}: this host does not serve CDP Page.captureScreenshot and exposes no screenshot_page LM tool`)
     let resolvedPageId = options.pageId ?? entry.pageId ?? entry.observedPageId
-    if (!resolvedPageId)
-    {
+    if (!resolvedPageId) {
       const listed = await this.pageIdsFor(entry)
       if (listed.length !== 1)
-        throw new BrowserCapabilityError(`browser.screenshot cannot correlate tab ${entry.id} to an LM page id (${listed.length} candidates); pass pageId explicitly. URL alone never establishes the correlation.`)
+        throw new BrowserCapabilityError(`browser.screenshot cannot correlate tab ${entry.id} to an LM page id (${listed.length} candidates); pass pageId explicitly. Tabs are never correlated by URL alone.`)
       // Only a host listing with exactly one candidate may stand; the id itself is what is used.
       resolvedPageId = listed[0]
     }

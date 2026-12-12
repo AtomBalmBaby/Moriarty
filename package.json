@@ -2,7 +2,7 @@
   "name": "twinny",
   "displayName": "Moriarty - AI Code Completion and Chat",
   "description": "AI code completion, chat, inline edit and code review on models you run. Private, open source, one gateway for the whole team.",
-  "version": "4.3.17",
+  "version": "4.3.18",
   "icon": "assets/icon.png",
   "keywords": [
     "code-inference",

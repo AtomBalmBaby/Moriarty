@@ -155,7 +155,7 @@ for (const line of text.split("\n"))
 {
 const match = /Page ID:\s*([0-9a-fA-F-]{8,})\s*(.*)$/.exec(line)
 if (!match) continue
-const url = /https?:\/\/\S+/.exec(match[2] ?? "")?.[0]
+const url = /https?:\/\/[^\s)]+/.exec(match[2] ?? "")?.[0]
 entries.push({ pageId: match[1], ...(url ? { url } : {}) })
 }
 return entries

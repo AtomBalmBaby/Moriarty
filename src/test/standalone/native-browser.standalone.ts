@@ -25,12 +25,12 @@ const CAPTURE_BASE64 = CAPTURE_BYTES.toString("base64")
 class FakeCdpSession implements BrowserCDPSessionLike {
   readonly sent: Array<{ id?: number; method?: string }> = []
   private readonly listeners: Array<(message: unknown) => void> = []
-  constructor(private readonly tab: FakeTab) {}
+  constructor(private readonly tab: FakeTab, private readonly unsupportedCapture = false) {}
   async sendMessage(message: unknown): Promise<void> {
     const record = message as { id?: number; method?: string }
     this.sent.push(record)
     queueMicrotask(() => {
-      if (record.method === "Page.captureScreenshot") this.deliver({ id: record.id, result: { data: CAPTURE_BASE64 } })
+      if (record.method === "Page.captureScreenshot") this.deliver(this.unsupportedCapture ? { id: record.id, error: { code: -32601, message: "Method not found: Page.captureScreenshot" } } : { id: record.id, result: { data: CAPTURE_BASE64 } })
       else if (record.method === "Page.reload") { this.tab.navigations++; this.deliver({ id: record.id, result: {} }) }
     })
   }
@@ -53,7 +53,7 @@ class FakeTab implements BrowserTabLike {
     for (const listener of this.host.closeListeners) listener(this)
   }
   async startCDPSession(): Promise<BrowserCDPSessionLike | undefined> {
-    return this.host.cdpAvailable ? new FakeCdpSession(this) : undefined
+    return this.host.cdpAvailable ? new FakeCdpSession(this, this.host.cdpScreenshotUnsupported) : undefined
   }
 }
 
@@ -64,6 +64,7 @@ class FakeHost {
   /** LM page identities the host lists, pageId -> url. */
   readonly lmPages = new Map<string, string>()
   cdpAvailable = true
+  cdpScreenshotUnsupported = false
   openOptions: Array<BrowserTabShowOptions | undefined> = []
 
   /** The tabs this window would list right now, including any opened after construction. */
@@ -218,6 +219,31 @@ test("browser.screenshot captures real image bytes with a stable content hash", 
 
   const again = await adapter.screenshot(listed.tabs[0].id)
   assert.strictEqual(again.image.contentHash, captured.image.contentHash, "the same capture addresses the same content")
+})
+
+test("screenshot falls through to the LM tool when CDP capture is unsupported; refresh stays independent", async () => {
+  const host = new FakeHost()
+  // The host serves a CDP session but not the capture verb: the live -32601 case.
+  host.cdpScreenshotUnsupported = true
+  host.tabs.push(new FakeTab(host, "https://dashboard.example.test/"))
+  // The LM side lists exactly one page for this url, so the fallthrough has an unambiguous id.
+  host.lmPages.set(randomUUID(), "https://dashboard.example.test/")
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const tabId = listed.tabs[0].id
+
+  // Page.reload is served independently of the unsupported capture verb: refresh still works.
+  const refreshed = await adapter.refresh(tabId, 0)
+  assert.strictEqual(refreshed.responded, true)
+  assert.strictEqual(host.tabs[0].navigations, 1)
+
+  // Screenshot does NOT throw on -32601; it falls through to the LM screenshot tool.
+  const captured = await adapter.screenshot(tabId)
+  assert.strictEqual(captured.mode, "lm")
+  assert.strictEqual(captured.image.mimeType, "image/jpeg")
+  const shot = host.lmCalls.find((entry) => entry.tool === "screenshot_page")
+  assert.ok(shot, "the LM screenshot tool was invoked after the CDP verb was unsupported")
+  assert.strictEqual(typeof shot.input.pageId, "string")
 })
 
 test("LM-only host: screenshot uses the page identity, and ambiguous correlation is refused", async () => {
