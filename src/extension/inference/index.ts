@@ -43,6 +43,7 @@ export {
   repetitionConfigFrom,
   RepetitionDetected,
   type RepetitionDetection,
+  type RepetitionQuarantine,
   type RepetitionReport,
 } from "./repetition"
 export { leavesMachine, type SecretShieldMode, shieldClient, shouldShield } from "./shield"

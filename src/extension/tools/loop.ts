@@ -1000,6 +1000,9 @@ class ToolLoop
     this._turn = []
 
     let repetitionRecoveryAttempts = 0
+    let repetitionInstructionAdded = false
+    let recoveryTemperature: number | undefined
+    const normalReasoningBudget = this._reasoningBudget
     // Set once a tool's result says to answer now (an edit waits for review).
     let settled = false
     let requestSequence = 0
@@ -1226,6 +1229,7 @@ class ToolLoop
             messages: sent,
             ...(this._effort ? { reasoningEffort: this._effort } : {}),
             ...(this._reasoningBudget ? { reasoningBudgetTokens: this._reasoningBudget } : {}),
+            ...(recoveryTemperature !== undefined ? { temperature: recoveryTemperature } : {}),
             ...(maxOutputTokens ? { maxTokens: maxOutputTokens } : {}),
             ...(tools ? { tools } : {}),
             ...(interruptionContinuation && preservedPrefixMessages
@@ -1523,20 +1527,24 @@ class ToolLoop
             continue
           }
         }
-        if (isRepetition(error)) 
+        if (isRepetition(error))
 {
           repetitionRecoveryAttempts++
           const config = this._options.repetition?.() ?? DEFAULT_REPETITION_CONFIG
           const detected = (error as InferenceError).cause as RepetitionDetected | undefined
-          const recovered = repetitionRecoveryAttempts <= config.maxRecoveryAttempts && !outer?.aborted
+          const recovered = config.automaticRecoveryEnabled !== false && repetitionRecoveryAttempts <= config.maxRecoveryAttempts && !outer?.aborted
           const report: RepetitionReport = {
             detection: detected?.detection,
             metrics: detected?.metrics,
+            quarantine: detected?.quarantine,
+            recoveryInstruction: config.recoveryInstruction,
+            temporaryAdjustments: {
+              ...(config.recoveryReasoningBudgetTokens !== undefined ? { reasoningBudgetTokens: config.recoveryReasoningBudgetTokens } : {}),
+              ...(config.recoveryTemperature !== undefined ? { temperature: config.recoveryTemperature } : {})
+            },
             attempt: repetitionRecoveryAttempts,
             maxAttempts: config.maxRecoveryAttempts,
             recovered,
-            // What had already been shown, reasoned or called before the
-            // stream turned pathological: the call that triggered it is never run.
             dispatchedBeforeDetection: reply.toolCalls?.length ?? 0,
             incompleteCallSkipped: detected?.detection.channel === "tool-arguments"
           }
@@ -1546,9 +1554,13 @@ class ToolLoop
             requestId,
             step: step + 1,
             provider: this._options.provider
-          }, report)
-          if (recovered) 
-          {
+          }, {
+            ...report,
+            quarantineChars: detected?.quarantine?.originalChars ?? 0,
+            estimatedQuarantineTokens: detected?.quarantine?.estimatedTokens ?? 0
+          })
+          if (recovered)
+{
             inferenceEvent("tool_loop.retry_decision", {
               operation_id: operationId,
               request_id: requestId,
@@ -1556,16 +1568,25 @@ class ToolLoop
               reason: "repetition-detected",
               attempt: repetitionRecoveryAttempts,
               max_attempts: config.maxRecoveryAttempts,
-              next_action: "bounded-recovery-without-dispatching-incomplete-call"
+              next_action: "sanitized-recovery-without-dispatching-incomplete-call"
             }, "warn")
-            this._options.onFallback?.("Inference repetition detected; retrying without the pathological output", "repetition")
-            this.keep({ role: "user", content: "Recovery instruction: the previous model continuation was cancelled because it became pathologically repetitive. Produce a concise, original continuation. Do not repeat or reproduce any repeated phrase or tool argument from the cancelled continuation." })
+            this._options.onFallback?.("Inference repetition detected; retrying the same operation with quarantined reasoning excluded", "repetition")
+            const prefix = detected?.quarantine?.validPrefix?.trim()
+            if (prefix) this.keep({ role: "assistant", content: "", reasoning: prefix, reasoning_content: prefix } as ChatMessage)
+            if (!repetitionInstructionAdded)
+{
+              this.keep({ role: "user", content: config.recoveryInstruction })
+              repetitionInstructionAdded = true
+            }
+            if (config.recoveryReasoningBudgetTokens !== undefined) this._reasoningBudget = config.recoveryReasoningBudgetTokens
+            if (config.recoveryTemperature !== undefined) recoveryTemperature = config.recoveryTemperature
             step--
             continue
           }
+          this._reasoningBudget = normalReasoningBudget
+          recoveryTemperature = undefined
           tracker.providerError(error instanceof Error ? error.message : String(error))
           emitProgress()
-          throw error
         }
         if (isContextExhaustionError(error) && contextExhaustionAttempts < 2 && !outer?.aborted)
         {
@@ -1891,8 +1912,14 @@ class ToolLoop
           }
           this._answered.set(failureKey, { summary: ran.summary })
         }
- else if (!ran.failed) 
+        else if (!ran.failed)
 {
+          if (!repeated && !stored)
+{
+            repetitionRecoveryAttempts = 0
+            this._reasoningBudget = normalReasoningBudget
+            recoveryTemperature = undefined
+          }
           this._lastFailedCall = undefined
           this._repeats = 0
         }

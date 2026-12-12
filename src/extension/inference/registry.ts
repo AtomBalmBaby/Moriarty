@@ -91,10 +91,28 @@ const guardedStream = <T>(
             (record.reasoning ? detector.feed("reasoning", record.reasoning) : undefined) ??
             (record.toolCalls ?? []).map((call) => call.arguments ? detector.feed("tool-arguments", call.arguments) : undefined).find(Boolean) ??
             (record.toolCallPreparations ?? []).map((call) => call.arguments ? detector.feed("tool-arguments", call.arguments) : undefined).find(Boolean)
-          if (found) 
+          if (found)
 {
             const metrics = detector.metrics()
-            repetition = new RepetitionDetected(found, metrics)
+            const reasoning = found.channel === "reasoning" ? detector.seenRaw("reasoning") : ""
+            const fuzzyOrDiscourseOnset = found.onsetChars ?? Math.max(0, reasoning.length - found.repeatedChars)
+            const exactUnit = found.evidence.trim()
+            const exactFirst = exactUnit ? reasoning.indexOf(exactUnit) : -1
+            const exactOnset = exactFirst >= 0
+              ? exactFirst
+              : Math.max(0, reasoning.length - found.repeatedChars)
+            const onset = found.category === "exact" ? exactOnset : fuzzyOrDiscourseOnset
+            const quarantine = found.channel === "reasoning"
+              ? {
+                  originalChars: reasoning.length,
+                  estimatedTokens: Math.ceil(reasoning.length / 4),
+                  quarantineStartChars: Math.min(reasoning.length, onset),
+                  quarantineEndChars: reasoning.length,
+                  validPrefix: reasoning.slice(0, Math.min(reasoning.length, onset)),
+                  quarantinedReasoning: reasoning.slice(Math.min(reasoning.length, onset))
+                }
+              : undefined
+            repetition = new RepetitionDetected(found, metrics, quarantine)
             inferenceEvent("request.repetition_detected", {
               operation_id: trace.operationId,
               request_id: trace.requestId,
