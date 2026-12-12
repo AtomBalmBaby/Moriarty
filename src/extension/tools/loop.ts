@@ -55,6 +55,7 @@ import {
   isStrataRecoveryError,
   type RepetitionConfig,
   type RepetitionDetected,
+  RepetitionRecoverySuspended,
   type RepetitionReport,
 } from "../inference"
 import { hostedTakesTools } from "../inference/adapters/fluency"
@@ -1576,7 +1577,7 @@ class ToolLoop
             estimatedQuarantineTokens: detected?.quarantine?.estimatedTokens ?? 0
           })
           if (recovered)
-{
+          {
             inferenceEvent("tool_loop.retry_decision", {
               operation_id: operationId,
               request_id: requestId,
@@ -1590,7 +1591,7 @@ class ToolLoop
             const prefix = detected?.quarantine?.validPrefix?.trim()
             if (prefix) this.keep({ role: "assistant", content: "", reasoning: prefix, reasoning_content: prefix } as ChatMessage)
             if (!repetitionInstructionAdded)
-{
+            {
               this.keep({ role: "user", content: config.recoveryInstruction })
               repetitionInstructionAdded = true
             }
@@ -1599,10 +1600,11 @@ class ToolLoop
             step--
             continue
           }
+          const prefix = detected?.quarantine?.validPrefix?.trim()
+          if (prefix) this.keep({ role: "assistant", content: "", reasoning: prefix, reasoning_content: prefix } as ChatMessage)
           this._reasoningBudget = normalReasoningBudget
           recoveryTemperature = undefined
-          tracker.providerError(error instanceof Error ? error.message : String(error))
-          emitProgress()
+          throw new RepetitionRecoverySuspended(operationId)
         }
         if (isContextExhaustionError(error) && contextExhaustionAttempts < 2 && !outer?.aborted)
         {

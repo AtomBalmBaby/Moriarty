@@ -1,12 +1,14 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
-interface Operation {
+interface Operation
+{
   id: string
   controller: AbortController
   depth: number
   ended: boolean
   failed: boolean
-  /** Why it failed, when the failure says more than "failed": repetition, a stop, a limit. */
+  paused: boolean
+  /** Why it failed or paused, when the outcome needs more detail. */
   reason?: string
 }
 
@@ -22,16 +24,16 @@ let operationCount = 0
  * the operation is cancelled. Cancellation does not wait for the work it
  * abandons, so a stalled planning or model call can never hold the operation open.
  */
-export class OperationLifecycle 
+export class OperationLifecycle
 {
   constructor(
     private readonly opened: () => void,
-    private readonly terminal: (operationId: string, outcome: "completed" | "failed" | "cancelled", reason?: string) => void,
+    private readonly terminal: (operationId: string, outcome: "completed" | "failed" | "cancelled" | "paused", reason?: string) => void,
     private readonly trace: (event: string, operationId: string, detail?: string) => void = () => undefined,
-    /** What a failure is called in the terminal record. Structural, so nothing here has to know providers. */
+    /** What a failure or suspension is called in the terminal record. */
     private readonly classify: (error: unknown) => string | undefined = (error) =>
       (error as { reason?: string } | undefined)?.reason
-  ) 
+  )
 {}
 
   private current?: Operation
@@ -77,18 +79,19 @@ export class OperationLifecycle
 {
       return await raceAbort(work, operation.controller.signal)
     }
- catch (error) 
-{
+  catch (error)
+  {
       if (operation.controller.signal.aborted) return undefined
-      operation.failed = true
       operation.reason = this.classify(error)
+      if (operation.reason === "repetition-recovery-exhausted") operation.paused = true
+      else operation.failed = true
       throw error
-    }
- finally 
-{
+  }
+  finally
+  {
       operation.depth -= 1
-      if (operation.depth === 0) this.finish(operation, operation.failed ? "failed" : "completed")
-    }
+      if (operation.depth === 0) this.finish(operation, operation.paused ? "paused" : operation.failed ? "failed" : "completed")
+  }
   }
 
   /**
@@ -112,18 +115,18 @@ export class OperationLifecycle
     if (this.active) this.opened()
   }
 
-  private open(): Operation 
-{
+  private open(): Operation
+  {
     operationCount += 1
     // The start time keeps ids unique across reloads, so a persisted task never matches a new operation.
-    const operation: Operation = { id: `op-${Date.now().toString(36)}-${operationCount}`, controller: new AbortController(), depth: 0, ended: false, failed: false }
+    const operation: Operation = { id: `op-${Date.now().toString(36)}-${operationCount}`, controller: new AbortController(), depth: 0, ended: false, failed: false, paused: false }
     this.current = operation
     this.trace("operation.opened", operation.id)
     return operation
   }
 
-  private finish(operation: Operation, outcome: "completed" | "failed" | "cancelled") 
-{
+  private finish(operation: Operation, outcome: "completed" | "failed" | "cancelled" | "paused")
+  {
     if (operation.ended) return
     operation.ended = true
     if (this.current === operation) this.current = undefined

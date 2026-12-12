@@ -158,14 +158,13 @@ const guardedStream = <T>(
         yield* abortable(run(tracedOptions), options?.signal)
       }
     }
- catch (error) 
-{
-      // A repetition is the model's own output, not a provider fault and not
-      // a user stop: it ends as a failure the caller can tell apart.
-      state = repetition ? "failed" : options?.signal?.aborted ? "cancelled" : "failed"
+  catch (error)
+  {
+      // Repetition is an internally initiated inference interruption, not a provider fault.
+      state = repetition ? "interrupted" : options?.signal?.aborted ? "cancelled" : "failed"
       finish(state, error)
       throw toInferenceError(error)
-    }
+  }
  finally 
 {
       if (state === "completed" && options?.signal?.aborted) state = "cancelled"

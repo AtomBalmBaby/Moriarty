@@ -263,6 +263,18 @@ test("late results of a cancelled operation neither reopen it nor overwrite a ne
   assert.equal(lifecycle.active, false)
 })
 
+test("repetition recovery exhaustion suspends instead of failing or completing", async () =>
+{
+  const outcomes: string[] = []
+  const lifecycle = new OperationLifecycle(() => undefined, (_operationId, outcome) => outcomes.push(outcome))
+  const suspended = Object.assign(new Error("repetition recovery exhausted"), { reason: "repetition-recovery-exhausted" })
+  await lifecycle.run(async () =>
+  {
+    throw suspended
+  }).catch(() => undefined)
+  assert.deepEqual(outcomes, ["paused"])
+})
+
 test("each operation has its own id, and the work inside it reports that id, even after cancel", async () => 
 {
   const terminals: string[] = []

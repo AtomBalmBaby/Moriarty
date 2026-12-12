@@ -67,7 +67,7 @@ export const DEFAULT_REPETITION_CONFIG: RepetitionConfig = {
   compressionEnabled: false,
   sensitivity: "medium",
   fuzzySimilarityThreshold: 0.75,
-  minFuzzyOccurrences: 3,
+  minFuzzyOccurrences: 5,
   minDiscourseOccurrences: 3,
   recoveryInstruction: "Stop thinking about it and just do it already!",
   automaticRecoveryEnabled: true
@@ -344,37 +344,55 @@ export class IncrementalRepetitionDetector
     if (this.reasoningSentences.length > 32) this.reasoningSentences.splice(0, this.reasoningSentences.length - 32)
 
     const threshold = this.config.fuzzySimilarityThreshold ?? 0.75
-    const minimum = this.config.minFuzzyOccurrences ?? 3
+    const configuredMinimum = this.config.minFuzzyOccurrences ?? 5
+    const minimum = this.config.sensitivity === "low"
+      ? Math.max(configuredMinimum, 7)
+      : this.config.sensitivity === "high"
+        ? Math.max(3, configuredMinimum)
+        : Math.max(5, configuredMinimum)
     let bestSimilarity = 0
     let firstMatch = -1
     let matching = 0
+    let consecutiveMatching = 0
+    let longestConsecutiveMatching = 0
     for (let index = 1; index < this.reasoningSentences.length; index++)
-{
+    {
       const current = this.reasoningSentences[index]
       let closest = 0
       for (let earlier = 0; earlier < index; earlier++)
-{
+      {
         const similarity = this.sentenceSimilarity(this.reasoningSentences[earlier], current)
         closest = Math.max(closest, similarity)
       }
       if (closest >= threshold)
-{
+      {
         matching++
+        consecutiveMatching++
+        longestConsecutiveMatching = Math.max(longestConsecutiveMatching, consecutiveMatching)
         bestSimilarity = Math.max(bestSimilarity, closest)
         if (firstMatch < 0) firstMatch = index
       }
+      else
+      {
+        consecutiveMatching = 0
+      }
     }
-    if (matching + 1 >= minimum)
-{
-      const onset = this.reasoningSentences[firstMatch]?.start ?? 0
-      const spanEnd = this.reasoningSentences[this.reasoningSentences.length - 1]?.start
-        + this.reasoningSentences[this.reasoningSentences.length - 1]?.text.length
+    const unitLength = this.reasoningSentences[firstMatch]?.text.length ?? 0
+    const spanEnd = this.reasoningSentences[this.reasoningSentences.length - 1]?.start
+      + this.reasoningSentences[this.reasoningSentences.length - 1]?.text.length
+    const onset = this.reasoningSentences[firstMatch]?.start ?? 0
+    const repeatedChars = Math.max(0, spanEnd - onset)
+    const density = this.reasoningSentences.length > 0 ? (matching + 1) / this.reasoningSentences.length : 0
+    const sustained = longestConsecutiveMatching + 1 >= Math.min(4, minimum)
+    const substantial = unitLength >= 32 && repeatedChars >= this.config.minRepeatedChars
+    if (matching + 1 >= minimum && substantial && density >= 0.6 && sustained)
+    {
       return {
         channel: "reasoning",
         category: "fuzzy",
         pattern: "fuzzy-sentence",
-        repeatedChars: Math.max(0, spanEnd - onset),
-        unitLength: this.reasoningSentences[this.reasoningSentences.length - 1]?.text.length ?? 0,
+        repeatedChars,
+        unitLength,
         repetitions: matching + 1,
         evidence: sample(this.reasoningSentences[firstMatch]?.text ?? ""),
         severity: matching + 1 >= minimum + 2 ? "high" : "medium",
@@ -382,10 +400,9 @@ export class IncrementalRepetitionDetector
         onsetChars: onset,
         spanStartChars: onset,
         spanEndChars: spanEnd,
-        measurements: { similarity: bestSimilarity, recentUnits: this.reasoningSentences.length }
+        measurements: { similarity: bestSimilarity, recentUnits: this.reasoningSentences.length, density, consecutiveMatches: longestConsecutiveMatching + 1 }
       }
     }
-
     if (this.config.discourseEnabled !== false && this.discoursePivots >= (this.config.minDiscourseOccurrences ?? 3) && matching >= 2)
 {
       const onset = this.reasoningSentences[0]?.start ?? 0
@@ -412,9 +429,11 @@ export class IncrementalRepetitionDetector
   {
     const text = raw.replace(/\s+/g, " ").trim()
     if (text.length < 12) return
-    // A numeric run or short line counter is handled by the exact-periodicity
-    // mechanisms, not as natural-language similarity. This prevents fixtures
-    // such as line-1, line-2, line-3 from becoming fuzzy false positives.
+    // Source/code expressions are executable structure, not natural-language deliberation.
+    if (/^[\s]*(?:if\b|for\b|while\b|def\b|class\b|import\b|from\b|return\b|const\b|let\b|var\b)/i.test(text)
+      || /(?:=>|==|!=|<=|>=|&&|\|\||\b(?:isinstance|typeof|instanceof)\s*\()/.test(text)
+      || /[{};()[\]<>]/.test(text)) return
+    // A numeric run or short line counter is handled by exact-periodicity detection.
     if (/\b(?:line|item|step)\s*\d+\b/i.test(text)) return
     const normalized = text.toLowerCase()
       .replace(/[^\p{L}\p{N}\s]/gu, "")
@@ -570,4 +589,13 @@ export class RepetitionDetected extends Error
     super(`Repetition detected: ${detection.pattern} (${detection.repetitions} repetitions of a ${detection.unitLength}-character unit) in ${detection.channel}: ${JSON.stringify(detection.evidence)}`)
     this.name = "RepetitionDetected"
   }
+}
+export class RepetitionRecoverySuspended extends Error
+{
+  constructor(public readonly operationId?: string)
+  {
+    super("Repetition recovery attempts exhausted; operation suspended")
+    this.name = "RepetitionRecoverySuspended"
+  }
+  readonly reason = "repetition-recovery-exhausted"
 }

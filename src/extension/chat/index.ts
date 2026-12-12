@@ -2401,8 +2401,13 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
           return value >= -2 && value <= 2 ? value : undefined
         })()
       }),
-      onRepetition: (report) => 
-{
+      onRepetition: (report) =>
+      {
+        if (!report.recovered)
+        {
+          const operationId = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
+          if (operationId) this._interrupted = operationId
+        }
         logger.warn(
           `Repetition ${report.recovered ? "recovered" : "reported"} · attempt ${report.attempt} of ${report.maxAttempts} · ${report.detection?.channel ?? "generated output"} ${report.detection?.pattern ?? "pattern"} ×${report.detection?.repetitions ?? 0} · ${report.metrics?.unitsCompared ?? 0} incremental comparisons over a ${report.metrics?.windowChars ?? 0}-character window`
         )

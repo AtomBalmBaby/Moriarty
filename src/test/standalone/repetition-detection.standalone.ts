@@ -113,6 +113,19 @@ test("work stays incremental over a bounded window", () =>
   assert.ok(metrics.unitsCompared < 256 * metrics.feeds, "each feed looks only at what it added")
 })
 
+test("the reported arm_identity code expression is an ordinary reasoning negative fixture", () =>
+{
+  const watch = detector({
+    ...thresholds(),
+    fuzzyEnabled: true,
+    minFuzzyOccurrences: 3
+  })
+  const expression = 'if isinstance(result, dict) and isinstance(result.get("arm_identity"), str):'
+  let found
+  for (let i = 0; i < 3 && !found; i++) found = watch.feed("reasoning", `${expression}\n`)
+  assert.equal(found, undefined, "three short code expressions are not fuzzy-sentence repetition")
+})
+
 test("channels are counted independently", () => 
 {
   const watch = detector()
@@ -190,7 +203,6 @@ test("a streamed edit_lines call with SQL placeholders completes without repetit
     onRepetition: (report) => reports.push(report),
     maxSteps: 3
   }).chat({ model: "test", messages: [{ role: "user", content: "Update the SQL insert." }] }))
-
   assert.ok(result.text.endsWith("done"), "the legitimate tool call reached the end of the stream")
   assert.equal(reports.length, 0, "SQL placeholders did not trigger repetition recovery")
   assert.equal(runs.length, 1, "edit_lines was dispatched once")
@@ -199,15 +211,14 @@ test("a streamed edit_lines call with SQL placeholders completes without repetit
   assert.equal(content, sql)
 })
 
-test("recovery stops at its bound and reports that it did", async () => 
+test("recovery stops at its bound and suspends the operation", async () =>
 {
   const reports: RepetitionReport[] = []
   const workspace: WorkspaceTools = { tools: [], orientation: "", run: async () => ({ output: "", summary: "" }) as ToolResult }
   const client = scripted([[{ content: "b1 ".repeat(14), finishReason: "stop" }]])
-
-  let error: InferenceError | undefined
-  try 
-{
+  let suspended: Error | undefined
+  try
+  {
     await collect(withTools(client, workspace, {
       mode: "native",
       repetition: () => thresholds({ maxRecoveryAttempts: 0 }),
@@ -215,14 +226,14 @@ test("recovery stops at its bound and reports that it did", async () =>
       maxSteps: 2
     }).chat({ model: "test", messages: [{ role: "user", content: "Continue." }] }))
   }
- catch (caught) 
-{
-    error = caught as InferenceError
+  catch (caught)
+  {
+    suspended = caught as Error
   }
-
-  assert.ok(error && isRepetition(error))
+  assert.equal(suspended?.name, "RepetitionRecoverySuspended")
+  assert.equal((suspended as Error & { reason?: string }).reason, "repetition-recovery-exhausted")
   assert.equal(reports.length, 1)
-  assert.equal(reports[0].recovered, false, "the bound was reached, so the loop reported instead of retrying")
+  assert.equal(reports[0].recovered, false, "the bound was reached, so the loop suspended instead of retrying")
 })
 
 test("a tool result full of repetition is not analysed", async () => 

@@ -67,13 +67,13 @@ export const notifyApprovalRequired = (
 export const notifyOperationTerminal = (
   notifier: OperationNotifier,
   operationId: string,
-  outcome: "completed" | "failed" | "cancelled",
+  outcome: "completed" | "failed" | "cancelled" | "paused",
   projectId: string,
   conversationId: string,
   options: { paused?: boolean; stepLimit?: boolean; reason?: string } = {}
-): void => 
+  ): void =>
 {
-  const event: OperationNotificationEvent = options.paused
+  const event: OperationNotificationEvent = outcome === "paused" || options.paused
     ? "paused"
     : options.stepLimit
       ? "step-limit"
@@ -83,7 +83,7 @@ export const notifyOperationTerminal = (
           ? "repetition"
           : "failed"
   const status = event === "paused"
-    ? "Operation paused by user"
+    ? "Operation paused: recovery can continue manually"
     : event === "step-limit"
       ? "Operation reached its step limit"
     : event === "repetition"
