@@ -105,7 +105,7 @@ export interface ProjectionReference {
 }
 
 export interface ProjectorOptions {
-  /** Stage 7's budget: utilization is compared against `plan.limit`, never raw capacity. */
+  /** Stage 7's plan. `plan.window` is the authoritative context capacity: the strategy's trigger and target and every utilization percentage are percents of that capacity, never of the reduced planning budget. */
   plan: ContextPlan
   /** Reused from `budget.ts` and asked read-only, so the numbers stay estimates. */
   estimator: TokenEstimator
@@ -125,7 +125,7 @@ export interface ProjectionResult {
   tokensAfter: number
   utilizationBefore: number
   utilizationAfter: number
-  /** The threshold in tokens, inside the planning budget. */
+  /** The configured trigger in tokens: a configured percent of the context capacity. */
   threshold: number
   reason: string
   pairsPreserved: boolean
@@ -137,7 +137,7 @@ export interface ProjectionResult {
   problems: string[]
   /** The strategy that decided this projection's when/what/how-much, as the settings wrote it. */
   strategy: CompactionStrategyId
-  /** The effective post-compaction target as a percent of the planning budget, per the resolved strategy. */
+  /** The effective post-compaction target as a percent of the context capacity, per the resolved strategy. */
   targetPercent: number
   /** Whether the result came to rest at or under the target. */
   targetAchieved: boolean
@@ -148,7 +148,7 @@ export interface ProjectionResult {
 /** A reference is held to this, so pruning cannot be replaced by a notice larger than the body it freed. */
 export const MAX_REFERENCE_CHARS = 480
 
-const percentOf = (tokens: number, budget: number): number => (budget > 0 ? Math.round((tokens / budget) * 1000) / 10 : 0)
+const percentOf = (tokens: number, capacity: number): number => (capacity > 0 ? Math.round((tokens / capacity) * 1000) / 10 : 0)
 
 /** A kind that is protected by what it is, or protection the record already holds, keeps a segment out of every tier. */
 const prunableBy = (segment: ProjectedSegment): boolean => prunableOf(segment.kind) && !segment.protected
@@ -203,16 +203,16 @@ export const project = (
 ): ProjectionResult => 
 {
   const problems = validateProjectorSettings(settings)
-  const budget = options.plan.limit
+  const capacity = options.plan.window
   const work = segments.map((segment) => ({ ...segment }))
   const tokensOf = (chars: number): number => options.estimator.tokens(chars)
   const bodyTokens = (segment: ProjectedSegment): number => segment.tokens > 0 ? segment.tokens : tokensOf(segment.chars)
   const carriedTokens = (segment: ProjectedSegment): number => segment.carriedInRequest === false ? 0 : bodyTokens(segment)
 
   const strategy = resolveCompactionStrategy(settings.strategy)
-  const thresholdTokens = problems.length === 0 && budget > 0 ? Math.floor((budget * settings.thresholdPercent) / 100) : 0
-  const targetTokens = problems.length === 0 && budget > 0 && strategy !== undefined
-    ? strategy.targetTokens(budget, settings)
+  const thresholdTokens = problems.length === 0 && capacity > 0 ? Math.floor((capacity * settings.thresholdPercent) / 100) : 0
+  const targetTokens = problems.length === 0 && capacity > 0 && strategy !== undefined
+    ? strategy.targetTokens(capacity, settings)
     : 0
 
   const tokensBefore = work.reduce((sum, segment) => sum + carriedTokens(segment), 0) + tokensOf(options.overheadChars)
@@ -258,7 +258,7 @@ export const project = (
     segment.tokens = cost
   }
 
-  const crossing = problems.length === 0 && budget > 0 && tokensBefore >= thresholdTokens
+  const crossing = problems.length === 0 && capacity > 0 && tokensBefore >= thresholdTokens
 
   if (problems.length > 0 || !settings.enabled) 
 {
@@ -290,10 +290,10 @@ export const project = (
       }
     }
     for (const segment of work) if (segment.decision === undefined) decide(segment, "kept", "kept_in_order")
-    if (used > budget) 
-{
+    if (used > capacity)
+    {
       problems.push(
-        `what cannot be pruned comes to ${used} tokens against a ${budget}-token planning budget: the request cannot be carried inside it, and no user text was altered to make it fit`
+        `what cannot be pruned comes to ${used} tokens against the ${capacity}-token context capacity: the request cannot be carried inside the model's context, and no user text was altered to make it fit`
       )
     }
   }
@@ -308,9 +308,9 @@ export const project = (
   const reason = problems.length > 0
     ? problems.join("; ")
     : !settings.enabled
-      ? `pruning is off; the request comes to ${used} tokens against a ${budget}-token planning budget and nothing was pruned`
+      ? `pruning is off; the request comes to ${used} tokens against the ${capacity}-token context capacity and nothing was pruned`
       : counted === 0
-        ? `at or under the ${settings.thresholdPercent}% threshold (${used} tokens against a ${budget}-token planning budget); every body kept in chronological order, each with the class the boundary gave it, so a stale one is never rendered as current`
+        ? `at or under the ${settings.thresholdPercent}% threshold (${used} tokens against the ${capacity}-token context capacity); every body kept in chronological order, each with the class the boundary gave it, so a stale one is never rendered as current`
         : [
             `crossed the ${settings.thresholdPercent}% threshold${
               settings.strategy === "stale-first"
@@ -322,7 +322,7 @@ export const project = (
             `${removedStale} oldest non-favourite stale body(-ies) pruned first`,
             removedValid > 0 ? `then ${removedValid} body(ies) that are not stale` : undefined,
             compactedFavourites > 0 ? `then ${compactedFavourites} favourite body(ies) compacted to references because the hard limit required it` : undefined,
-            `stopped at the ${settings.strategy === "aggressive" ? "target" : "hysteresis target"} of ${targetTokens} tokens (${percentOf(targetTokens, budget)}% of the planning budget)`
+            `stopped at the ${settings.strategy === "aggressive" ? "target" : "hysteresis target"} of ${targetTokens} tokens (${percentOf(targetTokens, capacity)}% of the context capacity)`
           ].filter((part) => part !== undefined).join(", ")
 
   const targetAchieved = problems.length === 0 && tokensAfter <= targetTokens
@@ -342,8 +342,8 @@ export const project = (
     compactedFavourites,
     tokensBefore,
     tokensAfter,
-    utilizationBefore: percentOf(tokensBefore, budget),
-    utilizationAfter: percentOf(tokensAfter, budget),
+    utilizationBefore: percentOf(tokensBefore, capacity),
+    utilizationAfter: percentOf(tokensAfter, capacity),
     threshold: thresholdTokens,
     reason,
     pairsPreserved,

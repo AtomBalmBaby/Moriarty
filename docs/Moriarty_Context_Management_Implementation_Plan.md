@@ -1785,12 +1785,14 @@ Consolidation is a fourth derived, immutable-by-record mechanism: it may combine
 
 ## 10. Context pruning and UI requirements (normative summary)
 
-- Threshold semantics: percentage of **effective model context capacity** at which the next request is pruned, accounting for response reserve, tool definitions, system instructions and a safety margin.
-- Default strategy two-tier; `stale-first` available; default threshold 80% (provisional, subject to usability testing); range 40–95, step 5.
-- Hysteresis: an internal target at threshold − ~5 points so pruning does not happen every step.
+- Threshold semantics: percentage of the **authoritative context capacity** at which the next request is compacted. Configured percents reference the resolved capacity directly, never a reduced planning budget or admission limit: at a 524,288-token capacity a 90% trigger is 471,859 tokens and a 98% trigger is 513,802 tokens.
+- Default strategy two-tier; `stale-first` and `aggressive` available; default threshold 80%; range 0–100 in whole steps — percents up to 100% are permitted.
+- Hysteresis: an internal target at threshold − configured points (default 5); `0` is valid, so compaction may stop at the trigger itself; no gap is mandatory. The compaction target is a requested objective (default 40%, range 0–100, low targets permitted): when essential context prevents it, the lowest valid utilization is achieved and reported with its reason.
+- Discretionary reserves are explicit and configurable: the estimation safety margin (`twinny.chatContextEstimationMarginPercent`, default 10%, `0` valid) and the answer reservation (`twinny.chatInferenceMaxOutputTokens`) are reported apart from the capacity; the former artificial 25% output-share cap is gone. Capacity validation checks whether a request can actually fit beside those configured reservations; it introduces no further policy.
+- Overflow is a recoverable operational condition: the refusal names the actual capacity, the configured reservations and what is left for the prompt; nothing is silently reconfigured, no request known to exceed capacity is resubmitted, and protected content and recorded evidence are preserved.
 - Protected content: operative user instructions, system/tool policy, actively pending TODO/task state. Ordinary evidence is not protected by default; user input is inherently protected.
 - Pairing: matching call IDs and minimal continuation markers must survive; no orphaned tool messages; no duplicate execution caused by projection.
-- Diagnostics: oldest stale removed, valid removed, favourites compacted, token estimates, threshold reason, retrieval references — stored as `context_projections` + `context_projection_segments` without duplicating blobs.
+- Diagnostics: oldest stale removed, valid removed, favourites compacted, token estimates, threshold reason, retrieval references, requested versus achieved compaction — stored as `context_projections` + `context_projection_segments` without duplicating blobs. Utilization percentages use the physical context capacity as the consistent denominator.
 - Display: configured capacity, estimated current usage, projected threshold, and automatic-pruning activity. Estimated prompt utilization must never be labelled as physical VRAM or per-slot KV occupancy.
 
 ---

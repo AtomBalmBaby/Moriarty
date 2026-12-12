@@ -617,11 +617,11 @@ export interface ContextUsageStatus {
   capacity?: number
   /** Capacity after the reply reserve and estimate margin: what a prompt may take. */
   planningBudget?: number
-  /** The percent the projector was told to prune at, and that percent as tokens of the planning budget. */
+  /** The configured compaction trigger percent, and that percent as tokens of the context capacity. */
   thresholdPercent?: number
   projectedThreshold?: number
+  /** Prompt utilization as a share of the physical context capacity; the consistent denominator. */
   utilizationPercent?: number
-  thresholdUtilizationPercent?: number
   pruningEnabled?: boolean
   projectionReason?: string
   reason?: string

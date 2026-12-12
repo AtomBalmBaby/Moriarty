@@ -107,42 +107,39 @@ export const formatContextLog = (model: string, entry: ContextDiagnostics): stri
   const { capacity, fresh, removed, projection } = entry
   const pruning = projection === undefined
     ? "projection not configured"
-    : `${projection.enabled ? "projected threshold" : "pruning is off"} at ${projection.thresholdPercent}% of the planning budget (${groupDigits(projection.projectedThreshold)} tokens, stopping at ${groupDigits(projection.targetTokens)}), pruned stale=${projection.removedStale} valid=${projection.removedValid} favourites_compacted=${projection.compactedFavourites}; ${projection.reason}`
+    : `${projection.enabled ? "projected threshold" : "pruning is off"} at ${projection.thresholdPercent}% of the context capacity (${groupDigits(projection.projectedThreshold)} tokens, stopping at ${groupDigits(projection.targetTokens)}), pruned stale=${projection.removedStale} valid=${projection.removedValid} favourites_compacted=${projection.compactedFavourites}${projection.targetAchieved === false ? " target not reached" : ""}; ${projection.reason}`
   return [
     `[Context] tool-loop request ${entry.request} (${model})`,
     `planned for ${groupDigits(capacity.tokens)} tokens from the ${capacity.basis ?? capacity.source}${capacity.assumed ? " (assumed)" : ""}`,
-    `threshold ${groupDigits(entry.threshold)}, reserve ${groupDigits(entry.reserved)}, margin ${groupDigits(entry.margin)}, prompt budget ${groupDigits(entry.promptBudget)}`,
-    `estimated ${groupDigits(entry.estimatedPromptTokens)} tokens of that threshold, ${groupDigits(entry.remainingTokens)} left`,
-    `utilization against the planning capacity ${entry.utilizationPercent}% (a prompt-token estimate, not what the server holds in memory)`,
+    `trigger ${groupDigits(entry.threshold)} of the capacity, reserve ${groupDigits(entry.reserved)}, margin ${groupDigits(entry.margin)}, prompt budget ${groupDigits(entry.promptBudget)}, admission boundary ${groupDigits(entry.admissionLimitTokens ?? 0)}`,
+    `estimated ${groupDigits(entry.estimatedPromptTokens)} tokens, ${groupDigits(entry.remainingTokens)} left inside the admission boundary`,
+    `utilization against the ${groupDigits(capacity.tokens)}-token context capacity ${entry.utilizationPercent}% (a prompt-token estimate, not what the server holds in memory)`,
     pruning,
     `fresh ${fresh.retained}/${fresh.total} cut=${fresh.cut} omitted=${fresh.omitted} removedOlder=${removed.olderResults.results} removedFresh=${removed.freshResults.results} exhausted=${entry.exhausted}; reason=${entry.reason}`
   ].join(" · ")
 }
 
-/** Compact context statistics for the info log: capacity and its discovery source, the planning budget with its
- * reservations, prompt usage with every denominator named explicitly, the hard admission boundary as its own figure, and
- * the active strategy's trigger and target. The planning budget, the admission boundary and the trigger are three
- * different figures and must not be read as interchangeable percentages. */
+/** Compact context statistics for the info log: capacity and its discovery source, the planning budget with its explicit
+ * reservations, prompt usage with the context capacity as the consistent denominator, the admission boundary as its own
+ * token figure, and the active strategy's trigger and target. The planning budget, the admission boundary and the trigger
+ * are different figures and must not be read as interchangeable percentages. */
 export const formatContextStats = (model: string, usage: ContextUsage): string =>
 {
   const counted = usage.counted ? "server counted" : "Twinny estimate"
   const capacity = usage.capacity ?? 0
   const budget = usage.planningBudget ?? 0
   const physical = capacity > 0 ? Math.round((usage.tokens / capacity) * 1000) / 10 : 0
-  const planning = budget > 0 ? Math.round((usage.tokens / budget) * 1000) / 10 : 0
   const source = usage.capacityBasis ?? usage.capacitySource ?? "unspecified"
   const reservations = usage.reasoningTokens || usage.outputTokens || usage.margin
     ? ` · reasoning ${groupDigits(usage.reasoningTokens ?? 0)} · output ${groupDigits(usage.outputTokens ?? 0)} · margin ${groupDigits(usage.margin ?? 0)}`
     : ""
   const headroom = usage.headroomTokens ?? Math.max(0, budget - usage.tokens)
-  // The admission boundary is reported as its own figure with its own denominator, so it is never read as
-  // the planning budget or as the policy trigger.
+  // The admission boundary is reported as its own token figure, never as another percentage of it.
   const admission = usage.admissionLimitTokens ?? 0
-  const admissionPct = admission > 0 ? Math.round((usage.tokens / admission) * 1000) / 10 : 0
   const strategy = usage.strategy === undefined || usage.strategy === ""
     ? ""
     : ` · strategy ${usage.strategy} · trigger ${usage.thresholdPercent ?? 0}% (${groupDigits(usage.projectedThreshold ?? 0)} tokens) · target ${usage.targetPercent ?? 0}% (${groupDigits(usage.targetTokens ?? 0)} tokens)`
-  return `[Context] ${model} · capacity ${groupDigits(capacity)} (${source}) · planning budget ${groupDigits(budget)}${reservations} · prompt used ${groupDigits(usage.tokens)} (${counted}) · ${planning}% of planning budget · ${physical}% of physical capacity · admission limit ${groupDigits(admission)} (${admissionPct}% of it) · headroom ${groupDigits(headroom)}${strategy}`
+  return `[Context] ${model} · capacity ${groupDigits(capacity)} (${source}) · planning budget ${groupDigits(budget)}${reservations} · prompt used ${groupDigits(usage.tokens)} (${counted}) · ${physical}% of the context capacity · admission boundary ${groupDigits(admission)} · headroom ${groupDigits(headroom)}${strategy}`
 }
 
 /** One compaction as it happened: what the strategy decided, what the shared machinery did, and whether the target was met. */
@@ -185,7 +182,7 @@ export const formatOperationStatistics = (stats: OperationStatistics): string =>
   return [
     `[Context] operation ${stats.operationId} (${stats.status}) cumulative`,
     `${stats.requests} inference request(s) · ${c.total} compaction(s): proactive ${c.proactive}, explicit ${c.explicit}, provider-exhaustion ${c.providerExhaustion}, tool-result-truncation ${c.toolResultTruncation}`,
-    `tokens reclaimed ${groupDigits(stats.tokensReclaimed)} · prompt utilization peak ${stats.peakPromptUtilizationPercent}% avg ${stats.averagePromptUtilizationPercent}% of the planning budget (host estimates)`,
+    `tokens reclaimed ${groupDigits(stats.tokensReclaimed)} · prompt utilization peak ${stats.peakPromptUtilizationPercent}% avg ${stats.averagePromptUtilizationPercent}% of the context capacity (host estimates)`,
     `time: prefill ${groupDigits(stats.totalPrefillMs)} ms · generation ${groupDigits(stats.totalGenerationMs)} ms · tools ${groupDigits(stats.totalToolMs)} ms · compaction ${groupDigits(stats.totalCompactionMs)} ms · elapsed ${groupDigits(stats.elapsedMs)} ms`,
     `weighted throughput: prefill ${stats.averagePrefillTokensPerSecond} tok/s · generation ${stats.averageGenerationTokensPerSecond} tok/s`,
     `evidence retrievals ${stats.evidenceRetrievals} · forced recoveries ${stats.forcedRecoveryAttempts} · context exhaustion events ${stats.exhaustionEvents}`

@@ -125,7 +125,7 @@ import { abeEncodingInstructions, AbePolicy, AbeProfile, AbeProviderModelConfig,
 import { AccessStore } from "../tools/access-grants"
 import { currentAccessHostKey } from "../tools/access-host"
 import { createAccessPreflight } from "../tools/access-preflight"
-import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, FALLBACK_CONTEXT_TOKENS, TokenEstimator, usageForDisplay } from "../tools/budget"
+import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, DEFAULT_ESTIMATION_MARGIN_PERCENT, FALLBACK_CONTEXT_TOKENS, resolveEstimationMarginPercent, TokenEstimator, usageForDisplay } from "../tools/budget"
 import { formatCompactionDecision, formatContextLog, formatContextStats, formatCountedTokens, formatFullRequestTrace, formatInferencePerformance, formatOperationStatistics, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
 import { evidenceTools, storedResultAnswerer, withEvidenceTools } from "../tools/evidence"
 import { DEFAULT_MAX_STEPS, describeResultBudget, flattenToolHistory, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
@@ -2273,6 +2273,14 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     return capacity
   }
 
+  /** The configured estimation safety margin as a whole percent, warned when the value is not structurally valid. */
+  private estimationMarginPercent(): number
+  {
+    const read = resolveEstimationMarginPercent(this.config.get<unknown>("chatContextEstimationMarginPercent", DEFAULT_ESTIMATION_MARGIN_PERCENT))
+    if (read.problem !== undefined) logger.warn(`[Context] ${read.problem}`)
+    return read.percent
+  }
+
   /** Each model request's estimate becomes the live usage until the server reports its own count. */
   /** Each model request's estimate becomes the live usage until the server reports its own count. */
   private observeContext(provider: TwinnyProvider, conversationId: string | undefined, entry: ContextDiagnostics)
@@ -3712,6 +3720,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       },
       contextDiagnostics: contextDiagnosticsSink,
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
+      estimationMarginPercent: this.estimationMarginPercent(),
       project: projectorFunction,
       projectionFacts,
       steering: () => this.takeSteering(),
@@ -4105,6 +4114,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       },
       contextDiagnostics: contextDiagnosticsSinkTools,
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
+      estimationMarginPercent: this.estimationMarginPercent(),
       project: projectorFunctionTools,
       projectionFacts: reader ? (ids: readonly string[]) => reader.projectionFacts(ids) : undefined,
       model: provider.modelName,

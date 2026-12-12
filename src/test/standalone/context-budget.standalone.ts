@@ -123,7 +123,7 @@ test("an output maximum larger than the window is reported as a reservation prob
   assert.deepStrictEqual(plan.reservation, {
     setting: "twinny.chatInferenceMaxOutputTokens",
     configured: 6144,
-    effective: 1024,
+    effective: 3175,
     cannotFit: true
   })
   const root = workspace({})
@@ -138,9 +138,10 @@ test("an output maximum larger than the window is reported as a reservation prob
         onContext: (entry) => entries.push(entry)
       }).chat(ask("Say something brief."))
     )
-    assert.strictEqual(entries[0].exhausted, false, "a request that fits its budget is not called exhausted")
-    assert.ok(!/used|consumed/i.test(entries[0].reason), `the reservation is named as itself: ${entries[0].reason}`)
-    assert.match(entries[0].reason, /twinny\.chatInferenceMaxOutputTokens asks 6144 tokens for the reply, and 1024 is what fits/)
+    assert.ok(entries[0].reason.includes("twinny.chatInferenceMaxOutputTokens"), `the reservation is named as itself: ${entries[0].reason}`)
+    assert.ok(!/used|consumed/i.test(entries[0].reason), `the reservation is never described as used context: ${entries[0].reason}`)
+    assert.strictEqual(entries[0].effectiveOutputTokens, 3175, "the configured answer is honoured up to the room that exists beside the smallest usable prompt")
+    assert.strictEqual(entries[0].outputCapped, true, "and the configured maximum is reported as capped, never silently reduced")
 
     const refusedPlan = planContext(512, 131_072, 6144)
     assert.strictEqual(refusedPlan.limit, 0, "no budget is reported when nothing can be planned")
@@ -255,7 +256,7 @@ test("a tool-result ceiling holds at its maximum at a 256K window and does not o
         mode: "native",
         contextWindow: () => 262_144,
         maxResultChars: 200_000,
-        generationLimits: limitsFor(200_000),
+        generationLimits: limitsFor(6144),
         onBudget: (entry) => budgets.push(entry)
       }).chat({ model: "m", messages: [...historyOf(30_000), { role: "user", content: "Read a.ts." }] })
     )

@@ -1381,17 +1381,17 @@
           "order": 19,
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Automatically compact older chat evidence before a request reaches its utilization threshold. The threshold measures estimated prompt tokens against effective planning capacity after response reserve, tool definitions, system instructions and safety margin; it is not physical memory or KV-cache occupancy.",
+          "markdownDescription": "Automatically compact older chat evidence before a request reaches its utilization threshold. The threshold is a configured percent of the model's context capacity; it is not physical memory or KV-cache occupancy.",
           "scope": "machine"
         },
         "twinny.chatContextMaxUtilization": {
           "order": 19,
           "type": "number",
           "default": 80,
-          "minimum": 40,
-          "maximum": 95,
-          "step": 5,
-          "markdownDescription": "Prune chat evidence at this estimated prompt-token utilization of effective planning capacity, after response reserve, tool definitions, system instructions and safety margin. This is not physical memory or KV-cache occupancy.",
+          "minimum": 0,
+          "maximum": 100,
+          "step": 1,
+          "markdownDescription": "Prune chat evidence at this estimated prompt-token utilization of the model's context capacity, from 0 to 100 percent. The percent references the capacity itself, never a reduced planning budget or admission limit. This is not physical memory or KV-cache occupancy.",
           "scope": "machine"
         },
         "twinny.chatContextPruneStrategy": {
@@ -1406,10 +1406,28 @@
           "order": 19,
           "type": "number",
           "default": 40,
-          "minimum": 10,
-          "maximum": 75,
-          "step": 5,
-          "markdownDescription": "The estimated prompt-token utilization of effective planning capacity that compaction reclaims down to, read by strategies that use a target (currently `aggressive`). It must sit meaningfully below `#twinny.chatContextMaxUtilization#`. The target is a goal, not permission to discard protected content; when it cannot be reached the diagnostics report the actual result and why.",
+          "minimum": 0,
+          "maximum": 100,
+          "step": 1,
+          "markdownDescription": "The estimated prompt-token utilization of the context capacity that compaction reclaims down to, read by strategies that use a target (currently `aggressive`). Low targets are permitted; the target is a requested objective, not a guaranteed result — when essential context prevents it, the lowest valid utilization is achieved and reported. It is never permission to discard protected content.",
+          "scope": "machine"
+        },
+        "twinny.chatContextHysteresisPoints": {
+          "order": 19,
+          "type": "number",
+          "default": 5,
+          "minimum": 0,
+          "maximum": 100,
+          "markdownDescription": "How far below the compaction trigger compaction stops, in percentage points, so it is not needed again on the next request. `0` is valid: compaction may stop at the trigger itself. The gap is never mandatory.",
+          "scope": "machine"
+        },
+        "twinny.chatContextEstimationMarginPercent": {
+          "order": 19,
+          "type": "number",
+          "default": 10,
+          "minimum": 0,
+          "maximum": 100,
+          "markdownDescription": "The discretionary safety margin held back from the context capacity against token-estimation error, as a whole percent. `0` is valid where no buffer is wanted. It is an explicit reservation reported apart from the capacity itself; a large value leaves less room for the prompt and is warned about, never silently applied.",
           "scope": "machine"
         },
         "twinny.chatToolsMaxSteps": {

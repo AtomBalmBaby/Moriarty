@@ -366,5 +366,5 @@ test("the utilization the threshold compares against counts the tool definitions
   assert.ok(last !== undefined, `the closing request was measured: ${JSON.stringify(closingRun.map((entry) => entry.request))}`)
   assert.ok(last.estimatedPromptTokens > last.threshold, `${last.estimatedPromptTokens} is over the threshold of ${last.threshold}`)
   assert.ok(estimator.tokens(closingHistory) < last.threshold, "the conversation alone fit inside the closing request's threshold")
-  assert.ok(last.threshold < last.capacity.tokens, "the threshold it crossed is the budget, not raw capacity")
+  assert.ok(last.threshold < last.capacity.tokens, "the threshold it crossed is a configured percent of the context capacity, not a reduced budget")
 })

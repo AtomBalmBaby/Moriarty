@@ -35,6 +35,7 @@ import {
 } from "../chat/reasoning-interruption"
 import type { CompactionTrigger, ContextDiagnosticsSink } from "../context/diagnostics"
 import type { ProjectedSegment, ProjectionResult, ProjectorSettings } from "../context/projector"
+import { resolveCompactionStrategy, targetPercentFor } from "../context/strategies"
 import { diagnosticEvent } from "../diagnostics"
 import {
   ChatChunk,
@@ -438,6 +439,8 @@ export interface ToolLoopOptions {
      project?(segments: ProjectedSegment[], settings: ProjectorSettings, context: { plan: ContextPlan; estimator: TokenEstimator; overheadChars: number; registeredTools?: readonly string[] }): ProjectionResult
   /** The settings `project` is called with. The host reads them; nothing here decides them. */
   projectorSettings?: ProjectorSettings | (() => ProjectorSettings)
+  /** The configured estimation safety margin, as a whole percent of the context capacity; the documented default when absent. */
+  estimationMarginPercent?: number
   /** Typed context diagnostics sink for this operation. Records are counts and durations only; they never carry prompt content and never feed the model's context. */
   contextDiagnostics?: ContextDiagnosticsSink
   /** The boundary's measured facts for a result this request carries, read at planning time; never assumed when absent. */
@@ -1691,10 +1694,10 @@ class ToolLoop
         ...(completionTokens === undefined ? {} : { outputTokens: completionTokens }),
         totalMs,
         ...(prefillMs === undefined ? {} : { generationMs: Math.max(0, totalMs - prefillMs) }),
-        ...(this._plan && this._plan.limit > 0
+        ...(this._plan && this._plan.window > 0
           ? {
-              budgetUtilizationPercent: Math.round((this._estimator.tokens(promptChars) / this._plan.limit) * 1000) / 10,
-              planningBudget: this._plan.limit
+              capacityUtilizationPercent: Math.round((this._estimator.tokens(promptChars) / this._plan.window) * 1000) / 10,
+              capacityTokens: this._plan.window
             }
           : {})
       })
@@ -2210,13 +2213,23 @@ class ToolLoop
         : capacity?.outputTokens && capacity.outputTokens > 0
           ? capacity.outputTokens
           : 0
+    const projectorSettings = typeof this._options.projectorSettings === "function" ? this._options.projectorSettings() : this._options.projectorSettings
+    // The selected strategy resolves its trigger and target as percents of the capacity itself, so the
+    // planner computes them against `window` and a configured percent never means a reduced budget's percent.
+    const strategy = projectorSettings !== undefined ? resolveCompactionStrategy(projectorSettings.strategy) : undefined
+    const marginPercent = this._options.estimationMarginPercent
     this._plan = capacity
       ? planContext(
           capacity.tokens,
           this._options.maxResultChars,
           outputCap,
           this._estimator.charsPerToken,
-          this._reasoningBudget ?? 0
+          this._reasoningBudget ?? 0,
+          {
+            marginShare: marginPercent === undefined ? undefined : marginPercent / 100,
+            thresholdPercent: projectorSettings?.thresholdPercent,
+            targetPercent: projectorSettings !== undefined && strategy !== undefined ? targetPercentFor(strategy, projectorSettings) : undefined
+          }
         )
       : undefined
     const plan = this._plan
@@ -2227,7 +2240,6 @@ class ToolLoop
     const newest = this._results.length ? this._results[this._results.length - 1].step : 0
     const before = new Map<ResultSlot, number>(this._results.map((slot) => [slot, sizeOf(slot)]))
     const changed = new Map<ResultSlot, ResultBudget["reason"]>()
-    const projectorSettings = typeof this._options.projectorSettings === "function" ? this._options.projectorSettings() : this._options.projectorSettings
     // What the boundary and the store decided for each result this request carries, read at planning time.
     const facts = projectorSettings !== undefined && this._options.projectionFacts !== undefined
       ? await this.projectionFacts()
@@ -2312,6 +2324,9 @@ class ToolLoop
       plan.reservation.cannotFit
         ? `${OUTPUT_TOKENS_SETTING} asks ${plan.configuredOutputTokens} tokens for the reply, and ${plan.effectiveOutputTokens} is what fits beside a ${plan.admissionLimit}-token prompt budget${plan.reasoningTokens ? ` that a ${plan.reasoningTokens}-token reasoning budget leaves` : ""}. That is a reservation, not context in use.`
         : undefined,
+      plan.threshold > plan.admissionLimit && !plan.refused
+        ? `the configured trigger of ${plan.threshold} tokens sits above the ${plan.admissionLimit}-token admission boundary the configured margin and reservations leave; requests above the boundary are trimmed or held before the trigger acts`
+        : undefined,
       exhausted ? "still over budget after trimming" : undefined
     ].filter((reason): reason is string => reason !== undefined)
     // One normal context record per inference request. Forced compactions (provider exhaustion, context-driven
@@ -2326,7 +2341,10 @@ class ToolLoop
         assumed: capacity.assumed,
         basis: capacity.basis,
         advertised: capacity.advertised,
-        slots: capacity.slots
+        slots: capacity.slots,
+        ...(capacity.totalTokens === undefined ? {} : { totalTokens: capacity.totalTokens }),
+        ...(capacity.promptTokens === undefined ? {} : { promptTokens: capacity.promptTokens }),
+        ...(capacity.outputTokens === undefined ? {} : { outputTokens: capacity.outputTokens })
       },
       reserved: plan.reserved,
       reasoningTokens: plan.reasoningTokens,
@@ -2336,10 +2354,8 @@ class ToolLoop
       remainingTokens: plan.refused ? 0 : Math.max(0, plan.admissionLimit - used),
       utilizationPercent: Math.round((used / capacity.tokens) * 1000) / 10,
       threshold: plan.threshold,
-      thresholdUtilizationPercent: plan.threshold ? Math.round((used / plan.threshold) * 1000) / 10 : 0,
       // The admission boundary is a capacity figure, reported apart from the planning budget and the policy trigger.
       admissionLimitTokens: plan.admissionLimit,
-      admissionUtilizationPercent: plan.admissionLimit ? Math.round((used / plan.admissionLimit) * 1000) / 10 : 0,
       projection: projection === undefined ? undefined : {
         enabled: projectorSettings?.enabled ?? false,
         thresholdPercent: projectorSettings?.thresholdPercent ?? 0,
@@ -2352,6 +2368,8 @@ class ToolLoop
         reason: projection.reason,
         strategy: projection.strategy,
         targetPercent: projection.targetPercent,
+        targetAchieved: projection.targetAchieved,
+        ...(projection.shortfallReason === undefined ? {} : { shortfallReason: projection.shortfallReason })
       },
       fresh: { total: freshSlots.length, retained: freshSlots.length - omitted, cut, omitted },
       removed: { olderResults, freshResults },
@@ -2389,9 +2407,11 @@ class ToolLoop
     {
       return `Context admission refused: ${plan.refused}`
     }
-    if (used > plan.limit)
+    if (used > plan.admissionLimit)
     {
-      return `Context admission refused: the rebuilt request is estimated at ${used} prompt tokens, above the effective ${plan.limit}-token prompt capacity. Existing evidence remains retrievable with the evidence lookup mechanism.`
+      // The actual capacity limitation, with every configured reservation named: what the capacity
+      // holds, what the operator reserved, and what is left for the prompt.
+      return `Context admission refused: the rebuilt request is estimated at ${used} prompt tokens. The ${capacity.tokens}-token context capacity holds back ${plan.reserved} reserved tokens${plan.margin > 0 ? ` and a ${plan.margin}-token estimation margin` : ""}, leaving ${plan.admissionLimit} for the prompt. Existing evidence remains retrievable with the evidence lookup mechanism.`
     }
     return undefined
   }
