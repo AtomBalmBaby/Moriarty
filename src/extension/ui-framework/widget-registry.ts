@@ -19,6 +19,8 @@ export class UiFrameworkWidgetRegistry {
   public constructor() {
     this.registerType({ id: "widget-one", title: "Widget One", kind: "widget-one", readOnly: true })
     this.registerType({ id: "widget-flex", title: "Widget Flex", kind: "widget-flex", readOnly: true })
+    this.registerType({ id: "resource-monitor", title: "Resource Monitor", kind: "custom", readOnly: true })
+    this.registerType({ id: "pipeline-monitor", title: "Pipeline Monitor", kind: "custom", readOnly: true })
   }
 
   public registerType(registration: UiFrameworkWidgetTypeRegistration): void {
