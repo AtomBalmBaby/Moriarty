@@ -280,3 +280,170 @@ test("paraphrased production intention loop is detected as fuzzy reasoning repet
   assert.ok((found?.confidence ?? 0) >= 0.6)
   assert.ok((found?.onsetChars ?? 0) >= 0)
 })
+test("real tool loop quarantines reasoning and resumes productive tool execution", async () =>
+{
+  const payloads: unknown[] = []
+  let replyIndex = 0
+  let abortSeen = false
+  const runs: ToolCall[] = []
+  const workspace: WorkspaceTools = {
+    tools: [{ name: "read_file", description: "Read a file", parameters: [], run: async () => ({ output: "const answer = 42", summary: "read" }) }],
+    orientation: "",
+    run: async (call) =>
+{
+      runs.push(call)
+      return { output: "const answer = 42", summary: "read" } as ToolResult
+    }
+  }
+  const replies: ChatChunk[][] = [
+    [{ reasoning: "I will verify the repository and set up the task plan.", content: "" }, { reasoning: "b1 ".repeat(14), content: "" }],
+    [{ content: "", toolCalls: [{ id: "call-1", name: "read_file", arguments: "{\"path\":\"a.ts\"}" }] }],
+    [{ content: "The answer is 42.", finishReason: "stop" }]
+  ]
+  const provider = {
+    id: "production-script",
+    capabilities: () => ["chat" as const],
+    chat: (request: unknown, options?: { signal?: AbortSignal }) =>
+{
+      payloads.push(structuredClone(request))
+      options?.signal?.addEventListener("abort", () =>
+{
+        abortSeen = true
+      }, { once: true })
+      const reply = replies[replyIndex++] ?? []
+      return (async function* (): AsyncGenerator<ChatChunk>
+{
+        for (const chunk of reply) yield chunk
+      })()
+    }
+  } as unknown as InferenceClient
+  const reports: RepetitionReport[] = []
+  const result = await collect(withTools(guard(provider), workspace, {
+    mode: "native",
+    repetition: () => thresholds({ maxRecoveryAttempts: 2, recoveryReasoningBudgetTokens: 256, recoveryTemperature: 0.4 }),
+    onRepetition: (report) => reports.push(report),
+    onRequestPayload: (_step, payload) => payloads.push(structuredClone(payload)),
+    maxSteps: 4
+  }).chat({ model: "test", messages: [{ role: "user", content: "Read a.ts and answer." }] }))
+  assert.ok(result.text.includes("The answer is 42."))
+  assert.equal(reports.length, 1)
+  assert.equal(reports[0].recovered, true)
+  assert.equal(runs.length, 1)
+  assert.equal(runs[0].name, "read_file")
+  const outbound = payloads.filter((value) => {
+    const record = value as { messages?: Array<{ role?: string; content?: unknown; reasoning?: unknown }> }
+    return Array.isArray(record.messages)
+  }) as Array<{ messages: Array<{ role?: string; content?: unknown; reasoning?: unknown }> }>
+  assert.ok(outbound.length >= 3)
+  const recoveryPayload = outbound.find((payload) =>
+    JSON.stringify(payload.messages).includes("Stop thinking about it and just do it already!"))
+  assert.ok(recoveryPayload, "the actual recovery provider payload is present")
+  const recoveryText = JSON.stringify(recoveryPayload.messages)
+  assert.ok(!recoveryText.includes("b1 b1 b1"), `quarantined reasoning is absent from the actual recovery payload: ${recoveryText.slice(0, 500)}`)
+  assert.ok(recoveryText.includes("I will verify the repository and set up the task plan."), "valid preceding reasoning survives")
+  assert.equal((recoveryText.match(/Stop thinking about it and just do it already!/g) ?? []).length, 1, "steering is not accumulated")
+  assert.equal(abortSeen, true, "the active inference stream was cancelled")
+})
+
+test("recovery limit suspension preserves operation state and does not replay completed tools", async () =>
+{
+  let replyIndex = 0
+  let calls = 0
+  const workspace: WorkspaceTools = {
+    orientation: "",
+    tools: [{ name: "read_file", description: "Read a file", parameters: [], run: async () =>
+{
+      calls++
+      return { output: "completed evidence", summary: "read" } as ToolResult
+    } }],
+    run: async () =>
+{
+      calls++
+      return { output: "completed evidence", summary: "read" } as ToolResult
+    }
+  }
+  const replies: ChatChunk[][] = [
+    [{ reasoning: "b1 ".repeat(14), content: "" }],
+    [{ content: "", toolCalls: [{ id: "call-1", name: "read_file", arguments: "{\"path\":\"a.ts\"}" }] }],
+    [{ reasoning: "b1 ".repeat(14), content: "" }],
+    [{ reasoning: "b1 ".repeat(14), content: "" }]
+  ]
+  const provider = {
+    id: "limit-script",
+    capabilities: () => ["chat" as const],
+    chat: () =>
+{
+      const reply = replies[replyIndex++] ?? []
+      return (async function* (): AsyncGenerator<ChatChunk>
+{
+        for (const chunk of reply) yield chunk
+      })()
+    }
+  } as unknown as InferenceClient
+  const reports: RepetitionReport[] = []
+  let suspended: InferenceError | undefined
+  try
+{
+  await collect(withTools(guard(provider), workspace, {
+    mode: "native",
+    repetition: () => thresholds({ maxRecoveryAttempts: 1 }),
+    onRepetition: (report) => reports.push(report),
+    maxSteps: 6
+  }).chat({ model: "test", messages: [{ role: "user", content: "Work." }] }))
+  }
+ catch (caught)
+{
+    suspended = caught as InferenceError
+  }
+  assert.ok(suspended, "the exhausted recovery limit suspends the operation")
+  assert.equal(calls, 1, "a successful tool run executes exactly once")
+  assert.equal(reports.length, 3, "recovery is limited, then resets after successful progress")
+  assert.equal(reports[0].attempt, 1)
+  assert.equal(reports[0].recovered, true)
+  assert.equal(reports[1].attempt, 1)
+  assert.equal(reports[1].recovered, true, "the counter reset after successful tool progress")
+  assert.equal(reports[2].attempt, 2)
+  assert.equal(reports[2].recovered, false)
+})
+
+test("stream fragment boundaries do not change fuzzy onset or detection", () =>
+{
+  const loop = [
+    "I'll start by verifying the current repository state and setting up the task plan.",
+    "I'll set up the task plan and verify the current repository state before committing the documentation changes.",
+    "I'll start by checking the current repository state and verifying the documentation modifications.",
+    "I'll verify the current repository state before committing the documentation changes.",
+    "I'll set up the task plan and verify the current repository state before committing the documentation changes.",
+    "Let me start by setting up the task plan and checking the current repository state."
+  ]
+  for (const size of [1, 3, 11, 79])
+{
+    const watch = detector({ ...thresholds(), fuzzyEnabled: true, fuzzySimilarityThreshold: 0.60, minFuzzyOccurrences: 3 })
+    let found
+    for (const sentence of loop)
+{
+      for (let offset = 0; offset < sentence.length && !found; offset += size)
+{
+        found = watch.feed("reasoning", `${sentence.slice(offset, offset + size)}${offset + size >= sentence.length ? "\n" : ""}`)
+      }
+      if (found) break
+    }
+    assert.ok(found, `fragment size ${size} detected the fuzzy loop`)
+    assert.equal(found?.category, "fuzzy")
+    assert.ok((found?.onsetChars ?? -1) >= 0)
+  }
+})
+
+test("detector state and processing remain bounded for varied reasoning", () =>
+{
+  const watch = detector({ ...thresholds(), maxWindowChars: 256 })
+  let found
+  for (let index = 0; index < 500 && !found; index++)
+{
+    found = watch.feed("reasoning", `UniqueTechnicalFinding${index} aspect${index * 7} branch${index % 11} evidence${index * 3}. `)
+  }
+  assert.equal(found, undefined, found ? `${found.category}/${found.pattern}/${found.evidence}` : undefined)
+  const metrics = watch.metrics()
+  assert.ok(metrics.windowChars <= 256)
+  assert.ok(metrics.unitsCompared < 500 * 1000)
+})

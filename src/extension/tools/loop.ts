@@ -1540,8 +1540,7 @@ class ToolLoop
             recoveryInstruction: config.recoveryInstruction,
             temporaryAdjustments: {
               ...(config.recoveryReasoningBudgetTokens !== undefined ? { reasoningBudgetTokens: config.recoveryReasoningBudgetTokens } : {}),
-              ...(config.recoveryTemperature !== undefined ? { temperature: config.recoveryTemperature } : {}),
-              ...(config.recoveryPresencePenalty !== undefined ? { presencePenalty: config.recoveryPresencePenalty } : {})
+              ...(config.recoveryTemperature !== undefined ? { temperature: config.recoveryTemperature } : {})
             },
             attempt: repetitionRecoveryAttempts,
             maxAttempts: config.maxRecoveryAttempts,
@@ -1584,9 +1583,10 @@ class ToolLoop
             step--
             continue
           }
+          this._reasoningBudget = normalReasoningBudget
+          recoveryTemperature = undefined
           tracker.providerError(error instanceof Error ? error.message : String(error))
           emitProgress()
-          throw error
         }
         if (isContextExhaustionError(error) && contextExhaustionAttempts < 2 && !outer?.aborted)
         {
@@ -1912,11 +1912,14 @@ class ToolLoop
           }
           this._answered.set(failureKey, { summary: ran.summary })
         }
- else if (!ran.failed)
+        else if (!ran.failed)
 {
-          repetitionRecoveryAttempts = 0
-          this._reasoningBudget = normalReasoningBudget
-          recoveryTemperature = undefined
+          if (!repeated && !stored)
+{
+            repetitionRecoveryAttempts = 0
+            this._reasoningBudget = normalReasoningBudget
+            recoveryTemperature = undefined
+          }
           this._lastFailedCall = undefined
           this._repeats = 0
         }

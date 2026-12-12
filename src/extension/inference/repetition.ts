@@ -227,10 +227,12 @@ export interface RepetitionReport
 export class IncrementalRepetitionDetector
 {
   private readonly window = new Map<RepetitionChannel, string>()
+  private readonly rawWindow = new Map<RepetitionChannel, string>()
   private readonly units = new Map<RepetitionChannel, Map<number, UnitState>>()
   private readonly words = new Map<RepetitionChannel, string[]>()
   private readonly wordRuns = new Map<RepetitionChannel, Map<number, WordState>>()
   private readonly reasoningSentences: Array<{ text: string; words: string[]; start: number }> = []
+  private reasoningAbsoluteChars = 0
   private reasoningPending = ""
   private reasoningPendingStart = 0
   private discoursePivots = 0
@@ -251,6 +253,10 @@ export class IncrementalRepetitionDetector
     this.feeds++
     this.counts[channel] += text.length
 
+    const rawCurrent = `${this.rawWindow.get(channel) ?? ""}${text}`
+    this.rawWindow.set(channel, rawCurrent.length > this.config.maxWindowChars
+      ? rawCurrent.slice(-this.config.maxWindowChars)
+      : rawCurrent)
     const normalized = normalize(text)
     const current = `${this.window.get(channel) ?? ""}${normalized}`
     this.window.set(channel, current.length > this.config.maxWindowChars
@@ -291,6 +297,10 @@ export class IncrementalRepetitionDetector
     }
   }
 
+  seenRaw(channel: RepetitionChannel): string
+  {
+    return this.rawWindow.get(channel) ?? ""
+  }
   /** What the reply looked like so far, bounded to the window: for the record. */
   seen(channel: RepetitionChannel): string 
 {
@@ -303,22 +313,33 @@ export class IncrementalRepetitionDetector
   private checkReasoning(text: string): RepetitionDetection | undefined
 {
     if (!this.config.fuzzyEnabled) return undefined
-    this.reasoningPending += text
-    const parts = this.reasoningPending.split(/(?:\r?\n+|[.!?](?:[\"')\]}]+)?(?:\s+|$))/)
+    const combined = this.reasoningPending + text
+    const combinedStart = this.reasoningAbsoluteChars - this.reasoningPending.length
+    this.reasoningAbsoluteChars += text.length
+    const parts = combined.split(/(?:\r?\n+|[.!?](?:["')\]}]+)?(?:\s+|$))/)
     if (parts.length > 1)
 {
       const remainder = parts.pop() ?? ""
+      let searchFrom = 0
       for (const raw of parts)
 {
         const unit = raw.trim()
-        if (unit) this.addReasoningSentence(unit)
+        const foundAt = combined.indexOf(raw, searchFrom)
+        if (foundAt >= 0) searchFrom = foundAt + raw.length
+        if (unit) this.addReasoningSentence(unit, combinedStart + Math.max(0, foundAt))
       }
       this.reasoningPending = remainder
+      this.reasoningPendingStart = combinedStart + combined.length - remainder.length
     }
-    else if (this.reasoningPending.length >= 160 && /\s/.test(text) && !/[.!?]\s*$/.test(text))
+    else
 {
-      this.addReasoningSentence(this.reasoningPending.trim())
-      this.reasoningPending = ""
+      this.reasoningPending = combined
+      if (this.reasoningPending.length >= 160 && /\s/.test(text) && !/[.!?]\s*$/.test(text))
+{
+        this.addReasoningSentence(this.reasoningPending.trim(), this.reasoningPendingStart || combinedStart)
+        this.reasoningPending = ""
+        this.reasoningPendingStart = 0
+      }
     }
     if (this.reasoningSentences.length > 32) this.reasoningSentences.splice(0, this.reasoningSentences.length - 32)
 
@@ -387,7 +408,7 @@ export class IncrementalRepetitionDetector
     return undefined
 }
 
-  private addReasoningSentence(raw: string): void
+  private addReasoningSentence(raw: string, start = 0): void
   {
     const text = raw.replace(/\s+/g, " ").trim()
     if (text.length < 12) return
@@ -403,7 +424,6 @@ export class IncrementalRepetitionDetector
     const stopWords = new Set(["a", "an", "the", "i", "ill", "me", "let", "to", "of", "for", "by", "with", "and", "or", "is", "it", "that", "this", "my", "we", "should", "will", "already", "before", "then", "now", "start", "set", "up", "checking", "check", "verify", "verifying", "committing", "documentation", "changes", "modifications"])
     const words = normalized.split(" ").filter((word) => word.length > 1 && !stopWords.has(word))
     if (words.length < 3) return
-    const start = Math.max(0, (this.window.get("reasoning")?.length ?? 0) - text.length)
     this.reasoningSentences.push({ text, words, start })
     if (/\b(?:actually|wait|hold on|let me reconsider|alternatively|i['’]ll start by|let me check|i need to verify)\b/i.test(normalized)) this.discoursePivots++
   }

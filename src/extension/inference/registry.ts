@@ -94,16 +94,22 @@ const guardedStream = <T>(
           if (found)
 {
             const metrics = detector.metrics()
-            const reasoning = found.channel === "reasoning" ? detector.seen("reasoning") : ""
-            const onset = found.onsetChars ?? Math.max(0, reasoning.length - found.repeatedChars)
+            const reasoning = found.channel === "reasoning" ? detector.seenRaw("reasoning") : ""
+            const fuzzyOrDiscourseOnset = found.onsetChars ?? Math.max(0, reasoning.length - found.repeatedChars)
+            const exactUnit = found.evidence.trim()
+            const exactFirst = exactUnit ? reasoning.indexOf(exactUnit) : -1
+            const exactOnset = exactFirst >= 0
+              ? exactFirst
+              : Math.max(0, reasoning.length - found.repeatedChars)
+            const onset = found.category === "exact" ? exactOnset : fuzzyOrDiscourseOnset
             const quarantine = found.channel === "reasoning"
               ? {
                   originalChars: reasoning.length,
                   estimatedTokens: Math.ceil(reasoning.length / 4),
-                  quarantineStartChars: onset,
+                  quarantineStartChars: Math.min(reasoning.length, onset),
                   quarantineEndChars: reasoning.length,
-                  validPrefix: reasoning.slice(0, onset),
-                  quarantinedReasoning: reasoning.slice(onset)
+                  validPrefix: reasoning.slice(0, Math.min(reasoning.length, onset)),
+                  quarantinedReasoning: reasoning.slice(Math.min(reasoning.length, onset))
                 }
               : undefined
             repetition = new RepetitionDetected(found, metrics, quarantine)
