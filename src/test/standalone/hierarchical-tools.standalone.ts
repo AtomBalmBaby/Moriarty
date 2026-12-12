@@ -6,6 +6,7 @@ import { test } from "node:test"
 
 import { execFileSync } from "node:child_process"
 import { MoriartyHierarchyRegistry } from "../../extension/hierarchical/registry"
+import { toolDefinition } from "../../extension/tools/protocol"
 import { workspaceTools } from "../../extension/tools/workspace"
 
 const scratch = (prefix: string) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -55,4 +56,60 @@ test("Git V2 accepts structured JSON arrays and rejects unauthorized subcommands
   const refused = await tool.run({ args: ["commit", "-m", "unsafe"] })
   assert.strictEqual(JSON.parse(refused.output).ok, false)
   assert.strictEqual(JSON.parse(refused.output).error.code, "UNAUTHORIZED_SUBCOMMAND")
+})
+
+test("synthetic namespace registers, invokes, documents, and composes through generic dispatch", async () => {
+  const registry = new MoriartyHierarchyRegistry()
+  registry.registerParameter({ name: "path", type: "string", description: "A canonical path", units: "path" })
+  registry.registerParameter({ name: "pattern", type: "string", description: "A search expression" })
+  registry.registerResult({ type: "synthetic_text", fields: ["text"], operations: ["query", "grep", "man"], manual: "Synthetic text result." })
+  registry.registerNamespace({
+    name: "synthetic",
+    purpose: "Synthetic generic test namespace",
+    manual: "synthetic.read({\"path\":\"a.txt\"}).grep(\"needle\")",
+    methods: [
+      { name: "read", purpose: "Read synthetic text", parameters: [{ name: "path", type: "string", optional: false }], resultType: "synthetic_text", manual: "synthetic.read({\"path\":\"a.txt\"})" },
+      { name: "grep", purpose: "Search namespace contracts", parameters: [{ name: "pattern", type: "string", optional: false, shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "synthetic.grep(\"read\")" },
+      { name: "query", purpose: "Discover synthetic contracts", parameters: [{ name: "pattern", type: "string", optional: true, shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "synthetic.query()" },
+      { name: "man", purpose: "Read synthetic manuals", parameters: [{ name: "address", type: "string", optional: true, shorthandIndex: 0 }], resultType: "hierarchical_manual", manual: "synthetic.man()" }
+    ]
+  }, {
+    read: async (args) => ({ ok: true, resultType: "synthetic_text", result: { text: `needle at ${args.path}` } }),
+    grep: async (args) => ({ ok: true, result: { matches: [args.pattern] } }),
+    query: async () => ({ ok: true, result: { scope: "synthetic", namespaces: [] } }),
+    man: async () => ({ ok: true, result: { found: true } })
+  })
+  const chain = registry.parseChain('synthetic.read({"path":"a.txt"}).grep("needle")')
+  assert.ok(chain)
+  const chained = await registry.invokeChain(chain!)
+  assert.deepStrictEqual((chained as { result: { matches: string[] } }).result.matches, ["needle"])
+  assert.strictEqual(registry.man("synthetic.read").result && "found" in (registry.man("synthetic.read").result as object), true)
+  assert.strictEqual(registry.validate("synthetic", "read", { path: 42 }).ok, false)
+})
+
+test("hierarchical Git provider definition is transparent and transport-preserves JSON expressions", () => {
+  const root = scratch("moriarty-hierarchy-provider-")
+  fs.writeFileSync(path.join(root, "a.txt"), "hello\n")
+  git(root, ["init", "-q"])
+  const tool = workspaceTools(root, [], { git: true, hierarchicalToolsEnabled: true }).tools.find((entry) => entry.name === "git")!
+  const definition = toolDefinition(tool)
+  assert.strictEqual(definition.name, "git")
+  assert.ok(!JSON.stringify(definition).includes("git_v2"))
+  assert.ok(!JSON.stringify(definition).includes("git_legacy"))
+  const schema = definition.parameters as { properties: Record<string, unknown>; required?: string[] }
+  assert.ok(schema.properties.expression)
+  assert.ok(schema.properties.args)
+})
+
+test("hierarchical Git expression uses generic parsing and structured discovery", async () => {
+  const root = scratch("moriarty-hierarchy-expression-")
+  fs.writeFileSync(path.join(root, "a.txt"), "hello\n")
+  git(root, ["init", "-q"])
+  const tool = workspaceTools(root, [], { git: true, hierarchicalToolsEnabled: true }).tools.find((entry) => entry.name === "git")!
+  const status = await tool.run({ expression: "git.status()" })
+  assert.strictEqual(JSON.parse(status.output).ok, true)
+  const discovery = await tool.run({ expression: 'git.grep("commit")' })
+  assert.strictEqual(JSON.parse(discovery.output).ok, true)
+  const manual = await tool.run({ expression: "git.commit.man()" })
+  assert.strictEqual(JSON.parse(manual.output).ok, true)
 })

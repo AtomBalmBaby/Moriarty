@@ -1,6 +1,3 @@
-import fs from "fs"
-import path from "path"
-
 import { moriartyHierarchy } from "../hierarchical/registry"
 import type { Tool, ToolContext, ToolResult } from "../tools/workspace"
 import type { ToolArguments } from "../tools/arguments"
@@ -8,8 +5,6 @@ import type { WorkspaceView } from "../tools/view"
 import { toolInstructionCatalog } from "../tools/tool-instructions"
 
 import { createGitExecutionService, gitCallIsReadOnly, type GitPushCall, type GitServiceOptions } from "./service"
-
-const registered = { value: false }
 
 const firstText = (args: ToolArguments, names: string[]): string | undefined => {
   for (const name of names) {
@@ -35,8 +30,7 @@ const success = (result: unknown, summary: string, raw?: unknown): ToolResult =>
   ...(raw === undefined ? {} : { rawOutput: typeof raw === "string" ? raw : JSON.stringify(raw) })
 })
 
-const registerGitHierarchy = (): void => {
-  if (registered.value) return
+const registerGitHierarchy = (service: ReturnType<typeof createGitExecutionService>, context?: ToolContext): void => {
   const vocabulary = moriartyHierarchy
   vocabulary.registerParameter({ name: "path", type: "string", description: "A workspace-relative repository path or selected file path.", units: "path", constraints: "Relative to the workspace unless a full repository-relative path is explicitly documented." })
   vocabulary.registerParameter({ name: "paths", type: "array", description: "The exact repository-relative paths selected for one operation.", constraints: "An array of strings; no implicit whole-tree selection." })
@@ -62,14 +56,27 @@ const registerGitHierarchy = (): void => {
       { name: "switch_branch", purpose: "Switch the local branch.", parameters: [{ name: "branch", optional: false, type: "string" }], resultType: "git_branch_switched", manual: "Switches only to an existing or already created local branch." },
       { name: "query", purpose: "Discover Git contracts.", parameters: [{ name: "pattern", optional: true, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "Lists matching Git capabilities. git.query()." },
       { name: "grep", purpose: "Search Git contracts.", parameters: [{ name: "pattern", optional: false, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "Searches names and manuals. git.grep(\"commit\")." },
-      { name: "man", purpose: "Retrieve a Git contract manual.", parameters: [{ name: "operationId", optional: true, type: "string" }], resultType: "hierarchical_manual", manual: "Use git.man() or git.commit.man()." }
+      { name: "man", purpose: "Retrieve a Git contract manual.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_manual", manual: "Use git.man() or git.commit.man()." }
     ]
+  }, {
+    status: async (args) => { const result = await service.status(typeof args.repository === "string" ? args.repository : undefined, context?.signal); return { ok: !("code" in result), resultType: "git_status", result } },
+    inspect: async (args) => { const paths = Array.isArray(args.paths) ? args.paths as string[] : []; const result = await service.inspect(paths, typeof args.repository === "string" ? args.repository : undefined, context?.signal); return { ok: !("code" in result), resultType: "git_inspect", result } },
+    prepare_commit: async (args) => { const paths = Array.isArray(args.paths) ? args.paths as string[] : []; const result = await service.prepareCommit({ paths, repository: typeof args.repository === "string" ? args.repository : undefined, message: typeof args.message === "string" ? args.message : undefined, explicitChoice: args.explicitChoice === true }, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return { ok: !("code" in result), resultType: "git_commit_prepared", result } },
+    commit: async (args) => { const operationId = typeof args.operationId === "string" ? args.operationId : ""; const result = await service.commit(operationId, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return { ok: !("code" in result), resultType: "git_commit", result } },
+    push: async (args) => { const call: GitPushCall = { repository: typeof args.repository === "string" ? args.repository : undefined, operationId: typeof args.operationId === "string" ? args.operationId : undefined, remote: typeof args.remote === "string" ? args.remote : undefined, branch: typeof args.branch === "string" ? args.branch : undefined, commitSha: typeof args.commitSha === "string" ? args.commitSha : undefined }; const result = await service.push(call, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return { ok: !("code" in result), resultType: "git_push", result } },
+    create_branch: async (args) => { const result = await service.createBranch(String(args.branch ?? ""), context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return { ok: !("code" in result), resultType: "git_branch_created", result } },
+    switch_branch: async (args) => { const result = await service.switchBranch(String(args.branch ?? ""), context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return { ok: !("code" in result), resultType: "git_branch_switched", result } },
+    query: async (args) => moriartyHierarchy.query("git", typeof args.pattern === "string" ? args.pattern : undefined),
+    grep: async (args) => moriartyHierarchy.grep("git", typeof args.pattern === "string" ? args.pattern : ""),
+    man: async (args) => moriartyHierarchy.man(typeof args.address === "string" ? args.address : "git")
   })
-  registered.value = true
+  vocabulary.registerResult({ type: "git_status", fields: ["branch", "changed", "untracked"], operations: ["query", "grep", "man"], manual: "Repository status result." })
+  vocabulary.registerResult({ type: "git_commit", fields: ["operationId", "state", "commit", "omittedFiles"], operations: ["query", "grep", "man"], manual: "Commit result with exact committed and omitted inventories." })
+  vocabulary.registerResult({ type: "hierarchical_discovery", fields: ["scope", "namespaces"], operations: ["grep", "man", "query"], manual: "Discovery result." })
+  vocabulary.registerResult({ type: "hierarchical_manual", fields: ["found", "namespace", "method"], operations: ["query", "grep", "man"], manual: "Contract manual result." })
 }
 
 export const gitV2 = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"> = {}): Tool => {
-  registerGitHierarchy()
   const service = createGitExecutionService({ ...options, view })
 
   const runArrayArgs = async (args: string[], context?: ToolContext): Promise<ToolResult> => {
@@ -85,28 +92,14 @@ export const gitV2 = (view: WorkspaceView, options: Omit<GitServiceOptions, "vie
   }
 
   const invoke = async (raw: ToolArguments, context?: ToolContext): Promise<ToolResult> => {
-
+    registerGitHierarchy(service, context)
     const expression = firstText(raw, ["expression", "call", "invocation"])
     if (expression) {
-      const chain = /^\s*git\.([A-Za-z_$][\w$]*)\s*\(([^]*)\)(?:\.grep\((.*)\))?;?\s*$/.exec(expression)
-      if (!chain) return jsonError("INVALID_INVOCATION", "Invalid hierarchical Git invocation", "Use git.status(), git.inspect(), git.prepare_commit(), git.commit(), or git.grep(\"text\").")
-      const method = chain[1]
-      let args: Record<string, unknown> = {}
-      const body = chain[2].trim()
-      if (body) {
-        try {
-          const jsonLike = body.replace(/([{,]\s*)([A-Za-z_$][\w$]*)(\s*:)/g, '$1"$2"$3')
-          const parsed = JSON.parse(jsonLike.startsWith("{") ? jsonLike : JSON.stringify(JSON.parse(jsonLike)))
-          args = typeof parsed === "string" ? { pattern: parsed } : parsed as Record<string, unknown>
-        } catch {
-          try {
-            args = JSON.parse(body.startsWith("{") ? body : JSON.stringify(body)) as Record<string, unknown>
-          } catch {
-            return jsonError("INVALID_ARGUMENT", "Could not parse hierarchical arguments", "Send a JSON object or a JSON string argument.")
-          }
-        }
-      }
-      raw = { ...raw, ...args, operation: method === "prepare_commit" ? "prepare_commit" : method === "create_branch" ? "create_branch" : method === "switch_branch" ? "switch_branch" : method }
+      const chain = moriartyHierarchy.parseChain(expression)
+      if (!chain) return jsonError("INVALID_INVOCATION", "Invalid hierarchical invocation", "Use a registered dotted call such as git.status() or git.grep(\"text\").")
+      const result = await moriartyHierarchy.invokeChain(chain) as { ok?: boolean; error?: { code: string; message: string; recovery?: string }; result?: unknown }
+      if (result?.ok === false) return jsonError(result.error?.code ?? "INVALID_INVOCATION", result.error?.message ?? "Hierarchical invocation failed", result.error?.recovery ?? "Use git.query() or git.man() to inspect available contracts.")
+      return success(result?.result ?? result, `git · hierarchical invocation`)
     }
 
     const arrayArgs = normalizeArrayArguments(raw.args)
@@ -155,19 +148,6 @@ export const gitV2 = (view: WorkspaceView, options: Omit<GitServiceOptions, "vie
       if (!operationId) return jsonError("MISSING_ARGUMENT", "commit needs operationId", "Call git.prepare_commit() first and use the returned operationId.")
       const committed = await service.commit(operationId, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal)
       if ("code" in committed) return jsonError(committed.code, committed.summary, committed.output)
-      if (committed.state === "succeeded" || committed.state === "uncertain") {
-        const gitDirAnswer = await service.resolveRepository(view.root, context?.signal)
-        if (!("code" in gitDirAnswer)) {
-          const mergeHead = path.join(gitDirAnswer.gitDir, "MERGE_HEAD")
-          if (committed.commit?.sha && fs.existsSync(mergeHead)) {
-            fs.unlinkSync(mergeHead)
-            for (const name of ["MERGE_MSG", "MERGE_MODE"]) {
-              const file = path.join(gitDirAnswer.gitDir, name)
-              if (fs.existsSync(file)) fs.unlinkSync(file)
-            }
-          }
-        }
-      }
       const visible = committed.commit ? {
         operationId: committed.operationId,
         state: committed.state,
@@ -201,6 +181,21 @@ export const gitV2 = (view: WorkspaceView, options: Omit<GitServiceOptions, "vie
   return {
     ...toolInstructionCatalog.lookupRequired("git"),
     name: "git",
+    description: "Invoke registered Moriarty Git capabilities using JSON-compatible hierarchical expressions. Use git.query(), git.grep(), git.man(), or dotted methods such as git.status() and git.prepare_commit({\"paths\":[\"src/a.ts\"]}).",
+    guidance: "Use git.query(), git.grep(), git.man() and dotted method calls. One expression is one registered invocation or compatible result chain. Mutating methods require independent authorization.",
+    parameters: [
+      { name: "expression", description: "A safe dotted hierarchical invocation, for example git.status() or git.prepare_commit({\"paths\":[\"src/a.ts\"]}).", type: "string", optional: true },
+      { name: "operation", description: "Optional structured typed-operation compatibility form.", type: "string", optional: true },
+      { name: "args", description: "Optional structured read-only Git argument array.", type: "array", optional: true }
+    ],
+    schema: {
+      type: "object",
+      properties: {
+        expression: { type: "string", description: "A safe registered dotted invocation expression." },
+        operation: { type: "string", description: "Optional typed operation compatibility form." },
+        args: { type: "array", items: { type: "string" }, description: "Optional structured read-only Git argument array." }
+      }
+    },
     readOnly: true,
     readOnlyFor: gitCallIsReadOnly,
     run: invoke
