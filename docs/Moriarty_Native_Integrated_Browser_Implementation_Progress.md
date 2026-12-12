@@ -4,10 +4,11 @@ Branch: `feature/native-integrated-browser-investigation`. Investigation baselin
 `docs/Moriarty_Native_Integrated_Browser_Feasibility.md` (commit `90841b1e`).
 Deferred-surface investigation: `docs/Moriarty_Native_Integrated_Browser_Background_Rendering.md`.
 
-**Status: implementation complete for Stages 2 and 3, focused verification passed (11 browser
-tests; 1719-test full standalone suite), live VSCodium verification confirmed tab discovery and
-refresh and fixed the screenshot fallback via capability re-probing, Stage 4 investigation only.
-Not merged into `week50`; stopped for maintainer evaluation.**
+**Status: Stage 1 discovery, Stage 2 adapter, Stage 3 multimodal delivery and the Stage 2 interaction
+stage (mouse, keyboard, scrolling, drag, text and viewport control) are implemented. Focused browser
+verification passes (32 browser tests); live VSCodium testing confirmed authenticated tab discovery,
+CDP screenshot acquisition, multimodal image delivery to the configured vision model, and refresh with
+subsequent capture. Stage 4 remains investigation only. Not merged; stopped for maintainer acceptance.**
 
 ---
 
@@ -23,7 +24,8 @@ Not merged into `week50`; stopped for maintainer evaluation.**
 | `src/extension/tools/loop.ts` | Image-bearing tool results delivered as image parts beside the result. |
 | `src/extension/chat/index.ts` | Capability-probed construction of the browser tool per window; approval wiring. |
 | `package.json` | `"enabledApiProposals": ["browser"]` on the shipped manifest. |
-| `src/test/standalone/native-browser.standalone.ts` | 11 adapter/tool tests against a fake host. |
+| `src/test/standalone/native-browser.standalone.ts` | 32 adapter/tool tests against a fake host, including the input, viewport and coordinate-conversion coverage. |
+| `src/test/fixtures/native-browser-input-page.html` | The harmless local page a runtime verification loads: buttons, a text field, a hover target, scrollable content and a drag target. |
 | `src/test/standalone/tool-image-results.standalone.ts` | 4 tool-loop image-delivery tests. |
 | `scripts/native-browser-probe/` | The bounded runtime probe extension (Stage 1). |
 
@@ -58,30 +60,22 @@ profile, setting or editor binary was modified.
 
 The proposed `browser` API is **not** active for an ordinarily installed Moriarty VSIX on
 VSCodium: it requires the launch flag `codium --enable-proposed-api rjmacarthy.twinny`
-(or `code --enable-proposed-api rjmacarthy.twinny` on Microsoft VS Code). With that flag,
-live verification confirmed `browser.list()`, `browser.man()` and `browser.query()` work, and
-a manually opened LCARS dashboard tab was discovered as `bt-1`. The same run recorded
-`Page.captureScreenshot` answering -32601 Method not found — but that observation was made with
-page-level verbs sent to the **root/browser-level session** the proposed API hands out
-(`BrowserTab.startCDPSession()` is a multiplexed stream, not a page session), so it is not
-evidence the host lacks capture support. The adapter now performs the attach handshake
-(`Target.attachToBrowserTarget` → `Target.getTargets` → `Target.attachToTarget` with
-`flatten: true`, mirroring the thimo reference implementation) and routes `Page.reload` and
-`Page.captureScreenshot` on the attached page session; VSCodium capture support remains
-**unverified until the corrected probe is re-run**. No editor binary, shared setting or
-consent mechanism was modified; the flag is a per-launch argument the maintainer supplies.
+(or `code --enable-proposed-api rjmacarthy.twinny` on Microsoft VS Code). With that flag, live verification confirmed `browser.list()`, `browser.man()` and `browser.query()` work, and a manually opened LCARS dashboard tab was discovered as `bt-1`. An earlier run recorded `Page.captureScreenshot` answering -32601 Method not found — but that observation was made with page-level verbs sent to the **root/browser-level session** the proposed API hands out (`BrowserTab.startCDPSession()` is a multiplexed stream, not a page session), so it is not evidence the host lacks capture support. The adapter performs the attach handshake (`Target.attachToBrowserTarget` → `Target.getTargets` → `Target.attachToTarget` with `flatten: true`, mirroring the thimo reference implementation) and routes `Page.reload` and `Page.captureScreenshot` on the attached page session.
+**Superseded by later live testing:** on the corrected page-session routing, VSCodium answered both `Page.reload` and `Page.captureScreenshot`, screenshot bytes reached the configured vision model as an image part, and refresh followed by capture worked. The -32601 observation was root-session misrouting, exactly as this document concluded. No editor binary, shared setting or consent mechanism was modified; `--enable-proposed-api` is a per-launch argument the maintainer supplies.
 
 ### Remaining Stage 1 items for the maintainer (bounded, maintainer-authorized)
 
 1. Run the probe in an editor whose profile is already initialized, or interact with the first-run
-   wizard once, to obtain: manual-tab discovery, duplicate-URL opening without replacement,
-   CDP `Page.reload` and `Page.captureScreenshot` byte evidence, close semantics, and LM-tool
-   consent behaviour.
+   wizard once, to obtain close semantics and LM-tool consent behaviour; `Page.reload` and
+   `Page.captureScreenshot` byte evidence has since been obtained by live testing.
+   The remaining runtime item is interaction on a real page: the input, viewport and coordinate
+   mapping capabilities in §8 are protocol-verified in simulation and not yet runtime-verified.
 2. Confirm the same against Microsoft VS Code as the secondary target.
 3. Confirm the shipped Moriarty VSIX activates with the proposal present on VSCodium.
 
-No capability in this document is claimed as runtime-proven; the adapter degrades cleanly when a
-surface is absent, so an unproven surface costs an operation, not a failure.
+Runtime capability has been confirmed by live testing for tab discovery, refresh and screenshot
+capture with multimodal delivery. No capability is claimed as runtime-proven beyond that; the adapter
+degrades cleanly when a surface is absent, so an unproven surface costs an operation, not a failure.
 
 ---
 
@@ -245,11 +239,10 @@ remains a Stage 5 item for the LCARS dashboard acceptance test.
   targeting is by handle, never by URL search.
 - **Multiple editor windows**: the adapter is per window; ids are window-scoped and not portable.
 - **Hidden or inactive tabs**: capture may return stale frames; this is a Stage 4 probe item.
-- **CDP capture verb unavailable**: the screenshot falls through to the LM `screenshot_page`
-  tool. The earlier -32601 observation on VSCodium was root-session misrouting, not proven
-  absence; capture support there is unverified until the corrected page-session probe runs.
-  If neither surface can serve the capture, it refuses with `CAPABILITY_UNAVAILABLE` naming
-  the operation.
+- **CDP capture verb unavailable**: the screenshot falls through to the LM `screenshot_page` tool.
+  Live testing on the corrected page-session routing answered the verb, so this fallthrough is now a
+  degradation path rather than the observed one. If neither surface can serve the capture, the
+  operation refuses with `CAPABILITY_UNAVAILABLE` naming the operation.
 - **Capture above the byte bound**: refused, never silently shrunk.
 - **Vision-less model**: captured, retained, explicitly not delivered.
 
@@ -257,12 +250,122 @@ remains a Stage 5 item for the LCARS dashboard acceptance test.
 
 ## 7. Recommended implementation stages from here
 
-1. Maintainer-run the Stage 1 probe in an initialized profile (VSCodium primary, VS Code secondary).
+1. Runtime-verify the §8 interaction capabilities against the fixture page in an editor launched with
+   the proposal flag: click, type, scroll, drag, viewport emulation and the coordinate mapping.
 2. Confirm the shipped VSIX activates on VSCodium with the proposal present.
-3. LCARS dashboard acceptance test: existing authenticated tab → `browser.list()` → `browser.refresh()`
-   → `browser.screenshot()` → delivery to the configured vision model, acquisition and delivery
-   reported separately.
+3. Acceptance on a real authenticated tab: `browser.list()` → `browser.screenshot()` → a click derived
+   from the reported coordinate mapping → verification of the resulting page state.
 4. Only then evaluate Stage 4 background rendering, and a future MCP image mapping onto
    `ToolResult.images`.
 
-**Stopped for maintainer evaluation before merging into `week50`.**
+---
+
+## 8. Stage 2 interaction, viewport control and the coordinate contract
+
+Implemented on the existing adapter, registry, CDP transport and image pipeline: no redesign, no
+Playwright, Puppeteer, MCP, external browser instance, OS-level input injection or additional server.
+
+### 8.1 Operations
+
+One public tool identity, `browser`, on the existing `moriartyHierarchy` registry:
+
+| Method | Purpose | CDP verbs | Authorization |
+|---|---|---|---|
+| `click` | Single, double or repeated clicks at CSS viewport coordinates | `Input.dispatchMouseEvent` (`mouseMoved`, `mousePressed`, `mouseReleased`) | mutation |
+| `move` | Pointer movement and hover | `Input.dispatchMouseEvent` (`mouseMoved`) | mutation |
+| `scroll` | Horizontal and vertical wheel scrolling | `Input.dispatchMouseEvent` (`mouseWheel`) | mutation |
+| `drag` | Pointer drag between coordinates | `Input.dispatchMouseEvent` (press, interpolated moves, release) | mutation |
+| `type` | Text entry into the focused element | `Input.insertText` | mutation |
+| `key` | Individual keys and modifier combinations | `Input.dispatchKeyEvent` (`keyDown`/`rawKeyDown`, `keyUp`) | mutation |
+| `viewport` | Query, configure and reset viewport emulation | `Page.getLayoutMetrics`, `Emulation.setDeviceMetricsOverride`, `Emulation.clearDeviceMetricsOverride`, `Emulation.getDeviceMetricsOverride` | query is a read; configure/reset are mutations |
+
+Sequencing:
+
+- **Click** — one `mouseMoved` to the target, then a press/release pair per click, each pair carrying
+  its own `clickCount`, so the pair matching the requested count is what the page reads as a double
+  click. The press is held by the operation until its release is dispatched.
+- **Drag** — press at the start, bounded interpolated moves (default 5, bound 50), release at the
+  endpoint. The press is held for the whole sequence.
+- **Key** — `keyDown` then `keyUp`. A character-producing key is dispatched as `keyDown` carrying its
+  text; a key that produces none is `rawKeyDown`. Held modifiers travel as the CDP modifier bitmask
+  (Alt 1, Control 2, Meta 4, Shift 8) and suppress the character text, so a Ctrl combination is not
+  typed; Shift uppercases it. The key is held until its key-up is dispatched.
+- **Cleanup** — every input operation runs inside one page session whose `finally` releases whatever
+  the operation still holds (mouse button, key) before the session closes. A cancellation or failure
+  therefore cannot leave a button or modifier down on the page, and a cleanup failure never masks the
+  error that caused it.
+- **Scroll without coordinates** — the wheel is dispatched at the centre of the page's CSS layout
+  viewport measured by `Page.getLayoutMetrics` at scroll time; the result reports `scrollPointSource`
+  (`measured`, `caller`, `emulated`, `unresolved`) instead of assuming a point.
+
+### 8.2 Coordinate contract
+
+Screenshot pixels and CDP input coordinates are **not** the same space, and the adapter never treats
+them as equal. `browser.screenshot` measures, on the same page session as the capture:
+
+- `imageWidth`/`imageHeight` — the actual pixel dimensions, decoded from the captured bytes (PNG IHDR
+  or the JPEG start-of-frame marker), not assumed from the request;
+- `cssWidth`/`cssHeight` — the CSS viewport the page reported at capture;
+- `deviceScaleFactor` — from `Emulation.getDeviceMetricsOverride`, or derived from the image-to-CSS ratio;
+- `scrollX`/`scrollY` — the CSS visual viewport offsets at capture;
+- `pixelsPerCssX`/`pixelsPerCssY` and `cssPerImageX`/`cssPerImageY` — the two conversions;
+- `basis` — which surface produced each number; and `note` — what may not be assumed.
+
+The tool result carries this mapping beside the image part as `coordinates`, with the conversion the
+model must apply: `cssX = imagePixelX * cssPerImageX`, `cssY = imagePixelY * cssPerImageY`. Input
+arguments are CSS viewport coordinates and are documented as such in `browser.man()`. A capture whose
+host reported no metrics (the LM `screenshot_page` path) carries `basis: unmeasured` and no ratios —
+nothing is invented, and the note says a coordinate must not be derived from those pixels.
+
+The existing multimodal delivery transmits the captured bytes unchanged, so the ratios hold for the
+delivered image; if a provider-side step rescales it, the note instructs recomputation from the
+delivered size rather than trusting the capture-time ratios.
+
+### 8.3 Viewport control
+
+- `Emulation.setDeviceMetricsOverride` applies to the identified tab's page session: the emulation is a
+  property of that tab, independent of the visible editor's dimensions, and it moves, replaces or
+  focuses no other tab. Landscape 1920×1080, portrait 1080×1920 and arbitrary validated dimensions are
+  supported, with a configurable device scale factor.
+- A dimension left out falls back to this adapter's recorded state for the tab and then to the host's
+  live metrics, so one dimension can flip orientation.
+- `reset` clears the override and returns the tab to the host-controlled viewport.
+- This host opens and closes a CDP session per operation, so the recorded emulation is **re-applied**
+  at the start of each later session and the operation reports `viewportReapplied`. Whether emulation
+  survives a closed session is a host property; the query path reports what the host actually reports
+  rather than what was applied.
+- **Inactive and hidden tabs**: not claimed. No workbench modification forces offscreen rendering in
+  this stage; see `docs/Moriarty_Native_Integrated_Browser_Background_Rendering.md`.
+
+### 8.4 Bounds and failure reporting
+
+- Argument validation precedes any session: a refused coordinate, button, modifier, key, dimension or
+  text opens no CDP session and touches no tab.
+- Bounds: click count ≤ 8, drag steps ≤ 50, viewport dimensions ≤ 10000, device scale factor ≤ 8,
+  typed text ≤ 8192 characters (refused, never truncated), each CDP command bounded by the adapter's
+  request timeout.
+- A CDP error is surfaced as `CAPABILITY_UNAVAILABLE` naming the verb; an invalid argument is surfaced
+  as `INVALID_ARGUMENT` naming the argument; a closed or unknown tab as `TAB_NOT_FOUND`. A host that
+  rejects the `Input` domain fails the input operation and keeps refresh and capture working.
+
+### 8.5 Verification
+
+| Run | Result | Exit code |
+|---|---|---|
+| `npm run test:sqlite -- --file=src/test/standalone/native-browser.standalone.ts` | 32 passing, 0 failing, 0 skipped | 0 |
+
+The fake host models the multiplexed protocol plus the page's observable input state (held button, key
+down, received text, scroll offset), so sequencing and cleanup are asserted against state. Coverage:
+exact tab and page-session routing, mouse press/release sequencing, single and double clicks, button and
+modifier bitmasks, scrolling at the measured centre and at a supplied point, drag interpolation with
+cleanup on a mid-sequence transport failure, text insertion and its bound, key sequencing with modifier
+suppression, viewport configure/query/reset independence per tab, emulation re-application, screenshot
+dimensions and coordinate conversion, unmeasured LM geometry, invalid arguments, closed tabs,
+authorization enforcement, unsupported `Input` verbs, and preservation of the existing operations.
+
+`src/test/fixtures/native-browser-input-page.html` is the harmless local page for a runtime run: buttons,
+a double-click target, a text field, a hover target, scrollable content and a drag target, logging every
+event it receives, with no network access. The tests above are **simulated protocol tests**; they do not
+establish that VSCodium renders and reacts to those events. Live equipment controls are never exercised.
+
+**Stopped for maintainer acceptance before merging.**

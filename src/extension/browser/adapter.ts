@@ -30,13 +30,28 @@ import { createHash } from "crypto"
 import {
   BrowserCapabilities,
   BrowserCDPSessionLike,
+  BrowserClickOptions,
+  BrowserCaptureGeometry,
+  BrowserDragOptions,
   BrowserImage,
+  BrowserKeyOptions,
+  BrowserModifier,
+  BrowserMoveOptions,
+  BrowserScrollOptions,
+  BrowserTypeOptions,
+  BrowserViewportOptions,
+  BrowserViewportState,
+  BrowserMouseButton,
   BrowserTabLike,
   BrowserTabShowOptions,
   LM_BROWSER_TOOLS,
   NativeBrowserHost,
+  BUTTON_BITS,
+  MODIFIER_BITS,
   cdpResponseOf,
   extractLmImage,
+  imageSizeOf,
+  layoutMetricsOf,
   lmToolText,
   parsePageId,
   parsePageList
@@ -49,11 +64,141 @@ export interface NativeBrowserAdapterOptions {
   refreshWaitMs?: number
   /** Bounded wait for an LM tool invocation, in milliseconds. */
   lmInvokeTimeoutMs?: number
+  /** Bounded wait for one CDP input or emulation command, in milliseconds. */
+  cdpTimeoutMs?: number
+  /** Longest text `browser.type` will insert; longer text is refused, never truncated. */
+  maxTypeChars?: number
 }
 
 const DEFAULT_MAX_IMAGE_BYTES = 4 * 1024 * 1024
 const DEFAULT_REFRESH_WAIT_MS = 1200
 const DEFAULT_LM_TIMEOUT_MS = 15000
+const DEFAULT_CDP_TIMEOUT_MS = 15000
+const DEFAULT_MAX_TYPE_CHARS = 8192
+/** Bounds that keep one input call inside a bounded command sequence. */
+const MAX_CLICK_COUNT = 8
+const MAX_DRAG_STEPS = 50
+const DEFAULT_DRAG_STEPS = 5
+const MAX_VIEWPORT_DIMENSION = 10000
+const MAX_DEVICE_SCALE_FACTOR = 8
+/** Named keys, their Chromium key codes and virtual key codes, as CDP names them. */
+const KEY_DEFINITIONS: Record<string, { code: string; keyCode: number; text?: string }> = {
+  Enter: { code: "Enter", keyCode: 13, text: "\r" },
+  Tab: { code: "Tab", keyCode: 9, text: "\t" },
+  Escape: { code: "Escape", keyCode: 27 },
+  Backspace: { code: "Backspace", keyCode: 8 },
+  Delete: { code: "Delete", keyCode: 46 },
+  Insert: { code: "Insert", keyCode: 45 },
+  Space: { code: "Space", keyCode: 32, text: " " },
+  ArrowUp: { code: "ArrowUp", keyCode: 38 },
+  ArrowDown: { code: "ArrowDown", keyCode: 40 },
+  ArrowLeft: { code: "ArrowLeft", keyCode: 37 },
+  ArrowRight: { code: "ArrowRight", keyCode: 39 },
+  Home: { code: "Home", keyCode: 36 },
+  End: { code: "End", keyCode: 35 },
+  PageUp: { code: "PageUp", keyCode: 33 },
+  PageDown: { code: "PageDown", keyCode: 34 }
+}
+for (let functionKey = 1; functionKey <= 12; functionKey++) KEY_DEFINITIONS[`F${functionKey}`] = { code: `F${functionKey}`, keyCode: 111 + functionKey }
+
+/** The resolved definition of one key for `Input.dispatchKeyEvent`. */
+export interface BrowserKeyDefinition {
+  key: string
+  code: string
+  keyCode: number
+  /** The character the key produces; absent for a key that produces no text. */
+  text?: string
+}
+
+/** Resolve one key name or single character into a CDP key definition. */
+export const keyDefinitionOf = (key: string): BrowserKeyDefinition => {
+  const named = KEY_DEFINITIONS[key]
+  if (named) return { key, code: named.code, keyCode: named.keyCode, ...(named.text !== undefined ? { text: named.text } : {}) }
+  const characters = [...key]
+  if (characters.length !== 1)
+    throw new BrowserArgumentError(`browser.key accepts one character or a named key such as Enter, Tab, ArrowDown, F5; got ${JSON.stringify(key)}`)
+  const upper = characters[0].toUpperCase()
+  const code = /^[0-9]$/.test(characters[0]) ? `Digit${characters[0]}` : /^[a-z]$/i.test(characters[0]) ? `Key${upper}` : characters[0]
+  return { key: characters[0], code, keyCode: characters[0].charCodeAt(0), text: characters[0] }
+}
+
+/** What an input or viewport operation reports back to the caller. */
+export interface BrowserInputResult {
+  tabId: string
+  /** Which surface served the operation. */
+  mode: string
+  /** The CDP events dispatched, in the order they were sent. */
+  events: string[]
+  x?: number
+  y?: number
+  button?: BrowserMouseButton
+  clickCount?: number
+  modifiers?: BrowserModifier[]
+  deltaX?: number
+  deltaY?: number
+  /** Whether the scroll point was supplied by the caller or measured by the adapter. */
+  scrollPointSource?: string
+  /** Text length inserted by `browser.type`; the text itself is never in this record. */
+  characters?: number
+  key?: string
+  /** Whether a recorded per-tab emulation was re-applied on this session. */
+  viewportReapplied?: boolean
+  /** Why a recorded emulation could not be re-applied, when it could not. */
+  viewportNote?: string
+}
+
+/** One page-scoped CDP session an input operation works in, with the input it holds. */
+export interface BrowserSessionContext {
+  entry: RegisteredTab
+  session: BrowserCDPSessionLike
+  pageSessionId: string | undefined
+  held: HeldInput
+  send: (method: string, params: Record<string, unknown>) => Promise<{ result?: unknown; error?: unknown } | undefined>
+  viewportReapplied: boolean
+  viewportNote?: string
+}
+
+/** The input one operation holds, so a failure or cancellation releases it instead of
+ * leaving a mouse button or a modifier key down on the page. */
+export class HeldInput {
+  private mouse: { x: number; y: number; button: BrowserMouseButton; modifiers: number } | undefined
+  private readonly keys: Array<{ definition: BrowserKeyDefinition; modifiers: number }> = []
+
+  holdMouse(x: number, y: number, button: BrowserMouseButton, modifiers: number): void {
+    this.mouse = { x, y, button, modifiers }
+  }
+  holdKey(definition: BrowserKeyDefinition, modifiers: number): void {
+    this.keys.push({ definition, modifiers })
+  }
+  releaseMouse(): void {
+    this.mouse = undefined
+  }
+  releaseKey(): void {
+    this.keys.pop()
+  }
+  /** True while this operation still holds a button or a key. */
+  get holding(): boolean {
+    return this.mouse !== undefined || this.keys.length > 0
+  }
+
+  /** Release whatever is still held. Failures are swallowed: cleanup must never mask the
+   * error that caused it. Returns the events sent, for the operation's report. */
+  async release(send: BrowserSessionContext["send"]): Promise<string[]> {
+    const released: string[] = []
+    if (this.mouse !== undefined) {
+      const { x, y, button } = this.mouse
+      this.mouse = undefined
+      released.push("mouseReleased")
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, buttons: 0, modifiers: 0 })
+    }
+    while (this.keys.length > 0) {
+      const held = this.keys.pop()!
+      released.push("keyUp")
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key: held.definition.key, code: held.definition.code, windowsVirtualKeyCode: held.definition.keyCode, nativeVirtualKeyCode: held.definition.keyCode, modifiers: 0 })
+    }
+    return released
+  }
+}
 
 /** One tab the adapter has seen, keyed by its Moriarty-issued id. */
 export interface RegisteredTab {
@@ -77,6 +222,12 @@ export class NativeBrowserAdapter {
   private readonly maxImageBytes: number
   private readonly refreshWaitMs: number
   private readonly lmInvokeTimeoutMs: number
+  private readonly cdpTimeoutMs: number
+  private readonly maxTypeChars: number
+  /** Per-tab viewport emulation this adapter has applied. Independent of the visible editor's
+   * dimensions: emulation is a device-metrics override on the tab's page session, not a
+   * workbench layout change, so it does not follow the editor's window size. */
+  private readonly viewports = new Map<string, BrowserViewportState>()
   /** Re-probed on every read: the native LM tool surface registers lazily once the
    * workbench browser tool set activates, so a probe frozen at construction can miss it. */
   get capabilities(): BrowserCapabilities {
@@ -87,6 +238,8 @@ export class NativeBrowserAdapter {
     this.maxImageBytes = options.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES
     this.refreshWaitMs = options.refreshWaitMs ?? DEFAULT_REFRESH_WAIT_MS
     this.lmInvokeTimeoutMs = options.lmInvokeTimeoutMs ?? DEFAULT_LM_TIMEOUT_MS
+    this.cdpTimeoutMs = options.cdpTimeoutMs ?? DEFAULT_CDP_TIMEOUT_MS
+    this.maxTypeChars = options.maxTypeChars ?? DEFAULT_MAX_TYPE_CHARS
     this.subscribe()
   }
 
@@ -109,7 +262,11 @@ export class NativeBrowserAdapter {
       // contract is unverified, so it is not counted as a proven capability.
       canRefresh: anyCdp,
       canScreenshot: lmScreenshot || anyCdp,
-      canClose: proposedApi
+      canClose: proposedApi,
+      // Input and viewport emulation are servable only over a native tab handle's CDP
+      // session: there is no LM-tool surface for mouse, keyboard or emulation.
+      canInput: anyCdp,
+      canViewport: anyCdp
     }
   }
 
@@ -322,7 +479,7 @@ this.sync()
    * `screenshot_page` tool rather than failing. Identity is never correlated by URL alone:
    * the LM page id is taken from the caller, from corroborated metadata, or from a host
    * listing that yields exactly one unambiguous candidate; ambiguity is refused, not guessed. */
-  async screenshot(tabId: string, options: { pageId?: string } = {}): Promise<{ image: BrowserImage; mode: string; tabId: string; url: string }> {
+  async screenshot(tabId: string, options: { pageId?: string } = {}): Promise<{ image: BrowserImage; mode: string; tabId: string; url: string; viewportReapplied?: boolean }> {
     const entry = this.entry(tabId)
     if (!entry) throw new BrowserNotFoundError(`No open browser tab with id ${tabId}; call browser.list() to see current ids`)
     // Preferred: CDP capture on the tab handle, scoped to its attached page session.
@@ -336,6 +493,9 @@ this.sync()
       if (session) {
         try {
           const pageSessionId = await this.establishPageSession(session, this.lmInvokeTimeoutMs)
+          // A recorded per-tab emulation is re-applied before capture so the capture and the
+          // coordinate mapping describe the same viewport the emulation was configured for.
+          const viewport = await this.applyRecordedViewport(entry.id, session, pageSessionId)
           const response = await this.sendCdp(session, { id: this.cdpId++, method: "Page.captureScreenshot", params: { format: "png" }, ...(pageSessionId ? { sessionId: pageSessionId } : {}) }, this.lmInvokeTimeoutMs)
           const record = response && typeof response === "object" ? (response as { result?: { data?: string }; error?: { code?: number; message?: string } }) : undefined
           const data = record?.result?.data
@@ -343,7 +503,8 @@ this.sync()
             const bytes = Buffer.from(data, "base64")
             if (bytes.length > this.maxImageBytes)
               throw new BrowserCapabilityError(`browser.screenshot capture is ${bytes.length} bytes, above the ${this.maxImageBytes}-byte bound; it was refused, not shrunk`)
-            return { image: this.toImage(bytes, "image/png", `viewport capture of tab ${entry.id} (${entry.url}) via CDP Page.captureScreenshot`), mode: "cdp", tabId: entry.id, url: entry.url }
+            const geometry = await this.captureGeometry(session, pageSessionId, bytes, "image/png")
+            return { image: this.toImage(bytes, "image/png", `viewport capture of tab ${entry.id} (${entry.url}) via CDP Page.captureScreenshot`, geometry), mode: "cdp", tabId: entry.id, url: entry.url, ...(viewport.applied ? { viewportReapplied: true } : {}) }
           }
           cdpNote = record?.error
             ? `CDP Page.captureScreenshot returned error ${record.error.code ?? "?"}: ${record.error.message ?? "no message"}`
@@ -377,7 +538,7 @@ this.sync()
     if (!extracted) throw new BrowserCapabilityError(`browser.screenshot via the LM tool returned no image part for page ${resolvedPageId}`)
     if (extracted.bytes.length > this.maxImageBytes)
       throw new BrowserCapabilityError(`browser.screenshot capture is ${extracted.bytes.length} bytes, above the ${this.maxImageBytes}-byte bound; it was refused, not shrunk`)
-    return { image: this.toImage(extracted.bytes, extracted.mimeType, `viewport capture of tab ${entry.id} (${entry.url}) via screenshot_page`), mode: "lm", tabId: entry.id, url: entry.url }
+    return { image: this.toImage(extracted.bytes, extracted.mimeType, `viewport capture of tab ${entry.id} (${entry.url}) via screenshot_page`, this.unmeasuredGeometry("screenshot_page")), mode: "lm", tabId: entry.id, url: entry.url }
   }
 
 private async pageIdsFor(entry: RegisteredTab): Promise<string[]>
@@ -401,13 +562,358 @@ return [...new Set(ids)]
     return { id: entry.id, closed: true, mode: "proposed" }
   }
 
-  private toImage(bytes: Buffer, mimeType: string, description: string): BrowserImage {
+  /** Open the page-scoped CDP session of one specifically identified tab, run one bounded
+   * command sequence in it, then close the session. Cleanup runs even when the sequence
+   * fails or the call is cancelled: whatever mouse button or key the operation still holds
+   * is released before the session closes, so no input is left down on the page.
+   * The session is scoped to the named tab handle only; no other tab, the active editor or
+   * the OS pointer is touched, and focus is never taken. */
+  private async withPageSession<T>(operation: string, tabId: string, work: (context: BrowserSessionContext) => Promise<T>): Promise<T> {
+    this.sync()
+    const entry = this.entry(tabId)
+    if (!entry) throw new BrowserNotFoundError(`No open browser tab with id ${tabId}; call browser.list() to see current ids`)
+    if (!entry.handle || !entry.handle.startCDPSession)
+      throw new BrowserCapabilityError(`browser.${operation} needs a CDP session on a native tab handle; tab ${entry.id} (${entry.kind}) has none. Mouse, keyboard and viewport emulation are servable only over a native tab handle; there is no LM-tool surface for them.`)
+    const session = await entry.handle.startCDPSession()
+    if (!session) throw new BrowserCapabilityError(`browser.${operation}: startCDPSession returned no session for tab ${entry.id}`)
+    const held = new HeldInput()
+    // The send closure is declared before the try so the cleanup path can always release
+    // held input; pageSessionId is filled by the handshake inside the try.
+    let pageSessionId: string | undefined
+    const send = (method: string, params: Record<string, unknown>): Promise<{ result?: unknown; error?: unknown } | undefined> =>
+      this.sendCdp(session, { id: this.cdpId++, method, params, ...(pageSessionId ? { sessionId: pageSessionId } : {}) }, this.cdpTimeoutMs)
+    try {
+      pageSessionId = await this.establishPageSession(session, this.cdpTimeoutMs)
+      const context: BrowserSessionContext = { entry, session, pageSessionId, held, send, viewportReapplied: false }
+      const reapplied = await this.applyRecordedViewport(entry.id, session, pageSessionId)
+      context.viewportReapplied = reapplied.applied
+      if (reapplied.note) context.viewportNote = reapplied.note
+      return await work(context)
+    } finally {
+      // Cleanup first: release held input, then close. A cleanup failure never masks the
+      // error that caused it.
+      await held.release(send).catch(() => undefined)
+      await session.close().catch(() => undefined)
+    }
+  }
+
+  /** Dispatch one mouse event on the page session and surface a CDP error rather than
+   * counting an unservable verb as a success. */
+  private async mouse(context: BrowserSessionContext, params: Record<string, unknown>): Promise<string> {
+    const response = await context.send("Input.dispatchMouseEvent", params)
+    if (response?.error)
+      throw new BrowserCapabilityError(`browser input failed: CDP Input.dispatchMouseEvent (${String(params.type)}) returned error ${(response.error as { code?: number }).code ?? "?"}: ${(response.error as { message?: string }).message ?? "no message"}`)
+    return String(params.type)
+  }
+
+  /** Dispatch one keyboard event on the page session, surfacing CDP errors. */
+  private async keyboard(context: BrowserSessionContext, params: Record<string, unknown>): Promise<string> {
+    const response = await context.send("Input.dispatchKeyEvent", params)
+    if (response?.error)
+      throw new BrowserCapabilityError(`browser input failed: CDP Input.dispatchKeyEvent (${String(params.type)}) returned error ${(response.error as { code?: number }).code ?? "?"}: ${(response.error as { message?: string }).message ?? "no message"}`)
+    return String(params.type)
+  }
+
+  /** browser.click — single, double or repeated mouse clicks at CSS viewport coordinates.
+   *
+   * Sequencing is the CDP press/release convention: one `mouseMoved` to the target, then a
+   * press/release pair per click where each pair carries its own `clickCount`, so the pair
+   * matching the requested count is the one the page reads as a double click. The press is
+   * held by the operation until its release is dispatched, so a failure mid-sequence cannot
+   * leave the button down. */
+  async click(tabId: string, options: BrowserClickOptions): Promise<BrowserInputResult> {
+    const x = coordinate(options.x, "click", "x")
+    const y = coordinate(options.y, "click", "y")
+    const button = buttonOf(options.button)
+    const clickCount = boundedInteger(options.clickCount ?? 1, "clickCount", 1, MAX_CLICK_COUNT)
+    const modifiers = modifierMask(options.modifiers)
+    return this.withPageSession("click", tabId, async (context) => {
+      const events = [await this.mouse(context, { type: "mouseMoved", x, y, buttons: 0, modifiers: 0 })]
+      for (let count = 1; count <= clickCount; count++) {
+        context.held.holdMouse(x, y, button, modifiers)
+        events.push(await this.mouse(context, { type: "mousePressed", x, y, button, buttons: BUTTON_BITS[button], clickCount: count, modifiers }))
+        events.push(await this.mouse(context, { type: "mouseReleased", x, y, button, buttons: 0, clickCount: count, modifiers }))
+        context.held.releaseMouse()
+      }
+      return { tabId: context.entry.id, mode: "cdp", events, x, y, button, clickCount, modifiers: [...namesOfModifiers(modifiers)], ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
+    })
+  }
+
+  /** browser.move — move the pointer and hover at CSS viewport coordinates; no button is
+   * pressed, so nothing is held and no cleanup is needed. */
+  async move(tabId: string, options: BrowserMoveOptions): Promise<BrowserInputResult> {
+    const x = coordinate(options.x, "move", "x")
+    const y = coordinate(options.y, "move", "y")
+    const modifiers = modifierMask(options.modifiers)
+    return this.withPageSession("move", tabId, async (context) => {
+      const events = [await this.mouse(context, { type: "mouseMoved", x, y, buttons: 0, modifiers })]
+      return { tabId: context.entry.id, mode: "cdp", events, x, y, modifiers: [...namesOfModifiers(modifiers)], ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
+    })
+  }
+
+  /** browser.scroll — dispatch a wheel scroll over the tab's page session.
+   *
+   * Without coordinates the wheel is dispatched at the centre of the page's CSS layout
+   * viewport, measured at scroll time by `Page.getLayoutMetrics`; that measurement is
+   * reported rather than assumed. Coordinates are CSS viewport coordinates, never image
+   * pixels. */
+  async scroll(tabId: string, options: BrowserScrollOptions): Promise<BrowserInputResult> {
+    const deltaX = delta(options.deltaX, "scroll", "deltaX")
+    const deltaY = delta(options.deltaY, "scroll", "deltaY")
+    if (deltaX === 0 && deltaY === 0)
+      throw new BrowserArgumentError("browser.scroll needs a non-zero deltaX or deltaY; a zero-delta scroll is not an operation")
+    const hasPoint = options.x !== undefined || options.y !== undefined
+    if (hasPoint && (options.x === undefined || options.y === undefined))
+      throw new BrowserArgumentError("browser.scroll needs both x and y when a scroll point is given; omit both to scroll at the measured viewport centre")
+    return this.withPageSession("scroll", tabId, async (context) => {
+      const point = hasPoint
+        ? { x: coordinate(options.x, "scroll", "x"), y: coordinate(options.y, "scroll", "y"), source: "caller" }
+        : await this.viewportCentre(context)
+      const events = [await this.mouse(context, { type: "mouseWheel", x: point.x, y: point.y, deltaX, deltaY })]
+      return { tabId: context.entry.id, mode: "cdp", events, x: point.x, y: point.y, deltaX, deltaY, scrollPointSource: point.source, ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
+    })
+  }
+
+  /** browser.drag — press at one coordinate, move to another in bounded interpolated steps,
+   * then release. The press is held for the whole sequence and released in the finally of
+   * the session, so a failure or cancellation cannot leave the button down at the endpoint. */
+  async drag(tabId: string, options: BrowserDragOptions): Promise<BrowserInputResult> {
+    const from = { x: coordinate(options.fromX, "drag", "fromX"), y: coordinate(options.fromY, "drag", "fromY") }
+    const to = { x: coordinate(options.toX, "drag", "toX"), y: coordinate(options.toY, "drag", "toY") }
+    const button = buttonOf(options.button)
+    const steps = boundedInteger(options.steps ?? DEFAULT_DRAG_STEPS, "steps", 1, MAX_DRAG_STEPS)
+    const modifiers = modifierMask(options.modifiers)
+    return this.withPageSession("drag", tabId, async (context) => {
+      const events = [await this.mouse(context, { type: "mouseMoved", x: from.x, y: from.y, buttons: 0, modifiers: 0 })]
+      context.held.holdMouse(from.x, from.y, button, modifiers)
+      events.push(await this.mouse(context, { type: "mousePressed", x: from.x, y: from.y, button, buttons: BUTTON_BITS[button], clickCount: 1, modifiers }))
+      for (let step = 1; step <= steps; step++) {
+        const fraction = step / steps
+        events.push(await this.mouse(context, { type: "mouseMoved", x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction, buttons: BUTTON_BITS[button], modifiers }))
+      }
+      events.push(await this.mouse(context, { type: "mouseReleased", x: to.x, y: to.y, button, buttons: 0, clickCount: 1, modifiers }))
+      context.held.releaseMouse()
+      return { tabId: context.entry.id, mode: "cdp", events, x: to.x, y: to.y, button, modifiers: [...namesOfModifiers(modifiers)], ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
+    })
+  }
+
+  /** browser.type — insert text into the focused element with `Input.insertText`.
+   *
+   * One bounded command, never a sequence of key events: it enters the text as entered, and
+   * it does not synthesise keystrokes that a focused element may interpret differently.
+   * Text longer than the bound is refused, never truncated. */
+  async type(tabId: string, options: BrowserTypeOptions): Promise<BrowserInputResult> {
+    if (typeof options.text !== "string" || !options.text.length)
+      throw new BrowserArgumentError("browser.type needs a non-empty text string")
+    if (options.text.length > this.maxTypeChars)
+      throw new BrowserArgumentError(`browser.type text is ${options.text.length} characters, above the ${this.maxTypeChars}-character bound; it was refused, not truncated`)
+    return this.withPageSession("type", tabId, async (context) => {
+      const response = await context.send("Input.insertText", { text: options.text })
+      if (response?.error)
+        throw new BrowserCapabilityError(`browser.type failed: CDP Input.insertText returned error ${(response.error as { code?: number }).code ?? "?"}: ${(response.error as { message?: string }).message ?? "no message"}`)
+      return { tabId: context.entry.id, mode: "cdp", events: ["insertText"], characters: [...options.text].length, ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
+    })
+  }
+
+  /** browser.key — one key press with modifier combinations.
+   *
+   * Sequencing is `keyDown` then `keyUp`. A key that produces a character is dispatched as
+   * `keyDown` carrying its text; a key that produces none is dispatched as `rawKeyDown`.
+   * Held modifiers travel as the CDP modifier bitmask and suppress the character text, so a
+   * Ctrl combination does not type its character. The key is held until its key-up is
+   * dispatched, so a failure cannot leave a key or modifier down. */
+  async key(tabId: string, options: BrowserKeyOptions): Promise<BrowserInputResult> {
+    if (typeof options.key !== "string" || !options.key.length)
+      throw new BrowserArgumentError("browser.key needs a key: one character or a named key such as Enter, Tab, ArrowDown")
+    const definition = keyDefinitionOf(options.key)
+    const modifiers = modifierMask(options.modifiers)
+    const suppresses = (modifiers & (MODIFIER_BITS.Alt | MODIFIER_BITS.Control | MODIFIER_BITS.Meta)) !== 0
+    const shift = (modifiers & MODIFIER_BITS.Shift) !== 0
+    const text = options.text ?? (definition.text === undefined ? undefined : suppresses ? undefined : shift ? definition.text.toUpperCase() : definition.text)
+    return this.withPageSession("key", tabId, async (context) => {
+      const events: string[] = []
+      context.held.holdKey(definition, modifiers)
+      events.push(await this.keyboard(context, {
+        type: text === undefined ? "rawKeyDown" : "keyDown",
+        key: definition.key,
+        code: definition.code,
+        windowsVirtualKeyCode: definition.keyCode,
+        nativeVirtualKeyCode: definition.keyCode,
+        modifiers,
+        ...(text === undefined ? {} : { text, unmodifiedText: definition.text })
+      }))
+      events.push(await this.keyboard(context, { type: "keyUp", key: definition.key, code: definition.code, windowsVirtualKeyCode: definition.keyCode, nativeVirtualKeyCode: definition.keyCode, modifiers: 0 }))
+      context.held.releaseKey()
+      return { tabId: context.entry.id, mode: "cdp", events, key: definition.key, ...(options.text !== undefined ? { characters: [...options.text].length } : {}), ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
+    })
+  }
+
+  /** The centre of the page's CSS layout viewport, measured at call time. */
+  private async viewportCentre(context: BrowserSessionContext): Promise<{ x: number; y: number; source: "caller" | "measured" | "emulated" | "unresolved" }> {
+    const response = await context.send("Page.getLayoutMetrics", {})
+    const metrics = layoutMetricsOf(response?.result)
+    const rect = metrics.cssLayout ?? metrics.cssVisual ?? metrics.layout
+    if (rect && typeof rect.width === "number" && typeof rect.height === "number")
+      return { x: (rect.x ?? 0) + rect.width / 2, y: (rect.y ?? 0) + rect.height / 2, source: "measured" }
+    const recorded = this.viewports.get(context.entry.id)
+    if (recorded?.emulated && recorded.width !== undefined && recorded.height !== undefined)
+      return { x: recorded.width / 2, y: recorded.height / 2, source: "emulated" }
+    return { x: 0, y: 0, source: "unresolved" }
+  }
+
+  /** browser.viewport — query, configure or reset device-metrics emulation for one tab.
+   *
+   * Configuration is `Emulation.setDeviceMetricsOverride` on the tab's page session: the
+   * emulation is a property of the identified tab, independent of the visible editor's
+   * dimensions, and it does not move, replace or focus any other tab. A dimension that is
+   * omitted falls back to this adapter's recorded state for the tab and then to the host's
+   * live layout metrics, so a portrait or landscape target can be set from one dimension.
+   * `reset` clears the override and returns the tab to the host-controlled viewport.
+   *
+   * This host opens and closes a CDP session per operation, so a recorded emulation is
+   * re-applied at the start of each later session; whether emulation survives a closed
+   * session is a host property, and the query path reports what the host actually reports
+   * rather than what was applied. */
+  async viewport(tabId: string, options: BrowserViewportOptions = {}): Promise<BrowserViewportState & { tabId: string; mode: string; requested?: Record<string, unknown> }> {
+    if (options.reset === true) return this.resetViewport(tabId)
+    // A supplied dimension is validated before any session is opened, so a refused
+    // argument touches no tab at all.
+    if (options.width !== undefined) boundedInteger(options.width, "width", 1, MAX_VIEWPORT_DIMENSION)
+    if (options.height !== undefined) boundedInteger(options.height, "height", 1, MAX_VIEWPORT_DIMENSION)
+    if (options.deviceScaleFactor !== undefined && (!Number.isFinite(options.deviceScaleFactor) || options.deviceScaleFactor <= 0 || options.deviceScaleFactor > MAX_DEVICE_SCALE_FACTOR))
+      throw new BrowserArgumentError(`browser.viewport deviceScaleFactor must be a finite number in (0, ${MAX_DEVICE_SCALE_FACTOR}]; got ${String(options.deviceScaleFactor)}`)
+    const configuring = options.width !== undefined || options.height !== undefined || options.deviceScaleFactor !== undefined
+    return this.withPageSession("viewport", tabId, async (context) => {
+      const metrics = layoutMetricsOf((await context.send("Page.getLayoutMetrics", {}))?.result)
+      const css = metrics.cssLayout ?? metrics.cssVisual ?? metrics.layout
+      if (!configuring) {
+        const override = await context.send("Emulation.getDeviceMetricsOverride", {})
+        const record = override?.result && typeof override.result === "object" ? (override.result as { width?: number; height?: number; deviceScaleFactor?: number }) : undefined
+        const recorded = this.viewports.get(context.entry.id)
+        const state: BrowserViewportState = {
+          emulated: Boolean(record && typeof record.width === "number" && typeof record.height === "number"),
+          ...(record?.width !== undefined ? { width: record.width } : recorded?.width !== undefined ? { width: recorded.width } : {}),
+          ...(record?.height !== undefined ? { height: record.height } : recorded?.height !== undefined ? { height: recorded.height } : {}),
+          ...(record?.deviceScaleFactor !== undefined ? { deviceScaleFactor: record.deviceScaleFactor } : recorded?.deviceScaleFactor !== undefined ? { deviceScaleFactor: recorded.deviceScaleFactor } : {}),
+          source: record ? "Emulation.getDeviceMetricsOverride" : recorded ? "adapter record" : "host-controlled"
+        }
+        return this.withLiveMetrics(context, state, css)
+      }
+      const recorded = this.viewports.get(context.entry.id)
+      const width = options.width ?? recorded?.width ?? css?.width
+      const height = options.height ?? recorded?.height ?? css?.height
+      if (typeof width !== "number" || typeof height !== "number")
+        throw new BrowserArgumentError(`browser.viewport cannot resolve a viewport dimension for tab ${context.entry.id}: no width or height was given and the host reported none; send explicit width and height`)
+      const widthValue = boundedInteger(width, "width", 1, MAX_VIEWPORT_DIMENSION)
+      const heightValue = boundedInteger(height, "height", 1, MAX_VIEWPORT_DIMENSION)
+      const scale = options.deviceScaleFactor ?? recorded?.deviceScaleFactor ?? 1
+      if (!Number.isFinite(scale) || scale <= 0 || scale > MAX_DEVICE_SCALE_FACTOR)
+        throw new BrowserArgumentError(`browser.viewport deviceScaleFactor must be a finite number in (0, ${MAX_DEVICE_SCALE_FACTOR}]; got ${String(options.deviceScaleFactor)}`)
+      const response = await context.send("Emulation.setDeviceMetricsOverride", { width: widthValue, height: heightValue, deviceScaleFactor: scale, mobile: false })
+      if (response?.error)
+        throw new BrowserCapabilityError(`browser.viewport failed: CDP Emulation.setDeviceMetricsOverride returned error ${(response.error as { code?: number }).code ?? "?"}: ${(response.error as { message?: string }).message ?? "no message"}`)
+      this.viewports.set(context.entry.id, { emulated: true, width: widthValue, height: heightValue, deviceScaleFactor: scale, source: "Emulation.setDeviceMetricsOverride" })
+      // The CSS viewport is measured after the override is applied, never inferred from the
+      // requested numbers: the report says what the page reports once emulation is in force.
+      const after = layoutMetricsOf((await context.send("Page.getLayoutMetrics", {}))?.result)
+      const live = after.cssLayout ?? after.cssVisual ?? after.layout
+      const state: BrowserViewportState = { emulated: true, width: widthValue, height: heightValue, deviceScaleFactor: scale, source: "Emulation.setDeviceMetricsOverride", note: `viewport emulation applied to tab ${context.entry.id}; the visible editor's dimensions are unchanged` }
+      return { ...this.withLiveMetrics(context, state, live), tabId: context.entry.id, mode: "cdp", requested: { width: widthValue, height: heightValue, deviceScaleFactor: scale } }
+    })
+  }
+
+  /** browser.viewport({reset:true}) — clear the override and forget the recorded state. */
+  private async resetViewport(tabId: string): Promise<BrowserViewportState & { tabId: string; mode: string }> {
+    return this.withPageSession("viewport", tabId, async (context) => {
+      const response = await context.send("Emulation.clearDeviceMetricsOverride", {})
+      if (response?.error)
+        throw new BrowserCapabilityError(`browser.viewport reset failed: CDP Emulation.clearDeviceMetricsOverride returned error ${(response.error as { code?: number }).code ?? "?"}: ${(response.error as { message?: string }).message ?? "no message"}`)
+      this.viewports.delete(context.entry.id)
+      const metrics = layoutMetricsOf((await context.send("Page.getLayoutMetrics", {}))?.result)
+      const css = metrics.cssLayout ?? metrics.cssVisual ?? metrics.layout
+      const state: BrowserViewportState = { emulated: false, source: "Emulation.clearDeviceMetricsOverride", note: `tab ${context.entry.id} returned to the host-controlled viewport` }
+      return { ...this.withLiveMetrics(context, state, css), tabId: context.entry.id, mode: "cdp" }
+    })
+  }
+
+  /** Attach the live CSS viewport numbers a state reports. */
+  private withLiveMetrics(context: BrowserSessionContext, state: BrowserViewportState, css: { width?: number; height?: number; x?: number; y?: number } | undefined): BrowserViewportState & { tabId: string; mode: string } {
+    return {
+      ...state,
+      ...(css?.width !== undefined ? { cssWidth: css.width } : {}),
+      ...(css?.height !== undefined ? { cssHeight: css.height } : {}),
+      ...(css?.x !== undefined ? { scrollX: css.x } : {}),
+      ...(css?.y !== undefined ? { scrollY: css.y } : {}),
+      tabId: context.entry.id,
+      mode: "cdp"
+    }
+  }
+
+  /** Re-apply this adapter's recorded emulation for a tab on a freshly opened session.
+   * Failure is reported, not thrown: an unservable emulation verb must not block an input
+   * operation that does not depend on it. */
+  private async applyRecordedViewport(tabId: string, session: BrowserCDPSessionLike, pageSessionId: string | undefined): Promise<{ applied: boolean; note?: string }> {
+    const state = this.viewports.get(tabId)
+    if (!state?.emulated || state.width === undefined || state.height === undefined) return { applied: false }
+    const response = await this.sendCdp(session, { id: this.cdpId++, method: "Emulation.setDeviceMetricsOverride", params: { width: state.width, height: state.height, deviceScaleFactor: state.deviceScaleFactor ?? 1, mobile: false }, ...(pageSessionId ? { sessionId: pageSessionId } : {}) }, this.cdpTimeoutMs)
+    if (response?.error)
+      return { applied: false, note: `recorded viewport emulation could not be re-applied: ${(response.error as { code?: number }).code ?? "?"}: ${(response.error as { message?: string }).message ?? "no message"}` }
+    return { applied: true }
+  }
+
+  /** Measure the relationship between the captured image pixels and CSS viewport
+   * coordinates. Image pixels and CDP input coordinates are different spaces: the ratios
+   * are measured here and reported, never assumed equal. */
+  private async captureGeometry(session: BrowserCDPSessionLike, pageSessionId: string | undefined, bytes: Buffer, mimeType: string): Promise<BrowserCaptureGeometry> {
+    const decoded = imageSizeOf(bytes, mimeType)
+    const metrics = layoutMetricsOf((await this.sendCdp(session, { id: this.cdpId++, method: "Page.getLayoutMetrics", params: {}, ...(pageSessionId ? { sessionId: pageSessionId } : {}) }, this.cdpTimeoutMs))?.result)
+    const override = await this.sendCdp(session, { id: this.cdpId++, method: "Emulation.getDeviceMetricsOverride", params: {}, ...(pageSessionId ? { sessionId: pageSessionId } : {}) }, this.cdpTimeoutMs)
+    const overrideRecord = override?.result && typeof override.result === "object" ? (override.result as { width?: number; height?: number; deviceScaleFactor?: number }) : undefined
+    const cssWidth = metrics.cssLayout?.width ?? metrics.cssVisual?.width ?? metrics.layout?.width
+    const cssHeight = metrics.cssLayout?.height ?? metrics.cssVisual?.height ?? metrics.layout?.height
+    const scrollX = metrics.cssVisual?.x
+    const scrollY = metrics.cssVisual?.y
+    const deviceScaleFactor = overrideRecord?.deviceScaleFactor ?? (decoded && cssWidth ? decoded.width / cssWidth : undefined)
+    const pixelsPerCssX = decoded && cssWidth ? decoded.width / cssWidth : undefined
+    const pixelsPerCssY = decoded && cssHeight ? decoded.height / cssHeight : undefined
+    const basis = [
+      decoded ? `image=${mimeType} header` : "image=unknown",
+      cssWidth !== undefined && cssHeight !== undefined ? "css=Page.getLayoutMetrics" : "css=unknown",
+      deviceScaleFactor !== undefined ? `dpr=${overrideRecord?.deviceScaleFactor !== undefined ? "Emulation.getDeviceMetricsOverride" : "derived from image/css ratio"}` : "dpr=unknown"
+    ].join("; ")
+    return {
+      ...(decoded ? { imageWidth: decoded.width, imageHeight: decoded.height } : {}),
+      ...(cssWidth !== undefined ? { cssWidth } : {}),
+      ...(cssHeight !== undefined ? { cssHeight } : {}),
+      ...(deviceScaleFactor !== undefined ? { deviceScaleFactor } : {}),
+      ...(scrollX !== undefined ? { scrollX } : {}),
+      ...(scrollY !== undefined ? { scrollY } : {}),
+      ...(pixelsPerCssX !== undefined ? { pixelsPerCssX } : {}),
+      ...(pixelsPerCssY !== undefined ? { pixelsPerCssY } : {}),
+      ...(pixelsPerCssX !== undefined ? { cssPerImageX: 1 / pixelsPerCssX } : {}),
+      ...(pixelsPerCssY !== undefined ? { cssPerImageY: 1 / pixelsPerCssY } : {}),
+      basis,
+      note: "Image pixels are not CDP input coordinates. Input coordinates are CSS viewport pixels. Convert an image pixel (px, py) with cssX = (px - imageOffsetX) * cssPerImageX and cssY = (py - imageOffsetY) * cssPerImageY, where imageOffsetX/imageOffsetY are the capture origin (0, 0 for a viewport capture) and the ratios come from this record. These ratios were measured at capture; if a delivery step rescales the image, recompute them from the delivered pixel size."
+    }
+  }
+
+  /** A capture whose pixel-to-CSS relationship the host did not measure: said explicitly,
+   * never defaulted to an assumed identity. */
+  private unmeasuredGeometry(surface: string): BrowserCaptureGeometry {
+    return {
+      basis: `unmeasured (${surface})`,
+      note: "This capture carries no measured pixel-to-CSS mapping. Do not treat image pixels as CDP input coordinates: the target must be established another way, or captured over a CDP page session that reports the geometry."
+    }
+  }
+
+  private toImage(bytes: Buffer, mimeType: string, description: string, geometry?: BrowserCaptureGeometry): BrowserImage {
     return {
       data: `data:${mimeType};base64,${bytes.toString("base64")}`,
       mimeType,
       byteLength: bytes.length,
       description,
-      contentHash: contentHashOf(bytes)
+      contentHash: contentHashOf(bytes),
+      ...(geometry ? { geometry } : {})
     }
   }
 
@@ -446,3 +952,71 @@ export class BrowserNotFoundError extends Error {
     this.name = "BrowserNotFoundError"
   }
 }
+
+export class BrowserArgumentError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "BrowserArgumentError"
+  }
+}
+
+/** A coordinate must be a finite number in CSS viewport space; a string, null or NaN is
+ * refused rather than coerced, because a coerced coordinate clicks somewhere unintended. */
+const coordinate = (value: unknown, operation: string, name: string): number => {
+  if (typeof value !== "number" || !Number.isFinite(value))
+    throw new BrowserArgumentError(`browser.${operation} needs ${name} as a finite number in CSS viewport coordinates; got ${value === undefined ? "nothing" : typeof value}`)
+  return value
+}
+
+const boundedInteger = (value: unknown, name: string, min: number, max: number): number => {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max)
+    throw new BrowserArgumentError(`browser ${name} must be an integer in [${min}, ${max}]; got ${value === undefined ? "nothing" : String(value)}`)
+  return value
+}
+
+const delta = (value: unknown, operation: string, name: string): number => {
+  if (value === undefined) return 0
+  if (typeof value !== "number" || !Number.isFinite(value))
+    throw new BrowserArgumentError(`browser.${operation} needs ${name} as a finite number; got ${typeof value}`)
+  return value
+}
+
+/** A mouse button must be one the CDP names; an unknown name is refused, not defaulted. */
+const buttonOf = (value: unknown): BrowserMouseButton => {
+  if (value === undefined) return "left"
+  if (typeof value !== "string" || !(value in BUTTON_BITS))
+    throw new BrowserArgumentError(`browser mouse button must be left, right or middle; got ${JSON.stringify(value)}`)
+  return value as BrowserMouseButton
+}
+
+/** Modifier names, accepted case-insensitively with the common spellings the CDP enum uses. */
+const MODIFIER_ALIASES: Record<string, BrowserModifier> = {
+  alt: "Alt",
+  control: "Control",
+  ctrl: "Control",
+  meta: "Meta",
+  cmd: "Meta",
+  command: "Meta",
+  super: "Meta",
+  win: "Meta",
+  shift: "Shift"
+}
+
+
+const modifierMask = (value: readonly BrowserModifier[] | undefined): number => {
+  if (value === undefined) return 0
+  if (!Array.isArray(value))
+    throw new BrowserArgumentError("browser modifiers must be an array of modifier names such as [\"Ctrl\", \"Shift\"]")
+  let mask = 0
+  for (const entry of value) {
+    if (typeof entry !== "string") throw new BrowserArgumentError(`browser modifiers must be strings; got ${typeof entry}`)
+    const modifier = MODIFIER_ALIASES[entry.toLowerCase()]
+    if (!modifier) throw new BrowserArgumentError(`unknown browser modifier ${JSON.stringify(entry)}; use Alt, Control, Meta or Shift`)
+    mask |= MODIFIER_BITS[modifier]
+  }
+  return mask
+}
+
+/** The modifier names behind a mask, for the operation's report. */
+const namesOfModifiers = (mask: number): BrowserModifier[] =>
+  (Object.keys(MODIFIER_BITS) as BrowserModifier[]).filter((name) => (mask & MODIFIER_BITS[name]) !== 0)

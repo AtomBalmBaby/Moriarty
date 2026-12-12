@@ -1,0 +1,52 @@
+<!doctype html>
+<!--
+  A harmless local page for verifying native-browser interaction against real rendering.
+
+  It contains a button, a text field, a hover target, a scrollable region and a drag
+  target, and records every event it receives so a runtime verification can compare
+  dispatched CDP input with what the page actually observed. It has no network access,
+  no scripts that touch anything outside this document, and no equipment or service
+  connection: it exists only to be clicked.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Moriarty browser input fixture</title>
+    <style>
+      body { margin: 0; font: 14px/1.4 system-ui, sans-serif; }
+      #log { list-style: none; margin: 0; padding: 0 12px; }
+      #scroller { height: 200px; overflow-y: auto; border: 1px solid #ccc; margin: 12px; }
+      #scroller > div { height: 400px; }
+      #hover { width: 160px; height: 60px; background: #e8eef7; margin: 12px; }
+      #hover:hover { background: #cfe0ff; }
+      #drag { width: 80px; height: 40px; background: #f7e8e8; margin: 12px; }
+      button, input { margin: 12px; padding: 6px 10px; }
+    </style>
+  </head>
+  <body>
+    <h1>Browser input fixture</h1>
+    <button id="button" type="button">Click me</button>
+    <button id="double" type="button">Double click target</button>
+    <input id="field" type="text" placeholder="Text field" />
+    <div id="hover">Hover target</div>
+    <div id="scroller"><div>Scrollable content, taller than the viewport region</div></div>
+    <div id="drag">Drag target</div>
+    <ul id="log"></ul>
+    <script>
+      const log = document.getElementById("log")
+      const record = (name, detail) => {
+        const item = document.createElement("li")
+        item.textContent = `${name}: ${detail ?? ""}`
+        log.appendChild(item)
+      }
+      document.getElementById("button").addEventListener("click", (event) => record("click", `${event.detail}`))
+      document.getElementById("double").addEventListener("dblclick", () => record("dblclick"))
+      document.getElementById("hover").addEventListener("mouseenter", () => record("hover"))
+      document.getElementById("drag").addEventListener("mousedown", () => record("drag-start"))
+      document.getElementById("drag").addEventListener("mouseup", () => record("drag-end"))
+      document.getElementById("scroller").addEventListener("scroll", () => record("scroll", String(document.getElementById("scroller").scrollTop)))
+      document.getElementById("field").addEventListener("input", () => record("input", document.getElementById("field").value))
+      document.addEventListener("keydown", (event) => record("keydown", `${event.key} modifiers=${JSON.stringify([event.ctrlKey, event.shiftKey, event.altKey, event.metaKey])}`))
+    </script>
+  </body>
+</html>

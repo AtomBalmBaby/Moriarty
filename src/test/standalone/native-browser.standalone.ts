@@ -14,23 +14,58 @@ import * as path from "node:path"
 import { randomUUID } from "node:crypto"
 import { test } from "node:test"
 
-import { BrowserCapabilityError, BrowserNotFoundError, NativeBrowserAdapter } from "../../extension/browser/adapter"
+import { BrowserArgumentError, BrowserCapabilityError, BrowserNotFoundError, NativeBrowserAdapter } from "../../extension/browser/adapter"
 import { browserTool } from "../../extension/browser/tool"
-import type { BrowserCDPSessionLike, BrowserTabLike, BrowserTabShowOptions, NativeBrowserHost } from "../../extension/browser/types"
+import type { BrowserCDPSessionLike, BrowserModifier, BrowserTabLike, BrowserTabShowOptions, NativeBrowserHost } from "../../extension/browser/types"
 import { workspaceTools } from "../../extension/tools/workspace"
 
-/** Raw bytes standing in for a captured screenshot. */
-const CAPTURE_BYTES = Buffer.from("fake-viewport-capture-bytes")
+/** A real PNG of the given pixel size, so a capture's dimensions are decoded from real
+ *  bytes rather than assumed. Only the signature and IHDR chunk are needed to read it. */
+const pngOf = (width: number, height: number): Buffer => {
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const header = Buffer.alloc(21)
+  header.writeUInt32BE(13, 0)
+  header.write("IHDR", 4, "latin1")
+  header.writeUInt32BE(width, 8)
+  header.writeUInt32BE(height, 12)
+  return Buffer.concat([signature, header])
+}
+
+/** The harmless local fixture page: buttons, a text field, a hover target, scrollable
+ *  content and a drag target. A runtime verification loads it; the simulated protocol
+ *  tests below assert dispatch, not rendering. */
+const fixturePage = (): string => {
+  const candidates = [
+    path.resolve(__dirname, "../../../src/test/fixtures/native-browser-input-page.html"),
+    path.resolve(__dirname, "../../src/test/fixtures/native-browser-input-page.html"),
+    path.resolve(process.cwd(), "src/test/fixtures/native-browser-input-page.html")
+  ]
+  return candidates.find((candidate) => fs.existsSync(candidate)) ?? candidates[0]
+}
+
+/** Raw bytes standing in for a captured screenshot: a real PNG at the host's default
+ *  viewport, so the coordinate mapping is measured from real bytes. */
+const CAPTURE_BYTES = pngOf(1280, 720)
 const CAPTURE_BASE64 = CAPTURE_BYTES.toString("base64")
+/** Facts one fake CDP session is built with, so a test models exactly one host behaviour. */
+interface FakeCdpOptions {
+  unsupportedCapture?: boolean
+  handshakeUnsupported?: boolean
+  /** The host rejects every `Input.*` verb: mouse, keyboard and text insertion. */
+  unsupportedInput?: boolean
+  /** Reject the Nth `mouseMoved` with a transport error, to exercise cleanup on failure. */
+  failMouseMoveAt?: number
+}
 
 /**
  * A fake that models the actual multiplexed CDP protocol of the proposed API: the session
  * returned by `startCDPSession()` is the browser/root-level stream. Page-scoped verbs sent
  * to the root session (no `sessionId` in the envelope) are rejected with -32601 — the exact
  * live defect this correction fixes. The attach handshake is served at the correct levels,
- * and a `flatten: true` attachment yields the page session id every `Page.*` command must
- * carry. `handshakeUnsupported` models an older auto-routing proxy where the handshake
- * fails and page commands are served implicitly instead.
+ * and a `flatten: true` attachment yields the page session id every `Page.*`, `Input.*` and
+ * `Emulation.*` command must carry. It also models the page's observable input state — the
+ * held mouse button, the key down, the text received and the scroll offset — so sequencing
+ * and cleanup are asserted against state, not merely against a recorded list.
  */
 class FakeCdpSession implements BrowserCDPSessionLike {
   readonly sent: Array<{ id?: number; method?: string; params?: Record<string, unknown>; sessionId?: string }> = []
@@ -38,8 +73,13 @@ class FakeCdpSession implements BrowserCDPSessionLike {
   readonly pageSessionId = "page-session-1"
   readonly pageTargetId = "page-target-1"
   closed = false
+  /** Device-metrics emulation this session applies. It is per session here on purpose:
+   *  whether emulation survives a closed session is a host property, and the adapter's
+   *  recorded state is re-applied on each new session rather than assumed to persist. */
+  emulation: { width: number; height: number; deviceScaleFactor: number } | undefined
+  private mouseMoves = 0
   private readonly listeners: Array<(message: unknown) => void> = []
-  constructor(private readonly tab: FakeTab, private readonly unsupportedCapture = false, private readonly handshakeUnsupported = false) {}
+  constructor(private readonly tab: FakeTab, private readonly options: FakeCdpOptions = {}) {}
   async sendMessage(message: unknown): Promise<void> {
     const record = message as { id?: number; method?: string; params?: Record<string, unknown>; sessionId?: string }
     if (this.closed) throw new Error("CDP session is closed")
@@ -51,11 +91,15 @@ class FakeCdpSession implements BrowserCDPSessionLike {
     return { dispose: () => { const index = this.listeners.indexOf(listener); if (index >= 0) this.listeners.splice(index, 1) } }
   }
   async close(): Promise<void> { this.closed = true }
+  /** The CSS viewport this page reports: the emulation when one is applied, else the default. */
+  private cssViewport(): { width: number; height: number; deviceScaleFactor: number } {
+    return this.emulation ?? { width: 1280, height: 720, deviceScaleFactor: 1 }
+  }
   private respond(record: { id?: number; method?: string; params?: Record<string, unknown>; sessionId?: string }): void {
     const method = record.method ?? ""
     const atRoot = record.sessionId === undefined
     if (method === "Target.attachToBrowserTarget") {
-      if (this.handshakeUnsupported || !atRoot) return this.reject(record.id, -32601, `Method not found: ${method}`)
+      if (this.options.handshakeUnsupported || !atRoot) return this.reject(record.id, -32601, `Method not found: ${method}`)
       return this.resolve(record.id, { sessionId: this.browserSessionId })
     }
     if (method === "Target.getTargets") {
@@ -69,17 +113,74 @@ class FakeCdpSession implements BrowserCDPSessionLike {
     if (method.startsWith("Page.")) {
       // The protocol fact the previous fake missed: page verbs on the root session are
       // rejected. An older auto-routing proxy serves them implicitly instead.
-      if (atRoot && !this.handshakeUnsupported)
+      if (atRoot && !this.options.handshakeUnsupported)
         return this.reject(record.id, -32601, `Method not found: ${method} at the browser/root session; page commands require an attached page session`)
-      if (!atRoot && record.sessionId !== this.pageSessionId)
-        return this.reject(record.id, -32602, "Session not found")
+      if (!atRoot && record.sessionId !== this.pageSessionId) return this.reject(record.id, -32602, "Session not found")
       if (method === "Page.enable") return this.resolve(record.id, {})
       if (method === "Page.reload") { this.tab.navigations++; return this.resolve(record.id, {}) }
-      if (method === "Page.captureScreenshot")
-        return this.unsupportedCapture
-          ? this.reject(record.id, -32601, "Method not found: Page.captureScreenshot")
-          : this.resolve(record.id, { data: CAPTURE_BASE64 })
+      if (method === "Page.getLayoutMetrics") {
+        const css = this.cssViewport()
+        return this.resolve(record.id, {
+          cssLayoutViewport: { x: 0, y: 0, width: css.width, height: css.height, scale: css.deviceScaleFactor },
+          cssVisualViewport: { x: 0, y: this.tab.scrollY, width: css.width, height: css.height, scale: css.deviceScaleFactor },
+          layoutViewport: { x: 0, y: 0, width: css.width, height: css.height, scale: 1 },
+          contentSize: { width: css.width, height: 2000 }
+        })
+      }
+      if (method === "Page.captureScreenshot") {
+        if (this.options.unsupportedCapture) return this.reject(record.id, -32601, "Method not found: Page.captureScreenshot")
+        const css = this.cssViewport()
+        const pixels = pngOf(Math.round(css.width * css.deviceScaleFactor), Math.round(css.height * css.deviceScaleFactor))
+        return this.resolve(record.id, { data: pixels.toString("base64") })
+      }
       return this.reject(record.id, -32601, `Method not found: ${method}`)
+    }
+    if (method.startsWith("Input.") || method.startsWith("Emulation.")) {
+      if (atRoot && !this.options.handshakeUnsupported)
+        return this.reject(record.id, -32601, `Method not found: ${method} at the browser/root session; it requires an attached page session`)
+      if (!atRoot && record.sessionId !== this.pageSessionId) return this.reject(record.id, -32602, "Session not found")
+      if (this.options.unsupportedInput && method.startsWith("Input."))
+        return this.reject(record.id, -32601, `Method not found: ${method}`)
+      return this.input(record)
+    }
+    return this.reject(record.id, -32601, `Method not found: ${method}`)
+  }
+  /** Serve one input or emulation verb and update the page's observable state. */
+  private input(record: { id?: number; method?: string; params?: Record<string, unknown> }): void {
+    const method = record.method ?? ""
+    const params = record.params ?? {}
+    if (method === "Input.dispatchMouseEvent") {
+      const type = String(params.type ?? "")
+      if (type === "mouseMoved") {
+        this.mouseMoves += 1
+        if (this.options.failMouseMoveAt === this.mouseMoves)
+          return this.reject(record.id, -32000, "transport error while moving the pointer")
+        return this.resolve(record.id, {})
+      }
+      if (type === "mousePressed") { this.tab.heldButton = String(params.button ?? ""); return this.resolve(record.id, {}) }
+      if (type === "mouseReleased") { this.tab.heldButton = undefined; return this.resolve(record.id, {}) }
+      if (type === "mouseWheel") { this.tab.scrollY += Number(params.deltaY ?? 0); return this.resolve(record.id, {}) }
+      return this.resolve(record.id, {})
+    }
+    if (method === "Input.dispatchKeyEvent") {
+      const type = String(params.type ?? "")
+      if (type === "keyDown") {
+        this.tab.heldKey = String(params.key ?? "")
+        if (typeof params.text === "string") this.tab.typed.push(params.text)
+        return this.resolve(record.id, {})
+      }
+      if (type === "keyUp") { this.tab.heldKey = undefined; return this.resolve(record.id, {}) }
+      return this.resolve(record.id, {})
+    }
+    if (method === "Input.insertText") { this.tab.typed.push(String(params.text ?? "")); return this.resolve(record.id, {}) }
+    if (method === "Emulation.setDeviceMetricsOverride") {
+      this.emulation = { width: Number(params.width), height: Number(params.height), deviceScaleFactor: Number(params.deviceScaleFactor ?? 1) }
+      return this.resolve(record.id, {})
+    }
+    if (method === "Emulation.clearDeviceMetricsOverride") { this.emulation = undefined; return this.resolve(record.id, {}) }
+    if (method === "Emulation.getDeviceMetricsOverride") {
+      if (!this.emulation) return this.reject(record.id, -32000, "No device metrics override is active")
+      return this.resolve(record.id, this.emulation)
     }
     return this.reject(record.id, -32601, `Method not found: ${method}`)
   }
@@ -97,6 +198,11 @@ class FakeCdpSession implements BrowserCDPSessionLike {
 class FakeTab implements BrowserTabLike {
   navigations = 0
   closed = false
+  /** Page-level input state: it survives across sessions, as the real page does. */
+  heldButton: string | undefined
+  heldKey: string | undefined
+  readonly typed: string[] = []
+  scrollY = 0
   /** Every session this tab has handed out, so tests can inspect routing and cleanup. */
   readonly sessions: FakeCdpSession[] = []
   constructor(private readonly host: FakeHost, public url: string, public title = "fake tab") {}
@@ -106,7 +212,7 @@ class FakeTab implements BrowserTabLike {
   }
   async startCDPSession(): Promise<BrowserCDPSessionLike | undefined> {
     if (!this.host.cdpAvailable) return undefined
-    const session = new FakeCdpSession(this, this.host.cdpScreenshotUnsupported, this.host.cdpHandshakeUnsupported)
+    const session = new FakeCdpSession(this, { unsupportedCapture: this.host.cdpScreenshotUnsupported, handshakeUnsupported: this.host.cdpHandshakeUnsupported, unsupportedInput: this.host.cdpInputUnsupported, failMouseMoveAt: this.host.failMouseMoveAt })
     this.sessions.push(session)
     return session
   }
@@ -121,6 +227,10 @@ class FakeHost {
   cdpAvailable = true
   cdpScreenshotUnsupported = false
   cdpHandshakeUnsupported = false
+  /** The host rejects every Input verb: mouse, keyboard and text insertion. */
+  cdpInputUnsupported = false
+  /** Reject the Nth mouseMoved of any session, to exercise input cleanup on failure. */
+  failMouseMoveAt = 0
   openOptions: Array<BrowserTabShowOptions | undefined> = []
 
   /** The tabs this window would list right now, including any opened after construction. */
@@ -512,4 +622,361 @@ test("a host without any browser capability degrades to a clean refusal, not a f
   const result = await tool.run({ operation: "list" })
   assert.strictEqual(result.failed, true)
   assert.strictEqual(JSON.parse(result.output).error.code, "CAPABILITY_UNAVAILABLE")
+})
+
+/** The fixture page as the URL a tab is opened at. */
+const fixtureUrl = (): string => `file://${fixturePage()}`
+
+/** A host with the fixture tab already open, plus the adapter that discovered it. */
+const withFixtureTab = async (options: { failMouseMoveAt?: number; maxTypeChars?: number } = {}): Promise<{ host: FakeHost; adapter: NativeBrowserAdapter; tabId: string; tab: FakeTab }> => {
+  const host = new FakeHost()
+  host.failMouseMoveAt = options.failMouseMoveAt ?? 0
+  const tab = new FakeTab(host, fixtureUrl())
+  host.tabs.push(tab)
+  const adapter = new NativeBrowserAdapter(host.asHost(), { maxTypeChars: options.maxTypeChars })
+  const listed = await adapter.list()
+  return { host, adapter, tabId: listed.tabs[0].id, tab }
+}
+
+/** The mouse events one session dispatched, in order. */
+const mouseOf = (session: FakeCdpSession): Array<Record<string, unknown>> =>
+  session.sent.filter((entry) => entry.method === "Input.dispatchMouseEvent").map((entry) => (entry.params ?? {}) as Record<string, unknown>)
+
+/** The keyboard events one session dispatched, in order. */
+const keysOf = (session: FakeCdpSession): Array<Record<string, unknown>> =>
+  session.sent.filter((entry) => entry.method === "Input.dispatchKeyEvent").map((entry) => (entry.params ?? {}) as Record<string, unknown>)
+
+test("browser.click dispatches one press/release pair at CSS viewport coordinates on the identified tab", async () => {
+  const { adapter, tabId, tab } = await withFixtureTab()
+  const result = await adapter.click(tabId, { x: 320, y: 240 })
+  assert.strictEqual(result.mode, "cdp")
+  assert.deepStrictEqual(result.events, ["mouseMoved", "mousePressed", "mouseReleased"])
+  const session = tab.sessions[0]
+  const mouse = mouseOf(session)
+  assert.deepStrictEqual(mouse.map((params) => params.type), ["mouseMoved", "mousePressed", "mouseReleased"])
+  assert.strictEqual(mouse[1].clickCount, 1)
+  assert.strictEqual(mouse[1].button, "left")
+  assert.strictEqual(mouse[1].buttons, 1, "the press carries the left button bit")
+  const pressed = session.sent.find((entry) => entry.method === "Input.dispatchMouseEvent" && (entry.params as { type?: string }).type === "mousePressed")!
+  const released = session.sent.filter((entry) => entry.method === "Input.dispatchMouseEvent" && (entry.params as { type?: string }).type === "mouseReleased").at(-1)!
+  assert.strictEqual(pressed.sessionId, session.pageSessionId, "the click is routed on the attached page session, never the root session")
+  assert.strictEqual(released.sessionId, session.pageSessionId)
+  assert.strictEqual(tab.heldButton, undefined, "the page holds no button after the click")
+  assert.strictEqual(session.closed, true, "the session is closed after the operation")
+})
+
+test("a double click carries an incrementing clickCount on every pair", async () => {
+  const { adapter, tabId, tab } = await withFixtureTab()
+  const result = await adapter.click(tabId, { x: 100, y: 100, clickCount: 2 })
+  assert.strictEqual(result.clickCount, 2)
+  const session = tab.sessions[0]
+  const mouse = mouseOf(session)
+  assert.deepStrictEqual(mouse.filter((params) => params.type === "mousePressed").map((params) => params.clickCount), [1, 2])
+  assert.deepStrictEqual(mouse.filter((params) => params.type === "mouseReleased").map((params) => params.clickCount), [1, 2])
+  assert.strictEqual(tab.heldButton, undefined)
+})
+
+test("click carries the button and modifier bitmasks", async () => {
+  const { adapter, tabId, tab } = await withFixtureTab()
+  // The Ctrl spelling is accepted at the boundary and resolves to the CDP Control modifier.
+  const result = await adapter.click(tabId, { x: 10, y: 10, button: "right", modifiers: ["Ctrl"] as unknown as BrowserModifier[] })
+  assert.strictEqual(result.button, "right")
+  assert.deepStrictEqual(result.modifiers, ["Control"], "the Ctrl spelling resolves to the CDP Control modifier")
+  const press = mouseOf(tab.sessions[0]).find((params) => params.type === "mousePressed")!
+  assert.strictEqual(press.button, "right")
+  assert.strictEqual(press.buttons, 2, "the right button bit")
+  assert.strictEqual(press.modifiers, 2, "the Control modifier bit")
+})
+
+test("move hovers without pressing a button", async () => {
+  const { adapter, tabId, tab } = await withFixtureTab()
+  const result = await adapter.move(tabId, { x: 320, y: 240 })
+  assert.deepStrictEqual(result.events, ["mouseMoved"])
+  const session = tab.sessions[0]
+  assert.strictEqual(mouseOf(session).filter((params) => params.type === "mousePressed").length, 0, "a hover presses nothing")
+  assert.strictEqual(tab.heldButton, undefined)
+  assert.strictEqual(tab.sessions[0].sent.find((entry) => entry.method === "Input.dispatchMouseEvent")?.sessionId, session.pageSessionId)
+})
+
+test("scroll wheels at the measured viewport centre, or at a supplied point", async () => {
+  const { adapter, tabId, tab } = await withFixtureTab()
+  const measured = await adapter.scroll(tabId, { deltaY: 600 })
+  assert.strictEqual(measured.scrollPointSource, "measured", "the point was measured, not assumed")
+  assert.strictEqual(measured.x, 640, "the centre of the 1280-wide default viewport")
+  assert.strictEqual(measured.y, 360)
+  assert.strictEqual(tab.scrollY, 600, "the wheel moved the page")
+  const wheel = mouseOf(tab.sessions[0])[0]
+  assert.strictEqual(wheel.type, "mouseWheel")
+  assert.strictEqual(wheel.deltaY, 600)
+  assert.strictEqual(wheel.deltaX, 0)
+  const pointed = await adapter.scroll(tabId, { x: 100, y: 100, deltaX: -50, deltaY: -200 })
+  assert.strictEqual(pointed.scrollPointSource, "caller")
+  assert.strictEqual(tab.scrollY, 400, "the page-level scroll offset persists across sessions")
+  await assert.rejects(adapter.scroll(tabId, {}), (error: unknown) =>
+    error instanceof BrowserArgumentError && /non-zero/.test(error.message))
+})
+
+test("drag presses, interpolates and releases; a failed sequence still releases the button", async () => {
+  const completed = await withFixtureTab()
+  const done = await completed.adapter.drag(completed.tabId, { fromX: 100, fromY: 200, toX: 400, toY: 200, steps: 5 })
+  const session = completed.tab.sessions[0]
+  const moves = mouseOf(session).filter((params) => params.type === "mouseMoved").map((params) => params.x)
+  assert.deepStrictEqual(moves, [100, 160, 220, 280, 340, 400], "the pointer interpolates between the endpoints")
+  assert.deepStrictEqual(mouseOf(session).map((params) => params.type).slice(-1), ["mouseReleased"])
+  const release = mouseOf(session).at(-1)!
+  assert.strictEqual(release.x, 400, "the release happens at the endpoint")
+  assert.strictEqual(release.buttons, 0)
+  assert.strictEqual(completed.tab.heldButton, undefined)
+  assert.strictEqual(done.mode, "cdp")
+
+  // A transport failure mid-sequence must not leave the button held on the page.
+  const failing = await withFixtureTab({ failMouseMoveAt: 3 })
+  await assert.rejects(failing.adapter.drag(failing.tabId, { fromX: 100, fromY: 200, toX: 400, toY: 200, steps: 5 }), /transport error/)
+  const failedSession = failing.tab.sessions[0]
+  const types = mouseOf(failedSession).map((params) => params.type)
+  assert.strictEqual(types.at(-1), "mouseReleased", "the held button is released although the sequence failed")
+  assert.strictEqual(mouseOf(failedSession).at(-1)!.buttons, 0)
+  assert.strictEqual(failing.tab.heldButton, undefined, "no mouse button is left held")
+  assert.strictEqual(failedSession.closed, true)
+})
+
+test("type inserts text into the focused element and refuses text above the bound", async () => {
+  const { adapter, tabId, tab } = await withFixtureTab()
+  const result = await adapter.type(tabId, { text: "Example text" })
+  assert.deepStrictEqual(result.events, ["insertText"], "one bounded command, not a key sequence")
+  assert.strictEqual(result.characters, 12)
+  assert.deepStrictEqual(tab.typed, ["Example text"])
+  assert.strictEqual(tab.sessions[0].sent.find((entry) => entry.method === "Input.insertText")?.sessionId, tab.sessions[0].pageSessionId)
+  await assert.rejects(adapter.type(tabId, { text: "" }), BrowserArgumentError)
+
+  const bounded = await withFixtureTab({ maxTypeChars: 4 })
+  await assert.rejects(bounded.adapter.type(bounded.tabId, { text: "Example text" }), (error: unknown) =>
+    error instanceof BrowserArgumentError && /refused, not truncated/.test(error.message))
+})
+
+test("key dispatches keyDown then keyUp; modifiers travel as a bitmask and suppress text", async () => {
+  const { adapter, tabId, tab } = await withFixtureTab()
+  const plain = await adapter.key(tabId, { key: "a" })
+  assert.deepStrictEqual(plain.events, ["keyDown", "keyUp"])
+  const down = keysOf(tab.sessions[0])[0]
+  assert.strictEqual(down.key, "a")
+  assert.strictEqual(down.code, "KeyA")
+  assert.strictEqual(down.windowsVirtualKeyCode, 97)
+  assert.strictEqual(down.text, "a")
+  assert.deepStrictEqual(tab.typed, ["a"], "the character reached the page")
+  assert.strictEqual(tab.heldKey, undefined, "no key is left down")
+
+  await adapter.key(tabId, { key: "Enter" })
+  const enter = keysOf(tab.sessions[1])[0]
+  assert.strictEqual(enter.code, "Enter")
+  assert.strictEqual(enter.windowsVirtualKeyCode, 13)
+  assert.strictEqual(enter.type, "keyDown")
+
+  await adapter.key(tabId, { key: "a", modifiers: ["Ctrl"] as unknown as BrowserModifier[] })
+  const combo = keysOf(tab.sessions[2])[0]
+  assert.strictEqual(combo.type, "rawKeyDown", "a modified key carries no character text")
+  assert.strictEqual(combo.modifiers, 2, "the Control modifier bit")
+  assert.strictEqual(combo.text, undefined)
+  // The plain "a" and Enter's carriage return reached the page; the Ctrl combination added none.
+  assert.strictEqual(tab.typed.length, 2, "the combination was not typed as a character")
+  assert.deepStrictEqual(tab.typed, ["a", "\r"])
+
+  await adapter.key(tabId, { key: "a", modifiers: ["Shift"] })
+  assert.strictEqual(keysOf(tab.sessions[3])[0].text, "A", "Shift uppercases the character")
+
+  await assert.rejects(adapter.key(tabId, { key: "Shift" }), BrowserArgumentError,
+    "a key name is one key, not a modifier-only call")
+})
+
+test("viewport configures, queries and resets emulation independently per tab", async () => {
+  const host = new FakeHost()
+  const first = new FakeTab(host, fixtureUrl())
+  const second = new FakeTab(host, "https://other.example.test/")
+  host.tabs.push(first, second)
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const [landscapeTarget, otherTarget] = listed.tabs
+
+  const landscape = await adapter.viewport(landscapeTarget.id, { width: 1920, height: 1080, deviceScaleFactor: 1 })
+  assert.strictEqual(landscape.emulated, true)
+  assert.strictEqual(landscape.width, 1920)
+  assert.strictEqual(landscape.height, 1080)
+  assert.strictEqual(landscape.cssWidth, 1920, "the live CSS viewport follows the emulation")
+
+  const portrait = await adapter.viewport(landscapeTarget.id, { width: 1080, height: 1920 })
+  assert.strictEqual(portrait.width, 1080)
+  assert.strictEqual(portrait.height, 1920)
+  assert.strictEqual(portrait.deviceScaleFactor, 1, "a dimension left out falls back to the recorded state")
+
+  const queried = await adapter.viewport(landscapeTarget.id)
+  assert.strictEqual(queried.emulated, true)
+  assert.strictEqual(queried.cssWidth, 1080)
+  assert.strictEqual(queried.cssHeight, 1920)
+
+  // Independence: the other identified tab is untouched by either configuration.
+  const other = await adapter.viewport(otherTarget.id)
+  assert.strictEqual(other.emulated, false)
+  assert.strictEqual(other.cssWidth, 1280, "the other tab keeps the host-controlled viewport")
+
+  const reset = await adapter.viewport(landscapeTarget.id, { reset: true })
+  assert.strictEqual(reset.emulated, false)
+  const afterReset = await adapter.viewport(landscapeTarget.id)
+  assert.strictEqual(afterReset.emulated, false)
+  assert.strictEqual(afterReset.cssWidth, 1280, "the tab returned to the host-controlled viewport")
+  assert.strictEqual(first.sessions.length, 5, "each call opened and closed its own session")
+})
+
+test("a recorded emulation is re-applied on the session a later operation opens", async () => {
+  const { adapter, tabId, tab } = await withFixtureTab()
+  await adapter.viewport(tabId, { width: 960, height: 540, deviceScaleFactor: 2 })
+  const clicked = await adapter.click(tabId, { x: 100, y: 100 })
+  assert.strictEqual(clicked.viewportReapplied, true, "the click reports that the emulation was re-applied")
+  const session = tab.sessions.at(-1)!
+  const emulation = session.sent.find((entry) => entry.method === "Emulation.setDeviceMetricsOverride")
+  assert.ok(emulation, "the recorded emulation is applied on the new session")
+  assert.strictEqual(emulation.sessionId, session.pageSessionId, "and is routed on the page session")
+  assert.strictEqual((emulation.params as Record<string, unknown>).width, 960)
+  assert.strictEqual((emulation.params as Record<string, unknown>).deviceScaleFactor, 2)
+})
+
+test("screenshot reports image dimensions and the measured image-to-CSS mapping", async () => {
+  const { adapter, tabId, tab } = await withFixtureTab()
+  await adapter.viewport(tabId, { width: 960, height: 540, deviceScaleFactor: 2 })
+  await adapter.scroll(tabId, { deltaY: 300 })
+  const captured = await adapter.screenshot(tabId)
+  assert.strictEqual(captured.mode, "cdp")
+  const geometry = captured.image.geometry!
+  assert.strictEqual(geometry.imageWidth, 1920, "the image is the emulated viewport at the device scale factor")
+  assert.strictEqual(geometry.imageHeight, 1080)
+  assert.strictEqual(geometry.cssWidth, 960)
+  assert.strictEqual(geometry.cssHeight, 540)
+  assert.strictEqual(geometry.deviceScaleFactor, 2)
+  assert.strictEqual(geometry.pixelsPerCssX, 2)
+  assert.strictEqual(geometry.pixelsPerCssY, 2)
+  assert.strictEqual(geometry.cssPerImageX, 0.5, "one image pixel is half a CSS pixel here")
+  assert.strictEqual(geometry.cssPerImageY, 0.5)
+  assert.strictEqual(geometry.scrollY, 300, "the visual viewport offset at capture")
+  assert.match(geometry.basis, /Page\.getLayoutMetrics/)
+  assert.match(geometry.note, /CSS viewport pixels/)
+  // The two spaces are not identical: the image's centre converts to the CSS centre.
+  assert.strictEqual((geometry.imageWidth! / 2) * geometry.cssPerImageX!, 480)
+})
+
+test("an LM capture reports no measured mapping instead of assuming pixels equal coordinates", async () => {
+  const host = new FakeHost()
+  const adapter = new NativeBrowserAdapter(host.asLmOnlyHost())
+  host.lmPages.set(randomUUID(), fixtureUrl())
+  const opened = await adapter.open(fixtureUrl())
+  const captured = await adapter.screenshot(opened.id)
+  assert.strictEqual(captured.mode, "lm")
+  const geometry = captured.image.geometry!
+  assert.match(geometry.basis, /unmeasured/)
+  assert.strictEqual(geometry.cssPerImageX, undefined, "no ratio is invented")
+  assert.match(geometry.note, /no measured pixel-to-CSS mapping/)
+})
+
+test("the screenshot result carries the coordinate mapping beside the image part", async () => {
+  const { adapter } = await withFixtureTab()
+  const tool = browserTool(adapter, { approve: async () => true })
+  const shot = await tool.run({ operation: "screenshot", tabId: "bt-1" })
+  const body = JSON.parse(shot.output)
+  assert.ok(shot.images?.length === 1)
+  assert.ok(body.result.coordinates, "the result carries the measured mapping")
+  assert.strictEqual(body.result.coordinates.imageWidth, 1280)
+  assert.strictEqual(body.result.coordinates.cssWidth, 1280)
+  assert.strictEqual(body.result.coordinates.cssPerImageX, 1)
+  assert.match(body.result.coordinateNote, /CSS viewport pixels/)
+  assert.ok(!shot.output.includes("base64,"), "the image bytes still never enter the text")
+})
+
+test("invalid input arguments are refused with the exact reason and touch nothing", async () => {
+  const { adapter, tabId, tab } = await withFixtureTab()
+  await assert.rejects(adapter.click(tabId, { x: "320", y: 240 } as never), (error: unknown) =>
+    error instanceof BrowserArgumentError && /x/.test(error.message), "a string coordinate is refused, not coerced into a click")
+  await assert.rejects(adapter.click(tabId, { x: 1, y: 1, button: "top" as never }), BrowserArgumentError)
+  await assert.rejects(adapter.click(tabId, { x: 1, y: 1, modifiers: ["Space"] as never }), /unknown browser modifier/)
+  await assert.rejects(adapter.click(tabId, { x: 1, y: 1, clickCount: 99 }), /clickCount/, "the click count is bounded")
+  await assert.rejects(adapter.scroll(tabId, { deltaX: 0, deltaY: 0 }), /non-zero/)
+  await assert.rejects(adapter.type(tabId, { text: "" }), BrowserArgumentError)
+  await assert.rejects(adapter.key(tabId, { key: "Shift" }), BrowserArgumentError)
+  await assert.rejects(adapter.viewport(tabId, { width: 0, height: 500 }), BrowserArgumentError)
+  await assert.rejects(adapter.viewport(tabId, { deviceScaleFactor: 0 }), /deviceScaleFactor/)
+  assert.strictEqual(tab.sessions.length, 0, "a refused argument opens no CDP session and touches no tab")
+})
+
+test("input on a closed tab is refused, never routed to another tab", async () => {
+  const { adapter, tabId } = await withFixtureTab()
+  await adapter.close(tabId)
+  await assert.rejects(adapter.click(tabId, { x: 1, y: 1 }), BrowserNotFoundError)
+  await assert.rejects(adapter.type(tabId, { text: "x" }), BrowserNotFoundError)
+  await assert.rejects(adapter.viewport(tabId), BrowserNotFoundError)
+})
+
+test("input operations require approval; a viewport query does not", async () => {
+  const { adapter } = await withFixtureTab()
+  const unapproved = browserTool(adapter)
+  const mutations = [
+    { operation: "click", tabId: "bt-1", x: 10, y: 10 },
+    { operation: "move", tabId: "bt-1", x: 10, y: 10 },
+    { operation: "scroll", tabId: "bt-1", deltaY: 100 },
+    { operation: "drag", tabId: "bt-1", fromX: 1, fromY: 1, toX: 2, toY: 2 },
+    { operation: "type", tabId: "bt-1", text: "hi" },
+    { operation: "key", tabId: "bt-1", key: "Enter" },
+    { operation: "viewport", tabId: "bt-1", width: 1024, height: 768 }
+  ]
+  for (const call of mutations) {
+    const result = await unapproved.run(call)
+    assert.strictEqual(result.failed, true)
+    assert.strictEqual(JSON.parse(result.output).error.code, "APPROVAL_REQUIRED", `${call.operation} changes application state`)
+  }
+  const readOnlyFor = unapproved.readOnlyFor!
+  assert.strictEqual(readOnlyFor({ operation: "viewport" }), true, "a viewport query is a read")
+  assert.strictEqual(readOnlyFor({ operation: "viewport", width: 1024 }), false, "configuring emulation is a mutation")
+  assert.strictEqual(readOnlyFor({ operation: "viewport", reset: true }), false)
+  assert.strictEqual(readOnlyFor({ operation: "click" }), false)
+  assert.strictEqual(readOnlyFor({ operation: "move" }), false)
+  assert.strictEqual(readOnlyFor({ operation: "type" }), false)
+  assert.strictEqual(readOnlyFor({ operation: "key" }), false)
+  assert.strictEqual(readOnlyFor({ operation: "scroll" }), false)
+  assert.strictEqual(readOnlyFor({ operation: "drag" }), false)
+  assert.strictEqual(readOnlyFor({ operation: "screenshot" }), true)
+  assert.strictEqual(readOnlyFor({ operation: "list" }), true)
+
+  const approved = browserTool(adapter, { approve: async () => true })
+  const clicked = await approved.run({ operation: "click", tabId: "bt-1", x: 320, y: 240 })
+  assert.strictEqual(JSON.parse(clicked.output).resultType, "browser_input")
+  const configured = await approved.run({ operation: "viewport", tabId: "bt-1", width: 1080, height: 1920, deviceScaleFactor: 1 })
+  assert.strictEqual(JSON.parse(configured.output).result.emulated, true)
+  const queried = await approved.run({ operation: "viewport", tabId: "bt-1" })
+  assert.strictEqual(JSON.parse(queried.output).result.emulated, true)
+  const typed = await approved.run({ operation: "type", tabId: "bt-1", text: "Example text" })
+  assert.strictEqual(JSON.parse(typed.output).result.characters, 12)
+})
+
+test("an unservable Input verb is reported as a capability failure, not a success", async () => {
+  const host = new FakeHost()
+  host.cdpInputUnsupported = true
+  const tab = new FakeTab(host, fixtureUrl())
+  host.tabs.push(tab)
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  await assert.rejects(adapter.click(listed.tabs[0].id, { x: 10, y: 10 }), (error: unknown) =>
+    error instanceof BrowserCapabilityError && /Input\.dispatchMouseEvent/.test(error.message))
+  await assert.rejects(adapter.type(listed.tabs[0].id, { text: "x" }), (error: unknown) =>
+    error instanceof BrowserCapabilityError && /Input\.insertText/.test(error.message))
+  assert.strictEqual(tab.heldButton, undefined, "no button is left held when the verb is unservable")
+  // Refresh stays independent of the Input domain, as capture is of it.
+  assert.strictEqual((await adapter.refresh(listed.tabs[0].id, 0)).responded, true)
+})
+
+test("the local fixture page carries every interactive target the operations need", () => {
+  const page = fixturePage()
+  assert.ok(fs.existsSync(page), `the fixture page resolves (${page})`)
+  const html = fs.readFileSync(page, "utf8")
+  for (const id of ["button", "double", "field", "hover", "scroller", "drag"]) {
+    assert.ok(html.includes(`id="${id}"`), `the fixture page carries #${id}`)
+  }
+  assert.ok(html.includes("overflow-y: auto"), "the fixture has scrollable content")
+  assert.ok(html.includes(":hover"), "the fixture has a hover target")
+  assert.ok(!/fetch\(|XMLHttpRequest|https?:\/\//.test(html), "the fixture makes no network requests")
 })

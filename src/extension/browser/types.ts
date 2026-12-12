@@ -46,6 +46,117 @@ export interface BrowserTabShowOptions {
   /** Open without activating the tab. */
   background?: boolean
 }
+/** A CDP mouse button, named as `Input.dispatchMouseEvent` names it. */
+export type BrowserMouseButton = "left" | "right" | "middle"
+
+/** A modifier key name accepted by the input operations. */
+export type BrowserModifier = "Alt" | "Control" | "Meta" | "Shift"
+
+/** The CDP `modifiers` bitmask each modifier name contributes. */
+export const MODIFIER_BITS: Record<BrowserModifier, number> = { Alt: 1, Control: 2, Meta: 4, Shift: 8 }
+
+/** The CDP `buttons` bitmask each mouse button contributes while held. */
+export const BUTTON_BITS: Record<BrowserMouseButton, number> = { left: 1, right: 2, middle: 4 }
+
+/** Every coordinate an input operation takes is a CSS viewport coordinate, never an image
+ * pixel; `BrowserCaptureGeometry` carries the measured mapping between the two. */
+export interface BrowserClickOptions {
+  x: number
+  y: number
+  button?: BrowserMouseButton
+  /** 1 (single), 2 (double) or more; each press/release pair carries its own count. */
+  clickCount?: number
+  modifiers?: readonly BrowserModifier[]
+}
+
+export interface BrowserMoveOptions {
+  x: number
+  y: number
+  modifiers?: readonly BrowserModifier[]
+}
+
+export interface BrowserScrollOptions {
+  /** Absent means the centre of the CSS layout viewport, measured at scroll time. */
+  x?: number
+  y?: number
+  deltaX?: number
+  deltaY?: number
+}
+
+export interface BrowserDragOptions {
+  fromX: number
+  fromY: number
+  toX: number
+  toY: number
+  button?: BrowserMouseButton
+  modifiers?: readonly BrowserModifier[]
+  /** Interpolated pointer moves between the endpoints; bounded, default 5. */
+  steps?: number
+}
+
+export interface BrowserTypeOptions {
+  /** Text inserted into the focused element; never a sequence of key events. */
+  text: string
+}
+
+export interface BrowserKeyOptions {
+  /** One key: a single character or a named key such as Enter, Tab, ArrowDown. */
+  key: string
+  modifiers?: readonly BrowserModifier[]
+  /** Overrides the character text the key would produce; absent means derived. */
+  text?: string
+}
+
+export interface BrowserViewportOptions {
+  width?: number
+  height?: number
+  deviceScaleFactor?: number
+  /** Return to the host-controlled viewport; the other dimensions are then ignored. */
+  reset?: boolean
+}
+
+/** The viewport as the adapter records and reports it for one tab. */
+export interface BrowserViewportState {
+  /** True when device metrics emulation is applied to this tab. */
+  emulated: boolean
+  width?: number
+  height?: number
+  deviceScaleFactor?: number
+  /** Where the numbers came from: the adapter's record, or the host's live metrics. */
+  source: string
+  /** The CSS viewport the host reports at query time, with its scroll offsets. */
+  cssWidth?: number
+  cssHeight?: number
+  scrollX?: number
+  scrollY?: number
+  note?: string
+}
+
+/** The measured relationship between captured image pixels and CSS viewport coordinates. */
+export interface BrowserCaptureGeometry {
+  /** Actual pixel dimensions of the captured image, when the bytes decode. */
+  imageWidth?: number
+  imageHeight?: number
+  /** CSS viewport dimensions the page reported at capture time. */
+  cssWidth?: number
+  cssHeight?: number
+  /** Device pixel ratio in effect at capture, when the host reports one. */
+  deviceScaleFactor?: number
+  /** Scroll offsets of the CSS visual viewport at capture time. */
+  scrollX?: number
+  scrollY?: number
+  /** Image pixels per CSS pixel, per axis. */
+  pixelsPerCssX?: number
+  pixelsPerCssY?: number
+  /** CSS pixels per image pixel, per axis: the conversion an input coordinate consumes. */
+  cssPerImageX?: number
+  cssPerImageY?: number
+  /** Which surface produced each number; never inferred silently. */
+  basis: string
+  /** What may and may not be assumed about the mapping. */
+  note: string
+}
+
 
 /** One part of a native LM tool result: text, or image bytes with a MIME type. */
 export interface LmToolPartLike {
@@ -98,6 +209,10 @@ export interface BrowserCapabilities {
   canRefresh: boolean
   canScreenshot: boolean
   canClose: boolean
+  /** Mouse and keyboard input over a tab's CDP session; needs a native tab handle. */
+  canInput: boolean
+  /** Viewport emulation over a tab's CDP session; needs a native tab handle. */
+  canViewport: boolean
 }
 
 
@@ -121,6 +236,8 @@ export interface BrowserImage {
   /** Viewport dimensions when the capture reports them; absent otherwise. */
   width?: number
   height?: number
+  /** The measured image-pixel to CSS-viewport mapping for this capture, when measurable. */
+  geometry?: BrowserCaptureGeometry
 }
 /** Extract an image from LM tool result parts, tolerating the host's part shapes.
  * Returns raw bytes and the MIME type, or undefined when no image part is present. */
@@ -172,3 +289,67 @@ export const cdpResponseOf = (message: unknown, id: number): { result?: unknown;
   const record = message as Record<string, unknown>
   return record.id === id ? (record as { result?: unknown; error?: unknown }) : undefined
 }
+
+/** The viewport rectangle shapes a `Page.getLayoutMetrics` result carries. */
+export interface CdpViewportRect {
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+  scale?: number
+}
+
+/** Read the CSS layout and visual viewport rectangles out of a `Page.getLayoutMetrics` result. */
+export const layoutMetricsOf = (result: unknown): { cssLayout?: CdpViewportRect; cssVisual?: CdpViewportRect; layout?: CdpViewportRect; contentWidth?: number; contentHeight?: number } => {
+  if (!result || typeof result !== "object") return {}
+  const record = result as Record<string, unknown>
+  const rect = (value: unknown): CdpViewportRect | undefined => (value && typeof value === "object" ? (value as CdpViewportRect) : undefined)
+  const numeric = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) ? value : undefined)
+  const cssLayout = rect(record.cssLayoutViewport)
+  const cssVisual = rect(record.cssVisualViewport)
+  const layout = rect(record.layoutViewport)
+  const content = rect(record.contentSize)
+  return {
+    ...(cssLayout ? { cssLayout } : {}),
+    ...(cssVisual ? { cssVisual } : {}),
+    ...(layout ? { layout } : {}),
+    ...(numeric(content?.width) !== undefined ? { contentWidth: numeric(content?.width) } : {}),
+    ...(numeric(content?.height) !== undefined ? { contentHeight: numeric(content?.height) } : {})
+  }
+}
+
+/** PNG pixel dimensions read from the IHDR chunk, without decoding the image. */
+export const pngImageSize = (bytes: Buffer): { width: number; height: number } | undefined => {
+  if (bytes.length < 24) return undefined
+  if (bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) return undefined
+  if (bytes.subarray(12, 16).toString("latin1") !== "IHDR") return undefined
+  const width = bytes.readUInt32BE(16)
+  const height = bytes.readUInt32BE(20)
+  return width > 0 && height > 0 ? { width, height } : undefined
+}
+
+/** JPEG pixel dimensions read by walking marker segments to the start-of-frame chunk. */
+export const jpegImageSize = (bytes: Buffer): { width: number; height: number } | undefined => {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return undefined
+  let offset = 2
+  while (offset + 3 < bytes.length) {
+    if (bytes[offset] !== 0xff) return undefined
+    const marker = bytes[offset + 1]
+    const length = bytes.readUInt16BE(offset + 2)
+    // Standalone segments carry no payload and are skipped on the marker alone.
+    if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) { offset += 2; continue }
+    if (length < 2) return undefined
+    // SOF0..SOF15 except the arithmetic/huffman variants C4, C8 and CC carry the size.
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      const height = bytes.readUInt16BE(offset + 5)
+      const width = bytes.readUInt16BE(offset + 7)
+      return width > 0 && height > 0 ? { width, height } : undefined
+    }
+    offset += 2 + length
+  }
+  return undefined
+}
+
+/** Image dimensions for a captured MIME type, decoded from the bytes themselves. */
+export const imageSizeOf = (bytes: Buffer, mimeType: string): { width: number; height: number } | undefined =>
+  mimeType === "image/png" ? pngImageSize(bytes) : mimeType === "image/jpeg" ? jpegImageSize(bytes) : undefined
