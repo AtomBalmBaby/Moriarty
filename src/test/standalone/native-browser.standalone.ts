@@ -17,6 +17,7 @@ import { test } from "node:test"
 import { BrowserArgumentError, BrowserCapabilityError, BrowserNotFoundError, NativeBrowserAdapter } from "../../extension/browser/adapter"
 import { browserTool } from "../../extension/browser/tool"
 import type { BrowserCDPSessionLike, BrowserModifier, BrowserTabLike, BrowserTabShowOptions, NativeBrowserHost } from "../../extension/browser/types"
+import { imageSizeOf } from "../../extension/browser/types"
 import { workspaceTools } from "../../extension/tools/workspace"
 
 /** A real PNG of the given pixel size, so a capture's dimensions are decoded from real
@@ -979,4 +980,215 @@ test("the local fixture page carries every interactive target the operations nee
   assert.ok(html.includes("overflow-y: auto"), "the fixture has scrollable content")
   assert.ok(html.includes(":hover"), "the fixture has a hover target")
   assert.ok(!/fetch\(|XMLHttpRequest|https?:\/\//.test(html), "the fixture makes no network requests")
+})
+
+/**
+ * Coordinate-correction coverage: the coordinate space an input supplies, the internal
+ * conversion Moriarty performs, the measured versus configured mapping source, delivered-image
+ * resizing, capture identity and observation association, stale geometry, and the
+ * supplied-versus-resolved coordinates an input result reports.
+ */
+
+/** An adapter over the fixture tab, built with the coordinate options a test needs. */
+const coordinateTab = async (options: { coordinateScaleFactor?: number | (() => number | undefined); deliveredImageSize?: (bytes: Buffer, mimeType: string) => { width: number; height: number } | undefined; captureObservations?: (contentHash: string) => string | undefined } = {}): Promise<{ host: FakeHost; adapter: NativeBrowserAdapter; tabId: string; tab: FakeTab }> => {
+  const host = new FakeHost()
+  const tab = new FakeTab(host, fixtureUrl())
+  host.tabs.push(tab)
+  const adapter = new NativeBrowserAdapter(host.asHost(), options)
+  const listed = await adapter.list()
+  return { host, adapter, tabId: listed.tabs[0].id, tab }
+}
+
+test("image-space coordinates are converted internally from the measured mapping of a capture", async () => {
+  const { adapter, tabId, tab } = await coordinateTab()
+  await adapter.viewport(tabId, { width: 960, height: 540, deviceScaleFactor: 2 })
+  const captured = await adapter.screenshot(tabId)
+  // The image is 1920x1080 over a 960x540 CSS viewport: one image pixel is half a CSS pixel.
+  const result = await adapter.click(tabId, { x: 1200, y: 600, coordinateSpace: "image", captureHash: captured.image.contentHash })
+  assert.strictEqual(result.coordinates?.space, "image")
+  assert.strictEqual(result.coordinates?.source, "measured_capture", "the measured mapping supplied it")
+  assert.deepStrictEqual(result.coordinates?.supplied, { x: 1200, y: 600 }, "the supplied coordinates are reported")
+  assert.deepStrictEqual(result.coordinates?.css, { x: 600, y: 300 }, "the resolved CSS coordinates are reported")
+  assert.strictEqual(result.coordinates?.scale, 0.5)
+  assert.strictEqual(result.coordinates?.captureHash, captured.image.contentHash)
+  assert.strictEqual(result.coordinates?.stale, false)
+  assert.strictEqual(result.x, 600, "the operation's coordinate is the resolved CSS value")
+  const press = mouseOf(tab.sessions.at(-1)!).find((params) => params.type === "mousePressed")!
+  assert.strictEqual(press.x, 600, "the dispatched coordinate is the resolved CSS value, never the image pixel")
+  assert.strictEqual(press.y, 300)
+  assert.match(result.coordinates?.note ?? "", /converted internally by Moriarty/)
+})
+
+test("the configured fallback supplies the mapping when no measurement exists, and says so", async () => {
+  const { adapter, tabId } = await coordinateTab({ coordinateScaleFactor: 0.5 })
+  assert.strictEqual(adapter.latestCapture(tabId), undefined, "no capture exists yet")
+  const result = await adapter.click(tabId, { x: 400, y: 200, coordinateSpace: "image" })
+  assert.strictEqual(result.coordinates?.source, "configured_fallback")
+  assert.deepStrictEqual(result.coordinates?.css, { x: 200, y: 100 })
+  assert.match(result.coordinates?.note ?? "", /coordinateScaleFactor/)
+})
+
+test("the measured mapping is preferred over the configured fallback", async () => {
+  const { adapter, tabId } = await coordinateTab({ coordinateScaleFactor: 0.25 })
+  await adapter.viewport(tabId, { width: 640, height: 480, deviceScaleFactor: 2 })
+  await adapter.screenshot(tabId)
+  const result = await adapter.click(tabId, { x: 100, y: 100, coordinateSpace: "image" })
+  assert.strictEqual(result.coordinates?.source, "measured_capture", "measurement wins over the configured 0.25")
+  assert.strictEqual(result.coordinates?.scale, 0.5)
+})
+
+test("CSS coordinates keep their existing meaning by default", async () => {
+  const { adapter, tabId, tab } = await coordinateTab({ coordinateScaleFactor: 0.5 })
+  const result = await adapter.click(tabId, { x: 320, y: 240 })
+  assert.strictEqual(result.coordinates?.space, "css")
+  assert.strictEqual(result.coordinates?.source, "css", "no conversion source is invented")
+  assert.deepStrictEqual(result.coordinates?.css, { x: 320, y: 240 })
+  assert.strictEqual(result.coordinates?.scale, undefined, "a CSS coordinate is not scaled")
+  assert.strictEqual(result.x, 320)
+  assert.strictEqual(mouseOf(tab.sessions[0]).find((params) => params.type === "mousePressed")!.x, 320)
+})
+
+test("an image-space call with no mapping available is refused, not guessed", async () => {
+  const { adapter, tabId } = await coordinateTab()
+  await assert.rejects(adapter.click(tabId, { x: 10, y: 10, coordinateSpace: "image" }), (error: unknown) =>
+    error instanceof BrowserArgumentError && /no capture with a measured pixel-to-CSS mapping/.test(error.message))
+})
+
+test("a bad coordinate space, capture hash or delivered size is refused before any session", async () => {
+  const { adapter, tabId, tab } = await coordinateTab()
+  await assert.rejects(adapter.click(tabId, { x: 1, y: 1, coordinateSpace: "canvas" as never }), /coordinateSpace/)
+  await assert.rejects(adapter.click(tabId, { x: 1, y: 1, coordinateSpace: 7 as never }), /coordinateSpace/)
+  await assert.rejects(adapter.click(tabId, { x: 1, y: 1, captureHash: "" }), /captureHash/)
+  await assert.rejects(adapter.click(tabId, { x: 1, y: 1, deliveredWidth: 0 }), /deliveredWidth/)
+  assert.strictEqual(tab.sessions.length, 0, "a refused coordinate identity opens no CDP session and touches no tab")
+})
+
+test("an invalid configured scaling ratio is refused rather than applied", async () => {
+  const negative = await coordinateTab({ coordinateScaleFactor: -1 })
+  await assert.rejects(negative.adapter.click(negative.tabId, { x: 1, y: 1, coordinateSpace: "image" }), (error: unknown) =>
+    error instanceof BrowserArgumentError && /coordinateScaleFactor/.test(error.message))
+  const absurd = await coordinateTab({ coordinateScaleFactor: 500 })
+  await assert.rejects(absurd.adapter.click(absurd.tabId, { x: 1, y: 1, coordinateSpace: "image" }), /coordinateScaleFactor/)
+  // A resolver reads the setting at each input, so an absent setting means automatic.
+  const resolver = await coordinateTab({ coordinateScaleFactor: () => undefined })
+  const result = await resolver.adapter.click(resolver.tabId, { x: 5, y: 5 })
+  assert.strictEqual(result.coordinates?.source, "css")
+})
+
+test("a stale capture identity and changed viewport geometry are both detected", async () => {
+  const { adapter, tabId } = await coordinateTab()
+  const captured = await adapter.screenshot(tabId)
+  const staleIdentity = await adapter.click(tabId, { x: 100, y: 100, coordinateSpace: "image", captureHash: "f".repeat(64) })
+  assert.strictEqual(staleIdentity.coordinates?.stale, true)
+  assert.match(staleIdentity.coordinates?.staleNote ?? "", /not the newest capture/)
+  assert.strictEqual(staleIdentity.coordinates?.source, "measured_capture", `the capture ${captured.image.contentHash} still supplies the mapping`)
+
+  // The viewport changed after the capture, so the mapping is from older geometry.
+  await adapter.viewport(tabId, { width: 960, height: 540, deviceScaleFactor: 1 })
+  const staleGeometry = await adapter.click(tabId, { x: 100, y: 100, coordinateSpace: "image" })
+  assert.strictEqual(staleGeometry.coordinates?.stale, true)
+  assert.match(staleGeometry.coordinates?.staleNote ?? "", /older geometry/)
+})
+
+test("delivered image resizing is accounted for in the conversion", async () => {
+  const host = new FakeHost()
+  const tab = new FakeTab(host, fixtureUrl())
+  host.tabs.push(tab)
+  // The delivery pipeline halves the image on its way to the model.
+  const adapter = new NativeBrowserAdapter(host.asHost(), {
+    deliveredImageSize: (bytes, mimeType) => {
+      const size = imageSizeOf(bytes, mimeType)
+      return size ? { width: size.width / 2, height: size.height / 2 } : undefined
+    }
+  })
+  const listed = await adapter.list()
+  const tabId = listed.tabs[0].id
+  const captured = await adapter.screenshot(tabId)
+  assert.strictEqual(captured.image.deliveredWidth, 640)
+  assert.strictEqual(captured.image.deliveredHeight, 360)
+  assert.match(captured.image.deliveredResize ?? "", /delivered against 1280x720 captured/)
+  const record = adapter.latestCapture(tabId)!
+  assert.strictEqual(record.deliveredWidth, 640, "the record carries the delivered size")
+  // CSS 1280 over a delivered width of 640: one image pixel is two CSS pixels.
+  const result = await adapter.click(tabId, { x: 100, y: 100, coordinateSpace: "image" })
+  assert.strictEqual(result.coordinates?.scale, 2)
+  assert.deepStrictEqual(result.coordinates?.css, { x: 200, y: 200 })
+  assert.strictEqual(result.coordinates?.imageWidth, 640, "the image space is the delivered image, not the PNG")
+  // A caller that knows the delivered size states it, and the conversion follows it.
+  const stated = await adapter.click(tabId, { x: 100, y: 100, coordinateSpace: "image", deliveredWidth: 320, deliveredHeight: 180 })
+  assert.strictEqual(stated.coordinates?.scale, 4)
+  assert.strictEqual(stated.coordinates?.imageWidth, 320)
+})
+
+test("a coordinate-based input is associated with the screenshot observation UUID", async () => {
+  const observations = new Map<string, string>()
+  const { adapter, tabId } = await coordinateTab({ captureObservations: (hash) => observations.get(hash) })
+  const captured = await adapter.screenshot(tabId)
+  observations.set(captured.image.contentHash, "11111111-1111-4111-8111-111111111111")
+  const matched = await adapter.click(tabId, { x: 10, y: 10, coordinateSpace: "image", observationId: "11111111-1111-4111-8111-111111111111" })
+  assert.strictEqual(matched.coordinates?.observationMatch, "matched")
+  const mismatch = await adapter.click(tabId, { x: 10, y: 10, coordinateSpace: "image", observationId: "22222222-2222-4222-8222-222222222222" })
+  assert.strictEqual(mismatch.coordinates?.observationMatch, "mismatch")
+  // A host that supplies no observation for the capture: the association is said unverified,
+  // never inferred from a mismatch.
+  const unlinked = await coordinateTab({ captureObservations: () => undefined })
+  await unlinked.adapter.screenshot(unlinked.tabId)
+  const unverified = await unlinked.adapter.click(unlinked.tabId, { x: 10, y: 10, coordinateSpace: "image", observationId: "33333333-3333-4333-8333-333333333333" })
+  assert.strictEqual(unverified.coordinates?.observationMatch, "unverified", "an association the host does not supply is said, never guessed")
+})
+
+test("the tool passes the coordinate space and identity through and reports both spaces", async () => {
+  const { adapter, tabId } = await coordinateTab()
+  const tool = browserTool(adapter, { approve: async () => true })
+  const shot = await tool.run({ operation: "screenshot", tabId })
+  const body = JSON.parse(shot.output)
+  assert.ok(body.result.imageSpace, "the result reports the image space the model was given")
+  assert.strictEqual(body.result.imageSpace.width, 1280)
+  assert.strictEqual(body.result.captureHash, body.result.contentHash)
+  assert.match(body.result.howToTarget, /Moriarty resolves it to CSS viewport coordinates internally/)
+  const clicked = await tool.run({ operation: "click", tabId, x: 400, y: 300, coordinateSpace: "image", captureHash: body.result.captureHash })
+  const input = JSON.parse(clicked.output)
+  assert.strictEqual(input.result.coordinates.source, "measured_capture")
+  assert.deepStrictEqual(input.result.coordinates.supplied, { x: 400, y: 300 })
+  assert.deepStrictEqual(input.result.coordinates.css, { x: 400, y: 300 })
+  assert.ok(!shot.output.includes("base64,"), "the image bytes still never enter the text")
+})
+
+test("image-space input still requires approval, and an unservable verb holds nothing", async () => {
+  const { adapter, tabId } = await coordinateTab()
+  const unapproved = browserTool(adapter)
+  const refused = await unapproved.run({ operation: "click", tabId, x: 10, y: 10, coordinateSpace: "image" })
+  assert.strictEqual(refused.failed, true)
+  assert.strictEqual(JSON.parse(refused.output).error.code, "APPROVAL_REQUIRED", "coordinate space does not soften a mutation")
+
+  const host = new FakeHost()
+  host.cdpInputUnsupported = true
+  const tab = new FakeTab(host, fixtureUrl())
+  host.tabs.push(tab)
+  const adapter2 = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter2.list()
+  await adapter2.screenshot(listed.tabs[0].id)
+  await assert.rejects(adapter2.click(listed.tabs[0].id, { x: 10, y: 10, coordinateSpace: "image" }), /dispatchMouseEvent/)
+  assert.strictEqual(tab.heldButton, undefined, "no button is left held when the verb is unservable")
+})
+
+test("drag and scroll convert their coordinates and keep their measured behaviour", async () => {
+  const { adapter, tabId, tab } = await coordinateTab()
+  await adapter.viewport(tabId, { width: 640, height: 480, deviceScaleFactor: 2 })
+  const captured = await adapter.screenshot(tabId)
+  const drag = await adapter.drag(tabId, { fromX: 200, fromY: 100, toX: 400, toY: 100, coordinateSpace: "image", captureHash: captured.image.contentHash, steps: 2 })
+  assert.strictEqual(drag.coordinates?.scale, 0.5)
+  assert.deepStrictEqual(drag.dragStart, { x: 100, y: 50 }, "the drag's start is reported resolved as well")
+  assert.deepStrictEqual(drag.coordinates?.css, { x: 200, y: 50 })
+  const moves = mouseOf(tab.sessions.at(-1)!).filter((params) => params.type === "mouseMoved").map((params) => params.x)
+  assert.deepStrictEqual(moves, [100, 150, 200], "the interpolation runs in CSS space between the resolved endpoints")
+  assert.strictEqual(tab.heldButton, undefined)
+
+  const scrolled = await adapter.scroll(tabId, { x: 100, y: 100, deltaY: 200, coordinateSpace: "image" })
+  assert.strictEqual(scrolled.coordinates?.source, "measured_capture")
+  assert.strictEqual(scrolled.x, 50, "the wheel point is the resolved CSS coordinate")
+  assert.strictEqual(scrolled.scrollPointSource, "caller")
+  const measured = await adapter.scroll(tabId, { deltaY: 200 })
+  assert.strictEqual(measured.coordinates?.source, "measured_point", "a measured point is reported as such")
+  assert.strictEqual(measured.scrollPointSource, "measured")
 })

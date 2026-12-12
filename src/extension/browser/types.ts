@@ -58,6 +58,68 @@ export const MODIFIER_BITS: Record<BrowserModifier, number> = { Alt: 1, Control:
 /** The CDP `buttons` bitmask each mouse button contributes while held. */
 export const BUTTON_BITS: Record<BrowserMouseButton, number> = { left: 1, right: 2, middle: 4 }
 
+/** The coordinate space an input coordinate is expressed in.
+ *
+ * `"css"` is the CSS viewport space every input operation has always consumed, and stays the
+ * default so existing calls keep exactly their previous meaning. `"image"` is the pixel space of
+ * the image the model was actually given. Moriarty converts between the two internally from a
+ * mapping it measured or was configured with; the model never performs the arithmetic. */
+export type BrowserCoordinateSpace = "css" | "image"
+
+/** Which source supplied a coordinate mapping. Reported, never assumed. */
+export type BrowserCoordinateMappingSource = "css" | "measured_point" | "measured_capture" | "configured_fallback"
+
+/** What one input coordinate resolved to: the value supplied, the CSS value dispatched to the
+ * page, and the source and staleness of the mapping that produced the conversion. */
+export interface BrowserCoordinateResolution {
+  /** The space the supplied coordinates were expressed in. */
+  space: BrowserCoordinateSpace
+  /** The coordinates as supplied; absent when the adapter measured the point itself. */
+  supplied?: { x: number; y: number }
+  /** The CSS viewport coordinates dispatched to the page. */
+  css: { x: number; y: number }
+  /** Which source supplied the mapping. */
+  source: BrowserCoordinateMappingSource
+  /** CSS pixels per image pixel applied, when a conversion happened. */
+  scale?: number
+  /** Pixel dimensions of the image space the supplied coordinate refers to. */
+  imageWidth?: number
+  imageHeight?: number
+  /** The capture identity the coordinate was derived from. */
+  captureHash?: string
+  /** The observation UUID associated with that capture, when one is known. */
+  observationId?: string
+  /** Whether a supplied observation UUID matched the capture it was associated with. */
+  observationMatch?: "matched" | "mismatch" | "unverified"
+  /** True when the geometry the coordinate was derived from no longer matches the tab. */
+  stale: boolean
+  /** What became stale, when something did. */
+  staleNote?: string
+  /** What may and may not be assumed about this mapping. */
+  note: string
+}
+
+/** A capture this adapter recorded for one tab, so a later coordinate-based input can be mapped
+ * to it, associated with an observation UUID, and checked for stale geometry. */
+export interface BrowserCaptureRecord {
+  tabId: string
+  /** SHA-256 of the captured bytes: the identity a coordinate cites. */
+  contentHash: string
+  /** The geometry measured at capture time. */
+  geometry: BrowserCaptureGeometry
+  /** Pixel dimensions of the image as delivered to the model: equal to the capture unless a
+   * delivery step rescaled it, and reported rather than assumed when a host says otherwise. */
+  deliveredWidth?: number
+  deliveredHeight?: number
+  /** What the delivery pipeline reported about resizing; never an assumed identity. */
+  resize: string
+  /** ISO time the capture was recorded. */
+  capturedAt: string
+  /** Monotonic per-tab capture counter; the newest capture is the one a mapping refers to. */
+  sequence: number
+}
+
+
 /** Every coordinate an input operation takes is a CSS viewport coordinate, never an image
  * pixel; `BrowserCaptureGeometry` carries the measured mapping between the two. */
 export interface BrowserClickOptions {
@@ -67,12 +129,28 @@ export interface BrowserClickOptions {
   /** 1 (single), 2 (double) or more; each press/release pair carries its own count. */
   clickCount?: number
   modifiers?: readonly BrowserModifier[]
+  /** The coordinate space x and y are expressed in; absent means CSS viewport coordinates. */
+  coordinateSpace?: BrowserCoordinateSpace
+  /** The capture identity the coordinates were derived from, for stale-geometry detection. */
+  captureHash?: string
+  /** The observation UUID of the screenshot the coordinates were derived from. */
+  observationId?: string
+  /** Pixel dimensions of the image the model was actually given, when a delivery step rescaled
+   * the capture; absent means the delivered image is the captured bytes. */
+  deliveredWidth?: number
+  deliveredHeight?: number
 }
 
 export interface BrowserMoveOptions {
   x: number
   y: number
   modifiers?: readonly BrowserModifier[]
+  /** The coordinate space x and y are expressed in; absent means CSS viewport coordinates. */
+  coordinateSpace?: BrowserCoordinateSpace
+  captureHash?: string
+  observationId?: string
+  deliveredWidth?: number
+  deliveredHeight?: number
 }
 
 export interface BrowserScrollOptions {
@@ -81,6 +159,12 @@ export interface BrowserScrollOptions {
   y?: number
   deltaX?: number
   deltaY?: number
+  /** The coordinate space x and y are expressed in; absent means CSS viewport coordinates. */
+  coordinateSpace?: BrowserCoordinateSpace
+  captureHash?: string
+  observationId?: string
+  deliveredWidth?: number
+  deliveredHeight?: number
 }
 
 export interface BrowserDragOptions {
@@ -92,6 +176,12 @@ export interface BrowserDragOptions {
   modifiers?: readonly BrowserModifier[]
   /** Interpolated pointer moves between the endpoints; bounded, default 5. */
   steps?: number
+  /** The coordinate space every drag endpoint is expressed in; absent means CSS viewport coordinates. */
+  coordinateSpace?: BrowserCoordinateSpace
+  captureHash?: string
+  observationId?: string
+  deliveredWidth?: number
+  deliveredHeight?: number
 }
 
 export interface BrowserTypeOptions {
@@ -238,6 +328,12 @@ export interface BrowserImage {
   height?: number
   /** The measured image-pixel to CSS-viewport mapping for this capture, when measurable. */
   geometry?: BrowserCaptureGeometry
+  /** Pixel dimensions of the image as delivered to the model, when the delivery pipeline
+   * reports a size other than the captured one. */
+  deliveredWidth?: number
+  deliveredHeight?: number
+  /** What the delivery pipeline reported about resizing of the delivered image. */
+  deliveredResize?: string
 }
 /** Extract an image from LM tool result parts, tolerating the host's part shapes.
  * Returns raw bytes and the MIME type, or undefined when no image part is present. */

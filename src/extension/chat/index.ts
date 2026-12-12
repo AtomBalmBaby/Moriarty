@@ -3609,7 +3609,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         logger.debug("[Browser] no native browser capability on this host; the browser tool is not offered")
         return undefined
       }
-      this._browserAdapter ??= new NativeBrowserAdapter(host)
+      // The configured fallback scaling ratio is read per input call, so a settings change takes
+      // effect without rebuilding the adapter for this window.
+      this._browserAdapter ??= new NativeBrowserAdapter(host, {
+        coordinateScaleFactor: () => workspace.getConfiguration("moriarty").get<number>("browser.coordinateScaleFactor", 0)
+      })
       return browserTool(this._browserAdapter, {
         approve: (detail) => this._steps.approve(detail, "change")
       })

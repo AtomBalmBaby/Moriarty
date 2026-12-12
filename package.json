@@ -518,6 +518,14 @@
           "default": false,
           "markdownDescription": "Writes compact context statistics for each chat model request to the Moriarty output channel at info level. Prompt-token estimates only; never physical memory or KV-cache occupancy."
         },
+        "moriarty.browser.coordinateScaleFactor": {
+          "order": 2,
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "scope": "machine",
+          "markdownDescription": "Fallback scaling ratio, in CSS pixels per image pixel, that Moriarty applies to browser input coordinates when no measured pixel-to-CSS mapping is available. `0` means automatic: coordinates are resolved from the mapping measured at screenshot capture. A positive value is used only when no measurement exists, and every browser input result reports which source supplied the mapping."
+        },
         "twinny.enabled": {
           "order": 0,
           "type": "boolean",

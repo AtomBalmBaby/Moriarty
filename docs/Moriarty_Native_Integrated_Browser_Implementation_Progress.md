@@ -4,11 +4,15 @@ Branch: `feature/native-integrated-browser-investigation`. Investigation baselin
 `docs/Moriarty_Native_Integrated_Browser_Feasibility.md` (commit `90841b1e`).
 Deferred-surface investigation: `docs/Moriarty_Native_Integrated_Browser_Background_Rendering.md`.
 
-**Status: Stage 1 discovery, Stage 2 adapter, Stage 3 multimodal delivery and the Stage 2 interaction
-stage (mouse, keyboard, scrolling, drag, text and viewport control) are implemented. Focused browser
-verification passes (32 browser tests); live VSCodium testing confirmed authenticated tab discovery,
-CDP screenshot acquisition, multimodal image delivery to the configured vision model, and refresh with
-subsequent capture. Stage 4 remains investigation only. Not merged; stopped for maintainer acceptance.**
+**Status: Stage 1 discovery, Stage 2 adapter, Stage 3 multimodal delivery, the Stage 2 interaction stage
+ (mouse, keyboard, scrolling, drag, text and viewport control) and the coordinate-correction stage
+ (internal image-to-CSS conversion, a configured fallback ratio, delivered-image accounting and
+ stale-geometry detection) are implemented. Focused browser verification passes (45 browser tests);
+ live VSCodium testing confirmed authenticated tab discovery, CDP screenshot acquisition, multimodal
+ image delivery to the configured vision model, refresh with subsequent capture, and browser-driven
+ interaction: a calibration page reported DPR 1.80, all four CSS pointer-movement tests produced exact
+ coordinates with zero offset, and ARM → EXECUTE completed through browser clicks and screenshot
+ inspection alone. Stage 4 remains investigation only. Not merged; stopped for maintainer acceptance.**
 
 ---
 
@@ -23,8 +27,8 @@ subsequent capture. Stage 4 remains investigation only. Not merged; stopped for 
 | `src/extension/tools/workspace.ts` | `ToolResultImage` and `ToolResult.images`; the `browser` tool extra on `workspaceTools`. |
 | `src/extension/tools/loop.ts` | Image-bearing tool results delivered as image parts beside the result. |
 | `src/extension/chat/index.ts` | Capability-probed construction of the browser tool per window; approval wiring. |
-| `package.json` | `"enabledApiProposals": ["browser"]` on the shipped manifest. |
-| `src/test/standalone/native-browser.standalone.ts` | 32 adapter/tool tests against a fake host, including the input, viewport and coordinate-conversion coverage. |
+| `package.json` | `"enabledApiProposals": ["browser"]` on the shipped manifest, plus the machine-scoped `moriarty.browser.coordinateScaleFactor` setting (default `0`, automatic). |
+| `src/test/standalone/native-browser.standalone.ts` | 45 adapter/tool tests against a fake host, including the input, viewport, coordinate-conversion, delivered-image and stale-geometry coverage. |
 | `src/test/fixtures/native-browser-input-page.html` | The harmless local page a runtime verification loads: buttons, a text field, a hover target, scrollable content and a drag target. |
 | `src/test/standalone/tool-image-results.standalone.ts` | 4 tool-loop image-delivery tests. |
 | `scripts/native-browser-probe/` | The bounded runtime probe extension (Stage 1). |
@@ -175,7 +179,8 @@ visible-area assumption, and never focuses a tab by default (`preserveFocus: tru
 
 ## 5. Stage 5 — verification
 
-Bounded, repository-local harness runs on this working tree (no assertions weakened):
+Bounded, repository-local harness runs on this working tree (no assertions weakened). These are the
+Stage 1–3 baseline runs recorded when those stages landed; the current gates are §8.5 and §9.
 
 | Run | Result | Exit code |
 |---|---|---|
@@ -311,15 +316,22 @@ them as equal. `browser.screenshot` measures, on the same page session as the ca
 - `pixelsPerCssX`/`pixelsPerCssY` and `cssPerImageX`/`cssPerImageY` — the two conversions;
 - `basis` — which surface produced each number; and `note` — what may not be assumed.
 
-The tool result carries this mapping beside the image part as `coordinates`, with the conversion the
-model must apply: `cssX = imagePixelX * cssPerImageX`, `cssY = imagePixelY * cssPerImageY`. Input
-arguments are CSS viewport coordinates and are documented as such in `browser.man()`. A capture whose
-host reported no metrics (the LM `screenshot_page` path) carries `basis: unmeasured` and no ratios —
-nothing is invented, and the note says a coordinate must not be derived from those pixels.
+**The model performs no coordinate arithmetic.** The conversion is performed internally by Moriarty:
+a screenshot pixel position is sent with `coordinateSpace: "image"` together with the capture's
+`captureHash`, and the adapter resolves it to CSS viewport coordinates from the mapping of the
+recorded capture. Omitting `coordinateSpace` means the coordinates are CSS viewport pixels, so every
+call that predates this stage keeps exactly its meaning. Each input result reports both the supplied
+and the resolved coordinates, the mapping source, and any staleness.
 
-The existing multimodal delivery transmits the captured bytes unchanged, so the ratios hold for the
-delivered image; if a provider-side step rescales it, the note instructs recomputation from the
-delivered size rather than trusting the capture-time ratios.
+The image space is the image **the model was given**, not necessarily the captured PNG. The delivered
+size is recorded per capture (`deliveredWidth`, `deliveredHeight`, `deliveredResize`) and may be stated
+explicitly per call, so a delivery step that rescaled the image is accounted for rather than assumed
+away. This host's multimodal delivery transmits the captured bytes unchanged, and that is reported as
+such rather than presumed.
+
+A capture whose host reported no metrics (the LM `screenshot_page` path) carries `basis: unmeasured`
+and no ratios — nothing is invented, and an image-space call then uses the configured fallback ratio or
+is refused with the reason.
 
 ### 8.3 Viewport control
 
@@ -352,7 +364,7 @@ delivered size rather than trusting the capture-time ratios.
 
 | Run | Result | Exit code |
 |---|---|---|
-| `npm run test:sqlite -- --file=src/test/standalone/native-browser.standalone.ts` | 32 passing, 0 failing, 0 skipped | 0 |
+| `npm run test:sqlite -- --file=src/test/standalone/native-browser.standalone.ts` | 45 passing, 0 failing, 0 skipped | 0 |
 
 The fake host models the multiplexed protocol plus the page's observable input state (held button, key
 down, received text, scroll offset), so sequencing and cleanup are asserted against state. Coverage:
@@ -367,5 +379,104 @@ authorization enforcement, unsupported `Input` verbs, and preservation of the ex
 a double-click target, a text field, a hover target, scrollable content and a drag target, logging every
 event it receives, with no network access. The tests above are **simulated protocol tests**; they do not
 establish that VSCodium renders and reacts to those events. Live equipment controls are never exercised.
+
+**Stopped for maintainer acceptance before merging.**
+
+---
+
+## 9. Coordinate correction (implemented)
+
+Built on the existing adapter, registry, CDP transport and image pipeline. No redesign, no Playwright,
+Puppeteer, MCP, external browser instance, OS-level input injection or additional server.
+
+### 9.1 The configured fallback ratio
+
+- `moriarty.browser.coordinateScaleFactor` is declared in the shipped manifest: numeric, `"scope":
+  "machine"`, default `0` (automatic), `minimum: 0`.
+- `0` means automatic: coordinates come only from measured mappings.
+- A positive value is **CSS pixels per image pixel** — the multiplier applied to a screenshot pixel to
+  obtain a CSS viewport coordinate. The reciprocal reading (a device-pixel ratio) is documented so the
+  configured number is never ambiguous.
+- The chat host passes a resolver that reads the setting **per input call**, so a settings change takes
+  effect without rebuilding the window's adapter.
+- A non-finite, negative or absurd value (above 100) is refused with its exact reason rather than applied.
+
+### 9.2 Conversion is internal, with a reported source
+
+Preference order, reported every time in `coordinates.source`:
+
+1. `measured_capture` — the measured pixel-to-CSS mapping of this tab's newest recorded capture;
+2. `configured_fallback` — `moriarty.browser.coordinateScaleFactor`, used only when no measurement exists;
+3. refusal — a call with neither is refused naming what to do, never clicking an assumed position.
+
+Measured wins over configured even when both are available, and the note says which supplied it.
+A measured mapping is computed against the **delivered** image dimensions, so `coordinates.imageWidth`
+reports the image space the model actually saw rather than the captured PNG.
+
+### 9.3 Stale geometry detection
+
+Two checks, one bounded `Page.getLayoutMetrics` command and only when a capture exists to compare with:
+
+- **Capture identity**: a cited `captureHash` that is not the tab's newest capture is named as stale,
+  and the mapping used is identified by its own hash.
+- **Viewport change**: the live CSS viewport differing from the CSS viewport the capture measured (a
+  re-applied emulation, a resized surface, a navigation) is reported as stale geometry.
+
+Staleness is reported, not silently absorbed: the operation still resolves coordinates from the newest
+mapping, and `staleNote` says what became stale so a re-capture is the documented recovery.
+
+### 9.4 Observation association
+
+`captureObservations` associates a capture content hash with the observation UUID recorded for it, so a
+coordinate-based input can cite the screenshot it derived its coordinate from. The result reports
+`observationMatch` as `matched`, `mismatch` or `unverified` — an association the host wiring does not
+supply is said to be unverified rather than inferred. The host-side wiring of recorded observation UUIDs
+onto capture hashes is the remaining step; the adapter mechanism and the reporting are in place.
+
+### 9.5 What results carry
+
+- `coordinates` on every coordinate-bearing input: `space`, `supplied`, `css`, `source`, `scale`, the
+  image-space dimensions, `captureHash`, `observationId`, `observationMatch`, `stale`, `staleNote` and
+  `note`.
+- A drag reports both endpoints: `coordinates` for the end point plus `dragStart` and
+  `dragStartCoordinates`, and the interpolation runs in CSS space between the resolved endpoints.
+- The screenshot result carries `coordinates` (measured mapping), `imageSpace` (the delivered image
+  dimensions and their basis), `captureHash` and `howToTarget`, which tells the model to send image
+  pixels and let Moriarty convert.
+
+### 9.6 Manuals
+
+`browser.man()` and every input method's manual state that the conversion is internal and that the model
+performs no arithmetic; the parameter vocabulary carries the same constraint on `x`, `y`, the drag
+endpoints and `coordinateSpace`. Redundant coordinate arithmetic is therefore not asked of the model.
+
+### 9.7 Live evidence
+
+Live VSCodium testing (maintainer-run, not automated here): the calibration page reported DPR 1.80; all
+four CSS pointer-movement tests produced exact coordinates with zero offset; ARM → EXECUTE completed
+through browser clicks and screenshot inspection alone. The underlying CDP input transport is therefore
+demonstrated on real application interaction and was not redesigned.
+
+---
+
+## 10. Planned interactive calibration control (documented, NOT implemented)
+
+A future control in Moriarty's UI that guides the model through calibration. It is **not** implemented
+in this assignment; it is recorded here so the coordinate work has a stated endpoint.
+
+Intended behaviour:
+
+1. Open the bundled calibration page in a specifically identified tab (the fixture-page pattern: marked
+   targets, a text field, scrollable content and a drag target, no network access).
+2. Dispatch clicks at known CSS coordinates onto marked targets through the existing CDP input path.
+3. Record which target each click actually hit and the offset from the intended point, per axis.
+4. Measure the delivered image size against the CSS viewport and derive the appropriate scaling factor,
+   recording the measured DPR and viewport alongside it.
+5. Offer the derived factor for `moriarty.browser.coordinateScaleFactor` (machine scope), stating the
+   direction of the ratio and what was measured, so the maintainer chooses rather than the model guessing.
+
+Boundaries: no workbench modification, no offscreen-rendering forcing, no OS-level input injection, no
+external server, and the model is guided through the calibration rather than driven by it. Every step
+targets the identified tab only and preserves authentication and tab identity.
 
 **Stopped for maintainer acceptance before merging.**

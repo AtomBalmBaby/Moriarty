@@ -32,6 +32,10 @@ import {
   BrowserCDPSessionLike,
   BrowserClickOptions,
   BrowserCaptureGeometry,
+  BrowserCaptureRecord,
+  BrowserCoordinateMappingSource,
+  BrowserCoordinateResolution,
+  BrowserCoordinateSpace,
   BrowserDragOptions,
   BrowserImage,
   BrowserKeyOptions,
@@ -68,6 +72,16 @@ export interface NativeBrowserAdapterOptions {
   cdpTimeoutMs?: number
   /** Longest text `browser.type` will insert; longer text is refused, never truncated. */
   maxTypeChars?: number
+  /** Configured fallback CSS-pixels-per-image-pixel ratio for image-space coordinates when no
+   * measured mapping is available. `0` means automatic: measurement only, no fallback. A function
+   * is consulted at each input, so a setting change takes effect without rebuilding the adapter. */
+  coordinateScaleFactor?: number | (() => number | undefined)
+  /** Reports the pixel dimensions of an image as the delivery pipeline actually gives it to the
+   * model. Absent means the delivered image is the captured bytes, reported as such. */
+  deliveredImageSize?: (bytes: Buffer, mimeType: string) => { width: number; height: number } | undefined
+  /** Returns the observation UUID recorded for a capture content hash, when the host wiring knows
+   * one, so coordinate-based input can be associated with the screenshot observation. */
+  captureObservations?: (contentHash: string) => string | undefined
 }
 
 const DEFAULT_MAX_IMAGE_BYTES = 4 * 1024 * 1024
@@ -81,6 +95,18 @@ const MAX_DRAG_STEPS = 50
 const DEFAULT_DRAG_STEPS = 5
 const MAX_VIEWPORT_DIMENSION = 10000
 const MAX_DEVICE_SCALE_FACTOR = 8
+/** Upper bound of the configured fallback scaling ratio, so an absurd value is refused. */
+const MAX_COORDINATE_SCALE_FACTOR = 100
+/** Accepted spellings of the coordinate space: a call saying `pixels` or `screenshot` means the
+ * image space rather than being guessed into something unintended. */
+const COORDINATE_SPACE_ALIASES: Record<string, BrowserCoordinateSpace> = {
+  css: "css",
+  viewport: "css",
+  page: "css",
+  image: "image",
+  pixels: "image",
+  screenshot: "image"
+}
 /** Named keys, their Chromium key codes and virtual key codes, as CDP names them. */
 const KEY_DEFINITIONS: Record<string, { code: string; keyCode: number; text?: string }> = {
   Enter: { code: "Enter", keyCode: 13, text: "\r" },
@@ -145,6 +171,13 @@ export interface BrowserInputResult {
   viewportReapplied?: boolean
   /** Why a recorded emulation could not be re-applied, when it could not. */
   viewportNote?: string
+  /** The coordinate mapping this operation applied: the space supplied, the supplied values,
+   * the resolved CSS values, the mapping source and any staleness. Moriarty converts internally. */
+  coordinates?: BrowserCoordinateResolution
+  /** The resolved CSS start coordinate of a drag, reported beside the endpoint's. */
+  dragStart?: { x: number; y: number }
+  /** The resolution of a drag's start coordinate, so both endpoints stay inspectable. */
+  dragStartCoordinates?: BrowserCoordinateResolution
 }
 
 /** One page-scoped CDP session an input operation works in, with the input it holds. */
@@ -228,6 +261,13 @@ export class NativeBrowserAdapter {
    * dimensions: emulation is a device-metrics override on the tab's page session, not a
    * workbench layout change, so it does not follow the editor's window size. */
   private readonly viewports = new Map<string, BrowserViewportState>()
+  /** The newest capture recorded per tab, so a coordinate-based input maps to a known capture. */
+  private readonly captures = new Map<string, BrowserCaptureRecord>()
+  /** Monotonic capture counter; the newest capture per tab is the one a mapping refers to. */
+  private captureSequence = 0
+  private readonly coordinateScaleFactor: number | (() => number | undefined)
+  private readonly deliveredImageSize?: (bytes: Buffer, mimeType: string) => { width: number; height: number } | undefined
+  private readonly captureObservations?: (contentHash: string) => string | undefined
   /** Re-probed on every read: the native LM tool surface registers lazily once the
    * workbench browser tool set activates, so a probe frozen at construction can miss it. */
   get capabilities(): BrowserCapabilities {
@@ -240,6 +280,9 @@ export class NativeBrowserAdapter {
     this.lmInvokeTimeoutMs = options.lmInvokeTimeoutMs ?? DEFAULT_LM_TIMEOUT_MS
     this.cdpTimeoutMs = options.cdpTimeoutMs ?? DEFAULT_CDP_TIMEOUT_MS
     this.maxTypeChars = options.maxTypeChars ?? DEFAULT_MAX_TYPE_CHARS
+    this.coordinateScaleFactor = options.coordinateScaleFactor ?? 0
+    this.deliveredImageSize = options.deliveredImageSize
+    this.captureObservations = options.captureObservations
     this.subscribe()
   }
 
@@ -504,7 +547,9 @@ this.sync()
             if (bytes.length > this.maxImageBytes)
               throw new BrowserCapabilityError(`browser.screenshot capture is ${bytes.length} bytes, above the ${this.maxImageBytes}-byte bound; it was refused, not shrunk`)
             const geometry = await this.captureGeometry(session, pageSessionId, bytes, "image/png")
-            return { image: this.toImage(bytes, "image/png", `viewport capture of tab ${entry.id} (${entry.url}) via CDP Page.captureScreenshot`, geometry), mode: "cdp", tabId: entry.id, url: entry.url, ...(viewport.applied ? { viewportReapplied: true } : {}) }
+            // The capture is recorded so a coordinate-based input can cite it and be checked for stale geometry.
+            const record = this.recordCapture(entry.id, bytes, "image/png", geometry)
+            return { image: this.toImage(bytes, "image/png", `viewport capture of tab ${entry.id} (${entry.url}) via CDP Page.captureScreenshot`, geometry, record), mode: "cdp", tabId: entry.id, url: entry.url, ...(viewport.applied ? { viewportReapplied: true } : {}) }
           }
           cdpNote = record?.error
             ? `CDP Page.captureScreenshot returned error ${record.error.code ?? "?"}: ${record.error.message ?? "no message"}`
@@ -538,7 +583,9 @@ this.sync()
     if (!extracted) throw new BrowserCapabilityError(`browser.screenshot via the LM tool returned no image part for page ${resolvedPageId}`)
     if (extracted.bytes.length > this.maxImageBytes)
       throw new BrowserCapabilityError(`browser.screenshot capture is ${extracted.bytes.length} bytes, above the ${this.maxImageBytes}-byte bound; it was refused, not shrunk`)
-    return { image: this.toImage(extracted.bytes, extracted.mimeType, `viewport capture of tab ${entry.id} (${entry.url}) via screenshot_page`, this.unmeasuredGeometry("screenshot_page")), mode: "lm", tabId: entry.id, url: entry.url }
+    const geometry = this.unmeasuredGeometry("screenshot_page")
+    const record = this.recordCapture(entry.id, extracted.bytes, extracted.mimeType, geometry)
+    return { image: this.toImage(extracted.bytes, extracted.mimeType, `viewport capture of tab ${entry.id} (${entry.url}) via screenshot_page`, geometry, record), mode: "lm", tabId: entry.id, url: entry.url }
   }
 
 private async pageIdsFor(entry: RegisteredTab): Promise<string[]>
@@ -622,12 +669,17 @@ return [...new Set(ids)]
    * held by the operation until its release is dispatched, so a failure mid-sequence cannot
    * leave the button down. */
   async click(tabId: string, options: BrowserClickOptions): Promise<BrowserInputResult> {
-    const x = coordinate(options.x, "click", "x")
-    const y = coordinate(options.y, "click", "y")
+    const space = coordinateSpaceOf(options.coordinateSpace, "click")
+    const supplied = { x: coordinate(options.x, "click", "x"), y: coordinate(options.y, "click", "y") }
+    const identity = coordinateIdentity(options, "click")
     const button = buttonOf(options.button)
     const clickCount = boundedInteger(options.clickCount ?? 1, "clickCount", 1, MAX_CLICK_COUNT)
     const modifiers = modifierMask(options.modifiers)
     return this.withPageSession("click", tabId, async (context) => {
+      const resolved = await this.resolveSupplied(context, "click", space, supplied, identity)
+      // Every dispatched coordinate is the resolved CSS value, never the supplied image pixel.
+      const x = resolved.css.x
+      const y = resolved.css.y
       const events = [await this.mouse(context, { type: "mouseMoved", x, y, buttons: 0, modifiers: 0 })]
       for (let count = 1; count <= clickCount; count++) {
         context.held.holdMouse(x, y, button, modifiers)
@@ -635,19 +687,21 @@ return [...new Set(ids)]
         events.push(await this.mouse(context, { type: "mouseReleased", x, y, button, buttons: 0, clickCount: count, modifiers }))
         context.held.releaseMouse()
       }
-      return { tabId: context.entry.id, mode: "cdp", events, x, y, button, clickCount, modifiers: [...namesOfModifiers(modifiers)], ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
+      return { tabId: context.entry.id, mode: "cdp", events, x, y, coordinates: resolved, button, clickCount, modifiers: [...namesOfModifiers(modifiers)], ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
     })
   }
 
   /** browser.move — move the pointer and hover at CSS viewport coordinates; no button is
    * pressed, so nothing is held and no cleanup is needed. */
   async move(tabId: string, options: BrowserMoveOptions): Promise<BrowserInputResult> {
-    const x = coordinate(options.x, "move", "x")
-    const y = coordinate(options.y, "move", "y")
+    const space = coordinateSpaceOf(options.coordinateSpace, "move")
+    const supplied = { x: coordinate(options.x, "move", "x"), y: coordinate(options.y, "move", "y") }
+    const identity = coordinateIdentity(options, "move")
     const modifiers = modifierMask(options.modifiers)
     return this.withPageSession("move", tabId, async (context) => {
-      const events = [await this.mouse(context, { type: "mouseMoved", x, y, buttons: 0, modifiers })]
-      return { tabId: context.entry.id, mode: "cdp", events, x, y, modifiers: [...namesOfModifiers(modifiers)], ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
+      const resolved = await this.resolveSupplied(context, "move", space, supplied, identity)
+      const events = [await this.mouse(context, { type: "mouseMoved", x: resolved.css.x, y: resolved.css.y, buttons: 0, modifiers })]
+      return { tabId: context.entry.id, mode: "cdp", events, x: resolved.css.x, y: resolved.css.y, coordinates: resolved, modifiers: [...namesOfModifiers(modifiers)], ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
     })
   }
 
@@ -658,6 +712,8 @@ return [...new Set(ids)]
    * reported rather than assumed. Coordinates are CSS viewport coordinates, never image
    * pixels. */
   async scroll(tabId: string, options: BrowserScrollOptions): Promise<BrowserInputResult> {
+    const space = coordinateSpaceOf(options.coordinateSpace, "scroll")
+    const identity = coordinateIdentity(options, "scroll")
     const deltaX = delta(options.deltaX, "scroll", "deltaX")
     const deltaY = delta(options.deltaY, "scroll", "deltaY")
     if (deltaX === 0 && deltaY === 0)
@@ -666,11 +722,20 @@ return [...new Set(ids)]
     if (hasPoint && (options.x === undefined || options.y === undefined))
       throw new BrowserArgumentError("browser.scroll needs both x and y when a scroll point is given; omit both to scroll at the measured viewport centre")
     return this.withPageSession("scroll", tabId, async (context) => {
-      const point = hasPoint
-        ? { x: coordinate(options.x, "scroll", "x"), y: coordinate(options.y, "scroll", "y"), source: "caller" }
-        : await this.viewportCentre(context)
-      const events = [await this.mouse(context, { type: "mouseWheel", x: point.x, y: point.y, deltaX, deltaY })]
-      return { tabId: context.entry.id, mode: "cdp", events, x: point.x, y: point.y, deltaX, deltaY, scrollPointSource: point.source, ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
+      // The conversion applies to the point the wheel is dispatched over, never to the delta:
+      // a wheel delta is a CSS viewport amount in either space.
+      const centre = hasPoint ? undefined : await this.viewportCentre(context)
+      const resolution: BrowserCoordinateResolution = hasPoint
+        ? await this.resolveSupplied(context, "scroll", space, { x: coordinate(options.x, "scroll", "x"), y: coordinate(options.y, "scroll", "y") }, identity)
+        : {
+            space: "css",
+            css: { x: centre!.x, y: centre!.y },
+            source: "measured_point",
+            stale: false,
+            note: `The scroll point was measured by the adapter (${centre!.source}), not supplied: the wheel is dispatched over the centre of the CSS layout viewport at its current size.`
+          }
+      const events = [await this.mouse(context, { type: "mouseWheel", x: resolution.css.x, y: resolution.css.y, deltaX, deltaY })]
+      return { tabId: context.entry.id, mode: "cdp", events, x: resolution.css.x, y: resolution.css.y, deltaX, deltaY, scrollPointSource: hasPoint ? "caller" : centre!.source, coordinates: resolution, ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
     })
   }
 
@@ -678,22 +743,28 @@ return [...new Set(ids)]
    * then release. The press is held for the whole sequence and released in the finally of
    * the session, so a failure or cancellation cannot leave the button down at the endpoint. */
   async drag(tabId: string, options: BrowserDragOptions): Promise<BrowserInputResult> {
+    const space = coordinateSpaceOf(options.coordinateSpace, "drag")
+    const identity = coordinateIdentity(options, "drag")
     const from = { x: coordinate(options.fromX, "drag", "fromX"), y: coordinate(options.fromY, "drag", "fromY") }
     const to = { x: coordinate(options.toX, "drag", "toX"), y: coordinate(options.toY, "drag", "toY") }
     const button = buttonOf(options.button)
     const steps = boundedInteger(options.steps ?? DEFAULT_DRAG_STEPS, "steps", 1, MAX_DRAG_STEPS)
     const modifiers = modifierMask(options.modifiers)
     return this.withPageSession("drag", tabId, async (context) => {
-      const events = [await this.mouse(context, { type: "mouseMoved", x: from.x, y: from.y, buttons: 0, modifiers: 0 })]
-      context.held.holdMouse(from.x, from.y, button, modifiers)
-      events.push(await this.mouse(context, { type: "mousePressed", x: from.x, y: from.y, button, buttons: BUTTON_BITS[button], clickCount: 1, modifiers }))
+      // Both endpoints are resolved first; the interpolation happens in CSS space, so the path
+      // is a straight line between the resolved endpoints rather than a scaled artefact.
+      const start = await this.resolveSupplied(context, "drag", space, from, identity)
+      const end = await this.resolveSupplied(context, "drag", space, to, identity)
+      const events = [await this.mouse(context, { type: "mouseMoved", x: start.css.x, y: start.css.y, buttons: 0, modifiers: 0 })]
+      context.held.holdMouse(start.css.x, start.css.y, button, modifiers)
+      events.push(await this.mouse(context, { type: "mousePressed", x: start.css.x, y: start.css.y, button, buttons: BUTTON_BITS[button], clickCount: 1, modifiers }))
       for (let step = 1; step <= steps; step++) {
         const fraction = step / steps
-        events.push(await this.mouse(context, { type: "mouseMoved", x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction, buttons: BUTTON_BITS[button], modifiers }))
+        events.push(await this.mouse(context, { type: "mouseMoved", x: start.css.x + (end.css.x - start.css.x) * fraction, y: start.css.y + (end.css.y - start.css.y) * fraction, buttons: BUTTON_BITS[button], modifiers }))
       }
-      events.push(await this.mouse(context, { type: "mouseReleased", x: to.x, y: to.y, button, buttons: 0, clickCount: 1, modifiers }))
+      events.push(await this.mouse(context, { type: "mouseReleased", x: end.css.x, y: end.css.y, button, buttons: 0, clickCount: 1, modifiers }))
       context.held.releaseMouse()
-      return { tabId: context.entry.id, mode: "cdp", events, x: to.x, y: to.y, button, modifiers: [...namesOfModifiers(modifiers)], ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
+      return { tabId: context.entry.id, mode: "cdp", events, x: end.css.x, y: end.css.y, coordinates: end, dragStart: start.css, dragStartCoordinates: start, button, modifiers: [...namesOfModifiers(modifiers)], ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
     })
   }
 
@@ -746,6 +817,135 @@ return [...new Set(ids)]
       context.held.releaseKey()
       return { tabId: context.entry.id, mode: "cdp", events, key: definition.key, ...(options.text !== undefined ? { characters: [...options.text].length } : {}), ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
     })
+  }
+
+
+  /** Resolve supplied coordinates into the CSS viewport coordinates the page receives.
+   *
+   * The conversion is Moriarty's, never the model's. Preference order: the measured per-tab
+   * per-capture mapping, then the configured fallback scale, then a refusal — a call with neither
+   * is refused rather than clicking an assumed position. The result carries both the supplied and
+   * the resolved coordinates, so the conversion stays inspectable and retained. */
+  private async resolveSupplied(context: BrowserSessionContext, operation: string, space: BrowserCoordinateSpace, supplied: { x: number; y: number }, identity: CoordinateIdentity): Promise<BrowserCoordinateResolution> {
+    if (space === "css") {
+      return {
+        space,
+        supplied,
+        css: supplied,
+        source: "css",
+        stale: false,
+        ...(identity.captureHash ? { captureHash: identity.captureHash } : {}),
+        ...(identity.observationId ? { observationId: identity.observationId } : {}),
+        note: "CSS viewport coordinates were dispatched as supplied; no conversion was applied. Coordinates in image space are converted internally by Moriarty from the mapping of a recorded capture, never by the caller."
+      }
+    }
+    const record = this.captures.get(context.entry.id)
+    // The image space refers to the image the model was given, not necessarily the captured PNG:
+    // an explicitly supplied delivered size, then the recorded delivered size, then the captured
+    // pixel size. A delivery step that rescaled the image is therefore accounted for.
+    const deliveredWidth = identity.deliveredWidth ?? record?.deliveredWidth ?? record?.geometry.imageWidth
+    const deliveredHeight = identity.deliveredHeight ?? record?.deliveredHeight ?? record?.geometry.imageHeight
+    const capturedWidth = record?.geometry.cssWidth
+    const capturedHeight = record?.geometry.cssHeight
+    const measuredScale =
+      capturedWidth !== undefined && deliveredWidth !== undefined && capturedHeight !== undefined && deliveredHeight !== undefined
+        ? { x: capturedWidth / deliveredWidth, y: capturedHeight / deliveredHeight }
+        : undefined
+    const configured = this.configuredScale()
+    const chosen = measuredScale ?? (configured > 0 ? { x: configured, y: configured } : undefined)
+    if (!chosen)
+      throw new BrowserArgumentError(`browser.${operation} coordinateSpace "image" cannot be resolved for tab ${context.entry.id}: this tab has no capture with a measured pixel-to-CSS mapping and no configured fallback. Capture with browser.screenshot() first, or set moriarty.browser.coordinateScaleFactor to a positive CSS-pixels-per-image-pixel ratio.`)
+    const stale = await this.staleGeometry(context, record, identity)
+    const observation = this.observationMatchOf(record, identity)
+    const imageSpace = deliveredWidth !== undefined && deliveredHeight !== undefined ? `${String(deliveredWidth)}x${String(deliveredHeight)}` : "unmeasured"
+    return {
+      space,
+      supplied,
+      css: { x: supplied.x * chosen.x, y: supplied.y * chosen.y },
+      source: measuredScale ? "measured_capture" : "configured_fallback",
+      scale: chosen.x,
+      ...(deliveredWidth !== undefined ? { imageWidth: deliveredWidth } : {}),
+      ...(deliveredHeight !== undefined ? { imageHeight: deliveredHeight } : {}),
+      ...(identity.captureHash ? { captureHash: identity.captureHash } : {}),
+      ...(identity.observationId ? { observationId: identity.observationId } : {}),
+      ...(observation ? { observationMatch: observation } : {}),
+      stale: stale.length > 0,
+      ...(stale.length > 0 ? { staleNote: stale.join("; ") } : {}),
+      note: `Image-space coordinates were converted internally by Moriarty with ${measuredScale ? "the measured pixel-to-CSS mapping of this tab's recorded capture" : "the configured fallback scale moriarty.browser.coordinateScaleFactor"}: css = imagePixels x ${String(chosen.x)} on both axes. The image space is ${imageSpace} pixels. Do not perform this conversion yourself.${stale.length > 0 ? " The mapping is stale: see staleNote." : ""}`
+    }
+  }
+
+  /** The configured fallback CSS-pixels-per-image-pixel ratio, read at each input so a setting
+   * change takes effect without rebuilding the adapter. `0` means automatic: measurement only. */
+  private configuredScale(): number {
+    const value = typeof this.coordinateScaleFactor === "function" ? this.coordinateScaleFactor() : this.coordinateScaleFactor
+    if (value === undefined) return 0
+    if (typeof value !== "number" || !Number.isFinite(value))
+      throw new BrowserArgumentError(`moriarty.browser.coordinateScaleFactor must be a finite number; got ${String(value)}`)
+    if (value < 0)
+      throw new BrowserArgumentError(`moriarty.browser.coordinateScaleFactor must be 0 (automatic) or a positive CSS-pixels-per-image-pixel ratio; got ${String(value)}`)
+    if (value > MAX_COORDINATE_SCALE_FACTOR)
+      throw new BrowserArgumentError(`moriarty.browser.coordinateScaleFactor must be at most ${MAX_COORDINATE_SCALE_FACTOR}; got ${String(value)}`)
+    return value
+  }
+
+  /** Detect stale geometry: the cited capture identity, and the live CSS viewport measured
+   * against the CSS viewport the capture measured. One bounded command, and only when there is a
+   * capture to compare with; a changed viewport means the mapping came from older geometry. */
+  private async staleGeometry(context: BrowserSessionContext, record: BrowserCaptureRecord | undefined, identity: CoordinateIdentity): Promise<string[]> {
+    if (!record)
+      return identity.captureHash === undefined ? [] : [`no capture is recorded for tab ${context.entry.id}; the cited capture ${identity.captureHash} cannot be matched against one`]
+    const stale: string[] = []
+    if (identity.captureHash !== undefined && record.contentHash !== identity.captureHash)
+      stale.push(`the cited capture ${identity.captureHash} is not the newest capture of tab ${context.entry.id}, which is ${record.contentHash}; the mapping used is from ${record.contentHash}`)
+    const metrics = layoutMetricsOf((await context.send("Page.getLayoutMetrics", {}))?.result)
+    const css = metrics.cssLayout ?? metrics.cssVisual ?? metrics.layout
+    const capturedWidth = record.geometry.cssWidth
+    const capturedHeight = record.geometry.cssHeight
+    if (css?.width !== undefined && capturedWidth !== undefined && Math.abs(css.width - capturedWidth) > 0.5)
+      stale.push(`the tab's CSS viewport is now ${String(css.width)} wide against the ${String(capturedWidth)} the capture measured; the mapping is from the older geometry`)
+    if (css?.height !== undefined && capturedHeight !== undefined && Math.abs(css.height - capturedHeight) > 0.5)
+      stale.push(`the tab's CSS viewport is now ${String(css.height)} tall against the ${String(capturedHeight)} the capture measured; the mapping is from the older geometry`)
+    return stale
+  }
+
+  /** Whether a supplied observation UUID is the one associated with the capture being mapped.
+   * Unverified when the host wiring supplies no observation for it: never guessed. */
+  private observationMatchOf(record: BrowserCaptureRecord | undefined, identity: CoordinateIdentity): BrowserCoordinateResolution["observationMatch"] | undefined {
+    if (!record || identity.observationId === undefined || !this.captureObservations) return undefined
+    const associated = this.captureObservations(record.contentHash)
+    if (associated === undefined) return "unverified"
+    return associated === identity.observationId ? "matched" : "mismatch"
+  }
+
+  /** The newest capture this adapter recorded for a tab, when there is one. */
+  latestCapture(tabId: string): BrowserCaptureRecord | undefined {
+    return this.captures.get(tabId)
+  }
+
+  /** Record the capture this tab now has, so a coordinate-based input can cite it by content
+   * hash, be associated with an observation UUID and be checked for stale geometry. */
+  private recordCapture(tabId: string, bytes: Buffer, mimeType: string, geometry: BrowserCaptureGeometry): BrowserCaptureRecord {
+    const delivered = this.deliveredImageSize?.(bytes, mimeType)
+    const captured = geometry.imageWidth !== undefined && geometry.imageHeight !== undefined ? { width: geometry.imageWidth, height: geometry.imageHeight } : undefined
+    const resized = delivered !== undefined && (captured === undefined || delivered.width !== captured.width || delivered.height !== captured.height)
+    const record: BrowserCaptureRecord = {
+      tabId,
+      contentHash: contentHashOf(bytes),
+      geometry,
+      ...(delivered ? { deliveredWidth: delivered.width, deliveredHeight: delivered.height } : {}),
+      resize: delivered
+        ? resized
+          ? `the delivery pipeline reports ${String(delivered.width)}x${String(delivered.height)} delivered against ${captured ? `${String(captured.width)}x${String(captured.height)}` : "an unknown"} captured; image-space coordinates refer to the delivered image`
+          : `the delivery pipeline reports the delivered image as ${String(delivered.width)}x${String(delivered.height)}, equal to the captured bytes`
+        : captured
+          ? `this host's delivery pipeline reports no resize: the delivered image is the captured ${String(captured.width)}x${String(captured.height)} bytes`
+          : "the delivered size is unmeasured; no resize is assumed",
+      capturedAt: new Date().toISOString(),
+      sequence: ++this.captureSequence
+    }
+    this.captures.set(tabId, record)
+    return record
   }
 
   /** The centre of the page's CSS layout viewport, measured at call time. */
@@ -893,7 +1093,7 @@ return [...new Set(ids)]
       ...(pixelsPerCssX !== undefined ? { cssPerImageX: 1 / pixelsPerCssX } : {}),
       ...(pixelsPerCssY !== undefined ? { cssPerImageY: 1 / pixelsPerCssY } : {}),
       basis,
-      note: "Image pixels are not CDP input coordinates. Input coordinates are CSS viewport pixels. Convert an image pixel (px, py) with cssX = (px - imageOffsetX) * cssPerImageX and cssY = (py - imageOffsetY) * cssPerImageY, where imageOffsetX/imageOffsetY are the capture origin (0, 0 for a viewport capture) and the ratios come from this record. These ratios were measured at capture; if a delivery step rescales the image, recompute them from the delivered pixel size."
+      note: "Image pixels are not CDP input coordinates and the two spaces are never assumed equal: input coordinates are CSS viewport pixels. Moriarty converts internally: send coordinateSpace \"image\" with the pixel position as seen in the delivered image and the coordinate is resolved with this capture's measured mapping. Do not perform the conversion yourself. If a delivery step rescaled the image, image-space coordinates refer to the delivered size reported here rather than to the captured PNG."
     }
   }
 
@@ -906,14 +1106,17 @@ return [...new Set(ids)]
     }
   }
 
-  private toImage(bytes: Buffer, mimeType: string, description: string, geometry?: BrowserCaptureGeometry): BrowserImage {
+  private toImage(bytes: Buffer, mimeType: string, description: string, geometry?: BrowserCaptureGeometry, record?: BrowserCaptureRecord): BrowserImage {
     return {
       data: `data:${mimeType};base64,${bytes.toString("base64")}`,
       mimeType,
       byteLength: bytes.length,
       description,
       contentHash: contentHashOf(bytes),
-      ...(geometry ? { geometry } : {})
+      ...(geometry ? { geometry } : {}),
+      ...(record?.deliveredWidth !== undefined ? { deliveredWidth: record.deliveredWidth } : {}),
+      ...(record?.deliveredHeight !== undefined ? { deliveredHeight: record.deliveredHeight } : {}),
+      ...(record ? { deliveredResize: record.resize } : {})
     }
   }
 
@@ -1020,3 +1223,43 @@ const modifierMask = (value: readonly BrowserModifier[] | undefined): number => 
 /** The modifier names behind a mask, for the operation's report. */
 const namesOfModifiers = (mask: number): BrowserModifier[] =>
   (Object.keys(MODIFIER_BITS) as BrowserModifier[]).filter((name) => (mask & MODIFIER_BITS[name]) !== 0)
+
+/** The capture identity and delivered image size a coordinate-based input cites. */
+export interface CoordinateIdentity {
+  captureHash?: string
+  observationId?: string
+  deliveredWidth?: number
+  deliveredHeight?: number
+}
+
+/** The coordinate space of a call, validated before any CDP session is opened. */
+export const coordinateSpaceOf = (value: unknown, operation: string): BrowserCoordinateSpace => {
+  if (value === undefined) return "css"
+  if (typeof value !== "string")
+    throw new BrowserArgumentError(`browser.${operation} coordinateSpace must be "css" or "image"; got ${typeof value}`)
+  const space = COORDINATE_SPACE_ALIASES[value.toLowerCase()]
+  if (!space)
+    throw new BrowserArgumentError(`browser.${operation} coordinateSpace must be "css" or "image"; got ${JSON.stringify(value)}`)
+  return space
+}
+
+/** The cited capture identity and delivered image size, validated and bounded before any session
+ * is opened, so a malformed identity touches no tab. */
+export const coordinateIdentity = (options: { captureHash?: unknown; observationId?: unknown; deliveredWidth?: unknown; deliveredHeight?: unknown }, operation: string): CoordinateIdentity => {
+  const identity: CoordinateIdentity = {}
+  if (options.captureHash !== undefined) {
+    if (typeof options.captureHash !== "string" || !options.captureHash.trim())
+      throw new BrowserArgumentError(`browser.${operation} captureHash must be a non-empty string naming a browser.screenshot capture; got ${typeof options.captureHash}`)
+    identity.captureHash = options.captureHash.trim()
+  }
+  if (options.observationId !== undefined) {
+    if (typeof options.observationId !== "string" || !options.observationId.trim())
+      throw new BrowserArgumentError(`browser.${operation} observationId must be a non-empty string naming a recorded screenshot observation; got ${typeof options.observationId}`)
+    identity.observationId = options.observationId.trim()
+  }
+  if (options.deliveredWidth !== undefined)
+    identity.deliveredWidth = boundedInteger(options.deliveredWidth, "deliveredWidth", 1, MAX_VIEWPORT_DIMENSION)
+  if (options.deliveredHeight !== undefined)
+    identity.deliveredHeight = boundedInteger(options.deliveredHeight, "deliveredHeight", 1, MAX_VIEWPORT_DIMENSION)
+  return identity
+}

@@ -25,8 +25,8 @@ import { moriartyHierarchy } from "../hierarchical/registry"
 import { registerUniversalParameterVocabulary } from "../hierarchical/vocabulary"
 import type { Tool, ToolContext, ToolResult } from "../tools/workspace"
 import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
-import type { BrowserImage, BrowserMouseButton, BrowserModifier } from "./types"
-import { BrowserArgumentError, BrowserCapabilityError, BrowserNotFoundError, NativeBrowserAdapter, type BrowserInputResult } from "./adapter"
+import type { BrowserCoordinateSpace, BrowserImage, BrowserMouseButton, BrowserModifier } from "./types"
+import { BrowserArgumentError, BrowserCapabilityError, BrowserNotFoundError, NativeBrowserAdapter, coordinateIdentity, coordinateSpaceOf, type BrowserInputResult } from "./adapter"
 
 const READ_METHODS = new Set(["list", "screenshot", "query", "grep", "man", "viewport"])
 const INPUT_METHODS = new Set(["click", "move", "scroll", "drag", "type", "key"])
@@ -68,6 +68,13 @@ const coordinateArg = (args: ToolArguments, name: string): unknown => {
   if (typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))) return Number(value)
   return value
 }
+/** The coordinate space and capture identity of one call, resolved with the adapter's own
+ * validators: a wrong space, hash or delivered size is named and refused here rather than
+ * repaired into a different coordinate, and the resolved shape is the adapter's contract. */
+const coordinateArgs = (operation: string, args: ToolArguments): { coordinateSpace: BrowserCoordinateSpace; captureHash?: string; observationId?: string; deliveredWidth?: number; deliveredHeight?: number } => ({
+  coordinateSpace: coordinateSpaceOf(args.coordinateSpace, operation),
+  ...coordinateIdentity(args, operation)
+})
 
 /** Whether a `viewport` call carries configuration, which makes it a state-changing call. */
 const viewportConfigures = (args: ToolArguments): boolean =>
@@ -97,20 +104,23 @@ const dispatchInput = async (adapter: NativeBrowserAdapter, operation: string, a
       y: coordinateArg(args, "y") as number,
       button: firstText(args, ["button"]) as BrowserMouseButton | undefined,
       clickCount: coordinateArg(args, "clickCount") as number,
-      modifiers: modifierList(args)
+      modifiers: modifierList(args),
+      ...coordinateArgs("click", args)
     })
   if (operation === "move")
     return adapter.move(tabId, {
       x: coordinateArg(args, "x") as number,
       y: coordinateArg(args, "y") as number,
-      modifiers: modifierList(args)
+      modifiers: modifierList(args),
+      ...coordinateArgs("move", args)
     })
   if (operation === "scroll")
     return adapter.scroll(tabId, {
       x: coordinateArg(args, "x") as number,
       y: coordinateArg(args, "y") as number,
       deltaX: coordinateArg(args, "deltaX") as number,
-      deltaY: coordinateArg(args, "deltaY") as number
+      deltaY: coordinateArg(args, "deltaY") as number,
+      ...coordinateArgs("scroll", args)
     })
   if (operation === "drag")
     return adapter.drag(tabId, {
@@ -120,7 +130,8 @@ const dispatchInput = async (adapter: NativeBrowserAdapter, operation: string, a
       toY: coordinateArg(args, "toY") as number,
       button: firstText(args, ["button"]) as BrowserMouseButton | undefined,
       steps: coordinateArg(args, "steps") as number,
-      modifiers: modifierList(args)
+      modifiers: modifierList(args),
+      ...coordinateArgs("drag", args)
     })
   if (operation === "type") return adapter.type(tabId, { text: String(args.text ?? "") })
   if (operation === "key")
@@ -154,20 +165,26 @@ const registerBrowserHierarchy = (adapter: NativeBrowserAdapter, approve?: (deta
   vocabulary.registerParameter({ name: "height", type: "integer", description: "The emulated viewport height in CSS pixels.", constraints: "A positive integer bounded by the adapter." })
   vocabulary.registerParameter({ name: "reset", type: "boolean", description: "Return the tab to the host-controlled viewport instead of emulating one.", constraints: "True clears the device-metrics override; the other dimensions are then ignored." })
   vocabulary.registerParameter({ name: "steps", type: "integer", description: "Interpolated pointer moves between a drag's endpoints.", constraints: "A positive integer bounded by the adapter; absent means 5." })
+  // Coordinate space: Moriarty converts internally, so a model never performs the arithmetic.
+  vocabulary.registerParameter({ name: "coordinateSpace", type: "string", description: "The coordinate space x/y, or a drag's endpoints, are expressed in.", constraints: "css (the default: CSS viewport pixels) or image (pixels of the image the model was given). Moriarty converts between them; the model performs no arithmetic." })
+  vocabulary.registerParameter({ name: "captureHash", type: "string", description: "The content hash of the browser.screenshot capture a coordinate was derived from.", constraints: "The SHA-256 the screenshot result reports. A mismatch is reported as stale, never silently used." })
+  vocabulary.registerParameter({ name: "observationId", type: "string", description: "The recorded observation UUID of the screenshot a coordinate was derived from.", constraints: "Associated with the capture when the host wiring supplies one; reported as unverified otherwise." })
+  vocabulary.registerParameter({ name: "deliveredWidth", type: "integer", description: "The width in pixels of the image the model was actually given.", constraints: "A positive integer bounded by the adapter; needed when a delivery step rescaled the capture." })
+  vocabulary.registerParameter({ name: "deliveredHeight", type: "integer", description: "The height in pixels of the image the model was actually given.", constraints: "A positive integer bounded by the adapter." })
   vocabulary.registerNamespace({
     name: "browser",
     purpose: "Operate the native integrated browser tabs of the current editor window, including tabs the user opened and authenticated manually.",
-    manual: "Use browser.list(), browser.open(), browser.refresh(), browser.screenshot(), browser.close(), browser.click(), browser.move(), browser.scroll(), browser.drag(), browser.type(), browser.key() and browser.viewport(). Call browser.query(), browser.grep() and browser.man() for discovery. Coordinate system: every input coordinate is a CSS viewport pixel of the identified tab, never an image pixel of its screenshot; browser.screenshot() reports the measured image-to-CSS mapping (imageWidth/imageHeight, cssWidth/cssHeight, deviceScaleFactor, scroll offsets, pixelsPerCss and cssPerImage ratios), and a click coordinate must be derived from it rather than assumed equal to the pixels seen in the image.",
+    manual: "Use browser.list(), browser.open(), browser.refresh(), browser.screenshot(), browser.close(), browser.click(), browser.move(), browser.scroll(), browser.drag(), browser.type(), browser.key() and browser.viewport(). Call browser.query(), browser.grep() and browser.man() for discovery. Coordinate system: browser.screenshot() hands you an image; send that image's pixel position to an input operation with coordinateSpace image plus the captureHash it reports, and Moriarty converts it to CSS viewport coordinates internally, so you never perform the conversion arithmetic. Omitting coordinateSpace means the coordinates are CSS viewport pixels of the identified tab. When a delivery step rescaled the image, send deliveredWidth/deliveredHeight so the conversion refers to the image you were actually given, not the captured PNG. Every input result reports both the supplied and the resolved coordinates, the mapping source, and whether the mapping is stale.",
     methods: [
       { name: "list", purpose: "Discover the native browser tabs of this window, including manually opened ones.", parameters: [], resultType: "browser_tabs", manual: "browser.list() returns Moriarty-issued tab ids stable across navigation and refresh." },
       { name: "open", purpose: "Open a URL in a new native browser tab without replacing an existing one.", parameters: [{ name: "url", optional: false }], resultType: "browser_tab", manual: "browser.open({\"url\":\"https://…\"}) opens a new tab; it never displaces a user-owned tab." },
       { name: "refresh", purpose: "Reload a specifically identified browser tab through its CDP session.", parameters: [{ name: "tabId", optional: false }, { name: "waitMs", optional: true, type: "integer" }], resultType: "browser_refresh", manual: "browser.refresh({\"tabId\":\"bt-1\"}) reloads exactly that tab; the reload command path is unverified and unused." },
       { name: "screenshot", purpose: "Capture the rendered viewport of one specifically identified browser tab as image evidence.", parameters: [{ name: "tabId", optional: false }, { name: "pageId", optional: true }], resultType: "browser_image", manual: "browser.screenshot({\"tabId\":\"bt-1\"}) captures the viewport; the image travels as an image part, never as base64 text." },
       { name: "close", purpose: "Close exactly one identified browser tab.", parameters: [{ name: "tabId", optional: false }], resultType: "browser_close", manual: "browser.close({\"tabId\":\"bt-1\"}) closes the exact tab handle." },
-      { name: "click", purpose: "Dispatch single, double or repeated mouse clicks at CSS viewport coordinates of one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "x", optional: false }, { name: "y", optional: false }, { name: "button", optional: true, type: "string" }, { name: "clickCount", optional: true, type: "integer" }, { name: "modifiers", optional: true, type: "array" }], resultType: "browser_input", manual: "browser.click({\"tabId\":\"bt-1\",\"x\":320,\"y\":240}) moves the pointer, then dispatches one press/release pair per click; clickCount 2 is a double click. button is left, right or middle. x and y are CSS viewport coordinates: derive them from the capture's coordinates mapping, never from the pixels visible in the image. A press is released even when the sequence fails. This is a mutation and requires approval." },
-      { name: "move", purpose: "Move the pointer and hover at CSS viewport coordinates of one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "x", optional: false }, { name: "y", optional: false }, { name: "modifiers", optional: true, type: "array" }], resultType: "browser_input", manual: "browser.move({\"tabId\":\"bt-1\",\"x\":320,\"y\":240}) dispatches one mouseMoved and presses no button, so nothing is held." },
-      { name: "scroll", purpose: "Dispatch a wheel scroll over one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "x", optional: true, type: "integer" }, { name: "y", optional: true, type: "integer" }, { name: "deltaX", optional: true, type: "integer" }, { name: "deltaY", optional: true, type: "integer" }], resultType: "browser_input", manual: "browser.scroll({\"tabId\":\"bt-1\",\"deltaY\":600}) wheels at the centre of the measured CSS layout viewport; give x and y to scroll over a point. scrollPointSource reports whether that point was measured or supplied." },
-      { name: "drag", purpose: "Press at one CSS viewport coordinate, move to another in bounded steps, then release.", parameters: [{ name: "tabId", optional: false }, { name: "fromX", optional: false }, { name: "fromY", optional: false }, { name: "toX", optional: false }, { name: "toY", optional: false }, { name: "button", optional: true, type: "string" }, { name: "steps", optional: true, type: "integer" }, { name: "modifiers", optional: true, type: "array" }], resultType: "browser_input", manual: "browser.drag({\"tabId\":\"bt-1\",\"fromX\":100,\"fromY\":200,\"toX\":400,\"toY\":200}) presses at the start, moves in interpolated steps and releases at the end; the release happens even when the sequence fails, so no button is left held." },
+      { name: "click", purpose: "Dispatch single, double or repeated mouse clicks at coordinates of one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "x", optional: false }, { name: "y", optional: false }, { name: "button", optional: true, type: "string" }, { name: "clickCount", optional: true, type: "integer" }, { name: "modifiers", optional: true, type: "array" }, { name: "coordinateSpace", optional: true, type: "string" }, { name: "captureHash", optional: true, type: "string" }, { name: "observationId", optional: true, type: "string" }, { name: "deliveredWidth", optional: true, type: "integer" }, { name: "deliveredHeight", optional: true, type: "integer" }], resultType: "browser_input", manual: "browser.click({tabId, x, y}) moves the pointer, then dispatches one press/release pair per click; clickCount 2 is a double click. button is left, right or middle. Coordinates: omit coordinateSpace for CSS viewport pixels, or send coordinateSpace image with the pixel position as seen in the delivered screenshot plus captureHash, and Moriarty converts internally, so perform no arithmetic yourself. A press is released even when the sequence fails. This is a mutation and requires approval." },
+      { name: "move", purpose: "Move the pointer and hover at coordinates of one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "x", optional: false }, { name: "y", optional: false }, { name: "modifiers", optional: true, type: "array" }, { name: "coordinateSpace", optional: true, type: "string" }, { name: "captureHash", optional: true, type: "string" }, { name: "observationId", optional: true, type: "string" }, { name: "deliveredWidth", optional: true, type: "integer" }, { name: "deliveredHeight", optional: true, type: "integer" }], resultType: "browser_input", manual: "browser.move({tabId, x, y}) dispatches one mouseMoved and presses no button, so nothing is held. Coordinates follow the click convention: omit coordinateSpace for CSS viewport pixels, or send coordinateSpace image with a screenshot pixel position and Moriarty converts it internally." },
+      { name: "scroll", purpose: "Dispatch a wheel scroll over one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "x", optional: true, type: "integer" }, { name: "y", optional: true, type: "integer" }, { name: "deltaX", optional: true, type: "integer" }, { name: "deltaY", optional: true, type: "integer" }, { name: "coordinateSpace", optional: true, type: "string" }, { name: "captureHash", optional: true, type: "string" }, { name: "observationId", optional: true, type: "string" }, { name: "deliveredWidth", optional: true, type: "integer" }, { name: "deliveredHeight", optional: true, type: "integer" }], resultType: "browser_input", manual: "browser.scroll({tabId, deltaY}) wheels at the centre of the measured CSS layout viewport; give x and y to scroll over a point. scrollPointSource reports whether that point was measured or supplied. The conversion applies to the point, never to the delta: a wheel delta is a CSS viewport amount in either coordinate space." },
+      { name: "drag", purpose: "Press at one coordinate, move to another in bounded steps, then release.", parameters: [{ name: "tabId", optional: false }, { name: "fromX", optional: false }, { name: "fromY", optional: false }, { name: "toX", optional: false }, { name: "toY", optional: false }, { name: "button", optional: true, type: "string" }, { name: "steps", optional: true, type: "integer" }, { name: "modifiers", optional: true, type: "array" }, { name: "coordinateSpace", optional: true, type: "string" }, { name: "captureHash", optional: true, type: "string" }, { name: "observationId", optional: true, type: "string" }, { name: "deliveredWidth", optional: true, type: "integer" }, { name: "deliveredHeight", optional: true, type: "integer" }], resultType: "browser_input", manual: "browser.drag({tabId, fromX, fromY, toX, toY}) presses at the start, moves in interpolated steps and releases at the end; the release happens even when the sequence fails, so no button is left held. Both endpoints are in the same coordinate space and are converted internally; the result reports each endpoint's supplied and resolved coordinates." },
       { name: "type", purpose: "Insert text into the focused element of one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "text", optional: false }], resultType: "browser_input", manual: "browser.type({\"tabId\":\"bt-1\",\"text\":\"Example text\"}) uses Input.insertText: one bounded command that enters the text as entered, never a synthesised key sequence. Text above the bound is refused, not truncated." },
       { name: "key", purpose: "Press one key, or one key with modifier combinations, on one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "key", optional: false }, { name: "modifiers", optional: true, type: "array" }, { name: "text", optional: true }], resultType: "browser_input", manual: "browser.key({\"tabId\":\"bt-1\",\"key\":\"Enter\"}) dispatches keyDown then keyUp; browser.key({\"tabId\":\"bt-1\",\"key\":\"a\",\"modifiers\":[\"Ctrl\"]}) carries the CDP modifier bitmask and suppresses the character text, so the combination is not typed. text overrides the derived character." },
       { name: "viewport", purpose: "Query, configure or reset device-metrics viewport emulation for one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "width", optional: true, type: "integer" }, { name: "height", optional: true, type: "integer" }, { name: "deviceScaleFactor", optional: true }, { name: "reset", optional: true, type: "boolean" }], resultType: "browser_viewport", manual: "browser.viewport({\"tabId\":\"bt-1\"}) is a read: it reports the emulated and live CSS viewport. browser.viewport({\"tabId\":\"bt-1\",\"width\":1080,\"height\":1920,\"deviceScaleFactor\":1}) applies Emulation.setDeviceMetricsOverride to that tab only; the visible editor's dimensions are unchanged and no other tab is touched. browser.viewport({\"tabId\":\"bt-1\",\"reset\":true}) clears the override. Configuration and reset are mutations." },
@@ -243,8 +260,8 @@ const registerBrowserHierarchy = (adapter: NativeBrowserAdapter, approve?: (deta
   vocabulary.registerResult({ type: "browser_tabs", fields: ["tabs"], operations: ["query", "grep", "man"], manual: "The window's browser tabs with Moriarty-issued ids." })
   vocabulary.registerResult({ type: "browser_tab", fields: ["id", "url", "title", "mode"], operations: ["query", "grep", "man"], manual: "One opened browser tab." })
   vocabulary.registerResult({ type: "browser_refresh", fields: ["id", "url", "mode", "settledMs", "responded"], operations: ["query", "grep", "man"], manual: "One reloaded browser tab." })
-  vocabulary.registerResult({ type: "browser_image", fields: ["contentHash", "byteLength", "mimeType", "mode", "tabId", "url", "coordinates"], operations: ["query", "grep", "man"], manual: "One captured viewport image, addressed by content hash; the bytes travel as an image part. `coordinates` carries the measured image-pixel to CSS-viewport mapping every input coordinate must be derived from." })
-  vocabulary.registerResult({ type: "browser_input", fields: ["tabId", "mode", "events"], operations: ["query", "grep", "man"], manual: "One dispatched browser input sequence: the CDP events sent in order, the coordinates they carried and whether a recorded emulation was re-applied." })
+  vocabulary.registerResult({ type: "browser_image", fields: ["contentHash", "byteLength", "mimeType", "mode", "tabId", "url", "coordinates", "imageSpace", "captureHash"], operations: ["query", "grep", "man"], manual: "One captured viewport image, addressed by content hash; the bytes travel as an image part. coordinates carries the measured pixel-to-CSS mapping, imageSpace the pixel dimensions of the image the model was given, and captureHash the identity an input coordinate cites: send that image's pixel position with coordinateSpace image and this hash, and Moriarty converts it internally." })
+  vocabulary.registerResult({ type: "browser_input", fields: ["tabId", "mode", "events", "coordinates", "dragStart", "dragStartCoordinates", "scrollPointSource"], operations: ["query", "grep", "man"], manual: "One dispatched browser input sequence: the CDP events sent in order and coordinates, which reports the supplied space and values, the resolved CSS viewport values dispatched, the mapping source (css, measured_point, measured_capture or configured_fallback) and any stale geometry." })
   vocabulary.registerResult({ type: "browser_viewport", fields: ["tabId", "emulated", "mode"], operations: ["query", "grep", "man"], manual: "One tab's viewport state: emulated dimensions and device scale factor when emulation is applied, and the live CSS viewport the host reports." })
   vocabulary.registerResult({ type: "browser_close", fields: ["id", "closed", "mode"], operations: ["query", "grep", "man"], manual: "One closed browser tab." })
 }
@@ -276,7 +293,16 @@ const imageResult = (captured: { image: BrowserImage; mode: string; tabId: strin
       // where in the image to click, and must never assume the two spaces are identical.
       coordinates: captured.image.geometry ?? null,
       coordinateNote: captured.image.geometry?.note ?? "This capture reports no measured pixel-to-CSS mapping; derive no click coordinate from its pixels.",
-      note: "The image was captured and travels as an image part beside this result, never as base64 text. Input coordinates are CSS viewport pixels: convert an image pixel with coordinates.cssPerImageX and coordinates.cssPerImageY."
+      // The image space the model was actually given, and the identity an input coordinate cites.
+      imageSpace: {
+        width: captured.image.deliveredWidth ?? captured.image.geometry?.imageWidth ?? null,
+        height: captured.image.deliveredHeight ?? captured.image.geometry?.imageHeight ?? null,
+        basis: captured.image.deliveredResize ?? "the delivered size is unmeasured; no resize is assumed"
+      },
+      captureHash: captured.image.contentHash,
+      // The model sends image pixels; Moriarty does the conversion. No arithmetic is delegated.
+      howToTarget: "Send the pixel position you see in this image with coordinateSpace image and captureHash set to this result's captureHash. Moriarty resolves it to CSS viewport coordinates internally. Do not compute the conversion yourself, and never assume image pixels equal input coordinates.",
+      note: "The image was captured and travels as an image part beside this result, never as base64 text. Input coordinates default to CSS viewport pixels; a screenshot pixel position is sent with coordinateSpace image and converted internally from the mapping of this capture."
     }
   }),
   summary,
@@ -392,8 +418,8 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
 
   return {
     name: "browser",
-    description: "Operate the native integrated browser tabs of this editor window: discover tabs the user opened and authenticated, open, refresh, screenshot and close specifically identified tabs, and dispatch mouse, keyboard, scroll, drag, text and viewport control to them. Use browser.list(), browser.open({\"url\":…}), browser.refresh({\"tabId\":…}), browser.screenshot({\"tabId\":…}), browser.click({\"tabId\":…,\"x\":…,\"y\":…}), browser.type({\"tabId\":…,\"text\":…}), browser.viewport({\"tabId\":…}) or dotted hierarchical expressions.",
-    guidance: "Use browser.list() first to discover tab ids. Screenshots return image evidence as an image part with a content hash and a measured coordinates mapping, never as base64 text. Every input coordinate is a CSS viewport pixel: convert an image pixel with coordinates.cssPerImageX and coordinates.cssPerImageY rather than assuming screenshot pixels equal input coordinates. Input operations (click, move, scroll, drag, type, key) and viewport configuration are mutations and require approval; list, screenshot and a viewport query are reads.",
+    description: "Operate the native integrated browser tabs of this editor window: discover tabs the user opened and authenticated, open, refresh, screenshot and close specifically identified tabs, and dispatch mouse, keyboard, scroll, drag, text and viewport control to them. Use browser.list(), browser.open({url}), browser.refresh({tabId}), browser.screenshot({tabId}), browser.click({tabId, x, y}), browser.type({tabId, text}), browser.viewport({tabId}) or dotted hierarchical expressions.",
+    guidance: "Use browser.list() first to discover tab ids. Screenshots return image evidence as an image part with a content hash and a measured coordinates mapping, never as base64 text. To target something you see, send that image's pixel position with coordinateSpace image and the captureHash from the screenshot result: Moriarty converts image pixels to CSS viewport coordinates internally, so perform no coordinate arithmetic yourself. Omitting coordinateSpace means CSS viewport pixels. Input operations (click, move, scroll, drag, type, key) and viewport configuration are mutations and require approval; list, screenshot and a viewport query are reads.",
     parameters: [
       { name: "operation", description: "One of list, open, refresh, screenshot, close, click, move, scroll, drag, type, key, viewport, query, grep, man.", type: "string", optional: true },
       { name: "url", description: "The URL browser.open opens in a new native tab.", type: "string", optional: true },
@@ -418,6 +444,11 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
       { name: "deviceScaleFactor", description: "Device pixel ratio a viewport emulation applies; fractional values such as 1.5 are accepted.", type: "integer", optional: true },
       { name: "reset", description: "Return the tab to the host-controlled viewport.", type: "boolean", optional: true },
       { name: "steps", description: "Interpolated pointer moves between a drag's endpoints.", type: "integer", optional: true },
+      { name: "coordinateSpace", description: "The coordinate space x/y or a drag's endpoints are expressed in: css (default) or image for screenshot pixels. Moriarty converts internally.", type: "string", optional: true },
+      { name: "captureHash", description: "The content hash of the browser.screenshot capture the coordinates were derived from.", type: "string", optional: true },
+      { name: "observationId", description: "The recorded observation UUID of the screenshot the coordinates were derived from.", type: "string", optional: true },
+      { name: "deliveredWidth", description: "The width in pixels of the image the model was actually given.", type: "integer", optional: true },
+      { name: "deliveredHeight", description: "The height in pixels of the image the model was actually given.", type: "integer", optional: true },
       { name: "expression", description: "A safe dotted hierarchical invocation, for example browser.list() or browser.screenshot({\"tabId\":\"bt-1\"}).", type: "string", optional: true }
     ],
     schema: {
@@ -446,6 +477,11 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
         deviceScaleFactor: { type: "number", description: "Device pixel ratio for viewport emulation." },
         reset: { type: "boolean", description: "Return to the host-controlled viewport." },
         steps: { type: "integer", description: "Interpolated drag moves." },
+        coordinateSpace: { type: "string", description: "css (default, CSS viewport pixels) or image (pixels of the delivered image)." },
+        captureHash: { type: "string", description: "Content hash of the screenshot capture a coordinate came from." },
+        observationId: { type: "string", description: "Recorded observation UUID of the screenshot a coordinate came from." },
+        deliveredWidth: { type: "integer", description: "Width in pixels of the image actually delivered to the model." },
+        deliveredHeight: { type: "integer", description: "Height in pixels of the image actually delivered to the model." },
         expression: { type: "string", description: "A registered dotted invocation expression." }
       }
     },
