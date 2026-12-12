@@ -459,24 +459,49 @@ demonstrated on real application interaction and was not redesigned.
 
 ---
 
-## 10. Planned interactive calibration control (documented, NOT implemented)
+## 10. Native browser calibration (roadmap — designed, NOT implemented)
 
-A future control in Moriarty's UI that guides the model through calibration. It is **not** implemented
-in this assignment; it is recorded here so the coordinate work has a stated endpoint.
+Calibration is on the implementation roadmap as a **discoverable hierarchical browser method**, not exclusively a UI feature.
 
-Intended behaviour:
+**Authoritative plan:** `docs/Moriarty_Native_Browser_Calibration_Implementation_Plan.md` (design and staged implementation plan). Nothing in it has been implemented; the section below is the roadmap summary and constraint set.
 
-1. Open the bundled calibration page in a specifically identified tab (the fixture-page pattern: marked
-   targets, a text field, scrollable content and a drag target, no network access).
-2. Dispatch clicks at known CSS coordinates onto marked targets through the existing CDP input path.
-3. Record which target each click actually hit and the offset from the intended point, per axis.
-4. Measure the delivered image size against the CSS viewport and derive the appropriate scaling factor,
-   recording the measured DPR and viewport alongside it.
-5. Offer the derived factor for `moriarty.browser.coordinateScaleFactor` (machine scope), stating the
-   direction of the ratio and what was measured, so the maintainer chooses rather than the model guessing.
+### 10.1 Method contract (planned)
 
-Boundaries: no workbench modification, no offscreen-rendering forcing, no OS-level input injection, no
-external server, and the model is guided through the calibration rather than driven by it. Every step
-targets the identified tab only and preserves authentication and tab identity.
+- `browser.calibrate({tabId})` — diagnostic only; measures targeting accuracy and needs no approval.
+- `browser.calibrate({tabId, apply:true})` — promotes a **validated** mapping to that tab; a mutation, so it goes through the approval wiring.
+- `browser.calibrate({tabId, inspect:true})` — reads the stored mapping, its geometry signature and validity.
+- `browser.calibrate({tabId, reset:true})` — drops that tab's calibration mapping.
+
+Registered additively on the existing `moriartyHierarchy` namespace with a `browser_calibration` result contract, so `query`, `grep` and `man` discovery works on it. The model can invoke it itself when it recognises inaccurate visual targeting, unavailable coordinate measurements or inconsistent interaction results.
+
+### 10.2 What is measured, and how
+
+Three accuracy classes, measured separately and never conflated:
+
+1. **CDP input accuracy** — dispatched CSS coordinate versus what the page's telemetry observed. Deterministic; a residual here is a transport problem, not a mapping problem.
+2. **Screenshot-to-CSS transformation accuracy** — delivered image pixels versus CSS viewport, per axis with positional offsets. Deterministic; this is what calibration corrects.
+3. **Model visual targeting accuracy** — whether the coordinate the model chose from the image lands on the intended visual target. Scored deterministically by hit test; the model only supplies candidates.
+
+Measurement prefers determinism over model arithmetic. Scaling is measured and validated **independently per axis**, including offsets, and anisotropy is reported rather than averaged into one number.
+
+### 10.3 Isolated tab and mandatory context isolation
+
+Calibration runs in a tab Moriarty opened for itself: it never navigates, clicks or displaces a user-owned tab, and preserves authentication and tab identity.
+
+**Context isolation is a mandatory architectural requirement, enforced as an explicit execution boundary — not an instruction asking the model to forget.** The parent operation is suspended at the tool boundary; calibration runs as a detached execution unit with its own operation identity and its own minimal inference sub-context. Calibration screenshots, intermediate tool calls, speculative reasoning, failed targeting attempts and obsolete coordinate transformations must not enter the parent conversation, parent summaries, compaction, operational-state reconstruction or automatic retrieval. Bounds apply to inference requests, duration and retries; recursive calibration is refused; cancellation and failure must not corrupt the parent operation or replace the last validated mapping; and the parent resumes without invalidating its provider context cache.
+
+The authoritative coordinate transformation stays in the browser subsystem, never in conversational memory. Only a compact structured result returns to the parent.
+
+### 10.4 Settings, evidence and invalidation
+
+- Calibration **never writes** `moriarty.browser.coordinateScaleFactor`. It may only propose the measured factor, stating the direction of the ratio, for the maintainer to choose.
+- Calibration evidence is retained separately in the existing evidence system with its own operation and observation identities.
+- A mapping is invalidated when viewport, zoom, DPR, emulation or image-delivery geometry changes, and revalidated by a bounded re-run. A failed revalidation never replaces the last validated mapping.
+
+### 10.5 The future UI control
+
+The planned UI control must invoke this same implementation — the same handler, result contract and evidence recording — and introduces no separate calibration subsystem. It is documented, not implemented.
+
+Boundaries unchanged from Stage 2: no workbench modification, no forced offscreen rendering, no OS-level input injection, no external server, no live equipment controls in automated tests, and simulated protocol tests are never presented as VSCodium runtime verification.
 
 **Stopped for maintainer acceptance before merging.**
