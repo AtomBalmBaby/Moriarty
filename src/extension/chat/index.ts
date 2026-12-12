@@ -66,7 +66,7 @@ import { type CommandConfigSource,createCommandConfigSource, DEFAULT_COMMAND_CON
 import { CommandEvidenceAdapter } from "../command/evidence-adapter"
 import { storeEvidenceWriter } from "../command/evidence-writer"
 import { ManagedExecutionEngine } from "../command/managed-execution"
-import { OperationContextDiagnostics, type ContextDiagnosticsSink } from "../context/diagnostics"
+import { type ContextDiagnosticsSink,OperationContextDiagnostics } from "../context/diagnostics"
 import { project } from "../context/projector"
 import { readProjectorSettings } from "../context/settings"
 import { diagnosticCategoryEnabled, diagnosticEvent, setDiagnosticStorageDirectory } from "../diagnostics"
@@ -683,7 +683,8 @@ export class Chat extends Base
         })
         // The cumulative context report for this operation, however it ends: completed, failed, cancelled or paused.
         const diagnostics = this._contextDiagnostics
-        if (diagnostics !== undefined && diagnostics.operationId === operationId) {
+        if (diagnostics !== undefined && diagnostics.operationId === operationId)
+{
           diagnostics.finish(paused ? "paused" : outcome)
           if (this.contextStatsEnabled()) logger.info(formatOperationStatistics(diagnostics.statistics()))
         }
@@ -2284,9 +2285,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
   }
 
   /** The accumulator for one operation: continuations keep theirs, a new operation replaces it. */
-  private contextDiagnosticsFor(operationId: string | undefined): OperationContextDiagnostics | undefined {
+  private contextDiagnosticsFor(operationId: string | undefined): OperationContextDiagnostics | undefined
+{
     if (operationId === undefined) return undefined
-    if (this._contextDiagnostics === undefined || this._contextDiagnostics.operationId !== operationId) {
+    if (this._contextDiagnostics === undefined || this._contextDiagnostics.operationId !== operationId)
+{
       this._contextDiagnostics = new OperationContextDiagnostics(operationId)
     }
     return this._contextDiagnostics
@@ -2296,16 +2299,19 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
    * What the tool loop hands the accumulator: counts, durations and identities only - never prompt content -
    * so diagnostics can never consume model context, and the stats flag gates rendering, never the behaviour.
    */
-  private contextDiagnosticsSink(operationId: string | undefined): ContextDiagnosticsSink | undefined {
+  private contextDiagnosticsSink(operationId: string | undefined): ContextDiagnosticsSink | undefined
+{
     const diagnostics = this.contextDiagnosticsFor(operationId)
     if (diagnostics === undefined) return undefined
     return {
-      recordCompaction: (record) => {
+      recordCompaction: (record) =>
+{
         diagnostics.recordCompaction(record)
         const recorded = diagnostics.recentCompactions()
         if (this.contextStatsEnabled() && recorded.length > 0) logger.info(formatCompactionDecision(recorded[recorded.length - 1]))
       },
-      recordRequestPerformance: (record) => {
+      recordRequestPerformance: (record) =>
+{
         diagnostics.recordRequestPerformance(record)
         if (this.contextStatsEnabled()) logger.debug(formatInferencePerformance(record))
       },
@@ -2363,7 +2369,27 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         minToolArgumentRepeatedUnits: this.config.get<number>("repetition.minToolArgumentRepeatedUnits", 10),
         minWordRepetitions: this.config.get<number>("repetition.minWordRepetitions", 12),
         minRepeatedChars: this.config.get<number>("repetition.minRepeatedChars", 40),
-        maxRecoveryAttempts: this.config.get<number>("repetition.maxRecoveryAttempts", 2)
+        maxRecoveryAttempts: this.config.get<number>("repetition.maxRecoveryAttempts", 2),
+        fuzzyEnabled: this.config.get<boolean>("repetition.fuzzyEnabled", true),
+        discourseEnabled: this.config.get<boolean>("repetition.discourseEnabled", true),
+        compressionEnabled: this.config.get<boolean>("repetition.compressionEnabled", false),
+        sensitivity: this.config.get<"low" | "medium" | "high">("repetition.sensitivity", "medium"),
+        fuzzySimilarityThreshold: this.config.get<number>("repetition.fuzzySimilarityThreshold", 0.75),
+        minFuzzyOccurrences: this.config.get<number>("repetition.minFuzzyOccurrences", 3),
+        minDiscourseOccurrences: this.config.get<number>("repetition.minDiscourseOccurrences", 3),
+        recoveryInstruction: this.config.get<string>("repetition.recoveryInstruction", "Stop thinking about it and just do it already!"),
+        automaticRecoveryEnabled: this.config.get<boolean>("repetition.automaticRecoveryEnabled", true),
+        recoveryReasoningBudgetTokens: this.config.get<number>("repetition.recoveryReasoningBudgetTokens", 0) || undefined,
+        recoveryTemperature: (() =>
+{
+          const value = this.config.get<number>("repetition.recoveryTemperature", -1)
+          return value >= 0 ? value : undefined
+        })(),
+        recoveryPresencePenalty: (() =>
+{
+          const value = this.config.get<number>("repetition.recoveryPresencePenalty", -999)
+          return value >= -2 && value <= 2 ? value : undefined
+        })()
       }),
       onRepetition: (report) => 
 {

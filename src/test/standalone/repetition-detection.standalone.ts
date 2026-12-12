@@ -251,3 +251,32 @@ test("a tool result full of repetition is not analysed", async () =>
   assert.ok(result.text.endsWith("done"), "the reply finished normally")
   assert.equal(reports.length, 0, "retrieved content is not the model's own generation")
 })
+
+test("paraphrased production intention loop is detected as fuzzy reasoning repetition", () =>
+{
+  const watch = detector({
+    ...thresholds(),
+    fuzzyEnabled: true,
+    fuzzySimilarityThreshold: 0.6,
+    minFuzzyOccurrences: 3
+  })
+  const loop = [
+    "I'll start by verifying the current repository state and setting up the task plan.",
+    "I'll set up the task plan and verify the current repository state before committing the documentation changes.",
+    "I'll start by checking the current repository state and verifying the documentation modifications.",
+    "I'll verify the current repository state before committing the documentation changes.",
+    "I'll set up the task plan and verify the current repository state before committing the documentation changes.",
+    "Let me start by setting up the task plan and checking the current repository state."
+  ]
+  let found
+  for (const sentence of loop)
+{
+    found = watch.feed("reasoning", `${sentence}\n`)
+    if (found) break
+  }
+  assert.ok(found, "the paraphrased loop was detected")
+  assert.equal(found?.channel, "reasoning")
+  assert.equal(found?.category, "fuzzy")
+  assert.ok((found?.confidence ?? 0) >= 0.6)
+  assert.ok((found?.onsetChars ?? 0) >= 0)
+})

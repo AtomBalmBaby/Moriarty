@@ -36,6 +36,18 @@ export interface RepetitionConfig {
   minRepeatedChars: number
   /** Continuations the loop may retry before it stops and reports. */
   maxRecoveryAttempts: number
+  fuzzyEnabled: boolean
+  discourseEnabled: boolean
+  compressionEnabled: boolean
+  sensitivity: "low" | "medium" | "high"
+  fuzzySimilarityThreshold: number
+  minFuzzyOccurrences: number
+  minDiscourseOccurrences: number
+  recoveryInstruction: string
+  automaticRecoveryEnabled: boolean
+  recoveryReasoningBudgetTokens?: number
+  recoveryTemperature?: number
+  recoveryPresencePenalty?: number
 }
 
 export const DEFAULT_REPETITION_CONFIG: RepetitionConfig = {
@@ -49,10 +61,19 @@ export const DEFAULT_REPETITION_CONFIG: RepetitionConfig = {
   maxWordWindow: 256,
   maxBlockPeriod: 512,
   minRepeatedChars: 40,
-  maxRecoveryAttempts: 2
+  maxRecoveryAttempts: 2,
+  fuzzyEnabled: true,
+  discourseEnabled: true,
+  compressionEnabled: false,
+  sensitivity: "medium",
+  fuzzySimilarityThreshold: 0.75,
+  minFuzzyOccurrences: 3,
+  minDiscourseOccurrences: 3,
+  recoveryInstruction: "Stop thinking about it and just do it already!",
+  automaticRecoveryEnabled: true
 }
 
-/** The `twinny.repetition*` settings, clamped to usable values. */
+/** `twinny.repetition*` settings, clamped to usable values. */
 export const repetitionConfigFrom = (settings: {
   enabled?: boolean
   maxWindowChars?: number
@@ -62,15 +83,34 @@ export const repetitionConfigFrom = (settings: {
   minWordRepetitions?: number
   minRepeatedChars?: number
   maxRecoveryAttempts?: number
-}): RepetitionConfig => 
+  fuzzyEnabled?: boolean
+  discourseEnabled?: boolean
+  compressionEnabled?: boolean
+  sensitivity?: "low" | "medium" | "high"
+  fuzzySimilarityThreshold?: number
+  minFuzzyOccurrences?: number
+  minDiscourseOccurrences?: number
+  recoveryInstruction?: string
+  automaticRecoveryEnabled?: boolean
+  recoveryReasoningBudgetTokens?: number
+  recoveryTemperature?: number
+  recoveryPresencePenalty?: number
+}): RepetitionConfig =>
 {
   const whole = (value: number | undefined, fallback: number, maximum: number): number =>
     typeof value === "number" && Number.isSafeInteger(value) && value > 0
       ? Math.min(maximum, value)
       : fallback
-  /** Zero is a real answer here: no recovery attempts at all. */
   const attempts = (value: number | undefined): number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 16 ? value : DEFAULT_REPETITION_CONFIG.maxRecoveryAttempts
+  const threshold = (value: number | undefined): number =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1
+      ? value
+      : DEFAULT_REPETITION_CONFIG.fuzzySimilarityThreshold
+  const budget = (value: number | undefined): number | undefined =>
+    typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 65536 ? value : undefined
+  const sampling = (value: number | undefined, minimum: number, maximum: number): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) && value >= minimum && value <= maximum ? value : undefined
   return {
     enabled: settings.enabled ?? DEFAULT_REPETITION_CONFIG.enabled,
     maxWindowChars: whole(settings.maxWindowChars, DEFAULT_REPETITION_CONFIG.maxWindowChars, 65536),
@@ -82,7 +122,21 @@ export const repetitionConfigFrom = (settings: {
     maxWordWindow: DEFAULT_REPETITION_CONFIG.maxWordWindow,
     maxBlockPeriod: DEFAULT_REPETITION_CONFIG.maxBlockPeriod,
     minRepeatedChars: whole(settings.minRepeatedChars, DEFAULT_REPETITION_CONFIG.minRepeatedChars, 16384),
-    maxRecoveryAttempts: attempts(settings.maxRecoveryAttempts)
+    maxRecoveryAttempts: attempts(settings.maxRecoveryAttempts),
+    fuzzyEnabled: settings.fuzzyEnabled ?? DEFAULT_REPETITION_CONFIG.fuzzyEnabled,
+    discourseEnabled: settings.discourseEnabled ?? DEFAULT_REPETITION_CONFIG.discourseEnabled,
+    compressionEnabled: settings.compressionEnabled ?? false,
+    sensitivity: settings.sensitivity ?? DEFAULT_REPETITION_CONFIG.sensitivity,
+    fuzzySimilarityThreshold: threshold(settings.fuzzySimilarityThreshold),
+    minFuzzyOccurrences: whole(settings.minFuzzyOccurrences, DEFAULT_REPETITION_CONFIG.minFuzzyOccurrences, 4096),
+    minDiscourseOccurrences: whole(settings.minDiscourseOccurrences, DEFAULT_REPETITION_CONFIG.minDiscourseOccurrences, 4096),
+    recoveryInstruction: typeof settings.recoveryInstruction === "string" && settings.recoveryInstruction.trim().length > 0
+      ? settings.recoveryInstruction.trim().slice(0, 4000)
+      : DEFAULT_REPETITION_CONFIG.recoveryInstruction,
+    automaticRecoveryEnabled: settings.automaticRecoveryEnabled ?? DEFAULT_REPETITION_CONFIG.automaticRecoveryEnabled,
+    recoveryReasoningBudgetTokens: budget(settings.recoveryReasoningBudgetTokens),
+    recoveryTemperature: sampling(settings.recoveryTemperature, 0, 2),
+    recoveryPresencePenalty: sampling(settings.recoveryPresencePenalty, -2, 2)
   }
 }
 
@@ -92,6 +146,8 @@ export type RepetitionPattern =
   | "repeated-word"
   | "repeated-phrase"
   | "repeated-block"
+  | "fuzzy-sentence"
+  | "discourse-pivot"
 
 export interface RepetitionDetection {
   channel: RepetitionChannel
@@ -99,8 +155,15 @@ export interface RepetitionDetection {
   repeatedChars: number
   unitLength: number
   repetitions: number
-  /** A bounded sample of what repeated, for the diagnostic record. */
+  /** Bounded sample of what repeated, for the diagnostic record. */
   evidence: string
+  category?: "exact" | "fuzzy" | "discourse"
+  severity?: "low" | "medium" | "high"
+  confidence?: number
+  onsetChars?: number
+  spanStartChars?: number
+  spanEndChars?: number
+  measurements?: Record<string, number | string>
 }
 
 export interface RepetitionMetrics {
@@ -142,9 +205,13 @@ const emptyCounts = (): Record<RepetitionChannel, number> => ({
 
 const sample = (text: string): string => text.slice(0, 160)
 
-export interface RepetitionReport {
+export interface RepetitionReport
+{
   detection?: RepetitionDetection
   metrics?: RepetitionMetrics
+  quarantine?: RepetitionQuarantine
+  recoveryInstruction?: string
+  temporaryAdjustments?: { reasoningBudgetTokens?: number; temperature?: number; presencePenalty?: number }
   /** Which recovery attempt this was, counted from 1. */
   attempt: number
   maxAttempts: number
@@ -157,26 +224,29 @@ export interface RepetitionReport {
 }
 
 
-export class IncrementalRepetitionDetector 
+export class IncrementalRepetitionDetector
 {
   private readonly window = new Map<RepetitionChannel, string>()
   private readonly units = new Map<RepetitionChannel, Map<number, UnitState>>()
   private readonly words = new Map<RepetitionChannel, string[]>()
   private readonly wordRuns = new Map<RepetitionChannel, Map<number, WordState>>()
+  private readonly reasoningSentences: Array<{ text: string; words: string[]; start: number }> = []
+  private reasoningPending = ""
+  private reasoningPendingStart = 0
+  private discoursePivots = 0
   private readonly counts = emptyCounts()
   private feeds = 0
   private unitsCompared = 0
   private readonly startedAt = Date.now()
 
-  constructor(private readonly config: RepetitionConfig = DEFAULT_REPETITION_CONFIG) 
+  constructor(private readonly config: RepetitionConfig = DEFAULT_REPETITION_CONFIG)
 {}
 
   /** Looks only at what this feed added. */
-  feed(channel: RepetitionChannel, text: string): RepetitionDetection | undefined 
+  feed(channel: RepetitionChannel, text: string): RepetitionDetection | undefined
 {
     if (!this.config.enabled || !text) return undefined
-    // Tool arguments are executable payloads, not prose. Their legitimate
-    // repeated syntax (for example SQL placeholders) must not abort generation.
+    // Tool arguments are executable payloads, not prose.
     if (channel === "tool-arguments") return undefined
     this.feeds++
     this.counts[channel] += text.length
@@ -187,10 +257,24 @@ export class IncrementalRepetitionDetector
       ? current.slice(-this.config.maxWindowChars)
       : current)
 
-    const found =
+    const exact =
       this.checkUnits(channel, normalized) ??
       this.checkWords(channel, normalized)
-    return found
+    if (exact)
+{
+      const spanStart = Math.max(0, (this.window.get(channel)?.length ?? 0) - exact.repeatedChars)
+      return {
+        ...exact,
+        category: "exact",
+        severity: exact.repetitions >= this.config.minRepeatedUnits * 2 ? "high" : "medium",
+        confidence: 1,
+        onsetChars: spanStart,
+        spanStartChars: spanStart,
+        spanEndChars: this.window.get(channel)?.length ?? spanStart + exact.repeatedChars
+      }
+    }
+    if (channel === "reasoning") return this.checkReasoning(normalized)
+    return undefined
 }
 
   metrics(): RepetitionMetrics 
@@ -211,6 +295,136 @@ export class IncrementalRepetitionDetector
   seen(channel: RepetitionChannel): string 
 {
     return this.window.get(channel) ?? ""
+  }
+  /**
+   * Splits reasoning incrementally, compares bounded recent normalized units,
+   * and preserves the likely first repeated unit as the quarantine onset.
+   */
+  private checkReasoning(text: string): RepetitionDetection | undefined
+{
+    if (!this.config.fuzzyEnabled) return undefined
+    this.reasoningPending += text
+    const parts = this.reasoningPending.split(/(?:\r?\n+|[.!?](?:[\"')\]}]+)?(?:\s+|$))/)
+    if (parts.length > 1)
+{
+      const remainder = parts.pop() ?? ""
+      for (const raw of parts)
+{
+        const unit = raw.trim()
+        if (unit) this.addReasoningSentence(unit)
+      }
+      this.reasoningPending = remainder
+    }
+    else if (this.reasoningPending.length >= 160 && /\s/.test(text) && !/[.!?]\s*$/.test(text))
+{
+      this.addReasoningSentence(this.reasoningPending.trim())
+      this.reasoningPending = ""
+    }
+    if (this.reasoningSentences.length > 32) this.reasoningSentences.splice(0, this.reasoningSentences.length - 32)
+
+    const threshold = this.config.fuzzySimilarityThreshold ?? 0.75
+    const minimum = this.config.minFuzzyOccurrences ?? 3
+    let bestSimilarity = 0
+    let firstMatch = -1
+    let matching = 0
+    for (let index = 1; index < this.reasoningSentences.length; index++)
+{
+      const current = this.reasoningSentences[index]
+      let closest = 0
+      for (let earlier = 0; earlier < index; earlier++)
+{
+        const similarity = this.sentenceSimilarity(this.reasoningSentences[earlier], current)
+        closest = Math.max(closest, similarity)
+      }
+      if (closest >= threshold)
+{
+        matching++
+        bestSimilarity = Math.max(bestSimilarity, closest)
+        if (firstMatch < 0) firstMatch = index
+      }
+    }
+    if (matching + 1 >= minimum)
+{
+      const onset = this.reasoningSentences[firstMatch]?.start ?? 0
+      const spanEnd = this.reasoningSentences[this.reasoningSentences.length - 1]?.start
+        + this.reasoningSentences[this.reasoningSentences.length - 1]?.text.length
+      return {
+        channel: "reasoning",
+        category: "fuzzy",
+        pattern: "fuzzy-sentence",
+        repeatedChars: Math.max(0, spanEnd - onset),
+        unitLength: this.reasoningSentences[this.reasoningSentences.length - 1]?.text.length ?? 0,
+        repetitions: matching + 1,
+        evidence: sample(this.reasoningSentences[firstMatch]?.text ?? ""),
+        severity: matching + 1 >= minimum + 2 ? "high" : "medium",
+        confidence: Math.min(1, bestSimilarity),
+        onsetChars: onset,
+        spanStartChars: onset,
+        spanEndChars: spanEnd,
+        measurements: { similarity: bestSimilarity, recentUnits: this.reasoningSentences.length }
+      }
+    }
+
+    if (this.config.discourseEnabled !== false && this.discoursePivots >= (this.config.minDiscourseOccurrences ?? 3) && matching >= 2)
+{
+      const onset = this.reasoningSentences[0]?.start ?? 0
+      return {
+        channel: "reasoning",
+        category: "discourse",
+        pattern: "discourse-pivot",
+        repeatedChars: this.reasoningSentences.reduce((sum, unit) => sum + unit.text.length, 0),
+        unitLength: 0,
+        repetitions: this.discoursePivots,
+        evidence: "Repeated discourse pivots with no productive progression",
+        severity: "medium",
+        confidence: Math.min(1, 0.5 + matching * 0.15),
+        onsetChars: onset,
+        spanStartChars: onset,
+        spanEndChars: this.window.get("reasoning")?.length ?? 0,
+        measurements: { pivots: this.discoursePivots, similarUnits: matching }
+      }
+    }
+    return undefined
+}
+
+  private addReasoningSentence(raw: string): void
+  {
+    const text = raw.replace(/\s+/g, " ").trim()
+    if (text.length < 12) return
+    // A numeric run or short line counter is handled by the exact-periodicity
+    // mechanisms, not as natural-language similarity. This prevents fixtures
+    // such as line-1, line-2, line-3 from becoming fuzzy false positives.
+    if (/\b(?:line|item|step)\s*\d+\b/i.test(text)) return
+    const normalized = text.toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, "")
+      .replace(/\s+/g, " ")
+      .trim()
+    if (!normalized) return
+    const stopWords = new Set(["a", "an", "the", "i", "ill", "me", "let", "to", "of", "for", "by", "with", "and", "or", "is", "it", "that", "this", "my", "we", "should", "will", "already", "before", "then", "now", "start", "set", "up", "checking", "check", "verify", "verifying", "committing", "documentation", "changes", "modifications"])
+    const words = normalized.split(" ").filter((word) => word.length > 1 && !stopWords.has(word))
+    if (words.length < 3) return
+    const start = Math.max(0, (this.window.get("reasoning")?.length ?? 0) - text.length)
+    this.reasoningSentences.push({ text, words, start })
+    if (/\b(?:actually|wait|hold on|let me reconsider|alternatively|i['’]ll start by|let me check|i need to verify)\b/i.test(normalized)) this.discoursePivots++
+  }
+
+  private sentenceSimilarity(left: { words: string[] }, right: { words: string[] }): number
+  {
+    const leftSet = new Set(left.words)
+    const rightSet = new Set(right.words)
+    if (!leftSet.size || !rightSet.size) return 0
+    let intersection = 0
+    for (const word of leftSet) if (rightSet.has(word)) intersection++
+    const union = leftSet.size + rightSet.size - intersection
+    const jaccard = intersection / union
+    const leftCounts = new Map<string, number>()
+    const rightCounts = new Map<string, number>()
+    for (const word of left.words) leftCounts.set(word, (leftCounts.get(word) ?? 0) + 1)
+    for (const word of right.words) rightCounts.set(word, (rightCounts.get(word) ?? 0) + 1)
+    let multisetIntersection = 0
+    for (const [word, count] of leftCounts) multisetIntersection += Math.min(count, rightCounts.get(word) ?? 0)
+    const multiset = (2 * multisetIntersection) / (left.words.length + right.words.length)
+    return Math.max(jaccard, multiset)
   }
   private checkUnits(channel: RepetitionChannel, appended: string): RepetitionDetection | undefined 
 {
@@ -315,12 +529,23 @@ export class IncrementalRepetitionDetector
   }
 }
 
-export class RepetitionDetected extends Error 
+export interface RepetitionQuarantine
+{
+  originalChars: number
+  estimatedTokens: number
+  quarantineStartChars: number
+  quarantineEndChars: number
+  validPrefix: string
+  quarantinedReasoning: string
+}
+
+export class RepetitionDetected extends Error
 {
   constructor(
     public readonly detection: RepetitionDetection,
-    public readonly metrics: RepetitionMetrics
-  ) 
+    public readonly metrics: RepetitionMetrics,
+    public readonly quarantine?: RepetitionQuarantine
+  )
 {
     super(`Repetition detected: ${detection.pattern} (${detection.repetitions} repetitions of a ${detection.unitLength}-character unit) in ${detection.channel}: ${JSON.stringify(detection.evidence)}`)
     this.name = "RepetitionDetected"

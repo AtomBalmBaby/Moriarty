@@ -717,7 +717,81 @@
           "minimum": 0,
           "maximum": 16,
           "default": 2,
-          "markdownDescription": "How many times the tool loop retries after stopping a pathological continuation before it reports and pauses."
+          "markdownDescription": "How many times the tool loop retries after stopping a pathological continuation before it reports and suspends."
+        },
+        "twinny.repetition.fuzzyEnabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Enable bounded similarity detection for near-identical reasoning statements and reordered wording."
+        },
+        "twinny.repetition.discourseEnabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Corroborate circular reasoning with repeated discourse pivots and absence of productive tool progression."
+        },
+        "twinny.repetition.compressionEnabled": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Experimental bounded compression redundancy monitoring. It is not used as sole evidence."
+        },
+        "twinny.repetition.sensitivity": {
+          "type": "string",
+          "enum": ["low", "medium", "high"],
+          "default": "medium",
+          "markdownDescription": "Coordinated repetition sensitivity preset. Exact cycles remain independently actionable."
+        },
+        "twinny.repetition.fuzzySimilarityThreshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.75,
+          "markdownDescription": "Direct Jaccard or multiset similarity threshold for recent reasoning units."
+        },
+        "twinny.repetition.minFuzzyOccurrences": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 4096,
+          "default": 3,
+          "markdownDescription": "Near-similar reasoning units required before fuzzy repetition is assessed."
+        },
+        "twinny.repetition.minDiscourseOccurrences": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 4096,
+          "default": 3,
+          "markdownDescription": "Repeated discourse pivots required for the supporting discourse signal."
+        },
+        "twinny.repetition.automaticRecoveryEnabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Automatically recover the same operation after an inference repetition interruption."
+        },
+        "twinny.repetition.recoveryInstruction": {
+          "type": "string",
+          "default": "Stop thinking about it and just do it already!",
+          "maxLength": 4000,
+          "markdownDescription": "Short steering instruction added once after repetition quarantine. It does not bypass approvals or verification."
+        },
+        "twinny.repetition.recoveryReasoningBudgetTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536,
+          "default": 0,
+          "markdownDescription": "Optional temporary reasoning budget for recovery; 0 uses the normal provider configuration."
+        },
+        "twinny.repetition.recoveryTemperature": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 2,
+          "default": -1,
+          "markdownDescription": "Optional temporary sampling temperature during recovery; -1 leaves the normal setting unchanged."
+        },
+        "twinny.repetition.recoveryPresencePenalty": {
+          "type": "number",
+          "minimum": -999,
+          "maximum": 2,
+          "default": -999,
+          "markdownDescription": "Optional temporary presence penalty where reported by a provider-specific implementation; -999 leaves unsupported adjustments unapplied."
         },
         "twinny.debug.traceDirectory": {
           "type": "string",
