@@ -7,6 +7,7 @@ Stage 11's original Chat replacement mechanism is rejected and removed. The reco
 ## Architecture delivered
 
 - Added an independently registered Moriarty Canvas with primary-sidebar, secondary-sidebar, editor-tab and bottom-panel launch paths.
+- The Canvas uses the top-level `moriarty-canvas-view` activity-bar container; it is not registered inside the existing Moriarty/Chat `twinny-sidebar-view` container.
 - Retained the existing production Chat implementation and React Virtuoso transcript unchanged.
 - Removed `moriarty.interface.classic`; no settings.json flag substitutes or replaces Chat.
 - The canvas is a blank presentation host. Classic remains a future composition and is not the canvas implementation.
@@ -18,7 +19,7 @@ Stage 11's original Chat replacement mechanism is rejected and removed. The reco
 
 ## Native placement
 
-- Primary sidebar: `moriarty.canvas.primary`.
+- Primary sidebar: `moriarty.canvas.primary` is a top-level Canvas view under `moriarty-canvas-view`, alongside the existing Moriarty container.
 - Secondary sidebar: `moriarty.canvas.secondary` moves the registered primary view to VS Code's secondary sidebar.
 - Editor area: `moriarty.canvas.editor` creates or reveals an independent webview panel.
 - Bottom panel: `moriarty.canvas.panel` uses an independently registered panel view.

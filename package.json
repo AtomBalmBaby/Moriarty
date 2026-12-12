@@ -502,6 +502,11 @@
     "viewsContainers": {
       "activitybar": [
         {
+          "id": "moriarty-canvas-view",
+          "title": "Moriarty Canvas",
+          "icon": "assets/twinny.svg"
+        },
+        {
           "id": "twinny-sidebar-view",
           "title": "Moriarty",
           "icon": "assets/twinny.svg"
@@ -521,6 +526,15 @@
       ]
     },
     "views": {
+      "moriarty-canvas-view": [
+        {
+          "type": "webview",
+          "id": "moriarty.canvas.primary",
+          "name": "Canvas",
+          "icon": "assets/twinny.svg",
+          "contextualTitle": "Moriarty Canvas"
+        }
+      ],
       "twinny-sidebar-view": [
         {
           "type": "webview",
@@ -528,13 +542,6 @@
           "name": "Moriarty",
           "icon": "assets/twinny.svg",
           "contextualTitle": "Moriarty"
-        },
-        {
-          "type": "webview",
-          "id": "moriarty.canvas.primary",
-          "name": "Canvas",
-          "icon": "assets/twinny.svg",
-          "contextualTitle": "Moriarty Canvas"
         }
       ],
       "moriarty-agent-bench": [

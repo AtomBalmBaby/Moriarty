@@ -22,8 +22,9 @@ suite("Moriarty Canvas", () => {
     assert.ok(commands.includes(TWINNY_COMMAND_NAME.openCanvasPanel))
 
     const views = extension.packageJSON.contributes.views as Record<string, Array<{ id: string }>>
-    assert.ok(views["twinny-sidebar-view"]?.some(({ id }) => id === "moriarty.canvas.primary"))
-    assert.ok(views["moriarty-canvas-panel"]?.some(({ id }) => id === "moriarty.canvas.panel"))
+    assert.ok(views["moriarty-canvas-view"]?.some(({ id }) => id === "moriarty.canvas.primary"), "Canvas is its own activity-bar view container")
+    assert.ok(!views["twinny-sidebar-view"]?.some(({ id }) => id === "moriarty.canvas.primary"), "Canvas is not nested in the Moriarty container")
+    assert.ok(views["moriarty-canvas-panel"]?.some(({ id }) => id === "moriarty.canvas.panel"), "Canvas has a native bottom-panel view")
   })
 
   test("coexists with the production Chat command", async function () {

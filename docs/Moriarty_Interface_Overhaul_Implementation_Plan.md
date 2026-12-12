@@ -1271,6 +1271,7 @@ lock-in occurs only through a later authorized stage.
 **Acceptance:**
 
 - Native commands and view registrations open or relocate the canvas in all four placements.
+- The primary Canvas view is registered in its own top-level `moriarty-canvas-view` activity-bar container, not inside the existing Moriarty/Chat container.
 - Chat and Canvas coexist without restarting inference or changing provider/session state.
 - Widget creation, placement and view recreation preserve authoritative state.
 - Closing or recreating presentation views does not duplicate sends or host operations.

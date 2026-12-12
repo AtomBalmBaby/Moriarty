@@ -3,14 +3,12 @@ import * as vscode from "vscode"
 import { ACTIVE_CONVERSATION_STORAGE_KEY } from "../../common/constants"
 import type { UiFrameworkWidgetManager } from "../ui-framework/widget-manager"
 import { getNonce } from "../utils"
-import type { SidebarProvider } from "./sidebar"
 
 export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
   private readonly panels = new Map<string, vscode.WebviewPanel>()
 
   public constructor(
     private readonly context: vscode.ExtensionContext,
-    private readonly sidebar: SidebarProvider,
     private readonly manager?: UiFrameworkWidgetManager
   ) {}
 

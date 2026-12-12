@@ -400,7 +400,7 @@ async function activateInner(context: ExtensionContext)
     teamPlugins,
     workspaceSearchIndex
   )
-  const canvasProvider = new MoriartyCanvasProvider(context, sidebarProvider, agentBenchManager)
+  const canvasProvider = new MoriartyCanvasProvider(context, agentBenchManager)
 
   const completionProvider = new CompletionProvider(
     generations,
