@@ -6,6 +6,7 @@ import { test } from "node:test"
 
 import { execFileSync } from "node:child_process"
 import { MoriartyHierarchyRegistry } from "../../extension/hierarchical/registry"
+import { registerUniversalParameterVocabulary } from "../../extension/hierarchical/vocabulary"
 import { toolDefinition } from "../../extension/tools/protocol"
 import { workspaceTools } from "../../extension/tools/workspace"
 
@@ -112,4 +113,47 @@ test("hierarchical Git expression uses generic parsing and structured discovery"
   assert.strictEqual(JSON.parse(discovery.output).ok, true)
   const manual = await tool.run({ expression: "git.commit.man()" })
   assert.strictEqual(JSON.parse(manual.output).ok, true)
+})
+
+test("the universal parameter vocabulary keeps one canonical meaning per concept", () => {
+  const registry = new MoriartyHierarchyRegistry()
+  registerUniversalParameterVocabulary(registry)
+  const path = registry.getParameter("path")!
+  assert.match(path.description, /directory/, "path denotes a directory")
+  assert.match(registry.getParameter("name")!.description, /leaf name/, "name denotes the leaf name")
+  const pathname = registry.getParameter("pathname")!
+  assert.strictEqual(pathname.type, "string")
+  assert.notStrictEqual(pathname.description, path.description, "a full pathname is a distinct canonical contract")
+  assert.strictEqual(registry.getParameter("paths")!.type, "array", "a collection of pathnames is a native JSON array")
+  assert.strictEqual(registry.getParameter("pattern")!.type, "string")
+  // A conflicting re-registration of a held concept is refused, so one concept cannot change meaning.
+  assert.throws(() => registry.registerParameter({ name: "path", type: "string", description: "A file path" }), /conflict/)
+  // The same canonical registration is idempotent across registrations.
+  registerUniversalParameterVocabulary(registry)
+})
+
+test("hierarchical Git parameter contracts validate native JSON values and reject aliases", async () => {
+  const root = scratch("moriarty-hierarchy-params-")
+  fs.writeFileSync(path.join(root, "a.txt"), "hello\n")
+  git(root, ["init", "-q"])
+  const tool = workspaceTools(root, [], { git: true, hierarchicalToolsEnabled: true }).tools.find((entry) => entry.name === "git")!
+
+  const wrongType = await tool.run({ expression: 'git.status({"repository": 42})' })
+  assert.strictEqual(JSON.parse(wrongType.output).ok, false)
+  assert.strictEqual(JSON.parse(wrongType.output).error.code, "INVALID_ARGUMENT")
+
+  const missing = await tool.run({ expression: "git.commit()" })
+  assert.strictEqual(JSON.parse(missing.output).ok, false)
+  assert.strictEqual(JSON.parse(missing.output).error.code, "MISSING_ARGUMENT")
+
+  const alias = await tool.run({ expression: 'git.status({"filename":"a.txt"})' })
+  assert.strictEqual(JSON.parse(alias.output).ok, false)
+  assert.strictEqual(JSON.parse(alias.output).error.code, "UNKNOWN_ARGUMENT", "an alias spelling is not an applicable parameter")
+
+  const collection = await tool.run({ expression: 'git.inspect({"paths":["a.txt"]})' })
+  assert.strictEqual(JSON.parse(collection.output).ok, true, "paths is a native JSON array of pathnames")
+
+  const encoded = await tool.run({ expression: 'git.inspect({"paths":"a.txt"})' })
+  assert.strictEqual(JSON.parse(encoded.output).ok, false, "a collection is never an encoded string")
+  assert.strictEqual(JSON.parse(encoded.output).error.code, "INVALID_ARGUMENT")
 })

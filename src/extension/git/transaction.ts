@@ -262,6 +262,8 @@ export interface GitTransactionStore {
   byInvocation(invocationId: string, kind?: GitTransactionKind): GitOperationRecord | undefined
   byFingerprint(fingerprint: string, exceptId?: string): GitCommitRecord | undefined
   byPushFingerprint(fingerprint: string, exceptId?: string): GitPushRecord | undefined
+  /** Internally reconcile one obsolete commit-intent claim from host evidence. History is preserved: the record stays and its outcome names the reconciliation. A claim that succeeded or is running is never reconciled here. */
+  reconcileObsoleteClaim(id: string, basis: string): GitCommitRecord | GitRefusal
   /** Compare-and-set on the state alone, as §11.1 requires, by the table the record's kind owns. */
   transition(id: string, to: GitTransactionState, byInvocationId: string, outcome?: string): GitOperationRecord | GitRefusal
   /** What an operation produced, recorded only by the operation that produced it. */
@@ -335,6 +337,17 @@ export const createGitTransactionStore = (projectKey = ""): GitTransactionStore 
       : operationKeyOf(record.invocationId, record.kind, record.id) === operationKeyOf(invocationId, kind, record.id)),
     byFingerprint: (fingerprint, exceptId) => [...operations.values()].filter((record): record is GitCommitRecord => record.kind === "commit" && record.fingerprint === fingerprint && record.id !== exceptId)[0],
     byPushFingerprint: (fingerprint, exceptId) => [...operations.values()].filter((record): record is GitPushRecord => record.kind === "push" && record.fingerprint === fingerprint && record.id !== exceptId)[0],
+    // Internal host reconciliation, not a conversation move: it settles an obsolete claim without ownership,
+    // keeps the record as history, and never touches a claim that succeeded or is running.
+    reconcileObsoleteClaim: (id, basis) => 
+    {
+      const found = commitOf(id)
+      if (!found) return refuse("git_transaction_unknown", `Reconciliation refused: operation ${id} is not a commit record here`, "Nothing was reconciled. A claim is reconciled only from a record this store prepared.")
+      if (found.state === "succeeded" || found.state === "running")
+        return refuse("git_transaction_live_claim", `Reconciliation refused: operation ${id} is ${found.state}, so it is not an obsolete claim`, "A claim that committed or is running produced or is producing a commit; it stays as it is.")
+      if (found.state === "failed" || found.state === "refused" || found.state === "rejected") return found
+      return put(found, { state: "failed", outcome: `reconciled obsolete intent claim: ${basis}` })
+    },
     transition: (id, to, byInvocationId, outcome) => 
 {
       const found = operations.get(id)

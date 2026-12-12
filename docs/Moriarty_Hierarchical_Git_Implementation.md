@@ -40,8 +40,7 @@ git.man()
 
 ## Parameter contracts
 
-- `path`/`paths`: repository-relative paths. `paths` is always an array of strings and never implies the whole tree.
-- `pattern`: a case-insensitive contract-search or result-search expression.
+- Universal vocabulary (design §6, registered centrally in `src/extension/hierarchical/vocabulary.ts`): `path` denotes a directory; `name` denotes the leaf name; `pathname` is the distinct canonical contract for a full pathname; `paths` is the canonical collection of pathnames, always a native JSON array of strings and never an encoded or positional representation; `pattern` denotes a search expression with explicit matching modes. No Git-specific reinterpretation of these universal concepts exists, and alias spellings are not advertised.
 - `operationId`: identifier from `prepare_commit`; it is not a permission token.
 - `repository`: repository name or path where explicitly applicable.
 - `message`, `branch`, `remote`, and `commitSha`: native JSON strings.
@@ -59,16 +58,20 @@ All deliveries use native JSON objects and arrays. Successful commits return the
 
 ## Commit reliability
 
-The V2 implementation:
+The hierarchical implementation (`src/extension/git/hierarchical-service.ts`, isolated from the original `src/extension/git/service.ts`):
 
 - accepts structured string arrays as read-only command arguments;
 - rejects unauthorized subcommands rather than converting arrays into shell text;
 - removes stale `MERGE_HEAD`, `MERGE_MSG`, and `MERGE_MODE` state after a successful merge commit;
 - reports the commit inventory returned and verified by the transaction instead of falsely marking successful files as omitted;
-- preserves the original implementation and behavior when the setting is disabled.
+- preserves the original implementation and behavior when the setting is disabled: the original `src/extension/git/service.ts` is restored to its pre-hierarchical behaviour, and changes to the hierarchical implementation cannot alter original Git behaviour when the setting is disabled;
+- reconciles obsolete commit-intent claims internally from host evidence (Rule 0 and terminal states) instead of leaving authorized Moriarty work unable to commit indefinitely;
+- protects genuinely concurrent claims: a claim that committed, is running, or belongs to a live conversation is never reconciled;
+- preserves historical records: reconciliation names its basis and never deletes a record, replays a mutation, or requires replacement transactions.
 
 ## Evidence and attribution
 
 Rule 0 is evaluated before secondary ownership: if the disk content hash matches a recorded successful Moriarty post-mutation hash, attribution to Moriarty is established regardless of host, session, operation or host-liveness changes. Missing or mismatched hashes require further evidence analysis and never establish external ownership.
 
 Historical edit records are retained. Obsolete ownership claims are reconciled from disk/editor evidence; live operation identity is kept separate from host liveness and historical evidence retention.
+Obsolete commit-intent claims are reconciled internally from Rule 0 and terminal-state evidence (`src/extension/git/intent-reconciliation.ts`); genuinely concurrent claims remain protected, and records are preserved as history rather than deleted.
