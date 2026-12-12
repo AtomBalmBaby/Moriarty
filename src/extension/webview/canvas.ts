@@ -92,8 +92,9 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
       return
     }
     if (envelope.type === "moriarty-canvas-add") {
+      const localLayouts = this.manager.layoutsSnapshot().filter((layout) => layout.canvas === this.location)
       const occupied = new Set(this.manager.layoutsSnapshot().map((layout) => layout.instanceId))
-      let count = this.manager.layoutsSnapshot().length + 1
+      let count = localLayouts.length + 1
       let instanceId = `canvas-widget-${this.location}-${count}`
       while (occupied.has(instanceId)) {
         count += 1
@@ -110,6 +111,7 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
 
   private postState(webview: vscode.Webview): void {
     const conversation = this.context.globalState.get(ACTIVE_CONVERSATION_STORAGE_KEY)
+    const layouts = this.manager?.layoutsSnapshot().filter((layout) => layout.canvas === this.location) ?? []
     void webview.postMessage({
       type: "moriarty-canvas-state",
       data: {
@@ -117,7 +119,7 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
         activeConversationId: conversation && typeof conversation === "object" && "id" in conversation
           ? String((conversation as { id: unknown }).id)
           : undefined,
-        layouts: this.manager?.layoutsSnapshot() ?? []
+        layouts
       }
     })
   }

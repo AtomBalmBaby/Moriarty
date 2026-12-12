@@ -587,6 +587,13 @@
           "order": 1,
           "type": "string",
           "enum": ["panel", "editor"],
+          "enumDescriptions": [
+            "Place the Moriarty UI Bench in the bottom panel.",
+            "Place the Moriarty UI Bench in the editor area."
+          ],
+          "default": "panel",
+          "markdownDescription": "Native placement for the Moriarty UI Bench."
+        },
         "moriarty.interface.canvas.locations": {
           "order": 2,
           "type": "array",
@@ -603,8 +610,6 @@
               "Independent Canvas as a bottom-panel tab."
             ]
           },
-          "markdownDescription": "Native VS Code locations that host independent Moriarty Canvas instances. Use an empty array to disable all Canvas hosts. Changes apply without extension reload."
-        },
           "markdownDescription": "Native VS Code locations that host independent Moriarty Canvas instances. Use an empty array to disable all Canvas hosts. Changes apply without extension reload."
         },
         "moriarty.sessionJournal.directory": {
