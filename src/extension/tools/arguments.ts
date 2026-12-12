@@ -41,6 +41,7 @@ export type ToolErrorCode =
   | "hash_unproven"
   | "hash_mismatch"
   | "stale_hash"
+  | "no_mutation"
   | "permission_denied"
   | "invalid_argument_type"
   | "malformed_arguments"
@@ -50,7 +51,6 @@ export type ToolErrorCode =
   | "document_unavailable"
   | "application_failed"
   | "save_failed"
-
 /** A refused call, said so the model can act on it: nothing ran, what was wrong, what to send. */
 export interface ToolErrorDetail {
   code: ToolErrorCode

@@ -1181,11 +1181,18 @@ test("webview payload diagnostics aggregate repeated payload types", () =>
 
 test("ToolSteps suppresses duplicate unchanged snapshots", () => 
 {
-  let emissions = 0
-  const steps = new ToolSteps(() => 
+  // Advance the clock between two identical finish calls: a redundant finish must keep the original completion
+  // timestamp and emit no new snapshot. This exercises real idempotency deterministically under any load.
+  let now = 1_700_000_000_000
+  const realNow = Date.now
+  Date.now = () => now
+  try
 {
- emissions++ 
-})
+  let emissions = 0
+  const steps = new ToolSteps(() =>
+{
+   emissions++
+ })
   steps.start({ id: "0.0", name: "read_file", args: { path: "src/a.ts" } })
   assert.equal(emissions, 1)
   const finish = {
@@ -1199,8 +1206,17 @@ test("ToolSteps suppresses duplicate unchanged snapshots", () =>
   }
   steps.finish(finish)
   assert.equal(emissions, 2)
+  const endedAtMs = steps.steps[0].endedAtMs
+  assert.ok(typeof endedAtMs === "number" && endedAtMs > 0)
+  now += 5_000
   steps.finish(finish)
-  assert.equal(emissions, 2)
+  assert.equal(emissions, 2, "an unchanged finish emits nothing even when the clock has advanced")
+  assert.equal(steps.steps[0].endedAtMs, endedAtMs, "a redundant finish keeps the original completion timestamp")
+  }
+ finally
+{
+    Date.now = realNow
+  }
 })
 
 test("ToolSteps shows each call as it starts and ends, and holds a command for Run or Skip", async () => 

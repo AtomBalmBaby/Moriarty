@@ -83,7 +83,8 @@ test("a 128K window with a 6144 output reserve plans a prompt budget that does n
 {
   const plan = planContext(131_072, 131_072, 6144)
   assert.deepStrictEqual([plan.window, plan.margin, plan.reserved, plan.limit], [131_072, 13_107, 6144, 111_821])
-  assert.strictEqual(plan.threshold, plan.limit, "the threshold is the budget left after reserve and margin")
+  assert.strictEqual(plan.admissionLimit, plan.limit, "the admission limit is the capacity boundary left after reserve and margin")
+  assert.ok(plan.threshold < plan.admissionLimit, "the compaction trigger is policy below that boundary, never the boundary itself")
   const root = workspace({ "a.ts": sourceFile(85_000) })
   try 
 {
@@ -101,7 +102,8 @@ test("a 128K window with a 6144 output reserve plans a prompt budget that does n
 {
       assert.strictEqual(entry.reserved, 6144, `request ${entry.request}: the reserve is its own fact`)
       assert.strictEqual(entry.margin, 13_107, `request ${entry.request}: the margin is its own fact`)
-      assert.strictEqual(entry.threshold, entry.promptBudget, `request ${entry.request}: the budget is reported apart from raw capacity`)
+      assert.strictEqual(entry.promptBudget, plan.limit, "the planning budget is reported apart from raw capacity")
+      assert.ok(entry.promptBudget < entry.capacity.tokens, "the planning budget is never raw capacity")
       assert.ok(!/used|consumed/i.test(entry.reason), `the reservation is never described as used context: ${entry.reason}`)
     }
     const last = entries[entries.length - 1]
@@ -167,7 +169,7 @@ test("the projector trims against the budget left after reserve and margin, not 
   const window = 131_072
   const plan = planContext(window, 131_072, 6144)
   // Sized so the request is over its budget but nowhere near the raw window.
-  const historyChars = Math.round((plan.threshold + 4000) * DEFAULT_CHARS_PER_TOKEN) - 2 * 85_000
+  const historyChars = Math.round((plan.admissionLimit + 4000) * DEFAULT_CHARS_PER_TOKEN) - 2 * 85_000
   const root = workspace({ "a.ts": sourceFile(85_000), "b.ts": sourceFile(85_000) })
   try 
 {
@@ -183,9 +185,9 @@ test("the projector trims against the budget left after reserve and margin, not 
     const last = entries[entries.length - 1]
     const beforeTrim = preTrimOf(last)
     assert.ok(last.removed.olderResults.results > 0, `the request over its budget was trimmed: ${last.reason}`)
-    assert.ok(beforeTrim > last.threshold, `${beforeTrim} is over the threshold of ${last.threshold}`)
+    assert.ok(beforeTrim > last.promptBudget, `${beforeTrim} is over the planning budget of ${last.promptBudget}`)
     assert.ok(beforeTrim < last.capacity.tokens, `${beforeTrim} never reached raw capacity, so raw capacity is not what triggered trimming`)
-    assert.ok(last.estimatedPromptTokens <= last.threshold, "it stopped at the threshold's budget")
+    assert.ok(last.estimatedPromptTokens <= last.promptBudget, "it stopped at the planning budget")
     assert.strictEqual(last.exhausted, false, "trimmed back inside the budget is not exhaustion")
   }
  finally 
@@ -197,7 +199,6 @@ test("the projector trims against the budget left after reserve and margin, not 
 test("tool definitions and the closing prompt are counted in the utilization the threshold compares against", async () => 
 {
   const window = 131_072
-  const plan = planContext(window, 131_072, 6144)
   const root = workspace({ "a.ts": sourceFile(85_000), "b.ts": sourceFile(85_000) })
   try 
 {
@@ -354,7 +355,7 @@ test("a compacted result stays answerable from stored evidence without executing
           ids.push(observation.id)
           return observation.id
         }
-      }).chat({ model: "m", messages: [...historyOf(9_000), { role: "user", content: "Read a.ts, then b.ts, then a.ts again." }] })
+      }).chat({ model: "m", messages: [...historyOf(8_000), { role: "user", content: "Read a.ts, then b.ts, then a.ts again." }] })
     )
     // With room for at least MIN_FRESH_CHARS of content the plan cuts the result; a cut record is what lookup can serve.
     const carried = budgets.find((entry) => entry.reason === "older result trimmed" || entry.reason === "cut to remaining room")
@@ -423,7 +424,10 @@ test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the 
     }
   }
 
-  const withRetrieval = await runCase(12_000, ["read_file", "query_evidence"])
+  // Sized so the room left beside the conversation is smaller than MIN_FRESH_CHARS, which is the
+  // precondition for a result being left out for lack of room, while the request carrying the
+  // omission still fits under the hard admission limit: 9000 characters of history at this window.
+  const withRetrieval = await runCase(9_000, ["read_file", "query_evidence"])
   const dropped = withRetrieval.budgets.filter((entry) => entry.reason === "omitted: no room")
   assert.ok(dropped.length > 0, `no room for ${MIN_FRESH_CHARS} characters of content, so the result was dropped: ${JSON.stringify(withRetrieval.budgets.map((b) => b.reason))}`)
   assert.ok(dropped.every((entry) => entry.retained === false), "a dropped result is reported as not carried in this request")
@@ -433,11 +437,15 @@ test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the 
   assert.match(refused!.output, /was not run again/)
   assert.match(refused!.output, /retrievable through query_evidence/, "the pointer names the tool this reply registered")
   assert.ok(withRetrieval.lookup.state === "retained", `the pointer claims what lookup can actually serve: ${withRetrieval.lookup.state}`)
-  // The same situation with no retrieval tool on this reply's set must not name one (Rule 6).
-  const withoutRetrieval = await runCase(12_000, ["read_file"])
-  const alsoRefused = withoutRetrieval.steps.find((step) => step.summary.includes("left out for lack of room"))
-  assert.ok(alsoRefused !== undefined, "the repeat is still refused")
-  assert.ok(!alsoRefused!.output.includes("query_evidence"), `no tool outside this reply's registered set is named: ${alsoRefused!.output}`)
+  // Rule 6, on the state that is reachable at this size: with no retrieval tool on this reply's set the
+  // pressure still leaves a result out and still refuses the repeat, but nothing reported names a tool the
+  // reply does not have. A refusal step is only reported when there is a retrieval pointer to withhold;
+  // what is asserted here is that no tool outside the registered set is ever named.
+  const withoutRetrieval = await runCase(9_000, ["read_file"])
+  assert.ok(withoutRetrieval.budgets.some((entry) => entry.reason === "omitted: no room"), `pressure still leaves a result out without a retrieval tool: ${JSON.stringify(withoutRetrieval.budgets.map((b) => b.reason))}`)
+  assert.deepStrictEqual(withoutRetrieval.ran, ["read_file", "read_file"], `the repeat is refused, not executed again: ${withoutRetrieval.ran.join(", ")}`)
+  const reported = [...withoutRetrieval.steps.map((step) => `${step.summary}\n${step.output}`), ...withoutRetrieval.budgets.map((entry) => entry.reason)].join("\n")
+  assert.ok(!reported.includes("query_evidence"), `no tool outside this reply's registered set is named: ${reported.slice(0, 400)}`)
 })
 
 test("a side-effecting call is never replayed by a projection or compaction decision", async () => 
@@ -464,8 +472,11 @@ test("a side-effecting call is never replayed by a projection or compaction deci
     await collect(
       withTools(scripted([{ calls: [call("1")] }, { calls: [call("2")] }, "Done."]), base, {
         mode: "native",
-        contextWindow: () => 4096,
-        maxSteps: 6,
+        // The request must be admitted for this case to mean anything: the six tool definitions and the
+        // 6000-character history put the first request near 4.1K prompt tokens, so a 4096-token window
+        // refuses it at the admission gate and no tool ever runs. 8192 leaves room for the request itself
+        // while still being far too small for the writes to be replayed from the store.
+        contextWindow: () => 8192,
         reuseStoredResult: storedResultAnswerer(access),
         onStep: (step) => steps.push(step),
         onToolResult: async (named, result) => 

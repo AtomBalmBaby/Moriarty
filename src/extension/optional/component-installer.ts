@@ -451,6 +451,7 @@ export interface CopilotSdkClient {
   stop: () => Promise<Error[]>
   getAuthStatus: () => Promise<CopilotSdkAuthStatus>
   createSession: (config: unknown) => Promise<CopilotSdkSession>
+  resumeSession: (sessionId: string, config: unknown) => Promise<CopilotSdkSession>
   deleteSession: (sessionId: string) => Promise<void>
   listModels: () => Promise<CopilotSdkModel[]>
   rpc: {

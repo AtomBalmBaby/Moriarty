@@ -162,7 +162,9 @@ export const applyDevelopmentProviders = async (
   const file = (env[TWINNY_DEV_PROVIDERS_FILE] || "").trim()
   if (!file) return false
 
-  const providers = readDevelopmentProviders(file)
+  const providers = readDevelopmentProviders(file).filter(
+    (provider) => !store.isDeleted(provider)
+  )
   if (env.TWINNY_TEST_DETERMINISTIC !== "1") 
 {
     for (const provider of providers) 

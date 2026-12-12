@@ -12,7 +12,7 @@ import {
   sortCopilotModels
 } from "../../common/copilot-model-pricing"
 import { ContextUsageStatus, ContextWindowStatus } from "../../common/messaging/protocol"
-import { usesEndpoint } from "../../common/provider-validation"
+import { reconcileSelectedModel, usesEndpoint } from "../../common/provider-validation"
 import type { CopilotModelBilling } from "../../extension/inference/types"
 import { useModels } from "../hooks/useModels"
 import { useProviders } from "../hooks/useProviders"
@@ -45,7 +45,12 @@ export const ProviderSelect = ({
     .sort((a, b) => a.modelName.localeCompare(b.modelName))
 
   const isActiveProviderInList = chatProvider && chatProviders.some(p => p.id === chatProvider.id)
-  const effectiveProvider = isActiveProviderInList ? chatProvider : (chatProviders[0] || null)
+  // Preserve an unavailable or pending active provider; discovery must not
+  // silently substitute a different provider.
+  const effectiveProvider = chatProvider || null
+  const providerOptions = chatProvider && !isActiveProviderInList
+    ? [chatProvider, ...chatProviders]
+    : chatProviders
 
   // A provider's own model comes first; the catalogue only fills a blank.
   const modelFor = (provider: { provider: string; modelName: string }) =>
@@ -53,17 +58,7 @@ export const ProviderSelect = ({
     models[provider.provider as keyof typeof models]?.models?.[0] ||
     ""
 
-  React.useEffect(() => 
-{
-    if (chatProvider && !isActiveProviderInList && chatProviders.length > 0) 
-{
-      const firstProvider = chatProviders[0]
-      setActiveChatProvider({
-        ...firstProvider,
-        modelName: modelFor(firstProvider)
-      })
-    }
-  }, [chatProvider, chatProviders, isActiveProviderInList])
+
 
   // A server (local, or a paired device) is asked what it has; a hosted
   // API's models come from the catalogue.
@@ -83,12 +78,14 @@ export const ProviderSelect = ({
         effectiveProvider.apiHostname,
         effectiveProvider.apiPort,
         effectiveProvider.apiPath,
-            effectiveProvider.deviceId,
-            effectiveProvider.copilotTransport,
-            effectiveProvider.copilotContextTier,
-            effectiveProvider.copilotAutoLowestCost ? "auto" : "manual"
+        effectiveProvider.deviceId,
+        effectiveProvider.copilotTransport,
+        effectiveProvider.copilotContextTier,
+        effectiveProvider.copilotAutoLowestCost ? "auto" : "manual",
+        effectiveProvider.modelName || ""
       ].join("|")
     : ""
+  const reconciliationKey = React.useRef("")
   React.useEffect(() => 
 {
     if (!effectiveProvider || !servesModels) 
@@ -119,10 +116,23 @@ export const ProviderSelect = ({
             result.contextWindows
           ).map((model) => model.id)
         : result.models
+      const reconciliation = reconcileSelectedModel(effectiveProvider.modelName, {
+        models: nextModels,
+        error: result.error
+      })
       setEndpointModels(nextModels)
+      const reconciliationIdentity = `${endpointKey}|${effectiveProvider.modelName || ""}|${reconciliation.state}`
+      if (reconciliation.state === "replace" && reconciliationKey.current !== reconciliationIdentity)
+      {
+        reconciliationKey.current = reconciliationIdentity
+        setActiveChatProvider({
+          ...effectiveProvider,
+          modelName: reconciliation.modelName
+        })
+      }
     })
     return () => 
-{
+    {
       cancelled = true
     }
   }, [endpointKey])
@@ -183,8 +193,8 @@ export const ProviderSelect = ({
         .join(" · ")
     : undefined
 
-  if (chatProviders.length === 0) 
-{
+  if (chatProviders.length === 0 && !chatProvider)
+  {
     return (
       <div className={styles.noProviderNotice}>
         <i className="codicon codicon-warning" />
@@ -212,7 +222,7 @@ export const ProviderSelect = ({
           name="provider"
           onChange={handleChangeChatProvider}
         >
-          {chatProviders.map((provider, index) => (
+          {providerOptions.map((provider, index) => (
             <VSCodeOption key={index} value={provider.id}>
               {t(provider.label)}
             </VSCodeOption>
@@ -222,8 +232,8 @@ export const ProviderSelect = ({
       <div>
         {effectiveProvider?.id && providerModels.length > 0 ? (
           <VSCodeDropdown
-            value={selectedModel || providerModels[0] || ""}
-            title={selectedModel || providerModels[0] || ""}
+            value={selectedModel || ""}
+            title={selectedModel || ""}
             name="model"
             disabled={effectiveProvider.copilotAutoLowestCost === true}
             onChange={(e: unknown) => 
@@ -245,9 +255,11 @@ export const ProviderSelect = ({
               <VSCodeOption
                 key={index}
                 value={model}
-                title={effectiveProvider.provider === "copilot"
-                  ? copilotPricingTooltip(endpointBilling[model], endpointContextWindows[model])
-                  : undefined}
+                title={model === selectedModel && !providerModels.includes(model)
+                  ? `Selected model "${model}" is unavailable. Choose an available model explicitly.`
+                  : effectiveProvider.provider === "copilot"
+                    ? copilotPricingTooltip(endpointBilling[model], endpointContextWindows[model])
+                    : undefined}
               >
                 {endpointLabels[model] || model}
                 {effectiveProvider.provider === "copilot" && copilotCompactCost(endpointBilling[model]) &&

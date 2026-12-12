@@ -16,8 +16,10 @@ import { test } from "node:test"
 import { contentDigest, createGitBaselineStore, GitRefusal } from "../../extension/git/baseline"
 import { createGitConfigSource } from "../../extension/git/config"
 import { createGitOwnershipStore, GitOwnershipIndex } from "../../extension/git/ownership"
-import { createGitExecutionService, GitStagingCall } from "../../extension/git/service"
-import { COMMIT_TRANSITIONS, createGitTransactionStore, GitCommitRecord, GitPreparedReading, gitSourceEventFor, operationKeyOf, originatingCallOf, pathsOfGitOperation } from "../../extension/git/transaction"
+import { createGitExecutionService, type GitExecutionService, GitServiceOptions, GitStagingCall } from "../../extension/git/service"
+import { createHierarchicalGitExecutionService } from "../../extension/git/hierarchical-service"
+import { reconcileCommitIntentClaim } from "../../extension/git/intent-reconciliation"
+import { COMMIT_TRANSITIONS, createGitTransactionStore, GitCommitRecord, GitPreparedReading, gitSourceEventFor, GitTransactionState, operationKeyOf, originatingCallOf, pathsOfGitOperation } from "../../extension/git/transaction"
 import { type SourceEvent } from "../../extension/todos/dependency-index"
 import { TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
 import { BASE_SCHEMA, migrateGitSchema } from "../../extension/todos/sqlite"
@@ -38,6 +40,9 @@ const commitsIn = (repo: string): number => git(repo, ["log", "--format=%H"]).tr
 interface Harness {
   repo: string
   service: ReturnType<typeof createGitExecutionService>
+  /** Build a service for another conversation against the same stores, so a test can leave a past-conversation claim. */
+  makeService: (conversationId: string, implementation?: "original" | "hierarchical") => GitExecutionService
+  baselines: ReturnType<typeof createGitBaselineStore>
   store: ReturnType<typeof createGitTransactionStore>
   /** Record another host fact for a path the index already has. */
   note: (relative: string, pre: string, post: string, extraPost?: string) => void
@@ -72,7 +77,7 @@ const seenFromAnotherConnection = (databasePath: string, operationId: string): s
 
 
 /** A scratch repository with one commit and one path the host proved as this session's work. */
-const withHarness = async (run: (harness: Harness) => Promise<void>, policy: { approved?: boolean; restrictions?: { noCommit?: boolean }; mode?: string; auth?: boolean; destination?: { remote?: string; branch?: string } } = {}, options: { durable?: boolean; remote?: boolean; plainCommit?: string } = {}): Promise<void> => 
+const withHarness = async (run: (harness: Harness) => Promise<void>, policy: { approved?: boolean; restrictions?: { noCommit?: boolean }; mode?: string; auth?: boolean; destination?: { remote?: string; branch?: string } } = {}, options: { durable?: boolean; remote?: boolean; plainCommit?: string; implementation?: "original" | "hierarchical" } = {}): Promise<void> => 
 {
   const base = scratch("git-transaction-")
   const home = path.join(base, "home")
@@ -156,7 +161,7 @@ const withHarness = async (run: (harness: Harness) => Promise<void>, policy: { a
     }
   }
   const attached = options.durable === true ? durable : undefined
-  const service = createGitExecutionService({
+  const sharedOptions: GitServiceOptions = {
     view: new WorkspaceView(repo),
     configSource: source,
     baselines,
@@ -167,18 +172,26 @@ const withHarness = async (run: (harness: Harness) => Promise<void>, policy: { a
     scratch: path.join(base, "scratch"),
     ...(attached === undefined ? {} : { durable: attached }),
     sourceEvents: (event) => 
-{
- sourceEvents.push(event) 
-},
+    {
+      sourceEvents.push(event)
+    },
     observations: (call) => typeof call.args.operationId === "string" ? observed.get(call.args.operationId) : undefined,
     policy: { approved: policy.approved ?? true, ...(policy.restrictions === undefined ? {} : { restrictions: policy.restrictions }), ...(options.remote === true ? { destination: { remote: remote as string, branch } } : policy.destination === undefined ? {} : { destination: policy.destination }) }
-  })
+  }
+  /** Build a service for one conversation, on either implementation, against the same stores. */
+  const makeService = (conversationId: string, implementation: "original" | "hierarchical" = "original"): GitExecutionService => 
+    implementation === "hierarchical"
+      ? createHierarchicalGitExecutionService({ ...sharedOptions, conversationId })
+      : createGitExecutionService({ ...sharedOptions, conversationId })
+  const service = makeService(CONVERSATION, options.implementation ?? "original")
 
   try 
 {
     await run({
       repo,
       service,
+      makeService,
+      baselines,
       store,
       repository,
       scope,
@@ -274,9 +287,11 @@ test("a merge commit preserves both HEAD and MERGE_HEAD parents", async () =>
     const parents = git(harness.repo, ["show", "-s", "--format=%P", mergeCommit]).trim().split(/\s+/)
     assert.deepEqual(parents, [mainBeforeMerge, side])
     assert.equal(git(harness.repo, ["merge-base", "--is-ancestor", side, "HEAD"]).trim(), "")
-  })
+    assert.equal(fs.existsSync(path.join(harness.repo, ".git", "MERGE_HEAD")), false)
+    assert.equal(fs.existsSync(path.join(harness.repo, ".git", "MERGE_MSG")), false)
+    assert.equal(fs.existsSync(path.join(harness.repo, ".git", "MERGE_MODE")), false)
+  }, {}, { implementation: "hierarchical" })
 })
-
 
 test("a duplicate call for an operation that already ended answers as a status check", async () => 
 {
@@ -429,6 +444,135 @@ test("a commit intent already claimed by another operation is not manufactured t
     assert.equal(answer.code, "git_commit_intent_claimed", JSON.stringify(answer))
     assert.equal(commitsIn(harness.repo), 1, "the claimed intent is not committed twice")
   })
+})
+
+test("the original implementation keeps its pre-hierarchical merge behaviour while the hierarchical implementation settles merge state", async () => 
+{
+  const mergeFlow = async (harness: Harness): Promise<void> => 
+{
+    const main = harness.branch ?? git(harness.repo, ["rev-parse", "--abbrev-ref", "HEAD"]).trim()
+    git(harness.repo, ["checkout", "-qb", "side-test"])
+    fs.writeFileSync(path.join(harness.repo, "side.ts"), "side change\n")
+    git(harness.repo, ["add", "side.ts"])
+    git(harness.repo, ["commit", "-qm", "side change"])
+    const side = git(harness.repo, ["rev-parse", "HEAD"]).trim()
+    git(harness.repo, ["checkout", "-q", main])
+    fs.writeFileSync(path.join(harness.repo, "a.ts"), "main change\n")
+    git(harness.repo, ["add", "a.ts"])
+    git(harness.repo, ["commit", "-qm", "main change"])
+    const mainBeforeMerge = git(harness.repo, ["rev-parse", "HEAD"]).trim()
+    git(harness.repo, ["merge", "--no-commit", "side-test"])
+    harness.note("side.ts", contentDigest(""), contentDigest("side change\n"))
+    const prepared = await prepareWith(harness, { paths: ["side.ts"], message: "merge side change", explicitChoice: true })
+    const committed = await commitWith(harness, prepared.operationId, "inv-merge")
+    assert.equal(committed.state, "succeeded", JSON.stringify(committed))
+    const parents = git(harness.repo, ["show", "-s", "--format=%P", git(harness.repo, ["rev-parse", "HEAD"]).trim()]).trim().split(/\s+/)
+    assert.deepEqual(parents, [mainBeforeMerge, side], "both implementations preserve the merge parents")
+  }
+  await withHarness(async (harness) => 
+{
+    await mergeFlow(harness)
+    assert.equal(fs.existsSync(path.join(harness.repo, ".git", "MERGE_HEAD")), true, "the original implementation keeps its pre-hierarchical behaviour: the merge state stays")
+  }, {}, { implementation: "original" })
+  await withHarness(async (harness) => 
+{
+    await mergeFlow(harness)
+    assert.equal(fs.existsSync(path.join(harness.repo, ".git", "MERGE_HEAD")), false, "the hierarchical implementation settles the merge state")
+    assert.equal(fs.existsSync(path.join(harness.repo, ".git", "MERGE_MSG")), false)
+    assert.equal(fs.existsSync(path.join(harness.repo, ".git", "MERGE_MODE")), false)
+  }, {}, { implementation: "hierarchical" })
+})
+
+test("an obsolete terminal intent claim is reconciled internally and the replacement commit proceeds", async () => 
+{
+  await withHarness(async (harness) => 
+{
+    const first = await prepareWith(harness, { paths: ["a.ts"], message: "the same intent" })
+    const cancelled = await harness.service.cancelCommit(first.operationId, "the host abandoned it", { invocationId: "inv-1" })
+    assert.ok(!("code" in cancelled), JSON.stringify(cancelled))
+    const second = await prepareWith(harness, { paths: ["a.ts"], message: "the same intent" })
+    assert.notEqual(first.operationId, second.operationId, "two calls leave two records")
+    const answer = await commitWith(harness, second.operationId, "inv-2")
+    assert.equal(answer.state, "succeeded", JSON.stringify(answer))
+    assert.equal(commitsIn(harness.repo), 2, "the obsolete claim did not leave authorized work unable to commit")
+    const claimed = harness.store.get(first.operationId)
+    assert.ok(claimed !== undefined, "the historical record is preserved")
+    assert.equal(claimed!.state, "refused", "the cancelled claim stays as the history it is")
+  }, {}, { implementation: "hierarchical" })
+})
+
+test("a past-conversation claim is reconciled from Rule 0 evidence while its history is preserved", async () => 
+{
+  await withHarness(async (harness) => 
+{
+    const capture = await harness.baselines.capture("past-conversation", harness.repo)
+    assert.ok(!("code" in capture), JSON.stringify(capture))
+    const past = harness.makeService("past-conversation")
+    const prepared = await past.prepareCommit(
+      { paths: ["a.ts"], message: "the same intent", explicitChoice: true },
+      OperationAuthorization.issue(HOST, [{ kind: "prepare_commit", absolute: path.resolve(harness.repo), paths: ["a.ts"] }]),
+      { invocationId: "inv-past" }
+    )
+    assert.ok(!("code" in prepared), JSON.stringify(prepared))
+    const current = await prepareWith(harness, { paths: ["a.ts"], message: "the same intent" })
+    const answer = await commitWith(harness, current.operationId, "inv-2")
+    assert.equal(answer.state, "succeeded", JSON.stringify(answer))
+    assert.equal(commitsIn(harness.repo), 2, "Rule 0 attribution lets the authorized commit proceed past the obsolete claim")
+    const claimed = harness.store.get(prepared.operationId) as GitCommitRecord
+    assert.equal(claimed.state, "failed", "the obsolete claim is reconciled internally")
+    assert.match(claimed.outcome ?? "", /reconciled obsolete intent claim/, "the reconciliation names its basis")
+    assert.ok(harness.store.get(prepared.operationId) !== undefined, "the historical record is preserved")
+  }, {}, { implementation: "hierarchical" })
+})
+
+test("a genuinely concurrent claim remains protected", async () => 
+{
+  await withHarness(async (harness) => 
+{
+    const first = await prepareWith(harness, { paths: ["a.ts"], message: "the same intent" })
+    const second = await prepareWith(harness, { paths: ["a.ts"], message: "the same intent" })
+    const authorized = harness.store.transition(first.operationId, "authorized", "inv-1")
+    assert.ok(!("code" in authorized), JSON.stringify(authorized))
+    const running = harness.store.transition(first.operationId, "running", "inv-1")
+    assert.ok(!("code" in running), JSON.stringify(running))
+    const answer = await commitWith(harness, second.operationId, "inv-2")
+    assert.equal(answer.code, "git_commit_intent_claimed", JSON.stringify(answer))
+    assert.equal(commitsIn(harness.repo), 1, "the concurrent claim is not committed twice")
+    assert.equal((harness.store.get(first.operationId) as GitCommitRecord).state, "running", "the concurrent transaction is untouched")
+  })
+})
+
+test("intent claim reconciliation decides from host evidence alone", () => 
+{
+  const claimed = (state: GitTransactionState, conversationId?: string): GitCommitRecord => ({
+    id: "claim-1",
+    invocationId: "inv-1",
+    kind: "commit",
+    projectKey: "project",
+    repositoryTop: "/repo",
+    ...(conversationId === undefined ? {} : { conversationId }),
+    headBefore: null,
+    branchBefore: "main",
+    realIndexDigest: "digest",
+    realIndexSnapshot: "/snapshot",
+    entries: [],
+    selectedDiffSha256: "scope",
+    alternateTree: "tree",
+    scratchIndex: "/scratch",
+    message: "message",
+    attribution: {} as GitCommitRecord["attribution"],
+    fingerprint: "fingerprint",
+    state,
+    createdAt: 0,
+    updatedAt: 0
+  })
+  const ruleZero = [{ path: "a.ts", currentDigest: "now", recordedSuccessDigest: "now" }]
+  assert.equal(reconcileCommitIntentClaim({ claimed: claimed("refused"), paths: [], claimOwnerLive: true }).reconciled, true, "a claim that ended without committing is obsolete")
+  assert.equal(reconcileCommitIntentClaim({ claimed: claimed("succeeded"), paths: ruleZero, claimOwnerLive: false }).reconciled, false, "a claim that committed is not obsolete")
+  assert.equal(reconcileCommitIntentClaim({ claimed: claimed("running"), paths: ruleZero, claimOwnerLive: false }).reconciled, false, "a running claim is an active transaction")
+  assert.equal(reconcileCommitIntentClaim({ claimed: claimed("prepared", "live-conversation"), paths: ruleZero, claimOwnerLive: true }).reconciled, false, "a live owner is a genuine concurrent claim")
+  assert.equal(reconcileCommitIntentClaim({ claimed: claimed("prepared", "past-conversation"), paths: ruleZero, claimOwnerLive: false }).reconciled, true, "Rule 0 evidence reconciles a past-conversation claim")
+  assert.equal(reconcileCommitIntentClaim({ claimed: claimed("prepared", "past-conversation"), paths: [{ path: "a.ts", currentDigest: "now", recordedSuccessDigest: undefined }], claimOwnerLive: false }).reconciled, false, "without recorded evidence the concurrent protection holds")
 })
 
 test("a task restriction outranks the preset and runs nothing", async () => 

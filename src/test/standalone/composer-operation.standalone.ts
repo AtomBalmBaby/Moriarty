@@ -1399,6 +1399,9 @@ test("the composer row renders the projector's counters as estimates, not as mem
   // Register the chat provider so ProviderSelect renders its footer instead of bailing with the no-provider notice.
   hostAnswers.set(PROVIDER_EVENT_NAME.getAllProviders, { "p-render": { id: "p-render", label: "Test", provider: "test", type: "chat", modelName: "test-model" } })
   hostAnswers.set(PROVIDER_EVENT_NAME.getActiveChatProvider, { id: "p-render", provider: "test", type: "chat", modelName: "test-model" })
+  // The provider above serves its own models, so it is asked what it has; the harness answers an
+  // unlisted request with an empty shape, which is not a model list. Answer it as the host does.
+  hostAnswers.set(PROVIDER_EVENT_NAME.listProviderModels, { models: ["test-model"] })
   hostAnswers.set(EVENT_NAME.twinnyGetContextWindow, { tokens: 4096, source: "override", confirmed: true, assumed: false, basis: "user-setting" })
   hostAnswers.set(EVENT_NAME.twinnyGetContextUsage, {
     tokens: 2500,

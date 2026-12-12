@@ -141,6 +141,13 @@ export const formatInferenceProgressStatus = (
 {
     return "Provider continuation timed out"
   }
+  if (snapshot.phase === "reconnecting") 
+{
+    const parts = ["Reconnecting"]
+    if (snapshot.reconnectionAttempt) parts.push(`attempt ${snapshot.reconnectionAttempt}`)
+    if (snapshot.reconnectionNextAttemptMs !== undefined) parts.push(`next in ${formatLiveElapsed(snapshot.reconnectionNextAttemptMs)}`)
+    return parts.join(" · ")
+  }
   if (snapshot.phase === "waiting-for-telemetry" || !snapshot.telemetryAvailable) 
 {
     return "Waiting for model output · Provider progress unavailable"
@@ -234,6 +241,8 @@ const inferenceIcon = (snapshot: InferenceProgressView): string =>
       return "codicon-loading"
     case "timeout":
       return "codicon-error"
+    case "reconnecting":
+      return "codicon-refresh"
     case "generating-response":
       return "codicon-comment-discussion"
     case "waiting-for-telemetry":
@@ -382,6 +391,19 @@ export const liveOperationStatusFromInference = (
       name: "Provider continuation timed out",
       description: "The existing SDK turn produced no resumed output",
       icon: "codicon-error"
+    }
+  }
+  if (snapshot.phase === "reconnecting") 
+{
+    const additional: string[] = []
+    if (snapshot.reconnectionAttempt !== undefined) additional.push(`attempt ${snapshot.reconnectionAttempt}`)
+    if (snapshot.reconnectionNextAttemptMs !== undefined) additional.push(`next attempt in ${formatLiveElapsed(snapshot.reconnectionNextAttemptMs)}`)
+    return {
+      ...base,
+      kind: "waiting",
+      name: "Reconnecting to provider",
+      description: snapshot.reconnectionError ?? "The provider connection was lost; recovery is retrying",
+      ...(additional.length ? { additionalStatus: additional } : {})
     }
   }
   if (snapshot.phase === "waiting-for-telemetry" || !snapshot.telemetryAvailable) 

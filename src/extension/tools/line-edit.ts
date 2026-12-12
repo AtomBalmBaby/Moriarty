@@ -8,7 +8,7 @@ import { linesOf } from "./view"
 
 export const contentHash = fingerprintContent
 
-export type LineEditFailureCode = "stale_hash" | "hash_mismatch" | "invalid_range" | "overlapping_edits" | "document_unavailable" | "permission_denied" | "application_failed" | "save_failed" | "missing_target" | "invalid_hash" | "hash_not_found" | "ambiguous_hash" | "hash_unproven" | "malformed_arguments" | "missing_argument" | "invalid_argument_type"
+export type LineEditFailureCode = "stale_hash" | "hash_mismatch" | "invalid_range" | "overlapping_edits" | "document_unavailable" | "permission_denied" | "application_failed" | "save_failed" | "no_mutation" | "missing_target" | "invalid_hash" | "hash_not_found" | "ambiguous_hash" | "hash_unproven" | "malformed_arguments" | "missing_argument" | "invalid_argument_type"
 
 /** `disk` when the saved file's bytes were read back and match; `buffer` when the text was not read from disk (left unsaved, or the bytes cannot be compared). */
 export type ContentSource = "disk" | "buffer"
@@ -814,5 +814,15 @@ export const planLineEdits = async (text: string, request: LineEditRequest, eol 
   // Every range addresses the snapshot expected_hash names, so the order applied is
   // normalised to bottom-to-top: a range that changes the line count cannot move a
   // range above it, and no caller is required to supply ranges in any order.
-  return [...ordered].reverse()
+  const reversed = [...ordered].reverse()
+  if (patchedText(text, reversed) === text)
+  {
+    throw new LineEditError(lineEditFailure(
+      "no_mutation",
+      "No mutation was performed because edit_lines would leave the file content unchanged.",
+      await contentHash(text),
+      { source_version: "unchanged", mutation_occurred: false }
+    ))
+  }
+  return reversed
 }

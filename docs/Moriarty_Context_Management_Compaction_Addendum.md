@@ -53,3 +53,5 @@ Use measured, model/backend-specific prefill and decode curves, prefix reuse, an
 ## Integration note
 
 Review the existing `docs/Moriarty_Context_Management_Implementation_Plan.md` and its stage dependencies before incorporating this addendum. Reuse existing evidence, intent, budget and telemetry contracts; avoid creating a parallel subsystem. This note records requirements only; no repository changes have been made.
+
+> **Status (2026-12-11):** the immediate requirements are implemented by the strategy framework on `feature/context-compaction-strategies`; the adaptive follow-on controller remains deferred. See `docs/Moriarty_Context_Compaction_Strategies.md` for architecture, diagnostics fields, comparison procedure and verification results.

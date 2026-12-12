@@ -1808,8 +1808,8 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
     signal?: AbortSignal
   ): Promise<string[]> => 
 {
-    if (parent === null) 
-{
+    if (parent === null)
+    {
       const listed = await runGit(top, ["ls-tree", "-r", "--name-only", "-z", sha], signal)
       if (!listed.ok) return []
       return listed.stdout.toString("utf8").split("\0").map(tidyGitPath).filter((file) => file !== "").sort((a, b) => a.localeCompare(b))

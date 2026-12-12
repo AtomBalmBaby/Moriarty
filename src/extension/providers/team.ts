@@ -385,13 +385,12 @@ export class TeamConnection
         await this.credentials.delete(id)
       }
       await this.store.saveProviders(providers)
-      for (const type of ROLES) 
-{
+      for (const type of ROLES)
+      {
         const active = this.store.getActive(type)
-        if (active && state.providerIds.includes(active.id)) 
-{
-          const replacement = Object.values(providers).find((provider) => provider.type === type)
-          await this.store.setActive(type, replacement)
+        if (active && state.providerIds.includes(active.id))
+        {
+          await this.store.setActive(type, undefined)
         }
       }
       if (this.policies.get()) await this.policies.clear()
@@ -578,8 +577,10 @@ export class TeamConnection
           )
         })
         for (const provider of pending.providers)
-          await this.store.setActive(provider.type as ProviderType, provider)
-        // The policy the developer saw on the preview is what applies; a
+        {
+          const type = provider.type as ProviderType
+          if (!this.store.getActive(type)) await this.store.setActive(type, provider)
+        }
         // gateway that sends none (free plan, or removed) clears an old one.
         if (pending.team.policy && !policyIsEmpty(pending.team.policy)) 
 {

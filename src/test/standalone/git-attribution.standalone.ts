@@ -499,6 +499,13 @@ test("persistent evidence reconciles previous-conversation edits and moves witho
       { invocationId: `inv-${relative}` }
     )
     assert.ok(!("code" in prepared), JSON.stringify(prepared))
+    const committed = await service.commit(
+      prepared.operationId,
+      OperationAuthorization.issue(HOST, [{ kind: "commit", absolute: path.resolve(repo), operationId: prepared.operationId }]),
+      { invocationId: `inv-${relative}-commit` }
+    )
+    assert.ok(!("code" in committed), JSON.stringify(committed))
+    assert.equal(committed.state, "succeeded", `Rule 0 must authorize commit attribution for ${relative}`)
   }
 
   fs.writeFileSync(path.join(repo, "external.ts"), "identical external content\n")

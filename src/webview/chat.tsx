@@ -18,7 +18,12 @@ import { isStaleTodoSnapshot } from "../common/guards"
 import { CARRY_ON_PROMPT, CONTINUE_PROMPT } from "../common/messaging/chat-continuation"
 import { shouldResumeQueuedChat } from "../common/messaging/chat-stop"
 import type { EntireChatAction, PromptCompileResult } from "../common/messaging/protocol"
-import { isChatGPTPlanProvider, supportsReasoningEffort } from "../common/provider-validation"
+import {
+  isChatGPTPlanProvider,
+  supportsReasoningEffort,
+  supportsReasoningTokenBudget
+} from "../common/provider-validation"
+import { REASONING_BUDGET_OPTIONS } from "../common/reasoning-budget"
 import { buildChatRows, type ChatRow } from "../common/reply-parts"
 import { attachLateSteps } from "../common/reply-steps"
 import { PROMPT_COMPILER_ENABLED_KEY } from "../common/role-settings"
@@ -147,6 +152,8 @@ interface ChatProps {
   fullScreen?: boolean
   active?: boolean
 }
+/** One rung of the reasoning picker: what it stores, what it is called, and what the tokens it allows are. */
+type ReasoningChoice = { value: string; label: string; title?: string }
 
 export const Chat = (props: ChatProps): JSX.Element => 
 {
@@ -307,25 +314,39 @@ export const Chat = (props: ChatProps): JSX.Element =>
       .map((profile) => ({ value: profile.id as AgentSelection, label: profile.name }))
   ], [agentProfiles])
   const selectedAgentLabel = agentMenuOptions.find((option) => option.value === agentSelection)?.label ?? "Agent off"
-  const reasoningEffortOptions = useMemo(() => 
-{
+  /**
+   * The reasoning picker's rungs. A provider that is asked for a reasoning token
+   * budget stores the count its rung allows; every other provider keeps the effort
+   * words it always had. `""` is Auto on both.
+   */
+  const reasoningEffortOptions = useMemo<ReasoningChoice[]>(() =>
+  {
     if (!chatProvider) return []
-    const options: Array<{ value: "" | TwinnyProvider["reasoningEffort"]; label: string }> = [
-      { value: "", label: "Auto" }
-    ]
+    if (supportsReasoningTokenBudget(chatProvider))
+    {
+      return [
+        { value: "", label: "Auto", title: "No reasoning budget is asked for; the server decides how long the model thinks" },
+        ...REASONING_BUDGET_OPTIONS.map((option) => ({
+          value: String(option.tokens),
+          label: option.label,
+          title: `${option.label}: ${option.tokens} reasoning tokens`
+        }))
+      ]
+    }
+    const efforts: ReasoningChoice[] = [{ value: "", label: "Auto" }]
     if (
       isChatGPTPlanProvider(chatProvider.provider) ||
       chatProvider.provider === API_PROVIDERS.OpenAI ||
       chatProvider.provider === API_PROVIDERS.Ollama
-    ) 
-{
-      options.push({ value: "none", label: "Off" })
+    )
+    {
+      efforts.push({ value: "none", label: "Off" })
     }
-    if (isChatGPTPlanProvider(chatProvider.provider)) 
-{
-      options.push({ value: "minimal", label: "Minimal" })
+    if (isChatGPTPlanProvider(chatProvider.provider))
+    {
+      efforts.push({ value: "minimal", label: "Minimal" })
     }
-    options.push(
+    efforts.push(
       { value: "low", label: "Low" },
       { value: "medium", label: "Medium" },
       {
@@ -334,18 +355,43 @@ export const Chat = (props: ChatProps): JSX.Element =>
       },
       { value: "xhigh", label: "Extra high / xhigh" }
     )
-    if (isChatGPTPlanProvider(chatProvider.provider)) 
-{
-      options.push({ value: "max", label: "Maximum" })
+    if (isChatGPTPlanProvider(chatProvider.provider))
+    {
+      efforts.push({ value: "max", label: "Maximum" })
     }
-    return options
+    return efforts
   }, [chatProvider])
+  /** What the picker is called: a budget where the provider is asked for a count, an effort everywhere else. */
+  const reasoningPickerTitle = chatProvider && supportsReasoningTokenBudget(chatProvider) ? "Reasoning budget" : "Reasoning effort"
+  /** The rung the picker is on: the stored count, or the stored effort word. */
+  const selectedReasoningValue = chatProvider
+    ? chatProvider.reasoningEffortAuto
+      ? ""
+      : supportsReasoningTokenBudget(chatProvider)
+        ? chatProvider.reasoningBudgetTokens === undefined
+          ? ""
+          : String(chatProvider.reasoningBudgetTokens)
+        : chatProvider.reasoningEffort || ""
+    : ""
   const selectedReasoningLabel =
-    reasoningEffortOptions.find((option) =>
-      chatProvider?.reasoningEffortAuto
-        ? option.value === ""
-        : option.value === (chatProvider?.reasoningEffort || "")
-    )?.label ?? "Auto"
+    reasoningEffortOptions.find((option) => option.value === selectedReasoningValue)?.label ?? "Auto"
+  /** What one rung asks the provider for: a token count, an effort word, or neither. */
+  const reasoningChoiceFor = (provider: TwinnyProvider, value: string): Partial<TwinnyProvider> =>
+  {
+    if (value === "") return { reasoningEffort: undefined, reasoningEffortAuto: true }
+    if (supportsReasoningTokenBudget(provider))
+    {
+      return {
+        reasoningEffort: undefined,
+        reasoningEffortAuto: undefined,
+        reasoningBudgetTokens: Number(value)
+      }
+    }
+    return {
+      reasoningEffort: value as TwinnyProvider["reasoningEffort"],
+      reasoningEffortAuto: undefined
+    }
+  }
   const focusAgentMenuItem = useCallback((index: number) => 
 {
     const count = agentMenuOptions.length + 1
@@ -367,19 +413,15 @@ export const Chat = (props: ChatProps): JSX.Element =>
   useEffect(() => 
 {
     if (!reasoningMenuOpen) return
-    const selectedIndex = reasoningEffortOptions.findIndex((option) =>
-      chatProvider?.reasoningEffortAuto
-        ? option.value === ""
-        : option.value === (chatProvider?.reasoningEffort || "")
-    )
+    const selectedIndex = reasoningEffortOptions.findIndex((option) => option.value === selectedReasoningValue)
     reasoningMenuItemsRef.current[selectedIndex >= 0 ? selectedIndex : 0]?.focus()
-    const closeOnOutsidePointer = (event: PointerEvent) => 
-{
+    const closeOnOutsidePointer = (event: PointerEvent) =>
+    {
       if (!reasoningPickerRef.current?.contains(event.target as Node)) setReasoningMenuOpen(false)
     }
     document.addEventListener("pointerdown", closeOnOutsidePointer)
     return () => document.removeEventListener("pointerdown", closeOnOutsidePointer)
-  }, [reasoningMenuOpen, reasoningEffortOptions, chatProvider])
+  }, [reasoningMenuOpen, reasoningEffortOptions, selectedReasoningValue])
   const handleAgentMenuKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => 
 {
     const currentIndex = Number(event.currentTarget.dataset.menuIndex)
@@ -2306,22 +2348,22 @@ export const Chat = (props: ChatProps): JSX.Element =>
                   <span className={styles.switchKey}>{t("agent-mode-key")}</span>
                 </div>
                 {(agentPickerError || agentPreferenceError) && <span id="agent-picker-status" className={styles.agentPickerError} role="status" title={agentPickerError || agentPreferenceError}>{agentPickerError || agentPreferenceError}</span>}
-                {chatProvider && supportsReasoningEffort(chatProvider.provider) && (
+                {chatProvider && (supportsReasoningEffort(chatProvider.provider) || supportsReasoningTokenBudget(chatProvider)) && (
                   <div className={styles.reasoningPicker} ref={reasoningPickerRef} data-reasoning-picker>
                     <button
                       ref={reasoningPickerButtonRef}
                       type="button"
                       className={cx(styles.agentSelect, styles.reasoningEffort)}
-                      aria-label="Reasoning effort"
+                      aria-label={reasoningPickerTitle}
                       aria-haspopup="menu"
                       aria-expanded={reasoningMenuOpen}
                       aria-controls="twinny-reasoning-menu"
-                      title={`Reasoning effort: ${selectedReasoningLabel}`}
+                      title={`${reasoningPickerTitle}: ${selectedReasoningLabel}`}
                       onClick={() => setReasoningMenuOpen((open) => !open)}
-                      onKeyDown={(event) => 
-{
-                        if (event.key === "ArrowDown" || event.key === "ArrowUp") 
-{
+                      onKeyDown={(event) =>
+                      {
+                        if (event.key === "ArrowDown" || event.key === "ArrowUp")
+                        {
                           event.preventDefault()
                           setReasoningMenuOpen(true)
                         }
@@ -2331,33 +2373,25 @@ export const Chat = (props: ChatProps): JSX.Element =>
                       <span className="codicon codicon-chevron-down" aria-hidden="true" />
                     </button>
                     {reasoningMenuOpen && (
-                      <div className={styles.agentMenu} id="twinny-reasoning-menu" role="menu" aria-label="Reasoning effort">
+                      <div className={styles.agentMenu} id="twinny-reasoning-menu" role="menu" aria-label={reasoningPickerTitle}>
                         {reasoningEffortOptions.map((option, index) => (
                           <button
                             key={option.value || "auto"}
-                            ref={(element) => 
-{
- reasoningMenuItemsRef.current[index] = element 
-}}
+                            ref={(element) =>
+                            {
+                              reasoningMenuItemsRef.current[index] = element
+                            }}
                             type="button"
                             role="menuitemradio"
-                            aria-checked={
-                              chatProvider.reasoningEffortAuto
-                                ? option.value === ""
-                                : option.value === (chatProvider.reasoningEffort || "")
-                            }
+                            aria-checked={option.value === selectedReasoningValue}
                             data-menu-index={index}
                             className={styles.agentMenuOption}
+                            title={option.title}
                             onKeyDown={handleReasoningMenuKeyDown}
-                            onClick={() => 
-{
-                              void updateProvider({
-                                ...chatProvider,
-                                reasoningEffort: option.value
-                                  ? option.value as TwinnyProvider["reasoningEffort"]
-                                  : undefined,
-                                reasoningEffortAuto: option.value ? undefined : true
-                              })
+                            onClick={() =>
+                            {
+                              if (!chatProvider) return
+                              void updateProvider({ ...chatProvider, ...reasoningChoiceFor(chatProvider, option.value) })
                               setReasoningMenuOpen(false)
                               reasoningPickerButtonRef.current?.focus()
                             }}

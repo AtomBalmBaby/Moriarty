@@ -26,7 +26,15 @@ import { formatCount, logger, redact } from "../../common/logger"
 import type { AgentLifecycleState, AuthorizationSnapshot, ExecutionId, HostEventId, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import { isContinuationText, isResumableReply, requestBehindContinuation } from "../../common/messaging/chat-continuation"
 import type { ChatContinuation, ComposerTurn, ContextWindowStatus, GitStatusDisplay, PromptCompileRequest, PromptCompileResult, ToolInventoryItem } from "../../common/messaging/protocol"
-import { isOpenAICompatibleProvider, normalizeReasoningEffort } from "../../common/provider-validation"
+import {
+  isOpenAICompatibleProvider,
+  normalizeReasoningEffort,
+  supportsReasoningTokenBudget
+} from "../../common/provider-validation"
+import {
+  OUTPUT_ALLOWANCE_AUTO,
+  positiveTokens
+} from "../../common/reasoning-budget"
 import {
   findProviderBySelection,
   isPromptCompilerEnabled,
@@ -58,6 +66,7 @@ import { type CommandConfigSource,createCommandConfigSource, DEFAULT_COMMAND_CON
 import { CommandEvidenceAdapter } from "../command/evidence-adapter"
 import { storeEvidenceWriter } from "../command/evidence-writer"
 import { ManagedExecutionEngine } from "../command/managed-execution"
+import { OperationContextDiagnostics, type ContextDiagnosticsSink } from "../context/diagnostics"
 import { project } from "../context/projector"
 import { readProjectorSettings } from "../context/settings"
 import { diagnosticCategoryEnabled, diagnosticEvent, setDiagnosticStorageDirectory } from "../diagnostics"
@@ -117,9 +126,9 @@ import { AccessStore } from "../tools/access-grants"
 import { currentAccessHostKey } from "../tools/access-host"
 import { createAccessPreflight } from "../tools/access-preflight"
 import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, FALLBACK_CONTEXT_TOKENS, TokenEstimator, usageForDisplay } from "../tools/budget"
-import { formatContextLog, formatContextStats, formatCountedTokens, formatFullRequestTrace, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
+import { formatCompactionDecision, formatContextLog, formatContextStats, formatCountedTokens, formatFullRequestTrace, formatInferencePerformance, formatOperationStatistics, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
 import { evidenceTools, storedResultAnswerer, withEvidenceTools } from "../tools/evidence"
-import { DEFAULT_MAX_STEPS, describeResultBudget, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
+import { DEFAULT_MAX_STEPS, describeResultBudget, flattenToolHistory, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
 import type { McpToolSpec } from "../tools/mcp"
 import { insideGitRepository } from "../tools/more"
 import type { GitHostCallDecision, GitOperationRequest } from "../tools/operation-authorization"
@@ -382,6 +391,9 @@ const fingerprintIndexOf = (provider: WorkspaceSearchProvider | undefined): Fing
 export class Chat extends Base 
 {
   private _conversation: ChatCompletionMessage[] = []
+  private _forceContextCompaction = false
+  /** Cumulative context diagnostics for the operation now running; a new operation replaces it, continuations keep theirs. */
+  private _contextDiagnostics?: OperationContextDiagnostics
   private readonly _backgroundRuns = new Set<GenerationRun>()
   private _suggestion?: GenerationRun
   private readonly _bridge: ExtensionBridge
@@ -670,6 +682,12 @@ export class Chat extends Base
           ...(reason ? { terminalReason: reason } : {}),
           ...(paused ? { paused: true } : {})
         })
+        // The cumulative context report for this operation, however it ends: completed, failed, cancelled or paused.
+        const diagnostics = this._contextDiagnostics
+        if (diagnostics !== undefined && diagnostics.operationId === operationId) {
+          diagnostics.finish(paused ? "paused" : outcome)
+          if (this.contextStatsEnabled()) logger.info(formatOperationStatistics(diagnostics.statistics()))
+        }
         const stepLimit = this._stepLimitOperations.has(operationId)
         notifyOperationTerminal(this._operationNotifier, operationId, outcome, this.workspaceRoot() ?? "unknown", this._activeConversationId ?? "unknown", { paused, stepLimit, reason })
         this._stepLimitOperations.delete(operationId)
@@ -1427,6 +1445,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     continuation?: ChatContinuation
   ): Promise<string | undefined> 
 {
+    const compactCommand = messages.map((message) => message.prompt ?? message.content).filter((entry): entry is string => typeof entry === "string").join("\n").trim().toLowerCase() === "/compact"
+    if (compactCommand)
+    {
+      this._forceContextCompaction = true
+      this._conversation = flattenToolHistory(messages)
+      const response = "Context compacted locally. Active intent, TODO state, evidence and operation continuity were preserved; the next inference request will use the rebuilt context."
+      this._bridge.emit(EVENT_NAME.twinnyAddMessage, { role: ASSISTANT, content: response })
+      return response
+    }
     if (this._activeConversationId !== conversationId) this._lastDeliveredPlanContext = undefined
     this._activeConversationId = conversationId
     if (!conversationId) this._lastDeliveredPlanContext = undefined
@@ -1838,38 +1865,54 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     return { operationId, state: "paused" }
   }
 
-  private async startForConversation(conversationId?: string): Promise<TwinnyProvider | undefined> 
-{
+  private async startForConversation(conversationId?: string): Promise<TwinnyProvider | undefined>
+  {
     const base = this.start()
-    if (!base || base.provider !== API_PROVIDERS.Copilot || base.copilotAutoLowestCost !== true) 
-{
-      return base
-    }
+    if (!base) return undefined
     if (!conversationId) return base
 
     const bound = this._conversationModelSelections.get(conversationId)
-    if (bound?.providerId === base.id) 
-{
-      return { ...base, modelName: bound.modelName }
+    if (bound)
+    {
+      const provider = (await new ProviderStore(this._extensionContext).getProviders())[bound.providerId]
+      if (!provider)
+      {
+        this._bridge.emit(EVENT_NAME.twinnyNotification,
+          `Cannot continue this chat: bound provider "${bound.providerId}" is unavailable. Select a provider/model before continuing.`)
+        return undefined
+      }
+      return { ...provider, modelName: bound.modelName }
     }
 
     const active = this._extensionContext.globalState.get<Conversation>(ACTIVE_CONVERSATION_STORAGE_KEY)
-    if (
-      active?.id === conversationId &&
-      active.modelSelectionMode === "automatic" &&
-      active.providerId === base.id &&
-      active.modelName
-    ) 
-{
+    if (active?.id === conversationId && active.providerId && active.modelName)
+    {
+      const provider = (await new ProviderStore(this._extensionContext).getProviders())[active.providerId]
+      if (!provider)
+      {
+        this._bridge.emit(EVENT_NAME.twinnyNotification,
+          `Cannot continue this chat: bound provider "${active.providerId}" is unavailable. Select a provider/model before continuing.`)
+        return undefined
+      }
       this._conversationModelSelections.set(conversationId, {
-        providerId: base.id,
+        providerId: active.providerId,
         modelName: active.modelName
       })
-      return { ...base, modelName: active.modelName }
+      return { ...provider, modelName: active.modelName }
     }
 
-    try 
-{
+    // A model already on the active provider is an explicit selection.
+    // Discovery is not allowed to replace it.
+    if (base.modelName) return base
+
+
+    if (base.provider !== API_PROVIDERS.Copilot || base.copilotAutoLowestCost !== true)
+    {
+      return base
+    }
+
+    try
+    {
       const listed = await resolveInferenceProvider(base).models()
       const selected = selectLowestCopilotModel(
         listed.map((model) => ({
@@ -1880,11 +1923,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
           totalContextWindow: model.totalContextWindow,
           capabilities: model.capabilities,
           billing: model.billing
-        })),
-        65536
+        }))
+        ,65536
       )
-      if (!selected) 
-{
+      if (!selected)
+      {
         throw new Error("No Copilot model has a known comparable cost and at least 65,536 usable prompt tokens.")
       }
       this._conversationModelSelections.set(conversationId, {
@@ -1892,8 +1935,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         modelName: selected.id
       })
       const savedActive = this._extensionContext.globalState.get<Conversation>(ACTIVE_CONVERSATION_STORAGE_KEY)
-      if (savedActive?.id === conversationId) 
-{
+      if (savedActive?.id === conversationId)
+      {
         const updated = {
           ...savedActive,
           providerId: base.id,
@@ -1916,8 +1959,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       this._bridge.emit(EVENT_NAME.twinnyNotification, `Copilot selected ${selected.name || selected.id} for this chat session.`)
       return { ...base, modelName: selected.id }
     }
- catch (error) 
-{
+    catch (error)
+    {
       const message = error instanceof Error ? error.message : String(error)
       logger.warn(`[Copilot] automatic lowest-cost model refresh failed conversation=${conversationId}: ${message}`)
       diagnosticEvent("transport", "copilot.sdk.auto_model.refresh_failed", {
@@ -2248,6 +2291,42 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     })
   }
 
+  /** The accumulator for one operation: continuations keep theirs, a new operation replaces it. */
+  private contextDiagnosticsFor(operationId: string | undefined): OperationContextDiagnostics | undefined
+  {
+    if (operationId === undefined) return undefined
+    if (this._contextDiagnostics === undefined || this._contextDiagnostics.operationId !== operationId)
+    {
+      this._contextDiagnostics = new OperationContextDiagnostics(operationId)
+    }
+    return this._contextDiagnostics
+  }
+
+  /**
+   * What the tool loop hands the accumulator: counts, durations and identities only - never prompt content -
+   * so diagnostics can never consume model context, and the stats flag gates rendering, never the behaviour.
+   */
+  private contextDiagnosticsSink(operationId: string | undefined): ContextDiagnosticsSink | undefined
+  {
+    const diagnostics = this.contextDiagnosticsFor(operationId)
+    if (diagnostics === undefined) return undefined
+    return {
+      recordCompaction: (record) =>
+      {
+        diagnostics.recordCompaction(record)
+        const recorded = diagnostics.recentCompactions()
+        if (this.contextStatsEnabled() && recorded.length > 0) logger.info(formatCompactionDecision(recorded[recorded.length - 1]))
+      },
+      recordRequestPerformance: (record) =>
+      {
+        diagnostics.recordRequestPerformance(record)
+        if (this.contextStatsEnabled()) logger.debug(formatInferencePerformance(record))
+      },
+      recordToolExecution: (durationMs, evidenceRetrieval) => diagnostics.recordToolExecution(durationMs, evidenceRetrieval),
+      recordContextRecovery: (kind) => diagnostics.recordContextRecovery(kind)
+    }
+  }
+
   private observeCounted(conversationId: string | undefined, step: number, breakdown: RequestBreakdown, promptTokens: number)
   {
     logger.trace(formatCountedTokens(step + 1, breakdown, promptTokens))
@@ -2317,14 +2396,32 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     }
   }
 
-  private generationOptions() 
-{
+  /**
+   * The reasoning allocation `provider` is asked for: the token count its picker
+   * chose, and only for the providers that are asked for a count. Undefined means
+   * the server decides how long the model thinks.
+   */
+  private reasoningBudgetFor(provider: TwinnyProvider): number | undefined
+  {
+    return supportsReasoningTokenBudget(provider)
+      ? positiveTokens(provider.reasoningBudgetTokens)
+      : undefined
+  }
+
+  private generationOptions(provider?: TwinnyProvider)
+  {
+    // Auto is resolved here, where both the setting and the provider are known,
+    // so the loop reads one figure rather than a mode. The reasoning budget is
+    // passed beside it and is never folded into it.
+    const reasoningBudgetTokens = provider
+      ? this.reasoningBudgetFor(provider)
+      : undefined
     return {
       generationLimits: () => generationLimitsFrom({
         durationSeconds: this.config.get<number>("chatInferenceMaxDurationSeconds", GENERATION_LIMIT_DEFAULTS.durationSeconds),
         noProgressSeconds: this.config.get<number>("chatInferenceNoProgressSeconds", GENERATION_LIMIT_DEFAULTS.noProgressSeconds),
-        outputTokens: this.config.get<number>("chatInferenceMaxOutputTokens", GENERATION_LIMIT_DEFAULTS.outputTokens)
-      }),
+        outputTokens: this.config.get<unknown>("chatInferenceMaxOutputTokens", OUTPUT_ALLOWANCE_AUTO)
+      }, reasoningBudgetTokens),
       onProgress: (progress: import("../inference").InferenceProgressSnapshot) => 
 {
         const operationId = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
@@ -2378,8 +2475,11 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     }
   }
 
-  private async reasoningEffortFor(provider: TwinnyProvider): Promise<ChatRequest["reasoningEffort"]> 
-{
+  private async reasoningEffortFor(provider: TwinnyProvider): Promise<ChatRequest["reasoningEffort"]>
+  {
+    // A provider that is asked for a reasoning token budget is not also asked for
+    // an effort word; the budget travels beside the answer's own allowance.
+    if (supportsReasoningTokenBudget(provider)) return undefined
     if (provider.reasoningEffortAuto === true) return undefined
     const selected = normalizeReasoningEffort(
       provider.provider,
@@ -2802,6 +2902,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       // A live sink still owns its edit and settles it itself, including any rollback it performs after the editor answers.
       if (owned && isEditOperationInFlight(operation.id)) continue
       const outcome = await this.decideEditOutcome(operation, path.join(root, operation.target))
+      // Rule 0: a matching successful post-mutation hash establishes Moriarty attribution even after host, session or operation ownership changes.
       if (!owned && outcome.status !== "reconciled_applied" && operation.ownerLiveness !== "abandoned") 
 {
         logger.info("Edit operation " + operation.id + " on " + operation.target + " is owned by a live or uncertain host and is not settled here.")
@@ -3504,6 +3605,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     const team = currentTeamPolicy()?.agent
     const managedConfig = await this._managedCommandConfig()
     const managed = workspaceTools(managedView, [], {
+      hierarchicalToolsEnabled: this.config.get<boolean>("moriarty.hierarchicalToolsEnabled", false),
       commands: team?.commands === "off"
         ? undefined
         : managedTerminalCommands(
@@ -3599,6 +3701,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     const projectorRead = readProjectorSettings((key, fallback) => this.config.get(key, fallback))
     const projectionFacts = reader ? (ids: readonly string[]) => reader.projectionFacts(ids) : undefined
     if (projectorRead.problems.length) logger.warn(`[Context] projector settings not applied: ${projectorRead.problems.join("; ")}`)
+    const contextDiagnosticsSink = this.contextDiagnosticsSink(this._lifecycle.operationId)
     const projectorFunction = (segments: import("../context/projector").ProjectedSegment[], settings: import("../context/projector").ProjectorSettings, context: { plan: import("../tools/budget").ContextPlan; estimator: TokenEstimator; overheadChars: number }) => project(segments, settings, context)
     return withTools(resolveAgentInferenceProvider(provider), offered, {
       mode: toolModeFor(provider.provider),
@@ -3608,20 +3711,28 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       abeInstruction: await this.abeInstructionFor(provider),
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
-      ...this.generationOptions(),
+      ...this.generationOptions(provider),
       ...this.repetitionOptions(),
-      reasoningInterruption: () => 
-{
+      reasoningInterruption: () =>
+      {
         void this.refreshReasoningInterruptionConfig()
         return this._reasoningInterruptionConfig
       },
       onReasoningInterruption: (metrics) => this.recordReasoningInterruptionMetrics(metrics),
       maxResultChars,
       reasoningEffort: await this.reasoningEffortFor(provider),
+      reasoningBudgetTokens: this.reasoningBudgetFor(provider),
       contextWindow: () => this.contextCapacity(provider),
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,
       registeredTools: this._registeredTools.tools,
+      forceCompaction: () =>
+      {
+        const forced = this._forceContextCompaction
+        this._forceContextCompaction = false
+        return forced
+      },
+      contextDiagnostics: contextDiagnosticsSink,
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
       project: projectorFunction,
       projectionFacts,
@@ -3807,6 +3918,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     let available = workspaceTools(view, [], {
       /* Stage 7: the git tool's stores and the host-derived policy for this conversation, on the same tool name and the same approval path as every other call. */
       gitOptions: this.gitOptionsFor(),
+      hierarchicalToolsEnabled: this.config.get<boolean>("moriarty.hierarchicalToolsEnabled", false),
       gitCallDecision: () => this.gitCallDecision(),
       fingerprintIndex: fingerprintIndexOf(this._workspaceSearch),
       openFiles: () => workspace.textDocuments
@@ -4000,12 +4112,20 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
 
     const projectorReadTools = readProjectorSettings((key, fallback) => this.config.get(key, fallback))
     if (projectorReadTools.problems.length) logger.warn(`[Context] projector settings not applied: ${projectorReadTools.problems.join("; ")}`)
+    const contextDiagnosticsSinkTools = this.contextDiagnosticsSink(this._lifecycle.operationId)
     await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
     const projectorFunctionTools = (segments: import("../context/projector").ProjectedSegment[], settings: import("../context/projector").ProjectorSettings, context: { plan: import("../tools/budget").ContextPlan; estimator: TokenEstimator; overheadChars: number }) => project(segments, settings, context)
     return withTools(resolveAgentInferenceProvider(provider), available, {
       mode: toolModeFor(provider.provider),
       provider: provider.provider,
       registeredTools: available.tools.map((tool) => tool.name),
+      forceCompaction: () =>
+      {
+        const forced = this._forceContextCompaction
+        this._forceContextCompaction = false
+        return forced
+      },
+      contextDiagnostics: contextDiagnosticsSinkTools,
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
       project: projectorFunctionTools,
       projectionFacts: reader ? (ids: readonly string[]) => reader.projectionFacts(ids) : undefined,
@@ -4020,16 +4140,17 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       abeInstruction: await this.abeInstructionFor(provider),
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
-      ...this.generationOptions(),
+      ...this.generationOptions(provider),
       ...this.repetitionOptions(),
-      reasoningInterruption: () => 
-{
+      reasoningInterruption: () =>
+      {
         void this.refreshReasoningInterruptionConfig()
         return this._reasoningInterruptionConfig
       },
       onReasoningInterruption: (metrics) => this.recordReasoningInterruptionMetrics(metrics),
       maxResultChars,
       reasoningEffort: await this.reasoningEffortFor(provider),
+      reasoningBudgetTokens: this.reasoningBudgetFor(provider),
       contextWindow: () => this.contextCapacity(provider),
       onContext: (entry) => this.observeContext(provider, conversationId, entry),
       stepLines: false,

@@ -1069,6 +1069,13 @@
           "scope": "resource",
           "markdownDescription": "Emit experimental ABE parse and framing diagnostics."
         },
+        "moriarty.hierarchicalToolsEnabled": {
+          "order": 19,
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "Enable Moriarty's opt-in hierarchical tool language and registered Git implementation. Public tool identity remains git. Disabled by default; existing tools and the original Git implementation remain in use."
+        },
         "twinny.chatTools": {
           "order": 20,
           "type": "boolean",
@@ -1426,9 +1433,19 @@
         "twinny.chatContextPruneStrategy": {
           "order": 19,
           "type": "string",
-          "enum": ["two-tier", "stale-first"],
+          "enum": ["two-tier", "stale-first", "aggressive"],
           "default": "two-tier",
-          "markdownDescription": "Choose which evidence bodies are compacted at the estimated prompt-token utilization threshold. This affects prompt projection only; it does not describe physical memory or KV-cache occupancy.",
+          "markdownDescription": "Choose which evidence bodies are compacted at the estimated prompt-token utilization threshold and how much is reclaimed in one operation. `two-tier` is the default control group; `aggressive` reclaims a substantially larger amount down to the compaction target. This affects prompt projection only; it does not describe physical memory or KV-cache occupancy.",
+          "scope": "machine"
+        },
+        "twinny.chatContextCompactionTarget": {
+          "order": 19,
+          "type": "number",
+          "default": 40,
+          "minimum": 10,
+          "maximum": 75,
+          "step": 5,
+          "markdownDescription": "The estimated prompt-token utilization of effective planning capacity that compaction reclaims down to, read by strategies that use a target (currently `aggressive`). It must sit meaningfully below `#twinny.chatContextMaxUtilization#`. The target is a goal, not permission to discard protected content; when it cannot be reached the diagnostics report the actual result and why.",
           "scope": "machine"
         },
         "twinny.chatToolsMaxSteps": {
@@ -1476,10 +1493,14 @@
         },
         "twinny.chatInferenceMaxOutputTokens": {
           "order": 23,
-          "type": "number",
-          "default": 6144,
+          "type": [
+            "number",
+            "string"
+          ],
+          "default": "auto",
           "minimum": 0,
-          "markdownDescription": "Output tokens asked of the server for each model request. The default is `6144`; `0` keeps the server's own limit. Legitimate provider, model and context limits still apply. A request that reaches it is stopped, and a tool call it was still writing is not run.",
+          "pattern": "^[0-9]+$|^[Aa][Uu][Tt][Oo]$",
+          "markdownDescription": "Output tokens asked of the server for the answer of each model request, held apart from the reasoning budget. `Auto` matches the reasoning budget the picker chose; `0` keeps the server's own limit; a positive whole number asks for exactly that many. Legitimate provider, model and context limits still apply. A request that reaches it is stopped, and a tool call it was still writing is not run.",
           "scope": "machine"
         },
         "twinny.prefillProgressFillColor": {

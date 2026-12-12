@@ -57,6 +57,27 @@ const fixture = (initial: string) =>
 }, transactions: () => transactions, saves: () => saved }
 }
 
+test("edit_lines rejects a no-op patch without applying or advancing the source", async () =>
+{
+  const text = "same\ntext\n"
+  const request = {
+    expected_hash: await contentHash(text),
+    edits: [{ operation: "replace", line: 1, content: ["same"] }]
+  }
+  await assert.rejects(
+    () => planLineEdits(text, request),
+    (error: unknown) =>
+    {
+      assert.ok(error instanceof Error)
+      const detail = (error as Error & { detail?: { code?: string; mutation_occurred?: boolean; source_version?: string } }).detail
+      assert.equal(detail?.code, "no_mutation")
+      assert.equal(detail?.mutation_occurred, false)
+      assert.equal(detail?.source_version, "unchanged")
+      return true
+    }
+  )
+})
+
 test("edit_lines normalization accepts operation aliases and rejects contradictions", () => 
 {
   const canonical = normalizeEditLinesArguments({

@@ -39,9 +39,11 @@ import {
   PROVIDER_TYPES,
   ProviderField,
   supportsReasoningEffort,
+  supportsReasoningTokenBudget,
   supportsType,
   validateProvider
 } from "../../common/provider-validation"
+import { REASONING_BUDGET_OPTIONS } from "../../common/reasoning-budget"
 import { TwinnyProvider } from "../../common/types"
 import type { CopilotModelBilling } from "../../extension/inference/types"
 import { useDevices } from "../hooks/useDevices"
@@ -598,6 +600,11 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     )
     .sort((a, b) => PROVIDER_DISPLAY_NAMES[a].localeCompare(PROVIDER_DISPLAY_NAMES[b]))
 
+  // A provider asked for a reasoning token budget is offered the count ladder
+  // rather than effort words, because that is what its server takes.
+  const tokenBudgets =
+    (draft.type === "chat" || draft.type === "intent") && supportsReasoningTokenBudget(draft)
+
   return (
     <form onSubmit={handleSubmit} className={styles.providerForm} noValidate>
       <div className={styles.viewHeader}>
@@ -1065,39 +1072,68 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
               : undefined
       )}
 
-      {(isChatGPTPlan || ((draft.type === "chat" || draft.type === "intent") && supportsReasoningEffort(draft.provider))) && (
+      {(isChatGPTPlan || ((draft.type === "chat" || draft.type === "intent") && (supportsReasoningEffort(draft.provider) || supportsReasoningTokenBudget(draft)))) && (
         <>
-          {field(
-            "reasoningEffort",
-            "Reasoning effort",
-            <VSCodeDropdown
-              id="reasoningEffort"
-              value={draft.reasoningEffort || ""}
-              onChange={(e) =>
-                update({
-                  reasoningEffort:
-                    (valueOf(e) || undefined) as TwinnyProvider["reasoningEffort"],
-                  reasoningEffortAuto: valueOf(e) ? undefined : true
-                })
-              }
-            >
-              <VSCodeOption value="">Auto</VSCodeOption>
-              {(isChatGPTPlan || draft.provider === API_PROVIDERS.OpenAI || draft.provider === API_PROVIDERS.Ollama) && (
-                <VSCodeOption value="none">Off</VSCodeOption>
+          {tokenBudgets
+            ? field(
+                "reasoningBudgetTokens",
+                "Reasoning budget",
+                <VSCodeDropdown
+                  id="reasoningBudgetTokens"
+                  value={
+                    draft.reasoningEffortAuto || draft.reasoningBudgetTokens === undefined
+                      ? ""
+                      : String(draft.reasoningBudgetTokens)
+                  }
+                  onChange={(e) =>
+                  {
+                    const chosen = valueOf(e)
+                    update({
+                      reasoningEffort: undefined,
+                      reasoningEffortAuto: chosen ? undefined : true,
+                      reasoningBudgetTokens: chosen ? Number(chosen) : undefined
+                    })
+                  }}
+                >
+                  <VSCodeOption value="">Auto</VSCodeOption>
+                  {REASONING_BUDGET_OPTIONS.map((option) => (
+                    <VSCodeOption key={option.level} value={String(option.tokens)}>
+                      {`${option.label} · ${option.tokens}`}
+                    </VSCodeOption>
+                  ))}
+                </VSCodeDropdown>,
+                "How many tokens the model may spend thinking, asked as a count. Auto asks nothing, so the server decides. The answer has its own allowance in the maximum output tokens setting."
+              )
+            : field(
+                "reasoningEffort",
+                "Reasoning effort",
+                <VSCodeDropdown
+                  id="reasoningEffort"
+                  value={draft.reasoningEffort || ""}
+                  onChange={(e) =>
+                    update({
+                      reasoningEffort: (valueOf(e) || undefined) as TwinnyProvider["reasoningEffort"],
+                      reasoningEffortAuto: valueOf(e) ? undefined : true
+                    })
+                  }
+                >
+                  <VSCodeOption value="">Auto</VSCodeOption>
+                  {(isChatGPTPlan || draft.provider === API_PROVIDERS.OpenAI || draft.provider === API_PROVIDERS.Ollama) && (
+                    <VSCodeOption value="none">Off</VSCodeOption>
+                  )}
+                  {isChatGPTPlan && <VSCodeOption value="minimal">Minimal</VSCodeOption>}
+                  <VSCodeOption value="low">Low</VSCodeOption>
+                  <VSCodeOption value="medium">Medium</VSCodeOption>
+                  <VSCodeOption value="high">
+                    {draft.provider === API_PROVIDERS.OpenAICompatible ? "High / xhigh" : "High"}
+                  </VSCodeOption>
+                  <VSCodeOption value="xhigh">Extra high / xhigh</VSCodeOption>
+                  {isChatGPTPlan && <VSCodeOption value="max">Maximum</VSCodeOption>}
+                </VSCodeDropdown>,
+                draft.type === "fim"
+                  ? "Lower effort usually reduces inline-completion latency. Supported values depend on the selected model."
+                  : "Lower effort usually reduces response latency. Supported values depend on the selected model."
               )}
-              {isChatGPTPlan && <VSCodeOption value="minimal">Minimal</VSCodeOption>}
-              <VSCodeOption value="low">Low</VSCodeOption>
-              <VSCodeOption value="medium">Medium</VSCodeOption>
-              <VSCodeOption value="high">
-                {draft.provider === API_PROVIDERS.OpenAICompatible ? "High / xhigh" : "High"}
-              </VSCodeOption>
-              <VSCodeOption value="xhigh">Extra high / xhigh</VSCodeOption>
-              {isChatGPTPlan && <VSCodeOption value="max">Maximum</VSCodeOption>}
-            </VSCodeDropdown>,
-            draft.type === "fim"
-              ? "Lower effort usually reduces inline-completion latency. Supported values depend on the selected model."
-              : "Lower effort usually reduces response latency. Supported values depend on the selected model."
-          )}
         </>
       )}
 

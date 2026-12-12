@@ -73,16 +73,19 @@ async function run(context: ExtensionContext, store: ProviderStore)
 {
     const server = servers[0]
     const providers = await applyDiscoveredServer(store, server)
-    logger.info(`Set up ${listJobs(providers)} from ${describeServer(server)}`)
-    void window
-      .showInformationMessage(
-        `Twinny found ${describeServer(server)} and set it up for ${listJobs(
-          providers
-        )}.`,
-        "Change providers"
-      )
-      .then((choice) => choice && openProviderTab())
-    return
+    if (providers.length > 0)
+{
+      logger.info(`Set up ${listJobs(providers)} from ${describeServer(server)}`)
+      void window
+        .showInformationMessage(
+          `Twinny found ${describeServer(server)} and set it up for ${listJobs(
+            providers
+          )}.`,
+          "Change providers"
+        )
+        .then((choice) => choice && openProviderTab())
+      return
+    }
   }
 
   if (context.globalState.get<boolean>(SETUP_NOTICE_KEY)) return

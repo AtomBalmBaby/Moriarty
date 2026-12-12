@@ -6,6 +6,8 @@ export const ACTIVE_EMBEDDINGS_PROVIDER_STORAGE_KEY =
 export const ACTIVE_FIM_PROVIDER_STORAGE_KEY = "twinny.active-fim-provider"
 export const CONVERSATION_STORAGE_KEY = "twinny.conversations"
 export const INFERENCE_PROVIDERS_STORAGE_KEY = "twinny.inference-providers"
+export const DELETED_INFERENCE_PROVIDERS_STORAGE_KEY =
+  "twinny.deleted-inference-providers"
 /** Paired P2P devices, keyed by their public key. */
 export const P2P_DEVICES_STORAGE_KEY = "twinny.p2p.devices"
 /** This installation's P2P identity seed, kept in secret storage. */

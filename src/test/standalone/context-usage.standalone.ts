@@ -1160,6 +1160,89 @@ test("SDK resident known request IDs deliver without reconciliation", async () =
   assert.strictEqual(handleCalls, 1)
 })
 
+test("SDK explicit negative acknowledgement remains failed and is not re-mutated", async () =>
+{
+  let handleCalls = 0
+  const tracker = new CopilotSdkResidentToolTracker({
+    acknowledgementTimeoutMs: 50,
+    reconciliationTimeoutMs: 50,
+    maxDeliveryAttempts: 3
+  })
+  tracker.observeExternal("request-negative", "call-negative", "edit_lines", { path: "a.ts" })
+  const session = {
+    rpc: {
+      tools: {
+        listPendingRequests: async () => ({ items: [{ requestId: "request-negative", toolCallId: "call-negative", toolName: "edit_lines" }] }),
+        handlePendingToolCall: async () =>
+        {
+          handleCalls++
+          return { success: false }
+        }
+      }
+    }
+  }
+  const outcome = await tracker.deliver(session as unknown as CopilotSdkSession, "call-negative", "retained mutation result")
+  assert.strictEqual(outcome.state, "failed")
+  await tracker.pollDeliveries(session as unknown as CopilotSdkSession)
+  assert.strictEqual(handleCalls, 1)
+})
+
+test("SDK uncertain acknowledgement retries delivery only within a bounded attempt limit", async () =>
+{
+  let handleCalls = 0
+  const tracker = new CopilotSdkResidentToolTracker({
+    acknowledgementTimeoutMs: 10,
+    reconciliationTimeoutMs: 10,
+    maxDeliveryAttempts: 2
+  })
+  tracker.observeExternal("request-uncertain", "call-uncertain", "edit_lines", { path: "a.ts" })
+  const session = {
+    rpc: {
+      tools: {
+        listPendingRequests: async () => ({ items: [{ requestId: "request-uncertain", toolCallId: "call-uncertain", toolName: "edit_lines" }] }),
+        handlePendingToolCall: async () =>
+        {
+          handleCalls++
+          await new Promise((resolve) => setTimeout(resolve, 100))
+          return { success: true }
+        }
+      }
+    }
+  }
+  await tracker.deliver(session as unknown as CopilotSdkSession, "call-uncertain", "retained mutation result")
+  await tracker.deliver(session as unknown as CopilotSdkSession, "call-uncertain", "retained mutation result")
+  assert.ok(handleCalls <= 2)
+  assert.ok((tracker.get("call-uncertain")?.deliveryAttempts ?? 0) <= 2)
+})
+
+test("SDK exhausted recovery does not re-execute the retained mutation", async () =>
+  {
+    let handleCalls = 0
+    const tracker = new CopilotSdkResidentToolTracker({
+      acknowledgementTimeoutMs: 5,
+      reconciliationTimeoutMs: 5,
+      maxDeliveryAttempts: 1
+    })
+    tracker.observeExternal("request-exhausted", "call-exhausted", "edit_lines", { path: "a.ts" })
+    const session = {
+      rpc: {
+        tools: {
+          listPendingRequests: async () => ({ items: [{ requestId: "request-exhausted", toolCallId: "call-exhausted", toolName: "edit_lines" }] }),
+          handlePendingToolCall: async () =>
+          {
+            handleCalls++
+            await new Promise((resolve) => setTimeout(resolve, 20))
+            return { success: true }
+          }
+        }
+      }
+    }
+    await tracker.deliver(session as unknown as CopilotSdkSession, "call-exhausted", "retained mutation result")
+    await tracker.pollDeliveries(session as unknown as CopilotSdkSession)
+    assert.strictEqual(handleCalls, 1)
+    assert.strictEqual(tracker.get("call-exhausted")?.state, "uncertain")
+    assert.match(tracker.get("call-exhausted")?.uncertainReason ?? "", /exhausted/)
+  })
 test("SDK resident reconciliation RPCs are serialized", async () => 
 {
   let active = 0
@@ -2471,6 +2554,7 @@ test("projection diagnostics reach the log and the display counters with actual 
     removed: { olderResults: { results: 0, chars: 0, tokens: 0 }, freshResults: { results: 0, chars: 0, tokens: 0 } },
     reason: "still over budget after trimming",
     exhausted: true,
+    reasoningTokens: 0,
     configuredOutputTokens: 1024,
     effectiveOutputTokens: 819,
     outputCapped: true

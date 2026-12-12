@@ -6,6 +6,7 @@ import {
   ACTIVE_EMBEDDINGS_PROVIDER_STORAGE_KEY,
   ACTIVE_FIM_PROVIDER_STORAGE_KEY,
   ACTIVE_INTENT_PROVIDER_STORAGE_KEY,
+  DELETED_INFERENCE_PROVIDERS_STORAGE_KEY,
   EVENT_NAME,
   GLOBAL_STORAGE_KEY,
   INFERENCE_PROVIDERS_STORAGE_KEY,
@@ -16,6 +17,8 @@ import { PROVIDER_TYPES, ProviderType } from "../../common/provider-validation"
 import { TwinnyProvider } from "../../common/types"
 
 export type Providers = Record<string, TwinnyProvider>
+
+export type DeletedProviderConfig = { id: string; signature: string }
 
 const ACTIVE_KEYS: Record<ProviderType, string> = {
   chat: ACTIVE_CHAT_PROVIDER_STORAGE_KEY,
@@ -54,20 +57,26 @@ export class ProviderStore
       this._location === "file"
         ? await this._readFile()
         : this._context.globalState.get<Providers>(INFERENCE_PROVIDERS_STORAGE_KEY)
-    return providers && typeof providers === "object" ? providers : {}
+    const raw = providers && typeof providers === "object" ? providers : {}
+    return Object.fromEntries(
+      Object.entries(raw).filter(([, provider]) => !this.isDeleted(provider))
+    )
   }
 
   public async saveProviders(providers: Providers): Promise<void> 
 {
+    const kept = Object.fromEntries(
+      Object.entries(providers).filter(([, provider]) => !this.isDeleted(provider))
+    )
     if (this._location === "file") 
 {
-      await this._writeFile(providers)
+      await this._writeFile(kept)
     }
- else 
+  else
 {
       await this._context.globalState.update(
         INFERENCE_PROVIDERS_STORAGE_KEY,
-        providers
+        kept
       )
     }
   }
@@ -114,6 +123,57 @@ export class ProviderStore
     }
   }
 
+  private _deleted(): DeletedProviderConfig[]
+{
+    return this._context.globalState.get<DeletedProviderConfig[]>(
+      DELETED_INFERENCE_PROVIDERS_STORAGE_KEY
+    ) || []
+  }
+
+  private _signature(provider: TwinnyProvider): string
+{
+    const hostname = provider.apiHostname || ""
+    const port = provider.apiPort ?? ""
+    const protocol = provider.apiProtocol || ""
+    const path = provider.apiPath || ""
+    const device = provider.deviceId || ""
+    return [provider.provider, asType(provider.type), hostname, port, protocol, path, device].join("|")
+  }
+
+  public isDeleted(provider: TwinnyProvider): boolean
+{
+    const deleted = this._deleted()
+    return deleted.some((entry) =>
+      (provider.id && entry.id === provider.id) || entry.signature === this._signature(provider)
+    )
+  }
+
+  public async rememberDeleted(provider: TwinnyProvider): Promise<void>
+{
+    const deleted = this._deleted()
+    const entry: DeletedProviderConfig = { id: provider.id, signature: this._signature(provider) }
+    const next = deleted.filter((item) =>
+      item.id !== entry.id && item.signature !== entry.signature
+    )
+    next.push(entry)
+    await this._context.globalState.update(DELETED_INFERENCE_PROVIDERS_STORAGE_KEY, next)
+  }
+
+  public async allowProvider(provider: TwinnyProvider): Promise<void>
+{
+    const deleted = this._deleted()
+    const signature = this._signature(provider)
+    const next = deleted.filter((item) =>
+      item.id !== provider.id && item.signature !== signature
+    )
+    await this._context.globalState.update(DELETED_INFERENCE_PROVIDERS_STORAGE_KEY, next)
+  }
+
+  public async allowProviders(providers: TwinnyProvider[]): Promise<void>
+{
+    for (const provider of providers) await this.allowProvider(provider)
+  }
+
   /**
    * Adds providers to the list and makes each the active one for its job
    * where that job has none yet. Returns the types whose active entry
@@ -121,11 +181,12 @@ export class ProviderStore
    */
   public async addAll(providers: TwinnyProvider[]): Promise<ProviderType[]> 
 {
+    const eligible = providers.filter((provider) => !this.isDeleted(provider))
     const all = await this.getProviders()
     const activated: ProviderType[] = []
-    for (const provider of providers) all[provider.id] = provider
+    for (const provider of eligible) all[provider.id] = provider
     await this.saveProviders(all)
-    for (const provider of providers) 
+    for (const provider of eligible)
 {
       const type = asType(provider.type)
       if (this.getActive(type)) continue
@@ -136,19 +197,35 @@ export class ProviderStore
   }
 
   /**
-   * An active entry can point at a provider that no longer exists (deleted
-   * from a file, or an older build that never cleared it). Fall back to any
-   * provider of the same type so the feature keeps working.
+   * An active entry that cannot be found is preserved until it is either
+   * explicitly deleted or explicitly replaced by the user. Initialization
+   * must never turn an unavailable selection into a different provider.
    */
-  public async repairActive(): Promise<void> 
-{
-    const providers = Object.values(await this.getProviders())
-    for (const type of PROVIDER_TYPES) 
-{
+  public async repairActive(): Promise<void>
+  {
+    const providers = await this.getProviders()
+    for (const type of PROVIDER_TYPES)
+    {
       const active = this.getActive(type)
-      if (active && providers.some((p) => p.id === active.id)) continue
-      const replacement = providers.find((p) => p.type === type)
-      if (replacement || active) await this.setActive(type, replacement)
+      if (!active) continue
+      if (this.isDeleted(active))
+      {
+        await this.setActive(type, undefined)
+        continue
+      }
+      if (!providers[active.id])
+      {
+        // Preserve genuinely unavailable selections for diagnostics and
+        // for a future reload/re-addition of the same provider.
+        continue
+      }
+      // Reconcile provider configuration without changing the selected
+      // provider or model binding.
+      const reconciled = {
+        ...providers[active.id],
+        modelName: active.modelName
+      }
+      await this.setActive(type, reconciled)
     }
   }
 

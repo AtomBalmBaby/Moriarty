@@ -16,9 +16,15 @@ import { logger } from "../../../common/logger"
 import {
   getProviderOrigin,
   isOpenAICompatibleProvider,
+  isStrataProvider,
   normalizeReasoningEffort,
-  supportsReasoningEffort
+  supportsReasoningEffort,
+  supportsReasoningTokenBudget
 } from "../../../common/provider-validation"
+import {
+  combinedGenerationTokens,
+  positiveTokens
+} from "../../../common/reasoning-budget"
 import { TwinnyProvider } from "../../../common/types"
 import { diagnosticCategoryEnabled, diagnosticEvent } from "../../diagnostics"
 import {
@@ -46,22 +52,8 @@ export const getFluencyProvider = (provider: TwinnyProvider): LLMProvider =>
     ? API_PROVIDERS.OpenAICompatible
     : provider.provider) as LLMProvider
 
-/** Strata's OpenAI-compatible endpoint can be configured directly or through the llama.cpp provider. */
-export const isStrataProvider = (provider: TwinnyProvider): boolean => 
-{
-  if (
-    provider.provider !== API_PROVIDERS.LlamaCpp &&
-    !isOpenAICompatibleProvider(provider.provider)
-  ) 
-{
-    return false
-  }
-  return (
-    provider.apiPort === 8081 ||
-    /strata/i.test(provider.label ?? "") ||
-    /strata/i.test(provider.apiHostname ?? "")
-  )
-}
+/** The Strata predicate is provider knowledge, so it lives with the rest of it and is re-exported here for the callers that ask about one provider. */
+export { isStrataProvider }
 
 /** Count the compatibility-system message exactly as the provider body will count it. */
 export const strataPrefixForRequest = (
@@ -157,7 +149,14 @@ export const parsableToolArguments = (messages: ChatMessage[]): ChatMessage[] =>
 
 type ChatParameters = Pick<
   ChatRequest,
-  "maxTokens" | "temperature" | "think" | "tools" | "reasoningEffort" | "responseFormat" | "strataPrefix"
+  | "maxTokens"
+  | "temperature"
+  | "think"
+  | "tools"
+  | "reasoningEffort"
+  | "reasoningBudgetTokens"
+  | "responseFormat"
+  | "strataPrefix"
 >
 
 const llamaCppSchema = (
@@ -236,26 +235,51 @@ const supportsJsonObjectMode = (provider: TwinnyProvider) =>
   (isOpenAICompatibleProvider(provider.provider) &&
     provider.provider !== API_PROVIDERS.Qvac)
 
+/**
+ * The tokens one request is asked to generate, and the reasoning budget beside
+ * them. A provider that is asked for a count thinks under its own budget and
+ * answers under its own allowance, so the two figures travel separately and the
+ * combined generation allowance is what the two together allow. With no budget
+ * the allowance is the figure on its own, as it always was; with an allowance the
+ * server defines, there is no combined figure for us to ask for.
+ */
+const generationAllowance = (
+  provider: TwinnyProvider,
+  request: ChatParameters
+): { maxTokens?: number; reasoningBudgetTokens?: number } =>
+{
+  const budget = supportsReasoningTokenBudget(provider)
+    ? positiveTokens(request.reasoningBudgetTokens ?? provider.reasoningBudgetTokens)
+    : undefined
+  if (budget === undefined) return { maxTokens: request.maxTokens }
+  const combined = combinedGenerationTokens(budget, positiveTokens(request.maxTokens))
+  return {
+    ...(combined !== undefined ? { maxTokens: combined } : {}),
+    reasoningBudgetTokens: budget
+  }
+}
+
 /** Only real, provider-supported API parameters. */
 const requestParameters = (
   provider: TwinnyProvider,
   request: ChatParameters,
   omitReasoningEffort = false
-) => 
+) =>
 {
   let reasoningEffort: TwinnyProvider["reasoningEffort"] | undefined
   if (
     !omitReasoningEffort &&
     !refusedReasoningEffort.has(serverKey(provider)) &&
-    supportsReasoningEffort(provider.provider)
-  ) 
-{
-    if (request.think === false && provider.provider === API_PROVIDERS.Ollama) 
-{
+    supportsReasoningEffort(provider.provider) &&
+    !supportsReasoningTokenBudget(provider)
+  )
+  {
+    if (request.think === false && provider.provider === API_PROVIDERS.Ollama)
+    {
       reasoningEffort = "none"
     }
- else 
-{
+  else
+    {
       reasoningEffort = normalizeReasoningEffort(
         provider.provider,
         request.reasoningEffort ?? provider.reasoningEffort
@@ -263,8 +287,10 @@ const requestParameters = (
     }
   }
 
+  const allowance = generationAllowance(provider, request)
+
   return {
-    ...(request.maxTokens !== undefined ? { max_tokens: request.maxTokens } : {}),
+    ...(allowance.maxTokens !== undefined ? { max_tokens: allowance.maxTokens } : {}),
     ...(request.temperature !== undefined
       ? { temperature: request.temperature }
       : {}),
@@ -274,6 +300,9 @@ const requestParameters = (
       ? { strata_prefix: { messages: request.strataPrefix!.messages } }
       : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+    ...(allowance.reasoningBudgetTokens !== undefined
+      ? { reasoning_budget_tokens: allowance.reasoningBudgetTokens }
+      : {}),
     ...(request.responseFormat === "json" && supportsJsonObjectMode(provider)
       ? { response_format: { type: "json_object" as const } }
       : {}),

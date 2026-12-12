@@ -86,7 +86,7 @@ test("short periodic sequences and long repeated blocks are both reported", () =
   const block = "the same sentence repeated many times"
   found = undefined
   for (let i = 0; i < 8 && !found; i++) found = long.feed("tool-arguments", block)
-  assert.ok(found?.pattern === "repeated-phrase" || found?.pattern === "repeated-block")
+  assert.equal(found, undefined, "tool arguments are not scanned for intra-generation repetition")
 })
 
 test("legitimate source code is not reported at the ordinary threshold", () => 
@@ -153,36 +153,50 @@ test("a pathological stream is classified as repetition, not completion or a use
   assert.equal(aborted, true, "cancellation runs through the existing signal")
 })
 
-test("recovery is bounded and an incomplete call from a pathological stream is never dispatched", async () => 
+test("a streamed edit_lines call with SQL placeholders completes without repetition recovery", async () =>
 {
   const runs: ToolCall[] = []
   const workspace: WorkspaceTools = {
-    tools: [{ name: "read_file", description: "Read a file.", parameters: [], run: async () => ({ output: "found", summary: "found" }) }],
+    tools: [{ name: "edit_lines", description: "Edit lines", parameters: [], run: async () => ({ output: "edited", summary: "edited" }) }],
     orientation: "",
     run: async (call) => 
 {
       runs.push(call)
-      return { output: "found", summary: "found" } as ToolResult
-    }
+      return { output: "edited", summary: "edited" } as ToolResult
+}
   }
 
+  const placeholders = Array.from({ length: 19 }, () => "?").join(", ")
+  const sql = `INSERT INTO items VALUES (${placeholders})`
+  const prefix = "{\"path\":\"src/db.ts\",\"expected_hash\":\"xxh64:test\",\"edits\":[{\"operation\":\"replace\",\"line\":1,\"content\":[\""
+  const suffix = "\"]}]}"
+  const argumentsText = `${prefix}${sql}${suffix}`
+  const cutAt = Math.floor(sql.length / 3)
+  const first = prefix + sql.slice(0, cutAt)
+  const second = prefix + sql.slice(0, cutAt * 2)
   const reports: RepetitionReport[] = []
   const client = scripted([
-    [{ content: "", toolCalls: [{ id: "call-1", name: "read_file", arguments: `{"path":"a.ts"}${" zz".repeat(20)}` }] }],
-    [{ content: "answer", finishReason: "stop" }]
+    [
+      { content: "", toolCallPreparations: [{ id: "call-1", name: "edit_lines", arguments: first }] },
+      { content: "", toolCallPreparations: [{ id: "call-1", name: "edit_lines", arguments: second }] },
+      { content: "", toolCalls: [{ id: "call-1", name: "edit_lines", arguments: argumentsText }] }
+    ],
+    [{ content: "done", finishReason: "stop" }]
   ])
 
   const result = await collect(withTools(client, workspace, {
     mode: "native",
-    repetition: () => thresholds({ maxRecoveryAttempts: 1 }),
+    repetition: () => thresholds({ maxRecoveryAttempts: 0 }),
     onRepetition: (report) => reports.push(report),
     maxSteps: 3
-  }).chat({ model: "test", messages: [{ role: "user", content: "Read it." }] }))
+  }).chat({ model: "test", messages: [{ role: "user", content: "Update the SQL insert." }] }))
 
-  assert.ok(result.text.endsWith("answer"), "the loop carried on after the bound was not exceeded")
-  assert.equal(reports.length, 1)
-  assert.equal(reports[0].recovered, true)
-  assert.equal(runs.length, 0, "the incomplete call was never run")
+  assert.ok(result.text.endsWith("done"), "the legitimate tool call reached the end of the stream")
+  assert.equal(reports.length, 0, "SQL placeholders did not trigger repetition recovery")
+  assert.equal(runs.length, 1, "edit_lines was dispatched once")
+  assert.equal(runs[0].name, "edit_lines")
+  const content = (runs[0].args as { edits: Array<{ content: string[] }> }).edits[0].content[0]
+  assert.equal(content, sql)
 })
 
 test("recovery stops at its bound and reports that it did", async () => 

@@ -227,6 +227,12 @@ export interface ChatRequest {
    */
   reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
   /**
+   * How many tokens the model may spend thinking, as a count, for the providers
+   * that are asked that way. It is separate from `maxTokens`, which is the
+   * answer's own allowance; adapters combine them where the server counts both.
+   */
+  reasoningBudgetTokens?: number
+  /**
    * `json` asks the server for a JSON object (structured output) where the
    * provider supports it. Servers that refuse it get the plain request.
    */
@@ -239,10 +245,22 @@ export interface ChatRequest {
  */
 export type ChatFinishReason = "stop" | "length"
 
+/** Live status of an operation recovering a lost provider connection. */
+export interface ReconnectionStatus {
+  /** The reconnection attempt number, starting at 1. */
+  attempt: number
+  /** Milliseconds until the next attempt begins. */
+  nextAttemptMs: number
+  /** The actual underlying transport failure. */
+  error: string
+}
+
 export interface ChatChunk {
   content: string
   /** Provider-neutral continuation state used by the live operation widget. */
   phase?: InferencePhase
+  /** Live reconnection status, shown in place on the operation widget. */
+  reconnection?: ReconnectionStatus
   /** Usually on the last chunk, from backends that count. */
   usage?: InferenceUsage
   /** Structured provider prompt progress, used in place of visible output as a health signal. */

@@ -159,6 +159,19 @@ export const applyDocumentLineEdits = async (file: string, request: LineEditRequ
       const original = document.getText()
       const patches = await planLineEdits(original, request, document.eol === EndOfLine.CRLF ? "\r\n" : "\n")
       const expected = patchedText(original, patches)
+      if (original === expected)
+      {
+        const hash = await contentHash(original)
+        return {
+          ok: false,
+          contentHash: hash,
+          contentSource: document.isDirty ? "buffer" : "disk",
+          persisted: !document.isDirty,
+          sourceVersion: "unchanged",
+          message: "No mutation was performed because edit_lines would leave the file content unchanged.",
+          error: lineEditFailure("no_mutation", "No mutation was performed because edit_lines would leave the file content unchanged.", hash, { source_version: "unchanged", mutation_occurred: false })
+        }
+      }
       const edit = new WorkspaceEdit()
       for (const patch of patches) 
 {
@@ -189,6 +202,19 @@ export const applyDocumentLineEdits = async (file: string, request: LineEditRequ
     const original = document.getText()
     const patches = await planLineEdits(original, request, document.eol === EndOfLine.CRLF ? "\r\n" : "\n")
     const expected = patchedText(original, patches)
+    if (original === expected)
+    {
+      const hash = await contentHash(original)
+      return {
+        ok: false,
+        contentHash: hash,
+        contentSource: document.isDirty ? "buffer" : "disk",
+        persisted: !document.isDirty,
+        sourceVersion: "unchanged",
+        message: "No mutation was performed because edit_lines would leave the file content unchanged.",
+        error: lineEditFailure("no_mutation", "No mutation was performed because edit_lines would leave the file content unchanged.", hash, { source_version: "unchanged", mutation_occurred: false })
+      }
+    }
     const notApplied = await applyTransaction(editor, document, version, original, patches)
     if (notApplied) return notApplied
     if (document.getText() !== expected) 

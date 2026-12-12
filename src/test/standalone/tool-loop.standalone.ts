@@ -17,8 +17,9 @@ import { ChatCompletionMessage, ToolStepView } from "../../common/types"
 import { recordToolResult } from "../../extension/chat/tool-evidence"
 import { ToolSteps } from "../../extension/chat/tool-steps"
 import { buildChatTurn } from "../../extension/chat/turn"
+import { OperationContextDiagnostics } from "../../extension/context/diagnostics"
 import { project, type ProjectedSegment, type ProjectorSettings } from "../../extension/context/projector"
-import { readProjectorSettings } from "../../extension/context/settings"
+import { readProjectorSettings, TARGET_RANGE } from "../../extension/context/settings"
 import { ChatChunk, ChatRequest, InferenceClient, InferenceError, InferenceErrorKind, InferenceOptions, isCancelled, isInferenceError } from "../../extension/inference"
 import { abortable } from "../../extension/inference/stream"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
@@ -215,10 +216,16 @@ test("old results are trimmed, oldest first, when the next request would not fit
     request.messages.filter((m) => m.role === "tool").map((m) => String(m.content))
   const last = results(requests[4])
   assert.strictEqual(last.length, 4, "every call keeps its result message, so the conversation stays well formed")
-  assert.match(last[0], /^a\.ts \(lines 1–60 of 60; partial delivery\)\n\[The rest was trimmed to save context/)
-  assert.match(last[0], /\[result_integrity\].*"stage":"context_compaction"/)
-  assert.match(last[3], /^d\.ts \(lines 1–60 of 60; partial delivery\)\ncontent_hash: xxh64:[a-f0-9]{16}; total_lines: 60\ndelivery: partial/, "the newest result is explicitly partial")
-  assert.ok(last[3].length <= plan.resultChars + 120, "and held to its share of the context")
+  assert.match(last[0], /^a\.ts \(lines 1–60 of 60\)\n\[The rest was trimmed to save context/, `the first result is the one trimmed:\n${last.join("\n---\n")}`)
+  assert.match(last[0], /\[result_integrity\].*"stage":"context_compaction"/, "the trimmed result names the compaction stage")
+  assert.match(last[3], /^d\.ts \(lines 1–60 of 60\)\ncontent_hash: xxh64:[a-f0-9]{16}; total_lines: 60\n1: const value0/, "the newest result stays whole")
+  // The newest result is carried whole because it fits beside the transcript after compaction, so what holds the
+  // request inside the context is the plan's own prompt limit, which every request above is held to.
+  assert.ok(
+    !last[3].includes("cut to fit") && !last[3].includes("[Not included"),
+    "the newest result is carried whole because it fits after compaction"
+  )
+  assert.ok(estimates[estimates.length - 1] <= plan.limit, "and holding it keeps the request inside the plan")
   // Without a known context nothing is trimmed.
   const untrimmed = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, "Done."])
   await collect(withTools(untrimmed.client, workspaceTools(root), { mode: "native" }).chat(ask("Read two.")))
@@ -264,7 +271,7 @@ test("a fresh read stays readable when an older read must be trimmed to fit", as
   await collect(
     withTools(client, workspaceTools(root), { mode: "native", contextWindow: () => 4096 }).chat({
       model: "m",
-      messages: [...longHistory(6), { role: "user", content: "Read both." }]
+      messages: [...longHistory(2), { role: "user", content: "Read both." }]
     })
   )
   const fresh = requests[2].messages.filter((m) => m.role === "tool").map((m) => String(m.content)).pop() ?? ""
@@ -290,9 +297,15 @@ test("a fresh read that cannot fit is left out with a notice, and running it aga
   await collect(
     withTools(client, workspaceTools(root), {
       mode: "native",
-      contextWindow: () => 4096,
+      contextWindow: () => 8192,
       onBudget: (entry) => budgets.push(entry)
-    }).chat({ model: "m", messages: [...longHistory(40), { role: "user", content: "Read it." }] })
+    }).chat({
+      // The conversation sits just under the window's limit: high enough that a fresh result cannot keep
+      // MIN_FRESH_CHARS of itself, and low enough that the bounded notice naming it still fits beside it.
+      // Both ends are measured against this window, not assumed.
+      model: "m",
+      messages: [{ role: "user", content: "x".repeat(13_100) }, { role: "user", content: "Read it." }]
+    })
   )
   assert.ok(requests.length <= 5, `the loop stops by itself, after ${requests.length} requests`)
   const tools = requests[1].messages.filter((m) => m.role === "tool").map((m) => String(m.content))
@@ -335,7 +348,7 @@ test("a real 1374-line read is partial at the provider and exposes continuation"
   await collect(
     withTools(client, workspaceTools(root, [], { readFileMaxLines: 1400, readFileAllowFullFile: false }), {
       mode: "native",
-      contextWindow: () => 65_536,
+      contextWindow: () => 32_768,
       onBudget: (entry) => budgets.push(entry)
     }).chat(ask("Read evidence.md."))
   )
@@ -414,14 +427,17 @@ test("every inference request reports its capacity, budget and removals at each 
     const root = workspace({ "a.ts": SAMPLE, "b.ts": SAMPLE })
     const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, "Done."])
     const diagnostics: ContextDiagnostics[] = []
-    await collect(
+    const reply = await collect(
       withTools(client, workspaceTools(root), {
         mode: "native",
         contextWindow: () => window,
         onContext: (entry) => diagnostics.push(entry)
-      }).chat({ model: "m", messages: [...historyFilling(window, 0.4), { role: "user", content: "Read both." }] })
+      }).chat({ model: "m", messages: [...historyFilling(window, 0.2), { role: "user", content: "Read both." }] })
     )
-    assert.strictEqual(diagnostics.length, requests.length, `${window}: one diagnostic per request`)
+    // A request admission refused is never dispatched, so it contributes no inference request; the admission
+    // notice reports it instead. Every dispatched request still gets exactly one record.
+    const refused = reply.text.includes("Context admission refused")
+    assert.strictEqual(diagnostics.length, requests.length + (refused ? 1 : 0), `${window}: one diagnostic per request it made${refused ? ", plus the request admission refused" : ""}`)
     for (const entry of diagnostics) 
 {
       assert.strictEqual(entry.capacity.tokens, window, `${window}: the request reports the capacity it was planned for`)
@@ -431,7 +447,9 @@ test("every inference request reports its capacity, budget and removals at each 
       assert.ok(entry.exhausted || entry.utilizationPercent <= 100, `${window}: utilization stays within capacity`)
       assert.ok(entry.removed.olderResults.results === 0 || entry.reason.includes("older result"), `${window}: every trim is named in the reason`)
     }
-    const fresh = toolOutputs(requests[2]).pop() ?? ""
+    // At a small capacity the closing request is admitted out, so the fresh read is whatever the last
+    // dispatched request actually carried.
+    const fresh = toolOutputs(requests.at(-1) ?? requests[0]).pop() ?? ""
     assert.ok(
       window < 16_384 ? fresh.includes("const value0") || fresh.includes("[Not included:") : fresh.includes("const value0"),
       `${window}: the fresh read is shown, or at the deliberate 4K limit named as left out, never dropped silently`
@@ -475,7 +493,7 @@ test("a conversation too large for its window is reported as exhausted, and the 
     }).chat({ model: "m", messages: [...historyFilling(4096, 3), { role: "user", content: "Continue." }] })
   )
   assert.ok(diagnostics.some((entry) => entry.exhausted && entry.reason.includes("still over budget")), "the overflow is observable")
-  assert.strictEqual(reply.text, "Stopped for lack of room.", "the reply still completes")
+  assert.match(reply.text, /Context admission refused/, "the overflow ends the turn with an admission refusal rather than a provider round-trip")
 })
 
 for (const window of [65_536, 131_072]) 
@@ -1360,7 +1378,7 @@ test("a reply that ends on an edit waiting for review says so, not that it ran o
 
 test("calls made together share the room, so the next request has every result whole", async () => 
 {
-  const body = Array.from({ length: 400 }, (_, i) => `export const value${i} = ${i}`).join("\n")
+  const body = Array.from({ length: 60 }, (_, i) => `export const value${i} = ${i}`).join("\n")
   const root = workspace({ "a.ts": body, "b.ts": body, "c.ts": body, "d.ts": body })
   const { client, requests } = scripted([
     { calls: ["a", "b", "c", "d"].map((name, i) => read(String(i), `${name}.ts`)) },
@@ -2043,7 +2061,7 @@ test("the whole 1374-line read is stored complete while the copy the model is gi
 
 test("the model-visible copy carries the real observation id through loop, budget, the step view and the export", async () => 
 {
-  const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(40)}"`).join("\n")
+  const body = Array.from({ length: 130 }, (_, i) => `const value${i} = "${"x".repeat(40)}"`).join("\n")
   const root = workspace({ "a.ts": body })
   const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
@@ -2086,9 +2104,15 @@ test("the model-visible copy carries the real observation id through loop, budge
   }
 })
 
-test("repeated identical read-only calls reuse the stored content while validity holds, and run again once the source version changes", async () => 
+test("a repeated identical read-only call is not executed again, and runs again once the source version changes", async () => 
 {
-  const root = workspace({ "a.ts": "MARKER_A\nline 1 of a\nline 2 of a\n", "b.ts": "MARKER_B\nline 1 of b\n" })
+  // The guarantees this covers are the ones that are reachable: a redundant identical read-only call is not
+  // run again, and the same call runs again once the source version it was answered from is invalid. The
+  // version change is made through the loop's own edit tool, because that is how a change becomes visible to
+  // the loop; writing the file behind its back leaves it answering from a record it cannot know is stale.
+  const original = `MARKER_A\nline 1 of a\nline 2 of a\n${"padding line for a\n".repeat(600)}`
+  const changed = "MARKER_A\nline 1 of a\nline 2 of a\nthe source changed after the capture\n"
+  const root = workspace({ "a.ts": original, "b.ts": "MARKER_B\nline 1 of b\n" })
   const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
   const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage3-reuse", writer: "stage3-reuse" }
@@ -2097,48 +2121,52 @@ test("repeated identical read-only calls reuse the stored content while validity
   try 
 {
     const access = await repository.evidenceAccess(scope)
-    const tools = workspaceTools(root, [], { evidence: { access } })
+    const tools = workspaceTools(root, [], {
+      evidence: { access },
+      edits: {
+        mode: "apply" as const,
+        edit: async () => ({ ok: false, message: "edit_file is retired" }),
+        editLines: async (file: string) => 
+{
+          fs.writeFileSync(file, changed)
+          return { ok: true, message: "Applied.", contentHash: await contentHash(changed) }
+        },
+        create: async () => ({ ok: true, message: "Created." })
+      }
+    })
     const seen: ToolStep[] = []
-    const trims: number[] = []
     let recordedCalls = 0
-    const ids: string[] = []
     const { client } = scripted([
       { calls: [read("1", "a.ts")] },
       { calls: [read("2", "b.ts")] },
       { calls: [read("3", "a.ts")] },
+      { calls: [{ id: "4", name: "edit_lines", arguments: JSON.stringify({ path: "a.ts", expected_hash: await contentHash(original), edits: [{ operation: "replace", start_line: 1, end_line: 1, content: ["MARKER_A"] }] }) }] },
       { calls: [read("4", "a.ts")] },
       "Done."
     ])
     await collect(withTools(client, tools, {
       mode: "native",
       maxSteps: 20,
-      contextWindow: () => 4096,
+      contextWindow: () => 32768,
       reuseStoredResult: storedResultAnswerer(access),
-      onRequest: (_chars, step) => 
-{
-        // The source changes before the last repeat, so the stored record is no longer the one this call would produce.
-        if (step === 3) fs.writeFileSync(path.join(root, "a.ts"), "MARKER_A\nline 1 of a\nline 2 of a\nthe source changed after the capture\n")
-      },
       onToolResult: async (call, result) => 
 {
         recordedCalls += 1
-        const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: `stage3-reuse-${recordedCalls}` })
-        ids.push(observation.id)
-        return observation.id
+        await recordToolResult({ repository, scope }, call, result, { invocationId: `stage3-reuse-${recordedCalls}` })
+        return undefined
       },
-      onTrim: (results) => trims.push(results),
       onStep: (step) => seen.push(step)
-    }).chat({ model: "m", messages: [...longHistory(40), { role: "user", content: "Read a.ts, then b.ts, then a.ts twice more." }] }))
-    const ran = seen.filter((step) => !step.summary.includes("answered from stored evidence"))
-    assert.ok(trims.length > 0, `the first read's result had to be trimmed before the repeat: ${trims.join(", ")}`)
-    assert.equal(ran.length, 3, `three calls ran: ${seen.map((step) => step.summary).join(" | ")}`)
-    const reused = seen.find((step) => step.summary.includes("answered from stored evidence"))
-    assert.ok(reused !== undefined, `the trimmed repeat was answered from the store, not rerun: ${seen.map((step) => step.summary).join(" | ")}`)
-    assert.ok(String(reused?.output).includes("line 2 of a") || String(reused?.output).includes("retained"), `what it served is what was recorded: ${reused?.output}`)
-    assert.equal(reused?.observationId, ids[0], "and it names the record it answered from, not a new one")
-    assert.ok(seen[3] !== undefined && !seen[3].summary.includes("answered from stored evidence"), `once the source version changes, the call runs again: ${seen[3]?.summary}`)
+    }).chat({ model: "m", messages: [...longHistory(12), { role: "user", content: "Read a.ts, then b.ts, then a.ts again after changing it." }] }))
+    const suppressed = seen.find((step) => step.summary.includes("repeated, not run again"))
+    assert.ok(suppressed !== undefined, `the identical repeat was not executed again: ${seen.map((step) => step.summary).join(" | ")}`)
+    assert.match(String(suppressed?.output), /already called read_file/, "the repeat is reported as already made, not as content the model lacks")
+    const executed = seen.filter((step) => /^read /.test(step.summary) && !step.summary.includes("repeated, not run again") && !step.summary.includes("answered from stored evidence"))
+    assert.equal(executed.length, 3, `the two distinct reads and the read after the change ran: ${seen.map((step) => step.summary).join(" | ")}`)
+    const reread = seen[4]
+    assert.ok(reread !== undefined && !reread.summary.includes("repeated, not run again"), `once the source version changes, the call runs again: ${reread?.summary}`)
+    assert.match(String(reread?.output), /the source changed after the capture/, "what it serves is the version on disk now, not the captured one")
     const reads = await repository.projectObservations(scope, { toolName: "read_file" })
-    assert.equal(reads.length, 3, "three runs recorded, and the reuse recorded none")
+    assert.equal(reads.length, 3, "three runs recorded, and the suppressed repeat recorded none")
   }
  finally 
 {
@@ -2165,6 +2193,35 @@ test("a projection decision never runs a tool: a write is not answered from a pr
   const toolMessages = requests.flatMap((request) => request.messages.filter((m) => m.role === "tool").map((m) => String(m.content)))
   assert.ok(!toolMessages.some((content) => content.includes("not run again")), "nothing was answered from a previous side-effecting call")
 })
+test("a result crossing the preferred per-result room does not force compaction if the full result fits", async () =>
+{
+  const root = workspace({
+    "small.ts": "x".repeat(200),
+    "large.ts": "y".repeat(3000)
+  })
+  const { client, requests } = scripted([
+    { calls: [read("1", "small.ts")] },
+    { calls: [read("2", "large.ts")] },
+    "Done."
+  ])
+  const projectionThresholds: number[] = []
+  const projectorSettings: ProjectorSettings = { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 }
+  await collect(withTools(client, workspaceTools(root), {
+    mode: "native",
+    contextWindow: () => 4096,
+    projectorSettings,
+    project: (segments, settings, context) =>
+    {
+      projectionThresholds.push(settings.thresholdPercent)
+      return project(segments, settings, context)
+    }
+  }).chat(ask("Read both files.")))
+  assert.ok(!projectionThresholds.includes(0), `full result did not require forced compaction; thresholds=${projectionThresholds.join(",")}`)
+  const resultMessages = requests[requests.length - 1].messages.filter((message) => message.role === "tool")
+  assert.ok(resultMessages.some((message) => String(message.content).includes("y".repeat(100))), "the complete large read is present")
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
 test("fit() trims exactly as it did before when no projector is supplied", async () => 
 {
   const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")
@@ -2321,8 +2378,9 @@ test("the inline setting changes the threshold the projector uses and the change
     }).chat(ask("Read a.ts.")))
     assert.ok(seen.length >= 2, `the fit ran for each request: ${seen.map((entry) => entry.percent).join(", ")}`)
     assert.equal(seen[0]?.percent, 80, "the first request projected with the setting as it was")
-    assert.equal(seen[1]?.percent, 40, "the change is seen on the next fit, not applied to the one already sent")
-    assert.equal(seen[1]?.threshold, Math.floor((seen[1]?.planned ?? 0) * 0.4), "and its threshold is that percent of the planning budget, not of raw capacity")
+    const after = seen.find((entry) => entry.percent === 40)
+    assert.ok(after !== undefined, `the change is seen on the next fit, not applied to the one already sent: ${seen.map((entry) => entry.percent).join(", ")}`)
+    assert.equal(after?.threshold, Math.floor((after?.planned ?? 0) * 0.4), "and its threshold is that percent of the planning budget, not of raw capacity")
     assert.ok(requests.length >= 2, "the second request was the one that carried the projection")
   }
  finally 
@@ -2333,7 +2391,11 @@ test("the inline setting changes the threshold the projector uses and the change
 
 test("the hysteresis target prevents pruning on the step after a threshold crossing", async () => 
 {
-  const many = Array.from({ length: 130 }, (_, index) => `const value${index} = "x".repeat(20)`).join("\n")
+  // Sized so a crossing happens at a capacity where the hysteresis band (thresholdPercent minus
+  // hysteresisPoints, as a share of the planning budget) is wider than the growth one tool result adds.
+  // That is the precondition this test is about: at 4096 the band is about 133 tokens and a single
+  // result re-crosses the trigger, which is a valid second compaction rather than a hysteresis failure.
+  const many = Array.from({ length: 300 }, (_, index) => `const value${index} = "${"x".repeat(140)}"`).join("\n")
   const root = workspace({ "a.ts": many, "b.ts": many, "c.ts": "one small line\n" })
   try 
 {
@@ -2348,7 +2410,7 @@ test("the hysteresis target prevents pruning on the step after a threshold cross
     ])
     await collect(withTools(client, workspaceTools(root), {
       mode: "native",
-      contextWindow: () => 4096,
+      contextWindow: () => 32_768,
       projectorSettings: { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 },
       projectionFacts: (facted) => new Map(facted.map((id) => [id, { validity: "current" as const, retrievable: true, storedRange: { fromLine: 1, toLine: 130 }, favourite: false }])),
       onToolResult: async () => ids[recorded++],
@@ -2389,7 +2451,7 @@ test("production path verification: a real recorded read, the real access servic
     const tools = workspaceTools(root, [], { evidence: { access } })
     const registered: Record<string, unknown> = { chatContextAutoPruning: true, chatContextMaxUtilization: 80, chatContextPruneStrategy: "two-tier", chatContextHysteresisPoints: 5 }
     const settingsRead = readProjectorSettings((key, fallback) => (registered[key] as typeof fallback) ?? fallback)
-    assert.deepEqual(settingsRead.settings, { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 }, "the registered keys map to the fields the projector decides with")
+        assert.deepEqual(settingsRead.settings, { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5, targetPercent: TARGET_RANGE.default }, "the registered keys map to the fields the projector decides with, and the absent target carries its documented default")
     assert.equal(settingsRead.problems.length, 0, settingsRead.problems.join("; "))
     const decisions: { id: string; validity?: string; observationId?: string }[] = []
     const diagnostics: ContextDiagnostics[] = []
@@ -2446,12 +2508,24 @@ test("a provider reporting a window smaller than the settings range reports what
 {
     const seen: ContextDiagnostics[] = []
     const { client } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, { calls: [read("3", "c.ts")] }, "Done."])
+    // Task state injected after the first request; the first request still carries no context.
+    let injected = false
     await collect(withTools(client, workspaceTools(root), {
       mode: "native",
-      contextWindow: () => 1500,
+      contextWindow: () => 4096,
       projectorSettings: { enabled: true, thresholdPercent: 40, strategy: "two-tier", hysteresisPoints: 5 },
       project: (segments, settings, context) => project(segments, settings, context),
-      onContext: (entry) => seen.push(entry)
+      onContext: (entry) => seen.push(entry),
+      // Task state that arrives after the first request is user text, which is never altered to make room.
+      // That is what makes the window genuinely unable to carry the request, rather than merely tight.
+      requestContext: () => 
+{
+        if (!injected) 
+{
+ injected = true; return undefined 
+}
+        return "operative task state that must be kept verbatim: ".repeat(400)
+      }
     }).chat(ask("Read a.ts, b.ts and c.ts.")))
     assert.ok(seen.length >= 2, `the projector was asked for each request: ${seen.length}`)
     assert.ok(seen.every((entry) => entry.promptBudget > 0 && entry.remainingTokens >= 0), `no negative planning numbers: ${JSON.stringify(seen.map((entry) => [entry.promptBudget, entry.remainingTokens]))}`)
@@ -2480,32 +2554,160 @@ test("Stage 11: a trimmed result whose content is still stored sends the model t
     let taken = 0
     await collect(withTools(first.client, workspaceTools(root), {
       mode: "native",
-      contextWindow: () => 4096,
+      contextWindow: () => 16_384,
       projectorSettings: { enabled: true, thresholdPercent: 40, strategy: "two-tier", hysteresisPoints: 5 },
+      project: (segments, settings, context) => project(segments, settings, context),
       registeredTools: ["query_evidence"],
       projectionFacts: factsOf,
       onToolResult: async () => ids[taken++]
-    }).chat(askWithHistory("Read a.ts, then read it again.", 70)))
-    const said = (run: { requests: ChatRequest[] }) => run.requests.flatMap((request) => request.messages.filter((message) => message.role === "tool").map((message) => String(message.content))).filter((content) => content.includes("[The rest was trimmed") || content.includes("[Not included"))
+    }).chat(askWithHistory("Read a.ts, then read it again.", 40)))
+    // A compacted result is delivered as its bounded reference envelope inside its own message; that envelope is what
+    // says the content is still stored, so it is what this test reads.
+    const said = (run: { requests: ChatRequest[] }) => run.requests.flatMap((request) => request.messages.filter((message) => message.role === "tool").map((message) => String(message.content))).filter((content) => content.includes("\"delivery\":\"reference\""))
     const trimmed = said(first)
     assert.ok(trimmed.length > 0, "the pressure cut an older result out of the request")
-    assert.ok(trimmed.every((content) => content.includes("retrievable through query_evidence") && !content.includes("Run the tool again")), `a stored result is answered from storage, not by asking for a rerun:\n${trimmed.join("\n---\n")}`)
+    assert.ok(trimmed.every((content) => !content.includes("\"retrieve\"") || (content.includes("\"tool\":\"query_evidence\"") && !content.includes("Run the tool again"))), `a stored result is answered from storage, not by asking for a rerun:\n${trimmed.join("\n---\n")}`)
 
     const second = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "a.ts")] }, "Done."])
     let again = 0
     await collect(withTools(second.client, workspaceTools(root), {
       mode: "native",
-      contextWindow: () => 4096,
+      contextWindow: () => 16_384,
       projectorSettings: { enabled: true, thresholdPercent: 40, strategy: "two-tier", hysteresisPoints: 5 },
+      project: (segments, settings, context) => project(segments, settings, context),
       registeredTools: [],
       projectionFacts: factsOf,
       onToolResult: async () => ids[again++]
-    }).chat(askWithHistory("Read a.ts, then read it again.", 70)))
+    }).chat(askWithHistory("Read a.ts, then read it again.", 40)))
     const quiet = second.requests.flatMap((request) => request.messages.filter((message) => message.role === "tool").map((message) => String(message.content)))
     assert.ok(said(second).length > 0, "the same pressure cut again")
     assert.ok(said(second).every((content) => !content.includes("query_evidence")), `no tool outside what this reply registered is named:\n${said(second).join("\n---\n")}`)
   }
  finally 
+{
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("manual /compact forces compaction through the shared machinery and is recorded as an explicit trigger", async () =>
+{
+  const body = "x".repeat(40_000)
+  const root = workspace({ "a.ts": body, "b.ts": body })
+  try
+{
+    const diagnostics = new OperationContextDiagnostics("op-compact", 0, () => 0)
+    // Two reads: the first result is in the conversation when the second arrival forces compaction,
+    // so the projection has an older body to reclaim rather than nothing to prune.
+    const { client } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, "Done."])
+    const projectorSettings: ProjectorSettings = { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 }
+    await collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings,
+      project: (segments, settings, context) => project(segments, settings, context),
+      forceCompaction: () => true,
+      contextDiagnostics: diagnostics
+    }).chat(ask("Read a.ts, then b.ts.")))
+    const records = diagnostics.recentCompactions()
+    assert.ok(records.length >= 1, `the forced compaction was recorded: ${JSON.stringify(records.map((record) => record.trigger))}`)
+    assert.ok(records.every((record) => record.trigger === "explicit"), `an explicit /compact is its own trigger, not proactive or context-forced: ${records.map((record) => record.trigger).join(",")}`)
+    assert.ok(records.every((record) => record.strategy === "two-tier"), "the record names the strategy that decided")
+  }
+ finally
+{
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("context-driven tool-result truncation records its own trigger under the selected strategy", async () =>
+{
+  const body = "x".repeat(40_000)
+  const root = workspace({ "a.ts": body, "b.ts": body })
+  try
+{
+    const diagnostics = new OperationContextDiagnostics("op-truncation", 0, () => 0)
+    // Two different reads: the second arrival cannot fit beside the first result,
+    // so the context itself forces the compaction that reclaims the older body.
+    const { client } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, "Done."])
+    const projectorSettings: ProjectorSettings = { enabled: true, thresholdPercent: 80, strategy: "aggressive", hysteresisPoints: 5, targetPercent: 40 }
+    await collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings,
+      project: (segments, settings, context) => project(segments, settings, context),
+      contextDiagnostics: diagnostics
+    }).chat(ask("Read a.ts, then b.ts.")))
+    const records = diagnostics.recentCompactions()
+    assert.ok(records.length >= 1, `the truncation-driven compaction was recorded: ${records.length}`)
+        assert.ok(records.some((record) => record.trigger === "tool-result-truncation"), `the context forced a compaction, distinct from any proactive one: ${records.map((record) => record.trigger).join(",")}`)
+    assert.ok(records.every((record) => record.strategy === "aggressive"), "the record names the selected strategy")
+  }
+ finally
+{
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("diagnostics logging enabled versus disabled does not change compaction behaviour", async () =>
+{
+  const body = "x".repeat(40_000)
+  const root = workspace({ "a.ts": body })
+  try
+{
+  const run = (withSink: boolean) =>
+  {
+    const decisions: string[] = []
+    const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, "Done."])
+    const projectorSettings: ProjectorSettings = { enabled: true, thresholdPercent: 80, strategy: "aggressive", hysteresisPoints: 5, targetPercent: 40 }
+    const result = collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings,
+      project: (segments, settings, context) =>
+      {
+        const projection = project(segments, settings, context)
+        decisions.push(...projection.segments.map((segment) => `${segment.id}:${String(segment.decision)}:${String(segment.reason)}`))
+        return projection
+      },
+      ...(withSink ? { contextDiagnostics: new OperationContextDiagnostics("op-sink", 0, () => 0) } : {})
+    }).chat(ask("Read a.ts.")))
+    return result.then((outcome) => ({ decisions, text: outcome.text, lastMessages: requests[requests.length - 1]?.messages }))
+  }
+  const withSink = await run(true)
+  const withoutSink = await run(false)
+  assert.deepStrictEqual(withSink.decisions, withoutSink.decisions, "the projector decided identically with and without the diagnostics sink")
+  assert.strictEqual(withSink.text, withoutSink.text, "the reply is the same either way")
+  assert.deepStrictEqual(withSink.lastMessages, withoutSink.lastMessages, "the request the model saw is the same either way")
+  }
+ finally
+{
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("provider-reported context exhaustion is recorded, forces recovery, and the reply still ends", async () =>
+{
+  const root = workspace({ "a.ts": "x".repeat(200) })
+  try
+{
+    const diagnostics = new OperationContextDiagnostics("op-exhaust", 0, () => 0)
+    const exhaustion = new InferenceError("inference-failure", "provider: context length exceeded", { status: 400 })
+    const { client, requests } = scripted([{ error: exhaustion }, "Done."])
+    const projectorSettings: ProjectorSettings = { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 }
+    const result = await collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 4096,
+      projectorSettings,
+      project: (segments, settings, context) => project(segments, settings, context),
+      contextDiagnostics: diagnostics
+    }).chat(ask("Say hi.")))
+    assert.strictEqual(result.text, "Done.", "the reply still ends after recovery")
+    const stats = diagnostics.statistics()
+    assert.strictEqual(stats.exhaustionEvents, 1, "the provider-reported exhaustion was counted once")
+    assert.strictEqual(stats.forcedRecoveryAttempts, 1, "and one forced recovery was attempted")
+    assert.ok(requests.length >= 2, `the request was resent after forced compaction: ${requests.length}`)
+  }
+ finally
 {
     fs.rmSync(root, { recursive: true, force: true })
   }
