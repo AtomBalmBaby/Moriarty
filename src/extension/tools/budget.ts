@@ -50,7 +50,7 @@ export const resolveEstimationMarginPercent = (value: unknown): { percent: numbe
 }
 
 /** The smallest prompt budget worth planning for; below it there is nothing to trim into. */
-/** The most of a window the default reply room may take when nothing is configured, so an unset setting cannot starve the prompt. A configured answer is honoured as asked and is not subject to this cap. */
+/** The most of the window the reply reservation may take, so a reservation — assumed default or configured — cannot starve the prompt; an answer that cannot fit inside it is reported as a reservation problem. */
 export const OUTPUT_RESERVE_SHARE = 0.25
 export const MINIMUM_PROMPT_TOKENS = 512
 
@@ -286,12 +286,11 @@ export const planContext = (
   // room holds, so the answer's reserve and the prompt budget stay non-negative
   // when a budget is larger than the window can carry.
   const reservedThinking = Math.min(thinking, Math.max(0, room))
-  // The answer's reservation is what configuration asks for, held to the room that
-  // exists beside the smallest usable prompt. The default room assumed when nothing
-  // is asked keeps the sensible share of the window; a configured answer is honoured
-  // as asked and is never silently capped below the room that exists.
-  const shareCeiling = configured > 0 ? Number.POSITIVE_INFINITY : Math.floor(window * OUTPUT_RESERVE_SHARE)
-  const effective = Math.min(wanted, shareCeiling, Math.max(0, room - reservedThinking))
+  // The answer's reservation is what configuration asks for, held to the sensible share
+  // of the window and the room that exists beside the smallest usable prompt. An answer
+  // that cannot fit is reported as a reservation problem naming the setting; it is never
+  // silently read as context in use, and the prompt budget is never starved to nothing.
+  const effective = Math.min(wanted, Math.floor(window * OUTPUT_RESERVE_SHARE), Math.max(0, room - reservedThinking))
   const limit = window - margin - reservedThinking - effective
   return {
     window,

@@ -213,13 +213,13 @@ test("overflow at the loop is a recoverable limitation: named capacity, named re
   )
   assert.match(reply.text, /Context admission refused/, "the overflow is reported")
   assert.match(reply.text, /4096-token context capacity/, "the actual capacity limitation is named")
-  assert.match(reply.text, /holds back 2048 reserved tokens and a 409-token estimation margin, leaving 1639 for the prompt/, "every configured reservation is named as itself")
+  assert.match(reply.text, /holds back 1024 reserved tokens and a 409-token estimation margin, leaving 2663 for the prompt/, "every configured reservation is named as itself")
   assert.strictEqual(requests.length, 0, "a request known to exceed capacity is never submitted")
   const entry = diagnostics[diagnostics.length - 1]
   assert.ok(entry !== undefined)
   assert.strictEqual(entry.capacity.tokens, 4_096, "the authoritative capacity is reported")
   assert.strictEqual(entry.threshold, Math.floor(4_096 * 0.8), "the configured trigger is a percent of the capacity")
-  assert.strictEqual(entry.admissionLimitTokens, 1_639, "the admission boundary is its own capacity figure")
+  assert.strictEqual(entry.admissionLimitTokens, 2_663, "the admission boundary is its own capacity figure")
   assert.strictEqual(entry.utilizationPercent, Math.round(entry.estimatedPromptTokens / 4_096 * 1000) / 10, "utilization uses the physical capacity as its denominator")
   assert.strictEqual(entry.exhausted, true, "and the overflow itself is reported, not hidden")
 })
@@ -240,8 +240,8 @@ test("a zero configured estimation margin flows through the loop and is honoured
   const entry = diagnostics[diagnostics.length - 1]
   assert.ok(entry !== undefined)
   assert.strictEqual(entry.margin, 0, "the configured zero margin is applied, not silently overridden")
-  assert.strictEqual(entry.admissionLimitTokens, 2_048, "the capacity beside the reply reservation is the admission boundary")
-  assert.match(reply.text, /holds back 2048 reserved tokens, leaving 2048 for the prompt/, "with no margin there is no margin clause")
+  assert.strictEqual(entry.admissionLimitTokens, 3_072, "the capacity beside the reply reservation is the admission boundary")
+  assert.match(reply.text, /holds back 1024 reserved tokens, leaving 3072 for the prompt/, "with no margin there is no margin clause")
   assert.strictEqual(requests.length, 0)
 })
 
