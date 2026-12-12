@@ -197,6 +197,7 @@ export const gitV2 = (view: WorkspaceView, options: Omit<GitServiceOptions, "vie
       }
     },
     readOnly: true,
+    ownContract: true,
     readOnlyFor: gitCallIsReadOnly,
     run: invoke
   }

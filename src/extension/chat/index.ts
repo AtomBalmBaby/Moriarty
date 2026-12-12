@@ -740,6 +740,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       // Build a minimal extras object that enables all native tools
       const extras: ToolExtras = {
         ...readFileSettings((key, fallback) => this.config.get(key, fallback)),
+        // The inventory reports the implementation the setting actually enables.
+        hierarchicalToolsEnabled: this.config.get<boolean>("moriarty.hierarchicalToolsEnabled", false),
         workspaceSearch: this._workspaceSearch,
         fingerprintIndex: fingerprintIndexOf(this._workspaceSearch),
         openFiles: () => workspace.textDocuments
