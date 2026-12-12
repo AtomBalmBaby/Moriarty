@@ -274,9 +274,11 @@ test("a merge commit preserves both HEAD and MERGE_HEAD parents", async () =>
     const parents = git(harness.repo, ["show", "-s", "--format=%P", mergeCommit]).trim().split(/\s+/)
     assert.deepEqual(parents, [mainBeforeMerge, side])
     assert.equal(git(harness.repo, ["merge-base", "--is-ancestor", side, "HEAD"]).trim(), "")
+    assert.equal(fs.existsSync(path.join(harness.repo, ".git", "MERGE_HEAD")), false)
+    assert.equal(fs.existsSync(path.join(harness.repo, ".git", "MERGE_MSG")), false)
+    assert.equal(fs.existsSync(path.join(harness.repo, ".git", "MERGE_MODE")), false)
   })
 })
-
 
 test("a duplicate call for an operation that already ended answers as a status check", async () => 
 {

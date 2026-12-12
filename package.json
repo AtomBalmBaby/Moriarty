@@ -1033,6 +1033,13 @@
           "scope": "resource",
           "markdownDescription": "Emit experimental ABE parse and framing diagnostics."
         },
+        "moriarty.hierarchicalToolsEnabled": {
+          "order": 19,
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "Enable Moriarty's opt-in hierarchical tool language and registered Git implementation. Public tool identity remains git. Disabled by default; existing tools and the original Git implementation remain in use."
+        },
         "twinny.chatTools": {
           "order": 20,
           "type": "boolean",
