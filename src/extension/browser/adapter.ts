@@ -72,9 +72,13 @@ export interface NativeBrowserAdapterOptions {
   cdpTimeoutMs?: number
   /** Longest text `browser.type` will insert; longer text is refused, never truncated. */
   maxTypeChars?: number
-  /** Configured fallback CSS-pixels-per-image-pixel ratio for image-space coordinates when no
-   * measured mapping is available. `0` means automatic: measurement only, no fallback. A function
-   * is consulted at each input, so a setting change takes effect without rebuilding the adapter. */
+  /** Configured fallback scaling factor, in image pixels per CSS pixel, applied to image-space
+   * input coordinates when no measured mapping is available. `0` means automatic: measurement only,
+   * no fallback. Conventional display-scaling semantics: `1` is 100%, `1.25` is 125%, `1.8` is 180%
+   * and `2` is 200%. Moriarty divides image coordinates by it to obtain CSS coordinates, so the
+   * reciprocal multiplier it applies internally is an implementation detail, not the setting's
+   * meaning. A function is consulted at each input, so a setting change takes effect without
+   * rebuilding the adapter. */
   coordinateScaleFactor?: number | (() => number | undefined)
   /** Reports the pixel dimensions of an image as the delivery pipeline actually gives it to the
    * model. Absent means the delivered image is the captured bytes, reported as such. */
@@ -95,7 +99,7 @@ const MAX_DRAG_STEPS = 50
 const DEFAULT_DRAG_STEPS = 5
 const MAX_VIEWPORT_DIMENSION = 10000
 const MAX_DEVICE_SCALE_FACTOR = 8
-/** Upper bound of the configured fallback scaling ratio, so an absurd value is refused. */
+/** Upper bound of the configured fallback scaling factor, so an absurd value is refused. */
 const MAX_COORDINATE_SCALE_FACTOR = 100
 /** Accepted spellings of the coordinate space: a call saying `pixels` or `screenshot` means the
  * image space rather than being guessed into something unintended. */
@@ -823,9 +827,12 @@ return [...new Set(ids)]
   /** Resolve supplied coordinates into the CSS viewport coordinates the page receives.
    *
    * The conversion is Moriarty's, never the model's. Preference order: the measured per-tab
-   * per-capture mapping, then the configured fallback scale, then a refusal — a call with neither
-   * is refused rather than clicking an assumed position. The result carries both the supplied and
-   * the resolved coordinates, so the conversion stays inspectable and retained. */
+   * per-capture mapping, then the configured fallback scaling factor, then a refusal — a call with
+   * neither is refused rather than clicking an assumed position. The configured factor uses
+   * conventional display-scaling semantics (image pixels per CSS pixel), so Moriarty divides image
+   * coordinates by it; the reciprocal multiplier applied internally is reported separately as
+   * `scale`. The result carries both the supplied and the resolved coordinates, so the conversion
+   * stays inspectable and retained. */
   private async resolveSupplied(context: BrowserSessionContext, operation: string, space: BrowserCoordinateSpace, supplied: { x: number; y: number }, identity: CoordinateIdentity): Promise<BrowserCoordinateResolution> {
     if (space === "css") {
       return {
@@ -851,19 +858,27 @@ return [...new Set(ids)]
       capturedWidth !== undefined && deliveredWidth !== undefined && capturedHeight !== undefined && deliveredHeight !== undefined
         ? { x: capturedWidth / deliveredWidth, y: capturedHeight / deliveredHeight }
         : undefined
-    const configured = this.configuredScale()
-    const chosen = measuredScale ?? (configured > 0 ? { x: configured, y: configured } : undefined)
-    if (!chosen)
-      throw new BrowserArgumentError(`browser.${operation} coordinateSpace "image" cannot be resolved for tab ${context.entry.id}: this tab has no capture with a measured pixel-to-CSS mapping and no configured fallback. Capture with browser.screenshot() first, or set moriarty.browser.coordinateScaleFactor to a positive CSS-pixels-per-image-pixel ratio.`)
+    const configuredFactor = this.configuredScaleFactor()
+    // The configured setting keeps conventional display-scaling semantics: image pixels per CSS
+    // pixel, so Moriarty divides image coordinates by it. An internal reciprocal multiplier is an
+    // implementation detail and never defines the user-facing setting.
+    const multiplier = measuredScale ?? (configuredFactor > 0 ? { x: 1 / configuredFactor, y: 1 / configuredFactor } : undefined)
+    if (!multiplier)
+      throw new BrowserArgumentError(`browser.${operation} coordinateSpace "image" cannot be resolved for tab ${context.entry.id}: this tab has no capture with a measured pixel-to-CSS mapping and no configured fallback. Capture with browser.screenshot() first, or set moriarty.browser.coordinateScaleFactor to a positive scaling factor in image pixels per CSS pixel, where 1 is 100% scaling, 1.25 is 125% and 2 is 200%.`)
     const stale = await this.staleGeometry(context, record, identity)
     const observation = this.observationMatchOf(record, identity)
     const imageSpace = deliveredWidth !== undefined && deliveredHeight !== undefined ? `${String(deliveredWidth)}x${String(deliveredHeight)}` : "unmeasured"
+    const pixelsPerCss = measuredScale ? 1 / measuredScale.x : configuredFactor
     return {
       space,
       supplied,
-      css: { x: supplied.x * chosen.x, y: supplied.y * chosen.y },
+      css: { x: supplied.x * multiplier.x, y: supplied.y * multiplier.y },
       source: measuredScale ? "measured_capture" : "configured_fallback",
-      scale: chosen.x,
+      // The internal multiplier applied to image pixels: CSS pixels per image pixel.
+      scale: multiplier.x,
+      // The conventional scaling factor that produced it: image pixels per CSS pixel.
+      scaleFactor: pixelsPerCss,
+      ...(measuredScale ? {} : { configuredScaleFactor: configuredFactor }),
       ...(deliveredWidth !== undefined ? { imageWidth: deliveredWidth } : {}),
       ...(deliveredHeight !== undefined ? { imageHeight: deliveredHeight } : {}),
       ...(identity.captureHash ? { captureHash: identity.captureHash } : {}),
@@ -871,21 +886,26 @@ return [...new Set(ids)]
       ...(observation ? { observationMatch: observation } : {}),
       stale: stale.length > 0,
       ...(stale.length > 0 ? { staleNote: stale.join("; ") } : {}),
-      note: `Image-space coordinates were converted internally by Moriarty with ${measuredScale ? "the measured pixel-to-CSS mapping of this tab's recorded capture" : "the configured fallback scale moriarty.browser.coordinateScaleFactor"}: css = imagePixels x ${String(chosen.x)} on both axes. The image space is ${imageSpace} pixels. Do not perform this conversion yourself.${stale.length > 0 ? " The mapping is stale: see staleNote." : ""}`
+      note: `Image-space coordinates were converted internally by Moriarty with ${measuredScale ? `the measured mapping of this tab's recorded capture: ${String(factorOf(pixelsPerCss))} image pixels per CSS pixel on both axes` : `the configured scaling factor moriarty.browser.coordinateScaleFactor = ${String(factorOf(configuredFactor))} image pixels per CSS pixel`}. Moriarty divides the image pixels by that factor to obtain CSS viewport coordinates: css = imagePixels / factor; the reciprocal multiplier applied internally is reported as scale. The image space is ${imageSpace} pixels. Do not perform this conversion yourself.${stale.length > 0 ? " The mapping is stale: see staleNote." : ""}`
     }
   }
 
-  /** The configured fallback CSS-pixels-per-image-pixel ratio, read at each input so a setting
-   * change takes effect without rebuilding the adapter. `0` means automatic: measurement only. */
-  private configuredScale(): number {
+  /** The configured fallback scaling factor, read at each input so a setting change takes effect
+   * without rebuilding the adapter. `0` means automatic: measurement only, no fallback.
+   *
+   * Conventional display-scaling semantics: the value is image pixels per CSS pixel, so `1` is
+   * 100%, `1.25` is 125%, `1.8` is 180% and `2` is 200%. Moriarty divides image coordinates by it.
+   * A value below 1 means the delivered image is smaller than the CSS viewport, which happens when
+   * a delivery step downscaled the capture; it is accepted and reported rather than refused. */
+  private configuredScaleFactor(): number {
     const value = typeof this.coordinateScaleFactor === "function" ? this.coordinateScaleFactor() : this.coordinateScaleFactor
     if (value === undefined) return 0
     if (typeof value !== "number" || !Number.isFinite(value))
       throw new BrowserArgumentError(`moriarty.browser.coordinateScaleFactor must be a finite number; got ${String(value)}`)
     if (value < 0)
-      throw new BrowserArgumentError(`moriarty.browser.coordinateScaleFactor must be 0 (automatic) or a positive CSS-pixels-per-image-pixel ratio; got ${String(value)}`)
+      throw new BrowserArgumentError(`moriarty.browser.coordinateScaleFactor must be 0 (automatic) or a positive scaling factor in image pixels per CSS pixel, where 1 is 100% scaling, 1.25 is 125% and 2 is 200%; got ${String(value)}`)
     if (value > MAX_COORDINATE_SCALE_FACTOR)
-      throw new BrowserArgumentError(`moriarty.browser.coordinateScaleFactor must be at most ${MAX_COORDINATE_SCALE_FACTOR}; got ${String(value)}`)
+      throw new BrowserArgumentError(`moriarty.browser.coordinateScaleFactor must be at most ${String(MAX_COORDINATE_SCALE_FACTOR)} image pixels per CSS pixel; got ${String(value)}`)
     return value
   }
 
@@ -1133,6 +1153,9 @@ return [...new Set(ids)]
 const timeoutCatch = (timer: NodeJS.Timeout): void => { timer.unref?.() }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Formats a scaling factor for a message without float noise: 1.8, not 1.8000000000000002. */
+const factorOf = (value: number): string => String(Number(value.toFixed(4)))
 
 /** Reads the `sessionId` out of a CDP attach response result. */
 const sessionIdOf = (result: unknown): string | undefined =>

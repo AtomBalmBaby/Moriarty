@@ -524,7 +524,7 @@
           "default": 0,
           "minimum": 0,
           "scope": "machine",
-          "markdownDescription": "Fallback scaling ratio, in CSS pixels per image pixel, that Moriarty applies to browser input coordinates when no measured pixel-to-CSS mapping is available. `0` means automatic: coordinates are resolved from the mapping measured at screenshot capture. A positive value is used only when no measurement exists, and every browser input result reports which source supplied the mapping."
+          "markdownDescription": "Conventional display-scaling factor, in image pixels per CSS pixel, that Moriarty applies to browser input coordinates when no measured pixel-to-CSS mapping is available. `0` means automatic: coordinates are resolved from the mapping measured at screenshot capture. `1` is 100% scaling, `1.25` is 125%, `1.8` is 180% and `2` is 200%. Moriarty divides image coordinates by this factor to obtain CSS viewport coordinates. A positive value is used only when no measurement exists, and every browser input result reports which source supplied the mapping."
         },
         "twinny.enabled": {
           "order": 0,

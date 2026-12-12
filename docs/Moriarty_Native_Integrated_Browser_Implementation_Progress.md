@@ -6,8 +6,9 @@ Deferred-surface investigation: `docs/Moriarty_Native_Integrated_Browser_Backgro
 
 **Status: Stage 1 discovery, Stage 2 adapter, Stage 3 multimodal delivery, the Stage 2 interaction stage
  (mouse, keyboard, scrolling, drag, text and viewport control) and the coordinate-correction stage
- (internal image-to-CSS conversion, a configured fallback ratio, delivered-image accounting and
- stale-geometry detection) are implemented. Focused browser verification passes (45 browser tests);
+  (internal image-to-CSS conversion, a configured fallback scaling factor in conventional display-
+  scaling semantics, delivered-image accounting and stale-geometry detection) are implemented. Focused
+  browser verification passes (46 browser tests);
  live VSCodium testing confirmed authenticated tab discovery, CDP screenshot acquisition, multimodal
  image delivery to the configured vision model, refresh with subsequent capture, and browser-driven
  interaction: a calibration page reported DPR 1.80, all four CSS pointer-movement tests produced exact
@@ -27,8 +28,8 @@ Deferred-surface investigation: `docs/Moriarty_Native_Integrated_Browser_Backgro
 | `src/extension/tools/workspace.ts` | `ToolResultImage` and `ToolResult.images`; the `browser` tool extra on `workspaceTools`. |
 | `src/extension/tools/loop.ts` | Image-bearing tool results delivered as image parts beside the result. |
 | `src/extension/chat/index.ts` | Capability-probed construction of the browser tool per window; approval wiring. |
-| `package.json` | `"enabledApiProposals": ["browser"]` on the shipped manifest, plus the machine-scoped `moriarty.browser.coordinateScaleFactor` setting (default `0`, automatic). |
-| `src/test/standalone/native-browser.standalone.ts` | 45 adapter/tool tests against a fake host, including the input, viewport, coordinate-conversion, delivered-image and stale-geometry coverage. |
+| `package.json` | `"enabledApiProposals": ["browser"]` on the shipped manifest, plus the machine-scoped `moriarty.browser.coordinateScaleFactor` setting (default `0`, automatic; positive values are conventional display scaling in image pixels per CSS pixel). |
+| `src/test/standalone/native-browser.standalone.ts` | 46 adapter/tool tests against a fake host, including the conventional display-scaling coverage, including the input, viewport, coordinate-conversion, delivered-image and stale-geometry coverage. |
 | `src/test/fixtures/native-browser-input-page.html` | The harmless local page a runtime verification loads: buttons, a text field, a hover target, scrollable content and a drag target. |
 | `src/test/standalone/tool-image-results.standalone.ts` | 4 tool-loop image-delivery tests. |
 | `scripts/native-browser-probe/` | The bounded runtime probe extension (Stage 1). |
@@ -364,7 +365,7 @@ is refused with the reason.
 
 | Run | Result | Exit code |
 |---|---|---|
-| `npm run test:sqlite -- --file=src/test/standalone/native-browser.standalone.ts` | 45 passing, 0 failing, 0 skipped | 0 |
+| `npm run test:sqlite -- --file=src/test/standalone/native-browser.standalone.ts` | 46 passing, 0 failing, 0 skipped | 0 |
 
 The fake host models the multiplexed protocol plus the page's observable input state (held button, key
 down, received text, scroll offset), so sequencing and cleanup are asserted against state. Coverage:
@@ -389,14 +390,18 @@ establish that VSCodium renders and reacts to those events. Live equipment contr
 Built on the existing adapter, registry, CDP transport and image pipeline. No redesign, no Playwright,
 Puppeteer, MCP, external browser instance, OS-level input injection or additional server.
 
-### 9.1 The configured fallback ratio
+### 9.1 The configured fallback scaling factor
 
 - `moriarty.browser.coordinateScaleFactor` is declared in the shipped manifest: numeric, `"scope":
   "machine"`, default `0` (automatic), `minimum: 0`.
-- `0` means automatic: coordinates come only from measured mappings.
-- A positive value is **CSS pixels per image pixel** — the multiplier applied to a screenshot pixel to
-  obtain a CSS viewport coordinate. The reciprocal reading (a device-pixel ratio) is documented so the
-  configured number is never ambiguous.
+- `0` means automatic: coordinates come only from measured mappings, and no fallback is invented.
+- A positive value uses **conventional display-scaling semantics**: it is image pixels per CSS pixel,
+  so `1` is 100%, `1.25` is 125%, `1.8` is 180% and `2` is 200%. Moriarty **divides** image
+  coordinates by it to obtain CSS viewport coordinates.
+- The reciprocal multiplier Moriarty applies internally is an implementation detail: it is reported as
+  `coordinates.scale`, while `coordinates.scaleFactor` reports the conventional factor and
+  `coordinates.configuredScaleFactor` reports the configured value verbatim when the setting supplied
+  the mapping. The setting's meaning is never the reciprocal.
 - The chat host passes a resolver that reads the setting **per input call**, so a settings change takes
   effect without rebuilding the window's adapter.
 - A non-finite, negative or absurd value (above 100) is refused with its exact reason rather than applied.
@@ -494,7 +499,7 @@ The authoritative coordinate transformation stays in the browser subsystem, neve
 
 ### 10.4 Settings, evidence and invalidation
 
-- Calibration **never writes** `moriarty.browser.coordinateScaleFactor`. It may only propose the measured factor, stating the direction of the ratio, for the maintainer to choose.
+- Calibration **never writes** `moriarty.browser.coordinateScaleFactor`. It may only propose the measured factor, stated in the same conventional display-scaling semantics as the setting itself (image pixels per CSS pixel, where `1` is 100% and `2` is 200%), for the maintainer to choose.
 - Calibration evidence is retained separately in the existing evidence system with its own operation and observation identities.
 - A mapping is invalidated when viewport, zoom, DPR, emulation or image-delivery geometry changes, and revalidated by a bounded re-run. A failed revalidation never replaces the last validated mapping.
 

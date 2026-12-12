@@ -1020,25 +1020,28 @@ test("image-space coordinates are converted internally from the measured mapping
 })
 
 test("the configured fallback supplies the mapping when no measurement exists, and says so", async () => {
-  const { adapter, tabId } = await coordinateTab({ coordinateScaleFactor: 0.5 })
+  const { adapter, tabId } = await coordinateTab({ coordinateScaleFactor: 2 })
   assert.strictEqual(adapter.latestCapture(tabId), undefined, "no capture exists yet")
   const result = await adapter.click(tabId, { x: 400, y: 200, coordinateSpace: "image" })
   assert.strictEqual(result.coordinates?.source, "configured_fallback")
-  assert.deepStrictEqual(result.coordinates?.css, { x: 200, y: 100 })
-  assert.match(result.coordinates?.note ?? "", /coordinateScaleFactor/)
+  assert.deepStrictEqual(result.coordinates?.css, { x: 200, y: 100 }, "200% scaling divides image pixels by 2")
+  assert.strictEqual(result.coordinates?.scaleFactor, 2, "the conventional factor is reported")
+  assert.strictEqual(result.coordinates?.configuredScaleFactor, 2, "the configured value is reported verbatim")
+  assert.strictEqual(result.coordinates?.scale, 0.5, "the internal reciprocal multiplier is reported separately")
+  assert.match(result.coordinates?.note ?? "", /coordinateScaleFactor = 2 image pixels per CSS pixel/)
 })
 
 test("the measured mapping is preferred over the configured fallback", async () => {
-  const { adapter, tabId } = await coordinateTab({ coordinateScaleFactor: 0.25 })
+  const { adapter, tabId } = await coordinateTab({ coordinateScaleFactor: 1.5 })
   await adapter.viewport(tabId, { width: 640, height: 480, deviceScaleFactor: 2 })
   await adapter.screenshot(tabId)
   const result = await adapter.click(tabId, { x: 100, y: 100, coordinateSpace: "image" })
-  assert.strictEqual(result.coordinates?.source, "measured_capture", "measurement wins over the configured 0.25")
-  assert.strictEqual(result.coordinates?.scale, 0.5)
+  assert.strictEqual(result.coordinates?.source, "measured_capture", "measurement wins over the configured 1.5")
+  assert.deepStrictEqual([result.coordinates?.scale, result.coordinates?.scaleFactor], [0.5, 2], "the measured mapping supplies both the multiplier and the conventional factor")
 })
 
 test("CSS coordinates keep their existing meaning by default", async () => {
-  const { adapter, tabId, tab } = await coordinateTab({ coordinateScaleFactor: 0.5 })
+  const { adapter, tabId, tab } = await coordinateTab({ coordinateScaleFactor: 2 })
   const result = await adapter.click(tabId, { x: 320, y: 240 })
   assert.strictEqual(result.coordinates?.space, "css")
   assert.strictEqual(result.coordinates?.source, "css", "no conversion source is invented")
@@ -1063,16 +1066,33 @@ test("a bad coordinate space, capture hash or delivered size is refused before a
   assert.strictEqual(tab.sessions.length, 0, "a refused coordinate identity opens no CDP session and touches no tab")
 })
 
-test("an invalid configured scaling ratio is refused rather than applied", async () => {
+test("an invalid configured scaling factor is refused rather than applied", async () => {
   const negative = await coordinateTab({ coordinateScaleFactor: -1 })
   await assert.rejects(negative.adapter.click(negative.tabId, { x: 1, y: 1, coordinateSpace: "image" }), (error: unknown) =>
-    error instanceof BrowserArgumentError && /coordinateScaleFactor/.test(error.message))
+    error instanceof BrowserArgumentError && /image pixels per CSS pixel/.test(error.message))
   const absurd = await coordinateTab({ coordinateScaleFactor: 500 })
   await assert.rejects(absurd.adapter.click(absurd.tabId, { x: 1, y: 1, coordinateSpace: "image" }), /coordinateScaleFactor/)
+  const notANumber = await coordinateTab({ coordinateScaleFactor: Number.NaN })
+  await assert.rejects(notANumber.adapter.click(notANumber.tabId, { x: 1, y: 1, coordinateSpace: "image" }), /finite number/)
+  // Zero means automatic: no fallback is invented, so an unmeasured image-space call is refused.
+  const automatic = await coordinateTab({ coordinateScaleFactor: 0 })
+  await assert.rejects(automatic.adapter.click(automatic.tabId, { x: 1, y: 1, coordinateSpace: "image" }), /no configured fallback/)
   // A resolver reads the setting at each input, so an absent setting means automatic.
   const resolver = await coordinateTab({ coordinateScaleFactor: () => undefined })
   const result = await resolver.adapter.click(resolver.tabId, { x: 5, y: 5 })
   assert.strictEqual(result.coordinates?.source, "css")
+})
+test("the configured factor is read as conventional display scaling, not as a reciprocal", async () => {
+  const hundred = await coordinateTab({ coordinateScaleFactor: 1 })
+  const exact = await hundred.adapter.click(hundred.tabId, { x: 320, y: 240, coordinateSpace: "image" })
+  assert.deepStrictEqual(exact.coordinates?.css, { x: 320, y: 240 }, "1 is 100% scaling: image pixels equal CSS pixels")
+  const d180 = await coordinateTab({ coordinateScaleFactor: 1.8 })
+  const live = await d180.adapter.click(d180.tabId, { x: 1800, y: 1080, coordinateSpace: "image" })
+  assert.deepStrictEqual(live.coordinates?.css, { x: 1000, y: 600 }, "180% scaling divides image pixels by 1.8")
+  const d200 = await coordinateTab({ coordinateScaleFactor: 2 })
+  const doubled = await d200.adapter.click(d200.tabId, { x: 2160, y: 1920, coordinateSpace: "image" })
+  assert.deepStrictEqual(doubled.coordinates?.css, { x: 1080, y: 960 }, "200% scaling divides image pixels by 2")
+  assert.ok((live.coordinates?.note ?? "").includes("coordinateScaleFactor = 1.8 image pixels per CSS pixel"))
 })
 
 test("a stale capture identity and changed viewport geometry are both detected", async () => {

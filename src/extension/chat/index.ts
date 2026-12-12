@@ -3609,8 +3609,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         logger.debug("[Browser] no native browser capability on this host; the browser tool is not offered")
         return undefined
       }
-      // The configured fallback scaling ratio is read per input call, so a settings change takes
-      // effect without rebuilding the adapter for this window.
+      // The configured fallback scaling factor is read per input call, so a settings change takes
+      // effect without rebuilding the adapter for this window. It uses conventional display-scaling
+      // semantics: image pixels per CSS pixel, so Moriarty divides image coordinates by it.
       this._browserAdapter ??= new NativeBrowserAdapter(host, {
         coordinateScaleFactor: () => workspace.getConfiguration("moriarty").get<number>("browser.coordinateScaleFactor", 0)
       })

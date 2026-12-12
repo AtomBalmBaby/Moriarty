@@ -80,8 +80,16 @@ export interface BrowserCoordinateResolution {
   css: { x: number; y: number }
   /** Which source supplied the mapping. */
   source: BrowserCoordinateMappingSource
-  /** CSS pixels per image pixel applied, when a conversion happened. */
+  /** The internal multiplier applied to image pixels: CSS pixels per image pixel. An implementation
+   * detail; the conventional factor below is the user-facing semantics. */
   scale?: number
+  /** The conventional scaling factor that produced `scale`: image pixels per CSS pixel, where `1`
+   * is 100% scaling, `1.25` is 125%, `1.8` is 180% and `2` is 200%. Moriarty divides image
+   * coordinates by this factor to obtain CSS coordinates. */
+  scaleFactor?: number
+  /** The value of `moriarty.browser.coordinateScaleFactor` when the configured fallback supplied
+   * the mapping, in the same conventional semantics; absent when a measurement supplied it. */
+  configuredScaleFactor?: number
   /** Pixel dimensions of the image space the supplied coordinate refers to. */
   imageWidth?: number
   imageHeight?: number
