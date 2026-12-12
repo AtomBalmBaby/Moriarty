@@ -1,0 +1,322 @@
+/**
+ * The native integrated browser adapter and its hierarchical `browser` tool against a
+ * fake host surface: tab discovery including manually opened tabs, stable Moriarty-issued
+ * identities across navigation and refresh, duplicate-URL opening without replacement,
+ * CDP refresh and screenshot capture with real byte semantics, LM-tool fallback with
+ * refusal on ambiguous page-id correlation, close semantics, capability discovery and
+ * graceful degradation, and dispatch through the real workspace tool path.
+ */
+import * as assert from "node:assert"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
+import { randomUUID } from "node:crypto"
+import { test } from "node:test"
+
+import { BrowserCapabilityError, BrowserNotFoundError, NativeBrowserAdapter } from "../../extension/browser/adapter"
+import { browserTool } from "../../extension/browser/tool"
+import type { BrowserCDPSessionLike, BrowserTabLike, BrowserTabShowOptions, NativeBrowserHost } from "../../extension/browser/types"
+import { workspaceTools } from "../../extension/tools/workspace"
+
+/** Raw bytes standing in for a captured screenshot. */
+const CAPTURE_BYTES = Buffer.from("fake-viewport-capture-bytes")
+const CAPTURE_BASE64 = CAPTURE_BYTES.toString("base64")
+
+class FakeCdpSession implements BrowserCDPSessionLike {
+  readonly sent: Array<{ id?: number; method?: string }> = []
+  private readonly listeners: Array<(message: unknown) => void> = []
+  constructor(private readonly tab: FakeTab) {}
+  async sendMessage(message: unknown): Promise<void> {
+    const record = message as { id?: number; method?: string }
+    this.sent.push(record)
+    queueMicrotask(() => {
+      if (record.method === "Page.captureScreenshot") this.deliver({ id: record.id, result: { data: CAPTURE_BASE64 } })
+      else if (record.method === "Page.reload") { this.tab.navigations++; this.deliver({ id: record.id, result: {} }) }
+    })
+  }
+  onDidReceiveMessage(listener: (message: unknown) => void): { dispose(): void } {
+    this.listeners.push(listener)
+    return { dispose: () => { const index = this.listeners.indexOf(listener); if (index >= 0) this.listeners.splice(index, 1) } }
+  }
+  async close(): Promise<void> {}
+  private deliver(message: unknown): void {
+    for (const listener of [...this.listeners]) listener(message)
+  }
+}
+
+class FakeTab implements BrowserTabLike {
+  navigations = 0
+  closed = false
+  constructor(private readonly host: FakeHost, public url: string, public title = "fake tab") {}
+  async close(): Promise<void> {
+    this.closed = true
+    for (const listener of this.host.closeListeners) listener(this)
+  }
+  async startCDPSession(): Promise<BrowserCDPSessionLike | undefined> {
+    return this.host.cdpAvailable ? new FakeCdpSession(this) : undefined
+  }
+}
+
+class FakeHost {
+  readonly tabs: FakeTab[] = []
+  readonly closeListeners: Array<(tab: FakeTab) => void> = []
+  readonly lmCalls: Array<{ tool: string; input: Record<string, unknown> }> = []
+  /** LM page identities the host lists, pageId -> url. */
+  readonly lmPages = new Map<string, string>()
+  cdpAvailable = true
+  openOptions: Array<BrowserTabShowOptions | undefined> = []
+
+  /** The tabs this window would list right now, including any opened after construction. */
+  liveTabs(): readonly BrowserTabLike[]
+{
+return this.tabs.filter((tab) => !tab.closed)
+}
+
+
+  async openBrowserTab(url: string, options?: BrowserTabShowOptions): Promise<BrowserTabLike> {
+    this.openOptions.push(options)
+    const tab = new FakeTab(this, url)
+    this.tabs.push(tab)
+    return tab
+  }
+
+  async invokeLmTool(toolId: string, input: Record<string, unknown>): Promise<{ parts: Array<{ value?: unknown; mimeType?: string }> }> {
+    this.lmCalls.push({ tool: toolId, input })
+    if (toolId === "screenshot_page") return { parts: [{ value: new Uint8Array(CAPTURE_BYTES), mimeType: "image/jpeg" }] }
+    if (toolId === "open_browser_page") {
+      const pageId = randomUUID()
+      this.lmPages.set(pageId, String(input.url ?? ""))
+      return { parts: [{ value: `Opened page. Page ID: ${pageId}` }] }
+    }
+    if (toolId === "list_browser_pages")
+      return { parts: [{ value: [...this.lmPages].map(([id, url]) => `Page ID: ${id} (${url})`).join("\n") }] }
+    return { parts: [] }
+  }
+
+  /** The host surface with the proposed API. */
+  asHost(): NativeBrowserHost
+{
+const host = this
+return {
+product: "fake",
+version: "0.0.0",
+// A live getter, as the real host exposes it: tabs added after construction are seen.
+get browserTabs(): readonly BrowserTabLike[] { return host.liveTabs() },
+      openBrowserTab: (url, options) => this.openBrowserTab(url, options),
+      onDidCloseBrowserTab: (listener) => { this.closeListeners.push(listener as (tab: FakeTab) => void); return { dispose: () => undefined } },
+      lmToolIds: ["list_browser_pages", "open_browser_page", "screenshot_page"],
+      invokeLmTool: (toolId, input) => this.invokeLmTool(toolId, input)
+    }
+  }
+
+  /** The host surface without the proposed API: LM tools only. */
+  asLmOnlyHost(): NativeBrowserHost {
+    return {
+      product: "fake",
+      version: "0.0.0",
+      browserTabs: [],
+      lmToolIds: ["list_browser_pages", "open_browser_page", "screenshot_page"],
+      invokeLmTool: (toolId, input) => this.invokeLmTool(toolId, input)
+    }
+  }
+
+  /** The host surface with nothing. */
+  asEmptyHost(): NativeBrowserHost {
+    return { product: "fake", version: "0.0.0", browserTabs: [], lmToolIds: [] }
+  }
+}
+
+const scratchRoot = (): string => fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-browser-"))
+
+test("capability discovery distinguishes the proposed API, LM-only and empty hosts", () => {
+  const host = new FakeHost()
+  const full = new NativeBrowserAdapter(host.asHost())
+  assert.strictEqual(full.capabilities.proposedApi, true)
+  assert.strictEqual(full.capabilities.canRefresh, true)
+  assert.strictEqual(full.capabilities.canClose, true)
+  assert.strictEqual(full.capabilities.canScreenshot, true)
+
+  const lmOnly = new NativeBrowserAdapter(host.asLmOnlyHost())
+  assert.strictEqual(lmOnly.capabilities.proposedApi, false)
+  assert.strictEqual(lmOnly.capabilities.canList, true)
+  assert.strictEqual(lmOnly.capabilities.canOpen, true)
+  assert.strictEqual(lmOnly.capabilities.canScreenshot, true)
+  assert.strictEqual(lmOnly.capabilities.canRefresh, false, "refresh needs a CDP session on a handle; the reload command contract is unverified")
+  assert.strictEqual(lmOnly.capabilities.canClose, false, "no native tab handle exists without the proposed API")
+
+  const empty = new NativeBrowserAdapter(host.asEmptyHost())
+  for (const capability of [empty.capabilities.canList, empty.capabilities.canOpen, empty.capabilities.canRefresh, empty.capabilities.canScreenshot, empty.capabilities.canClose])
+    assert.strictEqual(capability, false)
+})
+
+test("browser.list discovers manually opened tabs and keeps Moriarty identities stable across navigation", async () => {
+  const host = new FakeHost()
+  // The user opened two tabs manually, before any Moriarty operation.
+  host.tabs.push(new FakeTab(host, "https://dashboard.example.test/"))
+  host.tabs.push(new FakeTab(host, "https://other.example.test/"))
+  const adapter = new NativeBrowserAdapter(host.asHost())
+
+  const listed = await adapter.list()
+  assert.strictEqual(listed.tabs.length, 2)
+  const [first] = listed.tabs
+  assert.match(first.id, /^bt-\d+$/)
+
+  // Navigation updates the url on the same handle; the id does not change.
+  const tab = host.tabs[0]
+  tab.url = "https://dashboard.example.test/after-login"
+  const again = await adapter.list()
+  const same = again.tabs.find((entry) => entry.id === first.id)
+  assert.ok(same)
+  assert.strictEqual(same.url, "https://dashboard.example.test/after-login")
+  assert.strictEqual(same.id, first.id)
+})
+
+test("browser.open never replaces an existing tab; duplicate URLs yield two distinct tabs", async () => {
+  const host = new FakeHost()
+  const url = "https://dashboard.example.test/"
+  host.tabs.push(new FakeTab(host, url))
+  const adapter = new NativeBrowserAdapter(host.asHost())
+
+  const opened = await adapter.open(url)
+  assert.strictEqual(host.tabs.length, 2, "opening added a new tab instead of displacing the user's")
+  assert.notStrictEqual(opened.id, "bt-1")
+  const second = await adapter.open(url)
+  assert.strictEqual(host.tabs.length, 3)
+  assert.notStrictEqual(second.id, opened.id)
+  assert.notStrictEqual(second.id, "bt-1")
+  // Focus is not stolen by default.
+  assert.strictEqual(host.openOptions.at(-1)?.preserveFocus, true)
+})
+
+test("browser.refresh reloads the exact tab through CDP and keeps its identity", async () => {
+  const host = new FakeHost()
+  host.tabs.push(new FakeTab(host, "https://dashboard.example.test/"))
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const tabId = listed.tabs[0].id
+
+  const refreshed = await adapter.refresh(tabId, 0)
+  assert.strictEqual(refreshed.responded, true)
+  assert.strictEqual(host.tabs[0].navigations, 1)
+  assert.strictEqual(refreshed.id, tabId)
+
+  await assert.rejects(adapter.refresh("bt-999"), BrowserNotFoundError)
+})
+
+test("browser.screenshot captures real image bytes with a stable content hash", async () => {
+  const host = new FakeHost()
+  host.tabs.push(new FakeTab(host, "https://dashboard.example.test/"))
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+
+  const captured = await adapter.screenshot(listed.tabs[0].id)
+  assert.strictEqual(captured.mode, "cdp")
+  assert.strictEqual(captured.image.mimeType, "image/png")
+  assert.strictEqual(captured.image.byteLength, CAPTURE_BYTES.length)
+  assert.strictEqual(captured.image.data, `data:image/png;base64,${CAPTURE_BASE64}`)
+  assert.match(captured.image.contentHash, /^[0-9a-f]{64}$/)
+
+  const again = await adapter.screenshot(listed.tabs[0].id)
+  assert.strictEqual(again.image.contentHash, captured.image.contentHash, "the same capture addresses the same content")
+})
+
+test("LM-only host: screenshot uses the page identity, and ambiguous correlation is refused", async () => {
+  const host = new FakeHost()
+  const adapter = new NativeBrowserAdapter(host.asLmOnlyHost())
+  const opened = await adapter.open("https://dashboard.example.test/")
+  assert.strictEqual(opened.mode, "lm")
+
+  const captured = await adapter.screenshot(opened.id)
+  assert.strictEqual(captured.mode, "lm")
+  assert.strictEqual(captured.image.mimeType, "image/jpeg")
+  const call = host.lmCalls.find((entry) => entry.tool === "screenshot_page")
+  assert.ok(call)
+  assert.strictEqual(typeof call.input.pageId, "string")
+
+  // A tab whose handle offers no CDP session and whose page id cannot be established
+  // unambiguously is refused, never guessed from URL alone.
+  const host2 = new FakeHost()
+  host2.cdpAvailable = false
+  const adapter2 = new NativeBrowserAdapter(host2.asHost())
+  host2.tabs.push(new FakeTab(host2, "https://ambiguous.example.test/"))
+  host2.lmPages.set(randomUUID(), "https://ambiguous.example.test/")
+  host2.lmPages.set(randomUUID(), "https://ambiguous.example.test/")
+  const listed = await adapter2.list()
+  await assert.rejects(adapter2.screenshot(listed.tabs[0].id), (error: unknown) =>
+    error instanceof BrowserCapabilityError && /correlate/.test(error.message))
+})
+
+test("browser.close closes the exact tab; stale identities fail cleanly", async () => {
+  const host = new FakeHost()
+  host.tabs.push(new FakeTab(host, "https://dashboard.example.test/"))
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+
+  const closed = await adapter.close(listed.tabs[0].id)
+  assert.strictEqual(closed.closed, true)
+  assert.strictEqual(host.tabs[0].closed, true)
+  const after = await adapter.list()
+  assert.strictEqual(after.tabs.length, 0)
+  await assert.rejects(adapter.screenshot(listed.tabs[0].id), BrowserNotFoundError)
+})
+
+test("the browser tool dispatches through the workspace path with hierarchical conventions", async () => {
+  const root = scratchRoot()
+  const host = new FakeHost()
+  host.tabs.push(new FakeTab(host, "https://dashboard.example.test/"))
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const tool = browserTool(adapter, { approve: async () => true })
+
+  const tools = workspaceTools(root, [], { browser: tool })
+  const offered = tools.tools.find((entry) => entry.name === "browser")
+  assert.ok(offered, "the browser tool is offered when the host has a capability")
+
+  const listed = await offered.run({ operation: "list" })
+  const listedBody = JSON.parse(listed.output)
+  assert.strictEqual(listedBody.ok, true)
+  assert.strictEqual(listedBody.resultType, "browser_tabs")
+  assert.strictEqual(listedBody.result.tabs.length, 1)
+
+  // Hierarchical expression dispatch, through the existing registry and parser.
+  const expression = await offered.run({ expression: "browser.list()" })
+  assert.strictEqual(JSON.parse(expression.output).ok, true)
+  const manual = await offered.run({ expression: "browser.screenshot.man()" })
+  assert.strictEqual(JSON.parse(manual.output).result.found, true)
+  const query = await offered.run({ expression: "browser.query()" })
+  assert.strictEqual(JSON.parse(query.output).ok, true)
+
+  // Screenshot: image evidence beside the text; the bytes never enter the output text.
+  const shot = await offered.run({ operation: "screenshot", tabId: "bt-1" })
+  assert.strictEqual(shot.failed, undefined)
+  assert.ok(shot.images?.length === 1)
+  assert.ok(!shot.output.includes("base64,"), "the output text carries metadata, never image bytes")
+  const shotBody = JSON.parse(shot.output)
+  assert.strictEqual(shotBody.resultType, "browser_image")
+  assert.match(shotBody.result.contentHash, /^[0-9a-f]{64}$/)
+  assert.strictEqual(shot.images[0].data, `data:image/png;base64,${CAPTURE_BASE64}`)
+
+  // Mutations require approval wiring; reads need none.
+  const readOnlyFor = offered.readOnlyFor
+  assert.ok(readOnlyFor, "the browser tool answers per-call read-only status")
+  assert.strictEqual(readOnlyFor({ operation: "list" }), true)
+  assert.strictEqual(readOnlyFor({ operation: "screenshot" }), true)
+  assert.strictEqual(readOnlyFor({ operation: "open" }), false)
+  assert.strictEqual(readOnlyFor({ operation: "close" }), false)
+
+  const unapproved = browserTool(adapter)
+  const refused = await unapproved.run({ operation: "open", url: "https://dashboard.example.test/" })
+  assert.strictEqual(refused.failed, true)
+  assert.strictEqual(JSON.parse(refused.output).error.code, "APPROVAL_REQUIRED")
+  const approved = await tool.run({ operation: "open", url: "https://dashboard.example.test/" })
+  assert.strictEqual(JSON.parse(approved.output).ok, true)
+})
+
+test("a host without any browser capability degrades to a clean refusal, not a failure", async () => {
+  const root = scratchRoot()
+  const host = new FakeHost()
+  const adapter = new NativeBrowserAdapter(host.asEmptyHost())
+  const tool = browserTool(adapter)
+  const result = await tool.run({ operation: "list" })
+  assert.strictEqual(result.failed, true)
+  assert.strictEqual(JSON.parse(result.output).error.code, "CAPABILITY_UNAVAILABLE")
+})

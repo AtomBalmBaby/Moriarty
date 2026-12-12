@@ -105,6 +105,7 @@
   },
   "main": "./out/index.js",
   "browser": "./out/index.js",
+  "enabledApiProposals": ["browser"],
   "bin": {
     "twinny-node": "./out/node/cli.js"
   },

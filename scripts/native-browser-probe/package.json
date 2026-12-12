@@ -1,0 +1,12 @@
+{
+  "name": "native-browser-probe",
+  "displayName": "Native Browser Capability Probe",
+  "description": "Bounded diagnostic probe for the native integrated browser surfaces of the installed editor.",
+  "version": "0.0.1",
+  "publisher": "moriarty-probe",
+  "engines": { "vscode": "^1.95.0" },
+  "categories": ["Testing"],
+  "main": "./probe.js",
+  "activationEvents": ["onStartupFinished"],
+  "enabledApiProposals": ["browser"]
+}

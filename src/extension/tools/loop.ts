@@ -93,6 +93,8 @@ import { ToolResult, WorkspaceTools } from "./workspace"
 export const DEFAULT_MAX_STEPS = DEFAULT_AGENT_STEPS
 /** Calls run from one native reply; a model that fans out wider is told which were left. */
 const MAX_CALLS_PER_REPLY = 8
+/** Image parts one tool result may carry into the conversation; overflow is named, never sent. */
+const MAX_TOOL_IMAGES_PER_RESULT = 4
 /** A result keeps at least this much of its output, whatever comes ahead of it. */
 const MIN_RESULT_CHARS = 1000
 /** The least of a fresh result kept when the context is tight; less is left out, with a notice saying so. */
@@ -460,6 +462,13 @@ export interface ToolLoopOptions {
   projectionFacts?(observationIds: readonly string[]): Promise<Map<string, EvidenceProjectionFacts>> | Map<string, EvidenceProjectionFacts>
   /** The tools actually registered for this reply, so a message can name only one of them. */
   registeredTools?: readonly string[]
+  /**
+   * Stage 3: whether tool-produced image evidence is delivered to the model as image
+   * parts beside its result. Default true; a host that knows the configured model has
+   * no vision capability sets false, and the result text then says the image was
+   * captured but not delivered. Images never enter the textual context as base64 either way.
+   */
+  deliverToolImages?: boolean
   /** Wait before re-sending a provider call that failed; tests shorten it. */
   providerRetryDelayMs?: number
   /** Forces an existing context projection to compact immediately, for `/compact` or exhaustion recovery. */
@@ -2707,6 +2716,30 @@ class ToolLoop
   }
 
 
+  /**
+   * Tool-produced image evidence beside the result it came from: image parts in the
+   * model's request, labelled as tool-produced so they are never misattributed to the
+   * user, and never base64 text in the textual context. Bounded per result; overflow
+   * is named in the note rather than sent.
+   */
+  private deliverToolImages(result: ToolResult, toolName: string, invocationId: string): void
+  {
+    const images = result.images ?? []
+    if (!images.length) return
+    const carried = images.slice(0, MAX_TOOL_IMAGES_PER_RESULT)
+    const overflow = images.length - carried.length
+    const note = `Image evidence from ${toolName} (${invocationId}): ${carried.map((image) => `${image.description ?? image.mimeType} · ${image.byteLength} bytes`).join("; ")}${overflow > 0 ? `; ${overflow} further image(s) not delivered` : ""}. Tool-produced, not user-attached.`
+    if (this._options.deliverToolImages === false)
+    {
+      this.keep({ role: USER, content: `${note} Captured but not delivered: this request is configured without image delivery to the model.` })
+      return
+    }
+    const parts: Array<Record<string, unknown>> = [
+      { type: "text", text: note },
+      ...carried.map((image) => ({ type: "image_url", image_url: { url: image.data } }))
+    ]
+    this.keep({ role: USER, content: parts } as unknown as ChatMessage)
+  }
   /** The calls made and what they returned, cut to a size worth carrying into the next turn. */
   private notes(): string | undefined 
 {
@@ -2820,10 +2853,11 @@ class ToolLoop
       }
       if (reasoning) assistant.reasoning = reasoning
       this.keep(assistant)
-      calls.forEach(({ raw }, i) => 
-{
+      calls.forEach(({ raw }, i) =>
+      {
         slots.push(slot(raw!.name, results[i].preface, `${step}.${i}`, results[i]))
         this.keep({ role: "tool", tool_call_id: raw!.id, content: results[i].output } as ChatMessage)
+        this.deliverToolImages(results[i], raw!.name, `${step}.${i}`)
       })
       this._results.push(...slots)
       return slots
@@ -2834,6 +2868,7 @@ class ToolLoop
     slots.push(slot(name, results[0].preface, `${step}.0`, results[0]))
     this._results.push(...slots)
     this.keep({ role: USER, content: toolResultMessage(name, results[0].output) })
+    this.deliverToolImages(results[0], name, `${step}.0`)
     return slots
   }
 }
