@@ -17,3 +17,4 @@ twinny.gateway.json
 .github/copilot-instructions.md
 .twinny/
 test-results/
+/.vscode/settings.json
