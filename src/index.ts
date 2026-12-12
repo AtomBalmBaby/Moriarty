@@ -80,7 +80,7 @@ import { UiFrameworkWidgetRegistry } from "./extension/ui-framework/widget-regis
 import { UiFrameworkWidgetRuntime } from "./extension/ui-framework/widget-runtime"
 import { delayExecution } from "./extension/utils"
 import { shouldAutoloadMoriartyUiLab, UiLabProvider } from "./extension/webview/lab"
-import { MoriartyCanvasProvider } from "./extension/webview/canvas"
+import { applyMoriartyCanvasLocations, MoriartyCanvasProvider } from "./extension/webview/canvas"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
 import { WorkspaceIntelligenceIndex } from "./extension/workspace-index"
@@ -400,7 +400,16 @@ async function activateInner(context: ExtensionContext)
     teamPlugins,
     workspaceSearchIndex
   )
-  const canvasProvider = new MoriartyCanvasProvider(context, agentBenchManager)
+  const canvasPrimaryProvider = new MoriartyCanvasProvider(context, agentBenchManager, "primary-sidebar")
+  const canvasSecondaryProvider = new MoriartyCanvasProvider(context, agentBenchManager, "secondary-sidebar")
+  const canvasEditorProvider = new MoriartyCanvasProvider(context, agentBenchManager, "editor-area")
+  const canvasPanelProvider = new MoriartyCanvasProvider(context, agentBenchManager, "lower-panel")
+  const canvasHosts = {
+    primary: canvasPrimaryProvider,
+    secondary: canvasSecondaryProvider,
+    editor: canvasEditorProvider,
+    panel: canvasPanelProvider
+  }
 
   const completionProvider = new CompletionProvider(
     generations,
@@ -760,10 +769,10 @@ async function activateInner(context: ExtensionContext)
       commands.executeCommand("workbench.action.closeSidebar")
       fullScreenProvider.createOrShowPanel()
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.openCanvasPrimary, () => canvasProvider.openPrimary()),
-    commands.registerCommand(TWINNY_COMMAND_NAME.openCanvasSecondary, () => canvasProvider.openSecondary()),
-    commands.registerCommand(TWINNY_COMMAND_NAME.openCanvasEditor, () => canvasProvider.openEditor()),
-    commands.registerCommand(TWINNY_COMMAND_NAME.openCanvasPanel, () => canvasProvider.openPanel()),
+    commands.registerCommand(TWINNY_COMMAND_NAME.openCanvasPrimary, () => canvasPrimaryProvider.openPrimary()),
+    commands.registerCommand(TWINNY_COMMAND_NAME.openCanvasSecondary, () => canvasSecondaryProvider.openSecondary()),
+    commands.registerCommand(TWINNY_COMMAND_NAME.openCanvasEditor, () => canvasEditorProvider.openEditor()),
+    commands.registerCommand(TWINNY_COMMAND_NAME.openCanvasPanel, () => canvasPanelProvider.openPanel()),
     commands.registerCommand(TWINNY_COMMAND_NAME.openUiLab, () => 
 {
       uiLabProvider.createOrShow()
@@ -885,10 +894,13 @@ async function activateInner(context: ExtensionContext)
     window.registerWebviewViewProvider("twinny.sidebar", sidebarProvider, {
       webviewOptions: { retainContextWhenHidden: true }
     }),
-    window.registerWebviewViewProvider("moriarty.canvas.primary", canvasProvider, {
+    window.registerWebviewViewProvider("moriarty.canvas.primary", canvasPrimaryProvider, {
       webviewOptions: { retainContextWhenHidden: true }
     }),
-    window.registerWebviewViewProvider("moriarty.canvas.panel", canvasProvider, {
+    window.registerWebviewViewProvider("moriarty.canvas.secondary", canvasSecondaryProvider, {
+      webviewOptions: { retainContextWhenHidden: true }
+    }),
+    window.registerWebviewViewProvider("moriarty.canvas.panel", canvasPanelProvider, {
       webviewOptions: { retainContextWhenHidden: true }
     }),
     window.registerWebviewViewProvider("moriarty.agentBench", uiLabProvider, {
@@ -905,9 +917,12 @@ async function activateInner(context: ExtensionContext)
     workspace.onDidChangeConfiguration((event) => 
 {
       if (event.affectsConfiguration("twinny")) statusBar.refresh()
+      if (event.affectsConfiguration("moriarty.interface.canvas.locations"))
+        applyMoriartyCanvasLocations(canvasHosts)
     })
   )
 
+  applyMoriartyCanvasLocations(canvasHosts)
   statusBar.refresh()
   void providerSetup.then(() => 
 {

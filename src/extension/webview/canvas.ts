@@ -1,15 +1,32 @@
 import * as vscode from "vscode"
 
 import { ACTIVE_CONVERSATION_STORAGE_KEY } from "../../common/constants"
-import type { UiFrameworkWidgetManager } from "../ui-framework/widget-manager"
+import type { UiFrameworkCanvas, UiFrameworkWidgetManager } from "../ui-framework/widget-manager"
 import { getNonce } from "../utils"
 
+export type MoriartyCanvasLocation = "primary-sidebar" | "secondary-sidebar" | "editor-area" | "lower-panel"
+export const MORIARTY_CANVAS_LOCATIONS: readonly MoriartyCanvasLocation[] = [
+  "primary-sidebar",
+  "secondary-sidebar",
+  "editor-area",
+  "lower-panel"
+]
+export interface MoriartyCanvasHosts {
+  primary: MoriartyCanvasProvider
+  secondary: MoriartyCanvasProvider
+  editor: MoriartyCanvasProvider
+  panel: MoriartyCanvasProvider
+}
+export function canvasLocationFor(location: MoriartyCanvasLocation): UiFrameworkCanvas {
+  return location
+}
 export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
   private readonly panels = new Map<string, vscode.WebviewPanel>()
 
   public constructor(
     private readonly context: vscode.ExtensionContext,
-    private readonly manager?: UiFrameworkWidgetManager
+    private readonly manager: UiFrameworkWidgetManager | undefined,
+    private readonly location: MoriartyCanvasLocation
   ) {}
 
   public resolveWebviewView(view: vscode.WebviewView): void {
@@ -22,36 +39,45 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
   }
 
   public openPrimary(): void {
+    if (this.location !== "primary-sidebar") return
     void vscode.commands.executeCommand("moriarty.canvas.primary.focus")
   }
 
   public openSecondary(): void {
-    void vscode.commands.executeCommand("moriarty.canvas.primary.focus").then(() =>
-      vscode.commands.executeCommand("workbench.action.moveViewToSecondarySideBar", "moriarty.canvas.primary")
+    if (this.location !== "secondary-sidebar") return
+    void vscode.commands.executeCommand("moriarty.canvas.secondary.focus").then(() =>
+      vscode.commands.executeCommand("workbench.action.moveViewToSecondarySideBar", "moriarty.canvas.secondary")
     )
   }
 
   public openPanel(): void {
+    if (this.location !== "lower-panel") return
     void vscode.commands.executeCommand("moriarty.canvas.panel.focus")
   }
 
   public openEditor(): vscode.WebviewPanel {
-    const existing = this.panels.get("editor")
+    if (this.location !== "editor-area")
+      throw new Error("Editor opening is only supported by the editor-area canvas provider.")
+    const existing = this.panels.get("editor-area")
     if (existing) {
       existing.reveal(vscode.ViewColumn.Beside)
       return existing
     }
     const panel = vscode.window.createWebviewPanel(
       "moriartyCanvasEditor",
-      "Moriarty Canvas",
+      "Moriarty Canvas - Editor",
       vscode.ViewColumn.Beside,
       { enableScripts: true, localResourceRoots: [this.context.extensionUri], retainContextWhenHidden: true }
     )
-    this.panels.set("editor", panel)
+    this.panels.set("editor-area", panel)
     panel.webview.html = this.getHtml(panel.webview)
     panel.webview.onDidReceiveMessage((message: unknown) => this.receive(panel.webview, message), undefined, this.context.subscriptions)
-    panel.onDidDispose(() => this.panels.delete("editor"), undefined, this.context.subscriptions)
+    panel.onDidDispose(() => this.panels.delete("editor-area"), undefined, this.context.subscriptions)
     return panel
+  }
+
+  public closeEditor(): void {
+    this.panels.get("editor-area")?.dispose()
   }
 
   private receive(webview: vscode.Webview, message: unknown): void {
@@ -68,12 +94,12 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     if (envelope.type === "moriarty-canvas-add") {
       const occupied = new Set(this.manager.layoutsSnapshot().map((layout) => layout.instanceId))
       let count = this.manager.layoutsSnapshot().length + 1
-      let instanceId = `canvas-widget-${count}`
+      let instanceId = `canvas-widget-${this.location}-${count}`
       while (occupied.has(instanceId)) {
         count += 1
-        instanceId = `canvas-widget-${count}`
+        instanceId = `canvas-widget-${this.location}-${count}`
       }
-      this.manager.create(instanceId, "widget-one", "primary-sidebar")
+      this.manager.create(instanceId, "widget-one", canvasLocationFor(this.location))
     }
     if (envelope.type === "moriarty-canvas-remove" && envelope.instanceId)
       this.manager.remove(envelope.instanceId)
@@ -87,6 +113,7 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     void webview.postMessage({
       type: "moriarty-canvas-state",
       data: {
+        canvasLocation: this.location,
         activeConversationId: conversation && typeof conversation === "object" && "id" in conversation
           ? String((conversation as { id: unknown }).id)
           : undefined,
@@ -118,4 +145,19 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
 <body><div id="moriarty-canvas"></div><script nonce="${nonce}" type="module" src="${scriptUri}"></script></body>
 </html>`
   }
+}
+export function applyMoriartyCanvasLocations(hosts: MoriartyCanvasHosts): void {
+  const locations = vscode.workspace.getConfiguration("moriarty.interface").get<MoriartyCanvasLocation[]>("canvas.locations", ["primary-sidebar"])
+  const enabled = new Set(locations.filter((location) => MORIARTY_CANVAS_LOCATIONS.includes(location)))
+
+  void vscode.commands.executeCommand("setContext", "moriarty.canvas.primaryEnabled", enabled.has("primary-sidebar"))
+  void vscode.commands.executeCommand("setContext", "moriarty.canvas.secondaryEnabled", enabled.has("secondary-sidebar"))
+  void vscode.commands.executeCommand("setContext", "moriarty.canvas.editorEnabled", enabled.has("editor-area"))
+  void vscode.commands.executeCommand("setContext", "moriarty.canvas.panelEnabled", enabled.has("lower-panel"))
+
+  if (enabled.has("primary-sidebar")) hosts.primary.openPrimary()
+  if (enabled.has("secondary-sidebar")) hosts.secondary.openSecondary()
+  if (enabled.has("editor-area")) hosts.editor.openEditor()
+  else hosts.editor.closeEditor()
+  if (enabled.has("lower-panel")) hosts.panel.openPanel()
 }

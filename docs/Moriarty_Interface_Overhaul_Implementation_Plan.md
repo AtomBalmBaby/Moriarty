@@ -1261,31 +1261,36 @@ lock-in occurs only through a later authorized stage.
 
 **Implementation objectives:**
 
-1. Register and launch the Moriarty Canvas independently in the primary sidebar, secondary sidebar, editor area and bottom panel.
-2. Keep the existing production Chat implementation independently accessible and unchanged.
-3. Remove any settings.json mechanism that substitutes a framework Classic presentation for Chat.
-4. Make the canvas the blank foundational host for widget placement, sizing and lifecycle.
-5. Host future Classic and Dashboard arrangements through the same canvas and widget infrastructure.
-6. Bind view lifecycle to existing authoritative session, provider, generation and tool services without duplicating inference or host operations.
+1. Register and launch one stable Canvas host in each native location: primary sidebar, secondary sidebar, editor area and bottom panel.
+2. Support `moriarty.interface.canvas.locations` with the enumerated location values, default primary sidebar and live changes.
+3. Keep the existing production Chat implementation independently accessible and unchanged.
+4. Remove any settings.json mechanism that substitutes a framework Classic presentation for Chat.
+5. Make each Canvas a blank presentation host for widgets belonging only to that Canvas location.
+6. Host future Classic and Dashboard arrangements through the same canvas and widget infrastructure.
+7. Bind view lifecycle to existing authoritative session, provider, generation and tool services without duplicating inference or host operations.
 
 **Acceptance:**
 
-- Native commands and view registrations open or relocate the canvas in all four placements.
+- All four configured locations can be available simultaneously, with independent view identities and widget layouts.
+- Each location can be enabled independently or in arbitrary combinations; an empty array disables all Canvas hosts.
+- Live setting changes apply without an extension reload.
 - The primary Canvas view is registered in its own top-level `moriarty-canvas-view` activity-bar container, not inside the existing Moriarty/Chat container.
+- Secondary, editor and panel hosts are separately registered or launched and retain stable identity across recreation.
 - Chat and Canvas coexist without restarting inference or changing provider/session state.
-- Widget creation, placement and view recreation preserve authoritative state.
+- Widget creation, placement and view recreation preserve location-specific layouts and authoritative state.
 - Closing or recreating presentation views does not duplicate sends or host operations.
-- No settings.json edit is required to access the canvas.
+- No settings.json edit is required to access a selected Canvas location.
 - Stage 12 and further Classic/Dashboard presentation development remain separate follow-on work.
 
 **Regression tests:**
 
-- Manifest/native registration tests.
+- Manifest/native registration tests for one or multiple enabled locations.
+- Live configuration tests for full, independent and empty location combinations.
 - Widget manager placement and recreation tests.
 - Standalone lifecycle and shared-session state tests.
 - VS Code command and view integration evidence.
 
-**Closeout:** independent canvas architecture and native-placement review. Classic remains deferred until canvas acceptance.
+**Closeout:** independent canvas architecture with simultaneous native Canvas hosts and maintainer review. Classic remains deferred until canvas acceptance.
 
 ### Stage 12 - Dashboard composition
 

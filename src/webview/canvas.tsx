@@ -15,6 +15,7 @@ interface CanvasVsCodeApi {
 export const MoriartyCanvas = () => {
   const [layouts, setLayouts] = useState<CanvasLayout[]>([])
   const [activeConversationId, setActiveConversationId] = useState<string | undefined>()
+  const [canvasLocation, setCanvasLocation] = useState("primary-sidebar")
   const [vscode, setVscode] = useState<CanvasVsCodeApi | undefined>()
 
   useEffect(() => {
@@ -24,6 +25,7 @@ export const MoriartyCanvas = () => {
     const onMessage = (event: MessageEvent) => {
       if (event.data?.type === "moriarty-canvas-state") {
         setActiveConversationId(event.data.data?.activeConversationId)
+        setCanvasLocation(typeof event.data.data?.canvasLocation === "string" ? event.data.data.canvasLocation : "primary-sidebar")
         setLayouts(Array.isArray(event.data.data?.layouts) ? event.data.data.layouts : [])
       }
     }
@@ -34,13 +36,13 @@ export const MoriartyCanvas = () => {
   return (
     <main className="moriarty-canvas">
       <header className="moriarty-canvas-header">
-        <span>Moriarty Canvas</span>
+        <span>Moriarty Canvas — {canvasLocation}</span>
         <button type="button" onClick={() => vscode?.postMessage({ type: "moriarty-canvas-add" })}>Add widget</button>
       </header>
       <section className="moriarty-canvas-grid" title={activeConversationId ? `Session ${activeConversationId}` : "Shared session"}>
-        {layouts.length === 0 ? (
+        {layouts.filter((layout) => layout.visible && layout.canvas === canvasLocation).length === 0 ? (
           <div className="moriarty-canvas-empty">Blank canvas</div>
-        ) : layouts.filter((layout) => layout.visible).map((layout) => (
+        ) : layouts.filter((layout) => layout.visible && layout.canvas === canvasLocation).map((layout) => (
           <article key={layout.instanceId} className="moriarty-canvas-widget">
             <strong>{layout.instanceId}</strong>
             <div>{layout.canvas}</div>

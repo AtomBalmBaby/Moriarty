@@ -54,6 +54,7 @@
     "onUri",
     "onView:twinny.sidebar",
     "onView:moriarty.canvas.primary",
+    "onView:moriarty.canvas.secondary",
     "onView:moriarty.canvas.panel",
     "onCommand:moriarty.canvas.primary",
     "onCommand:moriarty.canvas.secondary",
@@ -530,9 +531,18 @@
         {
           "type": "webview",
           "id": "moriarty.canvas.primary",
-          "name": "Canvas",
+          "name": "Canvas - Primary Sidebar",
           "icon": "assets/twinny.svg",
-          "contextualTitle": "Moriarty Canvas"
+          "contextualTitle": "Moriarty Canvas - Primary Sidebar",
+          "when": "moriarty.canvas.primaryEnabled"
+        },
+        {
+          "type": "webview",
+          "id": "moriarty.canvas.secondary",
+          "name": "Canvas - Secondary Sidebar",
+          "icon": "assets/twinny.svg",
+          "contextualTitle": "Moriarty Canvas - Secondary Sidebar",
+          "when": "moriarty.canvas.secondaryEnabled"
         }
       ],
       "twinny-sidebar-view": [
@@ -557,9 +567,10 @@
         {
           "type": "webview",
           "id": "moriarty.canvas.panel",
-          "name": "Canvas",
+          "name": "Canvas - Bottom Panel",
           "icon": "assets/twinny.svg",
-          "contextualTitle": "Moriarty Canvas"
+          "contextualTitle": "Moriarty Canvas - Bottom Panel",
+          "when": "moriarty.canvas.panelEnabled"
         }
       ]
     },
@@ -576,8 +587,25 @@
           "order": 1,
           "type": "string",
           "enum": ["panel", "editor"],
-          "default": "panel",
-          "markdownDescription": "Hosts the Moriarty Agent Bench in the VS Code lower panel or in an editor tab."
+        "moriarty.interface.canvas.locations": {
+          "order": 2,
+          "type": "array",
+          "default": ["primary-sidebar"],
+          "uniqueItems": true,
+          "scope": "window",
+          "items": {
+            "type": "string",
+            "enum": ["primary-sidebar", "secondary-sidebar", "editor-area", "lower-panel"],
+            "enumDescriptions": [
+              "Independent Canvas in the VS Code primary sidebar.",
+              "Independent Canvas in the VS Code secondary sidebar.",
+              "Independent Canvas as an editor-area tab.",
+              "Independent Canvas as a bottom-panel tab."
+            ]
+          },
+          "markdownDescription": "Native VS Code locations that host independent Moriarty Canvas instances. Use an empty array to disable all Canvas hosts. Changes apply without extension reload."
+        },
+          "markdownDescription": "Native VS Code locations that host independent Moriarty Canvas instances. Use an empty array to disable all Canvas hosts. Changes apply without extension reload."
         },
         "moriarty.sessionJournal.directory": {
           "order": 2,
