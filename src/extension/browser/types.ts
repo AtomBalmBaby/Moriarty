@@ -15,9 +15,14 @@
  * that exposes none of them degrades to "no browser capability" instead of failing.
  */
 
-/** A CDP message channel to one native browser tab (proposed `BrowserCDPSession`). */
+/** A CDP message channel to one native browser tab (proposed `BrowserCDPSession`).
+ *
+ * The stream is multiplexed at the browser/root level, not page-level: `Page.*` verbs
+ * must be routed on an attached page session by carrying its `sessionId` in the
+ * envelope; sent to the root session they are rejected (-32601 Method not found). */
 export interface BrowserCDPSessionLike {
-  /** Send one CDP-style message (`{ id, method, params }` or the host's own shape). */
+  /** Send one multiplexed CDP envelope: `{ id, method, params }`, plus `sessionId` when
+   * the command is scoped to an attached page/child session (absent = browser/root session). */
   sendMessage(message: unknown): Promise<void>
   /** Messages arriving on this session, including CDP responses correlated by `id`. */
   onDidReceiveMessage?: (listener: (message: unknown) => void) => { dispose(): void }

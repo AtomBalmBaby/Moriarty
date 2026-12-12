@@ -3,7 +3,8 @@
  * fake host surface: tab discovery including manually opened tabs, stable Moriarty-issued
  * identities across navigation and refresh, duplicate-URL opening without replacement,
  * CDP refresh and screenshot capture with real byte semantics, LM-tool fallback with
- * refusal on ambiguous page-id correlation, close semantics, capability discovery and
+ * CDP refresh and screenshot capture over the actual multiplexed protocol — page verbs are
+ * routed on the attached page session and the root session rejects them — LM-tool fallback with
  * graceful degradation, and dispatch through the real workspace tool path.
  */
 import * as assert from "node:assert"
@@ -22,23 +23,72 @@ import { workspaceTools } from "../../extension/tools/workspace"
 const CAPTURE_BYTES = Buffer.from("fake-viewport-capture-bytes")
 const CAPTURE_BASE64 = CAPTURE_BYTES.toString("base64")
 
+/**
+ * A fake that models the actual multiplexed CDP protocol of the proposed API: the session
+ * returned by `startCDPSession()` is the browser/root-level stream. Page-scoped verbs sent
+ * to the root session (no `sessionId` in the envelope) are rejected with -32601 — the exact
+ * live defect this correction fixes. The attach handshake is served at the correct levels,
+ * and a `flatten: true` attachment yields the page session id every `Page.*` command must
+ * carry. `handshakeUnsupported` models an older auto-routing proxy where the handshake
+ * fails and page commands are served implicitly instead.
+ */
 class FakeCdpSession implements BrowserCDPSessionLike {
-  readonly sent: Array<{ id?: number; method?: string }> = []
+  readonly sent: Array<{ id?: number; method?: string; params?: Record<string, unknown>; sessionId?: string }> = []
+  readonly browserSessionId = "browser-session-1"
+  readonly pageSessionId = "page-session-1"
+  readonly pageTargetId = "page-target-1"
+  closed = false
   private readonly listeners: Array<(message: unknown) => void> = []
-  constructor(private readonly tab: FakeTab, private readonly unsupportedCapture = false) {}
+  constructor(private readonly tab: FakeTab, private readonly unsupportedCapture = false, private readonly handshakeUnsupported = false) {}
   async sendMessage(message: unknown): Promise<void> {
-    const record = message as { id?: number; method?: string }
+    const record = message as { id?: number; method?: string; params?: Record<string, unknown>; sessionId?: string }
+    if (this.closed) throw new Error("CDP session is closed")
     this.sent.push(record)
-    queueMicrotask(() => {
-      if (record.method === "Page.captureScreenshot") this.deliver(this.unsupportedCapture ? { id: record.id, error: { code: -32601, message: "Method not found: Page.captureScreenshot" } } : { id: record.id, result: { data: CAPTURE_BASE64 } })
-      else if (record.method === "Page.reload") { this.tab.navigations++; this.deliver({ id: record.id, result: {} }) }
-    })
+    queueMicrotask(() => this.respond(record))
   }
   onDidReceiveMessage(listener: (message: unknown) => void): { dispose(): void } {
     this.listeners.push(listener)
     return { dispose: () => { const index = this.listeners.indexOf(listener); if (index >= 0) this.listeners.splice(index, 1) } }
   }
-  async close(): Promise<void> {}
+  async close(): Promise<void> { this.closed = true }
+  private respond(record: { id?: number; method?: string; params?: Record<string, unknown>; sessionId?: string }): void {
+    const method = record.method ?? ""
+    const atRoot = record.sessionId === undefined
+    if (method === "Target.attachToBrowserTarget") {
+      if (this.handshakeUnsupported || !atRoot) return this.reject(record.id, -32601, `Method not found: ${method}`)
+      return this.resolve(record.id, { sessionId: this.browserSessionId })
+    }
+    if (method === "Target.getTargets") {
+      if (record.sessionId !== this.browserSessionId) return this.reject(record.id, -32602, "Session not found: target queries belong to the browser session")
+      return this.resolve(record.id, { targetInfos: [{ targetId: this.pageTargetId, type: "page", url: this.tab.url }] })
+    }
+    if (method === "Target.attachToTarget") {
+      if (record.sessionId !== this.browserSessionId) return this.reject(record.id, -32602, "Session not found")
+      return this.resolve(record.id, { sessionId: this.pageSessionId })
+    }
+    if (method.startsWith("Page.")) {
+      // The protocol fact the previous fake missed: page verbs on the root session are
+      // rejected. An older auto-routing proxy serves them implicitly instead.
+      if (atRoot && !this.handshakeUnsupported)
+        return this.reject(record.id, -32601, `Method not found: ${method} at the browser/root session; page commands require an attached page session`)
+      if (!atRoot && record.sessionId !== this.pageSessionId)
+        return this.reject(record.id, -32602, "Session not found")
+      if (method === "Page.enable") return this.resolve(record.id, {})
+      if (method === "Page.reload") { this.tab.navigations++; return this.resolve(record.id, {}) }
+      if (method === "Page.captureScreenshot")
+        return this.unsupportedCapture
+          ? this.reject(record.id, -32601, "Method not found: Page.captureScreenshot")
+          : this.resolve(record.id, { data: CAPTURE_BASE64 })
+      return this.reject(record.id, -32601, `Method not found: ${method}`)
+    }
+    return this.reject(record.id, -32601, `Method not found: ${method}`)
+  }
+  private resolve(id: number | undefined, result: unknown): void {
+    this.deliver(id === undefined ? { result } : { id, result })
+  }
+  private reject(id: number | undefined, code: number, message: string): void {
+    this.deliver(id === undefined ? { error: { code, message } } : { id, error: { code, message } })
+  }
   private deliver(message: unknown): void {
     for (const listener of [...this.listeners]) listener(message)
   }
@@ -47,13 +97,18 @@ class FakeCdpSession implements BrowserCDPSessionLike {
 class FakeTab implements BrowserTabLike {
   navigations = 0
   closed = false
+  /** Every session this tab has handed out, so tests can inspect routing and cleanup. */
+  readonly sessions: FakeCdpSession[] = []
   constructor(private readonly host: FakeHost, public url: string, public title = "fake tab") {}
   async close(): Promise<void> {
     this.closed = true
     for (const listener of this.host.closeListeners) listener(this)
   }
   async startCDPSession(): Promise<BrowserCDPSessionLike | undefined> {
-    return this.host.cdpAvailable ? new FakeCdpSession(this, this.host.cdpScreenshotUnsupported) : undefined
+    if (!this.host.cdpAvailable) return undefined
+    const session = new FakeCdpSession(this, this.host.cdpScreenshotUnsupported, this.host.cdpHandshakeUnsupported)
+    this.sessions.push(session)
+    return session
   }
 }
 
@@ -65,6 +120,7 @@ class FakeHost {
   readonly lmPages = new Map<string, string>()
   cdpAvailable = true
   cdpScreenshotUnsupported = false
+  cdpHandshakeUnsupported = false
   openOptions: Array<BrowserTabShowOptions | undefined> = []
 
   /** The tabs this window would list right now, including any opened after construction. */
@@ -201,6 +257,20 @@ test("browser.refresh reloads the exact tab through CDP and keeps its identity",
   assert.strictEqual(host.tabs[0].navigations, 1)
   assert.strictEqual(refreshed.id, tabId)
 
+  // Routing fidelity: the handshake runs at the correct levels, the page verb carries
+  // the attached page session id, and the session is closed after the operation.
+  const session = host.tabs[0].sessions[0]
+  assert.ok(session)
+  const handshake = session.sent.filter((entry) => entry.method?.startsWith("Target."))
+  assert.deepStrictEqual(handshake.map((entry) => entry.method), ["Target.attachToBrowserTarget", "Target.getTargets", "Target.attachToTarget"])
+  assert.strictEqual(handshake[0].sessionId, undefined, "attachToBrowserTarget is a root-level command")
+  assert.strictEqual(handshake[1].sessionId, session.browserSessionId, "target discovery is scoped to this tab's browser session")
+  assert.strictEqual(handshake[2].sessionId, session.browserSessionId)
+  assert.strictEqual(handshake[2].params?.flatten, true, "flattened attachment yields the page session on the same stream")
+  const reload = session.sent.find((entry) => entry.method === "Page.reload")
+  assert.strictEqual(reload?.sessionId, session.pageSessionId, "Page.reload is routed on the attached page session, never the root session")
+  assert.strictEqual(session.closed, true, "the session is closed after the operation")
+
   await assert.rejects(adapter.refresh("bt-999"), BrowserNotFoundError)
 })
 
@@ -219,11 +289,75 @@ test("browser.screenshot captures real image bytes with a stable content hash", 
 
   const again = await adapter.screenshot(listed.tabs[0].id)
   assert.strictEqual(again.image.contentHash, captured.image.contentHash, "the same capture addresses the same content")
+  const session = host.tabs[0].sessions[0]
+  const capture = session.sent.find((entry) => entry.method === "Page.captureScreenshot")
+  assert.strictEqual(capture?.sessionId, session.pageSessionId, "capture is routed on the attached page session, never the root session")
+})
+
+test("the multiplexed protocol rejects page commands sent to the root session", async () => {
+  const host = new FakeHost()
+  host.tabs.push(new FakeTab(host, "https://routing.example.test/"))
+  const tab = host.tabs[0]
+  const session = await tab.startCDPSession()
+  assert.ok(session)
+  // The exact live defect: a page verb sent to the root/browser-level session.
+  const response = await new Promise<{ id?: number; error?: { code?: number; message?: string } }>((resolve) => {
+    const subscription = session.onDidReceiveMessage!((message) => {
+      const record = message as { id?: number; error?: { code?: number } }
+      if (record.id === 1) { subscription.dispose(); resolve(record) }
+    })
+    void session.sendMessage({ id: 1, method: "Page.captureScreenshot", params: { format: "png" } })
+  })
+  assert.strictEqual(response.error?.code, -32601)
+  assert.match(response.error?.message ?? "", /root session|page session/)
+
+  // The adapter never does this: after the handshake every Page verb it sends carries
+  // the attached page session id.
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const captured = await adapter.screenshot(listed.tabs[0].id)
+  assert.strictEqual(captured.mode, "cdp")
+  const used = tab.sessions.at(-1)!
+  assert.ok(used !== session, "the adapter establishes its own session rather than reusing an unbootstrapped one")
+  assert.ok(used.sent.every((entry) => !entry.method?.startsWith("Page.") || entry.sessionId === used.pageSessionId),
+    "every Page verb the adapter sends is scoped to the attached page session, never the root session")
+})
+
+test("a proxy without the attach handshake falls back to implicit routing", async () => {
+  const host = new FakeHost()
+  host.cdpHandshakeUnsupported = true
+  host.tabs.push(new FakeTab(host, "https://implicit.example.test/"))
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+
+  const refreshed = await adapter.refresh(listed.tabs[0].id, 0)
+  assert.strictEqual(refreshed.responded, true)
+  const session = host.tabs[0].sessions[0]
+  const reload = session.sent.find((entry) => entry.method === "Page.reload")
+  assert.strictEqual(reload?.sessionId, undefined, "implicit routing carries no sessionId on an auto-routing proxy")
+  // The handshake was attempted once and refused; no page session was invented.
+  assert.strictEqual(session.sent.filter((entry) => entry.method?.startsWith("Target.")).length, 1)
+  assert.strictEqual(session.sent[0].method, "Target.attachToBrowserTarget")
+})
+
+test("CDP sessions are invalidated once an operation closes them", async () => {
+  const host = new FakeHost()
+  host.tabs.push(new FakeTab(host, "https://invalidate.example.test/"))
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  await adapter.refresh(listed.tabs[0].id, 0)
+  await adapter.refresh(listed.tabs[0].id, 0)
+  const sessions = host.tabs[0].sessions
+  assert.strictEqual(sessions.length, 2, "each operation establishes and closes its own session")
+  assert.ok(sessions.every((session) => session.closed))
+  await assert.rejects(sessions[0].sendMessage({ id: 99, method: "Page.reload" }), /closed/,
+    "a closed session rejects further sends instead of silently routing them")
 })
 
 test("screenshot falls through to the LM tool when CDP capture is unsupported; refresh stays independent", async () => {
   const host = new FakeHost()
-  // The host serves a CDP session but not the capture verb: the live -32601 case.
+  // The host serves a CDP session but rejects the capture verb even on the attached
+  // page session; the LM fallthrough covers hosts that genuinely lack it.
   host.cdpScreenshotUnsupported = true
   host.tabs.push(new FakeTab(host, "https://dashboard.example.test/"))
   // The LM side lists exactly one page for this url, so the fallthrough has an unambiguous id.
@@ -248,8 +382,8 @@ test("screenshot falls through to the LM tool when CDP capture is unsupported; r
 test("capabilities are re-probed: an LM screenshot tool that registers after construction is used", async () => {
   const host = new FakeHost()
   host.tabs.push(new FakeTab(host, "https://dashboard.example.test/"))
-  // Models the live failure: the host serves a CDP session but not the capture verb,
-  // and screenshot_page is not yet in vscode.lm.tools when the adapter is constructed.
+  // The host rejects the capture verb even on the attached page session, and
+  // screenshot_page is not yet in vscode.lm.tools when the adapter is constructed.
   host.cdpScreenshotUnsupported = true
   let toolIds: string[] = ["list_browser_pages", "open_browser_page"]
   const surface: NativeBrowserHost = {
@@ -270,7 +404,7 @@ test("capabilities are re-probed: an LM screenshot tool that registers after con
 
   // The workbench browser tool set now registers screenshot_page. Capabilities are
   // re-probed on access, so the next screenshot falls through to the LM tool instead of
-  // staying frozen out — the exact live -32601 / late-registration case.
+  // staying frozen out — the unsupported-capture / late-registration case.
   toolIds = [...toolIds, "screenshot_page"]
   host.lmPages.set(randomUUID(), "https://dashboard.example.test/")
   const captured = await adapter.screenshot(tabId)

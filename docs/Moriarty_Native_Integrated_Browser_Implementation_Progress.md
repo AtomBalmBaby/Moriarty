@@ -60,10 +60,15 @@ The proposed `browser` API is **not** active for an ordinarily installed Moriart
 VSCodium: it requires the launch flag `codium --enable-proposed-api rjmacarthy.twinny`
 (or `code --enable-proposed-api rjmacarthy.twinny` on Microsoft VS Code). With that flag,
 live verification confirmed `browser.list()`, `browser.man()` and `browser.query()` work, and
-a manually opened LCARS dashboard tab was discovered as `bt-1`. The same run showed the host
-serves a CDP session but **not** `Page.captureScreenshot` (-32601 Method not found), while
-`Page.reload` is served independently — so `browser.refresh` works and the screenshot path
-must fall back to the native LM `screenshot_page` tool. No editor binary, shared setting or
+a manually opened LCARS dashboard tab was discovered as `bt-1`. The same run recorded
+`Page.captureScreenshot` answering -32601 Method not found — but that observation was made with
+page-level verbs sent to the **root/browser-level session** the proposed API hands out
+(`BrowserTab.startCDPSession()` is a multiplexed stream, not a page session), so it is not
+evidence the host lacks capture support. The adapter now performs the attach handshake
+(`Target.attachToBrowserTarget` → `Target.getTargets` → `Target.attachToTarget` with
+`flatten: true`, mirroring the thimo reference implementation) and routes `Page.reload` and
+`Page.captureScreenshot` on the attached page session; VSCodium capture support remains
+**unverified until the corrected probe is re-run**. No editor binary, shared setting or
 consent mechanism was modified; the flag is a per-launch argument the maintainer supplies.
 
 ### Remaining Stage 1 items for the maintainer (bounded, maintainer-authorized)
@@ -199,10 +204,10 @@ Defects found and fixed by reading the actual failure output rather than hypothe
    so the fixture asserts the reply finishes with the model's answer and that no image byte reaches
    the streamed text (stronger than the original equality), and the text-mode fixture emits a call in
    the host's actual text-mode syntax instead of a native `toolCalls` chunk the text mode ignores.
-6. **Screenshot capture fallthrough** — the CDP `Page.captureScreenshot` verb is not served on
-   the live VSCodium (-32601). The screenshot path previously threw a misleading "browser.refresh
-   capture failed" error; it now falls through to the native LM `screenshot_page` tool and the
-   diagnostic names the operation correctly. `Page.reload` stays independent of the capture verb.
+ 6. **Screenshot capture fallthrough** — the screenshot path previously threw a misleading
+    "browser.refresh capture failed" error when the CDP verb failed; it now falls through to the
+    native LM `screenshot_page` tool and the diagnostic names the operation correctly.
+    `Page.reload` stays independent of the capture verb.
 7. **Page-list URL parsing** — `parsePageList` captured the wrapping `)` from a paren-wrapped
    `Page ID: <uuid> (url)` listing line, so the parsed URL never matched the tab URL and the LM
    fallback found zero candidates. The URL extraction now stops at wrapping punctuation.
@@ -214,6 +219,14 @@ Defects found and fixed by reading the actual failure output rather than hypothe
    every read, and the host exposes `lmToolIds`, `invokeLmTool` and `browserTabs` as live getters.
    A regression test models the exact live case: tool absent at construction (clean refusal), then
    registered (LM fallback used).
+ 9. **Root-level CDP misrouting** — the adapter sent `Page.captureScreenshot`/`Page.reload`
+    straight to the multiplexed stream `startCDPSession()` hands out, which is the browser/root
+    session; page-scoped verbs there answer -32601 (the live observation). The adapter now
+    establishes the page session by attach handshake (`Target.attachToBrowserTarget` →
+    `Target.getTargets` → `Target.attachToTarget` with `flatten: true`) and routes `Page.*`
+    on its flattened `sessionId`, with an implicit-routing fallback for auto-routing proxies
+    and CDP error records surfaced instead of counted as success. The tests model the
+    multiplexed protocol, including rejection of page commands sent to the root session.
 
 Screenshot delivery through a **real multimodal provider request** is not demonstrated here: it
 needs a configured vision model and a maintainer-authorized browser tab. The delivery path is proven
@@ -233,8 +246,10 @@ remains a Stage 5 item for the LCARS dashboard acceptance test.
 - **Multiple editor windows**: the adapter is per window; ids are window-scoped and not portable.
 - **Hidden or inactive tabs**: capture may return stale frames; this is a Stage 4 probe item.
 - **CDP capture verb unavailable**: the screenshot falls through to the LM `screenshot_page`
-  tool (observed: VSCodium serves `Page.reload` but not `Page.captureScreenshot`). If neither
-  surface can serve the capture, it refuses with `CAPABILITY_UNAVAILABLE` naming the operation.
+  tool. The earlier -32601 observation on VSCodium was root-session misrouting, not proven
+  absence; capture support there is unverified until the corrected page-session probe runs.
+  If neither surface can serve the capture, it refuses with `CAPABILITY_UNAVAILABLE` naming
+  the operation.
 - **Capture above the byte bound**: refused, never silently shrunk.
 - **Vision-less model**: captured, retained, explicitly not delivered.
 

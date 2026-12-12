@@ -9,6 +9,12 @@
  * No consent mechanism is bypassed: LM tool invocations without a tool invocation token
  * surface the host's own consent behavior, which is recorded as an observation, not worked
  * around. The CDP capture path needs no consent and is the deterministic byte evidence.
+ *
+ * CDP transport: the proposed-API session is multiplexed at the browser/root level. The
+ * probe performs the attach handshake (Target.attachToBrowserTarget -> Target.getTargets
+ * -> Target.attachToTarget with flatten:true) and routes Page.reload /
+ * Page.captureScreenshot on the attached page session, so capture support is verified on
+ * the correct target rather than assumed absent from a root-session -32601.
  */
 const vscode = require("vscode")
 const fs = require("fs")
@@ -51,7 +57,7 @@ async function waitFor(predicate, ms, label) {
   return false
 }
 
-async function cdpCall(session, id, method, params, timeoutMs) {
+async function cdpCall(session, id, method, params, timeoutMs, sessionId) {
   return await new Promise((resolve, reject) => {
     const timer = setTimeout(() => { subscription.dispose(); reject(new Error(`${method} timed out`)) }, timeoutMs)
     const subscription = session.onDidReceiveMessage((message) => {
@@ -60,8 +66,59 @@ async function cdpCall(session, id, method, params, timeoutMs) {
       subscription.dispose()
       resolve(message)
     })
-    session.sendMessage({ id, method, params }).catch((error) => { clearTimeout(timer); subscription.dispose(); reject(error) })
+    const envelope = sessionId !== undefined ? { id, method, params, sessionId } : { id, method, params }
+    session.sendMessage(envelope).catch((error) => { clearTimeout(timer); subscription.dispose(); reject(error) })
   })
+}
+
+// Establish the page-scoped CDP session on the multiplexed root-level stream, mirroring
+// the reference implementation. Returns { browserSessionId, pageSessionId, note }; when
+// the proxy does not serve the handshake, pageSessionId stays null and Page verbs are
+// recorded under implicit routing instead.
+async function establishPageSession(session, timeoutMs) {
+  const handshake = { browserSessionId: null, pageSessionId: null, note: "" }
+  let probeId = 100
+  let attach = null
+  try {
+    attach = await cdpCall(session, probeId++, "Target.attachToBrowserTarget", undefined, timeoutMs)
+  } catch (error) {
+    handshake.note = `attachToBrowserTarget failed (${error.message}); implicit routing recorded`
+    return handshake
+  }
+  const browserSessionId = attach && attach.result && typeof attach.result.sessionId === "string" ? attach.result.sessionId : null
+  if (!browserSessionId) {
+    handshake.note = "attachToBrowserTarget returned no sessionId; implicit routing recorded"
+    return handshake
+  }
+  handshake.browserSessionId = browserSessionId
+  let targets = null
+  try {
+    targets = await cdpCall(session, probeId++, "Target.getTargets", undefined, timeoutMs, browserSessionId)
+  } catch (error) {
+    handshake.note = `getTargets failed (${error.message}); implicit routing recorded`
+    return handshake
+  }
+  const infos = targets && targets.result && Array.isArray(targets.result.targetInfos) ? targets.result.targetInfos : []
+  const pages = infos.filter((target) => target && target.type === "page")
+  if (!pages.length) {
+    handshake.note = "no page target in this session's scope; implicit routing recorded"
+    return handshake
+  }
+  let attached = null
+  try {
+    attached = await cdpCall(session, probeId++, "Target.attachToTarget", { targetId: pages[0].targetId, flatten: true }, timeoutMs, browserSessionId)
+  } catch (error) {
+    handshake.note = `attachToTarget failed (${error.message}); implicit routing recorded`
+    return handshake
+  }
+  const pageSessionId = attached && attached.result && typeof attached.result.sessionId === "string" ? attached.result.sessionId : null
+  handshake.pageSessionId = pageSessionId
+  if (!pageSessionId) {
+    handshake.note = "attachToTarget returned no page sessionId; implicit routing recorded"
+    return handshake
+  }
+  await cdpCall(session, probeId++, "Page.enable", undefined, timeoutMs, pageSessionId).catch(() => undefined)
+  return handshake
 }
 
 async function activate() {
@@ -103,16 +160,21 @@ async function activate() {
       const duplicates = win.browserTabs.filter((entry) => entry.url === TEST_URL).length
       record("duplicateUrl", { tabsWithSameUrl: duplicates, replacedExisting: duplicates < 2 })
 
-      // 3. Refresh via CDP Page.reload on the specific handle.
+      // 3. Refresh via CDP Page.reload on the specific handle, routed on the attached
+      //    page session established by the attach handshake.
       try {
         const session = await tab.startCDPSession()
         if (session) {
-          const response = await withTimeout(cdpCall(session, 1, "Page.reload", {}, 8000), 9000, "Page.reload")
-          record("refresh", { responded: !!response && response.id === 1, identityStable: win.browserTabs.includes(tab) })
-          // 4. Screenshot via CDP Page.captureScreenshot: real bytes, no consent.
-          const shot = await withTimeout(cdpCall(session, 2, "Page.captureScreenshot", { format: "png" }), 15000, "Page.captureScreenshot")
+          const handshake = await establishPageSession(session, 10000)
+          results.cdpHandshake = handshake
+          const response = await withTimeout(cdpCall(session, 1, "Page.reload", {}, 8000, handshake.pageSessionId ?? undefined), 9000, "Page.reload")
+          record("refresh", { responded: !!response && response.id === 1, routedViaPageSession: !!handshake.pageSessionId, identityStable: win.browserTabs.includes(tab) })
+          // 4. Screenshot via CDP Page.captureScreenshot on the page session: real bytes,
+          //    no consent. A -32601 here on the page session is genuine absence; the
+          //    earlier root-session observation was misrouting, not proven absence.
+          const shot = await withTimeout(cdpCall(session, 2, "Page.captureScreenshot", { format: "png" }, 15000, handshake.pageSessionId ?? undefined), 15000, "Page.captureScreenshot")
           const data = shot && typeof shot === "object" && shot.result && typeof shot.result.data === "string" ? shot.result.data : null
-          record("screenshotCdp", { bytes: data ? Buffer.from(data, "base64").length : 0, hasBytes: !!data })
+          record("screenshotCdp", { bytes: data ? Buffer.from(data, "base64").length : 0, hasBytes: !!data, routedViaPageSession: !!handshake.pageSessionId, error: shot && typeof shot === "object" && shot.error ? shot.error : null })
           await session.close().catch(() => undefined)
         } else {
           record("refresh", { sessionAvailable: false })

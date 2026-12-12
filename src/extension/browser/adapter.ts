@@ -17,6 +17,13 @@
  *
  * Graceful degradation: capabilities are probed at construction; each operation names
  * the surface it used and refuses cleanly when no surface can serve it.
+ *
+ * CDP transport semantics: `BrowserTab.startCDPSession()` yields a multiplexed stream at
+ * the browser/root level, not a page-level session. Page-scoped verbs are routed on the
+ * page session established by the attach handshake (`Target.attachToBrowserTarget` →
+ * `Target.getTargets` → `Target.attachToTarget` with `flatten: true`), mirroring the
+ * reference implementation. Sending them to the root session is the -32601 failure this
+ * corrects.
  */
 import { createHash } from "crypto"
 
@@ -216,7 +223,15 @@ this.sync()
     return { id: entry.id, url, title: "", mode: "lm" }
   }
 
-  /** browser.refresh — reload a specifically identified tab through its CDP session. */
+  /** browser.refresh — reload a specifically identified tab through its CDP session.
+   *
+   * `BrowserTab.startCDPSession()` yields a multiplexed stream at the browser/root level,
+   * not a page-level session: `Page.*` verbs sent there are rejected (-32601, the live
+   * observation this corrects). The page session is established first by the attach
+   * handshake (`Target.attachToBrowserTarget` → `Target.getTargets` →
+   * `Target.attachToTarget` with `flatten: true`, mirroring the reference implementation)
+   * and `Page.reload` is routed on the attached page session id. A proxy that does not
+   * serve the handshake falls back to implicit routing instead of failing. */
   async refresh(tabId: string, waitMs?: number): Promise<{ id: string; url: string; mode: string; settledMs: number; responded: boolean }> {
     const entry = this.entry(tabId)
     if (!entry) throw new BrowserNotFoundError(`No open browser tab with id ${tabId}; call browser.list() to see current ids`)
@@ -225,9 +240,12 @@ this.sync()
     const session = await entry.handle.startCDPSession()
     if (!session) throw new BrowserCapabilityError(`browser.refresh: startCDPSession returned no session for tab ${tabId}`)
     try {
+      const pageSessionId = await this.establishPageSession(session, this.lmInvokeTimeoutMs)
       const id = this.cdpId++
       const started = Date.now()
-      const response = await this.sendCdp(session, { id, method: "Page.reload", params: {} }, this.refreshWaitMs)
+      const response = await this.sendCdp(session, { id, method: "Page.reload", params: {}, ...(pageSessionId ? { sessionId: pageSessionId } : {}) }, this.refreshWaitMs)
+      if (response?.error)
+        throw new BrowserCapabilityError(`browser.refresh: CDP Page.reload failed: ${(response.error as { code?: number; message?: string }).code ?? "?"}: ${(response.error as { message?: string }).message ?? "no message"}`)
       const settledMs = Date.now() - started
       const wait = Math.max(0, waitMs ?? this.refreshWaitMs)
       if (wait > 0) await sleep(wait)
@@ -240,9 +258,39 @@ this.sync()
     }
   }
 
+  /** Establish the page-scoped CDP session on one multiplexed BrowserCDPSession stream,
+   * mirroring the reference implementation (thimo/vscode-integrated-browser-mcp):
+   * 1. `Target.attachToBrowserTarget` at the root level yields the browser session id.
+   * 2. `Target.getTargets` on the browser session lists the targets of this stream.
+   *    On the proposed-API transport each BrowserCDPSession wraps exactly one tab, so its
+   *    page targets are the selected tab's page — discovery is session-scoped, never a
+   *    URL correlation.
+   * 3. `Target.attachToTarget` with `flatten: true` on the browser session yields the
+   *    page session id every `Page.*` command must carry in its envelope.
+   * Returns undefined when the proxy lacks the handshake (older implicit auto-routing)
+   * or yields no page session; callers then route implicitly instead of failing. */
+  private async establishPageSession(session: BrowserCDPSessionLike, timeoutMs: number): Promise<string | undefined> {
+    const browserAttach = await this.sendCdp(session, { id: this.cdpId++, method: "Target.attachToBrowserTarget" }, timeoutMs)
+    const browserSessionId = sessionIdOf(browserAttach?.result)
+    if (!browserSessionId) return undefined
+    const targets = await this.sendCdp(session, { id: this.cdpId++, method: "Target.getTargets", sessionId: browserSessionId }, timeoutMs)
+    const infos = Array.isArray((targets?.result as { targetInfos?: unknown } | undefined)?.targetInfos)
+      ? ((targets?.result as { targetInfos: Array<{ targetId?: unknown; type?: unknown }> }).targetInfos)
+      : []
+    const page = infos.find((info) => info.type === "page" && typeof info.targetId === "string")
+    if (!page) return undefined
+    const attached = await this.sendCdp(session, { id: this.cdpId++, method: "Target.attachToTarget", params: { targetId: page.targetId, flatten: true }, sessionId: browserSessionId }, timeoutMs)
+    const pageSessionId = sessionIdOf(attached?.result)
+    if (!pageSessionId) return undefined
+    // Best effort: enable the Page domain on the page session. Capture and reload do
+    // not depend on it, but events and several verbs assume it is enabled.
+    await this.sendCdp(session, { id: this.cdpId++, method: "Page.enable", sessionId: pageSessionId }, timeoutMs)
+    return pageSessionId
+  }
+
   private cdpId = 1
 
-  private async sendCdp(session: BrowserCDPSessionLike, message: { id: number; method: string; params: Record<string, unknown> }, timeoutMs: number): Promise<{ result?: unknown; error?: unknown } | undefined>
+  private async sendCdp(session: BrowserCDPSessionLike, message: { id: number; method: string; params?: Record<string, unknown>; sessionId?: string }, timeoutMs: number): Promise<{ result?: unknown; error?: unknown } | undefined>
   {
     // Bound to the session: a detached method loses `this` and throws on real and fake hosts alike.
     const receive = typeof session.onDidReceiveMessage === "function" ? session.onDidReceiveMessage.bind(session) : undefined
@@ -267,24 +315,28 @@ this.sync()
   /** browser.screenshot — capture the rendered viewport of one specifically identified tab.
    *
    * Capture is capability-specific: the CDP `Page.captureScreenshot` verb is preferred on a
-   * tab handle, but a host that does not serve it (observed: -32601 Method not found on
-   * VSCodium 1.143) is not a failure — the capture falls through to the native LM
-   * `screenshot_page` tool. Identity is never correlated by URL alone: the LM page id is
-   * taken from the caller, from corroborated metadata, or from a host listing that yields
-   * exactly one unambiguous candidate; ambiguity is refused, not guessed. */
+   * tab handle, routed on the page session established by the attach handshake — the
+   * browser/root session serves no Page domain, which is what the earlier -32601
+   * observation actually was, not evidence the host lacks capture support. A host that
+   * still does not serve the verb on the page session falls through to the native LM
+   * `screenshot_page` tool rather than failing. Identity is never correlated by URL alone:
+   * the LM page id is taken from the caller, from corroborated metadata, or from a host
+   * listing that yields exactly one unambiguous candidate; ambiguity is refused, not guessed. */
   async screenshot(tabId: string, options: { pageId?: string } = {}): Promise<{ image: BrowserImage; mode: string; tabId: string; url: string }> {
     const entry = this.entry(tabId)
     if (!entry) throw new BrowserNotFoundError(`No open browser tab with id ${tabId}; call browser.list() to see current ids`)
-    // Preferred: CDP capture on the tab handle. Identity comes from the handle, never from
-    // a URL correlation with LM page ids. A missing or unsupported capture verb is not a
-    // failure: it falls through to the LM screenshot tool rather than throwing, and the
-    // reason the CDP path produced is recorded for the diagnostic below.
+    // Preferred: CDP capture on the tab handle, scoped to its attached page session.
+    // Identity comes from the handle, never from a URL correlation with LM page ids.
+    // A missing or unsupported capture verb is not a failure: it falls through to the
+    // LM screenshot tool rather than throwing, and the reason the CDP path produced is
+    // recorded for the diagnostic below.
     let cdpNote = "the tab handle exposes no CDP session"
     if (entry.handle?.startCDPSession) {
       const session = await entry.handle.startCDPSession()
       if (session) {
         try {
-          const response = await this.sendCdp(session, { id: this.cdpId++, method: "Page.captureScreenshot", params: { format: "png" } }, this.lmInvokeTimeoutMs)
+          const pageSessionId = await this.establishPageSession(session, this.lmInvokeTimeoutMs)
+          const response = await this.sendCdp(session, { id: this.cdpId++, method: "Page.captureScreenshot", params: { format: "png" }, ...(pageSessionId ? { sessionId: pageSessionId } : {}) }, this.lmInvokeTimeoutMs)
           const record = response && typeof response === "object" ? (response as { result?: { data?: string }; error?: { code?: number; message?: string } }) : undefined
           const data = record?.result?.data
           if (typeof data === "string") {
@@ -372,6 +424,12 @@ return [...new Set(ids)]
 const timeoutCatch = (timer: NodeJS.Timeout): void => { timer.unref?.() }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Reads the `sessionId` out of a CDP attach response result. */
+const sessionIdOf = (result: unknown): string | undefined =>
+  result && typeof result === "object" && typeof (result as { sessionId?: unknown }).sessionId === "string"
+    ? (result as { sessionId: string }).sessionId
+    : undefined
 
 export const contentHashOf = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex")
 
