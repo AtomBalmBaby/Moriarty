@@ -67,9 +67,9 @@ export class UiFrameworkWidgetManager {
     }
   }
 
-  public discovery(): { types: string[]; instances: string[] } {
+  public discovery(): { types: { id: string; title: string }[]; instances: string[] } {
     return {
-      types: this.registry.typesSnapshot().map((entry) => entry.id),
+      types: this.registry.typesSnapshot().map((entry) => ({ id: entry.id, title: entry.title })),
       instances: this.registry.instancesSnapshot().map((entry) => entry.id)
     }
   }

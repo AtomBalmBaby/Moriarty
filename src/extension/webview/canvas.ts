@@ -100,8 +100,8 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
         count += 1
         instanceId = `canvas-widget-${this.location}-${count}`
       }
-      const knownTypes = this.manager.discovery().types
-      const typeId = typeof envelope.typeId === "string" && knownTypes.includes(envelope.typeId)
+      const knownTypes = new Set(this.manager.discovery().types.map((type) => type.id))
+      const typeId = typeof envelope.typeId === "string" && knownTypes.has(envelope.typeId)
         ? envelope.typeId
         : "widget-one"
       this.manager.create(instanceId, typeId, canvasLocationFor(this.location))

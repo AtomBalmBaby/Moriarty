@@ -74,6 +74,18 @@ test("the clock widget type is registered through the existing widget registry",
   assert.equal(clock.readOnly, true)
 })
 
+test("widget discovery exposes id/title pairs the canvas dropdown can render", () => {
+  const { root, journal, registry, runtime } = fixture("clock-discovery")
+  const manager = new UiFrameworkWidgetManager(runtime, registry, {}, { read: () => [], write: () => undefined })
+  const types = manager.discovery().types
+  const clock = types.find((type) => type.id === "clock")
+  assert.ok(clock, "the discovered types should include the clock id")
+  assert.equal(clock.title, "Clock", "discovered types should carry their title for the dropdown")
+  assert.ok(types.every((type) => typeof type.id === "string" && type.id.length > 0 && typeof type.title === "string" && type.title.length > 0),
+    "no discovered type may expose an empty id or title")
+  cleanup(root, journal)
+})
+
 test("widget renderers dispatch the clock type id and leave other types to the placeholder", () => {
   assert.ok(widgetRendererFor("clock"), "the clock type should have a canvas renderer")
   assert.equal(widgetRendererFor("widget-one"), undefined)
