@@ -8,7 +8,9 @@ Deferred-surface investigation: `docs/Moriarty_Native_Integrated_Browser_Backgro
  (mouse, keyboard, scrolling, drag, text and viewport control) and the coordinate-correction stage
   (internal image-to-CSS conversion, a configured fallback scaling factor in conventional display-
   scaling semantics, delivered-image accounting and stale-geometry detection) are implemented. Focused
-  browser verification passes (46 browser tests);
+   and the model-facing information exposure stage (§11: conversion detail withheld from ordinary
+   payloads while retained, with the conversion mathematics removed from the manuals) are implemented.
+   Focused browser verification passes (52 browser tests);
  live VSCodium testing confirmed authenticated tab discovery, CDP screenshot acquisition, multimodal
  image delivery to the configured vision model, refresh with subsequent capture, and browser-driven
  interaction: a calibration page reported DPR 1.80, all four CSS pointer-movement tests produced exact
@@ -23,13 +25,14 @@ Deferred-surface investigation: `docs/Moriarty_Native_Integrated_Browser_Backgro
 |---|---|
 | `src/extension/browser/types.ts` | The host surface contract and the LM-tool text/image parsers. No provider, no Copilot, no Strata. |
 | `src/extension/browser/adapter.ts` | Provider-independent adapter: discovery, identity, capability probing, CDP and LM-tool capture. |
+| `src/extension/browser/exposure.ts` | The model-facing information exposure policy: the hidden implementation-detail keys, the compact payload reducers and the reusable redaction guard applied at the tool boundary. |
 | `src/extension/browser/tool.ts` | The public `browser` hierarchical tool on the existing registry. |
 | `src/extension/browser/host-vscode.ts` | The only module importing `vscode`; builds `NativeBrowserHost` by feature detection. |
 | `src/extension/tools/workspace.ts` | `ToolResultImage` and `ToolResult.images`; the `browser` tool extra on `workspaceTools`. |
 | `src/extension/tools/loop.ts` | Image-bearing tool results delivered as image parts beside the result. |
 | `src/extension/chat/index.ts` | Capability-probed construction of the browser tool per window; approval wiring. |
 | `package.json` | `"enabledApiProposals": ["browser"]` on the shipped manifest, plus the machine-scoped `moriarty.browser.coordinateScaleFactor` setting (default `0`, automatic; positive values are conventional display scaling in image pixels per CSS pixel). |
-| `src/test/standalone/native-browser.standalone.ts` | 46 adapter/tool tests against a fake host, including the conventional display-scaling coverage, including the input, viewport, coordinate-conversion, delivered-image and stale-geometry coverage. |
+| `src/test/standalone/native-browser.standalone.ts` | 52 adapter/tool tests against a fake host, including the conventional display-scaling coverage, the input, viewport, coordinate-conversion, delivered-image and stale-geometry coverage, and the serialized model-facing exposure-policy coverage. |
 | `src/test/fixtures/native-browser-input-page.html` | The harmless local page a runtime verification loads: buttons, a text field, a hover target, scrollable content and a drag target. |
 | `src/test/standalone/tool-image-results.standalone.ts` | 4 tool-loop image-delivery tests. |
 | `scripts/native-browser-probe/` | The bounded runtime probe extension (Stage 1). |
@@ -508,5 +511,108 @@ The authoritative coordinate transformation stays in the browser subsystem, neve
 The planned UI control must invoke this same implementation — the same handler, result contract and evidence recording — and introduces no separate calibration subsystem. It is documented, not implemented.
 
 Boundaries unchanged from Stage 2: no workbench modification, no forced offscreen rendering, no OS-level input injection, no external server, no live equipment controls in automated tests, and simulated protocol tests are never presented as VSCodium runtime verification.
+
+---
+
+## 11. Model-facing information exposure (implemented)
+
+Live testing established that screenshot acquisition, mouse input and configured coordinate
+conversion work, including with the tab hidden, another application focused and VSCodium minimized.
+The problem was not capability: exposing coordinate conversion details during ordinary operations
+caused unnecessary reasoning, speculative calculations and potential context contamination.
+
+The stated objective is explicit: **not to conceal browser failures**, but to stop a *successful*
+operation from continuously teaching the model implementation details it has no reason to consider.
+The verified CDP transport and the coordinate conversion implementation were preserved unchanged.
+
+### 11.1 What an ordinary operation now reports
+
+`src/extension/browser/exposure.ts` holds the policy. A successful input reports `tabId`, `mode`,
+the dispatched event names in order, and the effect (button, click count, modifiers, delta,
+characters, key). A capture reports its content hash, byte length, MIME type, mode, tab and URL,
+plus one sentence on how to target the image. Dropped from every ordinary payload: scaling factors,
+reciprocal multipliers, device pixel ratio, conversion formulas, resolved CSS coordinates, mapping
+provenance, the measured geometry, delivered-image detail, and the repetitive conversion prose.
+
+`howToTarget` is deliberately **not** hidden — it is the concise targeting instruction the manuals
+must carry, and it says what to send, never how it is converted. `captureHash` stays as well, because
+citing the capture is what keeps a coordinate associated with the image it came from, and existing
+callers that pass it keep working unchanged.
+
+### 11.2 What is retained, and where
+
+Nothing is discarded. The adapter keeps the complete resolution per conversion in a bounded
+newest-last record set (`MAX_RETAINED_COORDINATES` = 20) and emits it as `toolcalls` diagnostic
+telemetry. The single route to it is the new read-only method `browser.diagnostics({tabId})`, which
+returns every retained mapping with its factor, multiplier, source, supplied coordinates, resolved
+CSS coordinates, staleness and notes. It needs no approval wiring, so a model can measure targeting
+accuracy without a permission prompt.
+
+### 11.3 Where the policy is enforced
+
+`ToolResult.output` is the payload the loop serialises (`toolResultMessage` in text mode, the native
+tool-message content in native mode), so the tool boundary is the single point where browser metadata
+becomes model-facing text. Both the direct-operation path and the chained-invocation path are reduced
+identically. A reusable `redactImplementationDetails` guard strips hidden keys at any depth from any
+model-facing rendering, so retained evidence, automatic retrieval, compaction references and
+operational-state reconstruction cannot reintroduce a detail the boundary withheld.
+
+**Honest limit:** `project()` in `context/projector.ts` is explicitly pure and writes nothing, so
+redaction was not applied inside it; the guard is applied before serialisation, which is why the four
+sinks receive reduced payloads by construction. Whether every retained-evidence rendering path is
+reached was not confirmed for all of them.
+
+### 11.4 Investigation: screenshot-relative targeting as the default
+
+Making image-relative targeting the default would **silently reinterpret existing calls** — a call
+that omits `coordinateSpace` today means CSS viewport pixels, and reinterpreting it would move the
+pointer to a different position. That is forbidden here, so the default is unchanged at the wire level.
+
+What changed is the interface's presentation: the namespace manual, the parameter vocabulary, the
+tool description and guidance all lead with "send the pixel position you see in the screenshot", so
+image-relative targeting is the natural convention a model encounters first, while `coordinateSpace`
+`css` remains available explicitly. A true default flip needs an explicit opt-in setting rather than
+a silent semantic change; that is recorded as a candidate, not implemented.
+
+### 11.5 Failure reporting
+
+A coordinate mapping that cannot be resolved is refused with a concise, actionable diagnostic: take a
+fresh `browser.screenshot()`, and consult `browser.man()` for the calibration route. It never offers
+the arithmetic that would replace the conversion. An unmeasured capture states `unmeasured` with a
+re-capture route. Stale geometry surfaces as `geometryStale` plus that same recovery, while the
+explanation of *what* went stale stays in the retained record.
+
+### 11.6 Calibration interaction
+
+Calibration (§10) remains designed and not implemented. Two constraints are recorded against it now:
+it must return only a compact structured result to the parent operation under the same exposure policy,
+and its intermediate content must not reintroduce conversion detail into the parent's context.
+It therefore shares this policy rather than bypassing it.
+
+### 11.7 Verification
+
+| Run | Result | Exit code |
+|---|---|---|
+| `npm run test:sqlite -- --file=src/test/standalone/native-browser.standalone.ts` | 52 passing, 0 failing, 0 skipped | 0 |
+
+Coverage asserts on the **serialized model-facing payload**, not on internal tool-result objects:
+every hidden key is absent at every depth for input, screenshot, chained and stale payloads;
+conversion prose and the step summary teach nothing; the dispatched CDP coordinate is still the
+resolved CSS value; retention behind the boundary still carries the complete metadata;
+`browser.diagnostics()` reports the factor, multiplier and notes; the guard strips detail from an
+arbitrary retained payload while leaving non-detail fields intact, returns non-JSON text unchanged
+and cannot inflate past its bound; and the manuals carry no conversion mathematics.
+
+Three pre-existing tests asserted the payload policy this stage reverses (the screenshot carrying the
+mapping, the tool reporting both spaces, and the old refusal wording). They were rewritten to assert
+the new policy with the substantive coverage retained at the adapter level — no assertion was weakened.
+
+Six real defects were found from the actual harness output and fixed rather than papered over:
+the guard listing `howToTarget` while also requiring it; `captureHash` dropped from the reducer;
+`diagnosticEvent` given a `tabId` context field that `DiagnosticContext` does not have; edits that
+lost trailing terminators and displaced a closing `})`, producing `TS1005`/`TS1128` compile failures;
+and a duplicated property. **A zero-test compile failure is a failure, not a pass**, and it was fixed
+before any pass was claimed.
+
 
 **Stopped for maintainer acceptance before merging.**

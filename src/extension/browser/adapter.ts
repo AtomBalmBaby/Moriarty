@@ -26,6 +26,7 @@
  * corrects.
  */
 import { createHash } from "crypto"
+import { diagnosticEvent } from "../diagnostics"
 
 import {
   BrowserCapabilities,
@@ -101,6 +102,9 @@ const MAX_VIEWPORT_DIMENSION = 10000
 const MAX_DEVICE_SCALE_FACTOR = 8
 /** Upper bound of the configured fallback scaling factor, so an absurd value is refused. */
 const MAX_COORDINATE_SCALE_FACTOR = 100
+/** How many coordinate conversions are retained for diagnostics, newest last. Bounded so
+ *  retention cannot grow without limit; the newest entry is always the current mapping. */
+const MAX_RETAINED_COORDINATES = 20
 /** Accepted spellings of the coordinate space: a call saying `pixels` or `screenshot` means the
  * image space rather than being guessed into something unintended. */
 const COORDINATE_SPACE_ALIASES: Record<string, BrowserCoordinateSpace> = {
@@ -182,6 +186,21 @@ export interface BrowserInputResult {
   dragStart?: { x: number; y: number }
   /** The resolution of a drag's start coordinate, so both endpoints stay inspectable. */
   dragStartCoordinates?: BrowserCoordinateResolution
+}
+
+/** One retained coordinate conversion: complete conversion metadata, held internally and served
+ *  only on an explicitly requested diagnostic. This is what keeps the full mapping inspectable
+ *  while the ordinary model-facing payload stays free of it. */
+export interface RetainedCoordinateRecord {
+  tabId: string
+  /** ISO time the conversion was performed. */
+  at: string
+  /** The complete resolution, including every factor, ratio and provenance field. */
+  resolution: BrowserCoordinateResolution
+  /** The content hash of the capture the mapping came from, when there is one. */
+  captureHash?: string
+  /** The newest capture recorded for the tab at that moment, for staleness diagnosis. */
+  recordedCaptureHash?: string
 }
 
 /** One page-scoped CDP session an input operation works in, with the input it holds. */
@@ -272,6 +291,9 @@ export class NativeBrowserAdapter {
   private readonly coordinateScaleFactor: number | (() => number | undefined)
   private readonly deliveredImageSize?: (bytes: Buffer, mimeType: string) => { width: number; height: number } | undefined
   private readonly captureObservations?: (contentHash: string) => string | undefined
+  /** Retained coordinate conversions, newest last, bounded. Complete metadata lives here and is
+   *  served only by an explicit diagnostic request; the ordinary model-facing payload is reduced. */
+  private readonly retainedCoordinates: RetainedCoordinateRecord[] = []
   /** Re-probed on every read: the native LM tool surface registers lazily once the
    * workbench browser tool set activates, so a probe frozen at construction can miss it. */
   get capabilities(): BrowserCapabilities {
@@ -835,7 +857,7 @@ return [...new Set(ids)]
    * stays inspectable and retained. */
   private async resolveSupplied(context: BrowserSessionContext, operation: string, space: BrowserCoordinateSpace, supplied: { x: number; y: number }, identity: CoordinateIdentity): Promise<BrowserCoordinateResolution> {
     if (space === "css") {
-      return {
+      const resolution: BrowserCoordinateResolution = {
         space,
         supplied,
         css: supplied,
@@ -845,6 +867,8 @@ return [...new Set(ids)]
         ...(identity.observationId ? { observationId: identity.observationId } : {}),
         note: "CSS viewport coordinates were dispatched as supplied; no conversion was applied. Coordinates in image space are converted internally by Moriarty from the mapping of a recorded capture, never by the caller."
       }
+      this.recordCoordinate(context.entry.id, resolution)
+      return resolution
     }
     const record = this.captures.get(context.entry.id)
     // The image space refers to the image the model was given, not necessarily the captured PNG:
@@ -864,12 +888,15 @@ return [...new Set(ids)]
     // implementation detail and never defines the user-facing setting.
     const multiplier = measuredScale ?? (configuredFactor > 0 ? { x: 1 / configuredFactor, y: 1 / configuredFactor } : undefined)
     if (!multiplier)
-      throw new BrowserArgumentError(`browser.${operation} coordinateSpace "image" cannot be resolved for tab ${context.entry.id}: this tab has no capture with a measured pixel-to-CSS mapping and no configured fallback. Capture with browser.screenshot() first, or set moriarty.browser.coordinateScaleFactor to a positive scaling factor in image pixels per CSS pixel, where 1 is 100% scaling, 1.25 is 125% and 2 is 200%.`)
+      // Concise and actionable: a route to fresh observation or calibration, never the arithmetic
+      // that would replace the conversion Moriarty performs internally. The setting's exact meaning
+      // is a maintainer concern, reported by browser.diagnostics() and the manuals, not taught here.
+      throw new BrowserArgumentError(`browser.${operation} coordinateSpace "image" cannot be resolved for tab ${context.entry.id}: this tab has no usable coordinate mapping. Capture with browser.screenshot() first, or configure moriarty.browser.coordinateScaleFactor.`)
     const stale = await this.staleGeometry(context, record, identity)
     const observation = this.observationMatchOf(record, identity)
     const imageSpace = deliveredWidth !== undefined && deliveredHeight !== undefined ? `${String(deliveredWidth)}x${String(deliveredHeight)}` : "unmeasured"
     const pixelsPerCss = measuredScale ? 1 / measuredScale.x : configuredFactor
-    return {
+    const resolution: BrowserCoordinateResolution = {
       space,
       supplied,
       css: { x: supplied.x * multiplier.x, y: supplied.y * multiplier.y },
@@ -888,6 +915,8 @@ return [...new Set(ids)]
       ...(stale.length > 0 ? { staleNote: stale.join("; ") } : {}),
       note: `Image-space coordinates were converted internally by Moriarty with ${measuredScale ? `the measured mapping of this tab's recorded capture: ${String(factorOf(pixelsPerCss))} image pixels per CSS pixel on both axes` : `the configured scaling factor moriarty.browser.coordinateScaleFactor = ${String(factorOf(configuredFactor))} image pixels per CSS pixel`}. Moriarty divides the image pixels by that factor to obtain CSS viewport coordinates: css = imagePixels / factor; the reciprocal multiplier applied internally is reported as scale. The image space is ${imageSpace} pixels. Do not perform this conversion yourself.${stale.length > 0 ? " The mapping is stale: see staleNote." : ""}`
     }
+    this.recordCoordinate(context.entry.id, resolution)
+    return resolution
   }
 
   /** The configured fallback scaling factor, read at each input so a setting change takes effect
@@ -941,6 +970,31 @@ return [...new Set(ids)]
   /** The newest capture this adapter recorded for a tab, when there is one. */
   latestCapture(tabId: string): BrowserCaptureRecord | undefined {
     return this.captures.get(tabId)
+  }
+
+  /** Retain one coordinate conversion with its complete metadata, bounded newest-last, and emit
+   *  it as diagnostic telemetry. Retention is internal: the model-facing payload is reduced at the
+   *  tool boundary, so this is where the full mapping stays inspectable without teaching it. */
+  private recordCoordinate(tabId: string, resolution: BrowserCoordinateResolution): void {
+    const record: RetainedCoordinateRecord = {
+      tabId,
+      at: new Date().toISOString(),
+      resolution,
+      ...(resolution.captureHash !== undefined ? { captureHash: resolution.captureHash } : {}),
+      ...(this.captures.get(tabId) !== undefined ? { recordedCaptureHash: this.captures.get(tabId)!.contentHash } : {})
+    }
+    this.retainedCoordinates.push(record)
+    if (this.retainedCoordinates.length > MAX_RETAINED_COORDINATES) this.retainedCoordinates.splice(0, this.retainedCoordinates.length - MAX_RETAINED_COORDINATES)
+    // The tab id travels in the record's own data: DiagnosticContext carries no tab field, so
+    // inventing one here would be a lie about the telemetry contract.
+    diagnosticEvent("toolcalls", "browser.coordinate.conversion", {}, record)
+  }
+
+  /** The retained coordinate conversions for diagnostics: complete metadata, newest last,
+   *  optionally filtered to one tab. Served only when explicitly requested. */
+  coordinateDiagnostics(tabId?: string): RetainedCoordinateRecord[] {
+    const records = tabId === undefined ? this.retainedCoordinates : this.retainedCoordinates.filter((record) => record.tabId === tabId)
+    return records.map((record) => ({ ...record, resolution: { ...record.resolution } }))
   }
 
   /** Record the capture this tab now has, so a coordinate-based input can cite it by content

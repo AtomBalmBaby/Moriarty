@@ -18,6 +18,7 @@ import { BrowserArgumentError, BrowserCapabilityError, BrowserNotFoundError, Nat
 import { browserTool } from "../../extension/browser/tool"
 import type { BrowserCDPSessionLike, BrowserModifier, BrowserTabLike, BrowserTabShowOptions, NativeBrowserHost } from "../../extension/browser/types"
 import { imageSizeOf } from "../../extension/browser/types"
+import { HIDDEN_DETAIL_KEYS, redactImplementationDetails } from "../../extension/browser/exposure"
 import { workspaceTools } from "../../extension/tools/workspace"
 
 /** A real PNG of the given pixel size, so a capture's dimensions are decoded from real
@@ -876,18 +877,25 @@ test("an LM capture reports no measured mapping instead of assuming pixels equal
   assert.match(geometry.note, /no measured pixel-to-CSS mapping/)
 })
 
-test("the screenshot result carries the coordinate mapping beside the image part", async () => {
+test("the serialized screenshot payload withholds the conversion mapping while the adapter retains it", async () => {
   const { adapter } = await withFixtureTab()
   const tool = browserTool(adapter, { approve: async () => true })
   const shot = await tool.run({ operation: "screenshot", tabId: "bt-1" })
   const body = JSON.parse(shot.output)
   assert.ok(shot.images?.length === 1)
-  assert.ok(body.result.coordinates, "the result carries the measured mapping")
-  assert.strictEqual(body.result.coordinates.imageWidth, 1280)
-  assert.strictEqual(body.result.coordinates.cssWidth, 1280)
-  assert.strictEqual(body.result.coordinates.cssPerImageX, 1)
-  assert.match(body.result.coordinateNote, /CSS viewport pixels/)
   assert.ok(!shot.output.includes("base64,"), "the image bytes still never enter the text")
+  // Asserted on the serialized payload the model actually receives, not on an internal object:
+  // no conversion detail crosses at any depth.
+  for (const hidden of HIDDEN_DETAIL_KEYS)
+    assert.ok(!new RegExp(`"${hidden}"`).test(shot.output), `the serialized screenshot payload exposes ${hidden}`)
+  assert.match(body.result.howToTarget, /perform no arithmetic/)
+  assert.strictEqual(body.result.captureHash, body.result.contentHash)
+  assert.strictEqual(body.result.unmeasured, undefined, "this capture is measured")
+  // The mapping is withheld from the model, not discarded: the adapter still measures it.
+  const geometry = adapter.latestCapture("bt-1")!.geometry
+  assert.strictEqual(geometry.imageWidth, 1280)
+  assert.strictEqual(geometry.cssWidth, 1280)
+  assert.strictEqual(geometry.cssPerImageX, 1)
 })
 
 test("invalid input arguments are refused with the exact reason and touch nothing", async () => {
@@ -1051,10 +1059,10 @@ test("CSS coordinates keep their existing meaning by default", async () => {
   assert.strictEqual(mouseOf(tab.sessions[0]).find((params) => params.type === "mousePressed")!.x, 320)
 })
 
-test("an image-space call with no mapping available is refused, not guessed", async () => {
+test("an image-space call with no mapping is refused and points at observation, not arithmetic", async () => {
   const { adapter, tabId } = await coordinateTab()
   await assert.rejects(adapter.click(tabId, { x: 10, y: 10, coordinateSpace: "image" }), (error: unknown) =>
-    error instanceof BrowserArgumentError && /no capture with a measured pixel-to-CSS mapping/.test(error.message))
+    error instanceof BrowserArgumentError && /no usable coordinate mapping/.test(error.message))
 })
 
 test("a bad coordinate space, capture hash or delivered size is refused before any session", async () => {
@@ -1074,9 +1082,10 @@ test("an invalid configured scaling factor is refused rather than applied", asyn
   await assert.rejects(absurd.adapter.click(absurd.tabId, { x: 1, y: 1, coordinateSpace: "image" }), /coordinateScaleFactor/)
   const notANumber = await coordinateTab({ coordinateScaleFactor: Number.NaN })
   await assert.rejects(notANumber.adapter.click(notANumber.tabId, { x: 1, y: 1, coordinateSpace: "image" }), /finite number/)
-  // Zero means automatic: no fallback is invented, so an unmeasured image-space call is refused.
+  // Zero means automatic: no fallback is invented, so an unmeasured image-space call is refused,
+  // and the refusal names a route to observation rather than arithmetic.
   const automatic = await coordinateTab({ coordinateScaleFactor: 0 })
-  await assert.rejects(automatic.adapter.click(automatic.tabId, { x: 1, y: 1, coordinateSpace: "image" }), /no configured fallback/)
+  await assert.rejects(automatic.adapter.click(automatic.tabId, { x: 1, y: 1, coordinateSpace: "image" }), /no usable coordinate mapping/)
   // A resolver reads the setting at each input, so an absent setting means automatic.
   const resolver = await coordinateTab({ coordinateScaleFactor: () => undefined })
   const result = await resolver.adapter.click(resolver.tabId, { x: 5, y: 5 })
@@ -1157,21 +1166,28 @@ test("a coordinate-based input is associated with the screenshot observation UUI
   assert.strictEqual(unverified.coordinates?.observationMatch, "unverified", "an association the host does not supply is said, never guessed")
 })
 
-test("the tool passes the coordinate space and identity through and reports both spaces", async () => {
-  const { adapter, tabId } = await coordinateTab()
+test("the tool converts image coordinates internally and reports neither space to the model", async () => {
+  const { adapter, tabId, tab } = await coordinateTab()
   const tool = browserTool(adapter, { approve: async () => true })
   const shot = await tool.run({ operation: "screenshot", tabId })
   const body = JSON.parse(shot.output)
-  assert.ok(body.result.imageSpace, "the result reports the image space the model was given")
-  assert.strictEqual(body.result.imageSpace.width, 1280)
   assert.strictEqual(body.result.captureHash, body.result.contentHash)
-  assert.match(body.result.howToTarget, /Moriarty resolves it to CSS viewport coordinates internally/)
   const clicked = await tool.run({ operation: "click", tabId, x: 400, y: 300, coordinateSpace: "image", captureHash: body.result.captureHash })
   const input = JSON.parse(clicked.output)
-  assert.strictEqual(input.result.coordinates.source, "measured_capture")
-  assert.deepStrictEqual(input.result.coordinates.supplied, { x: 400, y: 300 })
-  assert.deepStrictEqual(input.result.coordinates.css, { x: 400, y: 300 })
+  assert.strictEqual(input.resultType, "browser_input")
+  exposesNothing(clicked.output, "direct input")
+  assert.ok(input.result.events.includes("mousePressed"), "the dispatched sequence is still confirmed")
+  // The conversion still happened, over the verified CDP transport.
+  assert.strictEqual(mouseOf(tab.sessions.at(-1)!).find((params) => params.type === "mousePressed")!.x, 400)
+  // The complete metadata is retained and served only on explicit request.
+  const diagnostics = JSON.parse((await tool.run({ operation: "diagnostics", tabId })).output)
+  assert.strictEqual(diagnostics.resultType, "browser_diagnostics")
+  assert.strictEqual(diagnostics.result.retained, 1)
+  assert.strictEqual(diagnostics.result.mappings[0].resolution.source, "measured_capture")
+  assert.deepStrictEqual(diagnostics.result.mappings[0].resolution.css, { x: 400, y: 300 })
+  assert.strictEqual(diagnostics.result.mappings[0].resolution.supplied?.x, 400)
   assert.ok(!shot.output.includes("base64,"), "the image bytes still never enter the text")
+  assert.ok(!clicked.output.includes("base64,"), "an input payload carries no image bytes")
 })
 
 test("image-space input still requires approval, and an unservable verb holds nothing", async () => {
@@ -1211,4 +1227,137 @@ test("drag and scroll convert their coordinates and keep their measured behaviou
   const measured = await adapter.scroll(tabId, { deltaY: 200 })
   assert.strictEqual(measured.coordinates?.source, "measured_point", "a measured point is reported as such")
   assert.strictEqual(measured.scrollPointSource, "measured")
+})
+
+/**
+ * Exposure-policy coverage: the serialized model-facing payloads, the projection-boundary guard,
+ * retention behind it, and the manuals that must not teach the conversion.
+ */
+
+/** Every hidden key, at any nesting depth, absent from one serialized payload. */
+const exposesNothing = (payload: string, label: string): void => {
+  for (const hidden of HIDDEN_DETAIL_KEYS)
+    assert.ok(!new RegExp(`"${hidden}"`).test(payload), `the serialized ${label} exposes ${hidden}`)
+}
+
+test("an ordinary input payload carries no scaling factor, ratio, DPR or resolved coordinate", async () => {
+  const { adapter, tabId } = await coordinateTab({ coordinateScaleFactor: 2 })
+  const tool = browserTool(adapter, { approve: async () => true })
+  const calls = [
+    { operation: "click", tabId, x: 400, y: 200, coordinateSpace: "image" },
+    { operation: "move", tabId, x: 400, y: 200, coordinateSpace: "image" },
+    { operation: "scroll", tabId, x: 400, y: 200, deltaY: 200, coordinateSpace: "image" },
+    { operation: "drag", tabId, fromX: 200, fromY: 100, toX: 400, toY: 100, coordinateSpace: "image" },
+    { operation: "click", tabId, x: 320, y: 240 }
+  ]
+  for (const call of calls) {
+    const result = await tool.run(call as Record<string, unknown>)
+    assert.strictEqual(JSON.parse(result.output).ok, true, `${call.operation} succeeds`)
+    exposesNothing(result.output, call.operation)
+    assert.ok(!/scaling factor|image pixels per CSS pixel|reciprocal|divide/.test(result.output), "no conversion prose reaches the model")
+    assert.ok(!result.summary.includes("scaling"), "the step summary teaches no conversion either")
+  }
+  // The configured factor is applied exactly, while staying invisible. One dedicated click is
+  // performed after the loop so the newest retained mapping is unambiguously that click.
+  const configuredClick = await tool.run({ operation: "click", tabId, x: 400, y: 200, coordinateSpace: "image" })
+  exposesNothing(configuredClick.output, "configured click")
+  const diagnostics = JSON.parse((await tool.run({ operation: "diagnostics", tabId })).output)
+  const applied = diagnostics.result.mappings.at(-1)!.resolution
+  assert.strictEqual(applied.space, "image")
+  assert.strictEqual(applied.source, "configured_fallback")
+  assert.deepStrictEqual(applied.css, { x: 200, y: 100 }, "200% scaling divides, and the model never sees it")
+  assert.strictEqual(applied.source, "configured_fallback")
+  assert.deepStrictEqual(applied.css, { x: 200, y: 100 }, "200% scaling divides, and the model never sees it")
+})
+
+test("a chained invocation is reduced identically to a direct operation call", async () => {
+  const { adapter, tabId } = await coordinateTab()
+  const tool = browserTool(adapter, { approve: async () => true })
+  await adapter.screenshot(tabId)
+  const chained = await tool.run({ expression: `browser.click({"tabId":"${tabId}","x":400,"y":200,"coordinateSpace":"image"})` })
+  assert.strictEqual(JSON.parse(chained.output).resultType, "browser_input")
+  exposesNothing(chained.output, "chained input")
+  const chainedShot = await tool.run({ expression: `browser.screenshot({"tabId":"${tabId}"})` })
+  exposesNothing(chainedShot.output, "chained screenshot")
+})
+
+test("stale geometry is reported as an actionable notice, never as conversion detail", async () => {
+  const { adapter, tabId } = await coordinateTab()
+  await adapter.screenshot(tabId)
+  const tool = browserTool(adapter, { approve: async () => true })
+  const clicked = await tool.run({ operation: "click", tabId, x: 100, y: 100, coordinateSpace: "image", captureHash: "f".repeat(64) })
+  const body = JSON.parse(clicked.output)
+  assert.strictEqual(body.result.geometryStale, true, "the staleness is stated")
+  assert.match(body.result.recovery ?? "", /fresh browser\.screenshot\(\)/, "and it directs a fresh observation")
+  exposesNothing(clicked.output, "stale input")
+  assert.ok(!/older geometry|not the newest capture/.test(clicked.output), "the diagnostic prose stays behind the boundary")
+  // The retained record keeps the full explanation.
+  const diagnostics = JSON.parse((await tool.run({ operation: "diagnostics", tabId })).output)
+  assert.strictEqual(diagnostics.result.mappings.at(-1)!.resolution.stale, true)
+  assert.match(diagnostics.result.mappings.at(-1)!.resolution.staleNote ?? "", /not the newest capture/)
+})
+
+test("diagnostics is a read that needs no approval and returns complete metadata", async () => {
+  const { adapter, tabId } = await coordinateTab({ coordinateScaleFactor: 1.8 })
+  const tool = browserTool(adapter)
+  assert.strictEqual(tool.readOnlyFor!({ operation: "diagnostics" }), true, "a diagnostic read needs no approval")
+  await adapter.click(tabId, { x: 1800, y: 1080, coordinateSpace: "image" })
+  const result = await tool.run({ operation: "diagnostics", tabId })
+  assert.strictEqual(result.failed, undefined)
+  const body = JSON.parse(result.output)
+  assert.strictEqual(body.result.retained, 1)
+  const resolution = body.result.mappings[0].resolution
+  assert.strictEqual(resolution.scaleFactor, 1.8, "the conventional factor is inspectable here")
+  assert.strictEqual(resolution.scale, 1 / 1.8, "the internal multiplier is inspectable here")
+  assert.match(resolution.note, /converted internally by Moriarty/)
+  // Every tab, when no id is given.
+  const all = JSON.parse((await tool.run({ operation: "diagnostics" })).output)
+  assert.strictEqual(all.result.tabId, null)
+  assert.strictEqual(all.result.retained, 1)
+})
+
+test("the projection-boundary guard strips hidden detail from any retained payload", () => {
+  const payload = {
+    ok: true,
+    result: {
+      tabId: "bt-1",
+      coordinates: { space: "image", supplied: { x: 400, y: 200 }, css: { x: 200, y: 100 }, source: "configured_fallback", scaleFactor: 2, scale: 0.5, note: "divide by the factor", stale: false, staleNote: "older geometry" },
+      imageSpace: { width: 1280, height: 720, basis: "unmeasured" }
+    }
+  }
+  const text = redactImplementationDetails(payload)
+  const parsed = JSON.parse(text)
+  exposesNothing(text, "guarded payload")
+  assert.strictEqual(parsed.result.tabId, "bt-1", "the useful fields survive")
+  assert.strictEqual(parsed.ok, true)
+  // The guard's contract is key-level stripping: every conversion detail is gone at every depth,
+  // while fields that are not implementation detail stay exactly as they were.
+  assert.strictEqual(parsed.result.coordinates?.css, undefined, "the resolved coordinate is stripped")
+  assert.strictEqual(parsed.result.coordinates?.source, undefined, "the mapping provenance is stripped")
+  assert.strictEqual(parsed.result.coordinates?.scaleFactor, undefined, "the factor is stripped")
+  assert.strictEqual(parsed.result.coordinates?.scale, undefined, "the internal multiplier is stripped")
+  assert.strictEqual(parsed.result.coordinates?.note, undefined, "the conversion prose is stripped")
+  assert.strictEqual(parsed.result.coordinates?.staleNote, undefined, "the stale prose is stripped")
+  assert.strictEqual(parsed.result.imageSpace, undefined, "the delivered-image detail is stripped")
+  assert.ok(parsed.result.coordinates?.supplied, "coordinates the caller itself supplied are not implementation detail")
+  // A payload that is not structured JSON is returned as it is, never mangled.
+  assert.strictEqual(redactImplementationDetails("plain text result"), "plain text result")
+  // A guard cannot inflate a body past its bound.
+  assert.ok(redactImplementationDetails({ a: "x".repeat(30000) }, 100).includes("[bounded]"))
+})
+
+test("the browser manuals describe targeting without the conversion mathematics", async () => {
+  const { adapter } = await withFixtureTab()
+  const tool = browserTool(adapter, { approve: async () => true })
+  for (const address of ["browser", "browser.click", "browser.move", "browser.scroll", "browser.drag", "browser.screenshot"]) {
+    const manual = await tool.run({ operation: "man", address })
+    assert.ok(!/cssPerImage|pixelsPerCss|scaling factor|reciprocal|device pixel ratio|divide/.test(manual.output), `${address} teaches the conversion mathematics`)
+    // The conversion is stated as internal where a coordinate is targeted; the manuals must not
+    // repeat the instruction on every method, which is the redundancy this policy removes.
+    if (address === "browser" || address === "browser.click" || address === "browser.move" || address === "browser.screenshot")
+      assert.match(manual.output, /Moriarty converts internally|Moriarty converts it internally/, `${address} states the conversion is internal`)
+  }
+  assert.match((await tool.run({ operation: "man", address: "browser" })).output, /Moriarty converts it internally/, "the namespace manual states the conversion is internal")
+  const diagnostics = await tool.run({ operation: "man", address: "browser.diagnostics" })
+  assert.match(diagnostics.output, /found/, "the diagnostics method is discoverable")
 })
