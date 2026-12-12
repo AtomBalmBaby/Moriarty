@@ -1,10 +1,11 @@
 import { moriartyHierarchy } from "../hierarchical/registry"
+import { registerUniversalParameterVocabulary } from "../hierarchical/vocabulary"
 import type { Tool, ToolContext, ToolResult } from "../tools/workspace"
 import type { ToolArguments } from "../tools/arguments"
 import type { WorkspaceView } from "../tools/view"
 import { toolInstructionCatalog } from "../tools/tool-instructions"
 
-import { createGitExecutionService, gitCallIsReadOnly, type GitPushCall, type GitServiceOptions } from "./service"
+import { createHierarchicalGitExecutionService, gitCallIsReadOnly, type GitPushCall, type GitServiceOptions } from "./hierarchical-service"
 
 const firstText = (args: ToolArguments, names: string[]): string | undefined => {
   for (const name of names) {
@@ -30,11 +31,10 @@ const success = (result: unknown, summary: string, raw?: unknown): ToolResult =>
   ...(raw === undefined ? {} : { rawOutput: typeof raw === "string" ? raw : JSON.stringify(raw) })
 })
 
-const registerGitHierarchy = (service: ReturnType<typeof createGitExecutionService>, context?: ToolContext): void => {
+const registerGitHierarchy = (service: ReturnType<typeof createHierarchicalGitExecutionService>, context?: ToolContext): void => {
   const vocabulary = moriartyHierarchy
-  vocabulary.registerParameter({ name: "path", type: "string", description: "A workspace-relative repository path or selected file path.", units: "path", constraints: "Relative to the workspace unless a full repository-relative path is explicitly documented." })
-  vocabulary.registerParameter({ name: "paths", type: "array", description: "The exact repository-relative paths selected for one operation.", constraints: "An array of strings; no implicit whole-tree selection." })
-  vocabulary.registerParameter({ name: "pattern", type: "string", description: "A literal or supported regular-expression search pattern." })
+  registerUniversalParameterVocabulary(vocabulary)
+  vocabulary.registerParameter({ name: "address", type: "string", description: "A dotted address selecting a namespace or method contract for discovery.", units: "address", constraints: "A dotted name such as git or git.commit; empty names the root." })
   vocabulary.registerParameter({ name: "operationId", type: "string", description: "The identifier returned when a commit or transaction was prepared." })
   vocabulary.registerParameter({ name: "repository", type: "string", description: "An optional repository name or path." })
   vocabulary.registerParameter({ name: "message", type: "string", description: "The commit message text." })
@@ -77,7 +77,7 @@ const registerGitHierarchy = (service: ReturnType<typeof createGitExecutionServi
 }
 
 export const gitV2 = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"> = {}): Tool => {
-  const service = createGitExecutionService({ ...options, view })
+  const service = createHierarchicalGitExecutionService({ ...options, view })
 
   const runArrayArgs = async (args: string[], context?: ToolContext): Promise<ToolResult> => {
     if (args[0] === "git") args = args.slice(1)

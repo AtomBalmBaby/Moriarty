@@ -1814,11 +1814,7 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       if (!listed.ok) return []
       return listed.stdout.toString("utf8").split("\0").map(tidyGitPath).filter((file) => file !== "").sort((a, b) => a.localeCompare(b))
     }
-    const mergeCommit = await runGit(top, ["rev-list", "--parents", "-n", "1", sha], signal)
-    const parentCount = mergeCommit.ok ? mergeCommit.stdout.toString("utf8").trim().split(/\s+/).length - 1 : 1
-    const listed = parentCount > 1
-      ? await runGit(top, ["diff-tree", "-m", "-r", "--no-commit-id", "--name-only", "-z", sha], signal)
-      : await runGit(top, ["diff-tree", "-r", "--no-commit-id", "--name-only", "-z", parent, sha], signal)
+    const listed = await runGit(top, ["diff-tree", "-r", "--no-commit-id", "--name-only", "-z", parent, sha], signal)
     if (!listed.ok) return []
     return [...new Set(listed.stdout.toString("utf8").split("\0").map(tidyGitPath).filter((file) => file !== ""))]
       .sort((a, b) => a.localeCompare(b))
@@ -2173,12 +2169,6 @@ export const createGitExecutionService = (options: GitServiceOptions): GitExecut
       return { kind: "git_commit", succeeded: true, operationId: settled.id, state: settled.state, basis: `the commit was written but this call could not move the ref; ${proofOf(outcome)}; ${reconciliationNote(reconciliation)}` }
     }
     const reconciliation = await reconcileRealIndexAfterCommit(repository.gitDir, running.realIndexDigest, running.realIndexSnapshot, repository.top, running.headBefore, sha, running.entries, signal)
-    if ((running.mergeParents?.length ?? 0) > 0) {
-      for (const name of ["MERGE_HEAD", "MERGE_MSG", "MERGE_MODE"]) {
-        const mergeFile = path.join(repository.gitDir, name)
-        if (fs.existsSync(mergeFile)) fs.unlinkSync(mergeFile)
-      }
-    }
     const files = new Set(await namesOfCommit(repository.top, sha, running.headBefore, running.entries, running.realIndexSnapshot, signal))
     const fileNames = [...files].sort((a, b) => a.localeCompare(b))
     const intendedFiles = [...new Set(running.entries.filter((entry) => entry.source !== "index").map((entry) => entry.path))].sort((a, b) => a.localeCompare(b))
