@@ -59,3 +59,14 @@ The maintainer visually accepted the simultaneous multi-canvas implementation. I
 - VS Code Canvas integration suite passes: 3 passing (simultaneous placements, Chat coexistence, live configuration), exit 0.
 - A pre-existing stale Stage 6 registry count assertion was corrected to assert the read-only foundation types without a brittle exact count; it had failed on HEAD before this change (expected 2, actual 8).
 - A fresh VSIX was packaged for maintainer evaluation; final visual interaction remains a maintainer review.
+
+## Post-acceptance update: canvas settings gear menu
+
+- The widget-type dropdown and Add button were replaced by a gear icon button (the VS Code `settings-gear` cogwheel codicon) anchoring a compact hierarchical popup menu.
+- Menu structure: "Add widget" expands to widget leaves grouped under registry-declared categories (Core, Diagnostics, Classic, Utilities); "Layout" carries placeholder Import/Export entries. Category names come from widget registry metadata (`category` on type registrations) and are never hardcoded into the canvas.
+- Each entry is a full-width row; branches carry directional chevrons (right collapsed, down expanded); child entries share consistent indentation steps; labels never wrap horizontally (ellipsis truncation).
+- The popup is absolutely positioned below the gear and clamped to the webview boundaries (max-width/max-height with scroll), so opening it never alters the canvas layout.
+- Outside clicks and Escape dismiss the menu; selecting a widget leaf reports its type id upward and dismisses the menu. The canvas host stays agnostic about what it hosts.
+- A prior defect was fixed: discovery previously returned bare id strings, rendering empty dropdown options; it now returns {id, title, category} pairs, and the provider validates selections against discovered ids.
+- The menu is rendered from a declarative entry model (`CanvasMenu`): branches, group headers and leaves are data, so future canvas configuration functions extend the menu with model entries rather than markup, keeping the implementation reusable.
+- The gear uses the `settings-gear` codicon, the actual cogwheel in the bundled codicon font; the previously shipped `codicon-settings` glyph renders as adjustment sliders in that font.

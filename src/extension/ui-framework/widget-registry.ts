@@ -1,6 +1,8 @@
 export interface UiFrameworkWidgetTypeRegistration {
   id: string
   title: string
+  /** Menu grouping metadata; the canvas never hardcodes category names. */
+  category: string
   kind: "widget-one" | "widget-flex" | "custom"
   readOnly: true
 }
@@ -17,15 +19,15 @@ export class UiFrameworkWidgetRegistry {
   private readonly instances = new Map<string, UiFrameworkWidgetInstanceRegistration>()
 
   public constructor() {
-    this.registerType({ id: "widget-one", title: "Widget One", kind: "widget-one", readOnly: true })
-    this.registerType({ id: "widget-flex", title: "Widget Flex", kind: "widget-flex", readOnly: true })
-    this.registerType({ id: "resource-monitor", title: "Resource Monitor", kind: "custom", readOnly: true })
-    this.registerType({ id: "pipeline-monitor", title: "Pipeline Monitor", kind: "custom", readOnly: true })
-    this.registerType({ id: "classic-conversation", title: "Classic Conversation", kind: "custom", readOnly: true })
-    this.registerType({ id: "classic-composer", title: "Classic Composer", kind: "custom", readOnly: true })
-    this.registerType({ id: "classic-live-status", title: "Classic Live Status", kind: "custom", readOnly: true })
-    this.registerType({ id: "classic-todo", title: "Classic TODO", kind: "custom", readOnly: true })
-    this.registerType({ id: "clock", title: "Clock", kind: "custom", readOnly: true })
+    this.registerType({ id: "widget-one", title: "Widget One", category: "Core", kind: "widget-one", readOnly: true })
+    this.registerType({ id: "widget-flex", title: "Widget Flex", category: "Core", kind: "widget-flex", readOnly: true })
+    this.registerType({ id: "resource-monitor", title: "Resource Monitor", category: "Diagnostics", kind: "custom", readOnly: true })
+    this.registerType({ id: "pipeline-monitor", title: "Pipeline Monitor", category: "Diagnostics", kind: "custom", readOnly: true })
+    this.registerType({ id: "classic-conversation", title: "Classic Conversation", category: "Classic", kind: "custom", readOnly: true })
+    this.registerType({ id: "classic-composer", title: "Classic Composer", category: "Classic", kind: "custom", readOnly: true })
+    this.registerType({ id: "classic-live-status", title: "Classic Live Status", category: "Classic", kind: "custom", readOnly: true })
+    this.registerType({ id: "classic-todo", title: "Classic TODO", category: "Classic", kind: "custom", readOnly: true })
+    this.registerType({ id: "clock", title: "Clock", category: "Utilities", kind: "custom", readOnly: true })
   }
 
   public registerType(registration: UiFrameworkWidgetTypeRegistration): void {

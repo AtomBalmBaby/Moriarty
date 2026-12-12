@@ -3,6 +3,7 @@ import * as vscode from "vscode"
 import { ACTIVE_CONVERSATION_STORAGE_KEY } from "../../common/constants"
 import type { UiFrameworkCanvas, UiFrameworkWidgetManager } from "../ui-framework/widget-manager"
 import { getNonce } from "../utils"
+import { MORIARTY_CANVAS_STYLES } from "./canvas-styles"
 
 export type MoriartyCanvasLocation = "primary-sidebar" | "secondary-sidebar" | "editor-area" | "lower-panel"
 export const MORIARTY_CANVAS_LOCATIONS: readonly MoriartyCanvasLocation[] = [
@@ -142,28 +143,7 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src vscode-resource: https: data:; font-src vscode-webview-resource:; script-src 'nonce-${nonce}'; style-src vscode-resource: 'unsafe-inline' http: https: data:;">
   <link href="${cssUri}" rel="stylesheet">
-  <style>
-    html, body, #moriarty-canvas { width: 100%; height: 100%; margin: 0; }
-    .moriarty-canvas { height: 100%; display: flex; flex-direction: column; background: var(--vscode-editor-background); color: var(--vscode-editor-foreground); }
-    .moriarty-canvas-controls { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--vscode-panel-border); }
-    .moriarty-canvas-controls select { color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border); padding: 4px 6px; }
-    .moriarty-canvas-controls button { color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 0; padding: 6px 10px; cursor: pointer; }
-    .moriarty-canvas-menu-root { position: relative; }
-    .moriarty-canvas-menu-gear { color: var(--vscode-foreground); background: transparent; border: 0; padding: 4px 6px; cursor: pointer; opacity: 0.6; }
-    .moriarty-canvas-menu-gear:hover, .moriarty-canvas-menu-gear[aria-expanded="true"] { opacity: 1; background: var(--vscode-editorWidget-background); }
-    .moriarty-canvas-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 10; min-width: 180px; background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-panel-border); padding: 4px 0; display: flex; flex-direction: column; }
-    .moriarty-canvas-menu-item { text-align: left; color: var(--vscode-foreground); background: transparent; border: 0; padding: 5px 10px; cursor: pointer; font: inherit; }
-    .moriarty-canvas-menu-item:hover:not([disabled]) { background: var(--vscode-list-hoverBackground); }
-    .moriarty-canvas-menu-item[disabled] { opacity: 0.45; cursor: default; }
-    .moriarty-canvas-menu-children { padding-left: 14px; border-left: 1px solid var(--vscode-panel-border); margin-left: 10px; }
-    .moriarty-canvas-grid { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; align-content: start; padding: 12px; overflow: auto; }
-    .moriarty-canvas-empty { grid-column: 1 / -1; min-height: 180px; display: grid; place-items: center; border: 1px dashed var(--vscode-panel-border); color: var(--vscode-descriptionForeground); }
-    .moriarty-canvas-widget { min-height: 120px; border: 1px solid var(--vscode-panel-border); background: var(--vscode-editorWidget-background); padding: 12px; container-type: inline-size; display: flex; flex-direction: column; }
-    .moriarty-canvas-widget-placeholder { flex: 1; display: flex; flex-direction: column; gap: 6px; }
-    .moriarty-canvas-widget-remove { align-self: flex-end; margin-top: auto; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border: 0; padding: 4px 8px; cursor: pointer; }
-    .moriarty-clock { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; overflow: hidden; }
-    .moriarty-clock-time { font-variant-numeric: tabular-nums; font-weight: 600; font-size: clamp(1.25rem, 22cqi, 3rem); letter-spacing: 0.02em; }
-  </style>
+  <style>${MORIARTY_CANVAS_STYLES}</style>
 </head>
 <body><div id="moriarty-canvas"></div><script nonce="${nonce}" type="module" src="${scriptUri}"></script></body>
 </html>`

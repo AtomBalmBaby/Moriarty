@@ -30,7 +30,7 @@ function cleanup(root: string, journal: WidgetZeroSessionJournal) {
 
 test("Stage 7 registration rejects duplicate type and instance IDs", () => {
   const registry = new UiFrameworkWidgetRegistry()
-  assert.throws(() => registry.registerType({ id: "widget-one", title: "duplicate", kind: "widget-one", readOnly: true }), /already exists/)
+  assert.throws(() => registry.registerType({ id: "widget-one", title: "duplicate", category: "Core", kind: "widget-one", readOnly: true }), /already exists/)
   registry.registerInstance({ id: "instance", typeId: "widget-one", parameters: {} })
   assert.throws(() => registry.registerInstance({ id: "instance", typeId: "widget-one", parameters: {} }), /already exists/)
   assert.throws(() => registry.registerInstance({ id: "bad", typeId: "missing", parameters: {} }), /Unknown widget type/)
@@ -113,7 +113,7 @@ function registryInstance(runtime: UiFrameworkWidgetRuntime, id: string, typeId:
 
 test("Stage 7 Flex specialization resolves by category and falls back to Widget One", () => {
   const { root, journal, runtime, registry } = fixture("stage7-flex")
-  registry.registerType({ id: "command-specialist", title: "Command specialist", kind: "widget-flex", readOnly: true })
+  registry.registerType({ id: "command-specialist", title: "Command specialist", category: "Core", kind: "widget-flex", readOnly: true })
   runtime.registerFlexResolver("command.output", "command-specialist")
   assert.equal(runtime.resolveFlex("command.output"), "command-specialist")
   assert.equal(runtime.resolveFlex("unknown.future.category"), "widget-one")
