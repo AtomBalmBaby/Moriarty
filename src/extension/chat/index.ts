@@ -2385,7 +2385,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         compressionEnabled: this.config.get<boolean>("repetition.compressionEnabled", false),
         sensitivity: this.config.get<"low" | "medium" | "high">("repetition.sensitivity", "medium"),
         fuzzySimilarityThreshold: this.config.get<number>("repetition.fuzzySimilarityThreshold", 0.75),
-        minFuzzyOccurrences: this.config.get<number>("repetition.minFuzzyOccurrences", 3),
+        minFuzzyOccurrences: this.config.get<number>("repetition.minFuzzyOccurrences", 10),
         minDiscourseOccurrences: this.config.get<number>("repetition.minDiscourseOccurrences", 3),
         recoveryInstruction: this.config.get<string>("repetition.recoveryInstruction", "Stop thinking about it and just do it already!"),
         automaticRecoveryEnabled: this.config.get<boolean>("repetition.automaticRecoveryEnabled", true),

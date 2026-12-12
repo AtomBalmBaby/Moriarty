@@ -67,7 +67,7 @@ export const DEFAULT_REPETITION_CONFIG: RepetitionConfig = {
   compressionEnabled: false,
   sensitivity: "medium",
   fuzzySimilarityThreshold: 0.75,
-  minFuzzyOccurrences: 5,
+  minFuzzyOccurrences: 10,
   minDiscourseOccurrences: 3,
   recoveryInstruction: "Stop thinking about it and just do it already!",
   automaticRecoveryEnabled: true
@@ -344,12 +344,8 @@ export class IncrementalRepetitionDetector
     if (this.reasoningSentences.length > 32) this.reasoningSentences.splice(0, this.reasoningSentences.length - 32)
 
     const threshold = this.config.fuzzySimilarityThreshold ?? 0.75
-    const configuredMinimum = this.config.minFuzzyOccurrences ?? 5
-    const minimum = this.config.sensitivity === "low"
-      ? Math.max(configuredMinimum, 7)
-      : this.config.sensitivity === "high"
-        ? Math.max(3, configuredMinimum)
-        : Math.max(5, configuredMinimum)
+    const configuredMinimum = this.config.minFuzzyOccurrences ?? 10
+    const minimum = Math.max(2, configuredMinimum)
     let bestSimilarity = 0
     let firstMatch = -1
     let matching = 0

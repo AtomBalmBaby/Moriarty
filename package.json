@@ -751,7 +751,7 @@
           "type": "integer",
           "minimum": 2,
           "maximum": 4096,
-          "default": 3,
+          "default": 10,
           "markdownDescription": "Near-similar reasoning units required before fuzzy repetition is assessed."
         },
         "twinny.repetition.minDiscourseOccurrences": {

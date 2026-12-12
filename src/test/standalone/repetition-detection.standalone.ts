@@ -113,17 +113,23 @@ test("work stays incremental over a bounded window", () =>
   assert.ok(metrics.unitsCompared < 256 * metrics.feeds, "each feed looks only at what it added")
 })
 
-test("the reported arm_identity code expression is an ordinary reasoning negative fixture", () =>
+test("reported code expressions are ordinary reasoning negative fixtures", () =>
 {
-  const watch = detector({
-    ...thresholds(),
-    fuzzyEnabled: true,
-    minFuzzyOccurrences: 3
-  })
-  const expression = 'if isinstance(result, dict) and isinstance(result.get("arm_identity"), str):'
-  let found
-  for (let i = 0; i < 3 && !found; i++) found = watch.feed("reasoning", `${expression}\n`)
-  assert.equal(found, undefined, "three short code expressions are not fuzzy-sentence repetition")
+  const expressions = [
+    'if isinstance(result, dict) and isinstance(result.get("arm_identity"), str):',
+    'const text = lmtooltext(await this.invoke(lm_browser_tools.list, {}))'
+  ]
+  for (const expression of expressions)
+  {
+    const watch = detector({
+      ...thresholds(),
+      fuzzyEnabled: true,
+      minFuzzyOccurrences: 10
+    })
+    let found
+    for (let i = 0; i < 10 && !found; i++) found = watch.feed("reasoning", `${expression}\n`)
+    assert.equal(found, undefined, "ten short code expressions are not fuzzy-sentence repetition")
+  }
 })
 
 test("channels are counted independently", () => 
