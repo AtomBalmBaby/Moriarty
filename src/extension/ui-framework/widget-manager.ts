@@ -74,6 +74,11 @@ export class UiFrameworkWidgetManager {
     }
   }
 
+  /** The registered widget type of one instance, or undefined when the instance is unknown. */
+  public typeId(instanceId: string): string | undefined {
+    return this.registry.instance(instanceId)?.typeId
+  }
+
   public create(instanceId: string, typeId = "widget-one", canvas: UiFrameworkCanvas = CANVAS_FALLBACK): UiFrameworkWidgetInstanceState {
     this.requireCanvas(canvas)
     this.registry.registerInstance({ id: instanceId, typeId, parameters: {} })

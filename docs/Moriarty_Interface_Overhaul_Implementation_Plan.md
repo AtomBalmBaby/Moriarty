@@ -1292,6 +1292,27 @@ lock-in occurs only through a later authorized stage.
 
 **Closeout:** independent canvas architecture with simultaneous native Canvas hosts and maintainer review. Classic remains deferred until canvas acceptance.
 
+**Post-acceptance addendum - canvas foundation accepted; first functional widget:**
+
+The maintainer visually accepted the simultaneous multi-canvas implementation.
+
+- Removed the redundant internal Canvas heading and location label from the canvas
+  webview; the native VS Code container already identifies the canvas. Widget-management
+  controls (widget-type picker, Add and Remove) remain.
+- Delivered the first functional widget: a digital clock registered as the `clock`
+  widget type, displaying local 24-hour HH:mm:ss time and updating once per second,
+  through the existing widget registration, runtime and lifecycle infrastructure.
+- The canvas host remains agnostic about the widgets it hosts: it forwards opaque
+  widget type ids to the widget manager and renders through a presentation-side
+  renderer map. No clock-specific logic lives in the canvas host.
+- Multiple independent clock instances are supported within and across canvases;
+  each instance owns its timer and clears it on removal or disposal without
+  affecting other instances. Completely blank canvases remain supported.
+- Architectural clarification: Agent Bench is a composition of individual reusable
+  widgets, not a single monolithic widget. Classic, Dashboard and Agent Bench are
+  arrangements of widgets hosted by the common canvas architecture.
+- Classic, Dashboard and Agent Bench composition development has not started.
+
 ### Stage 12 - Dashboard composition
 
 **Purpose:** assemble an initial configurable Dashboard from reusable widgets.

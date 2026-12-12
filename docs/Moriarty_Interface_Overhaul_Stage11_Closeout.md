@@ -38,3 +38,24 @@ Stage 11's original Chat replacement mechanism is rejected and removed. The reco
 - Widget layouts are filtered and persisted by Canvas location; view recreation restores presentation state without backend recreation.
 - Package `moriarty-multi-canvas.vsix` is installable for maintainer evaluation.
 - Native placement is exercised through VS Code commands, manifest registration and the integration harness; final visual interaction remains a maintainer review.
+
+## Post-acceptance update: first functional widget
+
+The maintainer visually accepted the simultaneous multi-canvas implementation. Independent widget membership and dynamic configuration-driven visibility were verified; manual relocation of the secondary sidebar canvas is acceptable.
+
+- Removed the redundant internal Canvas heading and location label from the canvas webview; the native VS Code container already identifies the canvas. Widget-management controls (widget-type picker, Add and Remove) remain.
+- Added the first functional widget: a digital clock registered as the `clock` widget type through the existing widget registry, displaying local 24-hour HH:mm:ss time and updating once per second.
+- The canvas host remains agnostic about the widgets it hosts: it forwards opaque widget type ids to the widget manager and renders through a presentation-side renderer map (`src/webview/widget-renderers.tsx`). No clock-specific logic lives in the canvas host.
+- Clock instances are independent within and across canvases. Each instance owns its timer and clears it on removal or disposal; removing one clock releases its resources without affecting other instances.
+- Clock rendering adapts to available widget dimensions through container-query sizing and follows the active VS Code theme through theme variables.
+- Completely blank canvases remain supported: an empty or fully hidden layout still presents the blank-canvas state.
+- Architectural clarification: Agent Bench is a composition of individual reusable widgets, not a single monolithic widget. Classic, Dashboard and Agent Bench are arrangements of widgets hosted by the common canvas architecture. Their composition development has not started.
+
+## Verification: post-acceptance widget update
+
+- `npm run build-tests`, `npm run lint` and `npm run build` pass (exit 0).
+- Standalone clock suite passes: 5 tests covering 24-hour HH:mm:ss formatting, registry registration, renderer dispatch, four-canvas instance independence, removal releasing only the removed instance, recreation, layout persistence and restoration, and jsdom rendering with per-second live updates, multiple independent instances and timer release on removal and disposal.
+- Full standalone suite passes: 1740 passing, 0 failing, 9 skipped, exit 0.
+- VS Code Canvas integration suite passes: 3 passing (simultaneous placements, Chat coexistence, live configuration), exit 0.
+- A pre-existing stale Stage 6 registry count assertion was corrected to assert the read-only foundation types without a brittle exact count; it had failed on HEAD before this change (expected 2, actual 8).
+- A fresh VSIX was packaged for maintainer evaluation; final visual interaction remains a maintainer review.

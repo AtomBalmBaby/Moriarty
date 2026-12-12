@@ -25,6 +25,7 @@ export class UiFrameworkWidgetRegistry {
     this.registerType({ id: "classic-composer", title: "Classic Composer", kind: "custom", readOnly: true })
     this.registerType({ id: "classic-live-status", title: "Classic Live Status", kind: "custom", readOnly: true })
     this.registerType({ id: "classic-todo", title: "Classic TODO", kind: "custom", readOnly: true })
+    this.registerType({ id: "clock", title: "Clock", kind: "custom", readOnly: true })
   }
 
   public registerType(registration: UiFrameworkWidgetTypeRegistration): void {

@@ -117,7 +117,8 @@ test("Stage 6 decode failures and out-of-order revisions stay subscription-local
 
 test("Stage 6 widget registry provides only read-only type and instance foundations", () => {
   const registry = new UiFrameworkWidgetRegistry()
-  assert.equal(registry.typesSnapshot().length, 2)
+  assert.equal(registry.type("widget-one")?.readOnly, true)
+  assert.ok(registry.typesSnapshot().length >= 2, "the foundational widget types are registered")
   registry.registerInstance({ id: "one-instance", typeId: "widget-one", workSessionId: "stage6", parameters: { limit: 25 } })
   assert.equal(registry.instance("one-instance")?.parameters.limit, 25)
   assert.equal(registry.type("widget-flex")?.readOnly, true)

@@ -82,7 +82,7 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
 
   private receive(webview: vscode.Webview, message: unknown): void {
     if (!message || typeof message !== "object") return
-    const envelope = message as { type?: string; instanceId?: string }
+    const envelope = message as { type?: string; instanceId?: string; typeId?: string }
     if (envelope.type === "moriarty-canvas-ready") {
       this.postState(webview)
       return
@@ -100,7 +100,11 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
         count += 1
         instanceId = `canvas-widget-${this.location}-${count}`
       }
-      this.manager.create(instanceId, "widget-one", canvasLocationFor(this.location))
+      const knownTypes = this.manager.discovery().types
+      const typeId = typeof envelope.typeId === "string" && knownTypes.includes(envelope.typeId)
+        ? envelope.typeId
+        : "widget-one"
+      this.manager.create(instanceId, typeId, canvasLocationFor(this.location))
     }
     if (envelope.type === "moriarty-canvas-remove" && envelope.instanceId)
       this.manager.remove(envelope.instanceId)
@@ -119,7 +123,11 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
         activeConversationId: conversation && typeof conversation === "object" && "id" in conversation
           ? String((conversation as { id: unknown }).id)
           : undefined,
-        layouts
+        types: this.manager?.discovery().types ?? [],
+        layouts: layouts.map((layout) => ({
+          ...layout,
+          typeId: this.manager?.typeId(layout.instanceId) ?? "widget-one"
+        }))
       }
     })
   }
@@ -137,11 +145,16 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
   <style>
     html, body, #moriarty-canvas { width: 100%; height: 100%; margin: 0; }
     .moriarty-canvas { height: 100%; display: flex; flex-direction: column; background: var(--vscode-editor-background); color: var(--vscode-editor-foreground); }
-    .moriarty-canvas-header { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--vscode-panel-border); }
-    .moriarty-canvas-header button { color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 0; padding: 6px 10px; }
-    .moriarty-canvas-grid { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; align-content: start; padding: 12px; }
+    .moriarty-canvas-controls { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--vscode-panel-border); }
+    .moriarty-canvas-controls select { color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border); padding: 4px 6px; }
+    .moriarty-canvas-controls button { color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 0; padding: 6px 10px; cursor: pointer; }
+    .moriarty-canvas-grid { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; align-content: start; padding: 12px; overflow: auto; }
     .moriarty-canvas-empty { grid-column: 1 / -1; min-height: 180px; display: grid; place-items: center; border: 1px dashed var(--vscode-panel-border); color: var(--vscode-descriptionForeground); }
-    .moriarty-canvas-widget { min-height: 120px; border: 1px solid var(--vscode-panel-border); background: var(--vscode-editorWidget-background); padding: 12px; }
+    .moriarty-canvas-widget { min-height: 120px; border: 1px solid var(--vscode-panel-border); background: var(--vscode-editorWidget-background); padding: 12px; container-type: inline-size; display: flex; flex-direction: column; }
+    .moriarty-canvas-widget-placeholder { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+    .moriarty-canvas-widget-remove { align-self: flex-end; margin-top: auto; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border: 0; padding: 4px 8px; cursor: pointer; }
+    .moriarty-clock { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; overflow: hidden; }
+    .moriarty-clock-time { font-variant-numeric: tabular-nums; font-weight: 600; font-size: clamp(1.25rem, 22cqi, 3rem); letter-spacing: 0.02em; }
   </style>
 </head>
 <body><div id="moriarty-canvas"></div><script nonce="${nonce}" type="module" src="${scriptUri}"></script></body>
