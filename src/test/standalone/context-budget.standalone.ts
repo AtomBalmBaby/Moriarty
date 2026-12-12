@@ -16,7 +16,7 @@ import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFinger
 import { prepareProjectTodoStorage, resolveProjectTodoStorage } from "../../extension/todos/sqlite"
 import { ContextDiagnostics, DEFAULT_CHARS_PER_TOKEN, planContext, TokenEstimator } from "../../extension/tools/budget"
 import { storedResultAnswerer } from "../../extension/tools/evidence"
-import { ResultBudget, ToolStep, withTools } from "../../extension/tools/loop"
+import { generationLimitsFrom, ResultBudget, ToolStep, withTools } from "../../extension/tools/loop"
 import { EditSink, WorkspaceTools, workspaceTools } from "../../extension/tools/workspace"
 
 type Call = { id: string; name: string; arguments: string }
@@ -62,7 +62,7 @@ const sourceFile = (chars: number) =>
 const read = (id: string, file: string): Call => ({ id, name: "read_file", arguments: JSON.stringify({ path: file }) })
 const ask = (content: string): ChatRequest => ({ model: "m", messages: [{ role: "user", content }] })
 const historyOf = (chars: number): ChatRequest["messages"] => [{ role: "user", content: "x".repeat(chars) }]
-const limitsFor = (outputTokens: number) => () => ({ maxDurationSeconds: 0, noProgressSeconds: 0, maxOutputTokens: outputTokens })
+const limitsFor = (outputTokens: number, explicit = false) => () => ({ maxDurationSeconds: 0, noProgressSeconds: 0, maxOutputTokens: outputTokens, outputAllowanceExplicit: explicit })
 
 const recordedWorkspace = async (files: Record<string, string>, conversationId: string) => 
 {
@@ -124,7 +124,8 @@ test("an output maximum larger than the window is reported as a reservation prob
     setting: "twinny.chatInferenceMaxOutputTokens",
     configured: 6144,
     effective: 1024,
-    cannotFit: true
+    cannotFit: true,
+    explicit: false
   })
   const root = workspace({})
   try 
@@ -141,7 +142,7 @@ test("an output maximum larger than the window is reported as a reservation prob
     assert.strictEqual(entries[0].exhausted, false, "A request that fits within the budget is not called exhausted")
     assert.ok(!/used|consumed/i.test(entries[0].reason), `The reservation is named as such: ${entries[0].reason}`)
     assert.match(entries[0].reason, /twinny\.chatInferenceMaxOutputTokens asks 6144 tokens for the reply, and 1024 is what fits/)
-    assert.strictEqual(entries[0].effectiveOutputTokens, 1024, "The configured answer ceiling is held to a reasonable share of the window")
+    assert.strictEqual(entries[0].effectiveOutputTokens, 1024, "The automatic answer reservation is held to its sensible share of the window; the shortfall is reported")
 
     const refusedPlan = planContext(512, 131_072, 6144)
     assert.strictEqual(refusedPlan.limit, 0, "no budget is reported when nothing can be planned")
@@ -161,6 +162,125 @@ test("an output maximum larger than the window is reported as a reservation prob
   }
  finally 
 {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("an explicit configured reservation beyond the automatic share is respected, not capped", async () => 
+{
+  const plan = planContext(65_536, 100_000, 40_000, DEFAULT_CHARS_PER_TOKEN, 0, { outputAllowanceExplicit: true })
+  assert.strictEqual(plan.effectiveOutputTokens, 40_000, "the explicit figure is asked for as configured, beyond the automatic share ceiling")
+  assert.strictEqual(plan.outputCapped, false, "nothing was capped at this size")
+  assert.strictEqual(plan.reservation.explicit, true)
+  assert.strictEqual(plan.limit, 18_983, "the prompt keeps what the window leaves beside the explicit reservation")
+  // The automatic path still holds a figure to its sensible share of the window.
+  assert.strictEqual(planContext(65_536, 100_000, 40_000).effectiveOutputTokens, 16_384, "an automatic reservation keeps the share ceiling")
+  const root = workspace({})
+  try 
+  {
+    const entries: ContextDiagnostics[] = []
+    await collect(
+      withTools(scripted(["Answered."]), workspaceTools(root), {
+        mode: "native",
+        contextWindow: () => 65_536,
+        generationLimits: limitsFor(40_000, true),
+        onContext: (entry) => entries.push(entry)
+      }).chat(ask("Say something brief."))
+    )
+    assert.strictEqual(entries[0].configuredOutputTokens, 40_000, "the configured figure is reported as asked")
+    assert.strictEqual(entries[0].effectiveOutputTokens, 40_000, "the loop planned the explicit reservation as configured")
+    assert.strictEqual(entries[0].outputCapped, false)
+    assert.strictEqual(entries[0].outputAllowanceExplicit, true, "the record keeps the distinction between explicit and automatic")
+    assert.strictEqual(entries[0].reserved, 40_000, "the reservation is its own fact")
+  }
+  finally 
+  {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("an explicit reservation that cannot fit reports the genuine capacity limitation without silently reducing the figure", async () => 
+{
+  const plan = planContext(65_536, 100_000, 60_000, DEFAULT_CHARS_PER_TOKEN, 0, { outputAllowanceExplicit: true })
+  assert.strictEqual(plan.effectiveOutputTokens, 58_471, "the reservation is held to the room beside the smallest usable prompt")
+  assert.strictEqual(plan.reservation.cannotFit, true, "the configured figure cannot fit; the limitation is reported")
+  assert.strictEqual(plan.reservation.configured, 60_000, "the configured figure is not silently reduced")
+  assert.strictEqual(plan.limit, 512, "the prompt keeps its smallest usable budget")
+  const root = workspace({})
+  try 
+  {
+    const entries: ContextDiagnostics[] = []
+    await collect(
+      withTools(scripted(["Answered."]), workspaceTools(root), {
+        mode: "native",
+        contextWindow: () => 65_536,
+        generationLimits: limitsFor(60_000, true),
+        onContext: (entry) => entries.push(entry)
+      }).chat(ask("Say something brief."))
+    )
+    assert.strictEqual(entries[0].configuredOutputTokens, 60_000, "the configured figure travels as the operator asked it")
+    assert.match(entries[0].reason, /asks 60000 tokens for the reply, and 58471 is what fits/, "the genuine capacity limitation is named")
+    assert.ok(!/used|consumed/i.test(entries[0].reason), "the reservation is named as such, not as context in use")
+    assert.strictEqual(entries[0].outputAllowanceExplicit, true)
+  }
+  finally 
+  {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("an explicit reservation is held to the provider's stated output allowance", async () => 
+{
+  const plan = planContext(65_536, 100_000, 50_000, DEFAULT_CHARS_PER_TOKEN, 0, { outputAllowanceExplicit: true, providerOutputTokens: 4_096 })
+  assert.strictEqual(plan.effectiveOutputTokens, 4_096, "the reservation respects the provider's verified limit")
+  assert.strictEqual(plan.outputCapped, true, "the configured figure exceeds the provider's stated allowance; it says so")
+  assert.strictEqual(plan.reservation.cannotFit, false, "the room beside the prompt is sufficient; the provider limit is the binding one")
+  assert.strictEqual(plan.limit, 54_887, "the prompt keeps the room beside the provider's allowance")
+  const root = workspace({})
+  try 
+  {
+    const entries: ContextDiagnostics[] = []
+    await collect(
+      withTools(scripted(["Answered."]), workspaceTools(root), {
+        mode: "native",
+        contextWindow: () => ({ tokens: 65_536, source: "configured", confirmed: true, assumed: false, basis: "user-setting", outputTokens: 4_096, considered: [] }),
+        generationLimits: limitsFor(50_000, true),
+        onContext: (entry) => entries.push(entry)
+      }).chat(ask("Say something brief."))
+    )
+    assert.strictEqual(entries[0].effectiveOutputTokens, 4_096, "the loop planned the reservation to the provider's stated allowance")
+    assert.match(entries[0].reason, /provider states a 4096-token maximum output allowance/, "the verified provider limitation is named")
+    assert.strictEqual(entries[0].configuredOutputTokens, 50_000, "the configured figure is reported as asked, not silently rewritten")
+  }
+  finally 
+  {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("an automatic answer allowance keeps the share ceiling and the prompt keeps its budget", async () => 
+{
+  // The regression the real chat path caught: Auto's resolved figure is an automatic
+  // calculation and must keep the sensible share, or the prompt budget collapses.
+  const root = workspace({})
+  try 
+  {
+    const entries: ContextDiagnostics[] = []
+    await collect(
+      withTools(scripted(["Answered."]), workspaceTools(root), {
+        mode: "native",
+        contextWindow: () => 12_288,
+        generationLimits: () => generationLimitsFrom({ durationSeconds: 900, noProgressSeconds: 300, outputTokens: "auto" }),
+        onContext: (entry) => entries.push(entry)
+      }).chat(ask("Say something brief."))
+    )
+    assert.strictEqual(entries[0].configuredOutputTokens, 6_144, "Auto resolves to its default figure and is reported as such")
+    assert.strictEqual(entries[0].effectiveOutputTokens, 3_072, "the automatic reservation is held to its sensible share of the window")
+    assert.strictEqual(entries[0].outputAllowanceExplicit, false, "the record distinguishes automatic from explicit")
+    assert.ok(entries[0].promptBudget > 0 && entries[0].promptBudget < entries[0].capacity.tokens, "the prompt budget survives beside the reservation")
+  }
+  finally 
+  {
     fs.rmSync(root, { recursive: true, force: true })
   }
 })

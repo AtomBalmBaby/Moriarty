@@ -134,9 +134,17 @@ export interface GenerationLimits {
    * from the reasoning budget; 0 keeps the server's own limit.
    */
   maxOutputTokens: number
+  /**
+   * True when the answer allowance is the operator's own explicit figure — a positive
+   * whole number the setting asked for — rather than Auto or a default. An explicit
+   * reservation is respected up to the room beside the smallest usable prompt and the
+   * provider's stated output allowance; only an automatic reservation is held to the
+   * sensible share of the window.
+   */
+  outputAllowanceExplicit?: boolean
 }
 
-export const NO_GENERATION_LIMITS: GenerationLimits = { maxDurationSeconds: 0, noProgressSeconds: 0, maxOutputTokens: 0 }
+export const NO_GENERATION_LIMITS: GenerationLimits = { maxDurationSeconds: 0, noProgressSeconds: 0, maxOutputTokens: 0, outputAllowanceExplicit: false }
 
 /** Defaults for the `twinny.chatInference*` settings, in whole seconds and tokens. */
 export const GENERATION_LIMIT_DEFAULTS = { durationSeconds: 900, noProgressSeconds: 300, outputTokens: DEFAULT_OUTPUT_ALLOWANCE_TOKENS }
@@ -156,14 +164,19 @@ const wholeSetting = (value: number, fallback: number) =>
 export const generationLimitsFrom = (
   settings: { durationSeconds: number; noProgressSeconds: number; outputTokens: unknown },
   reasoningBudgetTokens?: number
-): GenerationLimits => ({
-  maxDurationSeconds: wholeSetting(settings.durationSeconds, GENERATION_LIMIT_DEFAULTS.durationSeconds),
-  noProgressSeconds: wholeSetting(settings.noProgressSeconds, GENERATION_LIMIT_DEFAULTS.noProgressSeconds),
-  maxOutputTokens: resolveOutputAllowance(
-    parseOutputAllowance(settings.outputTokens),
-    positiveTokens(reasoningBudgetTokens)
-  )
-})
+): GenerationLimits => 
+{
+  const parsed = parseOutputAllowance(settings.outputTokens)
+  return {
+    maxDurationSeconds: wholeSetting(settings.durationSeconds, GENERATION_LIMIT_DEFAULTS.durationSeconds),
+    noProgressSeconds: wholeSetting(settings.noProgressSeconds, GENERATION_LIMIT_DEFAULTS.noProgressSeconds),
+    maxOutputTokens: resolveOutputAllowance(parsed, positiveTokens(reasoningBudgetTokens)),
+    // The setting's own answer travels beside the figure: a positive whole number is the
+    // operator's explicit reservation; Auto and `0` are automatic calculations. The planner
+    // holds an explicit figure only to genuine limitations, an automatic one to its share.
+    outputAllowanceExplicit: typeof parsed === "number" && parsed > 0
+  }
+}
 
 /** Tracks one request against its limits. The clock is injected, so the limits test without waiting. */
 export class GenerationMonitor 
@@ -2228,7 +2241,12 @@ class ToolLoop
           {
             marginShare: marginPercent === undefined ? undefined : marginPercent / 100,
             thresholdPercent: projectorSettings?.thresholdPercent,
-            targetPercent: projectorSettings !== undefined && strategy !== undefined ? targetPercentFor(strategy, projectorSettings) : undefined
+            targetPercent: projectorSettings !== undefined && strategy !== undefined ? targetPercentFor(strategy, projectorSettings) : undefined,
+            // The setting's own answer travels to the planner: an explicit reservation is held
+            // only to the room beside the smallest usable prompt and the provider's stated
+            // allowance; an automatic one to its sensible share of the window.
+            outputAllowanceExplicit: limits.outputAllowanceExplicit === true && limits.maxOutputTokens > 0,
+            providerOutputTokens: capacity.outputTokens !== undefined && capacity.outputTokens > 0 ? capacity.outputTokens : undefined
           }
         )
       : undefined
@@ -2324,6 +2342,11 @@ class ToolLoop
       plan.reservation.cannotFit
         ? `${OUTPUT_TOKENS_SETTING} asks ${plan.configuredOutputTokens} tokens for the reply, and ${plan.effectiveOutputTokens} is what fits beside a ${plan.admissionLimit}-token prompt budget${plan.reasoningTokens ? ` that a ${plan.reasoningTokens}-token reasoning budget leaves` : ""}. That is a reservation, not context in use.`
         : undefined,
+      plan.reservation.explicit === true
+        && capacity.outputTokens !== undefined && capacity.outputTokens > 0
+        && plan.configuredOutputTokens > capacity.outputTokens
+        ? `${OUTPUT_TOKENS_SETTING} asks ${plan.configuredOutputTokens} tokens for the reply, but the provider states a ${capacity.outputTokens}-token maximum output allowance; the reservation is held to that verified limit`
+        : undefined,
       plan.threshold > plan.admissionLimit && !plan.refused
         ? `the configured trigger of ${plan.threshold} tokens sits above the ${plan.admissionLimit}-token admission boundary the configured margin and reservations leave; requests above the boundary are trimmed or held before the trigger acts`
         : undefined,
@@ -2377,7 +2400,8 @@ class ToolLoop
       exhausted,
       configuredOutputTokens: plan.configuredOutputTokens,
       effectiveOutputTokens: plan.effectiveOutputTokens,
-      outputCapped: plan.outputCapped
+      outputCapped: plan.outputCapped,
+      outputAllowanceExplicit: plan.reservation.explicit === true
     })
     // A compaction actually happened when the projection replaced bodies or the hard-capacity path removed some.
     const projectionCounts = projection === undefined ? 0 : projection.removedStale + projection.removedValid + projection.compactedFavourites

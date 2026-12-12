@@ -50,7 +50,7 @@ export const resolveEstimationMarginPercent = (value: unknown): { percent: numbe
 }
 
 /** The smallest prompt budget worth planning for; below it there is nothing to trim into. */
-/** The most of the window the reply reservation may take, so a reservation — assumed default or configured — cannot starve the prompt; an answer that cannot fit inside it is reported as a reservation problem. */
+/** The most of the window an *automatic* reply reservation may take, so an assumed default cannot starve the prompt. An explicit configured reservation is never held to this share: it is respected up to the room beside the smallest usable prompt and the provider's stated output allowance, and an answer that cannot fit there is reported as the genuine capacity limitation. */
 export const OUTPUT_RESERVE_SHARE = 0.25
 export const MINIMUM_PROMPT_TOKENS = 512
 
@@ -84,6 +84,8 @@ export interface OutputReservation {
   effective: number
   /** Whether the figure asked for can fit beside a usable prompt budget. */
   cannotFit: boolean
+  /** Whether the figure came from the operator's explicit setting value rather than an automatic calculation. An explicit reservation is held only to the room beside the smallest usable prompt and the provider's stated output allowance; an automatic one is held to OUTPUT_RESERVE_SHARE. */
+  explicit: boolean
 }
 
 export interface ContextCapacity {
@@ -178,6 +180,8 @@ export interface ContextDiagnostics {
   effectiveOutputTokens: number
   /** Whether the configured answer maximum was capped. */
   outputCapped: boolean
+  /** Whether the configured answer maximum came from the operator's explicit setting value rather than an automatic calculation. */
+  outputAllowanceExplicit?: boolean
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
@@ -232,6 +236,10 @@ export interface PlanPolicy
   thresholdPercent?: number
   /** The compaction target the selected strategy resolves to, a percent of the context capacity. */
   targetPercent?: number
+  /** True when the answer reservation came from the operator's explicit setting value: an explicit figure is held only to genuine limitations, an automatic one to OUTPUT_RESERVE_SHARE. */
+  outputAllowanceExplicit?: boolean
+  /** The provider's stated maximum output allowance, when the provider reports one: a verified limitation an explicit reservation is respected up to. */
+  providerOutputTokens?: number
 }
 
 /**
@@ -277,7 +285,7 @@ export const planContext = (
       configuredOutputTokens: configured,
       effectiveOutputTokens: 0,
       outputCapped: configured > 0,
-      reservation: { setting: OUTPUT_TOKENS_SETTING, configured, effective: 0, cannotFit: true },
+      reservation: { setting: OUTPUT_TOKENS_SETTING, configured, effective: 0, cannotFit: true, explicit: configured > 0 && policy.outputAllowanceExplicit === true },
       refused:
         `${OUTPUT_TOKENS_SETTING} asks ${wanted} tokens for the reply, but a ${window}-token window holds back ${margin} for estimation margin against the ${MINIMUM_PROMPT_TOKENS} its smallest usable prompt needs. The reservation cannot fit; nothing was planned. This is a reservation problem, not context in use.`
     }
@@ -286,11 +294,21 @@ export const planContext = (
   // room holds, so the answer's reserve and the prompt budget stay non-negative
   // when a budget is larger than the window can carry.
   const reservedThinking = Math.min(thinking, Math.max(0, room))
-  // The answer's reservation is what configuration asks for, held to the sensible share
-  // of the window and the room that exists beside the smallest usable prompt. An answer
-  // that cannot fit is reported as a reservation problem naming the setting; it is never
-  // silently read as context in use, and the prompt budget is never starved to nothing.
-  const effective = Math.min(wanted, Math.floor(window * OUTPUT_RESERVE_SHARE), Math.max(0, room - reservedThinking))
+  // The answer's reservation is what configuration asks for. An explicit configured figure is
+  // respected up to the room beside the smallest usable prompt and the provider's stated output
+  // allowance — never held to an artificial percentage share. Only an automatic reservation is
+  // held to the sensible share of the window, so an assumed default cannot starve the prompt.
+  // An answer that cannot fit is reported as the genuine capacity limitation naming the setting;
+  // the configured value is never silently reduced, and the prompt budget is never starved to nothing.
+  const explicitReservation = configured > 0 && policy.outputAllowanceExplicit === true
+  const providerOutput = policy.providerOutputTokens !== undefined && Number.isFinite(policy.providerOutputTokens) && policy.providerOutputTokens > 0
+    ? Math.floor(policy.providerOutputTokens)
+    : undefined
+  const besideRoom = Math.max(0, room - reservedThinking)
+  const reserveCeiling = explicitReservation
+    ? Math.min(providerOutput ?? Number.POSITIVE_INFINITY, besideRoom)
+    : Math.min(Math.floor(window * OUTPUT_RESERVE_SHARE), besideRoom)
+  const effective = Math.min(wanted, reserveCeiling)
   const limit = window - margin - reservedThinking - effective
   return {
     window,
@@ -314,7 +332,8 @@ export const planContext = (
       setting: OUTPUT_TOKENS_SETTING,
       configured,
       effective,
-      cannotFit: configured > 0 && configured > room - reservedThinking
+      cannotFit: configured > 0 && configured > besideRoom,
+      explicit: explicitReservation
     }
   }
 }
@@ -564,6 +583,8 @@ export interface ContextUsage {
   margin?: number
   reasoningTokens?: number
   outputTokens?: number
+  /** Whether the configured answer maximum came from the operator's explicit setting value rather than an automatic calculation. */
+  outputAllowanceExplicit?: boolean
   /** Prompt tokens still available inside the planning budget. */
   headroomTokens?: number
   /** Prompt tokens as a share of physical capacity, with the capacity as its explicit denominator. */
@@ -597,6 +618,7 @@ export const usageForDisplay = (entry: ContextDiagnostics): ContextUsage => ({
   margin: entry.margin,
   reasoningTokens: entry.reasoningTokens,
   outputTokens: entry.effectiveOutputTokens,
+  outputAllowanceExplicit: entry.outputAllowanceExplicit,
   headroomTokens: Math.max(0, entry.promptBudget - entry.estimatedPromptTokens),
   physicalUtilizationPercent: entry.capacity.tokens > 0 ? Math.round((entry.estimatedPromptTokens / entry.capacity.tokens) * 1000) / 10 : 0
 })

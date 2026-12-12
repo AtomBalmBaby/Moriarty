@@ -587,7 +587,8 @@ test("no limits never stop a request, and invalid values fall back without clamp
   assert.strictEqual(free.exceeded(), undefined)
   assert.deepStrictEqual(
     generationLimitsFrom({ durationSeconds: Number.NaN, noProgressSeconds: 99_999, outputTokens: -5 }),
-    { maxDurationSeconds: 900, noProgressSeconds: 99_999, maxOutputTokens: 6144 }
+    { maxDurationSeconds: 900, noProgressSeconds: 99_999, maxOutputTokens: 6144, outputAllowanceExplicit: false },
+    "a mistyped figure falls back to Auto, and Auto is an automatic calculation, not an explicit reservation"
   )
 })
 
@@ -601,6 +602,11 @@ test("each inference request is capped at 6144 output tokens by default, and a u
   assert.strictEqual(
     generationLimitsFrom({ durationSeconds: 900, noProgressSeconds: 300, outputTokens: 4096 }).maxOutputTokens,
     4096
+  )
+  assert.strictEqual(
+    generationLimitsFrom({ durationSeconds: 900, noProgressSeconds: 300, outputTokens: 4096 }).outputAllowanceExplicit,
+    true,
+    "the user's own cap is the operator's explicit reservation"
   )
   assert.strictEqual(
     generationLimitsFrom({ durationSeconds: 900, noProgressSeconds: 300, outputTokens: 0 }).maxOutputTokens,
