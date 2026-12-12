@@ -678,6 +678,15 @@ export interface ToolSpec {
    * alone, when that fingerprint names exactly one current file it may use.
    */
   hashAddressable?: boolean
+  /**
+   * The tool's maker wrote its own authoritative contract for this public
+   * name: description, guidance, parameters and schema. The bundled
+   * instruction catalog entry under the same name is a different contract
+   * (the legacy `git` form, for example) and is not applied over this one,
+   * so what the maker chose is what the provider receives. Tools that
+   * spread a catalog entry leave this unset.
+   */
+  ownContract?: boolean
 }
 
 /**

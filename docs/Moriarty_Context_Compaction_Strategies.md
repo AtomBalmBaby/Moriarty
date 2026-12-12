@@ -63,24 +63,34 @@ apart from the one documented shape addition (`targetPercent` carried by the set
 Existing settings are reused; nothing new replaces them:
 
 - `twinny.chatContextAutoPruning` — whether proactive automatic compaction runs (unchanged meaning).
-- `twinny.chatContextMaxUtilization` — the compaction trigger, percent of the planning budget (default 80).
+- `twinny.chatContextMaxUtilization` — the compaction trigger, a percent of the model's context capacity
+  itself (default 80, range 0–100, whole steps). The percent references the capacity resolved by the
+  existing capacity resolution mechanism, never a reduced planning budget or admission limit.
 - `twinny.chatContextPruneStrategy` — the strategy selector (enum extended with `aggressive`; default `two-tier`).
-- `twinny.chatContextCompactionTarget` — **new**: post-compaction target utilization in percent (default 40,
-  range 10–75, step 5), read by strategies that use a target (currently `aggressive`).
-- `twinny.chatContextHysteresisPoints` — unchanged; read by the two-tier control group.
+- `twinny.chatContextCompactionTarget` — post-compaction target utilization in percent (default 40,
+  range 0–100, whole steps), read by strategies that use a target (currently `aggressive`). Low targets
+  are permitted without any arbitrary minimum utilization requirement.
+- `twinny.chatContextHysteresisPoints` — registered in `package.json` (default 5, range 0–100); read by the
+  two-tier control group. `0` is valid: compaction may stop at the trigger itself; no gap is mandatory.
+- `twinny.chatContextEstimationMarginPercent` — **new**: the discretionary estimation safety margin held
+  back from the capacity (default 10, range 0–100). `0` is valid where the operator asks for no buffer.
+  An invalid value is reported by name and the documented default is used; it is never silently applied.
 
 The chat settings interface (`src/webview/agent-settings.tsx`) shows a strategy selector and, per selected
 strategy, only its relevant parameters: the trigger always; hysteresis for the control-group strategies;
 the target for `aggressive`.
 
-Validation (`validateProjectorSettings`, `src/extension/context/settings.ts`):
+Validation (`validateProjectorSettings`, `src/extension/context/settings.ts`) refuses only structurally
+invalid values — non-integers, values outside 0–100, unknown strategy ids:
 
-- The target must be meaningfully below the trigger (at least `MIN_TARGET_GAP_POINTS` below), whole
-  percent in steps of 5, inside `TARGET_RANGE`. Invalid combinations are **refused with a reported
-  problem**, never silently replaced; the projection then does not act on a target it cannot use.
+- The trigger, the target and the hysteresis are whole percents in 0–100. Unconventional but meaningful
+  combinations (a target close to or above the trigger, zero hysteresis, a 98% or 100% trigger) are
+  accepted; no mandatory gap between trigger and target remains.
 - A parameter the selected strategy does not read is never a problem for that strategy (e.g. an
   out-of-range target does not block `two-tier`).
-- An unknown strategy id is refused.
+- Invalid values are **refused with a reported problem**, never silently replaced; the projection then does
+  not act on a value it cannot use. Problematic-but-valid configurations are explained through the
+  setting descriptions and the diagnostics, not overridden.
 
 Strategy and parameter changes take effect at the next safe context-planning boundary: the host re-reads
 the configuration at each planning boundary, so a changed value arrives without an operation restart,
@@ -89,12 +99,12 @@ are preserved (the settings reader keeps its existing precedence; only the key s
 
 ## 4. Trigger and target semantics (exact)
 
-- **Trigger**: `tokensBefore >= floor(planningBudget * thresholdPercent / 100)`, where `planningBudget` is
-  the effective prompt budget after reservations and margin — not the physical capacity. Crossing is
-  computed per request before projection.
+- **Trigger**: `tokensBefore >= floor(capacity * thresholdPercent / 100)`, where `capacity` is the resolved
+  authoritative context capacity — not the reduced planning budget. Crossing is computed per request
+  before projection.
 - **Target**: where a phase stops reclaiming after crossing.
-  - `two-tier` / `stale-first`: the hysteresis target `floor(planningBudget * (thresholdPercent - hysteresisPoints) / 100)`.
-  - `aggressive`: `floor(planningBudget * targetPercent / 100)`; an absent configured target takes the
+  - `two-tier` / `stale-first`: the hysteresis target `floor(capacity * (thresholdPercent - hysteresisPoints) / 100)`.
+  - `aggressive`: `floor(capacity * targetPercent / 100)`; an absent configured target takes the
     documented default (40).
 - The target is a **goal, not permission to discard protected content**. Protected segments are never
   selected. When the target cannot be reached, the projection reports the actual achievable utilization
@@ -107,15 +117,18 @@ are preserved (the settings reader keeps its existing precedence; only the key s
   full-context reconstruction is introduced: forced compaction still runs through the existing projector
   and result-slot trimming.
 - **Admission is separate from compaction policy.** `ContextPlan` carries a distinct `admissionLimit`:
-  the effective planning capacity after the reasoning reservation, output reservation and estimation
-  margin. It decides whether an inference request may proceed. The `threshold` is the policy trigger at
-  `floor(admissionLimit * DEFAULT_TRIGGER_SHARE)` (0.8) and the `target` sits below it; neither is ever
-  used as a refusal boundary. A request that stays above the trigger after all permissible pruning is
-  therefore still admitted while it fits the admission limit. Reservations, safety margin and
-  protected-content guarantees are unchanged by this separation.
-- **Consequence for reported figures.** `thresholdUtilizationPercent` now uses the trigger as its
-  denominator rather than the admission limit, so the percentage operators see moves down at the same
-  capacity. That is the intended reading: the trigger is policy, the limit is capacity.
+  the capacity left after the configured reasoning reservation, output reservation and estimation margin.
+  It decides whether an inference request may proceed — a capacity figure, never another discretionary
+  policy. The configured `threshold` and `target` are percents of the capacity itself and are never used
+  as refusal boundaries. A request that stays above the trigger after all permissible pruning is still
+  admitted while it fits the admission limit.
+- **No compounded utilization percentages.** Utilization is prompt tokens over the physical context
+  capacity — the consistent denominator. Trigger and target are reported as token figures against that
+  capacity, and the admission boundary is its own token figure. The former `thresholdUtilizationPercent`
+  and `admissionUtilizationPercent` are removed rather than recomputed against a reduced denominator.
+- **The artificial output-reserve share cap is gone.** The configured answer reservation
+  (`twinny.chatInferenceMaxOutputTokens`) is honoured as asked up to the room beside the smallest usable
+  prompt; a configured answer that cannot fit is reported as a reservation problem naming the setting.
 
 ## 5. Diagnostic fields and measurement sources
 
@@ -128,25 +141,26 @@ complete; accumulated history is never repeatedly re-serialized.
 
 ### Normal status line (`formatContextStats`)
 
-Provider and model; physical context capacity **with its discovery source**; effective planning budget;
-reasoning and output reservations; safety margin; current prompt token count with **estimated vs
-provider-counted** marking; physical and effective-budget utilization each with an explicit denominator;
-available prompt headroom; active strategy; trigger and target as percentages **and** tokens.
+Provider and model; physical context capacity **with its discovery source**; the planning budget with its
+  explicit reasoning, output and margin reservations; current prompt token count with **estimated vs
+  provider-counted** marking; utilization against the context capacity (the consistent denominator); the
+  admission boundary as a token figure; available prompt headroom; active strategy; trigger and target as
+  percentages **and** tokens.
 
-The **hard admission boundary** is reported as its own figure (`admissionLimitTokens`) with its own utilization
-(`admissionUtilizationPercent`) and its own denominator. Four figures are therefore never presented as
-interchangeable percentages:
+The **hard admission boundary** is reported as its own token figure (`admissionLimitTokens`). Utilization
+percentages consistently use the physical context capacity as their denominator; the planning budget, the
+admission boundary and the trigger are distinct token figures and are never presented as interchangeable
+percentages:
 
-| Figure | What it describes | Denominator |
+| Figure | What it describes | Unit |
 |---|---|---|
-| Physical utilization | how much of the window the prompt takes | physical capacity |
-| Effective-budget utilization | how much of the planning budget the prompt takes | planning budget |
-| Admission utilization | whether a request may proceed at all | `admissionLimit` |
-| Trigger / target | when pruning begins, where it aims to stop | policy trigger / target |
+| Physical utilization | how much of the window the prompt takes | percent of the capacity |
+| Planning budget | prompt room left after the configured reservations | tokens |
+| Admission boundary | whether a request may proceed at all | tokens |
+| Trigger / target | when pruning begins, where it aims to stop | tokens (configured percents of the capacity) |
 
-The planning budget, the admission boundary and the trigger are distinct values; the trigger sits below the
-admission limit, so a request that stays above the trigger after all permissible pruning is still admitted while it
-fits inside the admission limit.
+The planning budget, the admission boundary and the trigger are distinct values; a request that stays above
+the trigger after all permissible pruning is still admitted while it fits inside the admission limit.
 
 ### Compaction decision record (`formatCompactionDecision`)
 
@@ -183,8 +197,8 @@ and the UI branch was not modified.
 ## 6. Experimental comparison procedure
 
 `src/test/standalone/context-strategies.standalone.ts` establishes a deterministic workload exercised by
-both strategies against identical input: a fixed synthetic window (100,000-token plan), one user
-instruction, three stale bodies, two current bodies and a favourite body sized to cross the 80% trigger.
+both strategies against identical input: a fixed synthetic window (100,000-token capacity), one user
+  instruction, three stale bodies, two current bodies and a favourite body sized to cross the 80% trigger
 The measurement loop replays identical segments through `project()` under each strategy and records:
 number of compactions, tokens reclaimed per compaction, peak and average prompt sizes, remaining usable
 context, serialized-prefix preservation (kept protected bodies and their order), evidence retrieval
@@ -466,3 +480,51 @@ Not merged into `week50`.
   cumulative diagnostics now make measurable per operation.
 - The UI overhaul consumes these typed records in a future framework task; no visualization widget was
   built here, and the UI branch was untouched.
+
+## 10. Context policy consolidation (`feature/context-policy-consolidation`)
+
+This branch consolidates context management into one authoritative policy. The sections above were
+updated to match; this section records the decisions and the verification.
+
+- **One authoritative capacity.** The resolved `ContextCapacity.tokens` (existing `resolveCapacity`)
+  mechanism) is the only denominator for user-configured utilization percentages. Trigger and target
+  are `floor(capacity * percent / 100)`: at a 524,288-token capacity a 90% trigger is 471,859 tokens,
+  a 40% target is 209,715 tokens and a 98% trigger is 513,802 tokens. No configured percent is
+  computed against a reduced planning budget or admission limit.
+- **Compounded percentages removed.** `thresholdUtilizationPercent` and `admissionUtilizationPercent`
+  are gone from diagnostics and display state; prompt utilization is the single figure against
+  physical capacity. The planning budget and admission boundary remain reported as their own token
+  figures. The per-request performance record measures utilization against capacity
+  (`capacityUtilizationPercent` / `capacityTokens`).
+- **User configuration authority.** Trigger and target accept any whole percent 0–100; the mandatory
+  `MIN_TARGET_GAP_POINTS` gap and the step-5 restrictions are removed. Hysteresis is registered in
+  `package.json` (`twinny.chatContextHysteresisPoints`, default 5; `0` valid). New
+  `twinny.chatContextEstimationMarginPercent` (default 10, range 0–100) makes the discretionary
+  estimation margin explicit; `0` is valid and an invalid value is reported by name with the
+  documented default used. The artificial 25% output-reserve share now shapes only the default reply
+  room; a configured `twinny.chatInferenceMaxOutputTokens` is honoured as asked up to the room beside
+  the smallest usable prompt and reported as a reservation problem when it cannot fit.
+- **Single compaction authority.** The selected strategy decides when and how context is compacted;
+  the planner computes the configured trigger/target against the capacity and the loop's fallback
+  trimming stops at the strategy's target. Capacity validation (`admissionLimit`) checks whether a
+  request can actually fit beside the configured reservations; it introduces no further policy and
+  never silently reduces a configured threshold. Provider-specific capacity requirements stay
+  distinct from discretionary reservations.
+- **Best-effort compaction and recoverable overflow.** The configured target is a requested objective:
+  when essential context prevents it, the projection achieves the lowest valid utilization and
+  reports `targetAchieved: false` with the reason. Overflow is reported as a genuine capacity
+  limitation naming the capacity, the configured reservations and the prompt room left; a request
+  known to exceed capacity is never resubmitted, configuration is never silently changed, and
+  protected content and recorded evidence are preserved.
+- **Regression coverage.** New `context-policy.standalone.ts` (10 tests): 64K/256K/512K capacities,
+  direct percentage math including the 524,288 worked example, 98% and 100% triggers, low and
+  unachievable targets, zero discretionary reserves, an initial prompt over physical capacity,
+  recoverable overflow at the loop, all three strategies, `package.json` registration and live
+  configuration persistence. Existing suites were updated where the documented policy intentionally
+  changed; no integrity assertion was weakened.
+- **Verification.** `npx tsc -p . --noEmit` exit 0; `npx eslint src --quiet` exit 0; `npm run
+  build-tests` and `npm run build` exit 0; `npm run test:sqlite` exit 0 — **1691 passing / 0 failing
+  / 9 skipped** (the integrated baseline of 1681 passing plus these 10). `git --no-pager diff
+  --check` clean.
+
+Not merged into `week50`.

@@ -275,12 +275,12 @@ test("the setting resolves against the budget, and the server's own limit stays 
 {
   assert.deepStrictEqual(
     generationLimitsFrom({ durationSeconds: 900, noProgressSeconds: 300, outputTokens: "auto" }, 4096),
-    { maxDurationSeconds: 900, noProgressSeconds: 300, maxOutputTokens: 4096 },
-    "Auto matches the reasoning budget"
+    { maxDurationSeconds: 900, noProgressSeconds: 300, maxOutputTokens: 4096, outputAllowanceExplicit: false },
+    "Auto matches the reasoning budget, and is an automatic calculation, not the operator's explicit figure"
   )
   assert.deepStrictEqual(
     generationLimitsFrom({ ...GENERATION_LIMIT_DEFAULTS, outputTokens: "auto" }),
-    { maxDurationSeconds: 900, noProgressSeconds: 300, maxOutputTokens: DEFAULT_OUTPUT_ALLOWANCE_TOKENS },
+    { maxDurationSeconds: 900, noProgressSeconds: 300, maxOutputTokens: DEFAULT_OUTPUT_ALLOWANCE_TOKENS, outputAllowanceExplicit: false },
     "Auto with no budget is the default, as before"
   )
   assert.strictEqual(
@@ -289,9 +289,24 @@ test("the setting resolves against the budget, and the server's own limit stays 
     "an explicit allowance is never widened by the budget"
   )
   assert.strictEqual(
+    generationLimitsFrom({ durationSeconds: 900, noProgressSeconds: 300, outputTokens: 2048 }, 65536).outputAllowanceExplicit,
+    true,
+    "a positive whole number is the operator's explicit reservation"
+  )
+  assert.strictEqual(
+    generationLimitsFrom({ durationSeconds: 900, noProgressSeconds: 300, outputTokens: "1234" }, undefined).outputAllowanceExplicit,
+    true,
+    "a numeric string setting is explicit too"
+  )
+  assert.strictEqual(
     generationLimitsFrom({ durationSeconds: 900, noProgressSeconds: 300, outputTokens: 0 }, 4096).maxOutputTokens,
     0,
     "zero keeps the server's own limit"
+  )
+  assert.strictEqual(
+    generationLimitsFrom({ durationSeconds: 900, noProgressSeconds: 300, outputTokens: 0 }, 4096).outputAllowanceExplicit,
+    false,
+    "zero asks for no reservation, so its planning is automatic"
   )
 })
 

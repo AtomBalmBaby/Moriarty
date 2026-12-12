@@ -9,6 +9,7 @@
  * (see `view.ts`). Every result is capped, and says so, because a small
  * model's context fills after a couple of whole files.
  */
+import { logger } from "../../common/logger"
 import type { AuthorizationSnapshot, BatchId,EngineExecutionRecord, ExecutionId, InvocationId, ManagedCommandConfig, ManagedCommandScope, SessionId } from "../../common/managed-command-contract"
 import type { CaptureMode, ToolResultIntegrity, ToolResultSeverity } from "../../common/types"
 import { BatchCoordinator } from "../command/batch-coordinator"
@@ -1649,6 +1650,23 @@ const mcpTool = (spec: McpToolSpec, sink: McpSink): Tool => ({
 const PLACE_ARGUMENTS = ["path", "from", "to"]
 
 /**
+ * The repository inspection tool under the public name `git`: the
+ * hierarchical implementation when the opt-in setting is on, the original
+ * otherwise. Recorded at debug level, so the effective setting, the chosen
+ * implementation and the advertised contract are visible at registration.
+ */
+const resolveGitTool = (view: WorkspaceView, extras: ToolExtras): Tool | undefined =>
+{
+  if (extras.git === false || !insideGitRepository(view.root)) return undefined
+  const hierarchical = extras.hierarchicalToolsEnabled === true
+  const tool = hierarchical
+    ? gitV2(view, { ...(extras.gitOptions ?? {}), access: extras.access })
+    : git(view, { ...(extras.gitOptions ?? {}), access: extras.access })
+  logger.debug(`[HierarchicalTools] moriarty.hierarchicalToolsEnabled=${hierarchical} implementation=${hierarchical ? "hierarchical" : "legacy"} git contract=${tool.name}(${tool.parameters.map((parameter) => parameter.name).join(", ")})`)
+  return tool
+}
+
+/**
  * The reading tools, plus `search_code`, the editor's tools, `create_file`,
  * `edit_lines` and its kin, and `run_command`, when there is an index to search, an
  * editor to ask, somewhere for edits to go and a terminal to run in.
@@ -1688,6 +1706,7 @@ export const workspaceTools = (
   const resolveFor = (tool: string, kind: "read" | "write", operation?: WriteOperation) =>
     (args: ToolArguments, context?: ToolContext): Promise<ResolvedTarget> =>
       resolveSourceTarget(resolverOptions, { tool, args, kind, operation, signal: context?.signal })
+  const gitTool = resolveGitTool(view, extras)
   const tools = [
     ...(codeSearch ? [searchCode(view, codeSearch)] : []),
     ...(editor ? [editorContext(view, editor)] : []),
@@ -1698,7 +1717,7 @@ export const workspaceTools = (
     grep(view),
     findSymbol(view),
     ...(editor ? [goToDefinition(view, editor), findReferences(view, editor), diagnostics(view, editor)] : []),
-    ...(extras.git !== false && insideGitRepository(view.root) ? [extras.hierarchicalToolsEnabled ? gitV2(view, { ...(extras.gitOptions ?? {}), access: extras.access }) : git(view, { ...(extras.gitOptions ?? {}), access: extras.access })] : [])
+    ...(gitTool ? [gitTool] : [])
   ]
   if (edits && extras.legacyEditFile) tools.push(editFile(view, edits))
   if (edits) tools.push(createFile(view, edits))

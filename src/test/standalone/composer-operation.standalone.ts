@@ -1411,7 +1411,6 @@ test("the composer row renders the projector's counters as estimates, not as mem
     thresholdPercent: 80,
     projectedThreshold: 2400,
     utilizationPercent: 61,
-    thresholdUtilizationPercent: 83.3,
     pruningEnabled: true,
     projectionReason: "crossed the 80% threshold",
     reason: "still over budget after trimming",

@@ -9,7 +9,6 @@ import { test } from "node:test"
 
 import { project, type ProjectedSegment, type ProjectorSettings } from "../../extension/context/projector"
 import {
-  MIN_TARGET_GAP_POINTS,
   PROJECTOR_SETTING_KEYS,
   readProjectorSettings,
   TARGET_RANGE,
@@ -68,20 +67,20 @@ const readerOf = (values: Record<string, unknown>) => <T,>(key: string, fallback
 
 /**
  * The deterministic workload both strategies see identically: a user instruction, three stale bodies, two current
- * bodies and a favourite body sized so the request crosses the 80% trigger of a 100,000-token window. The control
- * group stops at its 75% hysteresis target after one stale body; aggressive reclaims down to its 40% target.
+ * bodies and a favourite body sized so the request crosses the 80% trigger of the 100,000-token context capacity.
+ * The control group stops at its 75% hysteresis target after one stale body; aggressive reclaims down to its 40% target.
  */
-const workload = (): ProjectedSegment[] => {
-  const budget = planContext(100_000).limit
-  const charsFor = (fraction: number) => Math.floor(budget * fraction * DEFAULT_CHARS_PER_TOKEN)
+const workload = (): ProjectedSegment[] =>
+{
+  const charsOf = (tokens: number) => Math.round(tokens * DEFAULT_CHARS_PER_TOKEN)
   return [
-    given("u", "user_instruction", charsFor(0.01), { ageOrder: 1 }),
-    given("s1", "evidence_projection", charsFor(0.08), { ageOrder: 2, validity: "stale", observationId: "11111111-1111-4111-8111-111111111111", retrievable: true }),
-    given("s2", "evidence_projection", charsFor(0.08), { ageOrder: 3, validity: "stale", observationId: "22222222-2222-4222-8222-222222222222", retrievable: true }),
-    given("s3", "evidence_projection", charsFor(0.08), { ageOrder: 4, validity: "stale", observationId: "33333333-3333-4333-8333-333333333333", retrievable: true }),
-    given("v1", "evidence_projection", charsFor(0.26), { ageOrder: 5, validity: "current", observationId: "44444444-4444-4444-8444-444444444444", retrievable: true }),
-    given("v2", "evidence_projection", charsFor(0.15), { ageOrder: 6, validity: "current", observationId: "55555555-5555-4555-8555-555555555555", retrievable: true }),
-    given("f", "evidence_projection", charsFor(0.15), { ageOrder: 7, validity: "current", favourite: true, observationId: "66666666-6666-4666-8666-666666666666", retrievable: true })
+    given("u", "user_instruction", charsOf(2_000), { ageOrder: 1 }),
+    given("s1", "evidence_projection", charsOf(8_000), { ageOrder: 2, validity: "stale", observationId: "11111111-1111-4111-8111-111111111111", retrievable: true }),
+    given("s2", "evidence_projection", charsOf(8_000), { ageOrder: 3, validity: "stale", observationId: "22222222-2222-4222-8222-422222222222", retrievable: true }),
+    given("s3", "evidence_projection", charsOf(8_000), { ageOrder: 4, validity: "stale", observationId: "33333333-3333-4333-8333-333333333333", retrievable: true }),
+    given("v1", "evidence_projection", charsOf(28_000), { ageOrder: 5, validity: "current", observationId: "44444444-4444-4444-8444-444444444444", retrievable: true }),
+    given("v2", "evidence_projection", charsOf(14_000), { ageOrder: 6, validity: "current", observationId: "55555555-5555-5555-8555-555555555555", retrievable: true }),
+    given("f", "evidence_projection", charsOf(14_000), { ageOrder: 7, validity: "current", favourite: true, observationId: "66666666-6666-6666-8666-666666666666", retrievable: true })
   ]
 }
 
@@ -104,11 +103,11 @@ test("the framework resolves the selectable strategies and refuses everything el
 test("aggressive reclaims a substantially larger amount than two-tier on identical input", () => 
 {
   const input = workload()
-  const budget = planContext(100_000).limit
+  const trigger = Math.floor((100_000 * settings().thresholdPercent) / 100)
   const twoTier = project(input, settings({ strategy: "two-tier" }), optionsFor(100_000))
   const aggressive = project(input, settings({ strategy: "aggressive", targetPercent: 40 }), optionsFor(100_000))
 
-  assert.ok(twoTier.tokensBefore >= Math.floor((budget * 80) / 100), `the workload crosses the trigger: ${twoTier.tokensBefore} of ${budget}`)
+  assert.ok(twoTier.tokensBefore >= trigger, `the workload crosses the trigger: ${twoTier.tokensBefore} of the 100,000-token capacity`)
   assert.ok(aggressive.tokensAfter < twoTier.tokensAfter, `aggressive leaves less behind: ${aggressive.tokensAfter} vs ${twoTier.tokensAfter}`)
   const twoTierReclaimed = twoTier.tokensBefore - twoTier.tokensAfter
   const aggressiveReclaimed = aggressive.tokensBefore - aggressive.tokensAfter
@@ -184,12 +183,11 @@ test("the deterministic workload compares compaction counts, peak sizes and rema
 
 test("protected content above the target is reported as a shortfall, never discarded", () => 
 {
-  const budget = planContext(100_000).limit
-  const charsFor = (fraction: number) => Math.floor(budget * fraction * DEFAULT_CHARS_PER_TOKEN)
-  // A protected user instruction plus a stale body cross the trigger, and the instruction alone comes to rest
-  // above the 40% target.
+  // A protected user instruction plus a stale body cross the 80% trigger of the 100,000-token
+  // capacity, and the instruction alone comes to rest above the 40% target.
+  const charsOf = (tokens: number) => Math.round(tokens * DEFAULT_CHARS_PER_TOKEN)
   const result = project(
-    [given("u", "user_instruction", charsFor(0.75), { ageOrder: 1 }), given("s", "evidence_projection", charsFor(0.10), { ageOrder: 2, validity: "stale", retrievable: true })],
+    [given("u", "user_instruction", charsOf(70_000), { ageOrder: 1 }), given("s", "evidence_projection", charsOf(12_000), { ageOrder: 2, validity: "stale", retrievable: true })],
     settings({ strategy: "aggressive", targetPercent: 40 }),
     optionsFor(100_000)
   )
@@ -201,18 +199,20 @@ test("protected content above the target is reported as a shortfall, never disca
   assert.strictEqual(result.problems.length, 0, "this is a shortfall report, not a capacity failure")
 })
 
-test("invalid trigger/target combinations are refused, not silently replaced", () => 
+test("structurally valid percent combinations are accepted; only unusable values are refused", () =>
 {
-  const tooClose = settings({ strategy: "aggressive", thresholdPercent: 40, targetPercent: 40 - MIN_TARGET_GAP_POINTS + 5 })
-  assert.ok(validateProjectorSettings(tooClose).some((problem) => problem.includes("not meaningfully below")), validateProjectorSettings(tooClose).join("; "))
-  const refused = project([given("u", "user_instruction", 3_300), given("s", "evidence_projection", 6_600, { validity: "stale" })], tooClose, optionsFor(10_000))
-  assert.ok(refused.problems.length > 0, "the projection does not act on a target it cannot use")
-  assert.strictEqual(refused.removedStale + refused.removedValid + refused.compactedFavourites, 0)
+  // A target close to, or above, the trigger is an unconventional preference, not a structural invalidity.
+  assert.deepStrictEqual(validateProjectorSettings(settings({ strategy: "aggressive", thresholdPercent: 40, targetPercent: 35 })), [], "a target below the trigger needs no mandatory gap")
+  assert.deepStrictEqual(validateProjectorSettings(settings({ strategy: "aggressive", thresholdPercent: 40, targetPercent: 98 })), [], "a target above the trigger is structurally valid")
+  // A whole percent up to 100 is structurally valid for the trigger, and zero hysteresis is valid.
+  assert.deepStrictEqual(validateProjectorSettings(settings({ thresholdPercent: 98 })), [])
+  assert.deepStrictEqual(validateProjectorSettings(settings({ thresholdPercent: 100 })), [])
+  assert.deepStrictEqual(validateProjectorSettings(settings({ hysteresisPoints: 0 })), [], "no mandatory hysteresis gap")
 
   const outOfRange = settings({ strategy: "aggressive", targetPercent: TARGET_RANGE.max + 5 })
   assert.ok(validateProjectorSettings(outOfRange).some((problem) => problem.includes("outside")), "a target above the range is reported")
-  const wrongStep = settings({ strategy: "aggressive", targetPercent: 42 })
-  assert.ok(validateProjectorSettings(wrongStep).some((problem) => problem.includes("steps of")), "a target the control cannot give is reported")
+  const aboveTrigger = settings({ thresholdPercent: 101 })
+  assert.ok(validateProjectorSettings(aboveTrigger).some((problem) => problem.includes("outside")), "a trigger above 100 is reported")
 
   // A target that two-tier does not read must not block two-tier.
   assert.deepStrictEqual(validateProjectorSettings(settings({ strategy: "two-tier", targetPercent: 999 })), [], "an irrelevant parameter is not a problem for two-tier")
@@ -257,10 +257,10 @@ test("the accumulator keeps accurate cumulative statistics with weighted through
     staleRemoved: 1, validRemoved: 1, favouritesCompacted: 0, protectedRetained: 2,
     durationMs: 15, targetAchieved: false, shortfallReason: "protected content"
   })
-  diagnostics.recordRequestPerformance({ requestId: "r1", step: 1, promptTokens: 1000, promptTokensSource: "provider", cachedPromptTokens: 800, processedPromptTokens: 200, prefillMs: 100, outputTokens: 100, totalMs: 500, generationMs: 400, budgetUtilizationPercent: 60 })
-  diagnostics.recordRequestPerformance({ requestId: "r2", step: 2, promptTokens: 1200, promptTokensSource: "provider", cachedPromptTokens: 1000, processedPromptTokens: 200, prefillMs: 300, outputTokens: 300, totalMs: 900, generationMs: 600, budgetUtilizationPercent: 80 })
+  diagnostics.recordRequestPerformance({ requestId: "r1", step: 1, promptTokens: 1000, promptTokensSource: "provider", cachedPromptTokens: 800, processedPromptTokens: 200, prefillMs: 100, outputTokens: 100, totalMs: 500, generationMs: 400, capacityUtilizationPercent: 60 })
+  diagnostics.recordRequestPerformance({ requestId: "r2", step: 2, promptTokens: 1200, promptTokensSource: "provider", cachedPromptTokens: 1000, processedPromptTokens: 200, prefillMs: 300, outputTokens: 300, totalMs: 900, generationMs: 600, capacityUtilizationPercent: 80 })
   // A request the provider left silent contributes no fabricated prefill or generation time.
-  diagnostics.recordRequestPerformance({ requestId: "r3", step: 3, promptTokens: 700, promptTokensSource: "host-estimate", budgetUtilizationPercent: 40 })
+  diagnostics.recordRequestPerformance({ requestId: "r3", step: 3, promptTokens: 700, promptTokensSource: "host-estimate", capacityUtilizationPercent: 40 })
   diagnostics.recordToolExecution(120, false)
   diagnostics.recordToolExecution(80, true)
   diagnostics.recordContextRecovery("exhaustion")
@@ -369,7 +369,7 @@ test("the output channel renders the typed records without becoming their source
   })
   assert.match(status, /^\[Context\] test-model · capacity 262,144 \(server-confirmed\)/)
   assert.match(status, /planning budget 170,394 · reasoning 0 · output 2,048 · margin 26,214/)
-  assert.match(status, /prompt used 64,894 \(server counted\) · 38\.1% of planning budget · 24\.8% of physical capacity/)
+  assert.match(status, /prompt used 64,894 \(server counted\) · 24\.8% of the context capacity/)
   assert.match(status, /headroom 105,500 · strategy aggressive · trigger 80% \(136,315 tokens\) · target 40% \(68,158 tokens\)/)
 })
 

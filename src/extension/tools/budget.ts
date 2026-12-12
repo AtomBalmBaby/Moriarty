@@ -27,13 +27,31 @@ export const SUPPORTED_CONTEXT_TOKENS = 65_536
 /** Planned for when no server confirms a model's context and the user has not set one. */
 export const FALLBACK_CONTEXT_TOKENS = SUPPORTED_CONTEXT_TOKENS
 
-/** The share of a window held back against token-estimation error (design §8's buffer). */
+/** The share of a window held back against token-estimation error (design §8's buffer), when no configured margin says otherwise. */
 export const ESTIMATION_MARGIN_SHARE = 0.1
 
-/** The most of a window the reply may take, so a large output setting cannot starve the prompt. */
-export const OUTPUT_RESERVE_SHARE = 0.25
+/** The setting that asks for the estimation safety margin explicitly, as a whole percent of the context capacity. `0` is valid where the operator asks for no buffer. */
+export const ESTIMATION_MARGIN_PERCENT_SETTING = "chatContextEstimationMarginPercent"
+export const DEFAULT_ESTIMATION_MARGIN_PERCENT = 10
+export const ESTIMATION_MARGIN_RANGE = { min: 0, max: 100 }
+
+/** The configured estimation margin as a whole percent, or the documented default when the value is not one. The problem names what was rejected; nothing is silently replaced. */
+export const resolveEstimationMarginPercent = (value: unknown): { percent: number; problem?: string } =>
+{
+  if (value === undefined || value === null) return { percent: DEFAULT_ESTIMATION_MARGIN_PERCENT }
+  if (typeof value !== "number" || !Number.isInteger(value) || value < ESTIMATION_MARGIN_RANGE.min || value > ESTIMATION_MARGIN_RANGE.max)
+  {
+    return {
+      percent: DEFAULT_ESTIMATION_MARGIN_PERCENT,
+      problem: `twinny.${ESTIMATION_MARGIN_PERCENT_SETTING} is ${String(value)}, not a whole number between ${ESTIMATION_MARGIN_RANGE.min} and ${ESTIMATION_MARGIN_RANGE.max}; the documented default of ${DEFAULT_ESTIMATION_MARGIN_PERCENT}% is used`
+    }
+  }
+  return { percent: value }
+}
 
 /** The smallest prompt budget worth planning for; below it there is nothing to trim into. */
+/** The most of the window an *automatic* reply reservation may take, so an assumed default cannot starve the prompt. An explicit configured reservation is never held to this share: it is respected up to the room beside the smallest usable prompt and the provider's stated output allowance, and an answer that cannot fit there is reported as the genuine capacity limitation. */
+export const OUTPUT_RESERVE_SHARE = 0.25
 export const MINIMUM_PROMPT_TOKENS = 512
 
 /** The room assumed for a reply when the user has asked for none. */
@@ -42,10 +60,10 @@ export const DEFAULT_REPLY_RESERVE_TOKENS = 2048
 /** The setting that asks for the reply's room, named when that room cannot fit. */
 export const OUTPUT_TOKENS_SETTING = "twinny.chatInferenceMaxOutputTokens"
 
-/** The share of the admission limit at which pruning begins, when no configured percent says otherwise. Policy, not capacity. */
+/** The trigger percent pruning begins at when no configured percent says otherwise. A percent of the context capacity itself, not of a reduced budget. Policy, not capacity. */
 export const DEFAULT_TRIGGER_SHARE = 0.8
 
-/** How far below the threshold trimming stops, so it is not needed again a step later. */
+/** Where compaction stops when no strategy resolves a target. A percent of the context capacity itself. */
 export const TRIMMING_TARGET_SHARE = 0.65
 
 export type CapacitySource = "override" | "runtime" | "configured" | "listing" | "fallback" | "unspecified"
@@ -66,6 +84,8 @@ export interface OutputReservation {
   effective: number
   /** Whether the figure asked for can fit beside a usable prompt budget. */
   cannotFit: boolean
+  /** Whether the figure came from the operator's explicit setting value rather than an automatic calculation. An explicit reservation is held only to the room beside the smallest usable prompt and the provider's stated output allowance; an automatic one is held to OUTPUT_RESERVE_SHARE. */
+  explicit: boolean
 }
 
 export interface ContextCapacity {
@@ -105,6 +125,10 @@ export interface ProjectionReport {
   strategy?: string
   /** The effective post-compaction target as a percent of the planning budget, per the resolved strategy. */
   targetPercent?: number
+  /** Whether the compaction came to rest at or under the requested target. */
+  targetAchieved?: boolean
+  /** Why the requested target could not be reached, when it was not. */
+  shortfallReason?: string
   removedStale: number
   removedValid: number
   compactedFavourites: number
@@ -123,6 +147,12 @@ export interface ContextDiagnostics {
     basis?: CapacityBasis;
     advertised?: number;
     slots?: number;
+    /** Provider-stated combined context capacity, when reported separately from usable input. */
+    totalTokens?: number;
+    /** Provider-stated usable prompt allowance, when reported. */
+    promptTokens?: number;
+    /** Provider-stated maximum output allowance, when reported. */
+    outputTokens?: number;
   }
   reserved: number
   margin: number
@@ -130,14 +160,10 @@ export interface ContextDiagnostics {
   estimatedPromptTokens: number
   remainingTokens: number
   utilizationPercent: number
-  /** The budget the projector compares utilization against: the prompt budget, never raw capacity. */
-  threshold: number
-  /** The estimate as a share of that threshold, kept apart from utilization against raw capacity. */
-  thresholdUtilizationPercent: number
+  /** The configured compaction trigger in tokens: a configured percent of the model's context capacity, never of a reduced budget. */
+  threshold: number;
   /** The hard admission boundary as tokens: whether a request may proceed at all. Not the trigger and not the planning budget. */
   admissionLimitTokens?: number
-  /** Utilization against that boundary, kept apart from utilization against capacity and against the trigger. */
-  admissionUtilizationPercent?: number
   projection?: ProjectionReport
   fresh: { total: number; retained: number; cut: number; omitted: number }
   removed: {
@@ -154,6 +180,8 @@ export interface ContextDiagnostics {
   effectiveOutputTokens: number
   /** Whether the configured answer maximum was capped. */
   outputCapped: boolean
+  /** Whether the configured answer maximum came from the operator's explicit setting value rather than an automatic calculation. */
+  outputAllowanceExplicit?: boolean
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
@@ -169,7 +197,7 @@ export interface ContextPlan {
   reasoningTokens: number
   /** Tokens kept for the reply and its thinking together, at least the output cap; capped so `limit` keeps 512 tokens when the window allows. */
   reserved: number
-  /** Tokens held back from the window against estimate error. */
+  /** Tokens held back from the window against estimate error, as the configured estimation margin asks; 0 when the operator asks for none. */
   margin: number
   /**
    * The hard admission boundary: whether an inference request may proceed, derived from the
@@ -179,7 +207,7 @@ export interface ContextPlan {
   admissionLimit: number
   /** Tokens an estimated prompt may take before pruning begins. */
   limit: number
-  /** Where pruning stops, well under the threshold, so it is not needed again a step later. */
+  /** Where compaction stops: the selected strategy's target, a configured percent of the model's context capacity. */
   target: number
   /** Characters one tool result may run to. */
   resultChars: number
@@ -191,7 +219,7 @@ export interface ContextPlan {
   effectiveOutputTokens: number
   /** Whether the configured output maximum was capped. */
   outputCapped: boolean
-  /** The policy trigger pruning begins at: a configured share of the admission limit. Kept apart from the admission boundary so neither is read as the other. */
+  /** The policy trigger pruning begins at: a configured percent of the model's context capacity. Kept apart from the admission boundary so neither is read as the other. */
   threshold: number
   /** The reply's room as its own fact, with the setting that asked for it. */
   reservation: OutputReservation
@@ -199,23 +227,42 @@ export interface ContextPlan {
   refused?: string
 }
 
+/** What the planner is told about policy: the configured percents and the margin share. Absent values take the documented defaults. */
+export interface PlanPolicy
+{
+  /** The estimation safety margin as a share of the context capacity. */
+  marginShare?: number
+  /** The configured compaction trigger, a percent of the context capacity. */
+  thresholdPercent?: number
+  /** The compaction target the selected strategy resolves to, a percent of the context capacity. */
+  targetPercent?: number
+  /** True when the answer reservation came from the operator's explicit setting value: an explicit figure is held only to genuine limitations, an automatic one to OUTPUT_RESERVE_SHARE. */
+  outputAllowanceExplicit?: boolean
+  /** The provider's stated maximum output allowance, when the provider reports one: a verified limitation an explicit reservation is respected up to. */
+  providerOutputTokens?: number
+}
+
 /**
  * How a context of `window` tokens is shared out, given the reasoning allocation
- * the request asks for, the output cap each request sends, and the ratio the
- * estimator learned. The two allocations are kept apart: thinking is reserved on
- * its own and the answer under its own, so neither figure is ever read as the
- * other's, and the prompt budget is what is left of the window once both are
- * held back.
+ * the request asks for, the output cap each request sends, the ratio the estimator
+ * learned, and the configured policy percents. The two allocations are kept apart:
+ * thinking is reserved on its own and the answer under its own, so neither figure is
+ * ever read as the other's, and the prompt budget is what is left of the window once
+ * both are held back. The trigger and target percents are shares of `window` itself,
+ * the authoritative context capacity, so a configured percent names the same tokens
+ * whatever the reservations hold back.
  */
 export const planContext = (
   window: number,
   maxResultChars = 100_000,
   outputTokens = 0,
   charsPerToken = DEFAULT_CHARS_PER_TOKEN,
-  reasoningTokens = 0
+  reasoningTokens = 0,
+  policy: PlanPolicy = {}
 ): ContextPlan =>
 {
-  const margin = Math.floor(window * ESTIMATION_MARGIN_SHARE)
+  const marginShare = policy.marginShare ?? ESTIMATION_MARGIN_SHARE
+  const margin = Math.floor(window * marginShare)
   const configured = Number.isFinite(outputTokens) && outputTokens > 0 ? Math.floor(outputTokens) : 0
   const thinking = Number.isFinite(reasoningTokens) && reasoningTokens > 0 ? Math.floor(reasoningTokens) : 0
   const wanted = configured > 0 ? configured : DEFAULT_REPLY_RESERVE_TOKENS
@@ -238,7 +285,7 @@ export const planContext = (
       configuredOutputTokens: configured,
       effectiveOutputTokens: 0,
       outputCapped: configured > 0,
-      reservation: { setting: OUTPUT_TOKENS_SETTING, configured, effective: 0, cannotFit: true },
+      reservation: { setting: OUTPUT_TOKENS_SETTING, configured, effective: 0, cannotFit: true, explicit: configured > 0 && policy.outputAllowanceExplicit === true },
       refused:
         `${OUTPUT_TOKENS_SETTING} asks ${wanted} tokens for the reply, but a ${window}-token window holds back ${margin} for estimation margin against the ${MINIMUM_PROMPT_TOKENS} its smallest usable prompt needs. The reservation cannot fit; nothing was planned. This is a reservation problem, not context in use.`
     }
@@ -247,7 +294,21 @@ export const planContext = (
   // room holds, so the answer's reserve and the prompt budget stay non-negative
   // when a budget is larger than the window can carry.
   const reservedThinking = Math.min(thinking, Math.max(0, room))
-  const effective = Math.min(wanted, Math.floor(window * OUTPUT_RESERVE_SHARE), Math.max(0, room - reservedThinking))
+  // The answer's reservation is what configuration asks for. An explicit configured figure is
+  // respected up to the room beside the smallest usable prompt and the provider's stated output
+  // allowance — never held to an artificial percentage share. Only an automatic reservation is
+  // held to the sensible share of the window, so an assumed default cannot starve the prompt.
+  // An answer that cannot fit is reported as the genuine capacity limitation naming the setting;
+  // the configured value is never silently reduced, and the prompt budget is never starved to nothing.
+  const explicitReservation = configured > 0 && policy.outputAllowanceExplicit === true
+  const providerOutput = policy.providerOutputTokens !== undefined && Number.isFinite(policy.providerOutputTokens) && policy.providerOutputTokens > 0
+    ? Math.floor(policy.providerOutputTokens)
+    : undefined
+  const besideRoom = Math.max(0, room - reservedThinking)
+  const reserveCeiling = explicitReservation
+    ? Math.min(providerOutput ?? Number.POSITIVE_INFINITY, besideRoom)
+    : Math.min(Math.floor(window * OUTPUT_RESERVE_SHARE), besideRoom)
+  const effective = Math.min(wanted, reserveCeiling)
   const limit = window - margin - reservedThinking - effective
   return {
     window,
@@ -255,11 +316,13 @@ export const planContext = (
     reserved: reservedThinking + effective,
     margin,
     limit,
-    // The trigger is policy, not capacity: it sits below the admission boundary, so a request that stays
-    // above it after all permissible pruning is still admitted while it fits within the admission limit.
+    // The admission boundary is a capacity figure: the request may proceed while it
+    // fits beside the configured reservations. The trigger is policy and sits apart.
     admissionLimit: limit,
-    threshold: Math.floor(limit * DEFAULT_TRIGGER_SHARE),
-    target: Math.floor(limit * TRIMMING_TARGET_SHARE),
+    // The trigger and the target are the configured percents of the model's context
+    // capacity itself, never of this reduced budget.
+    threshold: Math.floor((window * (policy.thresholdPercent ?? DEFAULT_TRIGGER_SHARE * 100)) / 100),
+    target: Math.floor((window * (policy.targetPercent ?? TRIMMING_TARGET_SHARE * 100)) / 100),
     resultChars: clamp(Math.floor(window * charsPerToken * 0.2), 2000, ceiling),
     notesChars: clamp(Math.floor(window * charsPerToken * 0.08), 1200, 6000),
     configuredOutputTokens: configured,
@@ -269,7 +332,8 @@ export const planContext = (
       setting: OUTPUT_TOKENS_SETTING,
       configured,
       effective,
-      cannotFit: configured > 0 && configured > room - reservedThinking
+      cannotFit: configured > 0 && configured > besideRoom,
+      explicit: explicitReservation
     }
   }
 }
@@ -491,15 +555,13 @@ export interface ContextUsage {
   capacity?: number
   /** That capacity after the reply reserve and the estimate margin: what a prompt may take. */
   planningBudget?: number
-  /** The utilization percent the projector was told to prune at, and that percent as tokens of the planning budget. */
+  /** The configured compaction trigger percent, and that percent as tokens of the context capacity. */
   thresholdPercent?: number
   projectedThreshold?: number
-  /** Utilization against the planning capacity, and against the projected threshold: both estimates. */
+  /** Prompt utilization as a share of the physical context capacity; the consistent denominator. */
   utilizationPercent?: number
-  thresholdUtilizationPercent?: number
-  /** The hard admission boundary as tokens, and utilization against it. A capacity figure: it decides whether a request proceeds. */
+  /** The admission boundary as tokens: the capacity left after the configured reservations. It decides whether a request proceeds. */
   admissionLimitTokens?: number
-  admissionUtilizationPercent?: number
   reason?: string
   pruningEnabled?: boolean
   projectionReason?: string
@@ -521,6 +583,8 @@ export interface ContextUsage {
   margin?: number
   reasoningTokens?: number
   outputTokens?: number
+  /** Whether the configured answer maximum came from the operator's explicit setting value rather than an automatic calculation. */
+  outputAllowanceExplicit?: boolean
   /** Prompt tokens still available inside the planning budget. */
   headroomTokens?: number
   /** Prompt tokens as a share of physical capacity, with the capacity as its explicit denominator. */
@@ -539,9 +603,7 @@ export const usageForDisplay = (entry: ContextDiagnostics): ContextUsage => ({
   thresholdPercent: entry.projection?.thresholdPercent ?? 0,
   projectedThreshold: entry.projection?.projectedThreshold ?? entry.threshold,
   utilizationPercent: entry.utilizationPercent,
-  thresholdUtilizationPercent: entry.thresholdUtilizationPercent,
   admissionLimitTokens: entry.admissionLimitTokens ?? 0,
-  admissionUtilizationPercent: entry.admissionUtilizationPercent ?? 0,
   reason: entry.reason,
   pruningEnabled: entry.projection?.enabled ?? false,
   projectionReason: entry.projection?.reason,
@@ -556,6 +618,7 @@ export const usageForDisplay = (entry: ContextDiagnostics): ContextUsage => ({
   margin: entry.margin,
   reasoningTokens: entry.reasoningTokens,
   outputTokens: entry.effectiveOutputTokens,
+  outputAllowanceExplicit: entry.outputAllowanceExplicit,
   headroomTokens: Math.max(0, entry.promptBudget - entry.estimatedPromptTokens),
   physicalUtilizationPercent: entry.capacity.tokens > 0 ? Math.round((entry.estimatedPromptTokens / entry.capacity.tokens) * 1000) / 10 : 0
 })

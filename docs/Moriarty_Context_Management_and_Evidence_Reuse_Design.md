@@ -199,11 +199,11 @@ Default: **all tool results are unfavourited; user input is intrinsically protec
 
 Expose in existing **inline chat settings** (not only VS Code's global settings):
 - `Automatic context pruning` enabled/disabled.
-- `Maximum context utilization` percentage slider (illustrative 40–95%, step 5, suggested 80% starting point, subject to usability testing).
+- `Maximum context utilization` percentage setting (any whole percent 0–100%, default 80%; thresholds up to 100% are permitted).
 - Optionally allow `Two-tier` (recommended) versus `Immediately remove stale`, but **default to two-tier** and avoid needless UI switches if no meaningful demand.
 - Display configured context capacity, estimated current usage and projected threshold; do not label estimated prompt utilization as physical VRAM or per-slot KV occupancy.
 
-Meaning of slider: percentage of **effective model context capacity** at which the next request is pruned, accounting for required response reserve, tool definitions, system instructions and a safety margin. Respect hard server limits even when auto pruning is disabled. Continue using Auto provider discovery/manual override, but expose confirmed vs assumed capacity and warn when context under 65,536.
+Meaning of the setting: percentage of the **authoritative context capacity** (the resolved capacity) at which the next request is compacted. The configured percent references the capacity itself, never a reduced planning budget or admission limit. Response reserve, tool definitions, system instructions and the configurable estimation margin are explicit reservations reported apart from the capacity; problematic configurations are explained, not silently overridden. Respect hard server limits even when auto pruning is disabled. Continue using Auto provider discovery/manual override, but expose confirmed vs assumed capacity and warn when context under 65,536.
 
 **Default two-tier procedure (before each provider request):**
 0. Construct protected operative user instructions, system/tool policy and current task state. Never classify user requests stale or prune them as ordinary evidence.
