@@ -264,3 +264,37 @@ test("the tool loop delivers the hierarchical git contract in the provider reque
   assert.match(disabled.description, /Run useful repository-inspection commands/, "the loop delivers the legacy description while disabled")
   assert.ok(!disabled.description.includes("hierarchical expressions"), "the hierarchical description does not reach the provider while disabled")
 })
+
+test("the resolved setting value selects the hierarchical Git implementation", () => {
+  const root = scratch("moriarty-hierarchy-selection-")
+  fs.writeFileSync(path.join(root, "a.txt"), "hello\n")
+  git(root, ["init", "-q"])
+
+  // Mirrors the editor: getConfiguration(section).get(key) resolves to "<section>.<key>".
+  const reader = (enabled: boolean): RootSettingsReader => ({
+    get: (key, fallback) => (key === HIERARCHICAL_TOOLS_SETTING ? enabled : fallback)
+  })
+
+  /* The host hands the setting's resolved value straight to the tool builder, exactly as
+   * chat/index.ts does at each tool-list site, so this covers both ends of that chain. */
+  const delivered = (enabled: boolean): { description: string; ownContract: boolean; expression: boolean } => {
+    const tool = workspaceTools(root, [], { git: true, hierarchicalToolsEnabled: hierarchicalToolsEnabled(reader(enabled)) })
+      .tools.find((entry) => entry.name === "git")!
+    const schema = toolDefinition(tool).parameters as { properties: Record<string, unknown> }
+    return {
+      description: tool.description ?? "",
+      ownContract: tool.ownContract === true,
+      expression: Boolean(schema.properties.expression)
+    }
+  }
+
+  const on = delivered(true)
+  assert.match(on.description, /hierarchical expressions/, "the resolved setting selects the hierarchical implementation")
+  assert.strictEqual(on.ownContract, true, "the selected tool is the one carrying its own contract")
+  assert.ok(on.expression, "the hierarchical parameter set is delivered when the setting is on")
+
+  const off = delivered(false)
+  assert.match(off.description, /Run useful repository-inspection commands/, "the resolved setting leaves the legacy implementation when the setting is off")
+  assert.strictEqual(off.ownContract, false, "the legacy tool does not carry its own contract")
+  assert.ok(!off.expression, "the hierarchical parameter set is not delivered when the setting is off")
+})
