@@ -138,6 +138,14 @@ export type GitRefusalCode =
   | "git_branch_exists"
   | "git_worktree_dirty"
   | "git_branch_not_authorized"
+  | "git_merge_not_authorized"
+  | "git_merge_branch_not_found"
+  | "git_merge_no_branch"
+  | "git_merge_in_progress"
+  | "git_merge_not_in_progress"
+  | "git_merge_unresolved"
+  | "git_merge_worktree_overlap"
+  | "git_merge_failed"
 /** Which shared tool code a Git condition reports under, so existing consumers read the same class; undefined when only the Git condition can be named.
  */
 export const toolCodeOfGitRefusal = (code: string): ToolErrorCode | undefined => 
@@ -149,16 +157,22 @@ export const toolCodeOfGitRefusal = (code: string): ToolErrorCode | undefined =>
   // restriction that outranks the preset - all refusals on the permission class, and none of them runs.
   if (code === "git_commit_not_authorized" || code === "git_push_not_authorized" || code === "git_force_not_allowed" || code === "git_destination_not_authorized" || code === "git_approval_required" || code === "git_task_restriction" || code === "git_workflow_denied") return "permission_denied"
   if (code === "git_no_paths_selected" || code === "git_commit_not_prepared" || code === "git_selected_path_clean" || code === "git_commit_no_message" || code === "git_push_no_branch" || code === "git_push_no_commit" || code === "git_push_commit_changed" || code === "git_auth_environment_missing") return "invalid_argument_type"
+  // The merge conditions: a branch the call named that this repository does not hold is an argument the model
+  // can re-type, and an authorization the call did not carry is a refusal on the permission class. The states
+  // git itself left - a merge already in progress, or one with paths still unsettled - are neither, so they keep
+  // their own code and never reach argument-repair machinery.
+  if (code === "git_merge_not_authorized") return "permission_denied"
+  if (code === "git_merge_branch_not_found" || code === "git_merge_no_branch") return "invalid_argument_type"
   return undefined
 }
 
 /** The typed operations the same `git` tool answers for. Stage 3 runs the ones that read; Stage 4 stages,
  * commits and recovers; Stage 5 sends to a destination and settles an answer that was lost by reading what the ref holds. */
-export type GitOperation = "status" | "inspect" | "prepare_commit" | "commit" | "push" | "recover" | "create_branch" | "switch_branch"
+export type GitOperation = "status" | "inspect" | "prepare_commit" | "commit" | "push" | "recover" | "create_branch" | "switch_branch" | "merge" | "merge_continue" | "merge_abort"
 
-export const GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover", "create_branch", "switch_branch"]
+export const GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover", "create_branch", "switch_branch", "merge", "merge_continue", "merge_abort"]
 /** The operations this stage runs; the rest are named and refused before anything runs. */
-export const RUN_GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover", "create_branch", "switch_branch"]
+export const RUN_GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover", "create_branch", "switch_branch", "merge", "merge_continue", "merge_abort"]
 
 export const READ_ONLY_GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "recover"]
 
@@ -271,6 +285,49 @@ export interface GitBranchReading {
   head: string
   basis: string
 }
+/** What a merge call resolves to. A branch to merge in, and the fast-forward policy the call asks for. A
+ *  continuation and an abort name no branch, so the branch is absent rather than guessed. */
+export interface GitMergeCall {
+  repository?: string
+   /** The local branch to merge into the checked-out branch. */
+   branch?: string
+   /** The remote-tracking ref to merge in, such as origin/feature/example. Exactly one of the two is named. */
+   remoteBranch?: string
+  /** The message this merge records, when the call states one. */
+  message?: string
+  /** Always make a merge commit, even where a fast-forward is possible. */
+  noFastForward?: boolean
+  /** Refuse to merge unless a fast-forward is possible. */
+  onlyFastForward?: boolean
+}
+
+/** What a merge came to. A conflict is one of these outcomes, not a failed invocation: the merge is in progress
+ *  and the reading says what to do next. */
+export type GitMergeOutcome = "fast_forward" | "merge_commit" | "already_up_to_date" | "conflict" | "completed" | "aborted"
+
+/** A merge reading: what moved, what HEAD holds now, and whether the merge is still unsettled. */
+export interface GitMergeReading {
+  kind: "git_merge"
+  succeeded: boolean
+  outcome: GitMergeOutcome
+  /** The branch this merge named, when the call named one. */
+  sourceBranch?: string
+  /** The checked-out branch the merge went into. */
+  destinationBranch: string
+  /** HEAD before the merge, and what HEAD holds after it. */
+  previousHead: string
+  head: string
+  /** The commit HEAD holds when the merge made a merge commit, with its parents. */
+  mergeCommit?: { sha: string; parents: string[] }
+  /** Whether a merge is still in progress with paths to settle. */
+  inProgress: boolean
+  /** The conflicted paths, as git classified them. */
+  conflicts?: { path: string; type: string }[]
+  /** What the call can do next while a merge is in progress. */
+  continuation?: string[]
+  basis: string
+}
+
 
 /** A status reading, as §7.2 shapes it. */
 export interface GitStatusReading {
@@ -395,6 +452,12 @@ export interface GitExecutionService {
   createBranch(branch: string, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitBranchReading | GitRunRefusal>
   /** Switches a local branch without force and refuses a dirty working tree or index. */
   switchBranch(branch: string, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitBranchReading | GitRunRefusal>
+  /** Merges one named branch into the checked-out branch. A conflict is reported as what the merge came to, with the merge still in progress. */
+  merge(call: GitMergeCall, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitMergeReading | GitRunRefusal>
+  /** Completes a merge git left in progress after its conflicts were settled. */
+  mergeContinue(call: GitMergeCall, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitMergeReading | GitRunRefusal>
+  /** Ends a merge git left in progress, restoring the state it held before it. */
+  mergeAbort(call: GitMergeCall, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitMergeReading | GitRunRefusal>
   /** The ref a remote holds for a destination branch, as it was read. A failed read is named as a failed read. */
   remoteRef(top: string, remote: string, branch: string, signal?: AbortSignal): Promise<{ ok: boolean; sha: string | null; read: string }>
   /** Reads what an interrupted operation came to, from repository state, and never runs anything itself. */
@@ -457,6 +520,18 @@ const parseNumstat = (stdout: Buffer): NumstatEntry[] =>
 
 /** The path a call can name that would take the whole tree at once: an `add -A` equivalent, refused before anything runs. */
 const ADD_ALL_EQUIVALENTS = new Set([".", "*", "**", "./*", ""])
+
+/** Git's own codes for a path an unresolved merge left, as the kind of conflict each one is. Read from the
+ *  porcelain record git writes, so the type is git's classification and not one worked out here. */
+const CONFLICT_CODES = new Map<string, string>([
+  ["UU", "content"],
+  ["AA", "content"],
+  ["DD", "deleted-by-both"],
+  ["AU", "added-by-them"],
+  ["UA", "added-by-us"],
+  ["DU", "deleted-by-them"],
+  ["UD", "deleted-by-us"]
+])
 
 /** Git's own empty tree, the base an unborn repository has no commit for. */
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -2396,5 +2471,213 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
     }
   }
 
-  return { resolveRepository, prefix: prefixOf, hiddenHere, hiddenIn, nameOf, refuseBareArguments, runGit, status, inspect, prepareCommit, commit, push, createBranch, switchBranch, remoteRef, recover, cancelCommit }
+  /** Whether git left a merge unresolved in this repository, read from the state it wrote rather than from an exit code. */
+  const mergeInProgress = async (top: string, signal?: AbortSignal): Promise<boolean> => {
+    const state = await runGit(top, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], signal)
+    return state.ok && state.stdout.toString("utf8").trim() !== ""
+  }
+
+  /** The ref a merge can name: a local branch, a remote-tracking ref, or any ref this repository holds as a commit. */
+  const mergeRefOf = async (top: string, name: string, signal?: AbortSignal): Promise<string | undefined> => {
+    for (const candidate of [`refs/heads/${name}`, `refs/remotes/${name}`, name]) {
+      const found = await runGit(top, ["rev-parse", "--verify", "--quiet", `${candidate}^{commit}`], signal)
+      if (found.ok && found.stdout.toString("utf8").trim() !== "") return candidate
+    }
+    return undefined
+  }
+
+  /** The commit HEAD holds with its parents, so a reading can say whether a merge made a merge commit. */
+  const headCommitOf = async (top: string, signal?: AbortSignal): Promise<{ sha: string; parents: string[] } | undefined> => {
+    const answer = await runGit(top, ["show", "--format=%H%x00%P", "--no-patch", "HEAD"], signal)
+    if (!answer.ok) return undefined
+    const [sha, parents] = answer.stdout.toString("utf8").split("\u0000")
+    return sha?.trim() ? { sha: sha.trim(), parents: (parents ?? "").split(/\s+/).filter(Boolean) } : undefined
+  }
+
+  /** The paths an unresolved merge left, each as the kind of conflict git's own porcelain code names it. */
+  const conflictsOf = async (top: string, signal?: AbortSignal): Promise<{ path: string; type: string }[]> => {
+    const read = await runGit(top, ["status", "--porcelain=v1", "-z"], signal)
+    if (!read.ok) return []
+    return parsePorcelain(read.stdout)
+      .filter((record) => CONFLICT_CODES.has(record.code))
+      .map((record) => ({ path: tidyGitPath(record.path), type: CONFLICT_CODES.get(record.code) ?? "conflict" }))
+  }
+
+  /** The branch this merge went into, and the HEAD it held before it ran. */
+  const mergeContext = async (top: string, signal?: AbortSignal): Promise<{ destinationBranch: string; previousHead: string }> => {
+    const branch = await runGit(top, ["symbolic-ref", "--quiet", "--short", "HEAD"], signal)
+    const head = await runGit(top, ["rev-parse", "--verify", "HEAD"], signal)
+    return { destinationBranch: branch.ok ? branch.stdout.toString("utf8").trim() : "", previousHead: head.ok ? head.stdout.toString("utf8").trim() : "" }
+  }
+
+  /** Runs one merge, and reads what it came to from the state git left rather than from its exit code. */
+  const runMerge = async (top: string, name: string, call: GitMergeCall, permission: CommitPermission, signal?: AbortSignal): Promise<GitMergeReading | GitRunRefusal> => {
+    const { destinationBranch, previousHead } = await mergeContext(top, signal)
+    const message = typeof call.message === "string" ? call.message.trim() : ""
+    const flags = [
+      ...(call.noFastForward === true ? ["--no-ff"] : []),
+      ...(call.onlyFastForward === true ? ["--ff-only"] : []),
+      ...(message === "" ? [] : ["-m", message])
+    ]
+    const merged = await runGit(top, ["merge", ...flags, "--", name], signal)
+    // A merge that left conflicts is what the operation came to; only a merge git refused outright has failed.
+    if (!merged.ok && !(await mergeInProgress(top, signal)))
+      return ranRefusal("git_merge_failed", "Merge failed: git refused to merge", `${permission.basis}. ${cutToLine(merged.output, 400)}`)
+
+    const head = (await runGit(top, ["rev-parse", "--verify", "HEAD"], signal)).stdout.toString("utf8").trim()
+    if (await mergeInProgress(top, signal)) {
+      const conflicts = await conflictsOf(top, signal)
+      return {
+        kind: "git_merge",
+        succeeded: false,
+        outcome: "conflict",
+        sourceBranch: name,
+        destinationBranch,
+        previousHead,
+        head,
+        inProgress: true,
+        conflicts,
+        continuation: ["git.merge_continue()", "git.merge_abort()"],
+        basis: `merge of ${name} into ${destinationBranch || "detached HEAD"} left ${conflicts.length} unsettled path${conflicts.length === 1 ? "" : "s"}; the merge is still in progress`
+      }
+    }
+    const commit = await headCommitOf(top, signal)
+    const moved = head !== previousHead
+    return {
+      kind: "git_merge",
+      succeeded: true,
+      outcome: moved ? (commit && commit.parents.length > 1 ? "merge_commit" : "fast_forward") : "already_up_to_date",
+      sourceBranch: name,
+      destinationBranch,
+      previousHead,
+      head,
+      // Only a merge that made its own commit is named as one: a fast-forward advanced HEAD to the source commit.
+      ...(commit && moved && commit.parents.length > 1 ? { mergeCommit: { sha: commit.sha, parents: commit.parents } } : {}),
+      inProgress: false,
+      basis: `merged ${name} into ${destinationBranch || "detached HEAD"}; ${moved ? "HEAD moved" : "HEAD was already up to date"}`
+    }
+  }
+
+  /** The permission, the restriction and the authorization every one of the three merge operations reads first. */
+  const mergePermission = async (): Promise<CommitPermission | GitRefusal> => {
+    const permission = await commitPermission()
+    if ("code" in permission) return permission
+    if (options.policy?.restrictions?.noCommit)
+      return refuse("git_task_restriction", `Merge refused: this task does not allow a commit`, "The task's restriction is above the workflow preset. Nothing was changed.")
+    if (permission.capability === "denied")
+      return refuse("git_workflow_denied", "Merge refused: this preset does not allow a commit", `${permission.basis}. Nothing was changed.`)
+    return permission
+  }
+
+  /** Merges one named branch into the checked-out branch. Unrelated working-tree work is never stashed, discarded,
+   *  overwritten or reset; only a path the merge itself has to rewrite is refused before anything runs. */
+  const merge = async (call: GitMergeCall, authorization: unknown, _info?: GitCallInfo, signal?: AbortSignal): Promise<GitMergeReading | GitRunRefusal> => {
+    const local = (call.branch ?? "").trim()
+    const tracking = (call.remoteBranch ?? "").trim()
+    if (local !== "" && tracking !== "")
+      return refuse("git_argument_conflict", "Merge refused: the call named both a local branch and a remote-tracking ref", "Name exactly one: `branch` for a local branch, or `remoteBranch` for a remote-tracking ref.")
+    const name = local === "" ? tracking : local
+    if (name === "")
+      return refuse("git_merge_no_branch", "Merge refused: the call named no branch", "Name the branch to merge in, with `branch` for a local branch or `remoteBranch` for a remote-tracking ref.")
+    if (call.noFastForward === true && call.onlyFastForward === true)
+      return refuse("git_argument_conflict", "Merge refused: the call asked for both fast-forward policies", "Ask for one at a time: noFastForward always makes a merge commit, and onlyFastForward refuses one.")
+    const repository = await resolveRepository(call.repository, signal)
+    if ("code" in repository) return repository
+    const invalid = await validateBranch(repository.top, name, signal)
+    if (invalid) return invalid
+    if (await mergeInProgress(repository.top, signal))
+      return refuse("git_merge_in_progress", "Merge refused: a merge is already in progress", "Complete it with git.merge_continue(), or end it with git.merge_abort(), before starting another.")
+    const permission = await mergePermission()
+    if ("code" in permission) return permission
+    const ref = await mergeRefOf(repository.top, name, signal)
+    if (ref === undefined)
+      return refuse("git_merge_branch_not_found", `Merge refused: ${name} is not a ref this repository holds`, "Name a local branch or a remote-tracking ref this repository holds, such as origin/feature/example.")
+
+    const top = path.resolve(repository.top)
+    if (options.policy?.approved !== true && !claimGitRequestsForCall(authorization, { kind: "merge", absolute: top, branch: name }, options.hostKey ?? ""))
+      return refuse("git_merge_not_authorized", "Merge refused: no authorization covers this call", `The approval must name ${top} with the branch ${name}.`)
+
+    const dirty = await runGit(repository.top, ["status", "--porcelain=v1", "-z"], signal)
+    if (!dirty.ok)
+      return refuse("git_read_failed", "Merge refused: the repository state could not be checked safely", "Nothing was merged.")
+    const held = parsePorcelain(dirty.stdout).map((record) => tidyGitPath(record.path))
+    const touched = await runGit(repository.top, ["diff", "--name-only", "HEAD", ref], signal)
+    const changed = new Set(touched.ok ? touched.stdout.toString("utf8").split("\n").filter(Boolean).map(tidyGitPath) : [])
+    const overlap = held.filter((file) => changed.has(file))
+    if (overlap.length)
+      return refuse("git_merge_worktree_overlap", `Merge refused: the merge would rewrite ${overlap.join(", ")}`, "Those paths hold uncommitted work this stage never stashes, discards or resets. Commit or settle them first.")
+
+    return serializeGit(repository.top, () => runMerge(repository.top, name, call, permission, signal))
+  }
+
+  /** Completes a merge git left in progress. A path still unsettled is reported as it is, and nothing is committed. */
+  const mergeContinue = async (call: GitMergeCall, authorization: unknown, _info?: GitCallInfo, signal?: AbortSignal): Promise<GitMergeReading | GitRunRefusal> => {
+    const repository = await resolveRepository(call.repository, signal)
+    if ("code" in repository) return repository
+    if (!(await mergeInProgress(repository.top, signal)))
+      return refuse("git_merge_not_in_progress", "Continuation refused: git holds no merge to complete", "A continuation only finishes a merge git left unresolved. Nothing was committed.")
+    const permission = await mergePermission()
+    if ("code" in permission) return permission
+    const top = path.resolve(repository.top)
+    if (options.policy?.approved !== true && !claimGitRequestsForCall(authorization, { kind: "merge_continue", absolute: top }, options.hostKey ?? ""))
+      return refuse("git_merge_not_authorized", "Continuation refused: no authorization covers this call", `The approval must name ${top}.`)
+
+    const unsettled = await conflictsOf(repository.top, signal)
+    if (unsettled.length)
+      return refuse("git_merge_unresolved", `Continuation refused: ${unsettled.length} path${unsettled.length === 1 ? " is" : "s are"} still unsettled`, `Settle ${unsettled.map((entry) => entry.path).join(", ")} first. Nothing was committed and the merge stays in progress.`)
+
+    const { destinationBranch, previousHead } = await mergeContext(repository.top, signal)
+    const message = typeof call.message === "string" ? call.message.trim() : ""
+    const answer = await serializeGit(repository.top, () => runGit(repository.top, message === "" ? ["commit", "--no-edit"] : ["commit", "-m", message], signal))
+    if (!answer.ok)
+      return ranRefusal("git_merge_failed", "Continuation failed: git could not complete the merge", cutToLine(answer.output, 400))
+
+    const head = (await runGit(repository.top, ["rev-parse", "--verify", "HEAD"], signal)).stdout.toString("utf8").trim()
+    const commit = await headCommitOf(repository.top, signal)
+    return {
+      kind: "git_merge",
+      succeeded: true,
+      outcome: "completed",
+      destinationBranch,
+      previousHead,
+      head,
+      ...(commit ? { mergeCommit: { sha: commit.sha, parents: commit.parents } } : {}),
+      inProgress: false,
+      basis: `completed the merge git left in progress on ${destinationBranch || "detached HEAD"}`
+    }
+  }
+
+  /** Ends a merge git left in progress, restoring the state it held before the merge started. */
+  const mergeAbort = async (call: GitMergeCall, authorization: unknown, _info?: GitCallInfo, signal?: AbortSignal): Promise<GitMergeReading | GitRunRefusal> => {
+    const repository = await resolveRepository(call.repository, signal)
+    if ("code" in repository) return repository
+    if (!(await mergeInProgress(repository.top, signal)))
+      return refuse("git_merge_not_in_progress", "Abort refused: git holds no merge to abort", "An abort only ends a merge git left unresolved. Nothing was changed.")
+    const permission = await mergePermission()
+    if ("code" in permission) return permission
+    const top = path.resolve(repository.top)
+    if (options.policy?.approved !== true && !claimGitRequestsForCall(authorization, { kind: "merge_abort", absolute: top }, options.hostKey ?? ""))
+      return refuse("git_merge_not_authorized", "Abort refused: no authorization covers this call", `The approval must name ${top}.`)
+
+    const { destinationBranch, previousHead } = await mergeContext(repository.top, signal)
+    const source = (await runGit(repository.top, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], signal)).stdout.toString("utf8").trim()
+    const answer = await serializeGit(repository.top, () => runGit(repository.top, ["merge", "--abort"], signal))
+    if (!answer.ok)
+      return ranRefusal("git_merge_failed", "Abort failed: git could not end the merge", cutToLine(answer.output, 400))
+
+    const head = (await runGit(repository.top, ["rev-parse", "--verify", "HEAD"], signal)).stdout.toString("utf8").trim()
+    return {
+      kind: "git_merge",
+      succeeded: true,
+      outcome: "aborted",
+      sourceBranch: source === "" ? undefined : source,
+      destinationBranch,
+      previousHead,
+      head,
+      inProgress: false,
+      basis: `ended the merge git left in progress on ${destinationBranch || "detached HEAD"}; the state before it was restored`
+    }
+  }
+
+  return { resolveRepository, prefix: prefixOf, hiddenHere, hiddenIn, nameOf, refuseBareArguments, runGit, status, inspect, prepareCommit, commit, push, createBranch, switchBranch, merge, mergeContinue, mergeAbort, remoteRef, recover, cancelCommit }
 }

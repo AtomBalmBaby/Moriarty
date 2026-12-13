@@ -5,8 +5,7 @@ import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
 import type { WorkspaceView } from "../tools/view"
 import { toolInstructionCatalog } from "../tools/tool-instructions"
 
-import { createHierarchicalGitExecutionService, gitCallIsReadOnly, type GitPushCall, type GitServiceOptions } from "./hierarchical-service"
-import { toolCodeOfGitRefusal } from "./service"
+import { createHierarchicalGitExecutionService, gitCallIsReadOnly, toolCodeOfGitRefusal, type GitMergeCall, type GitPushCall, type GitServiceOptions } from "./hierarchical-service"
 
 const firstText = (args: ToolArguments, names: string[]): string | undefined => {
   for (const name of names) {
@@ -53,6 +52,26 @@ const success = (result: unknown, summary: string, raw?: unknown): ToolResult =>
   ...(raw === undefined ? {} : { rawOutput: typeof raw === "string" ? raw : JSON.stringify(raw) })
 })
 
+/** The fields of a successful Git reading that stay as retained evidence rather than being delivered: the index
+ *  inventory, the intended file lists and the authorization basis. Every other field keeps the shape it always
+ *  had, so a consumer reads the same result it did before. Nothing is discarded: the whole reading is kept as the
+ *  observation's raw output and stays retrievable through the evidence mechanisms. */
+const RETAINED_FIELDS: Record<string, readonly string[]> = {
+  git_commit_prepared: ["entries", "basis"],
+  git_commit: ["intendedFiles", "committedFiles", "basis"],
+  git_push: ["basis"]
+}
+
+/** The delivered view of a reading, with its retained fields left out. Undefined when nothing is retained. */
+const sparseOf = (kind: string, reading: Record<string, unknown>): Record<string, unknown> | undefined => {
+  const retained = RETAINED_FIELDS[kind]
+  if (retained === undefined) return undefined
+  const view: Record<string, unknown> = {}
+  for (const [field, value] of Object.entries(reading))
+    if (!retained.includes(field)) view[field] = value
+  return view
+}
+
 const registerGitHierarchy = (service: ReturnType<typeof createHierarchicalGitExecutionService>, context?: ToolContext): void => {
   const vocabulary = moriartyHierarchy
   registerUniversalParameterVocabulary(vocabulary)
@@ -65,18 +84,24 @@ const registerGitHierarchy = (service: ReturnType<typeof createHierarchicalGitEx
   vocabulary.registerParameter({ name: "commitSha", type: "string", description: "A commit object identity." })
   vocabulary.registerParameter({ name: "expression", type: "string", description: "A safe JavaScript-like hierarchical invocation expression." })
   vocabulary.registerParameter({ name: "explicitChoice", type: "boolean", description: "An explicit authorship choice for the exact named paths: the named scope is committed as the operator stated it, and the recorded ownership is retained for inspection rather than used to override that stated scope." })
+  vocabulary.registerParameter({ name: "noFastForward", type: "boolean", description: "Ask for a merge commit even where a fast-forward is possible. Absent means the merge takes a fast-forward when one is possible.", constraints: "A plain boolean; never combined with `onlyFastForward` in one call." })
+  vocabulary.registerParameter({ name: "onlyFastForward", type: "boolean", description: "Refuse to merge unless a fast-forward is possible. Absent means a merge commit may be made when the merge needs one.", constraints: "A plain boolean; never combined with `noFastForward` in one call." })
+  vocabulary.registerParameter({ name: "remoteBranch", type: "string", description: "A remote-tracking branch reference: the remote and the branch it holds, such as origin/feature/example. Distinct from `branch`, which names a local branch.", constraints: "A plain string naming one ref; never combined with `branch` in one call." })
   vocabulary.registerNamespace({
     name: "git",
     purpose: "Repository inspection and Moriarty-authorized Git mutations.",
-    manual: "Use git.status(), git.inspect(), git.prepare_commit(), git.commit(), git.push(), git.create_branch(), or git.switch_branch(). Call git.query(), git.grep(), and git.man() for discovery.",
+    manual: "Use git.status(), git.inspect(), git.prepare_commit(), git.commit(), git.push(), git.merge(), git.merge_continue(), git.merge_abort(), git.create_branch(), or git.switch_branch(). Call git.query(), git.grep(), and git.man() for discovery.",
     methods: [
       { name: "status", purpose: "Read repository status.", parameters: [{ name: "repository", optional: true }], resultType: "git_status", manual: "Returns staged, unstaged, untracked paths and repository state." },
       { name: "inspect", purpose: "Inspect selected repository paths.", parameters: [{ name: "paths", optional: true, type: "array" }], resultType: "git_inspect", manual: "Inspect only the named paths; omit paths for a concise repository summary." },
       { name: "prepare_commit", purpose: "Prepare an isolated commit transaction.", parameters: [{ name: "paths", optional: false, type: "array" }, { name: "message", optional: true, type: "string" }, { name: "explicitChoice", optional: true, type: "boolean" }], resultType: "git_commit_prepared", manual: "Names exact paths. Returns operationId and no unrelated index inventory. explicitChoice states an explicit authorship choice for exactly those paths." },
-      { name: "commit", purpose: "Execute an authorized prepared commit.", parameters: [{ name: "operationId", optional: false, type: "string" }], resultType: "git_commit", manual: "Uses the operationId from git.prepare_commit(). Authorization is revalidated at execution." },
+      { name: "commit", purpose: "Execute an authorized prepared commit.", parameters: [{ name: "operationId", optional: false, type: "string", shorthandIndex: 0 }], resultType: "git_commit", manual: "Uses the operationId from git.prepare_commit(). Authorization is revalidated at execution. git.commit(\"<operationId>\") names it directly." },
       { name: "push", purpose: "Publish a prepared or existing commit.", parameters: [{ name: "operationId", optional: true, type: "string" }, { name: "remote", optional: true, type: "string" }, { name: "branch", optional: true, type: "string" }], resultType: "git_push", manual: "A push never creates or substitutes a commit." },
       { name: "create_branch", purpose: "Create a local branch.", parameters: [{ name: "branch", optional: false, type: "string" }], resultType: "git_branch_created", manual: "Creates a local branch from the current HEAD." },
       { name: "switch_branch", purpose: "Switch the local branch.", parameters: [{ name: "branch", optional: false, type: "string" }], resultType: "git_branch_switched", manual: "Switches only to an existing or already created local branch." },
+      { name: "merge", purpose: "Merge a branch into the checked-out branch.", parameters: [{ name: "branch", optional: true, type: "string", shorthandIndex: 0 }, { name: "remoteBranch", optional: true, type: "string" }, { name: "repository", optional: true }, { name: "message", optional: true, type: "string" }, { name: "noFastForward", optional: true, type: "boolean" }, { name: "onlyFastForward", optional: true, type: "boolean" }], resultType: "git_merge", manual: "Merges the named branch into the checked-out branch, naming exactly one of `branch` (a local branch) or `remoteBranch` (a remote-tracking ref such as origin/feature/example). A conflict is what the merge came to: the reading reports the unsettled paths, their kinds, and the continuation operations. Unrelated working-tree work is never stashed or discarded. git.merge(\"feature/example\") names the branch directly." },
+      { name: "merge_continue", purpose: "Complete a merge after its conflicts were settled.", parameters: [{ name: "repository", optional: true }, { name: "message", optional: true, type: "string" }], resultType: "git_merge", manual: "Finishes a merge git left in progress, recording its message when the call states one. Nothing is committed while a path is still unsettled." },
+      { name: "merge_abort", purpose: "End a merge git left in progress.", parameters: [{ name: "repository", optional: true }], resultType: "git_merge", manual: "Restores the state the repository held before the merge started. Nothing is committed." },
       { name: "query", purpose: "Discover Git contracts.", parameters: [{ name: "pattern", optional: true, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "Lists matching Git capabilities. git.query()." },
       { name: "grep", purpose: "Search Git contracts.", parameters: [{ name: "pattern", optional: false, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "Searches names and manuals. git.grep(\"commit\")." },
       { name: "man", purpose: "Retrieve a Git contract manual.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_manual", manual: "Use git.man() or git.commit.man()." }
@@ -89,6 +114,9 @@ const registerGitHierarchy = (service: ReturnType<typeof createHierarchicalGitEx
     push: async (args) => { const call: GitPushCall = { repository: typeof args.repository === "string" ? args.repository : undefined, operationId: typeof args.operationId === "string" ? args.operationId : undefined, remote: typeof args.remote === "string" ? args.remote : undefined, branch: typeof args.branch === "string" ? args.branch : undefined, commitSha: typeof args.commitSha === "string" ? args.commitSha : undefined }; const result = await service.push(call, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return envelope("git_push", result) },
     create_branch: async (args) => { const result = await service.createBranch(String(args.branch ?? ""), context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return envelope("git_branch_created", result) },
     switch_branch: async (args) => { const result = await service.switchBranch(String(args.branch ?? ""), context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return envelope("git_branch_switched", result) },
+    merge: async (args) => { const call: GitMergeCall = { repository: typeof args.repository === "string" ? args.repository : undefined, branch: typeof args.branch === "string" ? args.branch : undefined, remoteBranch: typeof args.remoteBranch === "string" ? args.remoteBranch : undefined, message: typeof args.message === "string" ? args.message : undefined, noFastForward: args.noFastForward === true, onlyFastForward: args.onlyFastForward === true }; const result = await service.merge(call, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return envelope("git_merge", result) },
+    merge_continue: async (args) => { const call: GitMergeCall = { repository: typeof args.repository === "string" ? args.repository : undefined, message: typeof args.message === "string" ? args.message : undefined }; const result = await service.mergeContinue(call, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return envelope("git_merge", result) },
+    merge_abort: async (args) => { const call: GitMergeCall = { repository: typeof args.repository === "string" ? args.repository : undefined }; const result = await service.mergeAbort(call, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return envelope("git_merge", result) },
     query: async (args) => moriartyHierarchy.query("git", typeof args.pattern === "string" ? args.pattern : undefined),
     grep: async (args) => moriartyHierarchy.grep("git", typeof args.pattern === "string" ? args.pattern : ""),
     man: async (args) => moriartyHierarchy.man(typeof args.address === "string" ? args.address : "git")
@@ -97,6 +125,7 @@ const registerGitHierarchy = (service: ReturnType<typeof createHierarchicalGitEx
   vocabulary.registerResult({ type: "git_commit", fields: ["operationId", "state", "commit", "omittedFiles"], operations: ["query", "grep", "man"], manual: "Commit result with exact committed and omitted inventories." })
   vocabulary.registerResult({ type: "hierarchical_discovery", fields: ["scope", "namespaces"], operations: ["grep", "man", "query"], manual: "Discovery result." })
   vocabulary.registerResult({ type: "hierarchical_manual", fields: ["found", "namespace", "method"], operations: ["query", "grep", "man"], manual: "Contract manual result." })
+  vocabulary.registerResult({ type: "git_merge", fields: ["outcome", "sourceBranch", "destinationBranch", "previousHead", "head", "mergeCommit", "inProgress", "conflicts", "continuation"], operations: ["query", "grep", "man"], manual: "Merge result: the outcome, what HEAD held before and holds now, and whether the merge is still in progress." })
 }
 
 export const gitV2 = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"> = {}): Tool => {
@@ -124,7 +153,11 @@ export const gitV2 = (view: WorkspaceView, options: Omit<GitServiceOptions, "vie
       if (result?.ok === false)
         // The authoritative cause is preserved; only an invocation the parser could not read is a malformed one.
         return jsonError(result.error?.code ?? "EXECUTION_FAILED", result.error?.message ?? "The invocation did not complete", result.error?.recovery ?? "Use git.query() or git.man() to inspect available contracts.", result.error?.executed === true)
-      return success(result?.result ?? result, `git · hierarchical invocation`)
+      const delivered = (result?.result ?? result) as Record<string, unknown>
+      const kind = typeof delivered.kind === "string" ? delivered.kind : ""
+      // What the call needs to proceed is delivered; the whole reading stays as the retained raw output.
+      const sparse = sparseOf(kind, delivered)
+      return success(sparse ?? delivered, "git · hierarchical invocation", sparse === undefined ? undefined : delivered)
     }
 
     const arrayArgs = normalizeArrayArguments(raw.args)
@@ -200,7 +233,19 @@ export const gitV2 = (view: WorkspaceView, options: Omit<GitServiceOptions, "vie
       return success(changed, `git · ${operation} ${changed.branch}`, changed)
     }
 
-    return jsonError("UNKNOWN_METHOD", `Unknown Git method ${operation}`, "Use git.query(), git.status(), git.inspect(), git.prepare_commit(), git.commit(), git.push(), or git.man().")
+    if (operation === "merge" || operation === "merge_continue" || operation === "merge_abort") {
+      const call: GitMergeCall = { repository: firstText(raw, ["repository"]), branch: firstText(raw, ["branch"]), remoteBranch: firstText(raw, ["remoteBranch"]), message: firstText(raw, ["message"]), noFastForward: raw.noFastForward === true, onlyFastForward: raw.onlyFastForward === true }
+      if (operation === "merge" && !call.branch && !call.remoteBranch) return jsonError("MISSING_ARGUMENT", "merge needs a branch", "Send branch as a local branch name, or remoteBranch as a remote-tracking ref such as origin/feature/example.")
+      const merged = operation === "merge"
+        ? await service.merge(call, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal)
+        : operation === "merge_continue"
+          ? await service.mergeContinue(call, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal)
+          : await service.mergeAbort(call, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal)
+      if ("code" in merged) return jsonError(merged.code, merged.summary, merged.output, merged.executed === true)
+      return success(merged, `git · ${operation} ${merged.outcome}`, merged)
+    }
+
+    return jsonError("UNKNOWN_METHOD", `Unknown Git method ${operation}`, "Use git.query(), git.status(), git.inspect(), git.prepare_commit(), git.commit(), git.push(), git.merge(), git.merge_continue(), git.merge_abort(), or git.man().")
   }
 
   return {

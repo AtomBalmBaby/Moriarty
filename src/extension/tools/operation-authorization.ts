@@ -33,7 +33,12 @@ export interface GitCommitRequest { kind: "commit"; absolute: string; operationI
 export interface GitPushRequest { kind: "push"; absolute: string; operationId?: string; remote: string; branch: string; force: false }
 export interface GitCreateBranchRequest { kind: "create_branch"; absolute: string; branch: string }
 export interface GitSwitchBranchRequest { kind: "switch_branch"; absolute: string; branch: string }
-export type GitOperationRequest = GitPrepareRequest | GitCommitRequest | GitPushRequest | GitCreateBranchRequest | GitSwitchBranchRequest
+/** The merge requests, in the same lifecycle. A merge is keyed by the branch it names; a continuation and an
+ *  abort act on the repository they act on and name no branch of their own, so none is guessed here. */
+export interface GitMergeRequest { kind: "merge"; absolute: string; branch: string }
+export interface GitMergeContinueRequest { kind: "merge_continue"; absolute: string }
+export interface GitMergeAbortRequest { kind: "merge_abort"; absolute: string }
+export type GitOperationRequest = GitPrepareRequest | GitCommitRequest | GitPushRequest | GitCreateBranchRequest | GitSwitchBranchRequest | GitMergeRequest | GitMergeContinueRequest | GitMergeAbortRequest
 
 /** What the host decided for one call before it runs - from the settings and the task restriction, never from what a model wrote. `publishes` is what an ordinary commit request does; `git/policy.ts` derives it. */
 export interface GitHostCallDecision {
@@ -91,6 +96,16 @@ export const gitRequestsForCall = (args: Record<string, unknown>, absolute: stri
     return decision?.publishes === true ? [{ kind: "commit", absolute, operationId }, pushRequestFromCall(named, absolute)] : [{ kind: "commit", absolute, operationId }]
   }
   if (operation === "push") return [pushRequestFromCall(named, absolute)]
+  if (operation === "merge")
+  {
+    // Exactly one of the two is named; the request carries the ref the call named, either spelling.
+    const branch = (typeof named.branch === "string" ? named.branch.trim() : "") || (typeof named.remoteBranch === "string" ? named.remoteBranch.trim() : "")
+    return branch === "" ? [] : [{ kind: "merge", absolute, branch }]
+  }
+  // A continuation and an abort complete or end the merge this repository holds in progress; neither names a
+  // branch of its own, so the request names the repository it acts on and nothing else.
+  if (operation === "merge_continue") return [{ kind: "merge_continue", absolute }]
+  if (operation === "merge_abort") return [{ kind: "merge_abort", absolute }]
   if (operation === "create_branch" || operation === "switch_branch") 
 {
     const branch = typeof named.branch === "string" ? named.branch.trim() : ""
@@ -165,6 +180,10 @@ const matches = (approved: Approved, given: AuthorizedRequest): boolean =>
     }
     if (approvedRequest.kind === "create_branch" || approvedRequest.kind === "switch_branch")
       return (approvedRequest as GitCreateBranchRequest | GitSwitchBranchRequest).branch === (givenRequest as GitCreateBranchRequest | GitSwitchBranchRequest).branch
+    // A merge is matched on the branch it names. A continuation and an abort carry no operation id, so they are
+    // matched on the repository alone, and a merge is never matched against a commit request.
+    if (approvedRequest.kind === "merge")
+      return (approvedRequest as GitMergeRequest).branch === (givenRequest as GitMergeRequest).branch
     return (approvedRequest as GitCommitRequest).operationId === (givenRequest as GitCommitRequest).operationId
   }
   return (approved.request as WriteRequest).operation === (given as WriteRequest).operation
