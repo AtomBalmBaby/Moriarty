@@ -819,5 +819,24 @@ evaluation surface, no application-handler invocation, no backend service calls.
   resizing, background operation) requires the operator's install/reload of the packaged build. Nothing
   is claimed as runtime-proven beyond the Stage 2 evidence recorded above.
 
+### 13.8 Runtime verification on the installed build (observed)
+
+- After the operator installed the packaged VSIX and reloaded, the live LCARS development tab was operated
+  through the installed native browser. Both selector arrows were pressed through the existing genuine
+  `Input.dispatchMouseEvent` sequence: the right arrow changed the mode INTENSIVE → QUICK and the left arrow
+  changed QUICK → INTENSIVE. Each transition was confirmed by a subsequent CDP capture whose content hash
+  changed — genuine handler invocation and resulting state change, not simulation.
+- `browser.inspect` reached the `lcars-selector` host on the installed build: an opaque reference, visible,
+  in-viewport, with its exact CSS rect (x 718.15, y 958.23, 500×60) returned through the explicitly requested
+  geometry option. The arrows and mode display themselves sit inside the host's **closed** Shadow root and
+  are honestly unreachable from the Runtime.evaluate walker and the CDP DOM surface — a host capability
+  limitation, never faked. Traversal needed depth 24; the default depth 10 does not reach panel content
+  in deeply nested application DOM.
+- Coordinate targeting used CSS-space points taken from the inspected element rect and succeeded on both
+  arrows. An earlier image-space click at an estimated pixel was dispatched but produced no state change;
+  image-space targeting on this surface remains calibration work rather than demonstrated reliability.
+- Element-reference targeting against closed-shadow children is not runtime-exercisable on this surface;
+  structural targeting therefore remains simulated-protocol verified until the bench is exercised live.
+
 
 **Stopped for maintainer acceptance before merging.**
