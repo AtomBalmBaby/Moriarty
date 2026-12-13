@@ -1653,6 +1653,13 @@ export interface ToolExtras {
    * so the tool is not offered and no message may recommend it.
    */
   browser?: Tool
+  /**
+   * The Bootstrap extension-lifecycle tool, when the host exposes it under
+   * `moriarty.bootstrap.enabled`. Built by the host from its own instance state;
+   * absent when the setting is off, so the tool is not offered and no message
+   * may recommend it.
+   */
+  bootstrap?: Tool
   /** Stage 7: what the settings and this conversation's recorded restriction decide for one git call. The host supplies it; nothing a model writes can add to it. */
   gitCallDecision?: (args: Record<string, unknown>) => Promise<GitHostCallDecision>
   /** In-memory bounds and lifetime for validation-failed calls that can be repaired. */
@@ -1745,7 +1752,8 @@ export const workspaceTools = (
     findSymbol(view),
     ...(editor ? [goToDefinition(view, editor), findReferences(view, editor), diagnostics(view, editor)] : []),
     ...(gitTool ? [gitTool] : []),
-    ...(extras.browser ? [extras.browser] : [])
+    ...(extras.browser ? [extras.browser] : []),
+    ...(extras.bootstrap ? [extras.bootstrap] : [])
   ]
   if (edits && extras.legacyEditFile) tools.push(editFile(view, edits))
   if (edits) tools.push(createFile(view, edits))

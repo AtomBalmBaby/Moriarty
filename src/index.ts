@@ -30,6 +30,7 @@ import { formatMs, logger } from "./common/logger"
 import type { EntireChatAction } from "./common/messaging/protocol"
 import { getLineBreakCount } from "./common/text"
 import { ContextItem, SelectionContextItem } from "./common/types"
+import { BootstrapService, getBootstrapRuntime, setBootstrapRuntime } from "./extension/bootstrap/service"
 import { ChatGPTPlanSession } from "./extension/chatgpt-plan/session"
 import { FileInteractionCache } from "./extension/completion/file-interaction"
 import { CompletionProvider } from "./extension/completion/provider"
@@ -252,6 +253,19 @@ async function activateInner(context: ExtensionContext)
     return algorithm
   })
   setContext(context)
+  // Bootstrap: the extension-lifecycle runtime for this host. The running hash is
+  // computed once here, at activation, and retained for the lifetime of the host.
+  setBootstrapRuntime(new BootstrapService({
+    extensionPath: context.extensionPath,
+    extensionId: context.extension.id,
+    state: {
+      get: <T>(key: string): T | undefined => context.globalState.get<T>(key),
+      update: async (key: string, value: unknown): Promise<void> => { await context.globalState.update(key, value) }
+    },
+    installVsix: async (pathname) => { await commands.executeCommand("extensions.installVSIX", pathname) },
+    reloadWindow: async () => { await commands.executeCommand("workbench.action.reloadWindow") }
+  }))
+  void getBootstrapRuntime()?.runningHash.catch((error) => logger.warn(`Bootstrap running hash failed: ${messageOf(error)}`))
   void migrateIntentSettings().catch((error) => logger.warn("Intent settings migration failed: " + messageOf(error)))
   const store = new ProviderStore(context)
   try 

@@ -1123,6 +1123,13 @@
           "scope": "machine",
           "markdownDescription": "Enable Moriarty's opt-in hierarchical tool language and registered Git implementation. Public tool identity remains git. Disabled by default; existing tools and the original Git implementation remain in use."
         },
+        "moriarty.bootstrap.enabled": {
+          "order": 19,
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "Make the **Bootstrap** extension-lifecycle tool available: install local VSIX packages through the editor's native installer, arm a one-shot continuation of the originating conversation across the next window reload, invoke Developer: Reload Window, and compare the running and installed Moriarty extension hashes. Disabled by default; when disabled the tool is absent from the model-facing inventory, discovery and instructions."
+        },
         "twinny.chatTools": {
           "order": 20,
           "type": "boolean",

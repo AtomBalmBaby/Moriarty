@@ -64,6 +64,8 @@ import { agentToolSelectionDiagnostic, projectTaskRelevantTools, resolveAgentToo
 import { NativeBrowserAdapter } from "../browser/adapter"
 import { hostHasBrowserCapability, vscodeBrowserHost } from "../browser/host-vscode"
 import { browserTool } from "../browser/tool"
+import { bootstrapTool } from "../bootstrap/tool"
+import { getBootstrapRuntime } from "../bootstrap/service"
 import { CompletedDelivery, type HostEventStore,sqliteHostEventStore } from "../command/completion-delivery"
 import { type CommandConfigSource,createCommandConfigSource, DEFAULT_COMMAND_CONFIG } from "../command/config"
 import { CommandEvidenceAdapter } from "../command/evidence-adapter"
@@ -746,6 +748,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         ...readFileSettings((key, fallback) => this.config.get(key, fallback)),
         // The inventory reports the implementation the setting actually enables.
         hierarchicalToolsEnabled: this.config.get<boolean>("moriarty.hierarchicalToolsEnabled", false),
+        bootstrap: this.nativeBootstrapTool(),
         workspaceSearch: this._workspaceSearch,
         fingerprintIndex: fingerprintIndexOf(this._workspaceSearch),
         openFiles: () => workspace.textDocuments
@@ -3631,6 +3634,31 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     }
   }
   /**
+   * The Bootstrap extension-lifecycle tool for this window, when
+   * `moriarty.bootstrap.enabled` is on and the host holds the runtime. Absent otherwise,
+   * so the tool is not offered and no message may recommend it. Install and reload
+   * mutations go through this conversation's approval steps.
+   */
+  private nativeBootstrapTool(): Tool | undefined
+  {
+    if (!this.config.get<boolean>("moriarty.bootstrap.enabled", false))
+    {
+      logger.debug("[Bootstrap] moriarty.bootstrap.enabled=false; the bootstrap tool is not offered")
+      return undefined
+    }
+    const runtime = getBootstrapRuntime()
+    if (!runtime)
+    {
+      logger.debug("[Bootstrap] no bootstrap runtime for this host; the bootstrap tool is not offered")
+      return undefined
+    }
+    return bootstrapTool(runtime, {
+      conversationId: () => this._activeConversationId,
+      operationId: () => this._lifecycle.operationId,
+      approve: (detail) => this._steps.approve(detail, "change")
+    })
+  }
+  /**
    * The provider's client with the workspace's tools: reading and
    * searching (by meaning too, when there is an index), what the language
    * servers know, editing files and running commands, each as the
@@ -3980,6 +4008,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       gitOptions: this.gitOptionsFor(),
       hierarchicalToolsEnabled: this.config.get<boolean>("moriarty.hierarchicalToolsEnabled", false),
       browser: this.nativeBrowserTool(),
+      bootstrap: this.nativeBootstrapTool(),
       gitCallDecision: () => this.gitCallDecision(),
       fingerprintIndex: fingerprintIndexOf(this._workspaceSearch),
       openFiles: () => workspace.textDocuments
