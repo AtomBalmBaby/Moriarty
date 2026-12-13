@@ -14,7 +14,7 @@ the existing evidence and recovery machinery.
 | Method | Purpose | Parameters |
 |---|---|---|
 | `git.merge()` | Merge a named branch into the checked-out branch | `branch`, `remoteBranch`, `repository`, `message`, `noFastForward`, `onlyFastForward` |
-| `git.merge_continue()` | Complete a merge after its conflicts were settled | `repository`, `message` |
+| `git.merge_continue()` | Complete a merge after its conflicts were settled; named paths settle natively | `repository`, `paths`, `message` |
 | `git.merge_abort()` | End a merge git left in progress | `repository` |
 
 Preferred invocation:
@@ -77,6 +77,11 @@ Completion and abort are native operations with consistent naming and discovery:
 
 - `git.merge_continue()` runs git's own completion of the merge, recording the stated message when the call
   states one. While a path is still unsettled it refuses as `git_merge_unresolved` and commits nothing.
+- The `paths` a continuation names are its explicit selection of unsettled conflict paths: each named path is
+  marked resolved natively in the index git itself left conflicted, and only those paths are touched - no shell
+  `git add` is needed to finish the merge. `git.merge_continue({"paths":["src/example.ts"],"message":"merge
+  settled"})` settles the named path and completes. A name the merge did not leave unsettled is refused as
+  `git_merge_resolution_not_selected` before anything runs.
 - `git.merge_abort()` ends the merge and restores the state the repository held before it. With no merge in
   progress it refuses as `git_merge_not_in_progress`.
 
@@ -151,6 +156,7 @@ New refusal codes, classified so the meaning survives:
 |---|---|---|
 | `git_merge_not_authorized` | `permission_denied` | no |
 | `git_merge_branch_not_found`, `git_merge_no_branch` | `invalid_argument_type` | yes — the model can re-type the name |
+| `git_merge_resolution_not_selected` | `invalid_argument_type` | yes — the model can re-type the names |
 | `git_merge_in_progress`, `git_merge_not_in_progress`, `git_merge_unresolved`, `git_merge_worktree_overlap`, `git_merge_failed` | their own code | no |
 
 `git/v2.ts` now reads its refusal mapping from `hierarchical-service` — its own implementation's codes — rather
@@ -162,14 +168,14 @@ reports `executed: false`. States git left behind are never treated as argument 
 
 ## 9. Verification
 
-Focused suite `src/test/standalone/git-merge.standalone.ts` — 17 cases, all run through the real tool
+Focused suite `src/test/standalone/git-merge.standalone.ts` — 19 cases, all run through the real tool
 dispatcher on scratch repositories under `/tmp` with their own project home and local bare remotes only. No
 development database, provider fixture or credential is touched. Every case reads the result back from git's own
 state rather than from what the tool said it did.
 
 Covered: fast-forward; explicit no-fast-forward with two parents; already-up-to-date; fast-forward-only refusal;
 both policies at once; conflict detection and reporting; unsettled continuation refusal then completion with two
-parents; abort restoring the pre-merge state; continuation and abort with no merge in progress; preservation of
+parents; native settlement of named unsettled paths without shell staging, and refusal of a name the merge did not leave unsettled; abort restoring the pre-merge state; continuation and abort with no merge in progress; preservation of
 unrelated working-tree work; refusal where the merge would rewrite uncommitted work; authorization refusal
 classified as a permission refusal with no repair machinery; native push with the remote ref corroborated by
 `ls-remote`; both spellings naming the same request; a branch the repository does not hold; a merge already in

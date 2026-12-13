@@ -367,6 +367,48 @@ test("settling the conflicts and continuing completes the merge as one commit wi
   })
 })
 
+test("naming the unsettled paths settles the merge natively, without shell staging", async () => {
+  await withRig({}, async (rig) => {
+    diverged(rig, "feature/native-resolution")
+    const before = rig.head()
+    const conflicted = envelopeOf(await rig.call({ expression: 'git.merge({"branch":"feature/native-resolution"})' }))
+    assert.strictEqual(conflicted.result?.outcome, "conflict")
+
+    // The agent resolves the working copy itself; no shell `git add` runs anywhere in this case.
+    rig.write("f.txt", "base\nsettled natively\n")
+
+    const completed = await rig.call({ expression: 'git.merge_continue({"paths":["f.txt"],"message":"merge settled natively"})' })
+    assert.ok(!completed.failed, `the continuation was refused: ${completed.output}`)
+    const reading = JSON.parse(completed.output) as { result: MergeReading }
+    assert.strictEqual(reading.result.outcome, "completed")
+    assert.strictEqual(reading.result.inProgress, false)
+    assert.strictEqual(reading.result.mergeCommit?.parents.length, 2, "the completed merge carries both parents")
+
+    assert.strictEqual(rig.inProgress(), false, "git cleared the merge state")
+    assert.strictEqual(rig.head(), reading.result.mergeCommit?.sha, "git holds the commit the reading names")
+    assert.notStrictEqual(rig.head(), before, "HEAD moved to the merge commit")
+    assert.strictEqual(rig.porcelain(), "", "the working tree is clean and fully settled")
+    const message = ground(rig.root, ["log", "-1", "--pretty=%B"]).trim()
+    assert.match(message, /merge settled natively/, "the message the call stated is the one recorded")
+  })
+})
+
+test("a continuation naming a path the merge did not leave unsettled is refused before anything runs", async () => {
+  await withRig({}, async (rig) => {
+    diverged(rig, "feature/not-unsettled")
+    const before = rig.head()
+    const conflicted = envelopeOf(await rig.call({ expression: 'git.merge({"branch":"feature/not-unsettled"})' }))
+    assert.strictEqual(conflicted.result?.outcome, "conflict")
+
+    const refused = envelopeOf(await rig.call({ expression: 'git.merge_continue({"paths":["g.txt"]})' }))
+    assert.strictEqual(refused.error?.code, "git_merge_resolution_not_selected", "the refusal names what was not selected")
+    assert.strictEqual(refused.error?.executed, false, "nothing was staged or committed")
+    assert.strictEqual(rig.head(), before, "HEAD did not move")
+    assert.strictEqual(rig.inProgress(), true, "the merge stays in progress")
+    assert.match(rig.porcelain(), /UU f\.txt/, "the conflicted path is untouched in the index")
+  })
+})
+
 test("aborting restores the state the repository held before the merge", async () => {
   await withRig({}, async (rig) => {
     diverged(rig, "feature/abort")

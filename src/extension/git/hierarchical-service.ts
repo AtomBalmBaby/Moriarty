@@ -144,6 +144,7 @@ export type GitRefusalCode =
   | "git_merge_in_progress"
   | "git_merge_not_in_progress"
   | "git_merge_unresolved"
+  | "git_merge_resolution_not_selected"
   | "git_merge_worktree_overlap"
   | "git_merge_failed"
 /** Which shared tool code a Git condition reports under, so existing consumers read the same class; undefined when only the Git condition can be named.
@@ -162,7 +163,7 @@ export const toolCodeOfGitRefusal = (code: string): ToolErrorCode | undefined =>
   // git itself left - a merge already in progress, or one with paths still unsettled - are neither, so they keep
   // their own code and never reach argument-repair machinery.
   if (code === "git_merge_not_authorized") return "permission_denied"
-  if (code === "git_merge_branch_not_found" || code === "git_merge_no_branch") return "invalid_argument_type"
+  if (code === "git_merge_branch_not_found" || code === "git_merge_no_branch" || code === "git_merge_resolution_not_selected") return "invalid_argument_type"
   return undefined
 }
 
@@ -299,6 +300,9 @@ export interface GitMergeCall {
   noFastForward?: boolean
   /** Refuse to merge unless a fast-forward is possible. */
   onlyFastForward?: boolean
+  /** The unsettled paths this continuation marks resolved, each named by the call itself. Only a continuation
+   *  reads it: a merge and an abort name no paths of their own. */
+  paths?: readonly string[]
 }
 
 /** What a merge came to. A conflict is one of these outcomes, not a failed invocation: the merge is in progress
@@ -454,7 +458,7 @@ export interface GitExecutionService {
   switchBranch(branch: string, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitBranchReading | GitRunRefusal>
   /** Merges one named branch into the checked-out branch. A conflict is reported as what the merge came to, with the merge still in progress. */
   merge(call: GitMergeCall, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitMergeReading | GitRunRefusal>
-  /** Completes a merge git left in progress after its conflicts were settled. */
+  /** Completes a merge git left in progress; the paths the call names are settled natively as its explicit selection. */
   mergeContinue(call: GitMergeCall, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitMergeReading | GitRunRefusal>
   /** Ends a merge git left in progress, restoring the state it held before it. */
   mergeAbort(call: GitMergeCall, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitMergeReading | GitRunRefusal>
@@ -2610,7 +2614,9 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
     return serializeGit(repository.top, () => runMerge(repository.top, name, call, permission, signal))
   }
 
-  /** Completes a merge git left in progress. A path still unsettled is reported as it is, and nothing is committed. */
+  /** Completes a merge git left in progress. The paths the call names are its explicit selection of unsettled
+   *  conflict paths: each named path is marked resolved in the index git itself left conflicted, and only those
+   *  paths are touched. A path still unsettled is reported as it is, and nothing is committed. */
   const mergeContinue = async (call: GitMergeCall, authorization: unknown, _info?: GitCallInfo, signal?: AbortSignal): Promise<GitMergeReading | GitRunRefusal> => {
     const repository = await resolveRepository(call.repository, signal)
     if ("code" in repository) return repository
@@ -2623,8 +2629,27 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
       return refuse("git_merge_not_authorized", "Continuation refused: no authorization covers this call", `The approval must name ${top}.`)
 
     const unsettled = await conflictsOf(repository.top, signal)
-    if (unsettled.length)
-      return refuse("git_merge_unresolved", `Continuation refused: ${unsettled.length} path${unsettled.length === 1 ? " is" : "s are"} still unsettled`, `Settle ${unsettled.map((entry) => entry.path).join(", ")} first. Nothing was committed and the merge stays in progress.`)
+    const selected = [...new Set((call.paths ?? []).map((entry) => tidyGitPath(entry)))]
+    if (selected.length) {
+      const unsettledPaths = new Set(unsettled.map((entry) => entry.path))
+      const notUnsettled = selected.filter((entry) => !unsettledPaths.has(entry))
+      if (notUnsettled.length)
+        return refuse("git_merge_resolution_not_selected", `Continuation refused: ${notUnsettled.join(", ")} is not an unsettled path this merge left`, "Name exactly the paths the merge reading reported as unsettled. Nothing was staged and the merge stays in progress.")
+      // Settling writes the index git itself left conflicted - the one place this stage writes the real index,
+      // and only to mark the exactly named paths resolved. Nothing else is staged and nothing is discarded.
+      const resolution = await serializeGit(repository.top, async () => {
+        for (const entry of selected) {
+          const added = await runGit(repository.top, ["add", "--", entry], signal)
+          if (!added.ok) return { failed: true as const, entry, output: added.output }
+        }
+        return { failed: false as const }
+      })
+      if (resolution.failed)
+        return ranRefusal("git_staging_failed", `Continuation failed: git could not mark ${resolution.entry} resolved`, cutToLine(resolution.output, 400))
+    }
+    const stillUnsettled = await conflictsOf(repository.top, signal)
+    if (stillUnsettled.length)
+      return refuse("git_merge_unresolved", `Continuation refused: ${stillUnsettled.length} path${stillUnsettled.length === 1 ? " is" : "s are"} still unsettled`, `Resolve ${stillUnsettled.map((entry) => entry.path).join(", ")} in the working tree, then settle them with git.merge_continue({"paths":[...]}), or end the merge with git.merge_abort(). Nothing was committed and the merge stays in progress.`)
 
     const { destinationBranch, previousHead } = await mergeContext(repository.top, signal)
     const message = typeof call.message === "string" ? call.message.trim() : ""
