@@ -44,7 +44,7 @@ import type { AccessPreflight } from "../tools/access-preflight"
 import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
 import { fingerprintContent } from "../tools/fingerprint"
 import { tidyGitPath, withoutHiddenDiffs } from "../tools/helpers"
-import { AuthorizedRequest, claimGitRequests, claimGitRequestsForCall, gitCallShape, GitCommitRequest, GitHostCallDecision, GitOperationRequest, GitPrepareRequest, pushRequestFromCall } from "../tools/operation-authorization"
+import { AuthorizedRequest, claimGitRequests, claimGitRequestsForCall, gitCallShape, gitRequestsForCall, GitCommitRequest, GitHostCallDecision, GitOperationRequest, GitPrepareRequest, pushRequestFromCall } from "../tools/operation-authorization"
 import type { WorkspaceView } from "../tools/view"
 
 import { resolveGitCredentials } from "./auth"
@@ -2106,6 +2106,10 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
 
     const approvedFor = path.resolve(view.root)
     const request: GitCommitRequest = { kind: "commit", absolute: approvedFor, operationId: record.id }
+    /* The host decides whether this call also publishes. When it does, the send is approved as its own request of this call, so the whole set is claimed once here and every phase answers against what that claim covered: a grant that covers the commit alone still answers for the commit. Nothing here infers a permission from what a model wrote. */
+    const decision = await options.decision?.({ operation: "commit", operationId: record.id })
+    const requests = decision?.publishes === true ? gitRequestsForCall({ operation: "commit", operationId: record.id }, approvedFor, decision) : []
+    if (requests.length > 1) claimGitRequests(authorization, requests, options.hostKey ?? "")
     if (!claimGitRequestsForCall(authorization, request, options.hostKey ?? ""))
       return refuse("git_commit_not_authorized", "Commit refused: no authorisation covers this call", `The approval must name the repository this call runs on (${approvedFor}) and the operation id ${record.id}. A grant taken for a status read, or for another call, does not carry a commit.`)
 

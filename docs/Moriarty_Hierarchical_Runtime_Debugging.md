@@ -99,6 +99,19 @@ composition to a failed receiver, replacing the stage's own cause with `UNSUPPOR
 **Correction.** A stage that fails terminates the chain and its own envelope is delivered, so no dependent stage
 executes on a failure it cannot see through. A successful chain still composes.
 
+### D6 — A commit the settings decide publishes could never satisfy its own approval
+
+When the settings decide that an ordinary commit also publishes, one call names **two** typed requests of
+itself — the commit and the send — so the preflight issues a single authorization covering both.
+`OperationAuthorization.take` matches one for one, and the typed dispatch route in `tools/more.ts` claims that
+whole set once before the commit runs, so each phase answers against what the claim covered.
+
+The hierarchical route never claimed it. It answered for the commit alone, whose length differs from the
+approved pair, so the claim failed and every publishing commit was refused as `git_commit_not_authorized` — a
+refusal that named an approval the call had in fact been given. The hierarchical commit now claims the whole set
+once at the common boundary before the commit phase, mirroring the typed route. A grant covering the commit
+alone still answers for the commit, and nothing here infers a permission from what a model wrote.
+
 ## 2. Conformance verification against the design reference
 
 | Design area | Observation |
@@ -119,7 +132,7 @@ rather than changed here.
 
 ## 3. Verification
 
-Focused suite `src/test/standalone/hierarchical-runtime.standalone.ts` — 7 cases, each converting a reproduced
+Focused suite `src/test/standalone/hierarchical-runtime.standalone.ts` — 9 cases, each converting a reproduced
 defect into a regression test through the real tool dispatcher on scratch repositories:
 
 - quoted content preserved exactly, including escaped quotes and single-quoted strings
@@ -128,7 +141,12 @@ defect into a regression test through the real tool dispatcher on scratch reposi
 - an authorization refusal keeps `git_commit_not_authorized`, is classed `permission_denied`, and carries no repair route
 - argument faults keep their repair route, so the distinction is not a blanket suppression
 - both spellings name the same typed requests
+- a commit the settings decide publishes claims its whole approval set once, and the repository holds exactly one new commit
+- a persistent approval is reused instead of asked for again
 - the native prepare-and-commit workflow completes and the repository holds the reported commit
+
+The publishing case was also checked with the correction reverted: it fails with `git_commit_not_authorized`, so
+it reproduces the defect rather than merely asserting the corrected behaviour.
 
 Regression gates run at the corrected revision:
 
@@ -136,7 +154,7 @@ Regression gates run at the corrected revision:
 |---|---|
 | `build-tests` | exit 0 |
 | `lint` (changed files) | exit 0, 0 errors |
-| `hierarchical-runtime.standalone.ts` | 7 passing, 0 failing, exit 0 |
+| `hierarchical-runtime.standalone.ts` | 9 passing, 0 failing, exit 0 |
 | `hierarchical-tools.standalone.ts` | 14 passing, 0 failing, exit 0 |
 | `git-tool-dispatch.standalone.ts` | 26 passing, 0 failing, exit 0 |
 | `git-transaction.standalone.ts` | 35 passing, 0 failing, exit 0 |
@@ -156,7 +174,7 @@ building, installing and reloading a corrected candidate — is recorded separat
 |---|---|
 | `src/extension/hierarchical/registry.ts` | String-aware argument normalization; failure envelope type; chain stops at a failed stage. |
 | `src/extension/tools/operation-authorization.ts` | `gitCallShape` derivation; requests built from either spelling. |
-| `src/extension/git/hierarchical-service.ts` | `gitCallIsReadOnly` understands the expression spelling. |
+| `src/extension/git/hierarchical-service.ts` | `gitCallIsReadOnly` understands the expression spelling; a publishing commit claims its whole approval set once at the common boundary. |
 | `src/extension/git/service.ts` | The same, for the shared consumer `access-preflight.ts`. |
 | `src/extension/git/v2.ts` | Common-boundary refusal normalization; authoritative error preservation; repair classification. |
 | `src/test/standalone/hierarchical-runtime.standalone.ts` | New focused regression suite. |
@@ -169,3 +187,46 @@ building, installing and reloading a corrected candidate — is recorded separat
   taken for a status read or for another call does not carry staging. This is intentional and unchanged.
 - Conversation activity restoration is incomplete after a reload. That is a known separate defect and is not
   addressed here.
+- While correcting D6, `build-tests` reported exit 0 for a revision of `hierarchical-service.ts` that referenced
+  an identifier which was not imported; the failure surfaced only at runtime as `gitRequestsForCall is not
+  defined`. The type-check gate did not catch it, so the runtime assertions in this suite are what proved the
+  correction.
+
+## 6. Runtime acceptance evidence
+
+Every observation in this section was produced through the native tool channel inside the editor running the
+corrected build. Harness results are simulation-verified and are deliberately not restated here as runtime
+observations.
+
+### 6.1 Bootstrap lifecycle and installation identity
+
+- After the reload, `bootstrap.query()` reported matching running and installed hashes with `pending:false`, so
+  the running host is the newly installed build and the one-shot continuation flag was consumed.
+- Before that reload the installed hash differed from the running hash, which shows the two identities are
+  genuinely independent and that the running hash stays fixed for the lifetime of one host.
+
+### 6.2 Discovery and manuals
+
+- `git.man()` returned the whole registered surface: purposes, parameters with optionality and types, result
+  types, and per-method manuals. No internal implementation version is advertised to the model.
+- `git.grep("commit")` matched and returned the namespace contract.
+
+### 6.3 D1 and D2 — refusal classification with no repair advice
+
+- `git.prepare_commit({"paths":["docs/Moriarty_Hierarchical_Runtime_Debugging.md"]})` with valid arguments
+  returned `git_commit_empty` — the authoritative staging refusal — with its own recovery text, `executed:false`
+  and no `repair_call_id`. It did not report `INVALID_INVOCATION`.
+
+### 6.4 D4 — quoted content preserved verbatim
+
+- `git.grep("foo, key: bar")` parsed to a clean empty discovery result. The comma and colon inside the string
+  were not rewritten into object syntax, which is the mangling the pre-fix normalisation produced.
+- An undeclared argument (`path` on `grep`) was refused as `UNKNOWN_ARGUMENT` naming that argument: argument
+  validation, not a parse failure and not an argument-repair route.
+
+### 6.5 D5 — chain termination and real composition
+
+- `git.prepare_commit({...}).grep("commit")` returned the first stage's own refusal `git_commit_empty`. The chain
+  stopped, `.grep` did not execute, and the cause was not replaced by `UNSUPPORTED_COMPOSITION`.
+- `git.status().grep("head")` returned `{matches:["head"]}`, so composition consumed the actual preceding
+  result rather than asking the model to reproduce it as an argument.

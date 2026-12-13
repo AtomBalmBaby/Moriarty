@@ -21,7 +21,7 @@ import { createGitOwnershipStore, GitOwnershipIndex } from "../../extension/git/
 import { decideGitCall, readTaskRestrictions } from "../../extension/git/policy"
 import { gitCallIsReadOnly, type GitServiceOptions } from "../../extension/git/service"
 import { MoriartyHierarchyRegistry } from "../../extension/hierarchical/registry"
-import { AccessStore } from "../../extension/tools/access-grants"
+import { AccessStore, ALWAYS_ACCESS_GRANTS_KEY, makeGrant } from "../../extension/tools/access-grants"
 import { createAccessPreflight } from "../../extension/tools/access-preflight"
 import { gitCallShape, gitRequestsForCall } from "../../extension/tools/operation-authorization"
 import { WorkspaceView } from "../../extension/tools/view"
@@ -303,4 +303,79 @@ test("the native prepare-and-commit workflow completes through the hierarchical 
     noDatabase(home)
   })
   fs.rmSync(home, { recursive: true, force: true })
+})
+
+// ---------------------------------------------------------------------------
+// A commit the settings say publishes
+// ---------------------------------------------------------------------------
+
+test("a commit the settings decide publishes claims its whole approval set once", async () => {
+  const home = projectHome("hier-runtime-publish-")
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
+  await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => {
+    const source = createGitConfigSource(home)
+    const baselines = createGitBaselineStore(source, { hostKey: HOST })
+    const captured = await baselines.capture("conversation-publishing", root)
+    assert.ok(!("code" in captured), JSON.stringify(captured))
+    const ownership = createGitOwnershipStore(baselines)
+    const index = ownership.for("conversation-publishing") as GitOwnershipIndex
+    write("a.ts", "the agent's change\n")
+    const noted = index.note({ conversationId: "conversation-publishing", file: path.join(root, "a.ts"), provenance: "native_edit", preDigest: contentDigest("original\n"), postDigest: contentDigest("the agent's change\n") })
+    assert.ok(!("code" in noted), JSON.stringify(noted))
+
+    const decide = async () => {
+      const read = await source.effective()
+      assert.ok(read.state === "effective", JSON.stringify(read))
+      return decideGitCall(read.reading, {}, readTaskRestrictions({}))
+    }
+    const decision = await decide()
+    assert.strictEqual(decision.publishes, true, "the settings decide that this commit also publishes")
+    assert.strictEqual(gitRequestsForCall({ expression: 'git.commit({"operationId":"op-1"})' }, root, decision).length, 2,
+      "one publishing call names the commit and the send as two requests of itself")
+
+    const view = new WorkspaceView(root)
+    const store = new AccessStore(undefined, HOST)
+    const preflight = createAccessPreflight({ store, view, approve: async () => ({ target: "exact", lifetime: "once" }) })
+    const tools = hierarchicalTools(root, {
+      configSource: source, baselines, ownership, conversationId: "conversation-publishing", hostKey: HOST,
+      access: preflight, decision: decide
+    }, { gitCallDecision: decide })
+
+    const prepared = await tools.run({ name: "git", args: { expression: 'git.prepare_commit({"paths":["a.ts"],"message":"the agent\'s change"})' } })
+    assert.ok(!prepared.failed, `staging was refused: ${prepared.output}`)
+    const operationId = (JSON.parse(prepared.output) as { result: { operationId: string } }).result.operationId
+
+    const committed = await tools.run({ name: "git", args: { expression: `git.commit({"operationId":"${operationId}"})` } })
+    assert.ok(!committed.failed, `the commit was refused although this call was approved for both its requests: ${committed.output}`)
+    const reading = (JSON.parse(committed.output) as { result: { state?: string; commit?: { sha: string } } }).result
+    assert.strictEqual(reading.state, "succeeded", "the prepared commit ran through the hierarchical interface")
+
+    const head = gitRunIn(root, ["rev-parse", "--verify", "HEAD"]).trim()
+    assert.strictEqual(head, reading.commit?.sha, "the repository holds the commit the tool reported")
+    assert.strictEqual(gitRunIn(root, ["rev-list", "--count", "HEAD"]).trim(), "2", "a publishing commit made exactly one commit")
+    noDatabase(home)
+  })
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
+test("a persistent approval is reused instead of asked for again", async () => {
+  const outside = scratch("hier-runtime-outside-")
+  const root = scratch("hier-runtime-repo-")
+  const held: Record<string, unknown> = {}
+  const memento = {
+    get: <T>(key: string): T | undefined => held[key] as T | undefined,
+    update: async (key: string, value: unknown): Promise<void> => void (held[key] = value)
+  }
+  const store = new AccessStore(memento, HOST)
+  await store.add(makeGrant(outside, "folder", "write", "always", HOST))
+  const asked: string[] = []
+  const preflight = createAccessPreflight({ store, view: new WorkspaceView(root), approve: async (prompt) => { asked.push(prompt.path); return { target: "exact", lifetime: "always" } } })
+
+  assert.strictEqual((await preflight.authorize([{ path: outside, access: "write" }], "edit_lines")).ok, true, "the persistent grant covers the path")
+  assert.deepEqual(asked, [], "a persistent approval is reused rather than asked for again")
+  assert.strictEqual((await preflight.authorize([{ path: outside, access: "write" }], "edit_lines")).ok, true, "a later call reuses it too")
+  assert.deepEqual(asked, [], "the reused approval is not asked for on a later call")
+  assert.ok(held[ALWAYS_ACCESS_GRANTS_KEY] !== undefined, "the approval is held in persistent storage")
+  fs.rmSync(outside, { recursive: true, force: true })
+  fs.rmSync(root, { recursive: true, force: true })
 })
