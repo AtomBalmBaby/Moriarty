@@ -71,6 +71,9 @@ export interface BootstrapServiceOptions {
   installVsix: (pathname: string) => Promise<void>
   /** The host's native Developer: Reload Window operation. */
   reloadWindow: () => Promise<void>
+  /** Persists the accumulated conversation before the reload command runs, awaited before
+   * `reloadWindow`, so activity since the last user message survives the reload. Injected in tests. */
+  persistBeforeReload?: () => Promise<void>
   /** Where the host keeps installed extensions; defaults to the parent of `extensionPath`. */
   extensionsRoot?: string
   /** Delayed scheduling, defaulting to `setTimeout`; injected in tests. */
@@ -231,13 +234,17 @@ export class BootstrapService {
   /**
    * Invokes the host's native reload. The delay lets the calling tool return its result
    * before the window restarts; the pending continuation state is already durable by
-   * the time the reload command runs.
+   * the time the reload command runs. The accumulated conversation is persisted through
+   * the established save routine before the reload command runs, so activity gathered
+   * since the last user message survives the reload; the save initiates no inference and
+   * creates no artificial user turn, and leaves the pending continuation intact.
    */
   async reload(delayMs = 0): Promise<{ invoked: true }> {
     if (delayMs > 0)
       await new Promise<void>((resolve) => {
         (this.options.schedule ?? ((fn, ms) => setTimeout(fn, ms)))(resolve, delayMs)
       })
+    await this.options.persistBeforeReload?.()
     await this.options.reloadWindow()
     return { invoked: true }
   }

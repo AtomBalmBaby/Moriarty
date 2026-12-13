@@ -6,6 +6,7 @@ import { ExtensionContext, workspace } from "vscode"
 import {
   ACTIVE_CHAT_PROVIDER_STORAGE_KEY,
   ACTIVE_CONVERSATION_STORAGE_KEY,
+  ASSISTANT,
   CONVERSATION_EVENT_NAME,
   CONVERSATION_STORAGE_KEY,
   TITLE_GENERATION_PROMPT_MESAGE
@@ -25,6 +26,8 @@ export class ConversationHistory extends Base
   private _chatService: Chat
   private _diskConversations?: Record<string, Conversation>
   private _diskFile?: string
+  /** Saves now outstanding, so a reload can wait for them to complete before it begins. */
+  private readonly _outstandingSaves = new Set<Promise<unknown>>()
 
   constructor(
     context: ExtensionContext,
@@ -37,6 +40,15 @@ export class ConversationHistory extends Base
     this._chatService = chatService
     this.initializeDiskStore()
     this.registerHandlers()
+    registeredHistories.push(this)
+  }
+
+  /** Unregister this history, so the reload hook never resolves through a disposed one. */
+  public override dispose()
+  {
+    const index = registeredHistories.indexOf(this)
+    if (index !== -1) registeredHistories.splice(index, 1)
+    super.dispose()
   }
 
   private initializeDiskStore() 
@@ -131,7 +143,7 @@ export class ConversationHistory extends Base
       [CONVERSATION_EVENT_NAME.renameConversation]: ({ id, title }) =>
         this.renameConversation(id, title),
       [CONVERSATION_EVENT_NAME.saveConversation]: (conversation) =>
-        conversation && void this.saveConversation(conversation),
+        conversation && void this.trackSave(conversation),
       [CONVERSATION_EVENT_NAME.clearAllConversations]: () =>
         this.clearAllConversations()
     })
@@ -330,7 +342,7 @@ export class ConversationHistory extends Base
    * two messages say what it is about. Later saves keep that title rather
    * than paying for another request every time a message lands.
    */
-  async saveConversation(conversation: Conversation) 
+  async saveConversation(conversation: Conversation, askModelForTitle = true)
 {
     if (!conversation.id) return
 
@@ -338,7 +350,7 @@ export class ConversationHistory extends Base
     const isFirstExchange = conversation.messages.length === 2
     let title = stored?.title || conversation.title
 
-    if (isFirstExchange && !stored?.pinnedTitle) 
+    if (askModelForTitle && isFirstExchange && !stored?.pinnedTitle) 
 {
       title =
         (await this._generateTitleWithLlm(conversation.messages)) || title
@@ -365,6 +377,60 @@ export class ConversationHistory extends Base
       this.setActiveConversation(saved)
     }
     return saved
+  }
+
+  /** Whether this history's chat is writing a reply now. */
+  public get replying(): boolean
+  {
+    return this._chatService.replying === true
+  }
+
+  /** Saves a conversation through the established routine, tracking it so a reload can await it. */
+  private trackSave(conversation: Conversation): Promise<Conversation | undefined>
+  {
+    const run = this.saveConversation(conversation)
+    const settled: Promise<unknown> = run.then(() => undefined, () => undefined)
+    this._outstandingSaves.add(settled)
+    void settled.then(() => { this._outstandingSaves.delete(settled) })
+    return run
+  }
+
+  /** Awaits every save now outstanding, including any that land while awaiting. */
+  async settleSaves(): Promise<void>
+  {
+    while (this._outstandingSaves.size > 0) {
+      await Promise.allSettled([...this._outstandingSaves])
+    }
+  }
+
+  /**
+   * Persists the conversation a reload would interrupt, through the established save
+   * routine: outstanding saves complete first, then the activity gathered since the last
+   * user message — the reply being written's streamed text and its tool steps — is kept
+   * with the conversation. The save initiates no inference request and creates no
+   * artificial user turn, and leaves the bootstrap pending continuation intact.
+   */
+  async persistBeforeReload(): Promise<void>
+  {
+    await this.settleSaves()
+    const active = this.context?.globalState.get<Conversation>(ACTIVE_CONVERSATION_STORAGE_KEY)
+    if (!active?.id) return
+    const stored = this.getConversations()?.[active.id]
+    if (!stored) return
+    const activity = this._chatService.replyActivity()
+    const text = activity.text.trim()
+    const steps = activity.steps
+    const messages = [...stored.messages]
+    if (text || steps.length) {
+      messages.push({
+        role: ASSISTANT,
+        content: text,
+        ...(steps.length ? { toolSteps: steps } : {}),
+        meta: { stopped: true }
+      })
+    }
+    await this.saveConversation({ ...stored, messages }, false)
+    await this.settleSaves()
   }
 
   private async _generateTitleWithLlm(
@@ -425,4 +491,17 @@ export class ConversationHistory extends Base
     if (!cleaned) return undefined
     return cleaned.length > 60 ? `${cleaned.slice(0, 57)}...` : cleaned
   }
+}
+
+/** The conversation histories currently registered, in construction order. */
+const registeredHistories: ConversationHistory[] = []
+
+/**
+ * The conversation history a reload persists through: the one whose chat is writing a
+ * reply now — the conversation a reload would interrupt — or, when no chat is replying,
+ * the most recently registered one. Mirrors the bootstrap runtime's single-active pattern.
+ */
+export const getActiveConversationHistory = (): ConversationHistory | undefined => {
+  const responding = registeredHistories.find((history) => history.replying)
+  return responding ?? registeredHistories[registeredHistories.length - 1]
 }

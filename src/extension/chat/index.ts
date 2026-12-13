@@ -926,6 +926,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
   }
 
   /**
+   * What the reply being written has accumulated so far: its streamed text and the tool
+   * steps it has taken. A reload persists this through the established save routine, so the
+   * activity gathered since the last user message survives the reload.
+   */
+  public replyActivity()
+  {
+    return { text: this._generation.streaming, steps: this._steps.steps }
+  }
+
+  /**
    * Stop the reply and keep none of it, nor its steps: the user started a
    * new conversation or opened another one while it was being written, or
    * while its context was still being gathered (then it never starts).

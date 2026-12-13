@@ -50,7 +50,7 @@ const message = (role: "user" | "assistant", content: string) => ({ role, conten
 const conversation = (id: string, title: string, messages = [message("user", `${title} question`), message("assistant", "answer")]): Conversation =>
   ({ id, title, messages }) as Conversation
 
-const harness = (stored: Record<string, Conversation>, activeId: string, titleReply = "Locate run_command") => 
+const harness = (stored: Record<string, Conversation>, activeId: string, titleReply = "Locate run_command", activity: { text: string; steps: unknown[] } = { text: "", steps: [] }) => 
 {
   const state = new Map<string, unknown>([
     ["twinny.conversations", stored],
@@ -67,15 +67,17 @@ const harness = (stored: Record<string, Conversation>, activeId: string, titleRe
       }
     }
   }
+  const handlers: Record<string, (payload: unknown) => unknown> = {}
   const bridge = {
-    handleAll() 
-{
+    handleAll(table: Record<string, (payload: unknown) => unknown>) {
+      Object.assign(handlers, table)
       return this
     },
     emit: (name: string, payload: unknown) => emitted.push({ name, payload })
   }
   const chat = {
     replying: false,
+    replyActivity: () => activity,
     discardReply() 
 {},
     generateSimpleCompletion: async (prompt: string) => 
@@ -87,7 +89,7 @@ const harness = (stored: Record<string, Conversation>, activeId: string, titleRe
   const history = new ConversationHistory(context as never, bridge as never, chat as never)
   const saved = () => state.get("twinny.conversations") as Record<string, Conversation>
   const active = () => state.get("twinny.active-conversation") as Conversation
-  return { history, saved, active, emitted, prompts }
+  return { history, saved, active, emitted, prompts, dispatch: (name: string, payload: unknown) => handlers[name]?.(payload) }
 }
 
 test("a late save for a non-active conversation writes its own record and leaves the active one alone", async () => 
@@ -201,4 +203,29 @@ test("large conversation history migrates to global storage and leaves globalSta
   const disk = JSON.parse(fs.readFileSync(path.join(root, "conversations.json"), "utf8")) as Record<string, Conversation>
   assert.equal(disk["conv-disk"].messages.length, 2)
   fs.rmSync(root, { recursive: true, force: true })
+})
+
+test("a reload persists the reply being written's activity and asks no model for a title", async () => {
+  const stored: Record<string, Conversation> = {
+    "conv-a": { id: "conv-a", title: "Draft A", messages: [message("user", "question")] }
+  }
+  const step = { id: "s1", name: "run_command", summary: "running a command", status: "running" }
+  const { history, saved, prompts } = harness(stored, "conv-a", "Locate run_command", { text: "streamed so far", steps: [step] })
+  await history.persistBeforeReload()
+  const messages = saved()["conv-a"].messages
+  assert.equal(messages.length, 2, "the reply being written is kept with the conversation")
+  assert.equal(messages[1].role, "assistant")
+  assert.equal(messages[1].content, "streamed so far")
+  assert.equal(messages[1].toolSteps?.length, 1, "the tool steps gathered so far are kept with it")
+  assert.equal(messages[1].meta?.stopped, true, "the unfinished reply is marked as cut short")
+  assert.equal(prompts.length, 0, "the reload save initiates no inference request")
+  assert.equal(saved()["conv-a"].messages[0].role, "user", "no artificial user turn is created")
+})
+
+test("settleSaves waits for a save dispatched through the established handler", async () => {
+  const { history, saved, dispatch } = harness({ "conv-a": conversation("conv-a", "Draft A") }, "conv-a")
+  dispatch("twinny.save-conversation", conversation("conv-a", "Draft A", [message("user", "q"), message("assistant", "a")]))
+  await history.settleSaves()
+  assert.equal(saved()["conv-a"].messages[0].content, "q", "the dispatched save completed before the reload began")
+  assert.equal(saved()["conv-a"].title, "Locate run_command", "the dispatched save's title landed")
 })

@@ -295,6 +295,21 @@ test("bootstrap.reload schedules the native reload after the result, armed or no
   assert.strictEqual(unapproved.ok, true, "reload runs without an approval prompt")
 })
 
+test("bootstrap.reload persists the accumulated conversation before the reload command runs", async () => {
+  const order: string[] = []
+  const harness = withTool(makeHarness({
+    reloadWindow: async () => { order.push("reload") },
+    persistBeforeReload: async () => { order.push("persist") }
+  }), { reloadDelayMs: 0 })
+  await harness.service.arm({ conversationId: "conversation-1", message: "Resume after reload." })
+  const result = await run(harness, { operation: "reload" })
+  assert.strictEqual(result.ok, true)
+  assert.strictEqual(result.resultType, "bootstrap_reload")
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepStrictEqual(order, ["persist", "reload"], "the conversation is persisted before the reload command runs")
+  assert.strictEqual(harness.service.pending()?.message, "Resume after reload.", "the pending continuation stays intact across the reload save")
+})
+
 test("bootstrap.query reports running and installed hashes and the pending state", async () => {
   const harness = withTool(makeHarness())
   const before = await run(harness, { operation: "query" })
