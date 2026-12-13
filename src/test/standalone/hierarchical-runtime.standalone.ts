@@ -502,3 +502,100 @@ test("a publishing send reports the remote ref it actually observed", async () =
   fs.rmSync(root, { recursive: true, force: true })
   fs.rmSync(remote, { recursive: true, force: true })
 })
+
+// ---------------------------------------------------------------------------
+// H11: unambiguous shorthand reaches identical validation, authorization and execution
+// ---------------------------------------------------------------------------
+
+test("a registered shorthand maps a bare argument to the parameter the contract names", () => {
+  const registry = new MoriartyHierarchyRegistry()
+  registry.registerNamespace({
+    name: "synthetic",
+    purpose: "Shorthand parity.",
+    manual: "synthetic.merge() names its branch directly.",
+    methods: [
+      { name: "merge", purpose: "Merge a branch", parameters: [{ name: "branch", optional: true, type: "string", shorthandIndex: 0 }, { name: "message", optional: true, type: "string" }], resultType: "synthetic_merge", manual: "synthetic.merge(\"feature\")" },
+      { name: "commit", purpose: "Commit", parameters: [{ name: "operationId", optional: false, type: "string", shorthandIndex: 0 }], resultType: "synthetic_commit", manual: "synthetic.commit(\"id\")" }
+    ]
+  }, { gitCallDecision: async () => ({ kind: "read" }) })
+
+  const shorthandMerge = registry.parseChain("synthetic.merge(\"feature\")")
+  const namedMerge = registry.parseChain("synthetic.merge({\"branch\":\"feature\"})")
+  assert.ok(shorthandMerge && namedMerge, "both forms parsed")
+  assert.deepEqual(shorthandMerge!.invocations[0].arguments, namedMerge!.invocations[0].arguments,
+    "the shorthand and the named form deliver the same arguments, so validation and authorization see one shape")
+
+  const shorthandCommit = registry.parseChain("synthetic.commit(\"the-id\")")
+  const namedCommit = registry.parseChain("synthetic.commit({\"operationId\":\"the-id\"})")
+  assert.ok(shorthandCommit && namedCommit, "both commit forms parsed")
+  assert.deepEqual(shorthandCommit!.invocations[0].arguments, namedCommit!.invocations[0].arguments,
+    "the commit shorthand delivers the same arguments as the named form")
+})
+
+test("a shorthand on a method whose contract names no primary parameter is not guessed", () => {
+  const registry = new MoriartyHierarchyRegistry()
+  registry.registerNamespace({
+    name: "synthetic",
+    purpose: "Ambiguous shorthand.",
+    manual: "synthetic.two() takes two parameters.",
+    methods: [{ name: "two", purpose: "Two parameters", parameters: [{ name: "first", optional: false, type: "string" }, { name: "second", optional: false, type: "string" }], resultType: "synthetic_two", manual: "synthetic.two({\"first\":\"a\",\"second\":\"b\"})" }]
+  }, { gitCallDecision: async () => ({ kind: "read" }) })
+
+  const bare = registry.parseChain("synthetic.two(\"a\")")
+  assert.ok(bare, "the expression parses")
+  assert.notDeepEqual(bare!.invocations[0].arguments, { first: "a" },
+    "an unregistered shorthand is not mapped onto an arbitrary parameter")
+})
+
+test("a shorthand merge and a named merge reach identical execution", async () => {
+  const build = async (): Promise<string> => {
+    const root = scratch("hier-runtime-merge-")
+    gitRunIn(root, ["init", "-q", "-b", "main"])
+    gitRunIn(root, ["config", "user.email", "t@example.com"])
+    gitRunIn(root, ["config", "user.name", "T"])
+    fs.writeFileSync(path.join(root, "a.txt"), "base")
+    gitRunIn(root, ["add", "."])
+    gitRunIn(root, ["commit", "-qm", "base"])
+    gitRunIn(root, ["checkout", "-q", "-b", "feature"])
+    fs.writeFileSync(path.join(root, "a.txt"), "base\nfeature")
+    gitRunIn(root, ["commit", "-qam", "feature"])
+    gitRunIn(root, ["checkout", "-q", "main"])
+    return root
+  }
+
+  const run = async (expression: string): Promise<string> => {
+    const root = await build()
+    const home = projectHome("hier-runtime-merge-home-")
+    fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" }, destination: { remote: "origin", branch: "current", setUpstream: false }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
+    const source = createGitConfigSource(home)
+    const baselines = createGitBaselineStore(source, { hostKey: HOST })
+    const captured = await baselines.capture("conversation-merge", root)
+    assert.ok(!("code" in captured), JSON.stringify(captured))
+    const ownership = createGitOwnershipStore(baselines)
+    const index = ownership.for("conversation-merge") as GitOwnershipIndex
+    const decide = async () => {
+      const read = await source.effective()
+      assert.ok(read.state === "effective", JSON.stringify(read))
+      return decideGitCall(read.reading, {}, readTaskRestrictions({}))
+    }
+    const view = new WorkspaceView(root)
+    const store = new AccessStore(undefined, HOST)
+    const preflight = createAccessPreflight({ store, view, approve: async () => ({ target: "exact", lifetime: "once" }) })
+    const tools = hierarchicalTools(root, {
+      configSource: source, baselines, ownership, conversationId: "conversation-merge", hostKey: HOST,
+      access: preflight, decision: decide, policy: { approve: async () => true }
+    }, { gitCallDecision: decide })
+    const reading = await tools.run({ name: "git", args: { expression } })
+    fs.rmSync(home, { recursive: true, force: true })
+    fs.rmSync(root, { recursive: true, force: true })
+    return reading.output
+  }
+
+  const shorthand = JSON.parse(await run("git.merge(\"feature\")")) as { result: Record<string, unknown> }
+  const named = JSON.parse(await run("git.merge({\"branch\":\"feature\"})")) as { result: Record<string, unknown> }
+  assert.strictEqual(shorthand.result.outcome, named.result.outcome, "both forms produced the same merge outcome")
+  assert.strictEqual(shorthand.result.sourceBranch, named.result.sourceBranch)
+  assert.strictEqual(shorthand.result.destinationBranch, named.result.destinationBranch)
+  assert.strictEqual(shorthand.result.inProgress, named.result.inProgress)
+  assert.strictEqual(shorthand.result.basis, named.result.basis, "both forms reported the same reading")
+})

@@ -1,6 +1,6 @@
 # Moriarty: Hierarchical Tool Design and Implementation Reference
 
-**Revision:** 3.0 — final design reference, 2026-12-11  
+**Revision:** 3.1 — design reference, 2026-12-13  
 **Scope:** Domain-independent public tool language and framework contract  
 **Audience:** Moriarty implementers and maintainers
 
@@ -27,6 +27,8 @@ The public language is the architectural boundary. Internal representations, alg
 | H8 | Accept unambiguous representational variations; enforce semantics, authorization and mutation safety strictly. |
 | H9 | One logical public identity per tool. Implementation selection and version designations are invisible to the model. |
 | H10 | New internal names and settings use Moriarty, not Twinny. |
+| H10 | New internal names and settings use Moriarty, not Twinny. |
+| H11 | An unambiguous single-argument shorthand names the method's primary parameter directly. Shorthand and the named form reach identical validation, authorization and execution. |
 
 ## 3. Model-facing language
 
@@ -43,7 +45,7 @@ A dotted name selects a registered namespace or method. Parentheses invoke a met
 
 The second expression requests a read followed by a search of the returned content. It does not request two independent model turns, a shell pipeline, or an unrelated search of the workspace. Moriarty can execute the chain and return the matches without injecting the complete intermediate file into context.
 
-The preferred spelling uses JSON objects for named parameters and familiar shorthand for simple arguments where the method contract makes the mapping unambiguous. For example, `.grep("string")` may be equivalent to `.grep({"pattern":"string"})`. A shorthand is a documented part of the public contract, not a second semantic parameter name.
+The preferred spelling uses JSON objects for named parameters and familiar shorthand for simple arguments where the method contract makes the mapping unambiguous. For example, `.grep("string")` may be equivalent to `.grep({"pattern":"string"})`. The preferred spelling uses JSON objects for named parameters and familiar shorthand for simple arguments where the method contract makes the mapping unambiguous. For example, `.grep("string")` may be equivalent to `.grep({"pattern":"string"})`. A shorthand is a documented part of the public contract, not a second semantic parameter name. The contract names which parameter a shorthand maps to (H11), and both forms must reach identical validation, authorization and execution: shorthand never bypasses either check.
 
 ### 3.2 Familiarity rather than rigid grammar
 
