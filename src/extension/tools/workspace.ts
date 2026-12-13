@@ -55,6 +55,21 @@ import { ToolCallRepairOptions, ToolCallRepairRegistry } from "./tool-call-repai
 import { toolInstructionCatalog } from "./tool-instructions"
 import { clip, linesOf, MAX_SEARCH_FILES, plural, ToolInputError, WorkspaceView } from "./view"
 
+/**
+ * An image a tool produced, as ordinary image evidence in the shape the existing
+ * transport carries: a data URL, its MIME type, and its raw byte length.
+ * The bytes never enter the model's textual context as base64; the loop delivers
+ * them as image parts beside the tool result.
+ */
+export interface ToolResultImage {
+  /** A data URL (`data:<mime>;base64,…`). */
+  data: string
+  mimeType: string
+  /** Raw byte length before base64 encoding. */
+  byteLength: number
+  /** What the image is and where it came from, for the model and the step summary. */
+  description?: string
+}
 export interface ToolResult {
   /** What the model is sent. */
   output: string
@@ -100,6 +115,12 @@ export interface ToolResult {
   observation?: { arguments: Record<string, string> }
   /** Why the call was refused, when the tool can name the condition precisely. */
   error?: ToolErrorDetail
+  /**
+   * Images this result produced, delivered as image parts beside the result text.
+   * Reusable capability: any tool may carry image evidence; the browser adapter is
+   * its first producer. Observation identity and evidence metadata stay on the result.
+   */
+  images?: ToolResultImage[]
 }
 
 /** What a running tool is told: when the user has stopped the reply, the write its approval allows, and the file the shared resolver settled on. */
@@ -1626,6 +1647,12 @@ export interface ToolExtras {
   gitOptions?: Omit<GitServiceOptions, "view">
   /** Opt-in hierarchical Moriarty tool implementation. When enabled, public tool identity remains git and the legacy implementation is hidden. */
   hierarchicalToolsEnabled?: boolean
+  /**
+   * The native integrated browser tool, when the host exposes a browser capability.
+   * Built by the host from its own editor surface; absent when no capability exists,
+   * so the tool is not offered and no message may recommend it.
+   */
+  browser?: Tool
   /** Stage 7: what the settings and this conversation's recorded restriction decide for one git call. The host supplies it; nothing a model writes can add to it. */
   gitCallDecision?: (args: Record<string, unknown>) => Promise<GitHostCallDecision>
   /** In-memory bounds and lifetime for validation-failed calls that can be repaired. */
@@ -1717,7 +1744,8 @@ export const workspaceTools = (
     grep(view),
     findSymbol(view),
     ...(editor ? [goToDefinition(view, editor), findReferences(view, editor), diagnostics(view, editor)] : []),
-    ...(gitTool ? [gitTool] : [])
+    ...(gitTool ? [gitTool] : []),
+    ...(extras.browser ? [extras.browser] : [])
   ]
   if (edits && extras.legacyEditFile) tools.push(editFile(view, edits))
   if (edits) tools.push(createFile(view, edits))

@@ -156,6 +156,7 @@ Nagell's `enumerateVisibleBrowserTabs()` shows the legacy discovery pattern (tab
 - **Discovery:** `vscode.window.browserTabs` directly (`extension.ts:113`), plus `hasProposedBrowserApi()` / `openBrowserTabCount()` capability checks.
 - **Opening:** `vscode.window.openBrowserTab("about:blank", …)` then navigates; consent management distinguishes existing vs new tabs (`allowsAllExistingTabs`, withheld tab count).
 - **Screenshots:** via **CDP** (`BrowserTab.startCDPSession()`), Chromium's `Page.captureScreenshot` output, decoded/validated as PNG with a sanity size cap (`src/png.ts`); served over its own HTTP bridge (`/screenshot`, `/screenshot-slice`) — the HTTP/MCP layer is infrastructure we are **not** adopting.
+- **API transport semantics (verified against the clone):** `BrowserTab.startCDPSession()` is a multiplexed stream at the browser/root level; page-scoped commands require `Target.attachToBrowserTarget` → `Target.getTargets` → `Target.attachToTarget` with `flatten: true` to obtain a page-specific session id, and every `Page.*` envelope must carry it (`src/cdp-tab.ts`, `establishPageSession`/`send`). Page verbs sent to the root session answer -32601 — the observed failure was misrouting, not proven absence of capture support.
 - Notes that VS Code ships browser tools of its own (open/read/screenshot/click/type/…) in `vscode.lm.tools` (`src/lm-tools.ts`).
 
 ### 3.3 microsoft/vscode `.github/skills/integrated-browser/SKILL.md`

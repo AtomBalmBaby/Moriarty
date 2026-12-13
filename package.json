@@ -2,7 +2,7 @@
   "name": "twinny",
   "displayName": "Moriarty - AI Code Completion and Chat",
   "description": "AI code completion, chat, inline edit and code review on models you run. Private, open source, one gateway for the whole team.",
-  "version": "4.3.17",
+  "version": "4.3.18",
   "icon": "assets/icon.png",
   "keywords": [
     "code-inference",
@@ -105,6 +105,7 @@
   },
   "main": "./out/index.js",
   "browser": "./out/index.js",
+  "enabledApiProposals": ["browser"],
   "bin": {
     "twinny-node": "./out/node/cli.js"
   },
@@ -516,6 +517,14 @@
           "type": "boolean",
           "default": false,
           "markdownDescription": "Writes compact context statistics for each chat model request to the Moriarty output channel at info level. Prompt-token estimates only; never physical memory or KV-cache occupancy."
+        },
+        "moriarty.browser.coordinateScaleFactor": {
+          "order": 2,
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "scope": "machine",
+          "markdownDescription": "Conventional display-scaling factor, in image pixels per CSS pixel, that Moriarty applies to browser input coordinates when no measured pixel-to-CSS mapping is available. `0` means automatic: coordinates are resolved from the mapping measured at screenshot capture. `1` is 100% scaling, `1.25` is 125%, `1.8` is 180% and `2` is 200%. Moriarty divides image coordinates by this factor to obtain CSS viewport coordinates. A positive value is used only when no measurement exists, and every browser input result reports which source supplied the mapping."
         },
         "twinny.enabled": {
           "order": 0,
