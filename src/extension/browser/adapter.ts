@@ -27,6 +27,7 @@
  */
 import { createHash } from "crypto"
 import { diagnosticEvent } from "../diagnostics"
+import { DEFAULT_INSPECT_DEPTH, DEFAULT_INSPECT_LIMIT, elementResolveScript, InspectConfig, inspectScript, MAX_INSPECT_DEPTH, MAX_INSPECT_LIMIT, MAX_INSPECT_TEXT_CHARS, viewportMetricsScript, type ElementPathStep } from "./inspect"
 
 import {
   BrowserCapabilities,
@@ -59,7 +60,14 @@ import {
   layoutMetricsOf,
   lmToolText,
   parsePageId,
-  parsePageList
+  parsePageList,
+  BrowserConsoleEntry,
+  BrowserConsoleOptions,
+  BrowserConsoleResult,
+  BrowserElement,
+  BrowserElementGeometry,
+  BrowserInspectOptions,
+  BrowserInspectResult,
 } from "./types"
 
 export interface NativeBrowserAdapterOptions {
@@ -105,6 +113,12 @@ const MAX_COORDINATE_SCALE_FACTOR = 100
 /** How many coordinate conversions are retained for diagnostics, newest last. Bounded so
  *  retention cannot grow without limit; the newest entry is always the current mapping. */
 const MAX_RETAINED_COORDINATES = 20
+/** How many element references one adapter retains; the oldest are released first. */
+const MAX_ELEMENT_REFS = 400
+/** Console entries one collector retains; the oldest are dropped first. */
+const MAX_CONSOLE_ENTRIES = 500
+const DEFAULT_CONSOLE_LIMIT = 20
+const MAX_CONSOLE_LIMIT = 100
 /** Accepted spellings of the coordinate space: a call saying `pixels` or `screenshot` means the
  * image space rather than being guessed into something unintended. */
 const COORDINATE_SPACE_ALIASES: Record<string, BrowserCoordinateSpace> = {
@@ -165,6 +179,8 @@ export interface BrowserInputResult {
   events: string[]
   x?: number
   y?: number
+  /** The inspected element this operation targeted, when elementId supplied the target. */
+  elementTarget?: { ref: string; tag: string; scrolledIntoView?: boolean }
   button?: BrowserMouseButton
   clickCount?: number
   modifiers?: BrowserModifier[]
@@ -203,6 +219,30 @@ export interface RetainedCoordinateRecord {
   recordedCaptureHash?: string
 }
 
+/** One element reference issued by inspect: the structural path and fingerprint that let it
+ *  be resolved at the point of use without silently resolving to a different element. */
+export interface ElementRefRecord {
+  id: string
+  tabId: string
+  tag: string
+  path: ElementPathStep[]
+  fingerprint: string
+  /** The document URL the reference was inspected at; a different URL means navigation. */
+  url: string
+  issuedAt: string
+  text?: string
+}
+
+/** A lazily started, per-tab console collector: a session that keeps listening for console
+ *  messages and exceptions after it is opened. Entries are bounded; older ones are dropped. */
+interface ConsoleCollector {
+  tabId: string
+  session: BrowserCDPSessionLike
+  subscription: { dispose(): void } | undefined
+  pageSessionId: string | undefined
+  entries: BrowserConsoleEntry[]
+  since: string
+}
 /** One page-scoped CDP session an input operation works in, with the input it holds. */
 export interface BrowserSessionContext {
   entry: RegisteredTab
@@ -294,6 +334,11 @@ export class NativeBrowserAdapter {
   /** Retained coordinate conversions, newest last, bounded. Complete metadata lives here and is
    *  served only by an explicit diagnostic request; the ordinary model-facing payload is reduced. */
   private readonly retainedCoordinates: RetainedCoordinateRecord[] = []
+  /** Opaque element references issued by inspect, keyed by their el-N id. */
+  private readonly elements = new Map<string, ElementRefRecord>()
+  private nextElementId = 1
+  /** Per-tab console collectors: a lazily started session that keeps listening. */
+  private readonly consoleCollectors = new Map<string, ConsoleCollector>()
   /** Re-probed on every read: the native LM tool surface registers lazily once the
    * workbench browser tool set activates, so a probe frozen at construction can miss it. */
   get capabilities(): BrowserCapabilities {
@@ -345,7 +390,7 @@ export class NativeBrowserAdapter {
       this.disposals.push(this.host.onDidCloseBrowserTab((tab) => {
         const id = this.handles.get(tab)
         const entry = id === undefined ? undefined : this.registry.get(id)
-        if (entry) { entry.closed = true }
+        if (entry) { entry.closed = true; if (id !== undefined) this.dropConsoleCollector(id) }
       }))
     if (this.host.onDidChangeBrowserTabState)
       this.disposals.push(this.host.onDidChangeBrowserTabState((tab) => {
@@ -357,6 +402,7 @@ export class NativeBrowserAdapter {
 
   dispose(): void {
     for (const disposal of this.disposals.splice(0)) disposal.dispose()
+    for (const collector of [...this.consoleCollectors.values()]) this.dropConsoleCollector(collector.tabId)
   }
 
   private registerHandle(tab: BrowserTabLike): RegisteredTab {
@@ -382,7 +428,7 @@ export class NativeBrowserAdapter {
     for (const [handle, id] of this.handles) {
       if (!live.has(handle)) {
         const entry = this.registry.get(id)
-        if (entry) entry.closed = true
+        if (entry) { entry.closed = true; this.dropConsoleCollector(id) }
       }
     }
     return [...this.registry.values()].filter((entry) => !entry.closed)
@@ -609,7 +655,13 @@ this.sync()
     if (!extracted) throw new BrowserCapabilityError(`browser.screenshot via the LM tool returned no image part for page ${resolvedPageId}`)
     if (extracted.bytes.length > this.maxImageBytes)
       throw new BrowserCapabilityError(`browser.screenshot capture is ${extracted.bytes.length} bytes, above the ${this.maxImageBytes}-byte bound; it was refused, not shrunk`)
-    const geometry = this.unmeasuredGeometry("screenshot_page")
+    // Geometry is acquired automatically even on the LM path when the tab handle offers a CDP
+    // session: the page answers the internal live-viewport measurement on its own page session,
+    // so an LM capture is measured rather than reported unmeasured. A handle without a session
+    // stays honestly unmeasured.
+    const geometry = entry.handle?.startCDPSession
+      ? await this.measureGeometryForLmCapture(entry, extracted.bytes, extracted.mimeType)
+      : this.unmeasuredGeometry("screenshot_page")
     const record = this.recordCapture(entry.id, extracted.bytes, extracted.mimeType, geometry)
     return { image: this.toImage(extracted.bytes, extracted.mimeType, `viewport capture of tab ${entry.id} (${entry.url}) via screenshot_page`, geometry, record), mode: "lm", tabId: entry.id, url: entry.url }
   }
@@ -632,6 +684,7 @@ return [...new Set(ids)]
       throw new BrowserCapabilityError(`browser.close cannot close tab ${entry.id}: it is an LM page identity without a native tab handle (no proposed API on this host)`)
     await entry.handle.close()
     entry.closed = true
+    this.dropConsoleCollector(tabId)
     return { id: entry.id, closed: true, mode: "proposed" }
   }
 
@@ -695,6 +748,25 @@ return [...new Set(ids)]
    * held by the operation until its release is dispatched, so a failure mid-sequence cannot
    * leave the button down. */
   async click(tabId: string, options: BrowserClickOptions): Promise<BrowserInputResult> {
+    const elementId = elementIdOf(options.elementId, "click")
+    if (elementId !== undefined) {
+      if (options.x !== undefined || options.y !== undefined)
+        throw new BrowserArgumentError("browser.click accepts either x and y or elementId, not both; an element reference resolves its own interaction point internally")
+      const button = buttonOf(options.button)
+      const clickCount = boundedInteger(options.clickCount ?? 1, "clickCount", 1, MAX_CLICK_COUNT)
+      const modifiers = modifierMask(options.modifiers)
+      return this.withPageSession("click", tabId, async (context) => {
+        const point = await this.elementPoint(context, elementId, "click")
+        const events = [await this.mouse(context, { type: "mouseMoved", x: point.x, y: point.y, buttons: 0, modifiers: 0 })]
+        for (let count = 1; count <= clickCount; count++) {
+          context.held.holdMouse(point.x, point.y, button, modifiers)
+          events.push(await this.mouse(context, { type: "mousePressed", x: point.x, y: point.y, button, buttons: BUTTON_BITS[button], clickCount: count, modifiers }))
+          events.push(await this.mouse(context, { type: "mouseReleased", x: point.x, y: point.y, button, buttons: 0, clickCount: count, modifiers }))
+          context.held.releaseMouse()
+        }
+        return { tabId: context.entry.id, mode: "cdp", events, x: point.x, y: point.y, elementTarget: { ref: elementId, tag: point.tag, ...(point.scrolled ? { scrolledIntoView: true } : {}) }, button, clickCount, modifiers: [...namesOfModifiers(modifiers)], ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
+      })
+    }
     const space = coordinateSpaceOf(options.coordinateSpace, "click")
     const supplied = { x: coordinate(options.x, "click", "x"), y: coordinate(options.y, "click", "y") }
     const identity = coordinateIdentity(options, "click")
@@ -720,6 +792,17 @@ return [...new Set(ids)]
   /** browser.move — move the pointer and hover at CSS viewport coordinates; no button is
    * pressed, so nothing is held and no cleanup is needed. */
   async move(tabId: string, options: BrowserMoveOptions): Promise<BrowserInputResult> {
+    const elementId = elementIdOf(options.elementId, "move")
+    if (elementId !== undefined) {
+      if (options.x !== undefined || options.y !== undefined)
+        throw new BrowserArgumentError("browser.move accepts either x and y or elementId, not both; an element reference resolves its own interaction point internally")
+      const modifiers = modifierMask(options.modifiers)
+      return this.withPageSession("move", tabId, async (context) => {
+        const point = await this.elementPoint(context, elementId, "move")
+        const events = [await this.mouse(context, { type: "mouseMoved", x: point.x, y: point.y, buttons: 0, modifiers })]
+        return { tabId: context.entry.id, mode: "cdp", events, x: point.x, y: point.y, elementTarget: { ref: elementId, tag: point.tag, ...(point.scrolled ? { scrolledIntoView: true } : {}) }, modifiers: [...namesOfModifiers(modifiers)], ...(context.viewportReapplied ? { viewportReapplied: true } : {}), ...(context.viewportNote ? { viewportNote: context.viewportNote } : {}) }
+      })
+    }
     const space = coordinateSpaceOf(options.coordinateSpace, "move")
     const supplied = { x: coordinate(options.x, "move", "x"), y: coordinate(options.y, "move", "y") }
     const identity = coordinateIdentity(options, "move")
@@ -845,6 +928,233 @@ return [...new Set(ids)]
     })
   }
 
+  /** Run one internal, adapter-composed script on the page session and parse its JSON answer.
+   *  This is the only JavaScript the browser subsystem evaluates inside a page: the expression
+   *  is built here from validated bounds and filter shapes, never supplied by a caller, and no
+   *  unrestricted evaluation surface is exposed as a browser method. */
+  private async evaluateScript(context: BrowserSessionContext, expression: string, operation: string): Promise<Record<string, unknown>> {
+    const response = await context.send("Runtime.evaluate", { expression, returnByValue: true })
+    if (response?.error)
+      throw new BrowserCapabilityError(`browser.${operation}: CDP Runtime.evaluate returned error ${(response.error as { code?: number }).code ?? "?"}: ${(response.error as { message?: string }).message ?? "no message"}`)
+    const payload = response?.result && typeof response.result === "object" ? (response.result as Record<string, unknown>) : undefined
+    // The RemoteObject of a Runtime.evaluate answer carries the string at result.result.value.
+    const remote = payload?.result
+    const value =
+      typeof remote === "string"
+        ? remote
+        : remote && typeof remote === "object" && typeof (remote as { value?: unknown }).value === "string"
+          ? (remote as { value: string }).value
+          : undefined
+    if (typeof value !== "string")
+      throw new BrowserCapabilityError(`browser.${operation}: Runtime.evaluate returned no JSON answer on this host`)
+    try {
+      return JSON.parse(value) as Record<string, unknown>
+    } catch {
+      throw new BrowserCapabilityError(`browser.${operation}: Runtime.evaluate answered with malformed JSON`)
+    }
+  }
+
+  /** browser.inspect — bounded structural inspection of one specifically identified tab.
+   *
+   * Traversal covers ordinary elements, custom elements, recursively nested open Shadow DOM,
+   * slotted content and same-origin frames; closed Shadow DOM is not reachable from this host's
+   * inspection surface and is said so rather than faked. Filters bound the returned set; geometry
+   * and styles are reported only when explicitly requested. Every returned element receives an
+   * opaque Moriarty-issued reference scoped to this tab and its current document. */
+  async inspect(tabId: string, options: BrowserInspectOptions = {}): Promise<BrowserInspectResult> {
+    const limit = boundedInteger(options.limit ?? DEFAULT_INSPECT_LIMIT, "limit", 1, MAX_INSPECT_LIMIT)
+    const depth = boundedInteger(options.depth ?? DEFAULT_INSPECT_DEPTH, "depth", 1, MAX_INSPECT_DEPTH)
+    const text = nonEmpty(options.text, "browser.inspect text")
+    const selector = nonEmpty(options.selector, "browser.inspect selector")
+    const config: InspectConfig = {
+      limit,
+      depth,
+      maxText: MAX_INSPECT_TEXT_CHARS,
+      geometry: options.geometry === true,
+      styles: options.styles === true,
+      filters: {
+        ...(text !== undefined ? { text } : {}),
+        ...(selector !== undefined ? { selector } : {}),
+        ...(options.interactive === true ? { interactive: true } : {}),
+        ...(options.visible === true ? { visible: true } : {})
+      }
+    }
+    return this.withPageSession("inspect", tabId, async (context) => {
+      const payload = await this.evaluateScript(context, inspectScript(config), "inspect")
+      const viewport = payload.viewport && typeof payload.viewport === "object" ? (payload.viewport as Record<string, unknown>) : {}
+      const raw = Array.isArray(payload.elements) ? (payload.elements as Array<Record<string, unknown>>) : []
+      const url = typeof payload.url === "string" ? payload.url : ""
+      const elements = raw.slice(0, limit).map((entry) => this.issueElement(context.entry.id, entry, url))
+      return {
+        tabId: context.entry.id,
+        mode: "cdp",
+        url,
+        title: typeof payload.title === "string" ? payload.title : "",
+        viewport: {
+          ...(typeof viewport.width === "number" && Number.isFinite(viewport.width) ? { width: viewport.width } : {}),
+          ...(typeof viewport.height === "number" && Number.isFinite(viewport.height) ? { height: viewport.height } : {}),
+          ...(typeof viewport.devicePixelRatio === "number" && Number.isFinite(viewport.devicePixelRatio) ? { devicePixelRatio: viewport.devicePixelRatio } : {})
+        },
+        elements,
+        matched: elements.length,
+        truncated: payload.truncated === true,
+        ...(typeof payload.selectorError === "string" ? { selectorError: payload.selectorError } : {}),
+        note: "Closed Shadow DOM is not reachable from this host's inspection surface; elements inside a closed root are not reported. References are scoped to this tab and its current document; navigation, reload or DOM replacement invalidates them."
+      }
+    })
+  }
+
+  /** Issue one opaque element reference for an inspected element and retain its resolution data. */
+  private issueElement(tabId: string, raw: Record<string, unknown>, url: string): BrowserElement {
+    const id = `el-${this.nextElementId++}`
+    const record: ElementRefRecord = {
+      id,
+      tabId,
+      tag: typeof raw.tag === "string" ? raw.tag : "",
+      path: Array.isArray(raw.path) ? (raw.path as ElementPathStep[]) : [],
+      fingerprint: typeof raw.fingerprint === "string" ? raw.fingerprint : "",
+      url,
+      issuedAt: new Date().toISOString(),
+      ...(typeof raw.text === "string" ? { text: raw.text } : {})
+    }
+    this.elements.set(id, record)
+    // Bounded retention: the oldest references are released first so retention cannot grow
+    // without limit; a released reference refuses with an actionable re-inspection route.
+    while (this.elements.size > MAX_ELEMENT_REFS) {
+      const oldest = this.elements.keys().next().value
+      if (oldest === undefined) break
+      this.elements.delete(oldest)
+    }
+    return {
+      ref: id,
+      tag: record.tag,
+      ...(typeof raw.id === "string" ? { id: raw.id } : {}),
+      ...(Array.isArray(raw.classes) ? { classes: (raw.classes as unknown[]).map(String).slice(0, 3) } : {}),
+      ...(typeof raw.text === "string" ? { text: raw.text } : {}),
+      ...(typeof raw.role === "string" ? { role: raw.role } : {}),
+      ...(typeof raw.ariaLabel === "string" ? { ariaLabel: raw.ariaLabel } : {}),
+      interactive: raw.interactive === true,
+      disabled: raw.disabled === true,
+      visible: raw.visible === true,
+      inViewport: raw.inViewport === true,
+      depth: typeof raw.depth === "number" ? raw.depth : 0,
+      inShadow: raw.inShadow === true,
+      slotted: raw.slotted === true,
+      ...(raw.geometry && typeof raw.geometry === "object" ? { geometry: raw.geometry as BrowserElementGeometry } : {}),
+      ...(raw.styles && typeof raw.styles === "object" ? { styles: raw.styles as Record<string, string> } : {})
+    }
+  }
+
+  /** Resolve an element reference into a current, validated interaction point: the reference is
+   * checked against the tab and document lifecycle, current geometry is recomputed, the element
+   * is scrolled into view explicitly only when needed, and a valid exposed point is selected
+   * with real hit-testing. The geometric centre is not assumed clickable. */
+  private async elementPoint(context: BrowserSessionContext, elementId: string, operation: string): Promise<{ x: number; y: number; tag: string; scrolled: boolean }> {
+    const record = this.elements.get(elementId)
+    if (!record)
+      throw new BrowserArgumentError(`browser.${operation} elementId ${JSON.stringify(elementId)} was not issued by browser.inspect; call browser.inspect({"tabId":"${context.entry.id}"}) to issue references for this tab`)
+    if (record.tabId !== context.entry.id)
+      throw new BrowserArgumentError(`elementId ${elementId} belongs to tab ${record.tabId}, not ${context.entry.id}; element references are tab-scoped and never resolve across tabs`)
+    const payload = await this.evaluateScript(context, elementResolveScript({ path: record.path, fingerprint: record.fingerprint, url: record.url, tag: record.tag }), operation)
+    if (payload.ok !== true) {
+      const reason = typeof payload.reason === "string" ? payload.reason : "unknown"
+      const detail = typeof payload.detail === "string" ? payload.detail : ""
+      if (reason === "navigation" || reason === "replaced" || reason === "missing")
+        throw new BrowserArgumentError(`browser.${operation} elementId ${elementId} is no longer available (${reason}${detail ? `: ${detail}` : ""}). The document changed since inspection; run browser.inspect again to issue a fresh reference.`)
+      if (reason === "disabled")
+        throw new BrowserArgumentError(`browser.${operation} refuses elementId ${elementId}: ${detail}. The element reports a disabled state; enable it or target another element.`)
+      if (reason === "invisible" || reason === "offscreen")
+        throw new BrowserArgumentError(`browser.${operation} refuses elementId ${elementId}: ${detail}. Re-inspect with browser.inspect to see the element's current state.`)
+      if (reason === "obscured")
+        throw new BrowserArgumentError(`browser.${operation} refuses elementId ${elementId}: ${detail}. Something overlaps or clips it; scroll, resize, or target an exposed element instead.`)
+      throw new BrowserArgumentError(`browser.${operation} could not resolve elementId ${elementId}: ${detail || reason}`)
+    }
+    const x = typeof payload.x === "number" && Number.isFinite(payload.x) ? payload.x : undefined
+    const y = typeof payload.y === "number" && Number.isFinite(payload.y) ? payload.y : undefined
+    if (x === undefined || y === undefined)
+      throw new BrowserCapabilityError(`browser.${operation}: the interaction point resolved for elementId ${elementId} was not a finite number; it is refused, never guessed`)
+    return { x, y, tag: record.tag, scrolled: payload.scrolled === true }
+  }
+
+  /** browser.console — bounded, read-only console observation of one specifically identified tab.
+   *
+   * Collection begins when the collector is first started for the tab: the session enables the
+   * Log and Runtime domains and keeps listening. Messages emitted before collection began were
+   * never captured and are not claimed; the result states when collection began. JavaScript
+   * exceptions, console messages and browser-reported errors are distinguished by kind. */
+  async console(tabId: string, options: BrowserConsoleOptions = {}): Promise<BrowserConsoleResult> {
+    const level = consoleLevelOf(options.level)
+    const limit = boundedInteger(options.limit ?? DEFAULT_CONSOLE_LIMIT, "limit", 1, MAX_CONSOLE_LIMIT)
+    const entry = this.entry(tabId)
+    if (!entry) throw new BrowserNotFoundError(`No open browser tab with id ${tabId}; call browser.list() to see current ids`)
+    const collector = await this.ensureConsoleCollector(entry)
+    const filtered = collector.entries.filter((record) => level === "all" || record.kind === "exception" || record.level === level)
+    return {
+      tabId: entry.id,
+      mode: "cdp",
+      collectingSince: collector.since,
+      retained: collector.entries.length,
+      entries: filtered.slice(0, limit),
+      truncated: filtered.length > limit,
+      note: `Console collection began at ${collector.since}; messages emitted before that were never captured and are not claimed. Exceptions are recorded separately from console messages and browser-reported errors.`
+    }
+  }
+
+  /** Start the lazily created console collector for one tab, or return the running one. */
+  private async ensureConsoleCollector(entry: RegisteredTab): Promise<ConsoleCollector> {
+    const existing = this.consoleCollectors.get(entry.id)
+    if (existing) return existing
+    if (!entry.handle || !entry.handle.startCDPSession)
+      throw new BrowserCapabilityError(`browser.console needs a CDP session on a native tab handle; tab ${entry.id} (${entry.kind}) has none`)
+    const session = await entry.handle.startCDPSession()
+    if (!session) throw new BrowserCapabilityError(`browser.console: startCDPSession returned no session for tab ${entry.id}`)
+    const pageSessionId = await this.establishPageSession(session, this.cdpTimeoutMs)
+    await this.sendCdp(session, { id: this.cdpId++, method: "Runtime.enable", ...(pageSessionId ? { sessionId: pageSessionId } : {}) }, this.cdpTimeoutMs)
+    await this.sendCdp(session, { id: this.cdpId++, method: "Log.enable", ...(pageSessionId ? { sessionId: pageSessionId } : {}) }, this.cdpTimeoutMs)
+    const collector: ConsoleCollector = { tabId: entry.id, session, subscription: undefined, pageSessionId, entries: [], since: new Date().toISOString() }
+    const receive = typeof session.onDidReceiveMessage === "function" ? session.onDidReceiveMessage.bind(session) : undefined
+    if (receive) collector.subscription = receive((message) => this.captureConsoleEntry(collector, message))
+    this.consoleCollectors.set(entry.id, collector)
+    return collector
+  }
+
+  /** Record one arriving console or exception event into the collector's bounded buffer. */
+  private captureConsoleEntry(collector: ConsoleCollector, message: unknown): void {
+    if (!message || typeof message !== "object") return
+    const record = message as { method?: string; params?: Record<string, unknown> }
+    if (record.method === "Runtime.exceptionThrown") {
+      const details = record.params?.exceptionDetails as { text?: string; exception?: { description?: string } } | undefined
+      const text = [details?.text, details?.exception?.description].filter((part) => typeof part === "string" && part).join(": ") || "an uncaught exception"
+      this.pushConsoleEntry(collector, { kind: "exception", level: "error", text: text.slice(0, 1000), ...(typeof record.params?.url === "string" ? { url: record.params.url } : {}) })
+      return
+    }
+    if (record.method === "Log.entryAdded") {
+      const log = record.params?.entry as { level?: string; source?: string; text?: string; url?: string } | undefined
+      if (!log) return
+      this.pushConsoleEntry(collector, {
+        kind: log.source === "console" ? "console" : "browser_error",
+        level: typeof log.level === "string" ? log.level : "info",
+        ...(typeof log.source === "string" ? { origin: log.source } : {}),
+        text: typeof log.text === "string" ? log.text.slice(0, 1000) : "",
+        ...(typeof log.url === "string" ? { url: log.url } : {})
+      })
+    }
+  }
+
+  private pushConsoleEntry(collector: ConsoleCollector, entry: Omit<BrowserConsoleEntry, "at">): void {
+    collector.entries.push({ ...entry, at: new Date().toISOString() })
+    if (collector.entries.length > MAX_CONSOLE_ENTRIES)
+      collector.entries.splice(0, collector.entries.length - MAX_CONSOLE_ENTRIES)
+  }
+
+  /** Release one tab's console collector: the listener and the session, bounded and closed. */
+  private dropConsoleCollector(tabId: string): void {
+    const collector = this.consoleCollectors.get(tabId)
+    if (!collector) return
+    this.consoleCollectors.delete(tabId)
+    collector.subscription?.dispose()
+    void collector.session.close().catch(() => undefined)
+  }
 
   /** Resolve supplied coordinates into the CSS viewport coordinates the page receives.
    *
@@ -854,7 +1164,9 @@ return [...new Set(ids)]
    * conventional display-scaling semantics (image pixels per CSS pixel), so Moriarty divides image
    * coordinates by it; the reciprocal multiplier applied internally is reported separately as
    * `scale`. The result carries both the supplied and the resolved coordinates, so the conversion
-   * stays inspectable and retained. */
+   * stays inspectable and retained. A stale mapping is refused outright rather than silently
+   * resolved with a newer mapping: coordinates tied to an older capture or older geometry ask
+   * for a fresh observation, never for unsafe targeting. */
   private async resolveSupplied(context: BrowserSessionContext, operation: string, space: BrowserCoordinateSpace, supplied: { x: number; y: number }, identity: CoordinateIdentity): Promise<BrowserCoordinateResolution> {
     if (space === "css") {
       const resolution: BrowserCoordinateResolution = {
@@ -893,6 +1205,10 @@ return [...new Set(ids)]
       // is a maintainer concern, reported by browser.diagnostics() and the manuals, not taught here.
       throw new BrowserArgumentError(`browser.${operation} coordinateSpace "image" cannot be resolved for tab ${context.entry.id}: this tab has no usable coordinate mapping. Capture with browser.screenshot() first, or configure moriarty.browser.coordinateScaleFactor.`)
     const stale = await this.staleGeometry(context, record, identity)
+    // Stale geometry refuses instead of applying a newer mapping to coordinates tied to an
+    // older capture: unsafe targeting is refused and a fresh observation is requested.
+    if (stale.length > 0)
+      throw new BrowserArgumentError(`browser.${operation} refuses image-space targeting for tab ${context.entry.id}: ${stale.join("; ")}. Take a fresh browser.screenshot() and target its pixels; coordinates derived from an older capture are not resolved against a newer mapping.`)
     const observation = this.observationMatchOf(record, identity)
     const imageSpace = deliveredWidth !== undefined && deliveredHeight !== undefined ? `${String(deliveredWidth)}x${String(deliveredHeight)}` : "unmeasured"
     const pixelsPerCss = measuredScale ? 1 / measuredScale.x : configuredFactor
@@ -911,9 +1227,8 @@ return [...new Set(ids)]
       ...(identity.captureHash ? { captureHash: identity.captureHash } : {}),
       ...(identity.observationId ? { observationId: identity.observationId } : {}),
       ...(observation ? { observationMatch: observation } : {}),
-      stale: stale.length > 0,
-      ...(stale.length > 0 ? { staleNote: stale.join("; ") } : {}),
-      note: `Image-space coordinates were converted internally by Moriarty with ${measuredScale ? `the measured mapping of this tab's recorded capture: ${String(factorOf(pixelsPerCss))} image pixels per CSS pixel on both axes` : `the configured scaling factor moriarty.browser.coordinateScaleFactor = ${String(factorOf(configuredFactor))} image pixels per CSS pixel`}. Moriarty divides the image pixels by that factor to obtain CSS viewport coordinates: css = imagePixels / factor; the reciprocal multiplier applied internally is reported as scale. The image space is ${imageSpace} pixels. Do not perform this conversion yourself.${stale.length > 0 ? " The mapping is stale: see staleNote." : ""}`
+      stale: false,
+      note: `Image-space coordinates were converted internally by Moriarty with ${measuredScale ? `the measured mapping of this tab's recorded capture: ${String(factorOf(pixelsPerCss))} image pixels per CSS pixel on both axes` : `the configured scaling factor moriarty.browser.coordinateScaleFactor = ${String(factorOf(configuredFactor))} image pixels per CSS pixel`}. Moriarty divides the image pixels by that factor to obtain CSS viewport coordinates: css = imagePixels / factor; the reciprocal multiplier applied internally is reported as scale. The image space is ${imageSpace} pixels. Do not perform this conversion yourself.`
     }
     this.recordCoordinate(context.entry.id, resolution)
     return resolution
@@ -1143,18 +1458,43 @@ return [...new Set(ids)]
     const metrics = layoutMetricsOf((await this.sendCdp(session, { id: this.cdpId++, method: "Page.getLayoutMetrics", params: {}, ...(pageSessionId ? { sessionId: pageSessionId } : {}) }, this.cdpTimeoutMs))?.result)
     const override = await this.sendCdp(session, { id: this.cdpId++, method: "Emulation.getDeviceMetricsOverride", params: {}, ...(pageSessionId ? { sessionId: pageSessionId } : {}) }, this.cdpTimeoutMs)
     const overrideRecord = override?.result && typeof override.result === "object" ? (override.result as { width?: number; height?: number; deviceScaleFactor?: number }) : undefined
-    const cssWidth = metrics.cssLayout?.width ?? metrics.cssVisual?.width ?? metrics.layout?.width
-    const cssHeight = metrics.cssLayout?.height ?? metrics.cssVisual?.height ?? metrics.layout?.height
-    const scrollX = metrics.cssVisual?.x
-    const scrollY = metrics.cssVisual?.y
-    const deviceScaleFactor = overrideRecord?.deviceScaleFactor ?? (decoded && cssWidth ? decoded.width / cssWidth : undefined)
+    // A successful protocol response is not assumed to carry usable geometry: every measurement
+    // is validated as a finite positive number before it is used.
+    const usable = (value: unknown): number | undefined =>
+      typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined
+    let cssWidth = usable(metrics.cssLayout?.width) ?? usable(metrics.cssVisual?.width) ?? usable(metrics.layout?.width)
+    let cssHeight = usable(metrics.cssLayout?.height) ?? usable(metrics.cssVisual?.height) ?? usable(metrics.layout?.height)
+    let scrollX = metrics.cssVisual?.x
+    let scrollY = metrics.cssVisual?.y
+    let deviceScaleFactor = usable(overrideRecord?.deviceScaleFactor)
+    let cssBasis = cssWidth !== undefined && cssHeight !== undefined ? "Page.getLayoutMetrics" : "unknown"
+    // When the metrics surface reports no usable viewport, the same page session answers a
+    // narrowly scoped internal measurement of the live viewport. Measurement is the primary
+    // mapping mechanism; the configured factor stays only a fallback elsewhere.
+    if (cssWidth === undefined || cssHeight === undefined) {
+      const live = await this.liveViewportMetrics(session, pageSessionId)
+      if (live) {
+        cssWidth ??= live.width
+        cssHeight ??= live.height
+        scrollX ??= live.scrollX
+        scrollY ??= live.scrollY
+        deviceScaleFactor ??= live.devicePixelRatio
+        cssBasis = "Runtime.evaluate (live viewport; Page.getLayoutMetrics reported no usable dimensions)"
+      }
+    }
     const pixelsPerCssX = decoded && cssWidth ? decoded.width / cssWidth : undefined
     const pixelsPerCssY = decoded && cssHeight ? decoded.height / cssHeight : undefined
     const basis = [
       decoded ? `image=${mimeType} header` : "image=unknown",
-      cssWidth !== undefined && cssHeight !== undefined ? "css=Page.getLayoutMetrics" : "css=unknown",
-      deviceScaleFactor !== undefined ? `dpr=${overrideRecord?.deviceScaleFactor !== undefined ? "Emulation.getDeviceMetricsOverride" : "derived from image/css ratio"}` : "dpr=unknown"
+      `css=${cssBasis}`,
+      deviceScaleFactor !== undefined ? `dpr=${overrideRecord && usable(overrideRecord.deviceScaleFactor) !== undefined ? "Emulation.getDeviceMetricsOverride" : "measured or reported"}` : "dpr=unknown"
     ].join("; ")
+    // Validation: the measured ratio and the reported device pixel ratio describe the same
+    // rendering configuration; a disagreement is reported, not silently averaged away.
+    const ratioNote =
+      deviceScaleFactor !== undefined && pixelsPerCssX !== undefined && Math.abs(pixelsPerCssX - deviceScaleFactor) > 0.01
+        ? ` The measured image-to-CSS ratio (${String(factorOf(pixelsPerCssX))}) differs from the reported device pixel ratio (${String(factorOf(deviceScaleFactor))}); the measured ratio is authoritative, so zoom or emulation effects are accounted by measurement.`
+        : ""
     return {
       ...(decoded ? { imageWidth: decoded.width, imageHeight: decoded.height } : {}),
       ...(cssWidth !== undefined ? { cssWidth } : {}),
@@ -1167,7 +1507,71 @@ return [...new Set(ids)]
       ...(pixelsPerCssX !== undefined ? { cssPerImageX: 1 / pixelsPerCssX } : {}),
       ...(pixelsPerCssY !== undefined ? { cssPerImageY: 1 / pixelsPerCssY } : {}),
       basis,
-      note: "Image pixels are not CDP input coordinates and the two spaces are never assumed equal: input coordinates are CSS viewport pixels. Moriarty converts internally: send coordinateSpace \"image\" with the pixel position as seen in the delivered image and the coordinate is resolved with this capture's measured mapping. Do not perform the conversion yourself. If a delivery step rescaled the image, image-space coordinates refer to the delivered size reported here rather than to the captured PNG."
+      note: "Image pixels are not CDP input coordinates and the two spaces are never assumed equal: input coordinates are CSS viewport pixels. Moriarty converts internally: send coordinateSpace \"image\" with the pixel position as seen in the delivered image and the coordinate is resolved with this capture's measured mapping. Do not perform the conversion yourself. If a delivery step rescaled the image, image-space coordinates refer to the delivered size reported here rather than to the captured PNG." + ratioNote
+    }
+  }
+
+  /** The live viewport the page reports through a narrowly scoped internal measurement, on the
+   *  same page session as the operation. Validated before use; undefined when unusable. */
+  private async liveViewportMetrics(session: BrowserCDPSessionLike, pageSessionId: string | undefined): Promise<{ width: number; height: number; devicePixelRatio?: number; scrollX: number; scrollY: number } | undefined> {
+    const response = await this.sendCdp(session, { id: this.cdpId++, method: "Runtime.evaluate", params: { expression: viewportMetricsScript(), returnByValue: true }, ...(pageSessionId ? { sessionId: pageSessionId } : {}) }, this.cdpTimeoutMs)
+    if (response?.error) return undefined
+    const payload = response?.result && typeof response.result === "object" ? (response.result as Record<string, unknown>) : undefined
+    const remote = payload?.result
+    const value =
+      typeof remote === "string"
+        ? remote
+        : remote && typeof remote === "object" && typeof (remote as { value?: unknown }).value === "string"
+          ? (remote as { value: string }).value
+          : undefined
+    if (typeof value !== "string") return undefined
+    try {
+      const parsed = JSON.parse(value) as { width?: unknown; height?: unknown; devicePixelRatio?: unknown; scrollX?: unknown; scrollY?: unknown }
+      const usable = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined)
+      const width = usable(parsed.width)
+      const height = usable(parsed.height)
+      if (width === undefined || height === undefined) return undefined
+      const dpr = usable(parsed.devicePixelRatio)
+      const scrollX = typeof parsed.scrollX === "number" && Number.isFinite(parsed.scrollX) ? parsed.scrollX : 0
+      const scrollY = typeof parsed.scrollY === "number" && Number.isFinite(parsed.scrollY) ? parsed.scrollY : 0
+      return { width, height, ...(dpr !== undefined ? { devicePixelRatio: dpr } : {}), scrollX, scrollY }
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Measure the capture geometry for an LM-path capture over the tab's own CDP page session,
+   *  so an LM capture is measured when the host can measure it and honestly unmeasured when not. */
+  private async measureGeometryForLmCapture(entry: RegisteredTab, bytes: Buffer, mimeType: string): Promise<BrowserCaptureGeometry> {
+    let session: BrowserCDPSessionLike | undefined
+    try {
+      session = await entry.handle!.startCDPSession!()
+      if (!session) return this.unmeasuredGeometry("screenshot_page")
+      const pageSessionId = await this.establishPageSession(session, this.lmInvokeTimeoutMs)
+      const decoded = imageSizeOf(bytes, mimeType)
+      const live = await this.liveViewportMetrics(session, pageSessionId)
+      if (!live) return this.unmeasuredGeometry("screenshot_page")
+      const pixelsPerCssX = decoded ? decoded.width / live.width : undefined
+      const pixelsPerCssY = decoded ? decoded.height / live.height : undefined
+      return {
+        ...(decoded ? { imageWidth: decoded.width, imageHeight: decoded.height } : {}),
+        cssWidth: live.width,
+        cssHeight: live.height,
+        ...(live.devicePixelRatio !== undefined ? { deviceScaleFactor: live.devicePixelRatio } : {}),
+        scrollX: live.scrollX,
+        scrollY: live.scrollY,
+        ...(pixelsPerCssX !== undefined ? { pixelsPerCssX } : {}),
+        ...(pixelsPerCssY !== undefined ? { pixelsPerCssY } : {}),
+        ...(pixelsPerCssX !== undefined ? { cssPerImageX: 1 / pixelsPerCssX } : {}),
+        ...(pixelsPerCssY !== undefined ? { cssPerImageY: 1 / pixelsPerCssY } : {}),
+        basis: `image=${mimeType} header; css=Runtime.evaluate (LM capture measured over a CDP page session)`,
+        note: "Image pixels are not CDP input coordinates and the two spaces are never assumed equal: input coordinates are CSS viewport pixels. Moriarty converts internally from this capture's measured mapping. Do not perform the conversion yourself."
+      }
+    } catch {
+      // A measurement failure degrades to an honest unmeasured capture, never a failed capture.
+      return this.unmeasuredGeometry("screenshot_page")
+    } finally {
+      if (session) await session.close().catch(() => undefined)
     }
   }
 
@@ -1339,4 +1743,29 @@ export const coordinateIdentity = (options: { captureHash?: unknown; observation
   if (options.deliveredHeight !== undefined)
     identity.deliveredHeight = boundedInteger(options.deliveredHeight, "deliveredHeight", 1, MAX_VIEWPORT_DIMENSION)
   return identity
+}
+
+/** The opaque element reference an input operation targets: validated before any session. */
+const elementIdOf = (value: unknown, operation: string): string | undefined => {
+  if (value === undefined) return undefined
+  if (typeof value !== "string" || !/^el-\d+$/.test(value.trim()))
+    throw new BrowserArgumentError(`browser.${operation} elementId must be an opaque Moriarty-issued reference of the form el-N from browser.inspect(); got ${JSON.stringify(value)}`)
+  return value.trim()
+}
+
+/** The console level filter, validated before any session. */
+const CONSOLE_LEVELS = ["error", "warning", "info", "all"] as const
+const consoleLevelOf = (value: unknown): string => {
+  if (value === undefined) return "all"
+  if (typeof value !== "string" || !CONSOLE_LEVELS.includes(value.toLowerCase() as (typeof CONSOLE_LEVELS)[number]))
+    throw new BrowserArgumentError(`browser.console level must be error, warning, info or all; got ${JSON.stringify(value)}`)
+  return value.toLowerCase()
+}
+
+/** A bounded non-empty string argument, or a refusal naming the exact argument. */
+const nonEmpty = (value: unknown, name: string): string | undefined => {
+  if (value === undefined) return undefined
+  if (typeof value !== "string" || !value.trim())
+    throw new BrowserArgumentError(`${name} must be a non-empty string; got ${typeof value}`)
+  return value.trim()
 }

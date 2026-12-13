@@ -174,6 +174,138 @@ export const modelFacingScreenshot = (captured: {
 export const UNRESOLVABLE_MAPPING_RECOVERY =
   "This tab has no usable coordinate mapping. Take a fresh browser.screenshot() to establish one. If targeting is still inaccurate, browser.man() describes the calibration route."
 
+/** What an inspection tells the model: matched elements with their references, never traversal
+ *  internals, pixel ratios or conversion detail. Geometry and styles appear only when the
+ *  inspect call explicitly requested them — frontend development measurements, which are
+ *  distinct from exposing coordinate-conversion internals. */
+export interface ModelFacingElement {
+  ref: string
+  tag: string
+  id?: string
+  classes?: string[]
+  text?: string
+  role?: string
+  ariaLabel?: string
+  interactive: boolean
+  disabled: boolean
+  visible: boolean
+  inViewport: boolean
+  geometry?: object
+  styles?: Record<string, string>
+}
+
+export interface ModelFacingInspect {
+  tabId: string
+  url: string
+  title?: string
+  matched: number
+  truncated?: boolean
+  /** The CSS viewport the page reported; dimensions only, never the pixel ratio. */
+  viewport?: { width?: number; height?: number }
+  elements: ModelFacingElement[]
+  howToInteract: string
+  selectorError?: string
+}
+
+/** One raw inspected element as the adapter returned it; reduced to the model-facing shape. */
+export interface RawInspectedElement {
+  ref: string
+  tag: string
+  id?: string
+  classes?: string[]
+  text?: string
+  role?: string
+  ariaLabel?: string
+  interactive: boolean
+  disabled: boolean
+  visible: boolean
+  inViewport: boolean
+  geometry?: object
+  styles?: Record<string, string>
+}
+
+export const modelFacingInspect = (result: {
+  tabId: string
+  url: string
+  title?: string
+  viewport?: { width?: number; height?: number; devicePixelRatio?: number }
+  elements: RawInspectedElement[]
+  matched: number
+  truncated?: boolean
+  selectorError?: string
+}): ModelFacingInspect => ({
+  tabId: result.tabId,
+  url: result.url,
+  ...(result.title ? { title: result.title } : {}),
+  ...(result.viewport?.width !== undefined || result.viewport?.height !== undefined
+    ? { viewport: { ...(result.viewport.width !== undefined ? { width: result.viewport.width } : {}), ...(result.viewport.height !== undefined ? { height: result.viewport.height } : {}) } }
+    : {}),
+  matched: result.matched,
+  ...(result.truncated === true ? { truncated: true } : {}),
+  ...(result.selectorError !== undefined ? { selectorError: result.selectorError } : {}),
+  elements: result.elements.map((element) => ({
+    ref: element.ref,
+    tag: element.tag,
+    ...(element.id !== undefined ? { id: element.id } : {}),
+    ...(element.classes !== undefined ? { classes: element.classes } : {}),
+    ...(element.text !== undefined ? { text: element.text } : {}),
+    ...(element.role !== undefined ? { role: element.role } : {}),
+    interactive: element.interactive,
+    disabled: element.disabled,
+    visible: element.visible,
+    inViewport: element.inViewport,
+    ...(element.ariaLabel !== undefined ? { ariaLabel: element.ariaLabel } : {}),
+    ...(element.geometry !== undefined ? { geometry: element.geometry } : {}),
+    ...(element.styles !== undefined ? { styles: element.styles } : {})
+  })),
+  howToInteract: "Reference an inspected element by its ref in browser.click or browser.move; Moriarty resolves a validated interaction point internally."
+})
+
+/** What a console observation tells the model: the captured entries and when collection began.
+ *  The CDP source name travels as `origin`, never as a field name the exposure policy hides. */
+export interface ModelFacingConsoleEntry {
+  kind: string
+  level: string
+  origin?: string
+  text: string
+  url?: string
+}
+
+export interface ModelFacingConsole {
+  tabId: string
+  collectingSince: string
+  retained: number
+  entries: ModelFacingConsoleEntry[]
+  truncated?: boolean
+  /** The honest collection window: earlier messages were never captured and are not claimed. */
+  collection: string
+}
+
+export const modelFacingConsole = (result: {
+  tabId: string
+  collectingSince: string
+  retained: number
+  entries: Array<{ kind: string; level: string; origin?: string; text: string; url?: string }>
+  truncated?: boolean
+}): ModelFacingConsole => ({
+  tabId: result.tabId,
+  collectingSince: result.collectingSince,
+  retained: result.retained,
+  ...(result.truncated === true ? { truncated: true } : {}),
+  entries: result.entries.map((entry) => ({
+    kind: entry.kind,
+    level: entry.level,
+    ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
+    text: entry.text.slice(0, 500),
+    ...(entry.url !== undefined ? { url: entry.url } : {})
+  })),
+  collection: `Captured since ${result.collectingSince}; messages emitted before that were never captured and are not claimed.`
+})
+
+/** The recovery an image-space targeting refusal carries: a fresh observation, never arithmetic. */
+export const STALE_TARGETING_RECOVERY =
+  "The coordinates came from older page geometry or an older capture. Take a fresh browser.screenshot() and target its pixels; do not reuse coordinates from an earlier observation."
+
 /** Remove every hidden implementation detail from one model-facing payload.
  *
  * Applied to structured payloads at the tool boundary and available to any model-facing

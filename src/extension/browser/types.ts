@@ -131,8 +131,11 @@ export interface BrowserCaptureRecord {
 /** Every coordinate an input operation takes is a CSS viewport coordinate, never an image
  * pixel; `BrowserCaptureGeometry` carries the measured mapping between the two. */
 export interface BrowserClickOptions {
-  x: number
-  y: number
+  /** CSS viewport x; absent when elementId targets the operation instead. */
+  x?: number
+  y?: number
+  /** An inspected element reference (el-N) the operation targets instead of coordinates. */
+  elementId?: string
   button?: BrowserMouseButton
   /** 1 (single), 2 (double) or more; each press/release pair carries its own count. */
   clickCount?: number
@@ -150,8 +153,11 @@ export interface BrowserClickOptions {
 }
 
 export interface BrowserMoveOptions {
-  x: number
-  y: number
+  /** CSS viewport x; absent when elementId targets the operation instead. */
+  x?: number
+  y?: number
+  /** An inspected element reference (el-N) the operation targets instead of coordinates. */
+  elementId?: string
   modifiers?: readonly BrowserModifier[]
   /** The coordinate space x and y are expressed in; absent means CSS viewport coordinates. */
   coordinateSpace?: BrowserCoordinateSpace
@@ -255,6 +261,111 @@ export interface BrowserCaptureGeometry {
   note: string
 }
 
+
+/** The bounded geometry one explicitly requested inspection reports for one element. */
+export interface BrowserElementGeometry {
+  rect: { x: number; y: number; width: number; height: number }
+  content: { scrollWidth: number; scrollHeight: number; clientWidth: number; clientHeight: number }
+  padding: { top: string; right: string; bottom: string; left: string }
+  margin: { top: string; right: string; bottom: string; left: string }
+  font: { size: string; weight: string }
+  overflow: string
+  /** True when an ancestor clips the element at its current position. */
+  clipped: boolean
+}
+
+/** One bounded structural element an inspection returns, with its Moriarty-issued reference. */
+export interface BrowserElement {
+  /** The opaque Moriarty-issued reference (el-N), reusable by later browser operations. */
+  ref: string
+  tag: string
+  id?: string
+  classes?: string[]
+  text?: string
+  role?: string
+  ariaLabel?: string
+  interactive: boolean
+  disabled: boolean
+  visible: boolean
+  /** True when the element's rectangle intersects the current CSS viewport. */
+  inViewport: boolean
+  depth: number
+  inShadow: boolean
+  slotted: boolean
+  /** Present only when the inspect call explicitly requested geometry. */
+  geometry?: BrowserElementGeometry
+  /** Present only when the inspect call explicitly requested styles; a bounded subset. */
+  styles?: Record<string, string>
+}
+
+/** The bounded options one structural inspection takes. */
+export interface BrowserInspectOptions {
+  /** Case-insensitive substring match against element text. */
+  text?: string
+  /** A CSS selector matched against each visited element. */
+  selector?: string
+  interactive?: boolean
+  visible?: boolean
+  /** Bound on returned elements; default 150, bounded by the adapter. */
+  limit?: number
+  /** Bound on traversal depth; default 10, bounded by the adapter. */
+  depth?: number
+  /** Explicit geometry option: bounding rectangles, content dimensions, padding, margins, font metrics, clipping. */
+  geometry?: boolean
+  /** Explicit styles option: a bounded subset of relevant computed styles. */
+  styles?: boolean
+}
+
+/** The adapter's structural inspection result for one tab. */
+export interface BrowserInspectResult {
+  tabId: string
+  mode: string
+  url: string
+  title: string
+  /** The CSS viewport the page reported at inspection time. */
+  viewport: { width?: number; height?: number; devicePixelRatio?: number }
+  elements: BrowserElement[]
+  matched: number
+  /** True when the bound stopped the traversal before the whole document was walked. */
+  truncated: boolean
+  /** Named when a selector could not be matched, instead of guessing. */
+  selectorError?: string
+  note: string
+}
+
+/** The bounded options one console observation takes. */
+export interface BrowserConsoleOptions {
+  /** error, warning, info or all (default all); exceptions always count as errors. */
+  level?: string
+  /** Bound on returned entries; default 20, bounded by the adapter. */
+  limit?: number
+}
+
+/** One bounded console observation entry. */
+export interface BrowserConsoleEntry {
+  /** exception (JavaScript), console (console message) or browser_error (browser-reported). */
+  kind: "exception" | "console" | "browser_error"
+  level: string
+  /** The CDP source name of a Log entry; kept distinct from conversion-detail field names. */
+  origin?: string
+  text: string
+  url?: string
+  /** ISO time the entry was captured. */
+  at: string
+}
+
+/** The adapter's console observation result for one tab. */
+export interface BrowserConsoleResult {
+  tabId: string
+  mode: string
+  /** ISO time collection began; earlier messages were never captured and are not claimed. */
+  collectingSince: string
+  retained: number
+  entries: BrowserConsoleEntry[]
+  /** True when more matching entries exist than the bound returned. */
+  truncated: boolean
+  note: string
+}
 
 /** One part of a native LM tool result: text, or image bytes with a MIME type. */
 export interface LmToolPartLike {

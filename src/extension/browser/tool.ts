@@ -4,7 +4,8 @@
  *
  * Conformance to the hierarchical design (feasibility report §8 and the user's steering):
  * - The `browser` namespace is registered on `moriartyHierarchy` with methods `list`,
- *   `open`, `refresh`, `screenshot`, `close` and the discovery methods `query`, `grep`,
+ *   `open`, `refresh`, `screenshot`, `close`, `click`, `move`, `scroll`, `drag`, `type`,
+ *   `key`, `viewport`, `inspect`, `console` and the discovery methods `query`, `grep`,
  *   `man` — the same conventions the `git` namespace uses.
  * - Calls are parsed with `moriartyHierarchy.parseChain` and dispatched with
  *   `invokeChain`, so future operation chaining (`browser.list().man()`, result
@@ -16,10 +17,17 @@
  *   so a future retention stage can address the image by UUID and content hash without
  *   the bytes ever entering the model's textual context.
  *
- * Authorization: `list` and `screenshot` are reads; `open`, `refresh` and `close` are
- * mutations that go through the host's approval wiring (`options.approve`). Without
- * approval wiring a mutation is refused, never run. No credentials are touched: the
+ * Authorization: `list`, `screenshot`, `inspect`, `console`, a viewport query and
+ * `diagnostics` are reads; `open`, `refresh`, `close`, the input operations and viewport
+ * configuration are mutations that go through the host's approval wiring (`options.approve`).
+ * Without approval wiring a mutation is refused, never run. No credentials are touched: the
  * adapter operates the user's own authenticated session in place.
+ *
+ * Model-facing contract: ordinary results carry no conversion mathematics, no DPR or
+ * scaling-factor explanations, no resolved internal mouse coordinates and no DOM dumps.
+ * Inspection returns bounded structural elements with opaque references; console
+ * information is retrieved only through the explicit console method. Complete diagnostic
+ * evidence stays retained and is served only by `browser.diagnostics()`.
  */
 import { moriartyHierarchy } from "../hierarchical/registry"
 import { registerUniversalParameterVocabulary } from "../hierarchical/vocabulary"
@@ -27,9 +35,9 @@ import type { Tool, ToolContext, ToolResult } from "../tools/workspace"
 import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
 import type { BrowserCoordinateSpace, BrowserImage, BrowserMouseButton, BrowserModifier } from "./types"
 import { BrowserArgumentError, BrowserCapabilityError, BrowserNotFoundError, NativeBrowserAdapter, coordinateIdentity, coordinateSpaceOf, type BrowserInputResult } from "./adapter"
-import { modelFacingInput, modelFacingScreenshot, redactImplementationDetails, UNRESOLVABLE_MAPPING_RECOVERY } from "./exposure"
+import { modelFacingConsole, modelFacingInspect, modelFacingInput, modelFacingScreenshot, redactImplementationDetails, STALE_TARGETING_RECOVERY, UNRESOLVABLE_MAPPING_RECOVERY } from "./exposure"
 
-const READ_METHODS = new Set(["list", "screenshot", "query", "grep", "man", "viewport", "diagnostics"])
+const READ_METHODS = new Set(["list", "screenshot", "query", "grep", "man", "viewport", "diagnostics", "inspect", "console"])
 const INPUT_METHODS = new Set(["click", "move", "scroll", "drag", "type", "key"])
 /** Input operations change application state: they press buttons, type text and scroll.
  * They are mutations, never reads, and go through the host's approval wiring. */
@@ -115,16 +123,37 @@ const modifierList = (args: ToolArguments): BrowserModifier[] | undefined => {
   return entries as BrowserModifier[]
 }
 
+/** One inspect call translated from tool arguments into validated adapter options.
+ * Values are passed through rather than defaulted: filters bound the result, and geometry
+ * and styles appear only when explicitly requested. */
+const inspectArgs = (args: ToolArguments): { text?: string; selector?: string; interactive?: boolean; visible?: boolean; limit?: number; depth?: number; geometry?: boolean; styles?: boolean } => ({
+  text: firstText(args, ["text"]),
+  selector: firstText(args, ["selector"]),
+  interactive: args.interactive === true || args.interactive === "true",
+  visible: args.visible === true || args.visible === "true",
+  limit: firstInteger(args, "limit"),
+  depth: firstInteger(args, "depth"),
+  geometry: args.geometry === true || args.geometry === "true",
+  styles: args.styles === true || args.styles === "true"
+})
+
+/** One console call translated from tool arguments into validated adapter options. */
+const consoleArgs = (args: ToolArguments): { level?: string; limit?: number } => ({
+  level: firstText(args, ["level"]),
+  limit: firstInteger(args, "limit")
+})
+
 /** One input call translated from tool arguments into the adapter's validated options.
  * Values are passed through rather than defaulted: a missing or wrong-typed coordinate is
  * refused by the adapter with its exact reason instead of being guessed into a click
- * somewhere unintended. */
+ * somewhere unintended. An elementId targets the operation instead of coordinates. */
 const dispatchInput = async (adapter: NativeBrowserAdapter, operation: string, args: ToolArguments): Promise<BrowserInputResult> => {
   const tabId = String(args.tabId ?? "")
   if (operation === "click")
     return adapter.click(tabId, {
       x: coordinateArg(args, "x") as number,
       y: coordinateArg(args, "y") as number,
+      elementId: firstText(args, ["elementId"]),
       button: firstText(args, ["button"]) as BrowserMouseButton | undefined,
       clickCount: coordinateArg(args, "clickCount") as number,
       modifiers: modifierList(args),
@@ -134,6 +163,7 @@ const dispatchInput = async (adapter: NativeBrowserAdapter, operation: string, a
     return adapter.move(tabId, {
       x: coordinateArg(args, "x") as number,
       y: coordinateArg(args, "y") as number,
+      elementId: firstText(args, ["elementId"]),
       modifiers: modifierList(args),
       ...coordinateArgs("move", args)
     })
@@ -183,7 +213,8 @@ const registerBrowserHierarchy = (adapter: NativeBrowserAdapter, approve?: (deta
   vocabulary.registerParameter({ name: "button", type: "string", description: "The mouse button an input operation presses.", constraints: "left, right or middle; absent means left." })
   vocabulary.registerParameter({ name: "clickCount", type: "integer", description: "How many press/release pairs a click dispatches.", constraints: "1 is a single click, 2 a double click; bounded by the adapter." })
   vocabulary.registerParameter({ name: "modifiers", type: "array", description: "Modifier keys held during an input operation.", constraints: "An array of Alt, Control, Meta or Shift (Ctrl and Cmd spellings are accepted). Never an encoded string." })
-  vocabulary.registerParameter({ name: "text", type: "string", description: "Text a browser input operation enters.", constraints: "A non-empty string; bounded by the adapter and refused rather than truncated." })
+  // Text doubles as the inspect filter: the same string enters input or matches elements.
+  vocabulary.registerParameter({ name: "text", type: "string", description: "Text a browser input operation enters, or the text browser.inspect matches elements against.", constraints: "A non-empty string; bounded by the adapter and refused rather than truncated." })
   vocabulary.registerParameter({ name: "key", type: "string", description: "One key a browser key operation presses.", constraints: "A single character or a named key such as Enter, Tab, Escape, ArrowDown, F5." })
   vocabulary.registerParameter({ name: "width", type: "integer", description: "The emulated viewport width in CSS pixels.", constraints: "A positive integer bounded by the adapter." })
   vocabulary.registerParameter({ name: "height", type: "integer", description: "The emulated viewport height in CSS pixels.", constraints: "A positive integer bounded by the adapter." })
@@ -195,24 +226,34 @@ const registerBrowserHierarchy = (adapter: NativeBrowserAdapter, approve?: (deta
   vocabulary.registerParameter({ name: "observationId", type: "string", description: "The recorded observation UUID of the screenshot a coordinate was derived from.", constraints: "Associated with the capture when the host wiring supplies one; reported as unverified otherwise." })
   vocabulary.registerParameter({ name: "deliveredWidth", type: "integer", description: "The width in pixels of the image the model was actually given.", constraints: "A positive integer bounded by the adapter; needed when a delivery step rescaled the capture." })
   vocabulary.registerParameter({ name: "deliveredHeight", type: "integer", description: "The height in pixels of the image the model was actually given.", constraints: "A positive integer bounded by the adapter." })
+  vocabulary.registerParameter({ name: "elementId", type: "string", description: "An opaque Moriarty-issued element reference (el-N) from browser.inspect(), as an alternative to coordinates.", constraints: "Scoped to the originating tab and document lifecycle; a stale, foreign or disabled target refuses with its exact reason." })
+  vocabulary.registerParameter({ name: "selector", type: "string", description: "A CSS selector browser.inspect matches elements against.", constraints: "A non-empty selector string; a selector that cannot be matched is named, not guessed." })
+  vocabulary.registerParameter({ name: "interactive", type: "boolean", description: "Restrict browser.inspect to interactive elements.", constraints: "True returns only elements the page reports as interactive." })
+  vocabulary.registerParameter({ name: "visible", type: "boolean", description: "Restrict browser.inspect to visible elements.", constraints: "True returns only elements the page reports as visible." })
+  vocabulary.registerParameter({ name: "limit", type: "integer", description: "Bound on browser.inspect elements or browser.console entries.", constraints: "A positive integer bounded by the adapter." })
+  vocabulary.registerParameter({ name: "level", type: "string", description: "Console level filter for browser.console.", constraints: "error, warning, info or all; exceptions always count as errors." })
+  vocabulary.registerParameter({ name: "geometry", type: "boolean", description: "Report bounding rectangles, content dimensions, padding, margins, font metrics and clipping for inspected elements.", constraints: "An explicit request only; never part of an ordinary inspection." })
+  vocabulary.registerParameter({ name: "styles", type: "boolean", description: "Report a bounded subset of relevant computed styles for inspected elements.", constraints: "An explicit request only; never the complete computed style list." })
   vocabulary.registerNamespace({
     name: "browser",
     purpose: "Operate the native integrated browser tabs of the current editor window, including tabs the user opened and authenticated manually.",
-    manual: "Use browser.list(), browser.open(), browser.refresh(), browser.screenshot(), browser.close(), browser.click(), browser.move(), browser.scroll(), browser.drag(), browser.type(), browser.key() and browser.viewport(). Call browser.query(), browser.grep(), browser.man() and browser.diagnostics() for discovery. Targeting: browser.screenshot() hands you an image; to act on what you see, send that image's pixel position as x and y with coordinateSpace image and Moriarty converts it internally. You never perform the conversion. Omit coordinateSpace only when you already hold CSS viewport coordinates of the identified tab. When targeting is inaccurate, take a fresh browser.screenshot(); browser.diagnostics() reports the retained mappings when asked explicitly.",
+    manual: "Use browser.list(), browser.open(), browser.refresh(), browser.screenshot(), browser.close(), browser.click(), browser.move(), browser.scroll(), browser.drag(), browser.type(), browser.key(), browser.viewport(), browser.inspect(), browser.console(), browser.diagnostics() and the discovery methods query, grep and man. Ordinary workflow: inspect or observe the page, identify an element or visual location, interact, observe the result. Targeting: reference an inspected element by its el-N ref in browser.click or browser.move, or send a screenshot's pixel position as x and y with coordinateSpace image; Moriarty converts it internally and resolves the point itself. Conversion mathematics is not taught here; browser.diagnostics() reports retained mappings only when asked explicitly.",
     methods: [
       { name: "list", purpose: "Discover the native browser tabs of this window, including manually opened ones.", parameters: [], resultType: "browser_tabs", manual: "browser.list() returns Moriarty-issued tab ids stable across navigation and refresh." },
       { name: "open", purpose: "Open a URL in a new native browser tab without replacing an existing one.", parameters: [{ name: "url", optional: false }], resultType: "browser_tab", manual: "browser.open({\"url\":\"https://…\"}) opens a new tab; it never displaces a user-owned tab." },
       { name: "refresh", purpose: "Reload a specifically identified browser tab through its CDP session.", parameters: [{ name: "tabId", optional: false }, { name: "waitMs", optional: true, type: "integer" }], resultType: "browser_refresh", manual: "browser.refresh({\"tabId\":\"bt-1\"}) reloads exactly that tab; the reload command path is unverified and unused." },
       { name: "screenshot", purpose: "Capture the rendered viewport of one specifically identified browser tab as image evidence.", parameters: [{ name: "tabId", optional: false }, { name: "pageId", optional: true }], resultType: "browser_image", manual: "browser.screenshot({\"tabId\":\"bt-1\"}) captures the viewport; the image travels as an image part, never as base64 text. Target what you see by sending that image's pixel position with coordinateSpace image; Moriarty converts internally." },
       { name: "close", purpose: "Close exactly one identified browser tab.", parameters: [{ name: "tabId", optional: false }], resultType: "browser_close", manual: "browser.close({\"tabId\":\"bt-1\"}) closes the exact tab handle." },
-      { name: "click", purpose: "Dispatch single, double or repeated mouse clicks at coordinates of one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "x", optional: false }, { name: "y", optional: false }, { name: "button", optional: true, type: "string" }, { name: "clickCount", optional: true, type: "integer" }, { name: "modifiers", optional: true, type: "array" }, { name: "coordinateSpace", optional: true, type: "string" }, { name: "captureHash", optional: true, type: "string" }, { name: "observationId", optional: true, type: "string" }, { name: "deliveredWidth", optional: true, type: "integer" }, { name: "deliveredHeight", optional: true, type: "integer" }], resultType: "browser_input", manual: "browser.click({tabId, x, y}) moves the pointer, then dispatches one press/release pair per click; clickCount 2 is a double click. button is left, right or middle. To click what you see in a screenshot, send the image's pixel position with coordinateSpace image and Moriarty converts internally. A press is released even when the sequence fails. This is a mutation and requires approval." },
-      { name: "move", purpose: "Move the pointer and hover at coordinates of one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "x", optional: false }, { name: "y", optional: false }, { name: "modifiers", optional: true, type: "array" }, { name: "coordinateSpace", optional: true, type: "string" }, { name: "captureHash", optional: true, type: "string" }, { name: "observationId", optional: true, type: "string" }, { name: "deliveredWidth", optional: true, type: "integer" }, { name: "deliveredHeight", optional: true, type: "integer" }], resultType: "browser_input", manual: "browser.move({tabId, x, y}) dispatches one mouseMoved and presses no button, so nothing is held. Target what you see in a screenshot with coordinateSpace image; Moriarty converts internally." },
+      { name: "click", purpose: "Dispatch single, double or repeated mouse clicks at coordinates, or at an inspected element, of one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "x", optional: true, type: "integer" }, { name: "y", optional: true, type: "integer" }, { name: "elementId", optional: true, type: "string" }, { name: "button", optional: true, type: "string" }, { name: "clickCount", optional: true, type: "integer" }, { name: "modifiers", optional: true, type: "array" }, { name: "coordinateSpace", optional: true, type: "string" }, { name: "captureHash", optional: true, type: "string" }, { name: "observationId", optional: true, type: "string" }, { name: "deliveredWidth", optional: true, type: "integer" }, { name: "deliveredHeight", optional: true, type: "integer" }], resultType: "browser_input", manual: "browser.click({tabId, x, y}) moves the pointer, then dispatches one press/release pair per click; clickCount 2 is a double click. browser.click({\"tabId\":\"bt-1\",\"elementId\":\"el-17\"}) targets an inspected element: Moriarty validates availability, visibility and enabled state, scrolls into view explicitly when needed, selects a valid exposed point with hit-testing, and dispatches through the same native input sequence. button is left, right or middle. To click what you see in a screenshot, send the image's pixel position with coordinateSpace image and Moriarty converts internally. A press is released even when the sequence fails. This is a mutation and requires approval." },
+      { name: "move", purpose: "Move the pointer and hover at coordinates, or at an inspected element, of one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "x", optional: true, type: "integer" }, { name: "y", optional: true, type: "integer" }, { name: "elementId", optional: true, type: "string" }, { name: "modifiers", optional: true, type: "array" }, { name: "coordinateSpace", optional: true, type: "string" }, { name: "captureHash", optional: true, type: "string" }, { name: "observationId", optional: true, type: "string" }, { name: "deliveredWidth", optional: true, type: "integer" }, { name: "deliveredHeight", optional: true, type: "integer" }], resultType: "browser_input", manual: "browser.move({tabId, x, y}) dispatches one mouseMoved and presses no button, so nothing is held. browser.move({\"tabId\":\"bt-1\",\"elementId\":\"el-17\"}) hovers at the element's validated interaction point. Target what you see in a screenshot with coordinateSpace image; Moriarty converts internally." },
       { name: "scroll", purpose: "Dispatch a wheel scroll over one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "x", optional: true, type: "integer" }, { name: "y", optional: true, type: "integer" }, { name: "deltaX", optional: true, type: "integer" }, { name: "deltaY", optional: true, type: "integer" }, { name: "coordinateSpace", optional: true, type: "string" }, { name: "captureHash", optional: true, type: "string" }, { name: "observationId", optional: true, type: "string" }, { name: "deliveredWidth", optional: true, type: "integer" }, { name: "deliveredHeight", optional: true, type: "integer" }], resultType: "browser_input", manual: "browser.scroll({tabId, deltaY}) wheels at the centre of the page's viewport; give x and y to scroll over a point. The coordinate space applies to the point, never to the delta." },
       { name: "drag", purpose: "Press at one coordinate, move to another in bounded steps, then release.", parameters: [{ name: "tabId", optional: false }, { name: "fromX", optional: false }, { name: "fromY", optional: false }, { name: "toX", optional: false }, { name: "toY", optional: false }, { name: "button", optional: true, type: "string" }, { name: "steps", optional: true, type: "integer" }, { name: "modifiers", optional: true, type: "array" }, { name: "coordinateSpace", optional: true, type: "string" }, { name: "captureHash", optional: true, type: "string" }, { name: "observationId", optional: true, type: "string" }, { name: "deliveredWidth", optional: true, type: "integer" }, { name: "deliveredHeight", optional: true, type: "integer" }], resultType: "browser_input", manual: "browser.drag({tabId, fromX, fromY, toX, toY}) presses at the start, moves in interpolated steps and releases at the end; the release happens even when the sequence fails, so no button is left held. Both endpoints are in the same coordinate space." },
       { name: "type", purpose: "Insert text into the focused element of one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "text", optional: false }], resultType: "browser_input", manual: "browser.type({\"tabId\":\"bt-1\",\"text\":\"Example text\"}) uses Input.insertText: one bounded command that enters the text as entered, never a synthesised key sequence. Text above the bound is refused, not truncated." },
       { name: "key", purpose: "Press one key, or one key with modifier combinations, on one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "key", optional: false }, { name: "modifiers", optional: true, type: "array" }, { name: "text", optional: true }], resultType: "browser_input", manual: "browser.key({\"tabId\":\"bt-1\",\"key\":\"Enter\"}) dispatches keyDown then keyUp; browser.key({\"tabId\":\"bt-1\",\"key\":\"a\",\"modifiers\":[\"Ctrl\"]}) carries the CDP modifier bitmask and suppresses the character text, so the combination is not typed. text overrides the derived character." },
       { name: "viewport", purpose: "Query, configure or reset device-metrics viewport emulation for one identified tab.", parameters: [{ name: "tabId", optional: false }, { name: "width", optional: true, type: "integer" }, { name: "height", optional: true, type: "integer" }, { name: "deviceScaleFactor", optional: true }, { name: "reset", optional: true, type: "boolean" }], resultType: "browser_viewport", manual: "browser.viewport({\"tabId\":\"bt-1\"}) is a read: it reports the emulated and live CSS viewport. browser.viewport({\"tabId\":\"bt-1\",\"width\":1080,\"height\":1920,\"deviceScaleFactor\":1}) applies Emulation.setDeviceMetricsOverride to that tab only; the visible editor's dimensions are unchanged and no other tab is touched. browser.viewport({\"tabId\":\"bt-1\",\"reset\":true}) clears the override. Configuration and reset are mutations." },
-      { name: "diagnostics", purpose: "Report the coordinate mappings retained for one browser tab when targeting is inaccurate or a mapping is unavailable.", parameters: [{ name: "tabId", optional: true, type: "string" }], resultType: "browser_diagnostics", manual: "browser.diagnostics({\"tabId\":\"bt-1\"}) is a read reporting the coordinate mappings retained for that tab, newest last. Ordinary operations do not report them; ask explicitly when targeting is inaccurate or no mapping is available. browser.diagnostics() reports every tab." },
+      { name: "inspect", purpose: "Bounded structural inspection of one identified tab's rendered document, issuing opaque element references for later interaction.", parameters: [{ name: "tabId", optional: false }, { name: "text", optional: true, type: "string" }, { name: "selector", optional: true, type: "string" }, { name: "interactive", optional: true, type: "boolean" }, { name: "visible", optional: true, type: "boolean" }, { name: "limit", optional: true, type: "integer" }, { name: "geometry", optional: true, type: "boolean" }, { name: "styles", optional: true, type: "boolean" }], resultType: "browser_elements", manual: "browser.inspect({\"tabId\":\"bt-1\"}) walks the document — ordinary elements, custom elements, open and nested Shadow DOM, slotted content and same-origin frames — bounded, and issues an opaque el-N reference per element. browser.inspect({\"tabId\":\"bt-1\",\"text\":\"TEST LIGHT\"}) or {\"selector\":\"lcars-selector\"} targets a match; {\"interactive\":true,\"visible\":true} lists actionable controls. Geometry and computed styles are reported only when geometry or styles is explicitly requested. Closed Shadow DOM is not reachable from this host's inspection surface and is said so. This is a read and needs no approval." },
+      { name: "console", purpose: "Bounded, read-only observation of one identified tab's console messages and JavaScript exceptions.", parameters: [{ name: "tabId", optional: false }, { name: "level", optional: true, type: "string" }, { name: "limit", optional: true, type: "integer" }], resultType: "browser_console", manual: "browser.console({\"tabId\":\"bt-1\",\"level\":\"error\",\"limit\":20}) reports captured JavaScript exceptions, console messages and browser-reported errors, distinguished by kind. Collection begins when the collector first starts for the tab; messages emitted before that were never captured and are not claimed. This is a read and needs no approval; console information never enters ordinary operation results." },
+      { name: "diagnostics", purpose: "Report the coordinate mappings retained for one browser tab when targeting is inaccurate or a mapping is unavailable.", parameters: [{ name: "tabId", optional: true, type: "string" }], resultType: "browser_diagnostics", manual: "browser.diagnostics({\"tabId\":\"bt-1\"}) is a read reporting the coordinate mappings retained for that tab, newest last. Ordinary operations do not report them; ask explicitly when targeting is inaccurate or a mapping is unavailable. browser.diagnostics() reports every tab." },
       { name: "query", purpose: "Discover browser contracts.", parameters: [{ name: "pattern", optional: true, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "browser.query()" },
       { name: "grep", purpose: "Search browser contracts.", parameters: [{ name: "pattern", optional: false, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "browser.grep(\"screenshot\")" },
       { name: "man", purpose: "Retrieve a browser contract manual.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_manual", manual: "browser.man() or browser.screenshot.man()" }
@@ -278,6 +319,18 @@ const registerBrowserHierarchy = (adapter: NativeBrowserAdapter, approve?: (deta
       })
       return { ok: true, resultType: "browser_viewport", result: state }
     },
+    // Inspect and console are reads: bounded structural and console observations, reduced to
+    // their model-facing shapes here, with no approval wiring required.
+    inspect: async (args) => ({
+      ok: true,
+      resultType: "browser_elements",
+      result: modelFacingInspect(await adapter.inspect(String(args.tabId ?? ""), inspectArgs(args)))
+    }),
+    console: async (args) => ({
+      ok: true,
+      resultType: "browser_console",
+      result: modelFacingConsole(await adapter.console(String(args.tabId ?? ""), consoleArgs(args)))
+    }),
     // The only route to complete conversion metadata. A read, so it needs no approval wiring.
     diagnostics: async (args) => {
       const tabId = typeof args.tabId === "string" && args.tabId.trim() ? args.tabId.trim() : undefined
@@ -294,6 +347,8 @@ const registerBrowserHierarchy = (adapter: NativeBrowserAdapter, approve?: (deta
   vocabulary.registerResult({ type: "browser_image", fields: ["contentHash", "byteLength", "mimeType", "mode", "tabId", "url"], operations: ["query", "grep", "man"], manual: "One captured viewport image, addressed by content hash; the bytes travel as an image part. Target what you see by sending that image's pixel position with coordinateSpace image; Moriarty converts internally, so the measured mapping is not reported here." })
   vocabulary.registerResult({ type: "browser_input", fields: ["tabId", "mode", "events", "geometryStale", "recovery"], operations: ["query", "grep", "man"], manual: "One dispatched browser input sequence on an identified tab: the event names sent in order and the resulting state. Conversion details are retained internally and reported only by browser.diagnostics()." })
   vocabulary.registerResult({ type: "browser_viewport", fields: ["tabId", "emulated", "mode"], operations: ["query", "grep", "man"], manual: "One tab's viewport state: emulated dimensions and device scale factor when emulation is applied, and the live CSS viewport the host reports." })
+  vocabulary.registerResult({ type: "browser_elements", fields: ["tabId", "url", "matched", "elements"], operations: ["query", "grep", "man"], manual: "Bounded structural elements of one tab with opaque el-N references: tag, text, role, interactive/disabled/visible state and viewport intersection. Geometry and styles appear only when explicitly requested; traversal internals and conversion detail never appear." })
+  vocabulary.registerResult({ type: "browser_console", fields: ["tabId", "collectingSince", "retained", "entries"], operations: ["query", "grep", "man"], manual: "Captured console messages, JavaScript exceptions and browser-reported errors for one tab, bounded by level and limit, with the collection window stated. Earlier messages were never captured and are not claimed." })
   vocabulary.registerResult({ type: "browser_diagnostics", fields: ["tabId", "retained", "mappings"], operations: ["query", "grep", "man"], manual: "The coordinate mappings retained for browser tabs, newest last, with the complete conversion metadata each applied. Reported only on an explicit request, so ordinary operations stay free of implementation detail." })
   vocabulary.registerResult({ type: "browser_close", fields: ["id", "closed", "mode"], operations: ["query", "grep", "man"], manual: "One closed browser tab." })
 }
@@ -349,7 +404,13 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
             error.message,
             // A coordinate that cannot be resolved gets a route to observation or calibration,
             // never the arithmetic that would replace the conversion Moriarty already performs.
-            /coordinateSpace "image" cannot be resolved/.test(error.message) ? UNRESOLVABLE_MAPPING_RECOVERY : "Read browser.man() for the argument contract of this operation.",
+            /coordinateSpace "image" cannot be resolved/.test(error.message)
+              ? UNRESOLVABLE_MAPPING_RECOVERY
+              : /refuses image-space targeting/.test(error.message)
+                ? STALE_TARGETING_RECOVERY
+                : /elementId/.test(error.message)
+                  ? "Run browser.inspect to issue fresh element references for this tab; stale, foreign or disabled targets refuse with their exact reason."
+                  : "Read browser.man() for the argument contract of this operation.",
             "malformed_arguments"
           )
         : error instanceof BrowserCapabilityError
@@ -370,6 +431,10 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
         // no conversion detail however it was invoked.
         if (result && typeof result === "object" && result.resultType === "browser_input")
           return inputEnvelope(result.result as BrowserInputResult, "browser · hierarchical invocation")
+        if (result && typeof result === "object" && result.resultType === "browser_elements")
+          return envelope(modelFacingInspect(result.result as Parameters<typeof modelFacingInspect>[0]), "browser_elements", "browser · hierarchical invocation")
+        if (result && typeof result === "object" && result.resultType === "browser_console")
+          return envelope(modelFacingConsole(result.result as Parameters<typeof modelFacingConsole>[0]), "browser_console", "browser · hierarchical invocation")
         return envelope(result?.result ?? result, result?.resultType ?? "browser_result", "browser · hierarchical invocation")
       } catch (error) {
         return failureOf(error)
@@ -438,6 +503,18 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
         })
         return envelope(result, "browser_viewport", `browser · viewport ${result.tabId} · ${result.emulated ? `${result.width}x${result.height}` : "host-controlled"}`)
       }
+      if (operation === "inspect") {
+        const tabId = firstText(raw, ["tabId"])
+        if (!tabId) return jsonError("MISSING_ARGUMENT", "browser.inspect needs a tabId", "Send tabId as a Moriarty-issued id from browser.list().", "missing_argument")
+        const result = await adapter.inspect(tabId, inspectArgs(raw))
+        return envelope(modelFacingInspect(result), "browser_elements", `browser · inspected ${tabId} · ${result.matched} element${result.matched === 1 ? "" : "s"}`)
+      }
+      if (operation === "console") {
+        const tabId = firstText(raw, ["tabId"])
+        if (!tabId) return jsonError("MISSING_ARGUMENT", "browser.console needs a tabId", "Send tabId as a Moriarty-issued id from browser.list().", "missing_argument")
+        const result = await adapter.console(tabId, consoleArgs(raw))
+        return envelope(modelFacingConsole(result), "browser_console", `browser · console ${tabId} · ${result.entries.length} entr${result.entries.length === 1 ? "y" : "ies"} retained`)
+      }
       if (operation === "diagnostics") {
         const tabId = firstText(raw, ["tabId"])
         // The only route to complete conversion metadata: retained mappings, newest last. It is a
@@ -451,7 +528,7 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
             : moriartyHierarchy.man(firstText(raw, ["address"]) ?? "browser")
         return envelope(result.result, "hierarchical_discovery", `browser · ${operation}`)
       }
-      return jsonError("UNKNOWN_METHOD", `Unknown browser operation ${operation}`, "Use browser.list(), browser.open(), browser.refresh(), browser.screenshot(), browser.close(), browser.click(), browser.move(), browser.scroll(), browser.drag(), browser.type(), browser.key(), browser.viewport(), browser.diagnostics(), browser.query(), browser.grep() or browser.man().", "malformed_arguments")
+      return jsonError("UNKNOWN_METHOD", `Unknown browser operation ${operation}`, "Use browser.list(), browser.open(), browser.refresh(), browser.screenshot(), browser.close(), browser.click(), browser.move(), browser.scroll(), browser.drag(), browser.type(), browser.key(), browser.viewport(), browser.inspect(), browser.console(), browser.diagnostics(), browser.query(), browser.grep() or browser.man().", "malformed_arguments")
     } catch (error) {
       return failureOf(error)
     }
@@ -459,10 +536,10 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
 
   return {
     name: "browser",
-    description: "Operate the native integrated browser tabs of this editor window: discover tabs the user opened and authenticated, open, refresh, screenshot and close specifically identified tabs, and dispatch mouse, keyboard, scroll, drag, text and viewport control to them. Use browser.list(), browser.open({url}), browser.refresh({tabId}), browser.screenshot({tabId}), browser.click({tabId, x, y}), browser.type({tabId, text}), browser.viewport({tabId}) or dotted hierarchical expressions.",
-    guidance: "Use browser.list() first to discover tab ids. Screenshots return image evidence as an image part, never as base64 text. To act on what you see, send that image's pixel position as x and y with coordinateSpace image; Moriarty converts internally, so perform no coordinate arithmetic. Omit coordinateSpace only when you already hold CSS viewport coordinates of the tab. Input operations (click, move, scroll, drag, type, key) and viewport configuration are mutations and require approval; list, screenshot, a viewport query and diagnostics are reads.",
+    description: "Operate the native integrated browser tabs of this editor window: discover tabs the user opened and authenticated, open, refresh, screenshot and close specifically identified tabs, structurally inspect them, dispatch mouse, keyboard, scroll, drag, text and viewport control to them, observe their console, and reference inspected elements by opaque ids. Use browser.list(), browser.inspect({tabId}), browser.click({tabId, elementId}), browser.screenshot({tabId}), browser.type({tabId, text}), browser.console({tabId}) or dotted hierarchical expressions.",
+    guidance: "Use browser.list() first to discover tab ids. Inspect with browser.inspect({tabId}) to identify elements; reference them by their el-N ref in browser.click or browser.move. Screenshots return image evidence as an image part, never as base64 text; to act on what you see, send that image's pixel position as x and y with coordinateSpace image — Moriarty converts internally, so perform no coordinate arithmetic. Console observation is retrieved explicitly with browser.console({tabId}) and never enters ordinary results. Input operations (click, move, scroll, drag, type, key) and viewport configuration are mutations and require approval; list, screenshot, inspect, console, a viewport query and diagnostics are reads.",
     parameters: [
-      { name: "operation", description: "One of list, open, refresh, screenshot, close, click, move, scroll, drag, type, key, viewport, diagnostics, query, grep, man.", type: "string", optional: true },
+      { name: "operation", description: "One of list, open, refresh, screenshot, close, click, move, scroll, drag, type, key, viewport, inspect, console, diagnostics, query, grep, man.", type: "string", optional: true },
       { name: "url", description: "The URL browser.open opens in a new native tab.", type: "string", optional: true },
       { name: "tabId", description: "A Moriarty-issued tab id from browser.list().", type: "string", optional: true },
       { name: "pageId", description: "An explicit native LM-tool page id for screenshot when handle identity is unavailable.", type: "string", optional: true },
@@ -478,7 +555,7 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
       { name: "button", description: "Mouse button for click or drag: left, right or middle.", type: "string", optional: true },
       { name: "clickCount", description: "Press/release pairs for click: 1 single, 2 double.", type: "integer", optional: true },
       { name: "modifiers", description: "Modifier keys held during an input operation, for example [\"Ctrl\"].", type: "array", optional: true },
-      { name: "text", description: "Text browser.type inserts, or the character browser.key produces.", type: "string", optional: true },
+      { name: "text", description: "Text browser.type inserts, the character browser.key produces, or the text browser.inspect matches elements against.", type: "string", optional: true },
       { name: "key", description: "One key for browser.key: a character or a named key such as Enter.", type: "string", optional: true },
       { name: "width", description: "Emulated viewport width in CSS pixels.", type: "integer", optional: true },
       { name: "height", description: "Emulated viewport height in CSS pixels.", type: "integer", optional: true },
@@ -490,12 +567,20 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
       { name: "observationId", description: "The recorded observation UUID of the screenshot the coordinates were derived from.", type: "string", optional: true },
       { name: "deliveredWidth", description: "The width in pixels of the image the model was actually given.", type: "integer", optional: true },
       { name: "deliveredHeight", description: "The height in pixels of the image the model was actually given.", type: "integer", optional: true },
+      { name: "elementId", description: "An opaque el-N element reference from browser.inspect(), an alternative to x and y.", type: "string", optional: true },
+      { name: "selector", description: "A CSS selector browser.inspect matches elements against.", type: "string", optional: true },
+      { name: "interactive", description: "Restrict browser.inspect to interactive elements.", type: "boolean", optional: true },
+      { name: "visible", description: "Restrict browser.inspect to visible elements.", type: "boolean", optional: true },
+      { name: "limit", description: "Bound on inspect elements or console entries.", type: "integer", optional: true },
+      { name: "level", description: "Console level filter: error, warning, info or all.", type: "string", optional: true },
+      { name: "geometry", description: "Report element geometry measurements when inspecting.", type: "boolean", optional: true },
+      { name: "styles", description: "Report relevant computed styles when inspecting.", type: "boolean", optional: true },
       { name: "expression", description: "A safe dotted hierarchical invocation, for example browser.list() or browser.screenshot({\"tabId\":\"bt-1\"}).", type: "string", optional: true }
     ],
     schema: {
       type: "object",
       properties: {
-        operation: { type: "string", description: "list | open | refresh | screenshot | close | click | move | scroll | drag | type | key | viewport | diagnostics | query | grep | man" },
+        operation: { type: "string", description: "list | open | refresh | screenshot | close | click | move | scroll | drag | type | key | viewport | inspect | console | diagnostics | query | grep | man" },
         url: { type: "string", description: "Absolute URL for browser.open." },
         tabId: { type: "string", description: "Moriarty-issued browser tab id from browser.list()." },
         pageId: { type: "string", description: "Explicit LM-tool page id for screenshot." },
@@ -511,18 +596,26 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
         button: { type: "string", description: "left | right | middle." },
         clickCount: { type: "integer", description: "Press/release pairs for a click." },
         modifiers: { type: "array", items: { type: "string" }, description: "Alt, Control, Meta or Shift." },
-        text: { type: "string", description: "Text for browser.type, or the character for browser.key." },
+        text: { type: "string", description: "Text for browser.type, the character for browser.key, or the inspect text filter." },
         key: { type: "string", description: "One key for browser.key." },
         width: { type: "integer", description: "Emulated viewport width." },
         height: { type: "integer", description: "Emulated viewport height." },
         deviceScaleFactor: { type: "number", description: "Device pixel ratio for viewport emulation." },
-        reset: { type: "boolean", description: "Return to the host-controlled viewport." },
+        reset: { type: "boolean", description: "Return the tab to the host-controlled viewport." },
         steps: { type: "integer", description: "Interpolated drag moves." },
         coordinateSpace: { type: "string", description: "css (default, CSS viewport pixels) or image (pixels of the delivered image)." },
         captureHash: { type: "string", description: "Content hash of the screenshot capture a coordinate came from." },
         observationId: { type: "string", description: "Recorded observation UUID of the screenshot a coordinate came from." },
         deliveredWidth: { type: "integer", description: "Width in pixels of the image actually delivered to the model." },
         deliveredHeight: { type: "integer", description: "Height in pixels of the image actually delivered to the model." },
+        elementId: { type: "string", description: "An opaque el-N element reference from browser.inspect()." },
+        selector: { type: "string", description: "CSS selector for browser.inspect." },
+        interactive: { type: "boolean", description: "Interactive-only inspection filter." },
+        visible: { type: "boolean", description: "Visible-only inspection filter." },
+        limit: { type: "integer", description: "Bound on inspect elements or console entries." },
+        level: { type: "string", description: "error | warning | info | all." },
+        geometry: { type: "boolean", description: "Explicit geometry measurements for inspected elements." },
+        styles: { type: "boolean", description: "Explicit computed-style subset for inspected elements." },
         expression: { type: "string", description: "A registered dotted invocation expression." }
       }
     },

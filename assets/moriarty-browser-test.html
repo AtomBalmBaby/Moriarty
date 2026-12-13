@@ -16,6 +16,8 @@
 .scroller-inner{height:260px;width:340px}
 .offset-pad{height:90px;width:200px}
 .variant-out{font:11px ui-monospace,monospace;color:#a8b6c5;margin-top:8px;overflow-wrap:anywhere}
+.obscured-wrap{position:relative}
+.obscured-cover{position:absolute;inset:0;background:rgba(16,21,28,0.85);z-index:5}
 </style></head><body><main><h1>Moriarty Browser Test Bench</h1><p>All coordinates are CSS viewport pixels. Cyan = last pointer position; yellow = last click.</p>
 <section class="telemetry"><div><small>Viewport (CSS)</small><output id="viewport">—</output></div><div><small>Device pixel ratio</small><output id="dpr">—</output></div><div><small>Visibility</small><output id="visibility">—</output></div><div><small>Document focus</small><output id="focus">—</output></div><div><small>Pointer position</small><output id="pointer">—</output></div><div><small>Last click</small><output id="last">—</output></div><div><small>Page clicks</small><output id="clicks">0</output></div><div><small>Pointer down / up</small><output id="presses">0 / 0</output></div><div><small>Last clicked element</small><output id="element">—</output></div><div><small>Visual viewport</small><output id="visual">—</output></div></section>
 <section class="buttons"><button id="toggle" aria-pressed="false">TOGGLE: OFF</button><button id="counter">COUNTER: 0</button><button id="reset">RESET</button></section>
@@ -32,6 +34,8 @@
   <div class="variant"><h2>custom-closed-shadow</h2><div id="v-closed-slot"></div><output class="variant-out" id="v-closed-out">—</output></div>
   <div class="variant"><h2>nested-scroll</h2><div class="scroller" id="v-scroll-outer"><div class="scroller-inner" id="v-scroll-inner"><div class="offset-pad"></div><div id="v-scroll-slot"></div></div></div><output class="variant-out" id="v-scroll-out">—</output></div>
   <div class="variant"><h2>transformed-round-clipped</h2><div class="clipped"><div id="v-transform-slot"></div></div><output class="variant-out" id="v-transform-out">—</output></div>
+  <div class="variant"><h2>disabled-control</h2><div id="v-disabled-slot"></div><output class="variant-out" id="v-disabled-out">—</output></div>
+  <div class="variant"><h2>obscured-control</h2><div id="v-obscured-slot"></div><output class="variant-out" id="v-obscured-out">—</output></div>
 </div></section>
 
 <section><small>Per-variant event trace (pointerdown / pointerup / click, coordinates, targets, composed paths, isTrusted, handler counts)</small><pre id="trace">—</pre></section>
@@ -138,10 +142,23 @@ addVariant('custom-closed-shadow','v-closed-slot',k=>{const c=document.createEle
 addVariant('nested-scroll','v-scroll-slot',k=>{const c=document.createElement('bench-control');c.id=k;c.dataset.shadow='open';return c});
 addVariant('transformed-round-clipped','v-transform-slot',k=>{const c=document.createElement('bench-control');c.id=k;c.dataset.shadow='open';
   c.btn.classList.add('rounded','transformed');return c});
+// Disabled control: a real `disabled` button. Hit-testing and the adapter's enabled-state
+// validation must refuse it; no event it receives changes its state.
+addVariant('disabled-control','v-disabled-slot',k=>{const b=document.createElement('button');b.id=k;b.className='ctl';b.type='button';b.textContent='OFF';b.disabled=true;b.invocations=0;b.addEventListener('click',()=>{b.invocations++;b.classList.toggle('on');b.textContent=b.classList.contains('on')?'ON':'OFF';paint()});return b});
+// Obscured control: an overlay covers the control, so hit-testing at its centre finds the
+// overlay, not the control. The adapter must refuse it as obscured, not click through it.
+addVariant('obscured-control','v-obscured-slot',k=>{
+  const wrap=document.createElement('div');wrap.id=k;wrap.className='obscured-wrap';
+  const d=document.createElement('div');d.id=k+'-ctl';d.className='ctl';d.textContent='OFF';d.invocations=0;
+  d.addEventListener('click',()=>{d.invocations++;d.classList.toggle('on');d.textContent=d.classList.contains('on')?'ON':'OFF';paint()});
+  const cover=document.createElement('div');cover.className='obscured-cover';
+  wrap.appendChild(d);wrap.appendChild(cover);
+  return wrap;
+});
 
 
 // Output element ids per variant. Deriving them from the kind name does not match the markup.
-const OUT_IDS={'plain-button':'v-plain-out','css-div':'v-div-out','css-span':'v-span-out','custom-no-shadow':'v-noshadow-out','custom-open-shadow':'v-open-out','custom-nested-shadow':'v-nested-out','custom-closed-shadow':'v-closed-out','nested-scroll':'v-scroll-out','transformed-round-clipped':'v-transform-out'};
+const OUT_IDS={'plain-button':'v-plain-out','css-div':'v-div-out','css-span':'v-span-out','custom-no-shadow':'v-noshadow-out','custom-open-shadow':'v-open-out','custom-nested-shadow':'v-nested-out','custom-closed-shadow':'v-closed-out','nested-scroll':'v-scroll-out','transformed-round-clipped':'v-transform-out','disabled-control':'v-disabled-out','obscured-control':'v-obscured-out'};
 /** The hit-test target of a variant: its light-DOM control, else the control inside its own
  * shadow root. `querySelector` cannot cross a shadow boundary, so the root is consulted directly. */
 const ctlIn=el=>(el&&el.querySelector&&el.querySelector('.ctl'))||(el&&el.shadowRoot?el.shadowRoot.querySelector('.ctl'):null)||el;

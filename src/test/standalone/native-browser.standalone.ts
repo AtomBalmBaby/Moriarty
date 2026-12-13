@@ -57,6 +57,11 @@ interface FakeCdpOptions {
   unsupportedInput?: boolean
   /** Reject the Nth `mouseMoved` with a transport error, to exercise cleanup on failure. */
   failMouseMoveAt?: number
+  /** Page.getLayoutMetrics answers without usable CSS dimensions: the live defect the
+   *  Runtime.evaluate geometry fallback corrects. */
+  unusableLayoutMetrics?: boolean
+  /** The internal Runtime.evaluate handler: expression → the JSON payload the page answers. */
+  evaluate?: (expression: string) => unknown
 }
 
 /**
@@ -93,6 +98,10 @@ class FakeCdpSession implements BrowserCDPSessionLike {
     return { dispose: () => { const index = this.listeners.indexOf(listener); if (index >= 0) this.listeners.splice(index, 1) } }
   }
   async close(): Promise<void> { this.closed = true }
+  /** Deliver a session event with no correlated id, as the real CDP stream does for events. */
+  emitEvent(method: string, params: Record<string, unknown>): void {
+    this.deliver({ method, params })
+  }
   /** The CSS viewport this page reports: the emulation when one is applied, else the default. */
   private cssViewport(): { width: number; height: number; deviceScaleFactor: number } {
     return this.emulation ?? { width: 1280, height: 720, deviceScaleFactor: 1 }
@@ -122,6 +131,14 @@ class FakeCdpSession implements BrowserCDPSessionLike {
       if (method === "Page.reload") { this.tab.navigations++; return this.resolve(record.id, {}) }
       if (method === "Page.getLayoutMetrics") {
         const css = this.cssViewport()
+        // The live defect: a successful protocol response without usable geometry.
+        if (this.options.unusableLayoutMetrics)
+          return this.resolve(record.id, {
+            cssLayoutViewport: { x: 0, y: 0 },
+            cssVisualViewport: { x: 0, y: this.tab.scrollY },
+            layoutViewport: { x: 0, y: 0 },
+            contentSize: { width: css.width, height: 2000 }
+          })
         return this.resolve(record.id, {
           cssLayoutViewport: { x: 0, y: 0, width: css.width, height: css.height, scale: css.deviceScaleFactor },
           cssVisualViewport: { x: 0, y: this.tab.scrollY, width: css.width, height: css.height, scale: css.deviceScaleFactor },
@@ -144,6 +161,18 @@ class FakeCdpSession implements BrowserCDPSessionLike {
       if (this.options.unsupportedInput && method.startsWith("Input."))
         return this.reject(record.id, -32601, `Method not found: ${method}`)
       return this.input(record)
+    }
+    if (method.startsWith("Runtime.") || method.startsWith("Log.")) {
+      if (atRoot && !this.options.handshakeUnsupported)
+        return this.reject(record.id, -32601, `Method not found: ${method} at the browser/root session; it requires an attached page session`)
+      if (!atRoot && record.sessionId !== this.pageSessionId) return this.reject(record.id, -32002, "Session not found")
+      if (method === "Runtime.enable" || method === "Log.enable") return this.resolve(record.id, {})
+      if (method === "Runtime.evaluate") {
+        if (!this.options.evaluate) return this.reject(record.id, -32000, "No evaluation handler is configured for this fake")
+        const payload = this.options.evaluate(String(record.params?.expression ?? ""))
+        return this.resolve(record.id, { result: { type: "string", value: typeof payload === "string" ? payload : JSON.stringify(payload) } })
+      }
+      return this.reject(record.id, -32601, `Method not found: ${method}`)
     }
     return this.reject(record.id, -32601, `Method not found: ${method}`)
   }
@@ -214,7 +243,7 @@ class FakeTab implements BrowserTabLike {
   }
   async startCDPSession(): Promise<BrowserCDPSessionLike | undefined> {
     if (!this.host.cdpAvailable) return undefined
-    const session = new FakeCdpSession(this, { unsupportedCapture: this.host.cdpScreenshotUnsupported, handshakeUnsupported: this.host.cdpHandshakeUnsupported, unsupportedInput: this.host.cdpInputUnsupported, failMouseMoveAt: this.host.failMouseMoveAt })
+    const session = new FakeCdpSession(this, { unsupportedCapture: this.host.cdpScreenshotUnsupported, handshakeUnsupported: this.host.cdpHandshakeUnsupported, unsupportedInput: this.host.cdpInputUnsupported, failMouseMoveAt: this.host.failMouseMoveAt, unusableLayoutMetrics: this.host.unusableLayoutMetrics, evaluate: this.host.evaluate })
     this.sessions.push(session)
     return session
   }
@@ -233,6 +262,10 @@ class FakeHost {
   cdpInputUnsupported = false
   /** Reject the Nth mouseMoved of any session, to exercise input cleanup on failure. */
   failMouseMoveAt = 0
+  /** Page.getLayoutMetrics answers without usable CSS dimensions. */
+  unusableLayoutMetrics = false
+  /** The internal Runtime.evaluate handler the fake page answers with. */
+  evaluate?: (expression: string) => unknown
   openOptions: Array<BrowserTabShowOptions | undefined> = []
 
   /** The tabs this window would list right now, including any opened after construction. */
@@ -251,7 +284,7 @@ return this.tabs.filter((tab) => !tab.closed)
 
   async invokeLmTool(toolId: string, input: Record<string, unknown>): Promise<{ parts: Array<{ value?: unknown; mimeType?: string }> }> {
     this.lmCalls.push({ tool: toolId, input })
-    if (toolId === "screenshot_page") return { parts: [{ value: new Uint8Array(CAPTURE_BYTES), mimeType: "image/jpeg" }] }
+    if (toolId === "screenshot_page") return { parts: [{ value: new Uint8Array(CAPTURE_BYTES), mimeType: "image/png" }] }
     if (toolId === "open_browser_page") {
       const pageId = randomUUID()
       this.lmPages.set(pageId, String(input.url ?? ""))
@@ -486,7 +519,7 @@ test("screenshot falls through to the LM tool when CDP capture is unsupported; r
   // Screenshot does NOT throw on -32601; it falls through to the LM screenshot tool.
   const captured = await adapter.screenshot(tabId)
   assert.strictEqual(captured.mode, "lm")
-  assert.strictEqual(captured.image.mimeType, "image/jpeg")
+  assert.strictEqual(captured.image.mimeType, "image/png")
   const shot = host.lmCalls.find((entry) => entry.tool === "screenshot_page")
   assert.ok(shot, "the LM screenshot tool was invoked after the CDP verb was unsupported")
   assert.strictEqual(typeof shot.input.pageId, "string")
@@ -533,7 +566,7 @@ test("LM-only host: screenshot uses the page identity, and ambiguous correlation
 
   const captured = await adapter.screenshot(opened.id)
   assert.strictEqual(captured.mode, "lm")
-  assert.strictEqual(captured.image.mimeType, "image/jpeg")
+  assert.strictEqual(captured.image.mimeType, "image/png")
   const call = host.lmCalls.find((entry) => entry.tool === "screenshot_page")
   assert.ok(call)
   assert.strictEqual(typeof call.input.pageId, "string")
@@ -1104,19 +1137,18 @@ test("the configured factor is read as conventional display scaling, not as a re
   assert.ok((live.coordinates?.note ?? "").includes("coordinateScaleFactor = 1.8 image pixels per CSS pixel"))
 })
 
-test("a stale capture identity and changed viewport geometry are both detected", async () => {
-  const { adapter, tabId } = await coordinateTab()
-  const captured = await adapter.screenshot(tabId)
-  const staleIdentity = await adapter.click(tabId, { x: 100, y: 100, coordinateSpace: "image", captureHash: "f".repeat(64) })
-  assert.strictEqual(staleIdentity.coordinates?.stale, true)
-  assert.match(staleIdentity.coordinates?.staleNote ?? "", /not the newest capture/)
-  assert.strictEqual(staleIdentity.coordinates?.source, "measured_capture", `the capture ${captured.image.contentHash} still supplies the mapping`)
-
-  // The viewport changed after the capture, so the mapping is from older geometry.
+test("image-space targeting refuses stale captures and changed geometry instead of applying a newer mapping", async () => {
+  const { adapter, tabId, tab } = await coordinateTab()
+  await adapter.screenshot(tabId)
+  // A cited capture that is not the newest: refused, with a route to a fresh observation.
+  await assert.rejects(adapter.click(tabId, { x: 100, y: 100, coordinateSpace: "image", captureHash: "f".repeat(64) }), (error: unknown) =>
+    error instanceof BrowserArgumentError && /not the newest capture/.test(error.message) && /fresh browser\.screenshot\(\)/.test(error.message))
+  // The viewport changed after the capture: the mapping is from older geometry, so targeting refuses.
   await adapter.viewport(tabId, { width: 960, height: 540, deviceScaleFactor: 1 })
-  const staleGeometry = await adapter.click(tabId, { x: 100, y: 100, coordinateSpace: "image" })
-  assert.strictEqual(staleGeometry.coordinates?.stale, true)
-  assert.match(staleGeometry.coordinates?.staleNote ?? "", /older geometry/)
+  await assert.rejects(adapter.click(tabId, { x: 100, y: 100, coordinateSpace: "image" }), (error: unknown) =>
+    error instanceof BrowserArgumentError && /older geometry/.test(error.message))
+  // Neither refusal dispatched input: the newest session carries no mouse events.
+  assert.strictEqual(mouseOf(tab.sessions.at(-1)!).length, 0)
 })
 
 test("delivered image resizing is accounted for in the conversion", async () => {
@@ -1281,20 +1313,17 @@ test("a chained invocation is reduced identically to a direct operation call", a
   exposesNothing(chainedShot.output, "chained screenshot")
 })
 
-test("stale geometry is reported as an actionable notice, never as conversion detail", async () => {
+test("a stale targeting refusal is actionable and carries no conversion detail", async () => {
   const { adapter, tabId } = await coordinateTab()
   await adapter.screenshot(tabId)
   const tool = browserTool(adapter, { approve: async () => true })
   const clicked = await tool.run({ operation: "click", tabId, x: 100, y: 100, coordinateSpace: "image", captureHash: "f".repeat(64) })
+  assert.strictEqual(clicked.failed, true)
   const body = JSON.parse(clicked.output)
-  assert.strictEqual(body.result.geometryStale, true, "the staleness is stated")
-  assert.match(body.result.recovery ?? "", /fresh browser\.screenshot\(\)/, "and it directs a fresh observation")
-  exposesNothing(clicked.output, "stale input")
-  assert.ok(!/older geometry|not the newest capture/.test(clicked.output), "the diagnostic prose stays behind the boundary")
-  // The retained record keeps the full explanation.
-  const diagnostics = JSON.parse((await tool.run({ operation: "diagnostics", tabId })).output)
-  assert.strictEqual(diagnostics.result.mappings.at(-1)!.resolution.stale, true)
-  assert.match(diagnostics.result.mappings.at(-1)!.resolution.staleNote ?? "", /not the newest capture/)
+  assert.strictEqual(body.error.code, "INVALID_ARGUMENT")
+  assert.match(body.error.recovery ?? "", /fresh browser\.screenshot\(\)/, "the recovery directs a fresh observation")
+  exposesNothing(clicked.output, "stale refusal")
+  assert.ok(!/scaling factor|image pixels per CSS pixel|reciprocal|divide/.test(clicked.output), "the refusal teaches no conversion arithmetic")
 })
 
 test("diagnostics is a read that needs no approval and returns complete metadata", async () => {
@@ -1360,4 +1389,281 @@ test("the browser manuals describe targeting without the conversion mathematics"
   assert.match((await tool.run({ operation: "man", address: "browser" })).output, /Moriarty converts it internally/, "the namespace manual states the conversion is internal")
   const diagnostics = await tool.run({ operation: "man", address: "browser.diagnostics" })
   assert.match(diagnostics.output, /found/, "the diagnostics method is discoverable")
+})
+
+/**
+ * Stage 3 coverage: automatic geometry acquisition, structural inspection with element
+ * references, element-relative interaction through the native dispatcher, console
+ * observation, and the model-facing exposure of the new contracts.
+ */
+
+const geometryPayload = (width = 1280, height = 720, dpr = 1): string =>
+  JSON.stringify({ width, height, devicePixelRatio: dpr, scrollX: 0, scrollY: 0, visualViewport: null })
+
+test("capture geometry falls back to an internal Runtime.evaluate measurement when layout metrics are unusable", async () => {
+  const host = new FakeHost()
+  host.unusableLayoutMetrics = true
+  host.evaluate = (expression) => {
+    if (/innerWidth/.test(expression)) return geometryPayload()
+    throw new Error("unexpected evaluation expression")
+  }
+  const tab = new FakeTab(host, fixtureUrl())
+  host.tabs.push(tab)
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const captured = await adapter.screenshot(listed.tabs[0].id)
+  const geometry = captured.image.geometry!
+  assert.strictEqual(geometry.cssWidth, 1280, "the live viewport measurement supplies the CSS dimensions")
+  assert.strictEqual(geometry.cssHeight, 720)
+  assert.strictEqual(geometry.cssPerImageX, 1)
+  assert.strictEqual(geometry.deviceScaleFactor, 1)
+  assert.match(geometry.basis, /Runtime\.evaluate/)
+  const session = tab.sessions.at(-1)!
+  const evaluate = session.sent.find((entry) => entry.method === "Runtime.evaluate")
+  assert.strictEqual(evaluate?.sessionId, session.pageSessionId, "the measurement runs on the same page session as the capture")
+})
+
+test("an LM-path capture is measured over the tab's own CDP page session when one exists", async () => {
+  const host = new FakeHost()
+  host.cdpScreenshotUnsupported = true
+  host.evaluate = (expression) => {
+    if (/innerWidth/.test(expression)) return geometryPayload()
+    throw new Error("unexpected evaluation expression")
+  }
+  const tab = new FakeTab(host, fixtureUrl())
+  host.tabs.push(tab)
+  // The fixture is a file:// URL, which the host listing's http(s) URL parsing cannot pair
+  // with a tab: the explicit page id is the documented correlation route here.
+  const pageId = randomUUID()
+  host.lmPages.set(pageId, fixtureUrl())
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const captured = await adapter.screenshot(listed.tabs[0].id, { pageId })
+  assert.strictEqual(captured.mode, "lm")
+  const geometry = captured.image.geometry!
+  assert.strictEqual(geometry.cssWidth, 1280, "the LM capture is measured, not reported unmeasured")
+  assert.strictEqual(geometry.cssPerImageX, 1)
+  assert.match(geometry.basis, /Runtime\.evaluate/)
+})
+
+test("browser.inspect walks the document, issues references and embeds its filters and bounds", async () => {
+  const host = new FakeHost()
+  const tab = new FakeTab(host, fixtureUrl())
+  host.tabs.push(tab)
+  host.evaluate = (expression) => {
+    assert.match(expression, /document\.documentElement/, "the walker script is the composed inspection script")
+    assert.match(expression, /"limit":150/, "the default bound is embedded")
+    return JSON.stringify({
+      url: "https://bench.test/",
+      title: "Bench",
+      viewport: { width: 1280, height: 720, devicePixelRatio: 1 },
+      elements: [
+        { tag: "button", id: "toggle", text: "TOGGLE: OFF", interactive: true, disabled: false, visible: true, inViewport: true, depth: 3, inShadow: false, slotted: false, path: [{ op: "child", i: 0 }, { op: "child", i: 1 }, { op: "child", i: 0 }], fingerprint: "BUTTON|toggle|TOGGLE: OFF" },
+        { tag: "bench-control", id: "v-open", text: "OFF", interactive: true, disabled: false, visible: true, inViewport: true, depth: 4, inShadow: true, slotted: false, path: [{ op: "child", i: 0 }, { op: "child", i: 2 }, { op: "shadow" }, { op: "child", i: 0 }], fingerprint: "BENCH-CONTROL|v-open|OFF" }
+      ],
+      truncated: false
+    })
+  }
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const result = await adapter.inspect(listed.tabs[0].id)
+  assert.strictEqual(result.matched, 2)
+  assert.strictEqual(result.elements[0].ref, "el-1")
+  assert.strictEqual(result.elements[1].ref, "el-2")
+  assert.strictEqual(result.elements[1].inShadow, true, "the shadow-tree element is marked")
+  assert.strictEqual(result.viewport.width, 1280)
+
+  // Filters are embedded in the composed script.
+  host.evaluate = (expression) => {
+    assert.match(expression, /"filters":\{"text":"TEST LIGHT"\}/)
+    return JSON.stringify({ url: "https://bench.test/", title: "", viewport: { width: 1280, height: 720 }, elements: [], truncated: false })
+  }
+  const filtered = await adapter.inspect(listed.tabs[0].id, { text: "TEST LIGHT" })
+  assert.strictEqual(filtered.matched, 0)
+
+  host.evaluate = (expression) => {
+    assert.match(expression, /"interactive":true/)
+    assert.match(expression, /"visible":true/)
+    return JSON.stringify({ url: "https://bench.test/", title: "", viewport: { width: 1280, height: 720 }, elements: [], truncated: false })
+  }
+  await adapter.inspect(listed.tabs[0].id, { interactive: true, visible: true })
+
+  // Geometry and styles are embedded only when explicitly requested, and reported when the
+  // page answers them.
+  host.evaluate = (expression) => {
+    assert.match(expression, /"geometry":true/)
+    assert.match(expression, /"styles":true/)
+    return JSON.stringify({
+      url: "https://bench.test/", title: "", viewport: { width: 1280, height: 720 },
+      elements: [{ tag: "button", interactive: true, disabled: false, visible: true, inViewport: true, depth: 1, inShadow: false, slotted: false, path: [{ op: "child", i: 0 }], fingerprint: "BUTTON||", geometry: { rect: { x: 10, y: 20, width: 120, height: 44 }, content: { scrollWidth: 120, scrollHeight: 44, clientWidth: 120, clientHeight: 44 }, padding: { top: "8px", right: "14px", bottom: "8px", left: "14px" }, margin: { top: "0px", right: "0px", bottom: "0px", left: "0px" }, font: { size: "15px", weight: "600" }, overflow: "visible", clipped: false }, styles: { display: "inline-block", cursor: "pointer" } }],
+      truncated: false
+    })
+  }
+  const measured = await adapter.inspect(listed.tabs[0].id, { geometry: true, styles: true })
+  assert.strictEqual(measured.elements[0].geometry?.rect.width, 120, "the explicitly requested geometry is reported")
+  assert.strictEqual(measured.elements[0].styles?.cursor, "pointer")
+
+  // Ordinary inspection carries no geometry and no styles.
+  host.evaluate = () => JSON.stringify({ url: "https://bench.test/", title: "", viewport: { width: 1280, height: 720 }, elements: [{ tag: "button", interactive: true, disabled: false, visible: true, inViewport: true, depth: 1, inShadow: false, slotted: false, path: [{ op: "child", i: 0 }], fingerprint: "BUTTON||" }], truncated: false })
+  const ordinary = await adapter.inspect(listed.tabs[0].id)
+  assert.strictEqual(ordinary.elements[0].geometry, undefined, "geometry is not part of an ordinary inspection")
+  assert.strictEqual(ordinary.elements[0].styles, undefined)
+
+  // Bounds are validated before any session, and a limit truncates the answer.
+  await assert.rejects(adapter.inspect(listed.tabs[0].id, { limit: 0 }), BrowserArgumentError)
+  host.evaluate = () => JSON.stringify({ url: "https://bench.test/", title: "", viewport: { width: 1280, height: 720 }, elements: [{ tag: "button", interactive: true, disabled: false, visible: true, inViewport: true, depth: 1, inShadow: false, slotted: false, path: [{ op: "child", i: 0 }], fingerprint: "BUTTON||a" }, { tag: "button", interactive: true, disabled: false, visible: true, inViewport: true, depth: 1, inShadow: false, slotted: false, path: [{ op: "child", i: 1 }], fingerprint: "BUTTON||b" }], truncated: false })
+  const bounded = await adapter.inspect(listed.tabs[0].id, { limit: 1 })
+  assert.strictEqual(bounded.matched, 1, "the bound truncates the returned elements")
+})
+
+test("click and move with an elementId resolve a validated point through the native dispatcher", async () => {
+  const host = new FakeHost()
+  const tab = new FakeTab(host, fixtureUrl())
+  host.tabs.push(tab)
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const tabId = listed.tabs[0].id
+  // Inspect issues the reference; the resolver then answers with a validated point.
+  const inspectPayload = JSON.stringify({ url: "https://bench.test/", title: "", viewport: { width: 1280, height: 720 }, elements: [{ tag: "button", interactive: true, disabled: false, visible: true, inViewport: true, depth: 1, inShadow: false, slotted: false, path: [{ op: "child", i: 0 }], fingerprint: "BUTTON|toggle|GO" }], truncated: false })
+  host.evaluate = (expression) => {
+    if (expression.includes("hitsSelf")) return JSON.stringify({ ok: true, x: 100, y: 200, scrolled: false })
+    return inspectPayload
+  }
+  const inspected = await adapter.inspect(tabId)
+  const ref = inspected.elements[0].ref
+  const result = await adapter.click(tabId, { elementId: ref })
+  assert.deepStrictEqual(result.events, ["mouseMoved", "mousePressed", "mouseReleased"])
+  const press = mouseOf(tab.sessions.at(-1)!).find((params) => params.type === "mousePressed")!
+  assert.strictEqual(press.x, 100, "the dispatched coordinate is the validated interaction point")
+  assert.strictEqual(press.y, 200)
+  assert.strictEqual(result.elementTarget?.ref, ref)
+  assert.strictEqual(result.coordinates, undefined, "an element-targeted click applies no coordinate conversion")
+  assert.strictEqual(tab.heldButton, undefined, "no button is left held")
+  assert.strictEqual(tab.sessions.at(-1)!.closed, true, "the session closes after the operation")
+
+  // Two targeting modes at once are refused.
+  await assert.rejects(adapter.click(tabId, { elementId: ref, x: 5, y: 5 }), /not both/)
+
+  // A reference that was never issued refuses with an actionable route.
+  await assert.rejects(adapter.click(tabId, { elementId: "el-99999" }), /was not issued by browser\.inspect/)
+
+  // A malformed reference is refused before any session.
+  const sessionsBefore = tab.sessions.length
+  await assert.rejects(adapter.click(tabId, { elementId: "elx" as never }), /el-N/)
+  assert.strictEqual(tab.sessions.length, sessionsBefore, "a malformed elementId opens no session")
+
+  // Navigation invalidates the reference: an actionable stale-reference result, no dispatch.
+  host.evaluate = () => JSON.stringify({ ok: false, reason: "navigation", detail: "the document is now https://other.test/" })
+  await assert.rejects(adapter.click(tabId, { elementId: ref }), (error: unknown) =>
+    error instanceof BrowserArgumentError && /no longer available \(navigation/.test(error.message) && /browser\.inspect again/.test(error.message))
+  assert.strictEqual(mouseOf(tab.sessions.at(-1)!).length, 0, "a stale reference dispatches nothing")
+
+  // DOM replacement invalidates it too.
+  host.evaluate = () => JSON.stringify({ ok: false, reason: "replaced", detail: "the element at that position is no longer the inspected one" })
+  await assert.rejects(adapter.click(tabId, { elementId: ref }), /no longer available \(replaced/)
+
+  // Disabled and obscured controls are refused with their exact reasons.
+  host.evaluate = () => JSON.stringify({ ok: false, reason: "disabled", detail: "the element reports a disabled state" })
+  await assert.rejects(adapter.click(tabId, { elementId: ref }), /disabled/)
+  host.evaluate = () => JSON.stringify({ ok: false, reason: "obscured", detail: "no point of the element is exposed to hit-testing" })
+  await assert.rejects(adapter.click(tabId, { elementId: ref }), /exposed to hit-testing/)
+  host.evaluate = () => JSON.stringify({ ok: false, reason: "invisible", detail: "no visible geometry" })
+  await assert.rejects(adapter.click(tabId, { elementId: ref }), /no visible geometry/)
+
+  // Explicit scroll into view is reported when it happened.
+  host.evaluate = () => JSON.stringify({ ok: true, x: 50, y: 60, scrolled: true })
+  const moved = await adapter.move(tabId, { elementId: ref })
+  assert.strictEqual(moved.elementTarget?.scrolledIntoView, true)
+  assert.strictEqual(moved.events.length, 1, "a hover presses nothing")
+
+  // Tab scoping: a reference never resolves on another tab.
+  const otherTab = new FakeTab(host, "https://other.test/")
+  host.tabs.push(otherTab)
+  const listed2 = await adapter.list()
+  const otherId = listed2.tabs.find((entry) => entry.id !== tabId)!.id
+  await assert.rejects(adapter.click(otherId, { elementId: ref }), /belongs to tab/)
+})
+
+test("browser.console collects from its start onward, distinguishes kinds and releases with the tab", async () => {
+  const host = new FakeHost()
+  const tab = new FakeTab(host, fixtureUrl())
+  host.tabs.push(tab)
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const tabId = listed.tabs[0].id
+  const first = await adapter.console(tabId)
+  assert.strictEqual(first.retained, 0, "collection begins at the first read; nothing historical is claimed")
+  assert.match(first.note, /never captured and are not claimed/)
+  const session = tab.sessions.at(-1)!
+  assert.ok(session.sent.some((entry) => entry.method === "Runtime.enable"), "the collector enables Runtime")
+  assert.ok(session.sent.some((entry) => entry.method === "Log.enable"), "the collector enables Log")
+  assert.strictEqual(session.closed, false, "the collector session stays open for continuous collection")
+
+  session.emitEvent("Log.entryAdded", { entry: { level: "error", source: "console", text: "boom", url: "https://bench.test/" } })
+  session.emitEvent("Runtime.exceptionThrown", { exceptionDetails: { text: "Uncaught", exception: { description: "Error: kaboom" } }, url: "https://bench.test/" })
+  session.emitEvent("Log.entryAdded", { entry: { level: "info", source: "other", text: "network noise" } })
+
+  const errors = await adapter.console(tabId, { level: "error", limit: 5 })
+  assert.strictEqual(errors.entries.length, 2, "the level filter keeps exceptions and error console entries")
+  assert.strictEqual(errors.entries[0].kind, "console")
+  assert.strictEqual(errors.entries[1].kind, "exception")
+  assert.strictEqual(errors.entries[0].origin, "console")
+  const all = await adapter.console(tabId)
+  assert.strictEqual(all.retained, 3)
+  assert.strictEqual(all.entries[2].kind, "browser_error")
+
+  const bounded = await adapter.console(tabId, { limit: 1 })
+  assert.strictEqual(bounded.entries.length, 1)
+  assert.strictEqual(bounded.truncated, true)
+
+  await assert.rejects(adapter.console(tabId, { level: "verbose" as never }), /level must be/)
+  await assert.rejects(adapter.console("bt-999"), BrowserNotFoundError)
+
+  await adapter.close(tabId)
+  assert.strictEqual(session.closed, true, "the collector session is released when the tab closes")
+})
+
+test("inspect and console payloads carry no conversion detail, and both are reads", async () => {
+  const host = new FakeHost()
+  const tab = new FakeTab(host, fixtureUrl())
+  host.tabs.push(tab)
+  host.evaluate = () => JSON.stringify({
+    url: "https://bench.test/", title: "Bench",
+    viewport: { width: 1280, height: 720, devicePixelRatio: 1.8 },
+    elements: [{ tag: "button", id: "toggle", text: "GO", interactive: true, disabled: false, visible: true, inViewport: true, depth: 1, inShadow: false, slotted: false, path: [{ op: "child", i: 0 }], fingerprint: "BUTTON|toggle|GO" }],
+    truncated: false
+  })
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const tool = browserTool(adapter)
+  const listed = await adapter.list()
+  const tabId = listed.tabs[0].id
+
+  const inspected = await tool.run({ operation: "inspect", tabId })
+  assert.strictEqual(JSON.parse(inspected.output).ok, true)
+  exposesNothing(inspected.output, "inspect payload")
+  assert.ok(!/"devicePixelRatio"/.test(inspected.output), "the pixel ratio never crosses the boundary")
+  assert.ok(!/"note"/.test(inspected.output), "traversal notes never cross the boundary")
+  assert.match(JSON.parse(inspected.output).result.howToInteract, /Moriarty resolves/)
+
+  const consoleResult = await tool.run({ operation: "console", tabId })
+  assert.strictEqual(JSON.parse(consoleResult.output).resultType, "browser_console")
+  exposesNothing(consoleResult.output, "console payload")
+  assert.match(JSON.parse(consoleResult.output).result.collection, /never captured/)
+
+  // The chained path is reduced identically.
+  const chained = await tool.run({ expression: `browser.inspect({"tabId":"${tabId}"})` })
+  exposesNothing(chained.output, "chained inspect")
+
+  // Inspect and console are reads: no approval wiring required; element-targeted clicks are.
+  assert.strictEqual(tool.readOnlyFor!({ operation: "inspect" }), true)
+  assert.strictEqual(tool.readOnlyFor!({ operation: "console" }), true)
+  const unapproved = browserTool(adapter)
+  const refused = await unapproved.run({ operation: "click", tabId, elementId: "el-1" })
+  assert.strictEqual(JSON.parse(refused.output).error.code, "APPROVAL_REQUIRED", "an element-targeted click is still a mutation")
+
+  // The new methods are discoverable.
+  const manual = await tool.run({ operation: "man", address: "browser.inspect" })
+  assert.match(manual.output, /found/, "inspect is discoverable")
+  const consoleManual = await tool.run({ operation: "man", address: "browser.console" })
+  assert.match(consoleManual.output, /found/, "console is discoverable")
 })

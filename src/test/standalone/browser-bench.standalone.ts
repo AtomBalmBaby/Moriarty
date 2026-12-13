@@ -35,7 +35,9 @@ const REQUIRED_KINDS = [
   "custom-nested-shadow",
   "custom-closed-shadow",
   "nested-scroll",
-  "transformed-round-clipped"
+  "transformed-round-clipped",
+  "disabled-control",
+  "obscured-control"
 ] as const
 
 /** Identifiers the pre-existing bench behaviour must keep working. */
@@ -144,6 +146,12 @@ test("a real dispatched click toggles every variant and increments its invocatio
       const element = window.document.getElementById(target.id)
       const control = controlOf(element)
       assert.ok(control, `the ${target.kind} variant has a hit-test target`)
+      if (target.kind === "disabled-control") {
+        // A disabled control reports its disabled state and never toggles: hit-testing and
+        // the adapter's enabled-state validation must refuse it.
+        assert.ok((control as HTMLButtonElement).disabled === true, "the disabled variant reports disabled")
+        continue
+      }
       const before = control.textContent ?? ""
       control.dispatchEvent(new window.MouseEvent("click", { bubbles: true, composed: true }))
       assert.match(control.textContent ?? "", /ON/, `the ${target.kind} variant toggled from ${before}`)
@@ -160,12 +168,14 @@ test("pointer events are recorded with two-decimal coordinates, targets, compose
     assert.deepStrictEqual(errors, [], `the fixture raised no script error: ${errors.join(" | ")}`)
     const bench = (window as unknown as { __bench: { targets: () => BenchTarget[]; report: () => { trace: BenchTrace[] } } }).__bench
     for (const target of bench.targets()) {
+      // The disabled variant cannot receive events; it contributes no record, honestly.
+      if (target.kind === "disabled-control") continue
       const control = controlOf(window.document.getElementById(target.id))
       assert.ok(control)
       control.dispatchEvent(new window.MouseEvent("click", { bubbles: true, composed: true }))
     }
     const trace = bench.report().trace
-    assert.ok(trace.length >= REQUIRED_KINDS.length, "every variant contributed an event record")
+    assert.ok(trace.length >= REQUIRED_KINDS.length - 1, "every enabled variant contributed an event record")
     for (const entry of trace) {
       assert.match(entry.coordinate, /^\d+\.\d\d, \d+\.\d\d$/, `the coordinate is fixed to two decimals: ${entry.coordinate}`)
       assert.ok(typeof entry.isTrusted === "boolean", "isTrusted is recorded")

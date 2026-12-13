@@ -5,17 +5,20 @@ Branch: `feature/native-integrated-browser-investigation`. Investigation baselin
 Deferred-surface investigation: `docs/Moriarty_Native_Integrated_Browser_Background_Rendering.md`.
 
 **Status: Stage 1 discovery, Stage 2 adapter, Stage 3 multimodal delivery, the Stage 2 interaction stage
- (mouse, keyboard, scrolling, drag, text and viewport control) and the coordinate-correction stage
-  (internal image-to-CSS conversion, a configured fallback scaling factor in conventional display-
-  scaling semantics, delivered-image accounting and stale-geometry detection) are implemented. Focused
-   and the model-facing information exposure stage (§11: conversion detail withheld from ordinary
-   payloads while retained, with the conversion mathematics removed from the manuals) are implemented.
-   Focused browser verification passes (52 browser tests);
- live VSCodium testing confirmed authenticated tab discovery, CDP screenshot acquisition, multimodal
- image delivery to the configured vision model, refresh with subsequent capture, and browser-driven
- interaction: a calibration page reported DPR 1.80, all four CSS pointer-movement tests produced exact
- coordinates with zero offset, and ARM → EXECUTE completed through browser clicks and screenshot
- inspection alone. Stage 4 remains investigation only. Not merged; stopped for maintainer acceptance.**
+ (mouse, keyboard, scrolling, drag, text and viewport control), the coordinate-correction stage, the
+ model-facing information exposure stage, and the Stage 3 geometry-acquisition and structural-interaction
+ stage (automatic geometry acquisition with validated metrics and an internal Runtime.evaluate fallback,
+ structural inspection with opaque element references, element-relative interaction through the native
+ input dispatcher, and bounded console observation) are implemented. The focused browser suite passes
+ (58 browser tests) and the bench fixture suite passes (9 tests). Live VSCodium testing confirmed
+ authenticated tab discovery, CDP screenshot acquisition, multimodal image delivery, refresh with
+ subsequent capture, and browser-driven interaction: a calibration page reported DPR 1.80, all four
+ CSS pointer-movement tests produced exact coordinates with zero offset, ARM → EXECUTE completed through
+ browser clicks and screenshot inspection alone, and the LCARS Shadow DOM selector was operated at
+ DOM-measured coordinates (NORMAL → ECO → INTENSIVE → QUICK → INTENSIVE). The new Stage 3 contracts are
+ simulated-protocol verified; their runtime verification against the installed native browser awaits the
+ packaged build's installation/reload by the operator. Stage 4 remains investigation only.
+ Not merged; stopped for maintainer acceptance.**
 
 ---
 
@@ -24,6 +27,7 @@ Deferred-surface investigation: `docs/Moriarty_Native_Integrated_Browser_Backgro
 | Path | Role |
 |---|---|
 | `src/extension/browser/types.ts` | The host surface contract and the LM-tool text/image parsers. No provider, no Copilot, no Strata. |
+| `src/extension/browser/inspect.ts` | The internal, narrowly scoped page scripts: the bounded inspection walker, the live-viewport measurement and the element resolver with hit-testing. No unrestricted evaluation surface exists. |
 | `src/extension/browser/adapter.ts` | Provider-independent adapter: discovery, identity, capability probing, CDP and LM-tool capture. |
 | `src/extension/browser/exposure.ts` | The model-facing information exposure policy: the hidden implementation-detail keys, the compact payload reducers and the reusable redaction guard applied at the tool boundary. |
 | `src/extension/browser/tool.ts` | The public `browser` hierarchical tool on the existing registry. |
@@ -32,7 +36,7 @@ Deferred-surface investigation: `docs/Moriarty_Native_Integrated_Browser_Backgro
 | `src/extension/tools/loop.ts` | Image-bearing tool results delivered as image parts beside the result. |
 | `src/extension/chat/index.ts` | Capability-probed construction of the browser tool per window; approval wiring. |
 | `package.json` | `"enabledApiProposals": ["browser"]` on the shipped manifest, plus the machine-scoped `moriarty.browser.coordinateScaleFactor` setting (default `0`, automatic; positive values are conventional display scaling in image pixels per CSS pixel). |
-| `src/test/standalone/native-browser.standalone.ts` | 52 adapter/tool tests against a fake host, including the conventional display-scaling coverage, the input, viewport, coordinate-conversion, delivered-image and stale-geometry coverage, and the serialized model-facing exposure-policy coverage. |
+| `src/test/standalone/native-browser.standalone.ts` | 58 adapter/tool tests against a fake host, including the conventional display-scaling coverage, the input, viewport, coordinate-conversion, delivered-image and stale-refusal coverage, the Stage 3 geometry-fallback, inspection, element-reference, console and exposure coverage, and the serialized model-facing exposure-policy coverage. |
 | `src/test/fixtures/native-browser-input-page.html` | The harmless local page a runtime verification loads: buttons, a text field, a hover target, scrollable content and a drag target. |
 | `src/test/standalone/tool-image-results.standalone.ts` | 4 tool-loop image-delivery tests. |
 | `scripts/native-browser-probe/` | The bounded runtime probe extension (Stage 1). |
@@ -722,6 +726,98 @@ comment) is a failure, not a pass, and was fixed before any pass was claimed.
 - Geometry measurements are zero under jsdom, so coordinate values are verified for **format** only;
   real coordinates require a live browser.
 - `--enable-proposed-api rjmacarthy.twinny` remains required at launch.
+
+---
+
+## 13. Stage 3 — geometry acquisition, structural inspection, element references and console observation
+
+Implemented on the existing adapter, registry, CDP transport, hierarchical tool and exposure policy.
+No redesign, no Playwright/Puppeteer/MCP, no external browser instance, no unrestricted JavaScript
+evaluation surface, no application-handler invocation, no backend service calls.
+
+### 13.1 Automatic geometry acquisition (implemented)
+
+- `captureGeometry` validates every `Page.getLayoutMetrics` measurement as a finite positive number;
+  a successful protocol response is never assumed to carry usable geometry.
+- When the metrics surface reports no usable viewport, the same page session answers a narrowly scoped
+  internal `Runtime.evaluate` measurement of the live viewport (innerWidth/innerHeight, device pixel
+  ratio, scroll offsets, visual viewport). Measurement is the primary mapping mechanism; the configured
+  `coordinateScaleFactor` stays only a fallback.
+- The measured image-to-CSS ratio is validated against the reported device pixel ratio; a disagreement
+  is reported with the measured ratio authoritative, so zoom and emulation effects are accounted by
+  measurement rather than assumed away.
+- The LM screenshot fallthrough measures geometry over the tab's own CDP page session when the handle
+  offers one, so an LM capture is measured rather than reported unmeasured — this corrects the live
+  "unmeasured: true" defect. A handle without a session stays honestly unmeasured.
+- Stale geometry now refuses: image-space coordinates tied to an older capture or an older viewport are
+  never resolved against a newer mapping; the refusal names a fresh `browser.screenshot()` as the
+  recovery. The configured fallback, the delivered-image accounting and the observation association are
+  unchanged.
+
+### 13.2 Structural inspection — `browser.inspect` (implemented)
+
+- One bounded `Runtime.evaluate` walker over light DOM, custom elements, recursively nested open
+  Shadow DOM, slotted content (slot `assignedNodes`, duplicates suppressed) and same-origin frames;
+  cross-origin frames are skipped, closed Shadow DOM is reported unreachable (host capability limit).
+- Filters: text substring, CSS selector, interactive, visible. Bounds: limit (default 150, max 500),
+  depth (default 10, max 24), element text bounded to 160 characters.
+- Explicit `geometry` option: bounding rectangles, content/scroll dimensions, padding, margins, font
+  size and weight, overflow and clipping. Explicit `styles` option: a bounded subset of computed styles.
+  Neither is part of an ordinary inspection; the complete DOM and all computed styles are never returned.
+- Every inspected element receives an opaque `el-N` reference scoped to the tab and document lifecycle:
+  a structural path (child/shadow/slot/frame steps) plus a fingerprint of tag, id and text. Resolution
+  replays the path and compares the fingerprint; navigation, replacement or a foreign tab refuses with
+  an actionable stale-reference result. Retention is bounded (400 references, oldest released first).
+
+### 13.3 Element-relative interaction (implemented)
+
+- `browser.click` and `browser.move` accept `elementId` instead of coordinates. The resolver recomputes
+  current geometry, validates availability, visibility and enabled state, scrolls into view explicitly
+  only when needed (only containers holding the element move; no navigation, no unrelated container, no
+  operating-system focus), selects a valid exposed point with real hit-testing (`elementFromPoint` plus
+  `composedPath` across shadow boundaries), and dispatches through the existing native
+  `Input.dispatchMouseEvent` sequence. The geometric centre is not assumed clickable.
+- Obscured, clipped, disabled, invisible and offscreen targets refuse with their exact reason;
+  `elementId` together with `x`/`y` is refused. Coordinate-based operations keep their existing meaning
+  exactly; both routes use the same dispatcher.
+
+### 13.4 Console observation — `browser.console` (implemented)
+
+- A lazily started per-tab collector session enables the Runtime and Log domains and keeps listening:
+  `Log.entryAdded` (console messages and browser-reported errors) and `Runtime.exceptionThrown`
+  (JavaScript exceptions) are captured into a bounded buffer (500 entries, oldest dropped).
+- The result states when collection began and never claims messages emitted before it. Levels
+  (error/warning/info/all) and a bounded limit filter the answer; kinds distinguish exception, console
+  and browser_error. The collector session is released when the tab closes or the adapter is disposed.
+- Console information never enters ordinary operation results; it is retrieved explicitly.
+
+### 13.5 Exposure policy extended (implemented)
+
+- Inspect payloads: references, tag, text, role, accessible name, interactive/disabled/visible state and
+  viewport intersection; geometry/styles only when explicitly requested. The viewport's pixel ratio and
+  traversal notes never cross. Console payloads carry `origin` instead of any hidden key and the honest
+  collection window. Both the direct and the chained invocation paths are reduced identically.
+- `inspect` and `console` are reads; element-targeted clicks remain mutations behind approval.
+
+### 13.6 Test bench extension (implemented)
+
+- `assets/moriarty-browser-test.html` gains `disabled-control` and `obscured-control` variants with the
+  same construction discipline: every pre-existing identifier and behaviour is preserved. The bench
+  regression suite covers eleven kinds; the disabled variant is asserted disabled and never toggled, and
+  contributes no event record honestly.
+
+### 13.7 Verification status
+
+- **Implemented:** everything above — compile-clean, covered by the focused standalone suite.
+- **Simulated-protocol verified:** the fake CDP host models the multiplexed protocol, the geometry
+  fallback, inspection filtering and bounds, reference staleness and tab scoping, hit-test refusals,
+  console collection and lifecycle, and the serialized exposure policy of the new contracts.
+- **Not runtime-verified here:** the new contracts against the installed native browser. The packaged
+  VSIX carries them; runtime verification on the bench (ordinary buttons, CSS controls, custom and
+  nested/closed Shadow DOM, transformed and clipped elements, nested scrolling, obscured and disabled
+  controls, stale references, navigation/reload invalidation, screenshot-relative targeting, viewport
+  resizing, background operation) requires the operator's install/reload of the packaged build. Nothing
+  is claimed as runtime-proven beyond the Stage 2 evidence recorded above.
 
 
 **Stopped for maintainer acceptance before merging.**
