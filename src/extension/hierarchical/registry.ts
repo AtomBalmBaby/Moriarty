@@ -65,6 +65,19 @@ export interface MoriartyResultEnvelope<T = unknown> {
   evidence?: unknown
 }
 
+/** Why an envelope reports a failure, so a chain can stop on it and the cause survives. */
+export interface MoriartyFailureEnvelope {
+  ok: false
+  error: { code: string; message: string; recovery?: string; field?: string; retryable?: boolean; executed?: boolean }
+}
+
+export type MoriartyEnvelope<T = unknown> = MoriartyResultEnvelope<T> | MoriartyFailureEnvelope
+
+/** Whether an envelope reports a failure. */
+const failed = (envelope: unknown): boolean =>
+  Boolean(envelope) && typeof envelope === "object" && (envelope as { ok?: unknown }).ok === false
+
+
 export class MoriartyHierarchyRegistry {
   private readonly namespaces = new Map<string, MoriartyNamespaceContract>()
   private readonly vocabulary = new Map<string, MoriartyParameterConcept>()
@@ -169,18 +182,55 @@ export class MoriartyHierarchyRegistry {
     return { ok: true }
   }
 
+  /** The closing quote of the string starting at `start`, or -1 when it is never closed. Backslash escapes are
+   *  skipped, so an escaped quote does not end the string. */
+  private static closingQuote(text: string, start: number): number {
+    for (let index = start + 1; index < text.length; index++) {
+      const char = text[index]
+      if (char === "\\") { index++; continue }
+      if (char === text[start]) return index
+    }
+    return -1
+  }
+
+  /** Quotes bare object keys and single-quoted strings, and leaves every character a string value holds exactly
+   *  as it was written. An unterminated string is returned verbatim, so the call is refused rather than quietly
+   *  changed. Normalization never rewrites what is inside a string. */
+  private normalizeArguments(body: string): string {
+    let normalized = ""
+    let index = 0
+    while (index < body.length) {
+      const char = body[index]
+      if (char === "\"" || char === "'") {
+        const end = MoriartyHierarchyRegistry.closingQuote(body, index)
+        if (end < 0) return normalized + body.slice(index)
+        // A double-quoted string is already JSON; a single-quoted one is spelled the way JSON does.
+        normalized += char === "\"" ? body.slice(index, end + 1) : JSON.stringify(body.slice(index + 1, end))
+        index = end + 1
+        continue
+      }
+      const key = /^([A-Za-z_$][\w$]*)(\s*:)/.exec(body.slice(index))
+      if (key) {
+        normalized += `"${key[1]}"${key[2]}`
+        index += key[0].length
+        continue
+      }
+      normalized += char
+      index += 1
+    }
+    return normalized
+  }
+
   private parseBody(body: string, namespace: string, method: string): Record<string, unknown> | undefined {
     const trimmed = body.trim()
     if (!trimmed) return {}
-    const jsonLike = trimmed
-      .replace(/^'([^']*)'$/, '"$1"')
-      .replace(/([{,]\s*)([A-Za-z_$][\w$]*)(\s*:)/g, '$1"$2"$3')
+    const normalized = this.normalizeArguments(trimmed)
     try {
-      if (jsonLike.startsWith("{")) {
-        const parsed = JSON.parse(jsonLike)
+      if (normalized.startsWith("{")) {
+        const parsed = JSON.parse(normalized)
         return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined
       }
-      const primitive = JSON.parse(jsonLike.startsWith("'") ? JSON.stringify(jsonLike.slice(1, -1)) : jsonLike) as unknown
+      const primitive = JSON.parse(normalized) as unknown
       const contract = this.namespaces.get(namespace)?.methods.find((entry) => entry.name === method)
       const shorthand = contract?.parameters.find((entry) => entry.shorthandIndex === 0)
       if (!shorthand) return { value: primitive }
@@ -265,6 +315,8 @@ export class MoriartyHierarchyRegistry {
       const handler = this.methodHandlers.get(`${invocation.namespace}.${invocation.method}`)
       if (!handler) return { ok: false, error: { code: "UNKNOWN_METHOD", message: `Unknown method ${invocation.namespace}.${invocation.method}`, retryable: false } }
       receiver = await handler(invocation.arguments)
+      // A stage that failed stops the chain, so no dependent stage runs on a failure it cannot see through.
+      if (failed(receiver)) return receiver
     }
     for (const operation of chain.composition)
       receiver = this.applyResultOperation(receiver, operation)

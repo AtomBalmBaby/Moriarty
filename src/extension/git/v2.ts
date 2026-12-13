@@ -1,11 +1,12 @@
 import { moriartyHierarchy } from "../hierarchical/registry"
 import { registerUniversalParameterVocabulary } from "../hierarchical/vocabulary"
 import type { Tool, ToolContext, ToolResult } from "../tools/workspace"
-import type { ToolArguments } from "../tools/arguments"
+import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
 import type { WorkspaceView } from "../tools/view"
 import { toolInstructionCatalog } from "../tools/tool-instructions"
 
 import { createHierarchicalGitExecutionService, gitCallIsReadOnly, type GitPushCall, type GitServiceOptions } from "./hierarchical-service"
+import { toolCodeOfGitRefusal } from "./service"
 
 const firstText = (args: ToolArguments, names: string[]): string | undefined => {
   for (const name of names) {
@@ -18,12 +19,33 @@ const firstText = (args: ToolArguments, names: string[]): string | undefined => 
 const normalizeArrayArguments = (value: unknown): string[] | undefined =>
   Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value as string[] : undefined
 
-const jsonError = (code: string, message: string, recovery: string): ToolResult => ({
-  output: JSON.stringify({ ok: false, error: { code, message, recovery, executed: false } }),
+/** The shared class the dispatcher reads for a Git condition. An authoritative refusal keeps its own class, so an
+ *  authorization refusal or an execution failure is never reported as an argument fault the model could repair. */
+const hostCodeOf = (code: string): ToolErrorCode => {
+  const shared = toolCodeOfGitRefusal(code)
+  if (shared) return shared
+  if (code === "MISSING_ARGUMENT") return "missing_argument"
+  if (code === "INVALID_INVOCATION") return "malformed_arguments"
+  if (code === "INVALID_ARGUMENT" || code === "UNKNOWN_ARGUMENT") return "invalid_argument_type"
+  return "application_failed"
+}
+
+const jsonError = (code: string, message: string, recovery: string, executed = false): ToolResult => ({
+  output: JSON.stringify({ ok: false, error: { code, message, recovery, executed } }),
   summary: `git · ${message}`,
   failed: true,
-  error: { code: "invalid_argument_type", message, executed: false, recovery }
+  error: { code: hostCodeOf(code), message, executed, recovery }
 })
+
+/** One handler's answer at the common boundary. A service refusal keeps its own authoritative code, message and
+ *  recovery, so the hierarchy never replaces a real fault with a generic invocation failure. */
+const envelope = (resultType: string, result: unknown): Record<string, unknown> => {
+  if (result && typeof result === "object" && "code" in result) {
+    const refusal = result as { code: string; executed?: boolean; summary?: string; output?: string }
+    return { ok: false, error: { code: refusal.code, message: refusal.summary ?? refusal.code, recovery: refusal.output ?? "", executed: refusal.executed === true, retryable: false } }
+  }
+  return { ok: true, resultType, result }
+}
 
 const success = (result: unknown, summary: string, raw?: unknown): ToolResult => ({
   output: JSON.stringify({ ok: true, result }),
@@ -59,13 +81,13 @@ const registerGitHierarchy = (service: ReturnType<typeof createHierarchicalGitEx
       { name: "man", purpose: "Retrieve a Git contract manual.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_manual", manual: "Use git.man() or git.commit.man()." }
     ]
   }, {
-    status: async (args) => { const result = await service.status(typeof args.repository === "string" ? args.repository : undefined, context?.signal); return { ok: !("code" in result), resultType: "git_status", result } },
-    inspect: async (args) => { const paths = Array.isArray(args.paths) ? args.paths as string[] : []; const result = await service.inspect(paths, typeof args.repository === "string" ? args.repository : undefined, context?.signal); return { ok: !("code" in result), resultType: "git_inspect", result } },
-    prepare_commit: async (args) => { const paths = Array.isArray(args.paths) ? args.paths as string[] : []; const result = await service.prepareCommit({ paths, repository: typeof args.repository === "string" ? args.repository : undefined, message: typeof args.message === "string" ? args.message : undefined, explicitChoice: args.explicitChoice === true }, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return { ok: !("code" in result), resultType: "git_commit_prepared", result } },
-    commit: async (args) => { const operationId = typeof args.operationId === "string" ? args.operationId : ""; const result = await service.commit(operationId, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return { ok: !("code" in result), resultType: "git_commit", result } },
-    push: async (args) => { const call: GitPushCall = { repository: typeof args.repository === "string" ? args.repository : undefined, operationId: typeof args.operationId === "string" ? args.operationId : undefined, remote: typeof args.remote === "string" ? args.remote : undefined, branch: typeof args.branch === "string" ? args.branch : undefined, commitSha: typeof args.commitSha === "string" ? args.commitSha : undefined }; const result = await service.push(call, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return { ok: !("code" in result), resultType: "git_push", result } },
-    create_branch: async (args) => { const result = await service.createBranch(String(args.branch ?? ""), context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return { ok: !("code" in result), resultType: "git_branch_created", result } },
-    switch_branch: async (args) => { const result = await service.switchBranch(String(args.branch ?? ""), context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return { ok: !("code" in result), resultType: "git_branch_switched", result } },
+    status: async (args) => { const result = await service.status(typeof args.repository === "string" ? args.repository : undefined, context?.signal); return envelope("git_status", result) },
+    inspect: async (args) => { const paths = Array.isArray(args.paths) ? args.paths as string[] : []; const result = await service.inspect(paths, typeof args.repository === "string" ? args.repository : undefined, context?.signal); return envelope("git_inspect", result) },
+    prepare_commit: async (args) => { const paths = Array.isArray(args.paths) ? args.paths as string[] : []; const result = await service.prepareCommit({ paths, repository: typeof args.repository === "string" ? args.repository : undefined, message: typeof args.message === "string" ? args.message : undefined, explicitChoice: args.explicitChoice === true }, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return envelope("git_commit_prepared", result) },
+    commit: async (args) => { const operationId = typeof args.operationId === "string" ? args.operationId : ""; const result = await service.commit(operationId, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return envelope("git_commit", result) },
+    push: async (args) => { const call: GitPushCall = { repository: typeof args.repository === "string" ? args.repository : undefined, operationId: typeof args.operationId === "string" ? args.operationId : undefined, remote: typeof args.remote === "string" ? args.remote : undefined, branch: typeof args.branch === "string" ? args.branch : undefined, commitSha: typeof args.commitSha === "string" ? args.commitSha : undefined }; const result = await service.push(call, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return envelope("git_push", result) },
+    create_branch: async (args) => { const result = await service.createBranch(String(args.branch ?? ""), context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return envelope("git_branch_created", result) },
+    switch_branch: async (args) => { const result = await service.switchBranch(String(args.branch ?? ""), context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return envelope("git_branch_switched", result) },
     query: async (args) => moriartyHierarchy.query("git", typeof args.pattern === "string" ? args.pattern : undefined),
     grep: async (args) => moriartyHierarchy.grep("git", typeof args.pattern === "string" ? args.pattern : ""),
     man: async (args) => moriartyHierarchy.man(typeof args.address === "string" ? args.address : "git")
@@ -97,8 +119,10 @@ export const gitV2 = (view: WorkspaceView, options: Omit<GitServiceOptions, "vie
     if (expression) {
       const chain = moriartyHierarchy.parseChain(expression)
       if (!chain) return jsonError("INVALID_INVOCATION", "Invalid hierarchical invocation", "Use a registered dotted call such as git.status() or git.grep(\"text\").")
-      const result = await moriartyHierarchy.invokeChain(chain) as { ok?: boolean; error?: { code: string; message: string; recovery?: string }; result?: unknown }
-      if (result?.ok === false) return jsonError(result.error?.code ?? "INVALID_INVOCATION", result.error?.message ?? "Hierarchical invocation failed", result.error?.recovery ?? "Use git.query() or git.man() to inspect available contracts.")
+      const result = await moriartyHierarchy.invokeChain(chain) as { ok?: boolean; error?: { code?: string; message?: string; recovery?: string; executed?: boolean }; result?: unknown }
+      if (result?.ok === false)
+        // The authoritative cause is preserved; only an invocation the parser could not read is a malformed one.
+        return jsonError(result.error?.code ?? "EXECUTION_FAILED", result.error?.message ?? "The invocation did not complete", result.error?.recovery ?? "Use git.query() or git.man() to inspect available contracts.", result.error?.executed === true)
       return success(result?.result ?? result, `git · hierarchical invocation`)
     }
 
@@ -139,7 +163,7 @@ export const gitV2 = (view: WorkspaceView, options: Omit<GitServiceOptions, "vie
       const paths = Array.isArray(raw.paths) ? raw.paths as unknown[] : []
       if (!paths.length || !paths.every((entry) => typeof entry === "string")) return jsonError("MISSING_ARGUMENT", "prepare_commit needs exact paths", "Send paths as [\"src/a.ts\", \"src/b.ts\"].")
       const prepared = await service.prepareCommit({ paths: paths as string[], repository: firstText(raw, ["repository"]), message: firstText(raw, ["message"]), explicitChoice: raw.explicitChoice === true }, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal)
-      if ("code" in prepared) return jsonError(prepared.code, prepared.summary, prepared.output)
+      if ("code" in prepared) return jsonError(prepared.code, prepared.summary, prepared.output, prepared.executed === true)
       return success({ operationId: prepared.operationId, selectedFiles: prepared.selectedFiles, selectedDiffSha256: prepared.selectedDiffSha256, nextAction: "commit" }, `git · prepared ${prepared.selectedFiles.length} file${prepared.selectedFiles.length === 1 ? "" : "s"}`, prepared)
     }
 
@@ -147,7 +171,7 @@ export const gitV2 = (view: WorkspaceView, options: Omit<GitServiceOptions, "vie
       const operationId = firstText(raw, ["operationId"])
       if (!operationId) return jsonError("MISSING_ARGUMENT", "commit needs operationId", "Call git.prepare_commit() first and use the returned operationId.")
       const committed = await service.commit(operationId, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal)
-      if ("code" in committed) return jsonError(committed.code, committed.summary, committed.output)
+      if ("code" in committed) return jsonError(committed.code, committed.summary, committed.output, committed.executed === true)
       const visible = committed.commit ? {
         operationId: committed.operationId,
         state: committed.state,
@@ -161,7 +185,7 @@ export const gitV2 = (view: WorkspaceView, options: Omit<GitServiceOptions, "vie
     if (operation === "push") {
       const call: GitPushCall = { repository: firstText(raw, ["repository"]), operationId: firstText(raw, ["operationId"]), remote: firstText(raw, ["remote"]), branch: firstText(raw, ["branch"]), commitSha: firstText(raw, ["commitSha"]), setUpstream: raw.setUpstream === true, force: raw.force === true }
       const pushed = await service.push(call, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal)
-      if ("code" in pushed) return jsonError(pushed.code, pushed.summary, pushed.output)
+      if ("code" in pushed) return jsonError(pushed.code, pushed.summary, pushed.output, pushed.executed === true)
       return success(pushed, `git · push ${pushed.state}` , pushed)
     }
 
@@ -171,7 +195,7 @@ export const gitV2 = (view: WorkspaceView, options: Omit<GitServiceOptions, "vie
       const changed = operation === "create_branch"
         ? await service.createBranch(branch, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal)
         : await service.switchBranch(branch, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal)
-      if ("code" in changed) return jsonError(changed.code, changed.summary, changed.output)
+      if ("code" in changed) return jsonError(changed.code, changed.summary, changed.output, changed.executed === true)
       return success(changed, `git · ${operation} ${changed.branch}`, changed)
     }
 

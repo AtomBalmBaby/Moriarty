@@ -15,6 +15,7 @@
  */
 import path from "path"
 
+import { moriartyHierarchy } from "../hierarchical/registry"
 import { canonicalPath } from "./access-grants"
 import { tidyGitPath } from "./helpers"
 
@@ -59,25 +60,40 @@ export const requestsFromTargets = (targets: readonly RequestedTarget[]): Author
   return requests
 }
 
+/** The typed operation and the arguments one `git` call names, whether it was sent as a typed operation or as a
+ *  hierarchical expression. Both spellings are one call, so both name the same requests. */
+export const gitCallShape = (args: Record<string, unknown>): { operation: string; arguments: Record<string, unknown> } | undefined => 
+{
+  const operation = typeof args.operation === "string" ? args.operation.trim() : ""
+  if (operation) return { operation, arguments: args }
+  const expression = typeof args.expression === "string" ? args.expression.trim() : ""
+  if (!expression) return undefined
+  const invocation = moriartyHierarchy.parseExpression(expression)
+  return invocation && invocation.namespace === "git" ? { operation: invocation.method, arguments: invocation.arguments } : undefined
+}
+
 /** The requests one `git` call names for itself, from the arguments as they were sent. A read names none. When the host decided that an ordinary commit request also publishes, the send is approved as its own request of the same call, so a grant taken for the commit alone never carries it. */
 export const gitRequestsForCall = (args: Record<string, unknown>, absolute: string, decision?: GitHostCallDecision): GitOperationRequest[] => 
 {
-  const operation = typeof args.operation === "string" ? args.operation.trim() : ""
+  const shape = gitCallShape(args)
+  if (!shape) return []
+  const operation = shape.operation
+  const named = shape.arguments
   if (operation === "prepare_commit") 
 {
-    const paths = (Array.isArray(args.paths) ? args.paths : []).filter((given): given is string => typeof given === "string").map(tidyGitPath).filter((path) => path !== "")
+    const paths = (Array.isArray(named.paths) ? named.paths : []).filter((given): given is string => typeof given === "string").map(tidyGitPath).filter((path) => path !== "")
     return paths.length > 0 ? [{ kind: "prepare_commit", absolute, paths }] : []
   }
   if (operation === "commit") 
 {
-    const operationId = typeof args.operationId === "string" ? args.operationId.trim() : ""
+    const operationId = typeof named.operationId === "string" ? named.operationId.trim() : ""
     if (operationId === "") return []
-    return decision?.publishes === true ? [{ kind: "commit", absolute, operationId }, pushRequestFromCall(args, absolute)] : [{ kind: "commit", absolute, operationId }]
+    return decision?.publishes === true ? [{ kind: "commit", absolute, operationId }, pushRequestFromCall(named, absolute)] : [{ kind: "commit", absolute, operationId }]
   }
-  if (operation === "push") return [pushRequestFromCall(args, absolute)]
+  if (operation === "push") return [pushRequestFromCall(named, absolute)]
   if (operation === "create_branch" || operation === "switch_branch") 
 {
-    const branch = typeof args.branch === "string" ? args.branch.trim() : ""
+    const branch = typeof named.branch === "string" ? named.branch.trim() : ""
     if (branch === "") return []
     return [operation === "create_branch"
       ? { kind: "create_branch", absolute, branch }
@@ -85,6 +101,7 @@ export const gitRequestsForCall = (args: Record<string, unknown>, absolute: stri
   }
   return []
 }
+
 /** A push request as the call named it. The destination is what the effective config decides at execution time, so a part the call did not name stays empty here instead of being guessed. */
 export const pushRequestFromCall = (args: Record<string, unknown>, absolute: string): GitPushRequest => 
 {
@@ -92,6 +109,7 @@ export const pushRequestFromCall = (args: Record<string, unknown>, absolute: str
   const operationId = named(args.operationId)
   return { kind: "push", absolute, ...(operationId === "" ? {} : { operationId }), remote: named(args.remote), branch: named(args.branch), force: false }
 }
+
 
 
 interface Approved {
