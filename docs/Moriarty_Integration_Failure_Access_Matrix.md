@@ -645,3 +645,86 @@ Recommendation:
 - VS Code: `moriarty-2026-12-01T15-52-04-046Z-2e3b4a66`, 1,056 passing, 8 failing, 11 pending.
 - Title comparison: no newly failing title compared with the accepted baseline.
 - TypeScript compilation, build, lint and diff check passed.
+
+# Legacy 4.3.18 pre-identity-migration baseline
+
+Date: 2026-12-13
+
+Integrated revision: `757c308c` (merge commit for `interface-overhaul` and `week50`).
+
+Authoritative report: `test-results/1c5e91e68d86/moriarty-2026-12-13T22-26-06-538Z-5d6bb534/run.json`
+
+Integration counts: 1,104 discovered, 1,046 passed, 45 failed, 13 pending, exit 1.
+
+The 45 failures are known unresolved baseline issues. No repair is part of this integration.
+
+## Failing test identities
+
+### Connect to team
+
+- replacing active personal settings needs consent and preserves the original providers
+- a policy is shown before connecting, kept on apply, refreshed from the gateway, and released on leave
+
+### managed-command VS Code integration
+
+- production Chat native tools background wait and completion continuation
+- managed-command production sink persists evidence and host delivery
+
+### Inference layer chat
+
+- generation shows the reply as it streams, whole or in parts
+
+### Git dispatch in the extension host
+
+- one tool name, and a real repository read asks for no approval
+
+### Chat edit_file
+
+- an applied edit comes back with the errors it brought into the file, and only those
+
+### custom agent registry
+
+- startupSelection is registered beside the agents object and survives agent profile changes
+
+### Read-file acceptance, production controller
+
+- the real hook stores the raw bytes of one tool result before the loop fits them
+- the read_file investigation is controller-verified, persisted, reused after reopen, and isolated by project
+- an answer that also quotes a superseded fingerprint is delivered on the first reply, with the authoritative fingerprint
+- a placeholder answer is not delivered after the tasks complete; the authoritative read_file fingerprint is delivered instead
+- a planner path that contradicts current accepted evidence is repaired before the implementer runs, and the trusted fact is assessed without completing the task
+- a fresh accepted fact that satisfies the request is delivered with its exact values, without another source read
+- with no accepted fact, discovery locates the source and captures authoritative evidence without inventing a path
+- a successful read of the correct source does not satisfy criteria that name another path, and the controller stops instead of looping
+- an invalid full_line range read is rejected with corrective guidance, and a corrected ranged read succeeds
+- an answer missing its fingerprint is withheld from the webview and corrected before delivery
+- an answer that never supplies its required values exhausts the correction budget, is shown marked unverified, and stops the turn
+- an invalid verification identity is repaired from its exact diagnostic, then the real read_file implementation is located
+- a retryable provider parser failure resumes the same task without another user message
+- a provider timeout is not retried and stops the task with the provider error
+- stopping during a provider parser failure starts no retry and no resume
+- repeated failed tool calls with no new evidence stop the task with a no-progress reason
+- a restarted conversation reuses the persisted read and resumes the blocked task without re-reading
+- a none lookup does not satisfy an accepted-fact existence requirement
+- a recorded fact is not reused after the declaration it proved changes
+- a command run after activation proves a fresh-execution requirement, with causal order persisted across reopen
+- an explicit renewal demands a new execution, and repeated reviews without renewal rerun nothing
+- a longer command that shares a planned command's first 500 characters does not satisfy it; the exact planned command does
+- the webview renewal handler dispatches an authorized renewal to the repository, and no other route can renew
+- a source change invalidates command proof that covered the previous source revision
+- a trusted approval runs the command, an always-approved exact command is not prompted again, and the requirement is then proven
+- dispatches a git read, an approved commit and a denied send through the real agent turn
+
+### Read-file acceptance, production controller edit operation recovery
+
+- an unsettled edit from another window is not replayed but a later valid edit dispatches
+- an edit applied before its response is lost is reconciled from the editor and never applied again
+- an edit lost before the editor ran is reconciled as absent, is not replayed, and a new proposal is checked afresh
+- a lost line-edit response is reconciled once and the line is never inserted twice
+- an edit whose target matches neither its original nor intended text is diverged, preserved, and not authoritative
+- a lost file-creation response is reconciled as applied, and creating over an existing file is refused before dispatch
+- an untracked edit reconciles another conversation's applied edit, which releases the target, and records its own edit
+- an untracked edit is allowed despite another conversation's diverged edit evidence
+- a no-task file creation whose response is lost is never created twice, and a later create over it is refused
+- recovery notes still reach the model when the TODO plan cannot be loaded
+- a plan read that fails after an edit settles keeps the record, pauses continuation, and says why
