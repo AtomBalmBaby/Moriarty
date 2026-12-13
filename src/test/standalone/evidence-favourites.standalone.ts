@@ -294,7 +294,7 @@ test("the storage policy still excludes what it excludes; a preference changes n
 {
   await withProject("stage6-policy-", async (state) => 
 {
-    fs.writeFileSync(path.join(state.root, ".twinny", "config.json"), JSON.stringify({
+    fs.writeFileSync(path.join(state.root, ".moriarty", "config.json"), JSON.stringify({
       evidence: { storage: { maxBlobBytes: 50, evictionOrder: "oldest_first", enabled: true } }
     }))
     const observationId = await recordRead(state, "src/big.ts", body(400), "stage6-policy-read")
@@ -315,7 +315,7 @@ test("eviction takes a record with no preference first, and still reaches the pr
 {
   await withProject("stage6-eviction-", async (state) => 
 {
-    fs.writeFileSync(path.join(state.root, ".twinny", "config.json"), JSON.stringify({
+    fs.writeFileSync(path.join(state.root, ".moriarty", "config.json"), JSON.stringify({
       evidence: { storage: { maxProjectBytes: 400, evictionOrder: "oldest_unfavourited_first", enabled: true } }
     }))
     const preferred = await recordRead(state, "src/a.ts", body(100), "stage6-evict-a")
@@ -407,7 +407,7 @@ test("stale, unauthorised and contentless are three different answers that can a
 {
   await withProject("stage6-three-", async (state) => 
 {
-    fs.writeFileSync(path.join(state.root, ".twinny", "config.json"), JSON.stringify({ evidence: { storage: { maxBlobBytes: 20, enabled: true } } }))
+    fs.writeFileSync(path.join(state.root, ".moriarty", "config.json"), JSON.stringify({ evidence: { storage: { maxBlobBytes: 20, enabled: true } } }))
     const observationId = await recordRead(state, "src/one.ts", body(120), "stage6-three-read")
     fs.writeFileSync(path.join(state.root, "src/one.ts"), `${body(120)}\nchanged after the capture`)
 

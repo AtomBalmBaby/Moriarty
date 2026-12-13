@@ -93,18 +93,18 @@ class Histogram
 
 export class GatewayMetrics 
 {
-  private readonly _requests = new Counter("twinny_requests_total", "Inference requests finished, by route, alias and outcome.")
-  private readonly _latency = new Histogram("twinny_request_duration_seconds", "Time from request start to end, by route.", LATENCY_BUCKETS_S)
-  private readonly _tokens = new Counter("twinny_tokens_total", "Tokens the backends reported, by alias and direction.")
-  private readonly _chunks = new Counter("twinny_chunks_total", "Streamed chunks delivered, by route.")
-  private readonly _active = new Gauge("twinny_active_requests", "Inference requests in flight.")
-  private readonly _queued = new Gauge("twinny_queued_requests", "Generation requests waiting for a free slot.")
-  private readonly _backendUp = new Gauge("twinny_backend_up", "1 when the backend answered its last check, 0 when not.")
-  private readonly _backendLatency = new Gauge("twinny_backend_check_seconds", "How long the backend's last check took.")
-  private readonly _auth = new Counter("twinny_auth_rejected_total", "Requests refused for a bad or missing key.")
-  private readonly _keys = new Gauge("twinny_keys_active", "Active access keys.")
-  private readonly _seats = new Gauge("twinny_seats", "Seats the plan allows.")
-  private readonly _plugins = new Counter("twinny_plugin_events_total", "Events plugins reported, by type.")
+  private readonly _requests = new Counter("moriarty_requests_total", "Inference requests finished, by route, alias and outcome.")
+  private readonly _latency = new Histogram("moriarty_request_duration_seconds", "Time from request start to end, by route.", LATENCY_BUCKETS_S)
+  private readonly _tokens = new Counter("moriarty_tokens_total", "Tokens the backends reported, by alias and direction.")
+  private readonly _chunks = new Counter("moriarty_chunks_total", "Streamed chunks delivered, by route.")
+  private readonly _active = new Gauge("moriarty_active_requests", "Inference requests in flight.")
+  private readonly _queued = new Gauge("moriarty_queued_requests", "Generation requests waiting for a free slot.")
+  private readonly _backendUp = new Gauge("moriarty_backend_up", "1 when the backend answered its last check, 0 when not.")
+  private readonly _backendLatency = new Gauge("moriarty_backend_check_seconds", "How long the backend's last check took.")
+  private readonly _auth = new Counter("moriarty_auth_rejected_total", "Requests refused for a bad or missing key.")
+  private readonly _keys = new Gauge("moriarty_keys_active", "Active access keys.")
+  private readonly _seats = new Gauge("moriarty_seats", "Seats the plan allows.")
+  private readonly _plugins = new Counter("moriarty_plugin_events_total", "Events plugins reported, by type.")
   private readonly _startedAt = Date.now()
 
   public request(record: Omit<UsageRecord, "ts">): void 
@@ -153,8 +153,8 @@ export class GatewayMetrics
   public render(version: string): string 
 {
     return [
-      `# HELP twinny_info The gateway's version.\n# TYPE twinny_info gauge\ntwinny_info{version="${version}"} 1`,
-      `# HELP twinny_uptime_seconds Seconds since the gateway started.\n# TYPE twinny_uptime_seconds gauge\ntwinny_uptime_seconds ${Math.round((Date.now() - this._startedAt) / 1000)}`,
+      `# HELP moriarty_info The gateway's version.\n# TYPE moriarty_info gauge\nmoriarty_info{version="${version}"} 1`,
+      `# HELP moriarty_uptime_seconds Seconds since the gateway started.\n# TYPE moriarty_uptime_seconds gauge\nmoriarty_uptime_seconds ${Math.round((Date.now() - this._startedAt) / 1000)}`,
       this._requests.render(),
       this._latency.render(),
       this._tokens.render(),

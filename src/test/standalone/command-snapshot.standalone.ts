@@ -16,7 +16,7 @@ import { CommandCapture } from "../../extension/tools/command-evidence"
 
 const repository = (files: Record<string, string | Buffer>) => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-snapshot-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-snapshot-"))
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" }).toString()
   git("init", "-q")
   git("config", "user.email", "t@example.com")
@@ -63,7 +63,7 @@ test("a command's changes are read from the tree before and after: changed, made
 
 test("outside a repository there is no snapshot", async () => 
 {
-  const plain = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-nosnapshot-"))
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-nosnapshot-"))
   assert.strictEqual(await snapshotTree(plain), undefined)
 })
 

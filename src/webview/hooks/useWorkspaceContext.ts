@@ -9,16 +9,16 @@ export const useWorkspaceContext = () =>
 {
   const [contextItems, setContextItems] = useState<AnyContextItem[]>([])
 
-  useServerEvent(EVENT_NAME.twinnyUpdateContextItems, (items) =>
+  useServerEvent(EVENT_NAME.moriartyUpdateContextItems, (items) =>
     setContextItems(items || [])
   )
 
-  useEffect(() => emit(EVENT_NAME.twinnyGetContextItems), [])
+  useEffect(() => emit(EVENT_NAME.moriartyGetContextItems), [])
 
   const removeContextItem = (id: string) => 
 {
     setContextItems((prev) => prev.filter((item) => item.id !== id))
-    emit(EVENT_NAME.twinnyRemoveContextItem, id)
+    emit(EVENT_NAME.moriartyRemoveContextItem, id)
   }
 
   return { contextItems, removeContextItem }

@@ -4,12 +4,12 @@
  * directory, answers its own admin routes and, on the admin page, its own
  * section. The core knows nothing about what a plugin does.
  *
- *   GET  /twinny/v1/admin/plugins                 → what is bundled and what is on
- *   POST /twinny/v1/admin/plugins/<id>/enable     → switch on (started at once)
- *   POST /twinny/v1/admin/plugins/<id>/disable    → switch off (stopped at once)
- *   *    /twinny/v1/admin/plugins/<id>/api/<rest> → the plugin's own routes
- *   GET  /twinny/v1/admin/plugins/<id>/access     → who besides the admins may use it
- *   PUT  /twinny/v1/admin/plugins/<id>/access     { everyone, people }
+ *   GET  /moriarty/v1/admin/plugins                 → what is bundled and what is on
+ *   POST /moriarty/v1/admin/plugins/<id>/enable     → switch on (started at once)
+ *   POST /moriarty/v1/admin/plugins/<id>/disable    → switch off (stopped at once)
+ *   *    /moriarty/v1/admin/plugins/<id>/api/<rest> → the plugin's own routes
+ *   GET  /moriarty/v1/admin/plugins/<id>/access     → who besides the admins may use it
+ *   PUT  /moriarty/v1/admin/plugins/<id>/access     { everyone, people }
  *
  * A developer's key reaches the listing (only what is shared with them)
  * and the routes a shared plugin names in `memberRoutes`; see access.ts.
@@ -109,7 +109,7 @@ export interface PluginInstance {
   start?(): void
   stop?(): void | Promise<void>
   handle(request: PluginRequest): Promise<PluginResponse>
-  /** Routes under `/twinny/v1/plugins/<id>/…`, open to anyone; only for plugins that need a browser flow. */
+  /** Routes under `/moriarty/v1/plugins/<id>/…`, open to anyone; only for plugins that need a browser flow. */
   handlePublic?(request: PublicPluginRequest): Promise<PluginResponse>
 }
 
@@ -194,7 +194,7 @@ const parsePluginsFile = (text: string, file: string): PluginsFile =>
     !parsed.enabled.every((id) => typeof id === "string")
   ) 
 {
-    throw new Error(`${file} is not a twinny-server plugins file.`)
+    throw new Error(`${file} is not a moriarty-server plugins file.`)
   }
   const access: Record<string, PluginAccess> = {}
   if (parsed.access !== undefined) 

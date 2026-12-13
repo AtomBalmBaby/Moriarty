@@ -1,7 +1,7 @@
 /**
  * The folders a view may work in besides its own root: the rest of a
  * multi-root window, and the ones the user named in
- * `twinny.chatToolsAllowedPaths`. These are the only places outside the
+ * `moriarty.chatToolsAllowedPaths`. These are the only places outside the
  * root a tool is allowed to go, and they are never searched or indexed.
  *
  * Pure path work: nothing here touches the filesystem, so the same rules can

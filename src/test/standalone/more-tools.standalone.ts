@@ -79,7 +79,7 @@ test("git arguments: read-only subcommands only, and settings cannot run program
 
 const repo = () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-git-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-git-"))
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" })
   git("init", "-q")
   git("config", "user.email", "t@example.com")

@@ -1,6 +1,6 @@
 import * as vscode from "vscode"
 
-import { TWINNY_COMMAND_NAME } from "../../common/constants"
+import { MORIARTY_COMMAND_NAME } from "../../common/constants"
 
 import { InlineEditArgs } from "./service"
 
@@ -13,8 +13,8 @@ const FIXABLE = new Set([
 const MAX_FIX_LINES = 60
 
 /**
- * The lightbulb: "Fix with Twinny" on an error or warning, and "Edit with
- * Twinny" on any selection. Both run the inline edit command; the fix
+ * The lightbulb: "Fix with Moriarty" on an error or warning, and "Edit with
+ * Moriarty" on any selection. Both run the inline edit command; the fix
  * passes the diagnostic's message as the instruction, so there is nothing
  * to type.
  */
@@ -43,11 +43,11 @@ export class InlineEditCodeActionProvider implements vscode.CodeActionProvider
       seen.add(key)
 
       const action = new vscode.CodeAction(
-        `Fix with Twinny: ${shorten(message, 60)}`,
+        `Fix with Moriarty: ${shorten(message, 60)}`,
         vscode.CodeActionKind.QuickFix
       )
       action.diagnostics = [diagnostic]
-      action.command = this.command("Fix with Twinny", {
+      action.command = this.command("Fix with Moriarty", {
         uri: document.uri,
         range: this.fixRange(document, diagnostic.range),
         instruction: fixInstruction(diagnostic)
@@ -58,10 +58,10 @@ export class InlineEditCodeActionProvider implements vscode.CodeActionProvider
     if (!range.isEmpty) 
 {
       const action = new vscode.CodeAction(
-        "Edit with Twinny…",
+        "Edit with Moriarty…",
         vscode.CodeActionKind.RefactorRewrite
       )
-      action.command = this.command("Edit with Twinny", {
+      action.command = this.command("Edit with Moriarty", {
         uri: document.uri,
         range
       })
@@ -73,7 +73,7 @@ export class InlineEditCodeActionProvider implements vscode.CodeActionProvider
 
   private command(title: string, args: InlineEditArgs): vscode.Command 
 {
-    return { title, command: TWINNY_COMMAND_NAME.edit, arguments: [args] }
+    return { title, command: MORIARTY_COMMAND_NAME.edit, arguments: [args] }
   }
 
   /**

@@ -202,7 +202,7 @@ export const ProviderSelect = ({
         <button
           type="button"
           className={styles.linkButton}
-          onClick={() => emit(EVENT_NAME.twinnyOpenProviders)}
+          onClick={() => emit(EVENT_NAME.moriartyOpenProviders)}
         >
           {t("set-up-provider")}
         </button>

@@ -176,7 +176,7 @@ export class WebhookStore
       throw error
     }
     if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.webhooks))
-      throw new Error(`${this.file} is not a twinny-server webhooks file.`)
+      throw new Error(`${this.file} is not a moriarty-server webhooks file.`)
     this._webhooks = parsed.webhooks.flatMap((entry) =>
       isRecord(entry) && typeof entry.id === "string" && typeof entry.name === "string" && typeof entry.url === "string"
         ? [
@@ -400,7 +400,7 @@ export class NotifierPlugin implements PluginInstance
         source: this._host.id,
         at: new Date(this._context.now()).toISOString(),
         level: "info",
-        title: "twinny-server can reach this channel",
+        title: "moriarty-server can reach this channel",
         text: `Sent by ${request.principal} from the admin page. Events you picked for it will arrive here.`
       })
       if (!delivery.ok) throw new PluginError(delivery.error ?? "The webhook did not accept the message.", 502)

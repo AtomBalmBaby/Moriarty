@@ -14,7 +14,7 @@ const fakeContext = (extra = "") =>
 {
   const asked: { question: string; sources: Set<ContextSource>; history: ChatCompletionMessage[] }[] = []
   const context: TurnContext = {
-    systemPrompt: async () => "You are twinny.",
+    systemPrompt: async () => "You are moriarty.",
     additionalContext: async (question, sources, history) => 
 {
       asked.push({ question, sources, history })
@@ -40,7 +40,7 @@ suite("Chat turn", () =>
       ],
       context
     )
-    assert.strictEqual(turn[0].content, "You are twinny.")
+    assert.strictEqual(turn[0].content, "You are moriarty.")
     assert.strictEqual(textOf(turn[1]), "Look at @a.ts & fix <T>\nthen test it")
     assert.strictEqual(asked[0].question, "Look at @a.ts & fix <T>\nthen test it")
     assert.deepStrictEqual([...asked[0].sources], ["workspace"])
@@ -77,7 +77,7 @@ suite("Chat turn", () =>
       context
     )
     assert.deepStrictEqual(turn.map(textOf), [
-      "You are twinny.",
+      "You are moriarty.",
       "Why does it fail?\n\nAttached code:\n\na.ts",
       "Use `Array<T>` here.",
       "why ?",

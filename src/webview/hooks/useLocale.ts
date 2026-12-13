@@ -20,10 +20,10 @@ export const useLocale = () =>
 
   useEffect(() => 
 {
-    bridge.request(EVENT_NAME.twinntGetLocale).then(applyLocale)
+    bridge.request(EVENT_NAME.moriartyGetLocale).then(applyLocale)
   }, [])
 
-  useServerEvent(EVENT_NAME.twinnySetLocale, applyLocale)
+  useServerEvent(EVENT_NAME.moriartySetLocale, applyLocale)
 
   return { locale, renderKey }
 }

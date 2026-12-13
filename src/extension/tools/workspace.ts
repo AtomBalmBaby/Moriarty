@@ -487,7 +487,7 @@ const overLimitMessage = (rel: string, from: number, last: number, total: number
     ? `${rel} contains ${plural(total, "line")}.`
     : `${rel} lines ${from}–${last} are ${plural(last - from + 1, "line")}.`
   const remedy = wholeFile
-    ? "Or enable the full-file limit override in Twinny settings: \"Allow Full-File Reads Beyond Maximum Lines\" (twinny.chatToolsAllowFullFileReadsBeyondMaxReadLines)."
+    ? "Or enable the full-file limit override in Moriarty settings: \"Allow Full-File Reads Beyond Maximum Lines\" (moriarty.chatToolsAllowFullFileReadsBeyondMaxReadLines)."
     : "The full-file override does not apply to ranges; ranges stay within the maximum."
   return `read_file: ${subject}\nConfigured maximum: ${plural(limit, "line")}.\n\nUse multiple read_file calls:\n${suggestedReads(from, last, limit)}\n\n${remedy}`
 }
@@ -1684,7 +1684,7 @@ const mcpTool = (spec: McpToolSpec, sink: McpSink): Tool => ({
 const PLACE_ARGUMENTS = ["path", "from", "to"]
 
 /** The declared key for hierarchical tool discovery. It belongs to the `moriarty` section, so it is
- * read against the root configuration; the extension's own `twinny` section never holds it. */
+ * read against the root configuration; the extension's own `moriarty` section never holds it. */
 export const HIERARCHICAL_TOOLS_SETTING = "moriarty.hierarchicalToolsEnabled"
 
 /** A reader for boolean settings resolved against the root configuration. */
@@ -1920,7 +1920,7 @@ export const workspaceTools = (
 {
           const write = call.name === "create_file" || call.name === "edit_file" || call.name === "edit_lines"
           const message = write
-            ? `${requestedPath} is kept from the agent by the team's rules; twinny does not write there.`
+            ? `${requestedPath} is kept from the agent by the team's rules; moriarty does not write there.`
             : `${requestedPath} is kept from the agent by the team's rules and cannot be read.`
           return {
             output: message,

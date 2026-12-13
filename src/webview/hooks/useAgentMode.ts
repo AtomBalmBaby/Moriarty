@@ -60,7 +60,7 @@ export const useAgentMode = (availableAgentIds: string[], startupInputs: AgentSt
       return false
     }
     selectionRef.current = next
-    webviewDebugLog(`[Twinny Agent] selection source=${source} from=${previous} to=${next}`)
+    webviewDebugLog(`[Moriarty Agent] selection source=${source} from=${previous} to=${next}`)
     if (isRememberedAgentSource(source) && next !== "off") 
 {
       lastSelectionRef.current = next
@@ -90,7 +90,7 @@ export const useAgentMode = (availableAgentIds: string[], startupInputs: AgentSt
   useEffect(() => 
 {
     let cancelled = false
-    bridge.request(EVENT_NAME.twinnyGetConfigValue, { key: AGENT_STARTUP_SELECTION_SETTING })
+    bridge.request(EVENT_NAME.moriartyGetConfigValue, { key: AGENT_STARTUP_SELECTION_SETTING })
       .then(({ value }) => 
 {
         if (cancelled) return
@@ -112,7 +112,7 @@ export const useAgentMode = (availableAgentIds: string[], startupInputs: AgentSt
   }, [])
 
   // Takes effect for the next new chat; the open chat keeps its selection.
-  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => 
+  useServerEvent(EVENT_NAME.moriartyConfigValueChanged, ({ key, value }) => 
 {
     if (key !== AGENT_STARTUP_SELECTION_SETTING) return
     startupPreferenceRef.current = normalizeAgentStartupSelection(value)
@@ -127,7 +127,7 @@ export const useAgentMode = (availableAgentIds: string[], startupInputs: AgentSt
     const previous = selectionRef.current
     if (previous === selection) return
     selectionRef.current = selection
-    webviewDebugLog(`[Twinny Agent] selection source=storage-sync from=${previous} to=${selection}`)
+    webviewDebugLog(`[Moriarty Agent] selection source=storage-sync from=${previous} to=${selection}`)
   }, [selection])
 
   const resetForNewChat = useCallback(() => 

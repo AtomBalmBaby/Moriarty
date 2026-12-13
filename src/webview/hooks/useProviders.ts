@@ -13,7 +13,7 @@ import {
 } from "../../common/messaging/protocol"
 import { DiscoveredServer } from "../../common/provider-discovery"
 import { ProviderType } from "../../common/provider-validation"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { bridge, emit, useServerEvent } from "../messaging"
 
 const failed = (error: unknown): ProviderTestResult => ({
@@ -26,7 +26,7 @@ const failed = (error: unknown): ProviderTestResult => ({
  * when the provider or `refreshKey` changes; `null` until the answer arrives.
  */
 export const useContextWindow = (
-  provider: TwinnyProvider | null,
+  provider: MoriartyProvider | null,
   refreshKey: number
 ): ContextWindowStatus | null => 
 {
@@ -35,7 +35,7 @@ export const useContextWindow = (
   const key = provider
     ? [provider.id, provider.provider, provider.modelName, provider.apiProtocol, provider.apiHostname, provider.apiPort, provider.apiPath, provider.deviceId].join("|")
     : ""
-  useServerEvent(EVENT_NAME.twinnyInferenceProgress, (update) => 
+  useServerEvent(EVENT_NAME.moriartyInferenceProgress, (update) => 
 {
     if (update?.progress?.phase === "automatic-retry") setRecoveryRefresh((value) => value + 1)
   })
@@ -49,7 +49,7 @@ export const useContextWindow = (
     }
     let cancelled = false
     bridge
-      .request(EVENT_NAME.twinnyGetContextWindow, provider)
+      .request(EVENT_NAME.moriartyGetContextWindow, provider)
       .then((answer) => 
 {
         if (!cancelled) setStatus(answer ?? null)
@@ -84,7 +84,7 @@ export const useContextUsage = (conversationId: string | undefined): ContextUsag
     const read = () => 
 {
       bridge
-        .request(EVENT_NAME.twinnyGetContextUsage, { conversationId })
+        .request(EVENT_NAME.moriartyGetContextUsage, { conversationId })
         .then((answer) => 
 {
           if (cancelled) return
@@ -111,12 +111,12 @@ export const useContextUsage = (conversationId: string | undefined): ContextUsag
 
 export const useProviders = () => 
 {
-  const [providers, setProviders] = useState<Record<string, TwinnyProvider>>({})
-  const [chatProvider, setChatProvider] = useState<TwinnyProvider | null>(null)
-  const [intentProvider, setIntentProvider] = useState<TwinnyProvider | null>(null)
-  const [fimProvider, setFimProvider] = useState<TwinnyProvider | null>(null)
+  const [providers, setProviders] = useState<Record<string, MoriartyProvider>>({})
+  const [chatProvider, setChatProvider] = useState<MoriartyProvider | null>(null)
+  const [intentProvider, setIntentProvider] = useState<MoriartyProvider | null>(null)
+  const [fimProvider, setFimProvider] = useState<MoriartyProvider | null>(null)
   const [embeddingProvider, setEmbeddingProvider] =
-    useState<TwinnyProvider | null>(null)
+    useState<MoriartyProvider | null>(null)
   /** False until the extension has answered once; the list is unknown before. */
   const [ready, setReady] = useState(false)
 
@@ -153,7 +153,7 @@ export const useProviders = () =>
     [providers]
   )
 
-  const activeProviders: Record<ProviderType, TwinnyProvider | null> = {
+  const activeProviders: Record<ProviderType, MoriartyProvider | null> = {
     chat: chatProvider,
     intent: intentProvider,
     fim: fimProvider,
@@ -161,7 +161,7 @@ export const useProviders = () =>
   }
 
   const setActiveProvider = useCallback(
-    (type: ProviderType, provider: TwinnyProvider) => 
+    (type: ProviderType, provider: MoriartyProvider) => 
 {
       const channel = {
         chat: PROVIDER_EVENT_NAME.setActiveChatProvider,
@@ -184,15 +184,15 @@ export const useProviders = () =>
     getProvidersByType,
     providers,
     setActiveProvider,
-    copyProvider: (p: TwinnyProvider) =>
+    copyProvider: (p: MoriartyProvider) =>
       emit(PROVIDER_EVENT_NAME.copyProvider, p),
-    removeProvider: (p: TwinnyProvider) =>
+    removeProvider: (p: MoriartyProvider) =>
       emit(PROVIDER_EVENT_NAME.removeProvider, p),
     resetProviders: () => emit(PROVIDER_EVENT_NAME.resetProvidersToDefaults),
     /** Adds a provider; the reply says whether it was accepted. */
-    saveProvider: (p: TwinnyProvider): Promise<ProviderSaveResult> =>
+    saveProvider: (p: MoriartyProvider): Promise<ProviderSaveResult> =>
       bridge.request(PROVIDER_EVENT_NAME.addProvider, p),
-    updateProvider: (p: TwinnyProvider): Promise<ProviderSaveResult> =>
+    updateProvider: (p: MoriartyProvider): Promise<ProviderSaveResult> =>
       bridge.request(PROVIDER_EVENT_NAME.updateProvider, p),
     getChatGPTPlanStatus: (): Promise<ChatGPTPlanStatus> =>
       bridge.request(PROVIDER_EVENT_NAME.getChatGPTPlanStatus),
@@ -217,10 +217,10 @@ export const useProviders = () =>
     uninstallCopilotSdk: (): Promise<CopilotSdkStatus> =>
       bridge.request(PROVIDER_EVENT_NAME.uninstallCopilotSdk),
     /** Sends one real request to the provider and reports what happened. */
-    testProvider: (p: TwinnyProvider): Promise<ProviderTestResult> =>
+    testProvider: (p: MoriartyProvider): Promise<ProviderTestResult> =>
       bridge.request(PROVIDER_EVENT_NAME.testProvider, p).catch(failed),
     /** Asks the provider's own endpoint which models it serves. */
-    listModels: (p: TwinnyProvider): Promise<ProviderModelList> =>
+    listModels: (p: MoriartyProvider): Promise<ProviderModelList> =>
       bridge
         .request(PROVIDER_EVENT_NAME.listProviderModels, p)
         .catch((error) => ({ models: [], error: failed(error).error })),
@@ -228,17 +228,17 @@ export const useProviders = () =>
     discoverServers: (): Promise<DiscoveredServer[]> =>
       bridge.request(PROVIDER_EVENT_NAME.discoverProviders).catch(() => []),
     /** Creates providers for a found server and makes them active. */
-    useDiscoveredServer: (server: DiscoveredServer): Promise<TwinnyProvider[]> =>
+    useDiscoveredServer: (server: DiscoveredServer): Promise<MoriartyProvider[]> =>
       bridge
         .request(PROVIDER_EVENT_NAME.useDiscoveredServer, server)
         .catch(() => []),
-    setActiveChatProvider: (p: TwinnyProvider) =>
+    setActiveChatProvider: (p: MoriartyProvider) =>
       emit(PROVIDER_EVENT_NAME.setActiveChatProvider, p),
-    setActiveIntentProvider: (p: TwinnyProvider) =>
+    setActiveIntentProvider: (p: MoriartyProvider) =>
       emit(PROVIDER_EVENT_NAME.setActiveIntentProvider, p),
-    setActiveEmbeddingsProvider: (p: TwinnyProvider) =>
+    setActiveEmbeddingsProvider: (p: MoriartyProvider) =>
       emit(PROVIDER_EVENT_NAME.setActiveEmbeddingsProvider, p),
-    setActiveFimProvider: (p: TwinnyProvider) =>
+    setActiveFimProvider: (p: MoriartyProvider) =>
       emit(PROVIDER_EVENT_NAME.setActiveFimProvider, p),
     triggerExportProviders: () => emit(PROVIDER_EVENT_NAME.exportProviders),
     triggerImportProviders: () => emit(PROVIDER_EVENT_NAME.importProviders)

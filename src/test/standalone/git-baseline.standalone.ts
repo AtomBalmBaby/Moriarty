@@ -37,13 +37,13 @@ const scratch = (prefix: string): string => fs.realpathSync(fs.mkdtempSync(path.
 const projectHome = (prefix: string): string => 
 {
   const home = scratch(prefix)
-  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
+  fs.mkdirSync(path.join(home, ".moriarty"), { recursive: true })
   return home
 }
 
 /** Reading a config must not create a project database. */
 const noDatabase = (home: string): void =>
-  assert.deepEqual(fs.readdirSync(path.join(home, ".twinny")).filter((name) => name !== "config.json"), [], "the baseline created no project database")
+  assert.deepEqual(fs.readdirSync(path.join(home, ".moriarty")).filter((name) => name !== "config.json"), [], "the baseline created no project database")
 
 const captureOf = async (conversationId: string, root: string, source: GitConfigSource): Promise<GitSessionCapture> => 
 {
@@ -430,7 +430,7 @@ test("git ownership refuses a claim that is not host-derived", async () =>
 test("git baseline reads config through the shared source and never prints a credential value", async () => 
 {
   const home = projectHome("git-baseline-config-")
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { auth: { mode: "environment", env: { GIT_HTTP_EXTRA_HEADER: { env: "MORIARTY_GIT_HTTP_EXTRA_HEADER" } } } } }))
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { auth: { mode: "environment", env: { GIT_HTTP_EXTRA_HEADER: { env: "MORIARTY_GIT_HTTP_EXTRA_HEADER" } } } } }))
   process.env.MORIARTY_GIT_HTTP_EXTRA_HEADER = SECRET
   await withRepository({ "a.ts": "one\n" }, async ({ root }) => 
 {
@@ -453,7 +453,7 @@ test("git baseline reads config through the shared source and never prints a cre
     assert.equal(line.includes(SECRET), false, "the diagnostic names the reference, never what it holds")
     assert.equal(JSON.stringify(capture).includes(SECRET), false, "and the reading carries no value either")
     const invalid = projectHome("git-baseline-invalid-")
-    fs.writeFileSync(path.join(invalid, ".twinny", "config.json"), JSON.stringify({ git: { identity: { tagging: "yes" } } }))
+    fs.writeFileSync(path.join(invalid, ".moriarty", "config.json"), JSON.stringify({ git: { identity: { tagging: "yes" } } }))
     const invalidStore = createGitBaselineStore(createGitConfigSource(invalid))
     const reported = await invalidStore.capture("conversation-invalid", root)
     assert.ok(!("code" in reported))

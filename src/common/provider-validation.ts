@@ -1,5 +1,5 @@
 /**
- * Everything twinny knows about what makes a provider configuration valid,
+ * Everything moriarty knows about what makes a provider configuration valid,
  * and how to tidy one up before it is saved.
  *
  * Pure: no vscode or React imports, so it runs identically in the webview
@@ -13,7 +13,7 @@ import {
   OPEN_AI_COMPATIBLE_PROVIDERS
 } from "./constants"
 import { normalizeReasoningBudget } from "./reasoning-budget"
-import { TwinnyProvider } from "./types"
+import { MoriartyProvider } from "./types"
 
 export type ModelReconciliation =
   | { state: "preserve" }
@@ -39,7 +39,7 @@ export type ProviderType = "chat" | "intent" | "fim" | "embedding"
 export const PROVIDER_TYPES: ProviderType[] = ["chat", "intent", "fim", "embedding"]
 
 /**
- * APIs twinny talks to through fluency.js. They have a fixed public endpoint,
+ * APIs moriarty talks to through fluency.js. They have a fixed public endpoint,
  * so for chat the hostname, port and path fields do not apply.
  */
 export const HOSTED_PROVIDERS: string[] = [
@@ -59,7 +59,7 @@ const KEY_REQUIRED_PROVIDERS: string[] = [
   API_PROVIDERS.Deepseek
 ]
 
-/** Hosted APIs that offer no completions endpoint twinny can drive for FIM. */
+/** Hosted APIs that offer no completions endpoint moriarty can drive for FIM. */
 const CHAT_ONLY_PROVIDERS: string[] = [
   API_PROVIDERS.Anthropic,
   API_PROVIDERS.Groq,
@@ -85,7 +85,7 @@ export const isOpenAICompatibleProvider = (provider: string) =>
  * budget. It can be configured directly as OpenAI-compatible or through the
  * llama.cpp provider, and is recognised by its usual port or by its name.
  */
-export const isStrataProvider = (provider: TwinnyProvider): boolean =>
+export const isStrataProvider = (provider: MoriartyProvider): boolean =>
 {
   if (
     provider.provider !== API_PROVIDERS.LlamaCpp &&
@@ -106,7 +106,7 @@ export const isStrataProvider = (provider: TwinnyProvider): boolean =>
  * count. Those providers take a reasoning budget rather than a reasoning
  * effort, so their reasoning picker offers the budget ladder instead.
  */
-export const supportsReasoningTokenBudget = (provider: TwinnyProvider): boolean =>
+export const supportsReasoningTokenBudget = (provider: MoriartyProvider): boolean =>
   isStrataProvider(provider)
 
 /**
@@ -115,16 +115,16 @@ export const supportsReasoningTokenBudget = (provider: TwinnyProvider): boolean 
  * request time from the device id, so the endpoint fields do not apply.
  */
 export const isP2pProvider = (provider: string) =>
-  provider === API_PROVIDERS.TwinnyP2P
+  provider === API_PROVIDERS.MoriartyP2P
 
 /**
- * A standalone Twinny gateway. The address is the gateway's; the path is
+ * A standalone Moriarty gateway. The address is the gateway's; the path is
  * only a base for a reverse proxy, the protocol routes are added to it.
  * The API key field holds the gateway token, which the extension keeps in
  * secret storage rather than with the provider.
  */
 export const isRemoteProvider = (provider: string) =>
-  provider === API_PROVIDERS.TwinnyRemote
+  provider === API_PROVIDERS.MoriartyRemote
 
 /**
  * Whether the hostname / port / path fields matter for this provider + type.
@@ -222,7 +222,7 @@ const ENDPOINT_DEFAULTS: Record<
   [API_PROVIDERS.OpenAI]: {
     embedding: { apiHostname: "api.openai.com", apiProtocol: "https", apiPath: "/v1/embeddings" }
   },
-  [API_PROVIDERS.TwinnyRemote]: {
+  [API_PROVIDERS.MoriartyRemote]: {
     chat: { apiHostname: "localhost", apiPort: DEFAULT_GATEWAY_PORT, apiPath: "" },
     fim: { apiHostname: "localhost", apiPort: DEFAULT_GATEWAY_PORT, apiPath: "" },
     embedding: { apiHostname: "localhost", apiPort: DEFAULT_GATEWAY_PORT, apiPath: "" }
@@ -267,7 +267,7 @@ export const supportsReasoningEffort = (providerName: string): boolean =>
 export const normalizeReasoningEffort = (
   providerName: string,
   value: unknown
-): TwinnyProvider["reasoningEffort"] => 
+): MoriartyProvider["reasoningEffort"] => 
 {
   const effort = trim(value)
   if (!REASONING_EFFORTS.includes(effort as (typeof REASONING_EFFORTS)[number])) 
@@ -277,18 +277,18 @@ export const normalizeReasoningEffort = (
 
   if (providerName === API_PROVIDERS.ChatGPTPlan) 
 {
-    return effort as TwinnyProvider["reasoningEffort"]
+    return effort as MoriartyProvider["reasoningEffort"]
   }
   if (providerName === API_PROVIDERS.OpenAI) 
 {
     return effort === "max"
       ? "xhigh"
-      : effort as TwinnyProvider["reasoningEffort"]
+      : effort as MoriartyProvider["reasoningEffort"]
   }
   if (providerName === API_PROVIDERS.Ollama) 
 {
     return ["none", "low", "medium", "high", "xhigh"].includes(effort)
-      ? effort as TwinnyProvider["reasoningEffort"]
+      ? effort as MoriartyProvider["reasoningEffort"]
       : undefined
   }
   if (providerName === API_PROVIDERS.Qvac) return undefined
@@ -296,11 +296,11 @@ export const normalizeReasoningEffort = (
 {
     if (effort === "high") return "xhigh"
     return ["low", "medium", "xhigh"].includes(effort)
-      ? effort as TwinnyProvider["reasoningEffort"]
+      ? effort as MoriartyProvider["reasoningEffort"]
       : undefined
   }
   return ["low", "medium", "high", "xhigh", "none"].includes(effort)
-    ? effort as TwinnyProvider["reasoningEffort"]
+    ? effort as MoriartyProvider["reasoningEffort"]
     : undefined
 }
 
@@ -340,7 +340,7 @@ const splitPastedUrl = (hostname: string) =>
  * make sense for another type. Never throws; `validateProvider` reports what
  * is still wrong afterwards.
  */
-export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider => 
+export const normalizeProvider = (input: MoriartyProvider): MoriartyProvider => 
 {
   const type = (
     PROVIDER_TYPES.includes(trim(input.type) as ProviderType)
@@ -365,7 +365,7 @@ export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider =>
     path = path.replace(/\/chat\/completions$/i, "")
   }
 
-  const normalized: TwinnyProvider = {
+  const normalized: MoriartyProvider = {
     id: trim(input.id),
     label: trim(input.label),
     modelName: trim(input.modelName),
@@ -400,7 +400,7 @@ export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider =>
 {
     // This provider is a fixed OpenAI service authenticated through
     // Sign in with ChatGPT. Endpoint and bearer credentials never belong
-    // in exported TwinnyProvider configuration.
+    // in exported MoriartyProvider configuration.
     normalized.apiHostname = ""
     normalized.apiPort = undefined
     normalized.apiPath = ""
@@ -417,14 +417,14 @@ export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider =>
     normalized.apiKey = ""
     normalized.apiProtocol = "https"
     normalized.fimTemplate = undefined
-    const contextTier = (input as TwinnyProvider & { copilotContextTier?: unknown }).copilotContextTier
+    const contextTier = (input as MoriartyProvider & { copilotContextTier?: unknown }).copilotContextTier
     normalized.copilotContextTier =
       contextTier === "long_context" ? "long_context" : "default"
-    const transport = (input as TwinnyProvider & { copilotTransport?: unknown }).copilotTransport
+    const transport = (input as MoriartyProvider & { copilotTransport?: unknown }).copilotTransport
     normalized.copilotTransport =
       transport === "sdk" || transport === "lm" ? transport : "auto"
     normalized.copilotAutoLowestCost =
-      (input as TwinnyProvider & { copilotAutoLowestCost?: unknown }).copilotAutoLowestCost === true
+      (input as MoriartyProvider & { copilotAutoLowestCost?: unknown }).copilotAutoLowestCost === true
   }
 
   if (supportsReasoningTokenBudget(input))
@@ -462,7 +462,7 @@ export const normalizeProvider = (input: TwinnyProvider): TwinnyProvider =>
 /*  Validation                                                                */
 /* -------------------------------------------------------------------------- */
 
-export type ProviderField = keyof TwinnyProvider
+export type ProviderField = keyof MoriartyProvider
 
 export interface ProviderValidation {
   /** Field -> message. Empty when the provider can be saved. */
@@ -483,7 +483,7 @@ const isValidHostname = (hostname: string) =>
  * something that came from a form so trivial whitespace is not an error.
  */
 export const validateProvider = (
-  provider: TwinnyProvider
+  provider: MoriartyProvider
 ): ProviderValidation => 
 {
   const errors: ProviderValidation["errors"] = {}
@@ -505,7 +505,7 @@ export const validateProvider = (
   }
  else if (!supportsType(providerName, type)) 
 {
-    errors.provider = `${providerName} does not support ${type} in twinny.`
+    errors.provider = `${providerName} does not support ${type} in moriarty.`
   }
 
   if (
@@ -569,7 +569,7 @@ export const validateProvider = (
     ) 
 {
       warnings.push(
-        "twinny appends /chat/completions itself; the path will be shortened to the API base when saved."
+        "moriarty appends /chat/completions itself; the path will be shortened to the API base when saved."
       )
     }
 
@@ -620,7 +620,7 @@ export const validateProvider = (
 /* -------------------------------------------------------------------------- */
 
 /** The base address, without the route: `http://localhost:11434`. */
-export const getProviderOrigin = (provider: TwinnyProvider) => 
+export const getProviderOrigin = (provider: MoriartyProvider) => 
 {
   if (!provider.apiHostname) return ""
   const protocol = provider.apiProtocol || "http"
@@ -632,14 +632,14 @@ export const getProviderOrigin = (provider: TwinnyProvider) =>
  * The URL a request will actually hit, for showing the user. Empty for a
  * hosted chat provider, which has no configurable address.
  */
-export const describeProviderEndpoint = (provider: TwinnyProvider) => 
+export const describeProviderEndpoint = (provider: MoriartyProvider) => 
 {
   if (!hasConfigurableEndpoint(provider.provider, provider.type)) return ""
   const origin = getProviderOrigin(provider)
   if (!origin) return ""
   const path = provider.apiPath || ""
   const route = isRemoteProvider(provider.provider)
-    ? `${path}/twinny/v1/${provider.type === "embedding" ? "embeddings" : provider.type === "intent" ? "chat" : provider.type}`
+    ? `${path}/moriarty/v1/${provider.type === "embedding" ? "embeddings" : provider.type === "intent" ? "chat" : provider.type}`
     : (provider.type === "chat" || provider.type === "intent") && isOpenAICompatibleProvider(provider.provider)
       ? `${path}/chat/completions`
       : path
@@ -647,7 +647,7 @@ export const describeProviderEndpoint = (provider: TwinnyProvider) =>
 }
 
 /** A one-line human summary: `codellama:7b-code · localhost:11434`. */
-export const summarizeProvider = (provider: TwinnyProvider) => 
+export const summarizeProvider = (provider: MoriartyProvider) => 
 {
   const where = isP2pProvider(provider.provider)
     ? "P2P device"
@@ -660,7 +660,7 @@ export const summarizeProvider = (provider: TwinnyProvider) =>
 }
 
 /** Import files are user-supplied; only keep entries that are providers. */
-export const isProviderLike = (value: unknown): value is TwinnyProvider => 
+export const isProviderLike = (value: unknown): value is MoriartyProvider => 
 {
   if (typeof value !== "object" || value === null) return false
   const candidate = value as Record<string, unknown>

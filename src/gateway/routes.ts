@@ -4,7 +4,7 @@
  * Built once at startup so a request only ever looks an entry up.
  */
 import { messageOf } from "../common/errors"
-import { TwinnyProvider } from "../common/types"
+import { MoriartyProvider } from "../common/types"
 import { InferenceError, toInferenceError } from "../extension/inference/errors"
 import { ProviderRegistry } from "../extension/inference/registry"
 import { shieldClient, shouldShield } from "../extension/inference/shield"
@@ -82,7 +82,7 @@ const probe = async (
  * this machine.
  */
 export const shieldsBackend = (
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   policy: GatewayPolicy | undefined
 ): boolean => 
 {

@@ -8,9 +8,9 @@ const RESOURCE = "https://api.openai.com/v1"
 const DYNAMIC_CLIENT_ID = "dynamic_agent_client"
 const AGENT_NAME = "Moriarty"
 const CALLBACK_PATH = "/auth/callback"
-const HOST_ID_KEY = "twinny.chatgpt-plan.host-id"
-const PROFILE_KEY = "twinny.chatgpt-plan.profile"
-const CREDENTIALS_KEY = "twinny.chatgpt-plan.credentials"
+const HOST_ID_KEY = "moriarty.chatgpt-plan.host-id"
+const PROFILE_KEY = "moriarty.chatgpt-plan.profile"
+const CREDENTIALS_KEY = "moriarty.chatgpt-plan.credentials"
 const REQUIRED_SCOPE = "chatgpt.tokens.use.direct"
 const SCOPES = [
   REQUIRED_SCOPE,

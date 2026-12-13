@@ -10,7 +10,7 @@ import { MEMBER_ROUTES, PullsPlugin } from "./pulls"
 
 /** Codeberg runs Forgejo and is where most public Gitea-family repositories live. */
 export const GITEA_URL = "https://codeberg.org"
-const USER_AGENT = "twinny-server"
+const USER_AGENT = "moriarty-server"
 
 const statusState = (value: string): CheckState =>
   value === "success"

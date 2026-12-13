@@ -32,7 +32,7 @@ export const useReasoningScroll = (text: string, open: boolean) =>
   useEffect(() => 
 {
     bridge
-      .request(EVENT_NAME.twinnyGetConfigValue, { key: REASONING_MAX_HEIGHT_KEY })
+      .request(EVENT_NAME.moriartyGetConfigValue, { key: REASONING_MAX_HEIGHT_KEY })
       .then(({ value }) => 
 {
         if (typeof value === "number" && Number.isFinite(value) && value >= 100) 
@@ -43,7 +43,7 @@ export const useReasoningScroll = (text: string, open: boolean) =>
       .catch(() => undefined)
   }, [])
 
-  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => 
+  useServerEvent(EVENT_NAME.moriartyConfigValueChanged, ({ key, value }) => 
 {
     if (key === REASONING_MAX_HEIGHT_KEY && typeof value === "number" && Number.isFinite(value) && value >= 100) 
 {

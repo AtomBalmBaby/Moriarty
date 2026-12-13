@@ -573,14 +573,14 @@ test("saving to a chosen file reports where it was written", async () =>
       saveMarkdown: async (value) => 
 {
         saved.push(value)
-        return "/work/twinny-chat.md"
+        return "/work/moriarty-chat.md"
       },
       notify: (level, message) => notices.push({ level, message })
     }
   )
   assert.deepEqual(saved, ["# chat"])
   assert.deepEqual(notices, [
-    { level: "info", message: "Entire chat saved to /work/twinny-chat.md." }
+    { level: "info", message: "Entire chat saved to /work/moriarty-chat.md." }
   ])
 })
 

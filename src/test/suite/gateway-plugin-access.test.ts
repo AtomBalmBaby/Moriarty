@@ -22,7 +22,7 @@ import {
 } from "../../gateway/plugins"
 import { MEMBER_ROUTES } from "../../gateway/plugins/pulls"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-plugin-access-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-plugin-access-test-"))
 
 const fileIn = (name: string): string => 
 {

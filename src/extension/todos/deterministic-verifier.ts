@@ -345,8 +345,8 @@ export const evidenceCheckRecord = (live: AcceptedFact[]): { arguments: Record<s
   }
 }
 
-/** Scope of the prohibition outcome. The host records only operations Twinny itself executes, so the claim stops there. */
-const PROHIBITION_SCOPE = "Covers file operations Twinny controls (create_file, edit_lines, edit_file, rename_symbol, delete_file, move_file). Writes made by other mechanisms, including shell commands, are not audited."
+/** Scope of the prohibition outcome. The host records only operations Moriarty itself executes, so the claim stops there. */
+const PROHIBITION_SCOPE = "Covers file operations Moriarty controls (create_file, edit_lines, edit_file, rename_symbol, delete_file, move_file). Writes made by other mechanisms, including shell commands, are not audited."
 
 /**
  * Proves a required workspace change from a relevant host-recorded mutation. Relevance is the operation the
@@ -365,7 +365,7 @@ const mutationOutcome = (verification: Extract<CriterionVerification, { kind: "w
 /**
  * Decides a command result from the latest host-recorded run of the exact command the criterion names, among the
  * plan's records. The exact command is the relevance test: another run is not this criterion's evidence. A run only
- * proves the current workspace if no successful Twinny-recorded mutation followed it. A `historical` result is
+ * proves the current workspace if no successful Moriarty-recorded mutation followed it. A `historical` result is
  * diagnostic: it proves the recorded run, labelled as not validated against the current workspace. An
  * `after_activation` result also needs the run to be recorded after the task's requirement activation, by causal
  * list revision.
@@ -409,7 +409,7 @@ const commandOutcome = (
 /**
  * Decides a prohibition from the host's operation record for the plan. A prohibition describes the whole
  * process, so the record is the list-shared set of retained observations, which dependent TODOs reuse. A
- * successful mutation Twinny executed violates it. Failed mutations did not change anything, and a plan with
+ * successful mutation Moriarty executed violates it. Failed mutations did not change anything, and a plan with
  * no recorded operations gives the host nothing to test against.
  */
 const prohibitionOutcome = (records: RetainedObservationEvidence[]): CriterionOutcome => 

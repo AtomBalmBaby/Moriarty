@@ -39,7 +39,7 @@ import {
 } from "../inference"
 import { Base } from "../providers/base"
 import { describeProviderErrorPlain } from "../providers/errors"
-import { TwinnyProvider } from "../providers/manager"
+import { MoriartyProvider } from "../providers/manager"
 import { TemplateProvider } from "../templates/provider"
 import {
   getIsMiddleOfWord,
@@ -92,7 +92,7 @@ interface CompletionRequest {
    * that item were already accepted and the result is returned with it.
    */
   selected?: SelectedCompletionInfo
-  provider: TwinnyProvider
+  provider: MoriartyProvider
   token: CancellationToken
 }
 
@@ -528,7 +528,7 @@ export class CompletionProvider
   /** What is asked of the model, in terms no provider can tell apart. */
   private buildFimRequest(
     prompt: string,
-    provider: TwinnyProvider,
+    provider: MoriartyProvider,
     stopWords: string[],
     prefixSuffix: PrefixSuffix,
     wordFragment = "",

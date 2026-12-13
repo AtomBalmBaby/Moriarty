@@ -56,7 +56,7 @@ export const ReplyChanges = ({ changes, onUpdate, onError }: ReplyChangesProps) 
     setBusy(true)
     try 
 {
-      const answer = await bridge.request(EVENT_NAME.twinnyUndoChanges, { id: changes.id, ...(paths ? { paths } : {}) })
+      const answer = await bridge.request(EVENT_NAME.moriartyUndoChanges, { id: changes.id, ...(paths ? { paths } : {}) })
       if (answer?.view) onUpdate?.(answer.view)
       if (answer?.error) onError?.(answer.error)
     }
@@ -76,7 +76,7 @@ export const ReplyChanges = ({ changes, onUpdate, onError }: ReplyChangesProps) 
     setBusy(true)
     try 
 {
-      const answer = await bridge.request(EVENT_NAME.twinnyAcceptChanges, { id: changes.id, ...(paths ? { paths } : {}) })
+      const answer = await bridge.request(EVENT_NAME.moriartyAcceptChanges, { id: changes.id, ...(paths ? { paths } : {}) })
       if (answer?.view) onUpdate?.(answer.view)
       if (answer?.error) onError?.(answer.error)
     }
@@ -134,7 +134,7 @@ export const ReplyChanges = ({ changes, onUpdate, onError }: ReplyChangesProps) 
                 type="button"
                 className={styles.path}
                 title={t("changes-open-title", { path: file.path })}
-                onClick={() => emit(EVENT_NAME.twinnyOpenChange, { id: changes.id, path: file.path })}
+                onClick={() => emit(EVENT_NAME.moriartyOpenChange, { id: changes.id, path: file.path })}
               >
                 {file.path}
               </button>

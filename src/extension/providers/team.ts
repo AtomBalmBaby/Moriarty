@@ -13,7 +13,7 @@ import type {
   TeamSignInStatus,
   TeamStatus
 } from "../../common/team"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { RemoteInferenceProvider } from "../../protocol/client"
 import type { RemoteTeam } from "../../protocol/types"
 import { resolveFimFormat } from "../completion/fim-templates"
@@ -21,10 +21,10 @@ import { resolveFimFormat } from "../completion/fim-templates"
 import { isTeamProvider, policyIsEmpty, TeamPolicyStorage } from "./policy"
 
 export interface TeamStore {
-  getProviders(): Promise<Record<string, TwinnyProvider>>
-  saveProviders(providers: Record<string, TwinnyProvider>): Promise<void>
-  getActive(type: ProviderType): TwinnyProvider | undefined
-  setActive(type: ProviderType, provider?: TwinnyProvider): Promise<void>
+  getProviders(): Promise<Record<string, MoriartyProvider>>
+  saveProviders(providers: Record<string, MoriartyProvider>): Promise<void>
+  getActive(type: ProviderType): MoriartyProvider | undefined
+  setActive(type: ProviderType, provider?: MoriartyProvider): Promise<void>
 }
 
 export interface TeamCredentials {
@@ -121,8 +121,8 @@ export const teamUrl = (input: string): URL =>
     )
   }
   url.pathname = url.pathname.replace(/\/+$/, "") || "/"
-  if (/\/(admin|twinny\/v1)(\/.*)?$/.test(url.pathname))
-    throw new Error("Enter the gateway base URL without /admin or /twinny/v1.")
+  if (/\/(admin|moriarty\/v1)(\/.*)?$/.test(url.pathname))
+    throw new Error("Enter the gateway base URL without /admin or /moriarty/v1.")
   return url
 }
 
@@ -145,14 +145,14 @@ export const memoryPolicyStorage = (): TeamPolicyStorage =>
     }
   }
 }
-const activeSignature = (provider?: TwinnyProvider) =>
+const activeSignature = (provider?: MoriartyProvider) =>
   JSON.stringify(provider ?? null)
 
 interface Pending {
   preview: TeamPreview
   token: string
   team: RemoteTeam
-  providers: TwinnyProvider[]
+  providers: MoriartyProvider[]
   active: Record<ProviderType, string>
 }
 
@@ -249,7 +249,7 @@ export class TeamConnection
         roles: [],
         ...(team.policy && !policyIsEmpty(team.policy) ? { policy: team.policy } : {})
       }
-      const providers: TwinnyProvider[] = []
+      const providers: MoriartyProvider[] = []
       const active = {} as Record<ProviderType, string>
       // Nothing is sent to the models here: the admin's defaults are taken
       // as given, so connecting is one round trip and never waits on a cold
@@ -275,10 +275,10 @@ export class TeamConnection
         }
         if (alias) 
 {
-          const provider: TwinnyProvider = {
+          const provider: MoriartyProvider = {
             id: `team-${group}-${type}`,
             label: `Team ${LABELS[type]}`,
-            provider: API_PROVIDERS.TwinnyRemote,
+            provider: API_PROVIDERS.MoriartyRemote,
             type,
             modelName: alias,
             apiProtocol: parsed.protocol.slice(0, -1),

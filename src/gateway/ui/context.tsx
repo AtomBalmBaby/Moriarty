@@ -22,7 +22,7 @@ interface Overview {
 
 export const ContextPanel = ({ apiKey }: { apiKey: string }) => 
 {
-  const base = "/twinny/v1/admin/plugins/context/api"
+  const base = "/moriarty/v1/admin/plugins/context/api"
   const [overview, setOverview] = useState<Overview | null>(null)
   const [error, setError] = useState<string | undefined>()
   const [notice, setNotice] = useState<string | undefined>()

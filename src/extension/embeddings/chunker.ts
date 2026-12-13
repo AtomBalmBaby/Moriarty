@@ -227,15 +227,15 @@ export const getChunkOptions = (
   if (!context) return defaultChunkOptions
   const read = (key: string, fallback: number) =>
     Number(
-      context.globalState.get(`${EVENT_NAME.twinnyGlobalContext}-${key}`)
+      context.globalState.get(`${EVENT_NAME.moriartyGlobalContext}-${key}`)
     ) || fallback
-  const maxSize = read(EXTENSION_CONTEXT_NAME.twinnyMaxChunkSize, defaultChunkOptions.maxSize)
+  const maxSize = read(EXTENSION_CONTEXT_NAME.moriartyMaxChunkSize, defaultChunkOptions.maxSize)
   const minSize = Math.min(
-    read(EXTENSION_CONTEXT_NAME.twinnyMinChunkSize, defaultChunkOptions.minSize),
+    read(EXTENSION_CONTEXT_NAME.moriartyMinChunkSize, defaultChunkOptions.minSize),
     maxSize
   )
   const overlap = Math.min(
-    read(EXTENSION_CONTEXT_NAME.twinnyOverlapSize, defaultChunkOptions.overlap),
+    read(EXTENSION_CONTEXT_NAME.moriartyOverlapSize, defaultChunkOptions.overlap),
     Math.floor(maxSize / 2)
   )
   return { maxSize, minSize, overlap }

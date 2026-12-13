@@ -2,7 +2,7 @@
  * Stage 4's validity classes, recorded dependency edges and invalidation events. Every case runs on a scratch
  * project under /tmp through the real repository, the real tool dispatch and the real dependency index. The
  * development database policy is kept: no code deletes a database, `-wal`/`-shm` are left alone, and the
- * developer's `.twinny/project.sqlite` is never opened from this file.
+ * developer's `.moriarty/project.sqlite` is never opened from this file.
  */
 import assert from "node:assert/strict"
 import fs from "node:fs"
@@ -329,7 +329,7 @@ test("an event for a file outside the authorized roots records nothing and names
   fs.mkdirSync(path.join(other, "src"), { recursive: true })
   const text = "export const outside = 1\n"
   fs.writeFileSync(path.join(other, "src", "outside.ts"), text)
-  const repository = new TodoRepository(path.join(root, ".twinny", "project.sqlite"), DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
+  const repository = new TodoRepository(path.join(root, ".moriarty", "project.sqlite"), DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
   const scope = scopeOf(root, "stage4out")
   try 
 {

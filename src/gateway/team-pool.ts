@@ -128,13 +128,13 @@ export class TeamPoolProvider implements InferenceProvider
 {
     const { peer, offered, busy } = this._peers.pick(model, exclude, needsTools)
     if (peer) return peer
-    // Someone shares the model, on a Twinny from before tool calls. Said
+    // Someone shares the model, on a Moriarty from before tool calls. Said
     // by name, so the requester's tool loop carries on in text instead.
     if (needsTools && !offered && this._peers.pick(model, exclude).offered) 
 {
       throw new InferenceError(
         "inference-failure",
-        `The teammates sharing ${model} run a Twinny from before tool calls, so it cannot take tools yet. They need to update.`
+        `The teammates sharing ${model} run a Moriarty from before tool calls, so it cannot take tools yet. They need to update.`
       )
     }
     throw noPeer(model, offered, busy)

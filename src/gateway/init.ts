@@ -1,5 +1,5 @@
 /**
- * `twinny-server init [file]`: writes a starter configuration to edit.
+ * `moriarty-server init [file]`: writes a starter configuration to edit.
  *
  * The starter points at one model server (an Ollama on this machine unless
  * told otherwise) and serves one chat alias, one autocomplete (FIM) alias
@@ -16,7 +16,7 @@ import { LocalServerCandidate } from "../common/provider-discovery"
 import { DEFAULT_LIMITS, DEFAULT_LISTEN, DEFAULT_TOKEN_ENV } from "./config"
 import { parseBackendOption } from "./discover"
 
-export const DEFAULT_CONFIG_FILE = "twinny.gateway.json"
+export const DEFAULT_CONFIG_FILE = "moriarty.gateway.json"
 
 /** Where the starter points when nothing was found or named. */
 export const DEFAULT_BACKEND: LocalServerCandidate = { provider: API_PROVIDERS.Ollama, apiHostname: "127.0.0.1", apiPort: 11434, apiProtocol: "http" }
@@ -105,12 +105,12 @@ export const starterConfig = (options: StarterOptions = {}): string =>
 
 export const STARTER_CONFIG = starterConfig()
 
-export const INIT_HELP = `Usage: twinny-server init [file] [--host <addr>] [--backend [kind=]host[:port]]
+export const INIT_HELP = `Usage: moriarty-server init [file] [--host <addr>] [--backend [kind=]host[:port]]
 
 Writes a starter configuration (default: ./${DEFAULT_CONFIG_FILE}) that serves
 one model server, an Ollama on this machine unless --backend says otherwise.
 Edit the model names, then start the server. An existing file is never
-overwritten. (twinny-server quickstart does this and asks the server which
+overwritten. (moriarty-server quickstart does this and asks the server which
 models it has.)
 
   --host <addr>                 Interface to listen on (default ${DEFAULT_LISTEN.host}; 0.0.0.0 in a container)
@@ -150,7 +150,7 @@ export const runInit = (argv: string[], cwd = process.cwd()): InitResult | "help
       else applyBackendOption(options, arg, value)
       continue
     }
-    if (arg.startsWith("-")) throw new Error(`Unknown option ${arg}. Try: twinny-server init --help`)
+    if (arg.startsWith("-")) throw new Error(`Unknown option ${arg}. Try: moriarty-server init --help`)
     if (target) throw new Error("init takes at most one file path.")
     target = arg
   }
@@ -170,9 +170,9 @@ export const runInit = (argv: string[], cwd = process.cwd()): InitResult | "help
       "Next:",
       `  1. Edit ${shown}: set "model" for each alias to a model ${describeBackend(options.backend ?? DEFAULT_BACKEND)} has`,
       "     (the admin page lists them and can pick them for you later).",
-      "  2. Make your admin key:  twinny-server keys create you --admin",
-      `  3. Start the server:     twinny-server serve --config ${shown}`,
-      "  4. In VS Code: Twinny → Providers → Connect to team, then Request a key;",
+      "  2. Make your admin key:  moriarty-server keys create you --admin",
+      `  3. Start the server:     moriarty-server serve --config ${shown}`,
+      "  4. In VS Code: Moriarty → Providers → Connect to team, then Request a key;",
       "     approve the code on the admin page under People."
     ]
   }

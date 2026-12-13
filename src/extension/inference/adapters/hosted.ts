@@ -11,7 +11,7 @@ import {
   supportsType,
   usesEndpoint
 } from "../../../common/provider-validation"
-import { TwinnyProvider } from "../../../common/types"
+import { MoriartyProvider } from "../../../common/types"
 import {
   ChatRequest,
   InferenceCapability,
@@ -29,7 +29,7 @@ export class HostedInferenceProvider implements InferenceProvider
   public readonly id: string
   private readonly _endpoint: HttpInferenceProvider
 
-  constructor(private readonly _config: TwinnyProvider) 
+  constructor(private readonly _config: MoriartyProvider) 
 {
     this.id = _config.provider
     this._endpoint = new HttpInferenceProvider(_config)

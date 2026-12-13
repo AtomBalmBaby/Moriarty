@@ -14,7 +14,7 @@ import { createCommandConfigSource, DEFAULT_COMMAND_CONFIG, effectiveSessionLimi
 const scratch = (): { root: string; file: string } => 
 {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "managed-command-config-"))
-  return { root, file: path.join(root, ".twinny", "config.json") }
+  return { root, file: path.join(root, ".moriarty", "config.json") }
 }
 
 const write = (file: string, document: unknown): void => 

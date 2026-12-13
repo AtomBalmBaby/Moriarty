@@ -1,4 +1,4 @@
-/** A prompt twinny ships with, copied to ~/.twinny/templates for editing. */
+/** A prompt moriarty ships with, copied to ~/.moriarty/templates for editing. */
 export interface DefaultTemplate {
   name: string
   template: string

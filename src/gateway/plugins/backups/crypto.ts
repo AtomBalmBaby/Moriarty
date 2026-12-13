@@ -37,7 +37,7 @@ export const encryptArchive = (plain: Buffer, passphrase: string): Buffer =>
 /** Throws when the passphrase is wrong or the archive was altered. */
 export const decryptArchive = (data: Buffer, passphrase: string): Buffer => 
 {
-  if (!isEncryptedArchive(data)) throw new Error("This is not an encrypted twinny backup.")
+  if (!isEncryptedArchive(data)) throw new Error("This is not an encrypted moriarty backup.")
   let at = MAGIC.length
   const salt = data.subarray(at, (at += SALT_BYTES))
   const iv = data.subarray(at, (at += IV_BYTES))

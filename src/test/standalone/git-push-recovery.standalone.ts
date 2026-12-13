@@ -59,8 +59,8 @@ const withHarness = async (
 {
   const base = scratch("git-push-")
   const home = path.join(base, "home")
-  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({
+  fs.mkdirSync(path.join(home, ".moriarty"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({
     git: {
       workflow: { mode: settings.mode ?? "autonomous", plainCommit: "commit-only" },
       destination: { remote: "origin", branch: settings.branch ?? "current", setUpstream: settings.setUpstream ?? true },

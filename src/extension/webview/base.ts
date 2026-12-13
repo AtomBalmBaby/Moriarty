@@ -7,7 +7,7 @@ import {
   ACTIVE_FIM_PROVIDER_STORAGE_KEY,
   EVENT_NAME,
   TODO_EVENT_NAME,
-  TWINNY_COMMAND_NAME,
+  MORIARTY_COMMAND_NAME,
   WORKSPACE_STORAGE_KEY
 } from "../../common/constants"
 import { logger, redact } from "../../common/logger"
@@ -24,7 +24,7 @@ import {
   Conversation,
   ModelCatalogue,
   TodoListSnapshot,
-  TwinnyProvider
+  MoriartyProvider
 } from "../../common/types"
 import { AgentRegistry, writeAgentsSetting } from "../agents/registry"
 import { consumeBootstrapContinuation, continuationMessages } from "../bootstrap/continuation"
@@ -63,7 +63,7 @@ import { FileTreeProvider } from "./file-tree"
 const storageKeyFor = (scope: string, key: string) => `${scope}-${key}`
 
 /** Set once the extension-global TODO database has been retired, so that removal never repeats. */
-const LEGACY_TODO_RETIRED_KEY = "twinny.legacyTodoDatabaseRetired"
+const LEGACY_TODO_RETIRED_KEY = "moriarty.legacyTodoDatabaseRetired"
 
 let legacyTodoRetirement: Promise<void> | undefined
 
@@ -331,7 +331,7 @@ export class BaseProvider
       return { selectedFile: files?.[0]?.fsPath }
     }
     const key = request.route === "chat" ? promptInstructionConfigKeys.chatFile : promptInstructionConfigKeys.intentFile
-    const file = vscode.workspace.getConfiguration("twinny").get<string>(key)
+    const file = vscode.workspace.getConfiguration("moriarty").get<string>(key)
     if (!file) throw new Error("No custom Markdown file is selected for " + request.route + " base instructions.")
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
     await vscode.window.showTextDocument(document)
@@ -341,10 +341,10 @@ export class BaseProvider
   private registerHandlers(bridge: ExtensionBridge) 
 {
     bridge.handleAll({
-      [EVENT_NAME.twinntGetLocale]: () => this.getLocale(),
-      [EVENT_NAME.twinnyAcceptSolution]: (code) =>
-        void vscode.commands.executeCommand(TWINNY_COMMAND_NAME.applyCode, code),
-      [EVENT_NAME.twinnyAgentRegistry]: async (request) => 
+      [EVENT_NAME.moriartyGetLocale]: () => this.getLocale(),
+      [EVENT_NAME.moriartyAcceptSolution]: (code) =>
+        void vscode.commands.executeCommand(MORIARTY_COMMAND_NAME.applyCode, code),
+      [EVENT_NAME.moriartyAgentRegistry]: async (request) => 
 {
         let profiles
         switch (request.action) 
@@ -373,22 +373,22 @@ export class BaseProvider
             profiles = await this._agentRegistry.remove(request.id)
             break
         }
-        bridge.emit(EVENT_NAME.twinnyAgentRegistry, profiles)
+        bridge.emit(EVENT_NAME.moriartyAgentRegistry, profiles)
         return profiles
       },
-      [EVENT_NAME.twinnyPromptInstructions]: (request) => this.promptInstructions(request),
-      [EVENT_NAME.twinnyChatMessage]: ({ messages, mentions, agentSelection, conversationId, continuation }) => 
+      [EVENT_NAME.moriartyPromptInstructions]: (request) => this.promptInstructions(request),
+      [EVENT_NAME.moriartyChatMessage]: ({ messages, mentions, agentSelection, conversationId, continuation }) => 
 {
         if (!this.chat) 
 {
-          this.bridge?.emit(EVENT_NAME.twinnyNotification, "The chat is not ready. Reload the window and send again.")
-          this.bridge?.emit(EVENT_NAME.twinnyStopGeneration, { cancelled: true })
+          this.bridge?.emit(EVENT_NAME.moriartyNotification, "The chat is not ready. Reload the window and send again.")
+          this.bridge?.emit(EVENT_NAME.moriartyStopGeneration, { cancelled: true })
           return
         }
         void this.chat.completion(messages, mentions, agentSelection, conversationId, continuation).catch((error: unknown) => 
 {
           logger.error(`[Chat] message failed conversation=${conversationId ?? "-"}: ${error instanceof Error ? error.message : String(error)}`)
-          this.bridge?.emit(EVENT_NAME.twinnyNotification, "The message could not be sent. See the Twinny output log for details.")
+          this.bridge?.emit(EVENT_NAME.moriartyNotification, "The message could not be sent. See the Moriarty output log for details.")
         })
       },
       [TODO_EVENT_NAME.getList]: async ({ conversationId }) => 
@@ -419,71 +419,71 @@ export class BaseProvider
         await this._todoRepository.renewRequirement(this.todoScope(conversationId), itemId, requestId)
         return this.emitTodoSnapshot(conversationId)
       },
-      [EVENT_NAME.twinnyCompilePrompt]: async (request) =>
+      [EVENT_NAME.moriartyCompilePrompt]: async (request) =>
         this.chat
           ? this.chat.compilePrompt(request)
           : { requestId: request.requestId, status: "failed", error: "The chat is not ready." },
-      [EVENT_NAME.twinnyCancelPromptCompile]: ({ requestId }) => this.chat?.cancelPromptCompile(requestId),
-      [EVENT_NAME.twinnyClickSuggestion]: (template) =>
+      [EVENT_NAME.moriartyCancelPromptCompile]: ({ requestId }) => this.chat?.cancelPromptCompile(requestId),
+      [EVENT_NAME.moriartyClickSuggestion]: (template) =>
         void vscode.commands.executeCommand(
-          TWINNY_COMMAND_NAME.templateCompletion,
+          MORIARTY_COMMAND_NAME.templateCompletion,
           template
         ),
-      [EVENT_NAME.twinnyComposerSuggest]: async ({ draft, recent }) =>
+      [EVENT_NAME.moriartyComposerSuggest]: async ({ draft, recent }) =>
         (await this.chat?.suggestDraft(draft, recent)) ?? "",
-      [EVENT_NAME.twinnyEditDefaultTemplates]: () => this.editDefaultTemplates(),
-      [EVENT_NAME.twinnyFileListRequest]: () =>
+      [EVENT_NAME.moriartyEditDefaultTemplates]: () => this.editDefaultTemplates(),
+      [EVENT_NAME.moriartyFileListRequest]: () =>
         this._fileTreeProvider.getAllFiles(),
-      [EVENT_NAME.twinnyGetConfigValue]: ({ key }) => ({
+      [EVENT_NAME.moriartyGetConfigValue]: ({ key }) => ({
         key,
-        value: readSettingWithLegacy(vscode.workspace.getConfiguration("twinny"), key)
+        value: readSettingWithLegacy(vscode.workspace.getConfiguration("moriarty"), key)
       }),
-      [EVENT_NAME.twinnyGetContextItems]: () =>
+      [EVENT_NAME.moriartyGetContextItems]: () =>
         this.broadcastContextItems(this.readContextItems()),
-      [EVENT_NAME.twinnyGetContextWindow]: async (provider) =>
+      [EVENT_NAME.moriartyGetContextWindow]: async (provider) =>
         (await this.chat?.contextWindowOf(provider)) ?? null,
-      [EVENT_NAME.twinnyGetContextUsage]: ({ conversationId }) =>
+      [EVENT_NAME.moriartyGetContextUsage]: ({ conversationId }) =>
         this.chat?.contextUsageOf(conversationId) ?? null,
-      [EVENT_NAME.twinnyGetGitChanges]: () =>
+      [EVENT_NAME.moriartyGetGitChanges]: () =>
         void vscode.commands.executeCommand(
-          TWINNY_COMMAND_NAME.generateCommitMessage
+          MORIARTY_COMMAND_NAME.generateCommitMessage
         ),
-      [EVENT_NAME.twinnyGitStatus]: async () => (await this.chat?.gitStatus()) ?? null,
-      [EVENT_NAME.twinnyGetModels]: () => models as unknown as ModelCatalogue,
-      [EVENT_NAME.twinnyGlobalContext]: ({ key }) =>
+      [EVENT_NAME.moriartyGitStatus]: async () => (await this.chat?.gitStatus()) ?? null,
+      [EVENT_NAME.moriartyGetModels]: () => models as unknown as ModelCatalogue,
+      [EVENT_NAME.moriartyGlobalContext]: ({ key }) =>
         this.readGlobalContext(key),
-      [EVENT_NAME.twinnyGetWorkspaceContext]: ({ key }) =>
+      [EVENT_NAME.moriartyGetWorkspaceContext]: ({ key }) =>
         this.readWorkspaceContext(key),
-      [EVENT_NAME.twinnySessionContext]: ({ key }) =>
+      [EVENT_NAME.moriartySessionContext]: ({ key }) =>
         this.readSessionContext(key),
-      [EVENT_NAME.twinnySetGlobalContext]: (value) =>
+      [EVENT_NAME.moriartySetGlobalContext]: (value) =>
         this.writeGlobalContext(value),
-      [EVENT_NAME.twinnySetWorkspaceContext]: (value) =>
+      [EVENT_NAME.moriartySetWorkspaceContext]: (value) =>
         this.writeWorkspaceContext(value),
-      [EVENT_NAME.twinnySetSessionContext]: (value) =>
+      [EVENT_NAME.moriartySetSessionContext]: (value) =>
         this.writeSessionContext(value),
-      [EVENT_NAME.twinnyHideBackButton]: () =>
-        void vscode.commands.executeCommand(TWINNY_COMMAND_NAME.hideBackButton),
-      [EVENT_NAME.twinnyOpenProviders]: () =>
-        void vscode.commands.executeCommand(TWINNY_COMMAND_NAME.manageProviders),
-      [EVENT_NAME.twinnyListTemplates]: () =>
+      [EVENT_NAME.moriartyHideBackButton]: () =>
+        void vscode.commands.executeCommand(MORIARTY_COMMAND_NAME.hideBackButton),
+      [EVENT_NAME.moriartyOpenProviders]: () =>
+        void vscode.commands.executeCommand(MORIARTY_COMMAND_NAME.manageProviders),
+      [EVENT_NAME.moriartyListTemplates]: () =>
         this._templateProvider.listTemplates(),
-      [EVENT_NAME.twinnyNewConversation]: () => this.newConversation(),
-      [EVENT_NAME.twinnyNewDocument]: (request) =>
+      [EVENT_NAME.moriartyNewConversation]: () => this.newConversation(),
+      [EVENT_NAME.moriartyNewDocument]: (request) =>
         this.createNewUntitledDocument(request),
-      [EVENT_NAME.twinnyEntireChatExport]: (request) =>
+      [EVENT_NAME.moriartyEntireChatExport]: (request) =>
         deliverEntireChat(request, this.entireChatExportDeps()),
-      [EVENT_NAME.twinnyNotification]: (message) =>
+      [EVENT_NAME.moriartyNotification]: (message) =>
         void vscode.window.showInformationMessage(message),
-      [EVENT_NAME.twinnyRemoveContextItem]: (id) => this.removeContextItem(id),
-      [EVENT_NAME.twinnyRunInTerminal]: (command) =>
+      [EVENT_NAME.moriartyRemoveContextItem]: (id) => this.removeContextItem(id),
+      [EVENT_NAME.moriartyRunInTerminal]: (command) =>
         this.sendToTerminal(command),
-      [EVENT_NAME.twinnyInsertAtCursor]: (code) => this.insertAtCursor(code),
-      [EVENT_NAME.twinnySendLanguage]: () => getLanguage(),
-      [EVENT_NAME.twinnySendTheme]: () => getTheme(),
-      [EVENT_NAME.twinnySetConfigValue]: async ({ key, value }) => 
+      [EVENT_NAME.moriartyInsertAtCursor]: (code) => this.insertAtCursor(code),
+      [EVENT_NAME.moriartySendLanguage]: () => getLanguage(),
+      [EVENT_NAME.moriartySendTheme]: () => getTheme(),
+      [EVENT_NAME.moriartySetConfigValue]: async ({ key, value }) => 
 {
-        const configuration = vscode.workspace.getConfiguration("twinny")
+        const configuration = vscode.workspace.getConfiguration("moriarty")
         // Written where the user already set it, so a workspace value is not left overriding the change.
         const scopedSetting = key === "agents" || key.startsWith("agents.") || key.startsWith("chatBaseInstructions") || key.startsWith("promptCompiler.")
         const scope = scopedSetting ? configuration.inspect(key) : undefined
@@ -493,28 +493,28 @@ export class BaseProvider
             ? vscode.ConfigurationTarget.Workspace
             : vscode.ConfigurationTarget.Global
         await (key === "agents" ? writeAgentsSetting(value, target) : configuration.update(key, value, target))
-        this.bridge?.emit(EVENT_NAME.twinnyConfigValueChanged, { key, value })
+        this.bridge?.emit(EVENT_NAME.moriartyConfigValueChanged, { key, value })
       },
-      [EVENT_NAME.twinnySidebarReady]: () => {
+      [EVENT_NAME.moriartySidebarReady]: () => {
         this._sidebarReadyHandler?.()
         this.chat?.announceOperation()
         // Bootstrap: consume the pending one-shot continuation once the sidebar is ready.
         void this.consumeBootstrapContinuation()
       },
-      [EVENT_NAME.twinnyStopGeneration]: () => this.destroyStream(),
-      [EVENT_NAME.twinnyPauseGeneration]: ({ operationId }) => this.chat?.pause(operationId),
-      [EVENT_NAME.twinnyToolApproval]: ({ id, run, always, project }) => this.chat?.answerToolApproval(id, run, always, project),
-      [EVENT_NAME.twinnyToolStop]: ({ id }) => this.chat?.stopToolStep(id),
-      [EVENT_NAME.twinnySteer]: ({ id, text }) => this.chat?.steer(id, text),
-      [EVENT_NAME.twinnyOpenChange]: ({ id, path }) => void this.chat?.openChange(id, path),
-      [EVENT_NAME.twinnyOpenAgentSettings]: () =>
-        void vscode.commands.executeCommand("workbench.action.openSettings", "twinny.agents"),
-      [EVENT_NAME.twinnyUndoChanges]: async ({ id, paths }) =>
+      [EVENT_NAME.moriartyStopGeneration]: () => this.destroyStream(),
+      [EVENT_NAME.moriartyPauseGeneration]: ({ operationId }) => this.chat?.pause(operationId),
+      [EVENT_NAME.moriartyToolApproval]: ({ id, run, always, project }) => this.chat?.answerToolApproval(id, run, always, project),
+      [EVENT_NAME.moriartyToolStop]: ({ id }) => this.chat?.stopToolStep(id),
+      [EVENT_NAME.moriartySteer]: ({ id, text }) => this.chat?.steer(id, text),
+      [EVENT_NAME.moriartyOpenChange]: ({ id, path }) => void this.chat?.openChange(id, path),
+      [EVENT_NAME.moriartyOpenAgentSettings]: () =>
+        void vscode.commands.executeCommand("workbench.action.openSettings", "moriarty.agents"),
+      [EVENT_NAME.moriartyUndoChanges]: async ({ id, paths }) =>
         (await this.chat?.undoChanges(id, paths)) ?? { error: "The chat is not ready." },
-      [EVENT_NAME.twinnyAcceptChanges]: async ({ id, paths }) =>
+      [EVENT_NAME.moriartyAcceptChanges]: async ({ id, paths }) =>
         (await this.chat?.acceptChanges(id, paths)) ?? { error: "The chat is not ready." },
-      [EVENT_NAME.twinnySymbolSearch]: ({ query }) => searchSymbols(query),
-      [EVENT_NAME.twinnyTextSelection]: () => getTextSelection()
+      [EVENT_NAME.moriartySymbolSearch]: ({ query }) => searchSymbols(query),
+      [EVENT_NAME.moriartyTextSelection]: () => getTextSelection()
     })
   }
 
@@ -523,7 +523,7 @@ export class BaseProvider
     this._disposables.push(
       vscode.window.onDidChangeActiveColorTheme(() => 
 {
-        bridge.emit(EVENT_NAME.twinnySendTheme, getTheme())
+        bridge.emit(EVENT_NAME.moriartySendTheme, getTheme())
       }),
       vscode.window.onDidChangeTextEditorSelection((event) => 
 {
@@ -543,64 +543,64 @@ export class BaseProvider
           selections,
           text
         )) return
-        bridge.emit(EVENT_NAME.twinnyTextSelection, text)
+        bridge.emit(EVENT_NAME.moriartyTextSelection, text)
       }),
       vscode.workspace.onDidChangeConfiguration((event) => 
 {
         // Edits made in VS Code's Settings reach the composer without a reload.
-        if (event.affectsConfiguration("twinny.debug.webview")) 
+        if (event.affectsConfiguration("moriarty.debug.webview")) 
 {
-          const value = vscode.workspace.getConfiguration("twinny").get<boolean>("debug.webview", false)
-          bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key: "debug.webview", value })
+          const value = vscode.workspace.getConfiguration("moriarty").get<boolean>("debug.webview", false)
+          bridge.emit(EVENT_NAME.moriartyConfigValueChanged, { key: "debug.webview", value })
         }
         for (const key of [PROMPT_COMPILER_ENABLED_KEY]) 
 {
-          if (!event.affectsConfiguration("twinny." + key)) continue
-          const configuration = vscode.workspace.getConfiguration("twinny")
+          if (!event.affectsConfiguration("moriarty." + key)) continue
+          const configuration = vscode.workspace.getConfiguration("moriarty")
           const value = isPromptCompilerEnabled(configuration)
-          bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key, value })
+          bridge.emit(EVENT_NAME.moriartyConfigValueChanged, { key, value })
         }
         for (const key of ["prefillProgressFillColor", "prefillProgressFillOpacity"]) 
 {
-          if (!event.affectsConfiguration("twinny." + key)) continue
-          const value = vscode.workspace.getConfiguration("twinny").get(key)
-          bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key, value })
+          if (!event.affectsConfiguration("moriarty." + key)) continue
+          const value = vscode.workspace.getConfiguration("moriarty").get(key)
+          bridge.emit(EVENT_NAME.moriartyConfigValueChanged, { key, value })
         }
-        if (event.affectsConfiguration("twinny.reasoningMaxHeight")) 
+        if (event.affectsConfiguration("moriarty.reasoningMaxHeight")) 
 {
-          const value = vscode.workspace.getConfiguration("twinny").get<number>("reasoningMaxHeight", 300)
-          bridge.emit(EVENT_NAME.twinnyConfigValueChanged, { key: "reasoningMaxHeight", value })
+          const value = vscode.workspace.getConfiguration("moriarty").get<number>("reasoningMaxHeight", 300)
+          bridge.emit(EVENT_NAME.moriartyConfigValueChanged, { key: "reasoningMaxHeight", value })
         }
-        if (event.affectsConfiguration("twinny.agents")) 
+        if (event.affectsConfiguration("moriarty.agents")) 
 {
-          bridge.emit(EVENT_NAME.twinnyConfigValueChanged, {
+          bridge.emit(EVENT_NAME.moriartyConfigValueChanged, {
             key: "agents",
-            value: vscode.workspace.getConfiguration("twinny").get("agents")
+            value: vscode.workspace.getConfiguration("moriarty").get("agents")
           })
         }
-        if (event.affectsConfiguration("twinny." + AGENT_STARTUP_SELECTION_SETTING)) 
+        if (event.affectsConfiguration("moriarty." + AGENT_STARTUP_SELECTION_SETTING)) 
 {
-          bridge.emit(EVENT_NAME.twinnyConfigValueChanged, {
+          bridge.emit(EVENT_NAME.moriartyConfigValueChanged, {
             key: AGENT_STARTUP_SELECTION_SETTING,
-            value: vscode.workspace.getConfiguration("twinny").get(AGENT_STARTUP_SELECTION_SETTING)
+            value: vscode.workspace.getConfiguration("moriarty").get(AGENT_STARTUP_SELECTION_SETTING)
           })
         }
         // A new locale remounts the whole webview, so only a change to it is sent.
-        if (!event.affectsConfiguration("twinny.locale")) return
-        bridge.emit(EVENT_NAME.twinnySetLocale, this.getLocale())
+        if (!event.affectsConfiguration("moriarty.locale")) return
+        bridge.emit(EVENT_NAME.moriartySetLocale, this.getLocale())
       })
     )
   }
 
   private getLocale() 
 {
-    return vscode.workspace.getConfiguration("twinny").get<string>("locale") || "en"
+    return vscode.workspace.getConfiguration("moriarty").get<string>("locale") || "en"
   }
 
   public getFimProvider = () => 
 {
     return resolveProviderEndpoint(
-      this.context.globalState.get<TwinnyProvider>(ACTIVE_FIM_PROVIDER_STORAGE_KEY)
+      this.context.globalState.get<MoriartyProvider>(ACTIVE_FIM_PROVIDER_STORAGE_KEY)
     )
   }
 
@@ -617,7 +617,7 @@ export class BaseProvider
   public destroyStream = () => 
 {
     this.chat?.abort()
-    if (!this.chat) this.bridge?.emit(EVENT_NAME.twinnyStopGeneration, { cancelled: true })
+    if (!this.chat) this.bridge?.emit(EVENT_NAME.moriartyStopGeneration, { cancelled: true })
   }
 
   public async streamTemplateCompletion(template: string)
@@ -705,7 +705,7 @@ export class BaseProvider
 
   private broadcastContextItems = (items: AnyContextItem[]) => 
 {
-    this.bridge?.emit(EVENT_NAME.twinnyUpdateContextItems, items)
+    this.bridge?.emit(EVENT_NAME.moriartyUpdateContextItems, items)
   }
 
   /* ---------------------------------------------------------------------- */
@@ -715,33 +715,33 @@ export class BaseProvider
   private readGlobalContext = (key: string): ContextValue => ({
     key,
     value: this.context?.globalState.get(
-      storageKeyFor(EVENT_NAME.twinnyGlobalContext, key)
+      storageKeyFor(EVENT_NAME.moriartyGlobalContext, key)
     )
   })
 
   private writeGlobalContext = ({ key, value }: ContextValue) => 
 {
     this.context?.globalState.update(
-      storageKeyFor(EVENT_NAME.twinnyGlobalContext, key),
+      storageKeyFor(EVENT_NAME.moriartyGlobalContext, key),
       value
     )
-    this.bridge?.emit(EVENT_NAME.twinnyGlobalContext, { key, value })
+    this.bridge?.emit(EVENT_NAME.moriartyGlobalContext, { key, value })
   }
 
   private readWorkspaceContext = (key: string): ContextValue => ({
     key,
     value: this.context?.workspaceState.get(
-      storageKeyFor(EVENT_NAME.twinnyGetWorkspaceContext, key)
+      storageKeyFor(EVENT_NAME.moriartyGetWorkspaceContext, key)
     )
   })
 
   private writeWorkspaceContext = ({ key, value }: ContextValue) => 
 {
     this.context?.workspaceState.update(
-      storageKeyFor(EVENT_NAME.twinnyGetWorkspaceContext, key),
+      storageKeyFor(EVENT_NAME.moriartyGetWorkspaceContext, key),
       value
     )
-    this.bridge?.emit(EVENT_NAME.twinnyGetWorkspaceContext, { key, value })
+    this.bridge?.emit(EVENT_NAME.moriartyGetWorkspaceContext, { key, value })
   }
 
   private readSessionContext = (key: string): ContextValue => ({
@@ -752,7 +752,7 @@ export class BaseProvider
   private writeSessionContext = ({ key, value }: ContextValue) => 
 {
     this._sessionManager?.set(key, value)
-    this.bridge?.emit(EVENT_NAME.twinnySessionContext, { key, value })
+    this.bridge?.emit(EVENT_NAME.moriartySessionContext, { key, value })
   }
 
   /* ---------------------------------------------------------------------- */
@@ -762,7 +762,7 @@ export class BaseProvider
 {
     this.conversationHistory?.resetConversation()
     this.chat?.resetConversation()
-    this.bridge?.emit(EVENT_NAME.twinnyNewConversation)
+    this.bridge?.emit(EVENT_NAME.moriartyNewConversation)
     // A reply still being written belongs to the conversation left; the
     // chat has cleared what it queued there before the reply stops.
     this.chat?.discardReply()
@@ -790,7 +790,7 @@ export class BaseProvider
 {
       const folder = vscode.workspace.workspaceFolders?.[0]?.uri
       const target = await vscode.window.showSaveDialog({
-        defaultUri: folder ? vscode.Uri.joinPath(folder, "twinny-chat.md") : undefined,
+        defaultUri: folder ? vscode.Uri.joinPath(folder, "moriarty-chat.md") : undefined,
         filters: { Markdown: ["md"] },
         saveLabel: "Save Entire Chat"
       })

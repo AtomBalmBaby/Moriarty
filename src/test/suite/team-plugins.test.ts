@@ -21,7 +21,7 @@ import { BUNDLED_PLUGINS, PluginHost, pluginsFileFor, PluginStore } from "../../
 import { buildRouteTable } from "../../gateway/routes"
 import { GatewayServer } from "../../gateway/server"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-team-plugins-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-team-plugins-test-"))
 
 class MemoryMemento implements Memento 
 {
@@ -178,9 +178,9 @@ suite("Team plugins in VS Code", function ()
     assert.strictEqual(fragment.get("github"), "rj-macarthy", "the page can fill in who they are on GitHub")
     assert.ok(!ui.opened[0].includes(alice), "the key never rides in the URL")
 
-    const traded = await post(`${url}/twinny/v1/page-link/open`, { code: fragment.get("link") })
+    const traded = await post(`${url}/moriarty/v1/page-link/open`, { code: fragment.get("link") })
     assert.deepStrictEqual(traded.body, { key: alice, name: "alice" })
-    assert.strictEqual((await post(`${url}/twinny/v1/page-link/open`, { code: fragment.get("link") })).status, 410)
+    assert.strictEqual((await post(`${url}/moriarty/v1/page-link/open`, { code: fragment.get("link") })).status, 410)
     plugins.setAccess("github", { people: [] })
   })
 

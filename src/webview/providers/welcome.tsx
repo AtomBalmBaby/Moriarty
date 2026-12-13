@@ -4,7 +4,7 @@ import { VSCodeButton } from "@vscode/webview-ui-toolkit/react"
 
 import { DiscoveredServer } from "../../common/provider-discovery"
 import { ProviderType } from "../../common/provider-validation"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { useProviders } from "../hooks/useProviders"
 
 import styles from "../styles/providers.module.css"
@@ -13,7 +13,7 @@ interface Props {
   onChoose: (type: ProviderType) => void
   onImport: () => void
   /** A found server was taken up; these providers now exist. */
-  onUsed: (created: TwinnyProvider[]) => void
+  onUsed: (created: MoriartyProvider[]) => void
 }
 
 type Search =

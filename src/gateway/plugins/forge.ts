@@ -262,7 +262,7 @@ const parseReposFile = (text: string, file: string): ReposFile & { migrated: boo
     )
   }
   if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.repos))
-    throw new Error(`${file} is not a twinny-server repositories file.`)
+    throw new Error(`${file} is not a moriarty-server repositories file.`)
   const tokens: TokenRecord[] = []
   for (const entry of Array.isArray(parsed.tokens) ? parsed.tokens : []) 
 {

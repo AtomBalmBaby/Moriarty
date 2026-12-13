@@ -189,7 +189,7 @@ test("a host cancellation before dispatch records the reason and sends no provid
   }
   const client = guard(provider)
   const controller = new AbortController()
-  controller.abort(new DOMException("Twinny host cancellation", "AbortError"))
+  controller.abort(new DOMException("Moriarty host cancellation", "AbortError"))
   const { records } = await captureInferenceLogs(async () => 
 {
     await assert.rejects(

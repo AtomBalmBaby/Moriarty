@@ -22,7 +22,7 @@ export const discordPayload = (
       ...(event.url ? { url: event.url } : {}),
       ...(event.text.trim() ? { description: event.text.trim().slice(0, 4096) } : {}),
       color: COLOURS[event.level],
-      footer: { text: `twinny-server · ${event.source}` }
+      footer: { text: `moriarty-server · ${event.source}` }
     }
   ]
 })

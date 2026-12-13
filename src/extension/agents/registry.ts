@@ -30,7 +30,7 @@ interface AgentSettings {
  */
 export const writeAgentsSetting = async (value: unknown, target: vscode.ConfigurationTarget): Promise<void> => 
 {
-  const configuration = vscode.workspace.getConfiguration("twinny")
+  const configuration = vscode.workspace.getConfiguration("moriarty")
   const startup = configuration.inspect<string>(AGENT_STARTUP_SELECTION_SETTING)
   const explicit = target === vscode.ConfigurationTarget.Global
     ? startup?.globalValue
@@ -70,12 +70,12 @@ export class AgentRegistry
 
   private config(): AgentSettings 
 {
-    return vscode.workspace.getConfiguration("twinny").get<AgentSettings>("agents", {})
+    return vscode.workspace.getConfiguration("moriarty").get<AgentSettings>("agents", {})
   }
 
   private async save(settings: AgentSettings): Promise<void> 
 {
-    const configuration = vscode.workspace.getConfiguration("twinny")
+    const configuration = vscode.workspace.getConfiguration("moriarty")
     const scope = configuration.inspect<AgentSettings>("agents")
     const target = scope?.workspaceFolderValue !== undefined
       ? vscode.ConfigurationTarget.WorkspaceFolder
@@ -210,7 +210,7 @@ export class AgentRegistry
 
   async list(): Promise<AgentProfileSummary[]> 
 {
-    const serverSettings = vscode.workspace.getConfiguration("twinny").get<Record<string, unknown>>("chatToolsMcpServers", {})
+    const serverSettings = vscode.workspace.getConfiguration("moriarty").get<Record<string, unknown>>("chatToolsMcpServers", {})
     const agents = await this.resolved()
     const idCounts = new Map<string, number>()
     for (const item of agents) idCounts.set(item.id, (idCounts.get(item.id) ?? 0) + 1)
@@ -226,7 +226,7 @@ export class AgentRegistry
         profile = parseAgentProfile(Buffer.from(bytes).toString("utf8"), item.uri.path)
         if (item.definition?.name?.trim()) profile.name = item.definition.name.trim()
         if (!profile.userInvocable) warnings.push("user-invocable is false; this profile is hidden from the picker.")
-        if (profile.model) warnings.push(`Model hint '${profile.model}' is recognized but Twinny keeps the selected provider and model.`)
+        if (profile.model) warnings.push(`Model hint '${profile.model}' is recognized but Moriarty keeps the selected provider and model.`)
         if (profile.unsupportedFields.length) warnings.push(`Unsupported fields preserved in the file: ${profile.unsupportedFields.join(", ")}.`)
         const referencedServers = new Set([
           ...profile.mcpServers,
@@ -239,14 +239,14 @@ export class AgentRegistry
         for (const name of referencedServers) 
 {
           const server = serverSettings[name]
-          if (!server) warnings.push(`MCP server '${name}' is not configured in Twinny.`)
+          if (!server) warnings.push(`MCP server '${name}' is not configured in Moriarty.`)
           else if (typeof server === "object" && server !== null && Reflect.get(server, "enabled") === false) 
 {
-            warnings.push(`MCP server '${name}' is disabled in Twinny.`)
+            warnings.push(`MCP server '${name}' is disabled in Moriarty.`)
           }
  else 
 {
-            warnings.push(`MCP server '${name}' is configured and enabled; Twinny connects it when this profile is selected.`)
+            warnings.push(`MCP server '${name}' is configured and enabled; Moriarty connects it when this profile is selected.`)
           }
         }
       }
@@ -361,7 +361,7 @@ export class AgentRegistry
     const selected = await vscode.window.showOpenDialog({
       canSelectMany: false,
       openLabel: "Register Agent",
-      filters: { "Twinny agent profiles": ["md"] }
+      filters: { "Moriarty agent profiles": ["md"] }
     })
     if (selected?.[0] && isAgentFile(selected[0].path)) await this.add(selected[0].toString())
     else if (selected?.[0]) throw new Error("Selectable agent files must end in '.agent.md'.")

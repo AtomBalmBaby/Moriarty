@@ -11,7 +11,7 @@ import {
   getEndpointDefaults,
   ProviderType
 } from "../../common/provider-validation"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import {
   SvgAnthropic,
   SvgCohere,
@@ -37,9 +37,9 @@ export interface ProviderPreset {
   type: ProviderType
   modelName: string
   fimTemplate?: string
-  /** Local servers are listed first: they are what twinny is built around. */
+  /** Local servers are listed first: they are what moriarty is built around. */
   local: boolean
-  /** A Twinny gateway on another machine: its own group, between local and hosted. */
+  /** A Moriarty gateway on another machine: its own group, between local and hosted. */
   gateway?: boolean
 }
 
@@ -73,11 +73,11 @@ const local = (
 })
 
 const gateway = (type: ProviderType): ProviderPreset => ({
-  key: `${API_PROVIDERS.TwinnyRemote}-${type}`,
-  label: PROVIDER_DISPLAY_NAMES[API_PROVIDERS.TwinnyRemote],
-  descriptionKey: "preset-twinny-remote",
+  key: `${API_PROVIDERS.MoriartyRemote}-${type}`,
+  label: PROVIDER_DISPLAY_NAMES[API_PROVIDERS.MoriartyRemote],
+  descriptionKey: "preset-moriarty-remote",
   logo: codicon("remote"),
-  provider: API_PROVIDERS.TwinnyRemote,
+  provider: API_PROVIDERS.MoriartyRemote,
   type,
   modelName: "",
   fimTemplate: type === "fim" ? FIM_TEMPLATE_FORMAT.automatic : undefined,
@@ -245,7 +245,7 @@ export const PRESETS: ProviderPreset[] = [
 ]
 
 /** Turns a preset into the draft the form opens with. */
-export const presetToProvider = (preset: ProviderPreset): TwinnyProvider => 
+export const presetToProvider = (preset: ProviderPreset): MoriartyProvider => 
 {
   const endpoint = getEndpointDefaults(preset.provider, preset.type)
   const suffix = preset.type === "chat" ? "" : ` ${preset.type.toUpperCase()}`
@@ -268,7 +268,7 @@ export const presetToProvider = (preset: ProviderPreset): TwinnyProvider =>
 
 interface PresetGalleryProps {
   type: ProviderType
-  onSelect: (provider: TwinnyProvider) => void
+  onSelect: (provider: MoriartyProvider) => void
   onCustom: () => void
   onBack: () => void
   /** The team allows only its gateway: only gateway presets are shown. */

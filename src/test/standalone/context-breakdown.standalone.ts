@@ -58,7 +58,7 @@ const collect = async (stream: AsyncIterable<ChatChunk>) =>
 
 const workspace = (files: Record<string, string>) => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-breakdown-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-breakdown-"))
   for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(root, file), content)
   return root
 }
@@ -124,13 +124,13 @@ test("a native request names its system prompt, schemas, context, history, calls
   const rec = recorder()
   await collect(
     withTools(client, tools, { mode: "native", requestContext: () => context, ...rec.options }).chat(
-      withSystem("You are twinny.", "Read a.ts.")
+      withSystem("You are moriarty.", "Read a.ts.")
     )
   )
   assertAddsUp(rec.seen)
   const [first, second] = rec.seen.map((entry) => entry.breakdown)
 
-  assert.strictEqual(chars(first, "system"), "You are twinny.".length + 2, "agent instructions, and the separator after them")
+  assert.strictEqual(chars(first, "system"), "You are moriarty.".length + 2, "agent instructions, and the separator after them")
   assert.strictEqual(chars(first, "context"), 0, "dynamic TODO state is conversation history, not a rewritten system prompt")
   const effectiveTools = tools.tools.map((tool) => toolInstructionCatalog.applyToTool(tool))
   assert.strictEqual(chars(first, "schemas"), JSON.stringify(effectiveTools.map(toolDefinition)).length, "the schemas the loop sends")
@@ -194,7 +194,7 @@ test("the rows add up when instructions and context end in whitespace, in both m
     const rec = recorder()
     await collect(
       withTools(client, tools, { mode, requestContext: () => "Task: read a.ts.\n\n", ...rec.options }).chat(
-        withSystem("You are twinny.\n", "Read.")
+        withSystem("You are moriarty.\n", "Read.")
       )
     )
     assertAddsUp(rec.seen)
@@ -235,7 +235,7 @@ test("the full request trace is the whole request, and says when it was cut", ()
 {
   const payload = { mode: "native", messages: [{ role: "user", content: "Read a.ts." }], tools: [{ name: "read_file" }] }
   const text = formatFullRequestTrace(0, payload)
-  assert.match(text, /^\[Context\] tool-loop request 1 full payload \(native; Twinny-side, not provider-serialized; \d+ chars\)$/m)
+  assert.match(text, /^\[Context\] tool-loop request 1 full payload \(native; Moriarty-side, not provider-serialized; \d+ chars\)$/m)
   assert.deepEqual(JSON.parse(text.split("\n").slice(1).join("\n")), { messages: payload.messages, tools: payload.tools })
   const long = { mode: "text", messages: [{ role: "user", content: "x".repeat(500) }], tools: [] }
   const cut = formatFullRequestTrace(2, long, 100)
@@ -273,7 +273,7 @@ test("ordinary tool-loop requests preserve the provider-bound prefix and append 
     withTools(client, tools, {
       mode: "native",
       requestContext: () => plan
-    }).chat(withSystem("You are twinny.", "Read a.ts."))
+    }).chat(withSystem("You are moriarty.", "Read a.ts."))
   )
 
   assert.strictEqual(requests.length, 2)
@@ -281,7 +281,7 @@ test("ordinary tool-loop requests preserve the provider-bound prefix and append 
   const second = requests[1].messages
   assert.deepStrictEqual(second.slice(0, first.length), first, "ordinary continuation keeps the existing ordered prefix")
   assert.strictEqual(first[0].role, "system")
-  assert.ok(typeof first[0].content === "string" && first[0].content.startsWith("You are twinny."),
+  assert.ok(typeof first[0].content === "string" && first[0].content.startsWith("You are moriarty."),
     "the static system instructions remain the system prefix")
   assert.ok(second.some((message) => typeof message.content === "string" && message.content.includes("step 1")))
 
@@ -294,7 +294,7 @@ test("ordinary tool-loop requests preserve the provider-bound prefix and append 
     withTools(changed.client, tools, {
       mode: "native",
       requestContext: () => plan
-    }).chat(withSystem("You are twinny.", "Read a.ts."))
+    }).chat(withSystem("You are moriarty.", "Read a.ts."))
   )
   const changedFirst = changed.requests[0].messages
   assert.ok(changedFirst.some((message) => typeof message.content === "string" && message.content.includes("step 2")))

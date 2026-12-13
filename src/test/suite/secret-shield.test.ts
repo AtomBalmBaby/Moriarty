@@ -1,7 +1,7 @@
 import * as assert from "assert"
 
 import { SecretShield } from "../../common/secret-shield"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { ChatChunk, InferenceClient, leavesMachine, shieldClient, shouldShield } from "../../extension/inference"
 
 // Built at runtime so the repository never holds anything a secret scanner
@@ -11,7 +11,7 @@ const AWS = "AKIA" + "Q7XK2M9P4R8T6W3Z"
 const ANTHROPIC = "sk-" + "ant-api03-" + "Zq8Lr2Nx5Vb7Kd1Hm4Tf"
 const PEM = ["-----BEGIN RSA PRIVATE KEY-----", "MIIEowIBAAKCAQEA7x", "-----END RSA PRIVATE KEY-----"].join("\n")
 
-const provider = (overrides: Partial<TwinnyProvider>): TwinnyProvider => ({
+const provider = (overrides: Partial<MoriartyProvider>): MoriartyProvider => ({
   id: "p",
   label: "Test",
   modelName: "m",
@@ -95,7 +95,7 @@ suite("Secret shield", () =>
     assert.strictEqual(leavesMachine(provider({ apiHostname: "127.0.0.1" })), false)
     assert.strictEqual(leavesMachine(provider({ apiHostname: "192.168.1.20" })), true)
     assert.strictEqual(leavesMachine(provider({ provider: "anthropic", apiHostname: "api.anthropic.com" })), true)
-    assert.strictEqual(leavesMachine(provider({ provider: "twinny-p2p", apiHostname: "127.0.0.1" })), true)
+    assert.strictEqual(leavesMachine(provider({ provider: "moriarty-p2p", apiHostname: "127.0.0.1" })), true)
     assert.strictEqual(shouldShield(provider({}), "always"), true)
     assert.strictEqual(shouldShield(provider({ apiHostname: "gpu.lan" }), "off"), false)
   })

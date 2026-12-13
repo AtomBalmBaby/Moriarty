@@ -1,5 +1,5 @@
 /**
- * The Twinny remote inference protocol, version 1.
+ * The Moriarty remote inference protocol, version 1.
  *
  * The extension's remote provider speaks it to a gateway; the gateway
  * answers it with whatever inference adapter it has configured. Requests
@@ -7,12 +7,12 @@
  * `ChatRequest`, `EmbeddingRequest`, their chunks and `InferenceModel`),
  * carried as JSON over HTTP:
  *
- *   GET  {base}/twinny/v1/models      -> { protocol, models }
- *   GET  {base}/twinny/v1/whoami      -> { protocol, key, shared }
- *   GET  {base}/twinny/v1/status      -> { protocol, backends, models }  (live backend checks)
- *   POST {base}/twinny/v1/fim         -> NDJSON stream of FimChunk
- *   POST {base}/twinny/v1/chat        -> NDJSON stream of ChatChunk
- *   POST {base}/twinny/v1/embeddings  -> EmbeddingResponse
+ *   GET  {base}/moriarty/v1/models      -> { protocol, models }
+ *   GET  {base}/moriarty/v1/whoami      -> { protocol, key, shared }
+ *   GET  {base}/moriarty/v1/status      -> { protocol, backends, models }  (live backend checks)
+ *   POST {base}/moriarty/v1/fim         -> NDJSON stream of FimChunk
+ *   POST {base}/moriarty/v1/chat        -> NDJSON stream of ChatChunk
+ *   POST {base}/moriarty/v1/embeddings  -> EmbeddingResponse
  *
  * A stream is one JSON object per line: the chunks themselves, then either
  * `{"done":true}` or `{"error":{"kind","message"}}`. A failure before the
@@ -33,7 +33,7 @@ import type {
 export const REMOTE_PROTOCOL_VERSION = 1
 
 /** Every route lives under this path, after whatever base the gateway has. */
-export const REMOTE_PROTOCOL_BASE = "/twinny/v1"
+export const REMOTE_PROTOCOL_BASE = "/moriarty/v1"
 
 export type TeamDefaults = Partial<Record<InferenceCapability | "intent", string>>
 
@@ -70,7 +70,7 @@ export interface TeamPolicy {
  * sets agent rules refuses agent requests from a client without it: an
  * extension from before the rules would ignore them.
  */
-export const AGENT_RULES_HEADER = "X-Twinny-Agent-Rules"
+export const AGENT_RULES_HEADER = "X-Moriarty-Agent-Rules"
 
 /** How the agent may run commands, at most: `ask` puts every one to the developer, `off` takes them away. */
 export const TEAM_AGENT_COMMANDS = ["ask", "off"] as const
@@ -151,7 +151,7 @@ export interface RemoteJoinResult {
 }
 
 /** The extension id the invite link opens: `vscode://<id>/join`. */
-export const TWINNY_EXTENSION_ID = "rjmacarthy.twinny"
+export const MORIARTY_EXTENSION_ID = "vandebelt.moriarty"
 
 /**
  * The link an admin sends. Opening it in VS Code (or a fork, with its own
@@ -161,14 +161,14 @@ export const TWINNY_EXTENSION_ID = "rjmacarthy.twinny"
 export const inviteLink = (gatewayUrl: string, code: string, scheme = "vscode"): string => 
 {
   const query = new URLSearchParams({ url: gatewayUrl.replace(/\/+$/, ""), code })
-  return `${scheme}://${TWINNY_EXTENSION_ID}/join?${query.toString()}`
+  return `${scheme}://${MORIARTY_EXTENSION_ID}/join?${query.toString()}`
 }
 
 /** A link with no code: opens Connect to team with the URL filled in. */
 export const teamLink = (gatewayUrl: string, scheme = "vscode"): string => 
 {
   const query = new URLSearchParams({ url: gatewayUrl.replace(/\/+$/, "") })
-  return `${scheme}://${TWINNY_EXTENSION_ID}/team?${query.toString()}`
+  return `${scheme}://${MORIARTY_EXTENSION_ID}/team?${query.toString()}`
 }
 
 /** A personal gateway key starts `tsk_`; anything else is the shared token. */

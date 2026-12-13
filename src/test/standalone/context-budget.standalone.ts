@@ -47,7 +47,7 @@ const collect = async (stream: AsyncIterable<ChatChunk>) =>
 
 const workspace = (files: Record<string, string>) => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-stage7-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-stage7-"))
   for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(root, file), content)
   return root
 }
@@ -121,7 +121,7 @@ test("an output maximum larger than the window is reported as a reservation prob
 {
   const plan = planContext(4096, 131_072, 6144)
   assert.deepStrictEqual(plan.reservation, {
-    setting: "twinny.chatInferenceMaxOutputTokens",
+    setting: "moriarty.chatInferenceMaxOutputTokens",
     configured: 6144,
     effective: 1024,
     cannotFit: true,
@@ -141,7 +141,7 @@ test("an output maximum larger than the window is reported as a reservation prob
     )
     assert.strictEqual(entries[0].exhausted, false, "A request that fits within the budget is not called exhausted")
     assert.ok(!/used|consumed/i.test(entries[0].reason), `The reservation is named as such: ${entries[0].reason}`)
-    assert.match(entries[0].reason, /twinny\.chatInferenceMaxOutputTokens asks 6144 tokens for the reply, and 1024 is what fits/)
+    assert.match(entries[0].reason, /moriarty\.chatInferenceMaxOutputTokens asks 6144 tokens for the reply, and 1024 is what fits/)
     assert.strictEqual(entries[0].effectiveOutputTokens, 1024, "The automatic answer reservation is held to its sensible share of the window; the shortfall is reported")
 
     const refusedPlan = planContext(512, 131_072, 6144)

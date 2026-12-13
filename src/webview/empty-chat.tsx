@@ -60,7 +60,7 @@ export const EmptyChat = () =>
                 </span>
                 <VSCodeButton
                   appearance="primary"
-                  onClick={() => emit(EVENT_NAME.twinnyOpenProviders)}
+                  onClick={() => emit(EVENT_NAME.moriartyOpenProviders)}
                 >
                   {t("welcome-choose")}
                 </VSCodeButton>

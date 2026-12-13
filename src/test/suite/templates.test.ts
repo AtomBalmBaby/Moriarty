@@ -17,7 +17,7 @@ suite("Templates", () =>
 
   setup(() => 
 {
-    dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "twinny-templates-")), "templates")
+    dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-templates-")), "templates")
     templates = new TemplateProvider(dir)
     templates.init()
   })

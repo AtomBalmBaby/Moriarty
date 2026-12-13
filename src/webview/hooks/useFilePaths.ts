@@ -3,6 +3,6 @@ import { useServerQuery } from "../messaging"
 
 export const useFilePaths = () => 
 {
-  const { data } = useServerQuery(EVENT_NAME.twinnyFileListRequest, [])
+  const { data } = useServerQuery(EVENT_NAME.moriartyFileListRequest, [])
   return { filePaths: data ?? [] }
 }

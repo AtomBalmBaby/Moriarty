@@ -1,4 +1,4 @@
-# Twinny: MCP Streamable HTTP Transport
+# Moriarty: MCP Streamable HTTP Transport
 
 **Status:** Implementation specification  
 **Feature branch:** `feature/mcp-streamable-http` (use the branch already created by the developer; do not rename or recreate it)  
@@ -7,11 +7,11 @@
 
 ## 1. Objective
 
-Allow Twinny to connect to **MCP servers using Streamable HTTP**, whether the endpoint is on the same machine, elsewhere on the LAN, or operated by an external provider. A server configured with `type: "http"` uses the HTTP transport; a server with `type: "stdio"` uses the existing subprocess transport. Older STDIO entries that omit `type` must continue working unchanged.
+Allow Moriarty to connect to **MCP servers using Streamable HTTP**, whether the endpoint is on the same machine, elsewhere on the LAN, or operated by an external provider. A server configured with `type: "http"` uses the HTTP transport; a server with `type: "stdio"` uses the existing subprocess transport. Older STDIO entries that omit `type` must continue working unchanged.
 
 **Keep Intent completely independent of the transport.** The existing Intent Compiler must remain selectable/configurable as it is today. Its refined prompt is passed to the Executor through the existing flow. The Executor's MCP tool discovery and calls then use the configured MCP server transport transparently. Do not reinterpret Intent as an MCP service or add an `/intent` endpoint.
 
-This feature is a **client** implementation. It does not expose a Twinny HTTP server and must not rewrite the model API transport.
+This feature is a **client** implementation. It does not expose a Moriarty HTTP server and must not rewrite the model API transport.
 
 ## 2. Protocol and SDK compatibility
 
@@ -22,7 +22,7 @@ As of October 2026, major relevant revisions include:
 - **2025-03-26 through 2025-11-25:** Streamable HTTP with a session-capable `initialize` lifecycle, optional session IDs, and optional server GET SSE streams.
 - **2026-07-28:** A different, stateless protocol era. Every operation uses a self-describing POST; no protocol-level `Mcp-Session-Id`, no GET stream, and no mandatory `initialize` handshake. Servers can be discovered through `server/discover`. HTTP responses can be ordinary JSON or request-scoped SSE streams; additional headers and per-request metadata apply.
 
-**Implementation rule:** First inspect Twinny's installed MCP packages, versions, API surfaces, and existing transport code. Prefer the official MCP TypeScript SDK's HTTP client transport and its supported version negotiation. Do **not** hand-code JSON-RPC framing, SSE parsing, the handshake, session IDs, headers, reconnection, or negotiation if the installed SDK already implements those correctly. If an SDK update is needed, justify it, choose a compatible supported version, and validate the dependency/build impact rather than applying an unrelated broad migration.
+**Implementation rule:** First inspect Moriarty's installed MCP packages, versions, API surfaces, and existing transport code. Prefer the official MCP TypeScript SDK's HTTP client transport and its supported version negotiation. Do **not** hand-code JSON-RPC framing, SSE parsing, the handshake, session IDs, headers, reconnection, or negotiation if the installed SDK already implements those correctly. If an SDK update is needed, justify it, choose a compatible supported version, and validate the dependency/build impact rather than applying an unrelated broad migration.
 
 Never assume every server implements the newest revision. Verify which revisions the selected SDK actually supports, document the compatibility policy, and test at least one real compatible local HTTP MCP server. If the installed SDK cannot support the latest version without a substantial migration, keep the initial feature honest and functional with its supported versions; don't claim 2026-era support that wasn't tested.
 
@@ -35,7 +35,7 @@ References:
 
 ## 3. Architectural requirement: extract STDIO before adding HTTP
 
-**Inspect the repository first.** The following is a *logical layout*, not a claim that Twinny currently has these exact files. Determine the current MCP manager path and place the new files under its existing MCP source area. Preserve existing exports, callers, public behavior, configuration conventions, and test hooks.
+**Inspect the repository first.** The following is a *logical layout*, not a claim that Moriarty currently has these exact files. Determine the current MCP manager path and place the new files under its existing MCP source area. Preserve existing exports, callers, public behavior, configuration conventions, and test hooks.
 
 Suggested shape:
 
@@ -106,11 +106,11 @@ When `http` is selected:
 
 When `stdio` is selected, keep the existing command, arguments, and environment experience unchanged.
 
-If Twinny supports both editing settings as JSON and through a GUI, support **both**. Do not silently discard HTTP entries during serialization, migration, validation, save/reload, or settings synchronization.
+If Moriarty supports both editing settings as JSON and through a GUI, support **both**. Do not silently discard HTTP entries during serialization, migration, validation, save/reload, or settings synchronization.
 
 ### 4.2 Example configuration
 
-Adapt the following to Twinny's **existing MCP settings structure** rather than inventing a replacement root key:
+Adapt the following to Moriarty's **existing MCP settings structure** rather than inventing a replacement root key:
 
 ```json
 {
@@ -236,7 +236,7 @@ Test both the extracted STDIO path and HTTP path. Capture the test/build outputs
 | Intent disabled + STDIO / HTTP | Same tool mechanism works without compilation |
 | Extension reload / shutdown | No leaked subprocesses, streams, listeners, or stale registered tools |
 
-**Testing expectation:** Unit tests alone are insufficient. Include an integration test with a real local HTTP MCP test server or a sufficiently faithful SDK-backed test harness (including a streaming response), and exercise a real tool through Twinny's existing execution path. Mock only the boundaries necessary for deterministic tests. Do not weaken/skip existing tests just to make them green.
+**Testing expectation:** Unit tests alone are insufficient. Include an integration test with a real local HTTP MCP test server or a sufficiently faithful SDK-backed test harness (including a streaming response), and exercise a real tool through Moriarty's existing execution path. Mock only the boundaries necessary for deterministic tests. Do not weaken/skip existing tests just to make them green.
 
 ## 9. Completion / delivery expectations
 
@@ -248,6 +248,6 @@ Before declaring the implementation finished, provide:
 4. Build, lint, relevant unit tests, integration test results, and the exact behavior of Intent-on + HTTP in testing.
 5. Any remaining issues, with accurate error messages and reproduction steps.
 
-**Non-goals:** replacing STDIO, changing existing Chat/Intent provider independence, creating new inference endpoints, starting an MCP HTTP server, silently introducing an MCP proxy, or modifying unrelated Twinny features.
+**Non-goals:** replacing STDIO, changing existing Chat/Intent provider independence, creating new inference endpoints, starting an MCP HTTP server, silently introducing an MCP proxy, or modifying unrelated Moriarty features.
 
 **Design principle:** *One MCP tool interface; transport-specific adapters underneath. STDIO remains dependable, HTTP reaches wherever the user configures it, and Intent remains independent.*

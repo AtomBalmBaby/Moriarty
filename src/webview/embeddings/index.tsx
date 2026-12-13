@@ -88,30 +88,30 @@ export const EmbeddingOptions = () =>
     return [context ?? fallback, setContext] as const
   }
   const [maxChunk, setMaxChunk] = setting(
-    EXTENSION_CONTEXT_NAME.twinnyMaxChunkSize,
+    EXTENSION_CONTEXT_NAME.moriartyMaxChunkSize,
     String(defaultChunkOptions.maxSize)
   )
   const [minChunk, setMinChunk] = setting(
-    EXTENSION_CONTEXT_NAME.twinnyMinChunkSize,
+    EXTENSION_CONTEXT_NAME.moriartyMinChunkSize,
     String(defaultChunkOptions.minSize)
   )
   const [overlap, setOverlap] = setting(
-    EXTENSION_CONTEXT_NAME.twinnyOverlapSize,
+    EXTENSION_CONTEXT_NAME.moriartyOverlapSize,
     String(defaultChunkOptions.overlap)
   )
   const [snippets, setSnippets] = setting(
-    EXTENSION_CONTEXT_NAME.twinnyRelevantCodeSnippets,
+    EXTENSION_CONTEXT_NAME.moriartyRelevantCodeSnippets,
     "6"
   )
   const { context: threshold = DEFAULT_RERANK_THRESHOLD, setContext: setThreshold } =
     useStorageContext<number>(
       StorageType.Global,
-      EXTENSION_CONTEXT_NAME.twinnyRerankThreshold
+      EXTENSION_CONTEXT_NAME.moriartyRerankThreshold
     )
   const { context: automatic = false, setContext: setAutomatic } =
     useStorageContext<boolean>(
       StorageType.Global,
-      EXTENSION_CONTEXT_NAME.twinnyWorkspaceAutoContext
+      EXTENSION_CONTEXT_NAME.moriartyWorkspaceAutoContext
     )
 
   const embeddingProviders = useMemo(
@@ -314,7 +314,7 @@ export const EmbeddingOptions = () =>
             <span>{t("embeddings-no-provider")}</span>
             <VSCodeButton
               appearance="secondary"
-              onClick={() => emit(EVENT_NAME.twinnyOpenProviders)}
+              onClick={() => emit(EVENT_NAME.moriartyOpenProviders)}
             >
               {t("add-embedding-provider")}
             </VSCodeButton>

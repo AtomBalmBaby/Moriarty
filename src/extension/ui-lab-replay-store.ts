@@ -4,8 +4,8 @@ import type { ExtensionContext } from "vscode"
 
 import type { UiLabReplayEvent } from "../common/messaging/protocol"
 
-export const UI_LAB_REPLAY_META_KEY = "twinny.uiLabReplayV1.meta"
-export const UI_LAB_REPLAY_LEGACY_KEY = "twinny.uiLabReplayV1"
+export const UI_LAB_REPLAY_META_KEY = "moriarty.uiLabReplayV1.meta"
+export const UI_LAB_REPLAY_LEGACY_KEY = "moriarty.uiLabReplayV1"
 export const UI_LAB_REPLAY_MAX_BYTES = 25 * 1024 * 1024
 export const UI_LAB_REPLAY_MAX_EVENTS = 2000
 

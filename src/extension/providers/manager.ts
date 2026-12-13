@@ -19,7 +19,7 @@ import {
   validateProvider
 } from "../../common/provider-validation"
 import type { TeamOpen } from "../../common/team"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { ChatGPTPlanSession } from "../chatgpt-plan/session"
 import { ExtensionBridge } from "../messaging/bridge"
 
@@ -38,7 +38,7 @@ import { whenProviderSetupDone } from "./setup"
 import { asType, ProviderStore } from "./store"
 import { TeamConnection } from "./team"
 
-export type { TwinnyProvider }
+export type { MoriartyProvider }
 
 const ACTIVE_EVENTS = {
   chat: PROVIDER_EVENT_NAME.getActiveChatProvider,
@@ -254,7 +254,7 @@ export class ProviderManager
         if (!revoked) 
 {
           void window.showWarningMessage(
-            "Signed out of ChatGPT locally, but remote session revocation could not be confirmed. You can disconnect Twinny from ChatGPT Settings."
+            "Signed out of ChatGPT locally, but remote session revocation could not be confirmed. You can disconnect Moriarty from ChatGPT Settings."
           )
         }
         return this._chatGPTPlan.status()
@@ -351,7 +351,7 @@ export class ProviderManager
   }
 
   private withChatGPTPlanSignal<T>(
-    provider: TwinnyProvider,
+    provider: MoriartyProvider,
     run: (signal?: AbortSignal) => Promise<T>
   ): Promise<T> 
 {
@@ -381,7 +381,7 @@ export class ProviderManager
     )
   }
 
-  public getActiveProvider(type: ProviderType): TwinnyProvider | undefined 
+  public getActiveProvider(type: ProviderType): MoriartyProvider | undefined 
 {
     return this._store.getActive(type)
   }
@@ -425,7 +425,7 @@ export class ProviderManager
   }
 
   /**
-   * An invite or team link was opened (vscode://rjmacarthy.twinny/join).
+   * An invite or team link was opened (vscode://vandebelt.moriarty/join).
    * With a code the invite is opened here, so the key never passes through
    * the webview, and the tab shows the team's defaults to confirm. Without
    * one, or when the invite cannot be opened, the tab shows Connect to team
@@ -474,7 +474,7 @@ export class ProviderManager
    */
   public async setActiveProvider(
     type: ProviderType,
-    provider?: TwinnyProvider
+    provider?: MoriartyProvider
   ) 
 {
     if (!provider) return
@@ -509,17 +509,17 @@ export class ProviderManager
     this.broadcastActive(type)
   }
 
-  public setActiveChatProvider(provider?: TwinnyProvider) 
+  public setActiveChatProvider(provider?: MoriartyProvider) 
 {
     return this.setActiveProvider("chat", provider)
   }
 
-  public setActiveFimProvider(provider?: TwinnyProvider) 
+  public setActiveFimProvider(provider?: MoriartyProvider) 
 {
     return this.setActiveProvider("fim", provider)
   }
 
-  public setActiveEmbeddingsProvider(provider?: TwinnyProvider) 
+  public setActiveEmbeddingsProvider(provider?: MoriartyProvider) 
 {
     return this.setActiveProvider("embedding", provider)
   }
@@ -531,7 +531,7 @@ export class ProviderManager
   /** The providers tab's "use this one" on a server discovery found. */
   public async useDiscoveredServer(
     server?: DiscoveredServer
-  ): Promise<TwinnyProvider[]> 
+  ): Promise<MoriartyProvider[]> 
 {
     if (!server) return []
     const providers = await applyDiscoveredServer(this._store, server, true)
@@ -567,7 +567,7 @@ export class ProviderManager
   /*  CRUD                                                                     */
   /* ------------------------------------------------------------------------ */
 
-  private _prepare(input?: TwinnyProvider): ProviderSaveResult 
+  private _prepare(input?: MoriartyProvider): ProviderSaveResult 
 {
     if (!input) return { success: false, errors: { id: "No provider given." } }
     const provider = normalizeProvider(input)
@@ -591,7 +591,7 @@ export class ProviderManager
    * A gateway token goes to secret storage and comes off the provider
    * before it is saved; a blank token on an edit keeps the stored one.
    */
-  private async _stashToken(provider: TwinnyProvider): Promise<TwinnyProvider> 
+  private async _stashToken(provider: MoriartyProvider): Promise<MoriartyProvider> 
 {
     if (!isRemoteProvider(provider.provider)) return provider
     if (provider.apiKey)
@@ -600,7 +600,7 @@ export class ProviderManager
   }
 
   public async addProvider(
-    input?: TwinnyProvider
+    input?: MoriartyProvider
   ): Promise<ProviderSaveResult> 
 {
     const result = this._prepare(input)
@@ -618,7 +618,7 @@ export class ProviderManager
   }
 
   public async updateProvider(
-    input?: TwinnyProvider
+    input?: MoriartyProvider
   ): Promise<ProviderSaveResult> 
 {
     const result = this._prepare(input)
@@ -647,7 +647,7 @@ export class ProviderManager
     return { success: true, provider }
   }
 
-  public async copyProvider(provider?: TwinnyProvider) 
+  public async copyProvider(provider?: MoriartyProvider) 
 {
     if (!provider) return
     await this.addProvider(
@@ -655,7 +655,7 @@ export class ProviderManager
     )
   }
 
-  public async removeProvider(provider?: TwinnyProvider)
+  public async removeProvider(provider?: MoriartyProvider)
   {
     if (!provider) return
     await this._store.rememberDeleted(provider)
@@ -679,7 +679,7 @@ export class ProviderManager
 {
     const providers = await this._store.getProviders()
     const doomed = Object.values(providers).filter(
-      (p) => p.provider === API_PROVIDERS.TwinnyP2P && p.deviceId === deviceId
+      (p) => p.provider === API_PROVIDERS.MoriartyP2P && p.deviceId === deviceId
     )
     for (const provider of doomed) await this.removeProvider(provider)
   }
@@ -775,7 +775,7 @@ export class ProviderManager
       return
     }
     const fileUri = await window.showSaveDialog({
-      defaultUri: Uri.file("twinny-providers.json"),
+      defaultUri: Uri.file("moriarty-providers.json"),
       filters: { JSON: ["json"] },
       saveLabel: "Export providers"
     })

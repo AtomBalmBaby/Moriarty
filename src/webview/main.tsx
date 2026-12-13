@@ -30,7 +30,7 @@ export const Main = ({ fullScreen }: MainProps) =>
   const [tab, setTab] = useState<string | undefined>(WEBUI_TABS.chat)
   const { locale, renderKey } = useLocale()
 
-  useServerEvent(EVENT_NAME.twinnySetTab, setTab)
+  useServerEvent(EVENT_NAME.moriartySetTab, setTab)
   useServerEvent(PROVIDER_EVENT_NAME.focusProviderTab, setTab)
 
   if (!tab) 

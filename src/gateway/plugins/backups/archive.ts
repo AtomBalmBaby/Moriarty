@@ -44,14 +44,14 @@ export interface BackupOptions {
   now?: () => number
 }
 
-/** `twinny-backup-20260920-031500.tar.gz`, `.enc` when encrypted. */
+/** `moriarty-backup-20260920-031500.tar.gz`, `.enc` when encrypted. */
 export const archiveName = (nowMs: number, encrypted: boolean): string => 
 {
   const stamp = new Date(nowMs).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "").replace("T", "-")
-  return `twinny-backup-${stamp}.tar.gz${encrypted ? ".enc" : ""}`
+  return `moriarty-backup-${stamp}.tar.gz${encrypted ? ".enc" : ""}`
 }
 
-export const ARCHIVE_PATTERN = /^twinny-backup-\d{8}-\d{6}\.tar\.gz(\.enc)?$/
+export const ARCHIVE_PATTERN = /^moriarty-backup-\d{8}-\d{6}\.tar\.gz(\.enc)?$/
 
 const sha256 = (data: Buffer): string =>
   createHash("sha256").update(data as Uint8Array).digest("hex")
@@ -216,11 +216,11 @@ export const openArchive = (data: Buffer, passphrase?: string): OpenedArchive =>
   }
  catch 
 {
-    throw new Error("This is not a twinny backup (not gzip).")
+    throw new Error("This is not a moriarty backup (not gzip).")
   }
   const entries = unpackTar(tar)
   const manifestEntry = entries.find((entry) => entry.name === "manifest.json")
-  if (!manifestEntry) throw new Error("This is not a twinny backup (no manifest).")
+  if (!manifestEntry) throw new Error("This is not a moriarty backup (no manifest).")
   const manifest = JSON.parse(manifestEntry.data.toString("utf8")) as BackupManifest
   if (manifest.version !== 1) throw new Error(`Backup version ${String(manifest.version)} is newer than this server understands.`)
   for (const entry of entries) 

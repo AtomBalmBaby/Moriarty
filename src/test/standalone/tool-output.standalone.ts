@@ -22,7 +22,7 @@ import { workspaceTools } from "../../extension/tools/workspace"
 
 test("read_file output comes back as the file slice, with a real tool's output", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-out-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-out-"))
   fs.writeFileSync(path.join(root, "a.ts"), Array.from({ length: 200 }, (_, i) => `const x${i + 1} = ${i + 1}`).join("\n"))
   const { output } = await workspaceTools(root).run({ name: "read_file", args: { path: "a.ts", start_line: "10" } })
   const slice = parseReadFile(output)!
@@ -94,7 +94,7 @@ test("languages come from file names", () =>
  */
 test("the header parsers still read a real tool's output when the envelope carries the observation id", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-out-envelope-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-out-envelope-"))
   fs.writeFileSync(path.join(root, "a.ts"), "one\ntwo\nthree\n")
   const real = await workspaceTools(root).run({ name: "read_file", args: { path: "a.ts" } })
   const id = "9c0b1e2a-3d4e-4f50-8a6b-7c8d9e0f1a2b"

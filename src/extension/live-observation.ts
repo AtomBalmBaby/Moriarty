@@ -43,16 +43,16 @@ export const DEFAULT_OBSERVATION_FILTER_CONFIG: ObservationFilterConfig = {
 }
 
 const OBSERVABLE_TYPES = new Set<ServerEventName>([
-  "twinny-add-message",
-  "twinny-on-completion",
-  "twinny-on-loading",
-  "twinny-inference-progress",
-  "twinny-on-reasoning",
-  "twinny-stop-generation",
-  "twinny-tool-steps",
-  "twinny-reply-steps",
-  "twinny.todo.changed",
-  "twinny-notification"
+  "moriarty-add-message",
+  "moriarty-on-completion",
+  "moriarty-on-loading",
+  "moriarty-inference-progress",
+  "moriarty-on-reasoning",
+  "moriarty-stop-generation",
+  "moriarty-tool-steps",
+  "moriarty-reply-steps",
+  "moriarty.todo.changed",
+  "moriarty-notification"
 ])
 
 const CREDENTIAL_FIELD =
@@ -509,8 +509,8 @@ export class LiveObservationHub
   private isPriority(type: ServerEventName): boolean 
 {
     return ![
-      "twinny-on-reasoning",
-      "twinny-inference-progress"
+      "moriarty-on-reasoning",
+      "moriarty-inference-progress"
     ].includes(type)
   }
 
@@ -543,7 +543,7 @@ export class LiveObservationHub
 {
         complete[field] = nextText
       }
- else if (type === "twinny-on-reasoning") 
+ else if (type === "moriarty-on-reasoning") 
 {
         complete[field] = `${previousText}${nextText}`
       }
@@ -673,10 +673,10 @@ export class LiveObservationHub
 
   private lifecycleOf(type: ServerEventName): UiLabReplayEvent["lifecycle"] | undefined 
 {
-    if (type === "twinny-on-loading") return "start"
-    if (type === "twinny-stop-generation") return "end"
-    if (type === "twinny-add-message" || type === "twinny-on-completion") return "boundary"
-    if (type === "twinny-tool-steps" || type === "twinny-reply-steps" || type === "twinny.todo.changed") return "boundary"
+    if (type === "moriarty-on-loading") return "start"
+    if (type === "moriarty-stop-generation") return "end"
+    if (type === "moriarty-add-message" || type === "moriarty-on-completion") return "boundary"
+    if (type === "moriarty-tool-steps" || type === "moriarty-reply-steps" || type === "moriarty.todo.changed") return "boundary"
     return "update"
   }
 
@@ -685,18 +685,18 @@ export class LiveObservationHub
     if (!data || typeof data !== "object") return `${type}:${operationId ?? "-"}`
     const value = data as Record<string, unknown>
     const round = typeof value.round === "string" ? value.round : undefined
-    if (type === "twinny-on-reasoning" && round) return `${type}:${operationId ?? "-"}:${round}`
-    if (type === "twinny-on-completion") 
+    if (type === "moriarty-on-reasoning" && round) return `${type}:${operationId ?? "-"}:${round}`
+    if (type === "moriarty-on-completion") 
 {
       const messageId = typeof value.id === "string" ? value.id : undefined
       return `${type}:${operationId ?? "-"}:${messageId ?? "completion"}`
     }
-    if (type === "twinny-inference-progress") 
+    if (type === "moriarty-inference-progress") 
 {
       const requestId = typeof value.requestId === "string" ? value.requestId : undefined
       return `${type}:${operationId ?? "-"}:${requestId ?? "progress"}`
     }
-    if (type === "twinny-tool-steps" && Array.isArray(data)) 
+    if (type === "moriarty-tool-steps" && Array.isArray(data)) 
 {
       const ids = data
         .map((step) => step && typeof step === "object" && typeof (step as Record<string, unknown>).id === "string"
@@ -706,7 +706,7 @@ export class LiveObservationHub
         .sort()
       return `${type}:${operationId ?? "-"}:${ids.join(",") || "steps"}`
     }
-    if (type === "twinny-reply-steps" && Array.isArray(data)) 
+    if (type === "moriarty-reply-steps" && Array.isArray(data)) 
 {
       const ids = data
         .map((step) => step && typeof step === "object" && typeof (step as Record<string, unknown>).id === "string"
@@ -778,9 +778,9 @@ export class LiveObservationHub
     }
 
     const cumulativeType =
-      type === "twinny-on-reasoning" ||
-      type === "twinny-on-completion" ||
-      type === "twinny-inference-progress"
+      type === "moriarty-on-reasoning" ||
+      type === "moriarty-on-completion" ||
+      type === "moriarty-inference-progress"
     if (
       existing &&
       elapsed <= this._filterConfig.cumulativeWindowMs &&

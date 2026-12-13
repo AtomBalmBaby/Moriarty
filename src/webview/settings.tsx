@@ -53,7 +53,7 @@ export const Settings = () =>
 {
     let cancelled = false
     bridge
-      .request(EVENT_NAME.twinnyGitStatus)
+      .request(EVENT_NAME.moriartyGitStatus)
       .then((answer) => 
 {
         if (!cancelled) setGitStatus(answer ?? null)

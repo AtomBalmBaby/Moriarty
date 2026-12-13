@@ -81,8 +81,8 @@ const withHarness = async (run: (harness: Harness) => Promise<void>, policy: { a
 {
   const base = scratch("git-transaction-")
   const home = path.join(base, "home")
-  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: policy.mode ?? "local-commits", plainCommit: options.plainCommit ?? "commit-only" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" }, ...(policy.auth ? { auth: { mode: "environment", env: { GIT_HTTP_EXTRA_HEADER: "MORIARTY_TEST_SECRET" } } } : {}) } } }))
+  fs.mkdirSync(path.join(home, ".moriarty"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: policy.mode ?? "local-commits", plainCommit: options.plainCommit ?? "commit-only" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" }, ...(policy.auth ? { auth: { mode: "environment", env: { GIT_HTTP_EXTRA_HEADER: "MORIARTY_TEST_SECRET" } } } : {}) } } }))
   const repo = path.join(base, "repo")
   fs.mkdirSync(repo)
   git(repo, ["init", "-q"])
@@ -112,7 +112,7 @@ const withHarness = async (run: (harness: Harness) => Promise<void>, policy: { a
     git(repo, ["remote", "add", "origin", remote as string])
     git(repo, ["push", "-q", remote as string, `HEAD:refs/heads/${branch}`])
   }
-  const databasePath = path.join(home, ".twinny", "project.sqlite")
+  const databasePath = path.join(home, ".moriarty", "project.sqlite")
   // The git repository sits beside the project home, so a read recorded there is answered at its own root.
   const repository = new TodoRepository(databasePath, undefined, () => [home, repo])
   const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${home}`]), conversationId: CONVERSATION, writer: CONVERSATION }
@@ -604,7 +604,7 @@ test("a message holding what this call resolved for a credential is refused befo
 test("git database migration preserves v21 tables and copies the file before anything changes", async () => 
 {
   const base = scratch("git-migration-")
-  const directory = path.join(base, ".twinny")
+  const directory = path.join(base, ".moriarty")
   fs.mkdirSync(directory, { recursive: true })
   const databasePath = path.join(directory, "project.sqlite")
   const database = new BetterSqlite(databasePath)
@@ -626,7 +626,7 @@ test("git database migration preserves v21 tables and copies the file before any
 
   const backup = outcome.backup ?? ""
   assert.match(path.basename(backup), /^\.git-migration-backup-/)
-  assert.equal(path.dirname(backup), directory, "the copy is kept in the project's .twinny folder")
+  assert.equal(path.dirname(backup), directory, "the copy is kept in the project's .moriarty folder")
   const copy = new BetterSqlite(backup, { readonly: true })
   assert.equal(copy.pragma("quick_check", { simple: true }), "ok", "the copy was verified before anything was added")
   assert.equal(copy.pragma("user_version", { simple: true }), 21, "and holds the database as it was, not as it became")
@@ -638,7 +638,7 @@ test("git database migration preserves v21 tables and copies the file before any
 test("a migration that cannot be verified refuses and resets nothing", async () => 
 {
   const base = scratch("git-migration-refuse-")
-  const directory = path.join(base, ".twinny")
+  const directory = path.join(base, ".moriarty")
   fs.mkdirSync(directory, { recursive: true })
   const databasePath = path.join(directory, "project.sqlite")
   const database = new BetterSqlite(databasePath)
@@ -663,7 +663,7 @@ test("a migration that cannot be verified refuses and resets nothing", async () 
 test("a copy that cannot be written refuses the migration before anything is changed", async () => 
 {
   const base = scratch("git-migration-backup-")
-  const directory = path.join(base, ".twinny")
+  const directory = path.join(base, ".moriarty")
   fs.mkdirSync(directory, { recursive: true })
   const databasePath = path.join(directory, "project.sqlite")
   const database = new BetterSqlite(databasePath)
@@ -696,7 +696,7 @@ test("a copy that cannot be written refuses the migration before anything is cha
 test("the durable store records sessions operations ownership for the project", async () => 
 {
   const base = scratch("git-durable-store-")
-  const repository = new TodoRepository(path.join(base, ".twinny", "project.sqlite"))
+  const repository = new TodoRepository(path.join(base, ".moriarty", "project.sqlite"))
   const scope = { projectFingerprint: "stage6-store-project", conversationId: "conversation-a", writer: "conversation-a" }
   try 
 {
@@ -1124,7 +1124,7 @@ test("recovery cannot repeat a commit that already succeeded", async () =>
 test("a key another kind already holds is refused, not answered with the wrong record", async () => 
 {
   const base = scratch("git-transaction-key-collision-")
-  const repository = new TodoRepository(path.join(base, ".twinny", "project.sqlite"))
+  const repository = new TodoRepository(path.join(base, ".moriarty", "project.sqlite"))
   const scope = { projectFingerprint: "key-collision-project", conversationId: "conversation-a", writer: "conversation-a" }
   try 
 {

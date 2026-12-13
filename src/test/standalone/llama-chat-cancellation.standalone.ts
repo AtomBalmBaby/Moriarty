@@ -3,12 +3,12 @@ import { test } from "node:test"
 
 import { API_PROVIDERS } from "../../common/constants"
 import { logger } from "../../common/logger"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { ChatRequest } from "../../extension/inference"
 import { fluencyChat } from "../../extension/inference/adapters/fluency"
 import { InferenceError, isContextExhaustionError, isInferenceError, isRetryableProviderFailure, isStrataEngineStoppedError, isStrataIllegalMemoryError, isStrataRecoveryError } from "../../extension/inference/errors"
 
-const provider: TwinnyProvider = {
+const provider: MoriartyProvider = {
   id: "llama-test",
   label: "llama.cpp test",
   modelName: "test-model",
@@ -230,7 +230,7 @@ test("cancelled llama.cpp attempts log signal propagation and one terminal state
       })[Symbol.asyncIterator]()
       const pending = iterator.next()
       await new Promise((resolve) => setImmediate(resolve))
-      controller.abort(new DOMException("Twinny user stop", "AbortError"))
+      controller.abort(new DOMException("Moriarty user stop", "AbortError"))
       await assert.rejects(pending, /abort|cancel/i)
       assert.equal(fetchSignal?.aborted, true)
     })

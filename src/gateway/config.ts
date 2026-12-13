@@ -20,7 +20,7 @@ import { API_PROVIDERS, DEFAULT_GATEWAY_PORT } from "../common/constants"
 import { messageOf } from "../common/errors"
 import { isRecord } from "../common/guards"
 import { validateProvider } from "../common/provider-validation"
-import { TwinnyProvider } from "../common/types"
+import { MoriartyProvider } from "../common/types"
 import type { SecretShieldMode } from "../extension/inference/shield"
 import { InferenceCapability } from "../extension/inference/types"
 import { TEAM_AGENT_COMMANDS, TeamAgentCommands, TeamAgentPolicy, TeamDefaults, TeamPolicy } from "../protocol/types"
@@ -182,7 +182,7 @@ export const DEFAULT_LISTEN: GatewayListen = {
   port: DEFAULT_GATEWAY_PORT
 }
 
-export const DEFAULT_TOKEN_ENV = "TWINNY_GATEWAY_TOKEN"
+export const DEFAULT_TOKEN_ENV = "MORIARTY_GATEWAY_TOKEN"
 
 /** Where keys and usage live unless the configuration says otherwise. */
 /** What the configuration may say under `policy`: what extensions enforce, plus what only the gateway enforces. */
@@ -209,7 +209,7 @@ export const policyForExtensions = (policy: GatewayPolicy | undefined): TeamPoli
   return Object.keys(shared).length ? shared : undefined
 }
 
-export const DEFAULT_DATA_DIR = path.join(os.homedir(), ".twinny", "server")
+export const DEFAULT_DATA_DIR = path.join(os.homedir(), ".moriarty", "server")
 export const DEFAULT_KEYS_FILE = path.join(DEFAULT_DATA_DIR, "keys.json")
 export const DEFAULT_LICENSE_FILE = path.join(DEFAULT_DATA_DIR, "license")
 export const DEFAULT_USAGE: GatewayUsageConfig = {
@@ -232,7 +232,7 @@ export const expandHome = (value: string): string =>
 /** Provider kinds that require Extension Host state and cannot run headlessly. */
 const UNSERVABLE_PROVIDERS: string[] = [
   API_PROVIDERS.ChatGPTPlan,
-  API_PROVIDERS.TwinnyP2P
+  API_PROVIDERS.MoriartyP2P
 ]
 
 export const isGatewayServableProvider = (kind: string) =>
@@ -860,7 +860,7 @@ export const hasTeamPool = (config: GatewayConfig): boolean =>
   Object.values(config.providers).some((provider) => provider.provider === TEAM_PROVIDER_KIND)
 
 /**
- * The `TwinnyProvider` an adapter is given for one alias and job: the
+ * The `MoriartyProvider` an adapter is given for one alias and job: the
  * backend's address, the route for the job (configured, or the adapter's
  * usual one), the backend model, and the key when the environment has one.
  */
@@ -869,7 +869,7 @@ export const providerForRoute = (
   model: GatewayModelConfig,
   capability: InferenceCapability,
   apiKey: string | undefined
-): TwinnyProvider =>
+): MoriartyProvider =>
   providerForBackend(config.providers[model.provider], model.model, capability, {
     id: `${model.alias}:${capability}`,
     label: model.alias,
@@ -897,9 +897,9 @@ export const readGatewaySecrets = (
       tokenEnv
         ? `No way in: set the ${tokenEnv} environment variable to a shared token ` +
           "(for example: openssl rand -hex 32), or create a named key with " +
-          "`twinny-server keys create <name>`."
+          "`moriarty-server keys create <name>`."
         : "No way in: auth.tokenEnv is null and there are no active keys. " +
-          "Create one with `twinny-server keys create <name>`."
+          "Create one with `moriarty-server keys create <name>`."
     )
   }
   const providerKeys: Record<string, string | undefined> = {}

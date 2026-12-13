@@ -134,7 +134,7 @@ export const resolveGitIdentity = (input: GitIdentityInput): GitIdentityAnswer =
         code: "git_identity_missing_email",
         executed: false,
         summary: "Commit refused: Moriarty Git email is missing",
-        output: `Set git.identity.email in .twinny/config.json or configure ${named}.`
+        output: `Set git.identity.email in .moriarty/config.json or configure ${named}.`
       }
     }
   }
@@ -301,7 +301,7 @@ export const resolveCommitAttribution = (input: CommitAttributionInput): GitAttr
 
   const moriarty = resolution.moriarty
   if (moriarty === undefined)
-    return { state: "refused", refusal: { code: "git_identity_missing_email", executed: false, summary: "Commit refused: Moriarty Git email is missing", output: `Set git.identity.email in .twinny/config.json or configure ${MORIARTY_EMAIL_ENVIRONMENT_VARIABLE}.` } }
+    return { state: "refused", refusal: { code: "git_identity_missing_email", executed: false, summary: "Commit refused: Moriarty Git email is missing", output: `Set git.identity.email in .moriarty/config.json or configure ${MORIARTY_EMAIL_ENVIRONMENT_VARIABLE}.` } }
   if (normal === undefined)
     return { state: "refused", refusal: { code: "git_identity_not_configured", executed: false, summary: "Commit refused: no configured Git committer identity", output: "Tagging Moriarty attribution requires `git config user.name` and `git config user.email` for the committer. Nothing was committed." } }
 

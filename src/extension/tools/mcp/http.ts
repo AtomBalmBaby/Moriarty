@@ -52,7 +52,7 @@ export class HttpMcpClient
     this._transport = new StreamableHTTPClientTransport(url, {
       requestInit: this._config.headers ? { headers: this._config.headers } : undefined
     })
-    this._client = new Client({ name: "twinny", version: "1" }, { capabilities: {} })
+    this._client = new Client({ name: "moriarty", version: "1" }, { capabilities: {} })
     const controller = new AbortController()
     const timeoutMs = this._config.timeoutMs ?? this._options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS
     const timer = setTimeout(() => controller.abort(), timeoutMs)

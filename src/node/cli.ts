@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `twinny-node`: run a Twinny node in a terminal on the machine with the GPU.
+ * `moriarty-node`: run a Moriarty node in a terminal on the machine with the GPU.
  */
 
 import path from "node:path"
@@ -11,7 +11,7 @@ import { shortKey } from "../p2p/identity"
 
 import { HELP, loadOrCreateSeed, parseArgs, TRUSTED_PEERS_FILE } from "./config"
 import { TrustStore } from "./peers"
-import { NODE_EVENT, TwinnyNode } from "./server"
+import { NODE_EVENT, MoriartyNode } from "./server"
 
 const out = (line = "") => process.stdout.write(`${line}\n`)
 const timestamp = () => new Date().toLocaleTimeString()
@@ -45,7 +45,7 @@ async function main()
 
   const seed = loadOrCreateSeed(config.dir)
   const trust = new TrustStore(path.join(config.dir, TRUSTED_PEERS_FILE))
-  const node = new TwinnyNode({
+  const node = new MoriartyNode({
     seed,
     name: config.name,
     ollamaUrl: config.ollamaUrl,
@@ -54,7 +54,7 @@ async function main()
   })
 
   out()
-  out("Twinny Node")
+  out("Moriarty Node")
   out()
   out(`Node:    ${config.name}`)
   out(`Ollama:  ${config.ollamaUrl}`)
@@ -117,7 +117,7 @@ async function main()
     out()
     out(`  ${code}`)
     out()
-    out("In VS Code: Twinny → Providers → Devices → Add device, and paste the code.")
+    out("In VS Code: Moriarty → Providers → Devices → Add device, and paste the code.")
     out()
   }
 

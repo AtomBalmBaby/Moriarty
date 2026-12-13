@@ -25,7 +25,7 @@ type Call = { id: string; name: string; arguments: string }
 
 const workspace = (files: Record<string, string>) => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-instructions-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-instructions-"))
   for (const [file, content] of Object.entries(files)) 
 {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
@@ -57,7 +57,7 @@ const read = (id: string, file: string): Call => ({ id, name: "read_file", argum
 const ask = (content: string): ChatRequest => ({
   model: "m",
   messages: [
-    { role: "system", content: "You are twinny." },
+    { role: "system", content: "You are moriarty." },
     { role: "user", content }
   ]
 })
@@ -76,7 +76,7 @@ test("the root's AGENTS.md goes into the system prompt, after the tools", async 
   const tools = workspaceTools(root)
   await drain(withTools(client, tools, { mode: "native" }).chat(ask("How do I install?")))
   const system = systemOf(requests[0])
-  assert.match(system, /^You are twinny\./, "the chat's own system prompt still comes first")
+  assert.match(system, /^You are moriarty\./, "the chat's own system prompt still comes first")
   assert.match(system, /instructions for coding agents, from AGENTS\.md[\s\S]*Use pnpm, never npm\.$/)
   assert.ok(system.indexOf("Use pnpm") > system.indexOf("You can work in the user's workspace"))
   assert.deepStrictEqual(tools.instructionFiles?.(), ["AGENTS.md"])

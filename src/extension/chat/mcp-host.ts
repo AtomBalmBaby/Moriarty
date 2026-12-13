@@ -1,5 +1,5 @@
 /**
- * The MCP servers the user set up in `twinny.chatToolsMcpServers`, kept
+ * The MCP servers the user set up in `moriarty.chatToolsMcpServers`, kept
  * running for the chat: started on the first agent reply that wants them,
  * restarted when their configuration changes, closed with the chat. Disabled
  * entries never start or expose tools. Each call is put to the user first

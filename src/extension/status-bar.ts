@@ -3,7 +3,7 @@ import { ExtensionContext, StatusBarItem, workspace } from "vscode"
 import {
   ACTIVE_FIM_PROVIDER_STORAGE_KEY
 } from "../common/constants"
-import { TwinnyProvider } from "../common/types"
+import { MoriartyProvider } from "../common/types"
 
 import { GenerationTracker } from "./generations"
 import {
@@ -42,9 +42,9 @@ const formatSyncTime = (value: string) =>
 }
 
 /**
- * Twinny's existing status item reflects FIM settings and the workspace index.
+ * Moriarty's existing status item reflects FIM settings and the workspace index.
  */
-export class TwinnyStatusBar 
+export class MoriartyStatusBar 
 {
   private readonly _subscription: { dispose(): void }
   private readonly _indexSubscription?: { dispose(): void }
@@ -145,7 +145,7 @@ export class TwinnyStatusBar
 {
     if (this._generations.state.busy) return
 
-    const config = workspace.getConfiguration("twinny")
+    const config = workspace.getConfiguration("moriarty")
     if (!config.get<boolean>("enabled", true)) 
 {
       if (this._visible) 
@@ -157,7 +157,7 @@ export class TwinnyStatusBar
     }
 
     const autoSuggest = config.get<boolean>("autoSuggestEnabled", true)
-    const provider = this._context.globalState.get<TwinnyProvider>(
+    const provider = this._context.globalState.get<MoriartyProvider>(
       ACTIVE_FIM_PROVIDER_STORAGE_KEY
     )
 

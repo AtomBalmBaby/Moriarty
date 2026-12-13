@@ -109,23 +109,23 @@ export const agentGlyphState = (input: AgentGlyphInput): AgentGlyphState =>
 }
 
 /**
- * The tool steps one agent reply may take. `twinny.chatToolsMaxSteps` accepts 4 to
+ * The tool steps one agent reply may take. `moriarty.chatToolsMaxSteps` accepts 4 to
  * 1000, so the bounds below are that setting's own range: a number the user set
  * inside it is the number the tool loop gets, and one outside it is bounded by
- * the setting's declared minimum and maximum, not by a ceiling of Twinny's own.
+ * the setting's declared minimum and maximum, not by a ceiling of Moriarty's own.
  */
 export const MIN_STEPS_SETTING = 4
 export const MAX_STEPS_SETTING = 1000
 
 export interface AgentStepLimit {
-  /** The number `twinny.chatToolsMaxSteps` holds. */
+  /** The number `moriarty.chatToolsMaxSteps` holds. */
   configured: number
   /** The number the tool loop is given, which is the same one inside the range the setting declares. */
   effective: number
 }
 
 /**
- * `twinny.chatToolsMaxSteps` as the tool loop should receive it. A value that is
+ * `moriarty.chatToolsMaxSteps` as the tool loop should receive it. A value that is
  * not a usable number keeps `fallback`, which is the setting's default; any number
  * is bounded by the declared range.
  */

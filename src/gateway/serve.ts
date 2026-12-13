@@ -1,5 +1,5 @@
 /**
- * `twinny-server serve --config <file>`: the gateway as a process.
+ * `moriarty-server serve --config <file>`: the gateway as a process.
  *
  * Loads and validates the configuration, reads the token from the
  * environment, builds the route table, listens, and prints where. SIGINT
@@ -67,9 +67,9 @@ export const EXIT_CODE = {
   data: 6
 } as const
 
-export const SERVE_HELP = `Twinny gateway — serve configured models to Twinny extensions over HTTP.
+export const SERVE_HELP = `Moriarty gateway — serve configured models to Moriarty extensions over HTTP.
 
-Usage: twinny-server serve --config <file> [options]
+Usage: moriarty-server serve --config <file> [options]
 
   -c, --config <file>   The gateway configuration (JSON). Required.
   -p, --port <number>   Listen on this port instead of the configuration's
@@ -78,13 +78,13 @@ Usage: twinny-server serve --config <file> [options]
                         key, and visitors get one-hour guest keys for VS Code
   -h, --help            Show this help
 
-The TWINNY_PORT and TWINNY_HOST environment variables do the same as --port
+The MORIARTY_PORT and MORIARTY_HOST environment variables do the same as --port
 and --host; the flags win.
 
-Clients authenticate with a named access key (\`twinny-server keys create\`)
+Clients authenticate with a named access key (\`moriarty-server keys create\`)
 or the shared token from the environment variable the configuration names
 (default ${DEFAULT_TOKEN_ENV}). Secrets are never in the file. Every
-inference request is recorded, without its content, for \`twinny-server usage\`.
+inference request is recorded, without its content, for \`moriarty-server usage\`.
 The gateway listens on ${DEFAULT_LISTEN.host}:${DEFAULT_LISTEN.port} unless
 "listen" says otherwise. Binding another interface is explicit and exposes
 the gateway to that network: put HTTPS in front of it.
@@ -166,13 +166,13 @@ export const parseServeArgs = (argv: string[]): ServeArgs | "help" =>
           break
         }
         throw new Error(
-          `Unknown option ${arg}. Try: twinny-server serve --help`
+          `Unknown option ${arg}. Try: moriarty-server serve --help`
         )
     }
   }
   if (!config)
     throw new Error(
-      "A configuration file is required: twinny-server serve --config <file>"
+      "A configuration file is required: moriarty-server serve --config <file>"
     )
   return {
     config,
@@ -275,11 +275,11 @@ export const runServe = async (
   let listen: { port?: number; host?: string }
   try 
 {
-    const envPort = io.env.TWINNY_PORT?.trim()
+    const envPort = io.env.MORIARTY_PORT?.trim()
     listen = {
       port:
-        args.port ?? (envPort ? parsePort(envPort, "TWINNY_PORT") : undefined),
-      host: args.host ?? (io.env.TWINNY_HOST?.trim() || undefined)
+        args.port ?? (envPort ? parsePort(envPort, "MORIARTY_PORT") : undefined),
+      host: args.host ?? (io.env.MORIARTY_HOST?.trim() || undefined)
     }
   }
  catch (error) 
@@ -464,7 +464,7 @@ export const runServe = async (
       : EXIT_CODE.failure
   }
 
-  io.out(`Twinny gateway ${SERVER_VERSION} listening on ${address.url}`)
+  io.out(`Moriarty gateway ${SERVER_VERSION} listening on ${address.url}`)
   for (const line of describeConfig(config)) io.out(line)
   io.out(`  health:   ${address.url}${HEALTH_PATH}`)
   io.out(

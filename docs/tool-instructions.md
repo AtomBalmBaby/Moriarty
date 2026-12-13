@@ -25,9 +25,9 @@ as executable behaviour.
 
 ## Override locations
 
-- User: `twinny.toolInstructions`, a VS Code resource setting.
-- Project: `.twinny/tool-instructions.json`, only when the workspace is trusted and
-  `twinny.toolInstructionsProjectOverridesEnabled` is enabled.
+- User: `moriarty.toolInstructions`, a VS Code resource setting.
+- Project: `.moriarty/tool-instructions.json`, only when the workspace is trusted and
+  `moriarty.toolInstructionsProjectOverridesEnabled` is enabled.
 - Provider/model: use `provider` and `model` fields in array entries.
 
 Override entries may replace `description`, `guidance`, `usage`, `examples`, individual

@@ -2,7 +2,7 @@
  * The gateway's licence: one token in one file, read like the key file.
  *
  * The file holds the token text and nothing else. It is reread when it
- * changes on disk, so `twinny-server license set` and the admin page take
+ * changes on disk, so `moriarty-server license set` and the admin page take
  * effect without a restart. An unreadable or unverifiable token is not a
  * startup error: the gateway runs on the free plan and says why.
  *

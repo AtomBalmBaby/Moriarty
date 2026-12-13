@@ -5,7 +5,7 @@
  * request, request logging, and a bounded shutdown.
  *
  *   GET /healthz            -> { status: "ok" }   (no token; says only that the listener is up)
- *   *   /twinny/v1/...      -> the protocol, token required
+ *   *   /moriarty/v1/...      -> the protocol, token required
  */
 import { randomBytes, timingSafeEqual } from "node:crypto"
 import http from "node:http"
@@ -92,7 +92,7 @@ export const HEALTH_PATH = "/healthz"
 export const METRICS_PATH = "/metrics"
 /** The admin page; the app on it signs in with an admin key. */
 export const ADMIN_PATH = GATEWAY_PAGE_PATH
-const ADMIN_API_PREFIX = "/twinny/v1/admin/"
+const ADMIN_API_PREFIX = "/moriarty/v1/admin/"
 
 export interface GatewayServerOptions {
   config: GatewayConfig
@@ -457,7 +457,7 @@ export class GatewayServer
       res.writeHead(200, {
         "Content-Type": "application/x-ndjson; charset=utf-8",
         "Content-Length": Buffer.byteLength(text),
-        "Content-Disposition": "attachment; filename=\"twinny-audit.jsonl\"",
+        "Content-Disposition": "attachment; filename=\"moriarty-audit.jsonl\"",
         "Cache-Control": "no-store"
       })
       res.end(text)
@@ -1052,7 +1052,7 @@ export class GatewayServer
 {
       const format =
         url.searchParams.get("format") === "raw" ? "raw" : "training"
-      const name = `twinny-recordings-${query.route ?? "all"}-${new Date().toISOString().slice(0, 10)}.jsonl`
+      const name = `moriarty-recordings-${query.route ?? "all"}-${new Date().toISOString().slice(0, 10)}.jsonl`
       res.writeHead(200, {
         "Content-Type": "application/x-ndjson; charset=utf-8",
         "Content-Disposition": `attachment; filename="${name}"`,
@@ -2066,7 +2066,7 @@ export class GatewayServer
       this.handleDemoInvite(req, res)
       return
     }
-    const publicPlugin = /^\/twinny\/v1\/plugins\/([a-z][a-z0-9-]{1,31})(?:\/(.*))?$/.exec(url.pathname)
+    const publicPlugin = /^\/moriarty\/v1\/plugins\/([a-z][a-z0-9-]{1,31})(?:\/(.*))?$/.exec(url.pathname)
     if (publicPlugin) 
 {
       await this.handlePublicPlugin(publicPlugin[1], (publicPlugin[2] ?? "").replace(/\/+$/, ""), url, req, res)
@@ -2116,7 +2116,7 @@ export class GatewayServer
 {
       const refusal = adminApi
         ? req.method !== "GET"
-          ? "This is the public demo, so changes are switched off. Run your own with: npx twinny-server quickstart"
+          ? "This is the public demo, so changes are switched off. Run your own with: npx moriarty-server quickstart"
           : url.pathname.startsWith(`${ADMIN_API_PREFIX}recordings`)
             ? "Recorded content is not shown in the public demo."
             : undefined
@@ -2155,7 +2155,7 @@ export class GatewayServer
     // Each request keeps the routing table it started with, even across an admin save.
     const routes = this.routes
     const policyLicensed = this._options.license?.current().features.includes("policy") === true
-    const workspaceHeader = req.headers["x-twinny-workspace"]
+    const workspaceHeader = req.headers["x-moriarty-workspace"]
     const workspace = typeof workspaceHeader === "string" ? workspaceHeader.slice(0, 200) : undefined
 
     if (!isInferenceCapability(match.route)) 
@@ -2369,4 +2369,4 @@ export class GatewayServer
 }
 
 
-export const describeProtocol = () => `twinny/v${REMOTE_PROTOCOL_VERSION}`
+export const describeProtocol = () => `moriarty/v${REMOTE_PROTOCOL_VERSION}`

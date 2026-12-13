@@ -1,6 +1,6 @@
 import { API_PROVIDERS } from "../../common/constants"
 import { logger } from "../../common/logger"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { resolveInferenceProvider } from "../inference"
 import { LOOPBACK } from "../inference/shield"
 
@@ -19,7 +19,7 @@ const LOADS_ON_DEMAND = new Set<string>([
   API_PROVIDERS.LMStudio,
   API_PROVIDERS.LlamaCpp,
   API_PROVIDERS.Oobabooga,
-  API_PROVIDERS.TwinnyP2P
+  API_PROVIDERS.MoriartyP2P
 ])
 
 /**
@@ -27,14 +27,14 @@ const LOADS_ON_DEMAND = new Set<string>([
  * only: a hosted API is always warm and bills every call. A generic
  * OpenAI-compatible server counts when it runs on this machine.
  */
-export const shouldWarm = (provider: TwinnyProvider): boolean => 
+export const shouldWarm = (provider: MoriartyProvider): boolean => 
 {
   if (LOADS_ON_DEMAND.has(provider.provider)) return true
   if (provider.provider !== API_PROVIDERS.OpenAICompatible) return false
   return LOOPBACK.test((provider.apiHostname || "localhost").trim())
 }
 
-const modelKey = (provider: TwinnyProvider) =>
+const modelKey = (provider: MoriartyProvider) =>
   `${provider.provider}|${provider.apiHostname}|${provider.apiPort}|${provider.modelName}`
 
 /**
@@ -49,16 +49,16 @@ export class ModelWarmer
   private _inFlight: string | undefined
 
   constructor(
-    private readonly _getProvider: () => TwinnyProvider | undefined,
+    private readonly _getProvider: () => MoriartyProvider | undefined,
     private readonly _keepAlive: () => string | undefined,
-    private readonly _send: (provider: TwinnyProvider, keepAlive?: string) => Promise<void> =
+    private readonly _send: (provider: MoriartyProvider, keepAlive?: string) => Promise<void> =
       sendWarmUp,
     private readonly _now: () => number = Date.now
   ) 
 {}
 
   /** A real request just went to this model; it is warm for a while. */
-  public touch(provider: TwinnyProvider) 
+  public touch(provider: MoriartyProvider) 
 {
     this._lastUse.set(modelKey(provider), this._now())
   }
@@ -93,7 +93,7 @@ export class ModelWarmer
   }
 }
 
-const sendWarmUp = async (provider: TwinnyProvider, keepAlive?: string) => 
+const sendWarmUp = async (provider: MoriartyProvider, keepAlive?: string) => 
 {
   const abort = new AbortController()
   const timeout = setTimeout(() => abort.abort(), WARM_TIMEOUT_MS)

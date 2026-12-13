@@ -9,13 +9,13 @@ import {
   normalizeProvider,
   validateProvider
 } from "../../common/provider-validation"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 
 import type { ProviderStore } from "./store"
 
-export const TWINNY_DEV_PROVIDERS_FILE = "TWINNY_DEV_PROVIDERS_FILE"
-export const TWINNY_DEV_PROVIDERS_OVERRIDE = "TWINNY_DEV_PROVIDERS_OVERRIDE"
-export const TWINNY_LIVE = "TWINNY_LIVE"
+export const MORIARTY_DEV_PROVIDERS_FILE = "MORIARTY_DEV_PROVIDERS_FILE"
+export const MORIARTY_DEV_PROVIDERS_OVERRIDE = "MORIARTY_DEV_PROVIDERS_OVERRIDE"
+export const MORIARTY_LIVE = "MORIARTY_LIVE"
 
 export const isDevelopmentHost = (context?: { extensionMode?: number } | null) => 
 {
@@ -27,8 +27,8 @@ export const isDevProviderOverrideEnabled = (
   env: NodeJS.ProcessEnv = process.env
 ): boolean => 
 {
-  const raw = env[TWINNY_DEV_PROVIDERS_OVERRIDE]
-  return raw === "1" || raw === "true" || env[TWINNY_LIVE] === "1"
+  const raw = env[MORIARTY_DEV_PROVIDERS_OVERRIDE]
+  return raw === "1" || raw === "true" || env[MORIARTY_LIVE] === "1"
 }
 
 export const shouldApplyDevelopmentProviders = (
@@ -37,10 +37,10 @@ export const shouldApplyDevelopmentProviders = (
 ): boolean => 
 {
   if (!isDevelopmentHost(context)) return false
-  return !!(env[TWINNY_DEV_PROVIDERS_FILE] || "").trim()
+  return !!(env[MORIARTY_DEV_PROVIDERS_FILE] || "").trim()
 }
 
-export const parseDevelopmentProviders = (data: string): TwinnyProvider[] => 
+export const parseDevelopmentProviders = (data: string): MoriartyProvider[] => 
 {
   const parsed = JSON.parse(data)
   const entries = Array.isArray(parsed)
@@ -52,11 +52,11 @@ export const parseDevelopmentProviders = (data: string): TwinnyProvider[] =>
   if (!entries.length) 
 {
     throw new Error(
-      "The development provider config is empty. Use the exported Twinny provider format (object keyed by id or an array of providers)."
+      "The development provider config is empty. Use the exported Moriarty provider format (object keyed by id or an array of providers)."
     )
   }
 
-  const providers: TwinnyProvider[] = []
+  const providers: MoriartyProvider[] = []
   const problems: string[] = []
   for (const entry of entries) 
 {
@@ -66,7 +66,7 @@ export const parseDevelopmentProviders = (data: string): TwinnyProvider[] =>
       continue
     }
 
-    const normalized = normalizeProvider(entry as TwinnyProvider)
+    const normalized = normalizeProvider(entry as MoriartyProvider)
     const { valid, errors } = validateProvider(normalized)
     if (!valid) 
 {
@@ -90,13 +90,13 @@ export const parseDevelopmentProviders = (data: string): TwinnyProvider[] =>
   return providers
 }
 
-export const readDevelopmentProviders = (filePath: string): TwinnyProvider[] => 
+export const readDevelopmentProviders = (filePath: string): MoriartyProvider[] => 
 {
   const resolved = resolve(filePath)
   if (!existsSync(resolved)) 
 {
     throw new Error(
-      `${TWINNY_DEV_PROVIDERS_FILE} points to a missing file: ${resolved}`
+      `${MORIARTY_DEV_PROVIDERS_FILE} points to a missing file: ${resolved}`
     )
   }
 
@@ -108,12 +108,12 @@ export const readDevelopmentProviders = (filePath: string): TwinnyProvider[] =>
  catch (error) 
 {
     throw new Error(
-      `Could not read ${TWINNY_DEV_PROVIDERS_FILE} at ${resolved}: ${messageOf(error)}`
+      `Could not read ${MORIARTY_DEV_PROVIDERS_FILE} at ${resolved}: ${messageOf(error)}`
     )
   }
 }
 
-const endpointUrl = (provider: TwinnyProvider) => 
+const endpointUrl = (provider: MoriartyProvider) => 
 {
   const hostname = provider.apiHostname || "localhost"
   const port = provider.apiPort ?? 80
@@ -124,7 +124,7 @@ const endpointUrl = (provider: TwinnyProvider) =>
 }
 
 export const isProviderReachable = async (
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   timeoutMs = 5000
 ): Promise<void> => 
 {
@@ -159,13 +159,13 @@ export const applyDevelopmentProviders = async (
 {
   if (!shouldApplyDevelopmentProviders(context, env)) return false
 
-  const file = (env[TWINNY_DEV_PROVIDERS_FILE] || "").trim()
+  const file = (env[MORIARTY_DEV_PROVIDERS_FILE] || "").trim()
   if (!file) return false
 
   const providers = readDevelopmentProviders(file).filter(
     (provider) => !store.isDeleted(provider)
   )
-  if (env.TWINNY_TEST_DETERMINISTIC !== "1") 
+  if (env.MORIARTY_TEST_DETERMINISTIC !== "1") 
 {
     for (const provider of providers) 
 {

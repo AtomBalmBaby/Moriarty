@@ -2,9 +2,9 @@
  * Invites: a link the admin sends that connects a developer without a
  * code being read out or a key pasted.
  *
- *   admin    POST /twinny/v1/admin/invites { name }      → { code, expiresAt }   (code shown once)
- *   admin    sends  vscode://rjmacarthy.twinny/join?url=<gateway>&code=<code>
- *   VS Code  POST /twinny/v1/join { code, machine }      → { key, name }         (once, no credential)
+ *   admin    POST /moriarty/v1/admin/invites { name }      → { code, expiresAt }   (code shown once)
+ *   admin    sends  vscode://vandebelt.moriarty/join?url=<gateway>&code=<code>
+ *   VS Code  POST /moriarty/v1/join { code, machine }      → { key, name }         (once, no credential)
  *
  * A code is `twi_<id>_<secret>` like a key; only the SHA-256 of the secret
  * is kept, in invites.json next to the keys file, so an invite survives a
@@ -114,7 +114,7 @@ const parseInvitesFile = (text: string, file: string): InvitesFile =>
     !Array.isArray(parsed.invites)
   ) 
 {
-    throw new Error(`${file} is not a twinny-server invites file.`)
+    throw new Error(`${file} is not a moriarty-server invites file.`)
   }
   const invites: InviteRecord[] = []
   for (const entry of parsed.invites) 

@@ -32,7 +32,7 @@ Recovery adjustments are temporary. Temperature and reasoning-budget overrides a
 
 ## Configuration
 
-Registered `twinny.repetition.*` controls cover master enablement, detector families, sensitivity, similarity and occurrence thresholds, automatic recovery, recovery instruction, consecutive attempt bounds, and optional temporary temperature/reasoning-budget adjustments.
+Registered `moriarty.repetition.*` controls cover master enablement, detector families, sensitivity, similarity and occurrence thresholds, automatic recovery, recovery instruction, consecutive attempt bounds, and optional temporary temperature/reasoning-budget adjustments.
 
 ## Verification
 

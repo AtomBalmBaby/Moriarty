@@ -59,10 +59,10 @@ const provider = {
 
 const ALL_QUESTIONS = [
   ["Which file defines the ModelWarmer class?", /completion\/warm-up\.ts/],
-  ["What is the default value of the twinny.reviewMaxDiffChars setting?", /16[,.]?000/],
+  ["What is the default value of the moriarty.reviewMaxDiffChars setting?", /16[,.]?000/],
   ["Which function applies the secret shield to an inference client?", /shieldClient/],
   ["How long does a streamed JSON request in the inference adapters wait for the server before timing out?", /\b60\s*(s\b|sec|seconds)|60[,_]?000/],
-  ["Which command is bound to ctrl+i?", /twinny\.edit\b/],
+  ["Which command is bound to ctrl+i?", /moriarty\.edit\b/],
   ["What do gateway invite codes start with?", /twi_/],
   ["How often does ModelWarmer re-warm the model?", /\b4\s*min|240\s*(s\b|sec)|240[,_]?000|4 \* 60/],
   ["Which function turns anything a provider throws into an InferenceError?", /toInferenceError/],
@@ -74,7 +74,7 @@ const limit = Number(flag("limit", String(ALL_QUESTIONS.length)))
 const QUESTIONS = ALL_QUESTIONS.slice(0, limit)
 
 const SYSTEM =
-  "You are twinny, a coding assistant in the user's editor. The user's workspace is the twinny VS Code extension. Answer briefly and precisely."
+  "You are moriarty, a coding assistant in the user's editor. The user's workspace is the moriarty VS Code extension. Answer briefly and precisely."
 
 const ask = async (question, mode, workspace = target, edits = undefined, commands = undefined) => {
   const steps = []
@@ -179,9 +179,9 @@ const EDIT_TASKS = [
     }
   },
   {
-    ask: "Change the default of the twinny.reviewMaxDiffChars setting to 20000.",
+    ask: "Change the default of the moriarty.reviewMaxDiffChars setting to 20000.",
     file: "package.json",
-    expect: /"twinny\.reviewMaxDiffChars": \{[^}]*"default": 20000/,
+    expect: /"moriarty\.reviewMaxDiffChars": \{[^}]*"default": 20000/,
     json: true
   },
   {
@@ -220,7 +220,7 @@ const EDIT_TASKS = [
 
 /** A worktree of HEAD to edit, with the real node_modules for type-checking. */
 const makeTree = () => {
-  const tree = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-edit-eval-"))
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-edit-eval-"))
   fs.rmSync(tree, { recursive: true })
   execFileSync("git", ["worktree", "add", "--detach", "-q", tree, "HEAD"], { cwd: root })
   fs.symlinkSync(path.join(root, "node_modules"), path.join(tree, "node_modules"))
@@ -232,7 +232,7 @@ const resetTree = (tree) => {
   execFileSync("git", ["clean", "-fdq", "-e", "node_modules"], { cwd: tree })
 }
 
-/** Edits as the editor takes them with `twinny.chatToolsEdits` set to `apply`: written straight away. */
+/** Edits as the editor takes them with `moriarty.chatToolsEdits` set to `apply`: written straight away. */
 const applyingSink = (log) => ({
   mode: "apply",
   async edit(file, replacement) {

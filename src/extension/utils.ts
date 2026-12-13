@@ -19,7 +19,7 @@ import {
   FIM_MAX_SUFFIX_CHARS,
   knownErrorMessages,
   NORMALIZE_REGEX,
-  TWINNY
+  MORIARTY
 } from "../common/constants"
 import { supportedLanguages } from "../common/languages"
 import { LanguageType, PrefixSuffix, Theme } from "../common/types"
@@ -237,9 +237,9 @@ export const getCurrentWorkspacePath = (): string | undefined =>
 
 export const getTerminal = async (): Promise<Terminal | undefined> => 
 {
-  const twinnyTerminal = window.terminals.find((t) => t.name === TWINNY)
-  if (twinnyTerminal) return twinnyTerminal
-  const terminal = window.createTerminal({ name: TWINNY })
+  const moriartyTerminal = window.terminals.find((t) => t.name === MORIARTY)
+  if (moriartyTerminal) return moriartyTerminal
+  const terminal = window.createTerminal({ name: MORIARTY })
   terminal.show()
   return terminal
 }
@@ -262,7 +262,7 @@ export const updateLoadingMessage = (
   message: string
 ) => 
 {
-  bridge?.emit(EVENT_NAME.twinnySendLoader, message)
+  bridge?.emit(EVENT_NAME.moriartySendLoader, message)
 }
 
 export function getNonce() 
@@ -311,7 +311,7 @@ export async function getAllFilePaths(dirPath: string): Promise<string[]>
   if (!dirPath) return []
 
   const rootPath = workspace.workspaceFolders?.[0]?.uri.fsPath || ""
-  const config = workspace.getConfiguration("twinny")
+  const config = workspace.getConfiguration("moriarty")
   const submodules = readGitSubmodulesFile()
 
   const ig = ignore()
@@ -410,7 +410,7 @@ export function notifyKnownErrors(error: Error)
 {
     vscode.window
       .showInformationMessage(
-        "Besides Twinny, there may be other AI extensions being enabled (such as Fitten Code) that are affecting the behavior of the fetch API or ReadableStream used in the Twinny plugin. We recommend that you disable that AI plugin for the smooth use of Twinny",
+        "Besides Moriarty, there may be other AI extensions being enabled (such as Fitten Code) that are affecting the behavior of the fetch API or ReadableStream used in the Moriarty plugin. We recommend that you disable that AI plugin for the smooth use of Moriarty",
         "View extensions",
         "Restart Visual Studio Code (after disabling related extensions)"
       )

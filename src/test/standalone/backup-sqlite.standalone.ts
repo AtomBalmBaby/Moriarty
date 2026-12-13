@@ -15,7 +15,7 @@ import { newRecordingId, RecordingRecord, sqliteAvailable, SqliteRecordingStore 
 
 const layout = (name: string): GatewayPaths => 
 {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), `twinny-backup-sqlite-${name}-`))
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), `moriarty-backup-sqlite-${name}-`))
   return {
     dataDir,
     keysFile: path.join(dataDir, "keys.json"),

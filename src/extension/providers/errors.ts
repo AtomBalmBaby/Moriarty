@@ -41,7 +41,7 @@ export const describeProviderError = (
 
   let summary: string
 
-  if (provider.provider === "twinny-p2p" && /\b(50[234])\b|twinny node|device/i.test(raw)) 
+  if (provider.provider === "moriarty-p2p" && /\b(50[234])\b|moriarty node|device/i.test(raw)) 
 {
     // The local gateway already wrote a sentence about the device; the
     // usual "check the hostname" advice would point at the wrong thing.
@@ -78,7 +78,7 @@ export const describeProviderError = (
       break
     case "authentication":
       summary =
-        provider.provider === "twinny-remote"
+        provider.provider === "moriarty-remote"
           ? `${name} refused the request: ${raw.replace(/^The gateway responded with status \d+:?\s*/i, "")} ` +
             "Enter a current gateway key on the provider."
           : provider.provider === API_PROVIDERS.ChatGPTPlan

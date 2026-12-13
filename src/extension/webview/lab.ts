@@ -49,28 +49,28 @@ export class UiLabProvider
 
     this._panel.webview.html = this.getHtml(this._panel.webview)
     this._bridge = new ExtensionBridge(this._panel.webview)
-    this._bridge.handle(EVENT_NAME.twinnyUiLabReady, () => liveObservationHub.snapshot())
-    this._bridge.handle(EVENT_NAME.twinnyUiLabGetUnfiltered, () =>
+    this._bridge.handle(EVENT_NAME.moriartyUiLabReady, () => liveObservationHub.snapshot())
+    this._bridge.handle(EVENT_NAME.moriartyUiLabGetUnfiltered, () =>
       liveObservationHub.unfilteredSnapshot()
     )
-    this._bridge.handle(EVENT_NAME.twinnyUiLabSetObservationFilter, (config) => 
+    this._bridge.handle(EVENT_NAME.moriartyUiLabSetObservationFilter, (config) => 
 {
       liveObservationHub.setFilterConfig(config)
     })
-    this._bridge.handle(EVENT_NAME.twinnyUiLabGetObservationMetrics, () =>
+    this._bridge.handle(EVENT_NAME.moriartyUiLabGetObservationMetrics, () =>
       liveObservationHub.metrics()
     )
-    this._bridge.handle(EVENT_NAME.twinnyUiLabGetHistory, () => this.getHistorySummaries())
-    this._bridge.handle(EVENT_NAME.twinnyUiLabGetHistoryConversation, (id) =>
+    this._bridge.handle(EVENT_NAME.moriartyUiLabGetHistory, () => this.getHistorySummaries())
+    this._bridge.handle(EVENT_NAME.moriartyUiLabGetHistoryConversation, (id) =>
       this.getHistoryConversation(id)
     )
-    this._bridge.handle(EVENT_NAME.twinnyUiLabGetReplayFixtures, () =>
+    this._bridge.handle(EVENT_NAME.moriartyUiLabGetReplayFixtures, () =>
       liveObservationHub.replayFixtureSummaries()
     )
-    this._bridge.handle(EVENT_NAME.twinnyUiLabGetReplayFixture, (id) =>
+    this._bridge.handle(EVENT_NAME.moriartyUiLabGetReplayFixture, (id) =>
       liveObservationHub.replayFixtureById(id)
     )
-    this._bridge.handle(EVENT_NAME.twinnyUiLabExportRecording, async () => 
+    this._bridge.handle(EVENT_NAME.moriartyUiLabExportRecording, async () => 
 {
       const packageValue = liveObservationHub.exportRecording()
       const fileUri = await vscode.window.showSaveDialog({
@@ -96,7 +96,7 @@ export class UiLabProvider
         )
       }
     })
-    this._bridge.handle(EVENT_NAME.twinnyUiLabCopyRecording, async () => 
+    this._bridge.handle(EVENT_NAME.moriartyUiLabCopyRecording, async () => 
 {
       const packageValue = liveObservationHub.exportRecording()
       try 
@@ -114,7 +114,7 @@ export class UiLabProvider
         return { copied: false, eventCount: packageValue.events.length, error: message }
       }
     })
-    this._bridge.handle(EVENT_NAME.twinnyUiLabImportRecording, async () => 
+    this._bridge.handle(EVENT_NAME.moriartyUiLabImportRecording, async () => 
 {
       const debugImport = vscode.workspace
         .getConfiguration("moriarty")

@@ -10,7 +10,7 @@ export const OPEN_AI_COMPATIBLE_PROVIDERS = {
   OpenAICompatible: "openai-compatible",
   Qvac: "qvac",
   /** Another machine's Ollama, reached over an encrypted peer-to-peer link. */
-  TwinnyP2P: "twinny-p2p"
+  MoriartyP2P: "moriarty-p2p"
 }
 
 export const API_PROVIDERS = {
@@ -24,8 +24,8 @@ export const API_PROVIDERS = {
   Cohere: "cohere",
   Perplexity: "perplexity",
   Gemini: "gemini",
-  /** A standalone Twinny gateway, reached over the Twinny remote protocol. */
-  TwinnyRemote: "twinny-remote",
+  /** A standalone Moriarty gateway, reached over the Moriarty remote protocol. */
+  MoriartyRemote: "moriarty-remote",
   ...OPEN_AI_COMPATIBLE_PROVIDERS
 }
 
@@ -54,8 +54,8 @@ export const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   [API_PROVIDERS.OpenWebUI]: "Open WebUI",
   [API_PROVIDERS.Perplexity]: "Perplexity",
   [API_PROVIDERS.Qvac]: "QVAC",
-  [API_PROVIDERS.TwinnyP2P]: "twinny device (P2P)",
-  [API_PROVIDERS.TwinnyRemote]: "twinny gateway"
+  [API_PROVIDERS.MoriartyP2P]: "moriarty device (P2P)",
+  [API_PROVIDERS.MoriartyRemote]: "moriarty gateway"
 }
 
 /**

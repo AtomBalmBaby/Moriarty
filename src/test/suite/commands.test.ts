@@ -4,14 +4,14 @@ import * as vscode from "vscode"
 /**
  * Every command the manifest contributes must be registered once the
  * extension is active. One that is not still shows in the command palette
- * and fails with "command not found" (twinny.templates did until 4.3.5).
+ * and fails with "command not found" (moriarty.templates did until 4.3.5).
  */
 suite("Commands", () => 
 {
   test("every contributed command is registered", async function () 
 {
     this.timeout(30_000)
-    const extension = vscode.extensions.getExtension("rjmacarthy.twinny")
+    const extension = vscode.extensions.getExtension("vandebelt.moriarty")
     assert.ok(extension, "the extension under test is loaded")
     await extension.activate()
 

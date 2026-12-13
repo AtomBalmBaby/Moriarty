@@ -32,8 +32,8 @@ import { UsagePage } from "./usage"
 type Period = "24h" | "7d" | "30d"
 type AdminView = "overview" | "usage" | "people" | "policy" | "recordings" | "audit" | "models" | "plan" | "plugins" | `plugin:${string}`
 const PERIODS: Period[] = ["24h", "7d", "30d"]
-const STORAGE_KEY = "twinny-server.admin-key"
-const VIEW_KEY = "twinny-server.admin-view"
+const STORAGE_KEY = "moriarty-server.admin-key"
+const VIEW_KEY = "moriarty-server.admin-view"
 /** A demo gateway marks the page; it then opens as the read-only visitor. */
 const DEMO = document.documentElement.dataset.demo === "1"
 const DEMO_KEY = "demo"
@@ -98,7 +98,7 @@ const DemoBar = () =>
     setBusy(true)
     try 
 {
-      const made = await api<GuestInvite>("/twinny/v1/demo/invite", DEMO_KEY, { method: "POST" })
+      const made = await api<GuestInvite>("/moriarty/v1/demo/invite", DEMO_KEY, { method: "POST" })
       setInvite(made)
       setError(undefined)
       window.location.href = inviteLink(window.location.origin, made.code)
@@ -115,7 +115,7 @@ const DemoBar = () =>
   return (
     <div className="demo-bar">
       <span>
-        <b>Live demo.</b> A real twinny-server with real models behind it. You are looking at the admin page read-only: changes are switched off.
+        <b>Live demo.</b> A real moriarty-server with real models behind it. You are looking at the admin page read-only: changes are switched off.
       </span>
       <span className="spacer" />
       {invite ? (
@@ -123,7 +123,7 @@ const DemoBar = () =>
           VS Code should be opening as <b>{invite.name}</b>, a guest for {fmt(invite.guestMinutes)} minutes. <a href={inviteLink(window.location.origin, invite.code)}>Open again</a>
         </span>
       ) : (
-        <button className="primary" onClick={() => void ask()} disabled={busy} title="Needs the Twinny extension installed in VS Code">
+        <button className="primary" onClick={() => void ask()} disabled={busy} title="Needs the Moriarty extension installed in VS Code">
           {busy ? "…" : "Try it in VS Code"}
         </button>
       )}
@@ -137,7 +137,7 @@ const SigningIn = () => (
   <main className="signin">
     <section className="card">
       <h1>
-        twinny<span>-server</span>
+        moriarty<span>-server</span>
       </h1>
       <p className="muted">Signing you in…</p>
     </section>
@@ -156,7 +156,7 @@ const SignIn = ({ onKey, error }: { onKey: (key: string) => void; error?: string
     <main className="signin">
       <section className="card">
         <h1>
-          twinny<span>-server</span>
+          moriarty<span>-server</span>
         </h1>
         <p>Sign in with your gateway key.</p>
         <form onSubmit={submit}>
@@ -167,10 +167,10 @@ const SignIn = ({ onKey, error }: { onKey: (key: string) => void; error?: string
         </form>
         {error && <div className="error">{error}</div>}
         <div className="hint">
-          Connected to this gateway in VS Code? Open it from there and you are signed in without a key: <b>Providers → Your team&apos;s plugins → Open</b>, or <b>Twinny - Open your team&apos;s plugins</b> from the command palette.
+          Connected to this gateway in VS Code? Open it from there and you are signed in without a key: <b>Providers → Your team&apos;s plugins → Open</b>, or <b>Moriarty - Open your team&apos;s plugins</b> from the command palette.
         </div>
         <div className="hint">
-          An admin key opens everything; make one on the server with <code>twinny-server keys create you --admin</code>. A developer&apos;s key opens the plugins an admin shared with them. The key stays in this tab.
+          An admin key opens everything; make one on the server with <code>moriarty-server keys create you --admin</code>. A developer&apos;s key opens the plugins an admin shared with them. The key stays in this tab.
         </div>
         {DEMO && (
           <div className="hint">
@@ -316,7 +316,7 @@ const App = () =>
 {
     if (!key) return
     let cancelled = false
-    api<RemoteIdentity>("/twinny/v1/whoami", key)
+    api<RemoteIdentity>("/moriarty/v1/whoami", key)
       .then((identity) => 
 {
         if (cancelled) return
@@ -356,11 +356,11 @@ const App = () =>
     try 
 {
       const [status, usage, keys, store] = await Promise.all([
-        api<RemoteStatus>("/twinny/v1/status", key),
-        api<UsageSummary>(`/twinny/v1/admin/usage?since=${period}`, key),
-        api<KeysResponse>("/twinny/v1/admin/keys", key),
+        api<RemoteStatus>("/moriarty/v1/status", key),
+        api<UsageSummary>(`/moriarty/v1/admin/usage?since=${period}`, key),
+        api<KeysResponse>("/moriarty/v1/admin/keys", key),
         // An older gateway has no plugins; the store is then empty.
-        api<{ plugins: PluginSummary[]; licensed: boolean }>("/twinny/v1/admin/plugins", key).catch(() => ({ plugins: [] as PluginSummary[], licensed: false }))
+        api<{ plugins: PluginSummary[]; licensed: boolean }>("/moriarty/v1/admin/plugins", key).catch(() => ({ plugins: [] as PluginSummary[], licensed: false }))
       ])
       setData({ status, usage, keys, plugins: store.plugins, pluginsLicensed: store.licensed })
       setRefreshedAt(Date.now())
@@ -402,7 +402,7 @@ const App = () =>
     async (name: string, admin: boolean, readOnly = false) => 
 {
       if (!key) throw new Error("Not signed in.")
-      const created = await api<CreatedKey>("/twinny/v1/admin/keys", key, { method: "POST", body: { name, admin, ...(readOnly ? { readOnly: true } : {}) } })
+      const created = await api<CreatedKey>("/moriarty/v1/admin/keys", key, { method: "POST", body: { name, admin, ...(readOnly ? { readOnly: true } : {}) } })
       await load()
       return created
     },
@@ -413,7 +413,7 @@ const App = () =>
     async (id: string) => 
 {
       if (!key) throw new Error("Not signed in.")
-      await api(`/twinny/v1/admin/keys/${id}/revoke`, key, { method: "POST" })
+      await api(`/moriarty/v1/admin/keys/${id}/revoke`, key, { method: "POST" })
       await load()
     },
     [key, load]
@@ -423,7 +423,7 @@ const App = () =>
     async (token: string) => 
 {
       if (!key) throw new Error("Not signed in.")
-      await api("/twinny/v1/admin/license", key, { method: "PUT", body: { token } })
+      await api("/moriarty/v1/admin/license", key, { method: "PUT", body: { token } })
       await load()
     },
     [key, load]
@@ -433,7 +433,7 @@ const App = () =>
     async (id: string, enabled: boolean) => 
 {
       if (!key) throw new Error("Not signed in.")
-      await api(`/twinny/v1/admin/plugins/${id}/${enabled ? "enable" : "disable"}`, key, { method: "POST" })
+      await api(`/moriarty/v1/admin/plugins/${id}/${enabled ? "enable" : "disable"}`, key, { method: "POST" })
       await load()
     },
     [key, load]
@@ -443,7 +443,7 @@ const App = () =>
     async (id: string, access: PluginAccess) => 
 {
       if (!key) throw new Error("Not signed in.")
-      await api(`/twinny/v1/admin/plugins/${id}/access`, key, { method: "PUT", body: access })
+      await api(`/moriarty/v1/admin/plugins/${id}/access`, key, { method: "PUT", body: access })
       await load()
     },
     [key, load]
@@ -461,7 +461,7 @@ const App = () =>
   const removeLicense = useCallback(async () => 
 {
     if (!key) throw new Error("Not signed in.")
-    await api("/twinny/v1/admin/license", key, { method: "DELETE" })
+    await api("/moriarty/v1/admin/license", key, { method: "DELETE" })
     await load()
   }, [key, load])
 
@@ -498,7 +498,7 @@ const App = () =>
     <div className="app">
       <header className="top">
         <h1>
-          twinny<span>-server</span>
+          moriarty<span>-server</span>
         </h1>
         {data && (
           <button type="button" className={`pill ${down.length ? "bad" : "ok"}`} onClick={() => setView("overview")} title="Live backend checks; open the overview">

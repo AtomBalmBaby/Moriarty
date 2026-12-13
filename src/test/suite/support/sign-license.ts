@@ -1,6 +1,6 @@
 /**
  * Signing licence tokens for tests, with a key made on the spot. The
- * real issuer lives in the private twinny-licence repository; this is
+ * real issuer lives in the private moriarty-licence repository; this is
  * only what a test needs to produce a token the gateway will accept.
  */
 import { generateKeyPairSync, sign } from "crypto"

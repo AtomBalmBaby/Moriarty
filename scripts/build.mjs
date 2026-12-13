@@ -57,8 +57,8 @@ const lanceGlibcCheck = {
     bundle: true,
     entryPoints: ["src/index.ts", "src/extension/embeddings/rerank-worker.ts"],
     define: {
-      __TWINNY_BUILD_REVISION__: JSON.stringify(gitRevision),
-      __TWINNY_PACKAGE_VERSION__: JSON.stringify(rootPackage.version)
+      __MORIARTY_BUILD_REVISION__: JSON.stringify(gitRevision),
+      __MORIARTY_PACKAGE_VERSION__: JSON.stringify(rootPackage.version)
     },
     external: [
       "vscode",
@@ -119,9 +119,9 @@ const lanceGlibcCheck = {
     }
 
   // The gateway as an npm package: one file, no runtime dependencies, so
-  // `npx twinny-server` needs nothing but Node. Version follows the root.
+  // `npx moriarty-server` needs nothing but Node. Version follows the root.
   const rootVersion = JSON.parse(fs.readFileSync("package.json", "utf8")).version
-  const serverPackageFile = "packages/twinny-server/package.json"
+  const serverPackageFile = "packages/moriarty-server/package.json"
   const serverPackage = JSON.parse(fs.readFileSync(serverPackageFile, "utf8"))
   if (serverPackage.version !== rootVersion) {
     serverPackage.version = rootVersion
@@ -148,7 +148,7 @@ const lanceGlibcCheck = {
     entryPoints: ["src/gateway/cli.ts"],
     external: ["vscode"],
     format: "cjs",
-    outfile: "packages/twinny-server/cli.js",
+    outfile: "packages/moriarty-server/cli.js",
     platform: "node",
     target: "node18",
     sourcemap: false,
@@ -165,9 +165,9 @@ const lanceGlibcCheck = {
       ].join("\n")
     },
     define: {
-      __TWINNY_SERVER_VERSION__: JSON.stringify(rootVersion),
-      __TWINNY_ADMIN_JS__: JSON.stringify(adminJs),
-      __TWINNY_ADMIN_CSS__: JSON.stringify(adminCss)
+      __MORIARTY_SERVER_VERSION__: JSON.stringify(rootVersion),
+      __MORIARTY_ADMIN_JS__: JSON.stringify(adminJs),
+      __MORIARTY_ADMIN_CSS__: JSON.stringify(adminCss)
     },
     logOverride: { "equals-negative-zero": "silent" }
   }

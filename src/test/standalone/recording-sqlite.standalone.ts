@@ -30,7 +30,7 @@ const record = (over: Partial<RecordingRecord> = {}): RecordingRecord => ({
 
 test("sqlite store: append, list, page, filter, search, get, count, each, keys, prune", { skip: !sqliteAvailable() && "node:sqlite not available" }, () => 
 {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-sqlite-"))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-sqlite-"))
   const store = openRecordingStore("auto", dir)
   assert.strictEqual(store.kind, "sqlite")
   assert.ok(store instanceof SqliteRecordingStore)
@@ -95,7 +95,7 @@ test("sqlite store: append, list, page, filter, search, get, count, each, keys, 
 
 test("sqlite store: chat records carry their conversation's thread, old rows get one on open", { skip: !sqliteAvailable() && "node:sqlite not available" }, () => 
 {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-sqlite-thread-"))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-sqlite-thread-"))
   const opener = { role: "user", content: "fix the build" }
   const steps = [
     { messages: [{ role: "system", content: "s" }, opener] },

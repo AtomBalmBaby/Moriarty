@@ -1,6 +1,6 @@
 /**
  * End-to-end check of the real CompletionProvider against a local Ollama.
- * Skipped unless TWINNY_LIVE=1 so CI and offline runs are unaffected.
+ * Skipped unless MORIARTY_LIVE=1 so CI and offline runs are unaffected.
  */
 import * as assert from "assert"
 import * as vscode from "vscode"
@@ -11,7 +11,7 @@ import { CompletionProvider } from "../../extension/completion/provider"
 import { GenerationTracker } from "../../extension/generations"
 import { TemplateProvider } from "../../extension/templates/provider"
 
-const LIVE = process.env.TWINNY_LIVE === "1"
+const LIVE = process.env.MORIARTY_LIVE === "1"
 
 const fimProvider = {
   apiHostname: "localhost",
@@ -21,7 +21,7 @@ const fimProvider = {
   fimTemplate: "automatic",
   label: "Ollama FIM",
   id: "live",
-  modelName: process.env.TWINNY_LIVE_MODEL || "codellama:7b-code",
+  modelName: process.env.MORIARTY_LIVE_MODEL || "codellama:7b-code",
   provider: "ollama",
   type: "fim"
 }

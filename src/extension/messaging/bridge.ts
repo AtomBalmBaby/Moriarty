@@ -35,7 +35,7 @@ type ErasedHandler = (payload: never) => unknown
  *
  * A handler simply returns its result:
  *
- *   bridge.handle(EVENT_NAME.twinnySendTheme, () => getTheme())
+ *   bridge.handle(EVENT_NAME.moriartySendTheme, () => getTheme())
  *
  * If the caller used `request()` the value is routed back to that exact call;
  * otherwise it is broadcast on the same channel, which is what the
@@ -56,7 +56,7 @@ export class ExtensionBridge implements Disposable
       void this._dispatch(message)
     })
     const interval = workspace
-      .getConfiguration("twinny")
+      .getConfiguration("moriarty")
       .get<number>("debug.memoryPayloadIntervalMs", 30_000)
     this._payloadTimer = setInterval(() => this.reportPayloadDiagnostics(), Math.max(1_000, interval))
     const payloadTimer = this._payloadTimer as ReturnType<typeof setInterval> & { unref?: () => void }
@@ -116,7 +116,7 @@ export class ExtensionBridge implements Disposable
     data?: ServerPayloadOf<K>
   ): void 
 {
-    const configuration = workspace.getConfiguration("twinny")
+    const configuration = workspace.getConfiguration("moriarty")
     const webviewDebugEnabled = configuration.get<boolean>("debug.webview", false)
     const aggregateEnabled = webviewDebugEnabled && configuration.get<boolean>("debug.memoryPayloads", false)
     const traceEnabled = webviewDebugEnabled && configuration.get<boolean>("debug.memoryPayloadTrace", false)
@@ -154,7 +154,7 @@ export class ExtensionBridge implements Disposable
   private reportPayloadDiagnostics(): void 
 {
     if (this._disposed) return
-    const configuration = workspace.getConfiguration("twinny")
+    const configuration = workspace.getConfiguration("moriarty")
     if (!configuration.get<boolean>("debug.webview", false)) return
     if (!configuration.get<boolean>("debug.memoryPayloads", false)) return
     const snapshot = this._payloadDiagnostics.snapshot()

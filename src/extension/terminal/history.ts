@@ -111,4 +111,4 @@ export class TerminalHistory implements Disposable
 }
 
 export const NO_TERMINAL_OUTPUT =
-  "Twinny has not seen a terminal command finish yet. Run one in the integrated terminal first (shell integration must be on)."
+  "Moriarty has not seen a terminal command finish yet. Run one in the integrated terminal first (shell integration must be on)."

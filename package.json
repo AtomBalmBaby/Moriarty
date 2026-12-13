@@ -1,8 +1,8 @@
 {
-  "name": "twinny",
-  "displayName": "Moriarty - AI Code Completion and Chat",
+  "name": "moriarty",
+  "displayName": "Moriarty",
   "description": "AI code completion, chat, inline edit and code review on models you run. Private, open source, one gateway for the whole team.",
-  "version": "4.3.18",
+  "version": "0.1.0",
   "icon": "assets/icon.png",
   "keywords": [
     "code-inference",
@@ -11,7 +11,7 @@
     "localhost",
     "no-leaks",
     "private",
-    "twinny",
+    "moriarty",
     "ai",
     "ollama",
     "llama",
@@ -27,15 +27,15 @@
     "vscode-extension"
   ],
   "repository": {
-    "url": "https://github.com/twinnydotdev/twinny"
+    "url": "https://github.com/AtomBalmBaby/moriarty"
   },
   "license": "MIT",
-  "publisher": "rjmacarthy",
+  "publisher": "vandebelt",
   "engines": {
     "vscode": "^1.95.0"
   },
   "bugs": {
-    "url": "https://github.com/twinnydotdev/twinny/issues"
+    "url": "https://github.com/AtomBalmBaby/moriarty/issues"
   },
   "categories": [
     "Programming Languages",
@@ -52,53 +52,53 @@
   "activationEvents": [
     "onStartupFinished",
     "onUri",
-    "onView:twinny.sidebar",
-    "onCommand:twinny.addTests",
-    "onCommand:twinny.addTypes",
-    "onCommand:twinny.conversationHistory",
-    "onCommand:twinny.disable",
-    "onCommand:twinny.edit",
-    "onCommand:twinny.acceptEdit",
-    "onCommand:twinny.rejectEdit",
-    "onCommand:twinny.applyCode",
-    "onCommand:twinny.chatFileEdit",
-    "onCommand:twinny.chatFileCreate",
-    "onCommand:twinny.embeddings",
-    "onCommand:twinny.enable",
-    "onCommand:twinny.review",
-    "onCommand:twinny.explain",
-    "onCommand:twinny.sidebar.focus",
-    "onCommand:twinny.generateDocs",
-    "onCommand:twinny.generateCommitMessage",
-    "onCommand:twinny.hideBackButton",
-    "onCommand:twinny.manageProviders",
-    "onCommand:twinny.manageTemplates",
-    "onCommand:twinny.newConversation",
-    "onCommand:twinny.exportConversation",
-    "onCommand:twinny.copyEntireChat",
-    "onCommand:twinny.saveEntireChat",
-    "onCommand:twinny.showShortcuts",
-    "onCommand:twinny.forgetAlwaysRunCommands",
-    "onCommand:twinny.revokeFileAccess",
-    "onCommand:twinny.recoverEditOperations",
-    "onCommand:twinny.openPanelChat",
-    "onCommand:twinny.openUiLab",
-    "onCommand:twinny.openChat",
-    "onCommand:twinny.openTeamPlugins",
-    "onCommand:twinny.refactor",
-    "onCommand:twinny.settings",
-    "onCommand:twinny.setUpTeam",
-    "onCommand:twinny.statusBarMenu",
-    "onCommand:twinny.stopGeneration",
-    "onCommand:twinny.templateCompletion",
-    "onCommand:twinny.templates",
-    "onCommand:twinny.addFileToContext",
-    "onCommand:twinny.getContextFiles",
-    "onCommand:twinny.addSelectionToContext",
-    "onCommand:twinny.shareOllama",
-    "onCommand:twinny.terminalCommand",
-    "onCommand:twinny.fixTerminalError",
-    "onCommand:twinny.showLogs"
+    "onView:moriarty.sidebar",
+    "onCommand:moriarty.addTests",
+    "onCommand:moriarty.addTypes",
+    "onCommand:moriarty.conversationHistory",
+    "onCommand:moriarty.disable",
+    "onCommand:moriarty.edit",
+    "onCommand:moriarty.acceptEdit",
+    "onCommand:moriarty.rejectEdit",
+    "onCommand:moriarty.applyCode",
+    "onCommand:moriarty.chatFileEdit",
+    "onCommand:moriarty.chatFileCreate",
+    "onCommand:moriarty.embeddings",
+    "onCommand:moriarty.enable",
+    "onCommand:moriarty.review",
+    "onCommand:moriarty.explain",
+    "onCommand:moriarty.sidebar.focus",
+    "onCommand:moriarty.generateDocs",
+    "onCommand:moriarty.generateCommitMessage",
+    "onCommand:moriarty.hideBackButton",
+    "onCommand:moriarty.manageProviders",
+    "onCommand:moriarty.manageTemplates",
+    "onCommand:moriarty.newConversation",
+    "onCommand:moriarty.exportConversation",
+    "onCommand:moriarty.copyEntireChat",
+    "onCommand:moriarty.saveEntireChat",
+    "onCommand:moriarty.showShortcuts",
+    "onCommand:moriarty.forgetAlwaysRunCommands",
+    "onCommand:moriarty.revokeFileAccess",
+    "onCommand:moriarty.recoverEditOperations",
+    "onCommand:moriarty.openPanelChat",
+    "onCommand:moriarty.openUiLab",
+    "onCommand:moriarty.openChat",
+    "onCommand:moriarty.openTeamPlugins",
+    "onCommand:moriarty.refactor",
+    "onCommand:moriarty.settings",
+    "onCommand:moriarty.setUpTeam",
+    "onCommand:moriarty.statusBarMenu",
+    "onCommand:moriarty.stopGeneration",
+    "onCommand:moriarty.templateCompletion",
+    "onCommand:moriarty.templates",
+    "onCommand:moriarty.addFileToContext",
+    "onCommand:moriarty.getContextFiles",
+    "onCommand:moriarty.addSelectionToContext",
+    "onCommand:moriarty.shareOllama",
+    "onCommand:moriarty.terminalCommand",
+    "onCommand:moriarty.fixTerminalError",
+    "onCommand:moriarty.showLogs"
   ],
   "author": {
     "name": "rjmacarthy"
@@ -107,344 +107,344 @@
   "browser": "./out/index.js",
   "enabledApiProposals": ["browser"],
   "bin": {
-    "twinny-node": "./out/node/cli.js"
+    "moriarty-node": "./out/node/cli.js"
   },
   "contributes": {
     "menus": {
       "editor/context": [
         {
           "when": "editorTextFocus",
-          "command": "twinny.explain"
+          "command": "moriarty.explain"
         },
         {
           "when": "editorTextFocus",
-          "command": "twinny.refactor"
+          "command": "moriarty.refactor"
         },
         {
           "when": "editorTextFocus && !editorReadonly",
-          "command": "twinny.edit"
+          "command": "moriarty.edit"
         },
         {
           "when": "editorTextFocus",
-          "command": "twinny.addTypes"
+          "command": "moriarty.addTypes"
         },
         {
           "when": "editorTextFocus",
-          "command": "twinny.addTests"
+          "command": "moriarty.addTests"
         },
         {
           "when": "editorTextFocus",
-          "command": "twinny.generateDocs"
+          "command": "moriarty.generateDocs"
         },
         {
           "when": "editorTextFocus",
-          "command": "twinny.addFileToContext"
+          "command": "moriarty.addFileToContext"
         },
         {
           "when": "editorHasSelection",
-          "command": "twinny.addSelectionToContext"
+          "command": "moriarty.addSelectionToContext"
         }
       ],
       "view/title": [
         {
-          "command": "twinny.openChat",
+          "command": "moriarty.openChat",
           "group": "navigation@0",
-          "when": "view == twinny.sidebar && twinnyManageTemplates || view == twinny.sidebar && twinnyManageProviders || view == twinny.sidebar && twinnyConversationHistory || view == twinny.sidebar && twinnyReviewTab || view == twinny.sidebar && twinnyEmbeddingsTab"
+          "when": "view == moriarty.sidebar && moriartyManageTemplates || view == moriarty.sidebar && moriartyManageProviders || view == moriarty.sidebar && moriartyConversationHistory || view == moriarty.sidebar && moriartyReviewTab || view == moriarty.sidebar && moriartyEmbeddingsTab"
         },
         {
-          "command": "twinny.review",
+          "command": "moriarty.review",
           "group": "navigation@1",
-          "when": "view == twinny.sidebar"
+          "when": "view == moriarty.sidebar"
         },
         {
-          "command": "twinny.manageProviders",
+          "command": "moriarty.manageProviders",
           "group": "navigation@3",
-          "when": "view == twinny.sidebar"
+          "when": "view == moriarty.sidebar"
         },
         {
-          "command": "twinny.manageTemplates",
+          "command": "moriarty.manageTemplates",
           "group": "navigation@4",
-          "when": "view == twinny.sidebar"
+          "when": "view == moriarty.sidebar"
         },
         {
-          "command": "twinny.embeddings",
-          "when": "view == twinny.sidebar",
+          "command": "moriarty.embeddings",
+          "when": "view == moriarty.sidebar",
           "group": "navigation@5",
           "icon": "$(database)"
         },
         {
-          "command": "twinny.conversationHistory",
-          "when": "view == twinny.sidebar",
+          "command": "moriarty.conversationHistory",
+          "when": "view == moriarty.sidebar",
           "group": "navigation@6"
         },
         {
-          "command": "twinny.openPanelChat",
-          "when": "view == twinny.sidebar",
+          "command": "moriarty.openPanelChat",
+          "when": "view == moriarty.sidebar",
           "group": "navigation@7"
         },
         {
-          "command": "twinny.newConversation",
-          "when": "view == twinny.sidebar",
+          "command": "moriarty.newConversation",
+          "when": "view == moriarty.sidebar",
           "group": "navigation@8"
         },
         {
-          "command": "twinny.settings",
-          "when": "view == twinny.sidebar",
+          "command": "moriarty.settings",
+          "when": "view == moriarty.sidebar",
           "group": "navigation@9"
         },
         {
-          "command": "twinny.exportConversation",
-          "when": "view == twinny.sidebar",
+          "command": "moriarty.exportConversation",
+          "when": "view == moriarty.sidebar",
           "group": "conversation@1"
         },
         {
-          "command": "twinny.copyEntireChat",
-          "when": "view == twinny.sidebar",
+          "command": "moriarty.copyEntireChat",
+          "when": "view == moriarty.sidebar",
           "group": "conversation@3"
         },
         {
-          "command": "twinny.saveEntireChat",
-          "when": "view == twinny.sidebar",
+          "command": "moriarty.saveEntireChat",
+          "when": "view == moriarty.sidebar",
           "group": "conversation@4"
         },
         {
-          "command": "twinny.showShortcuts",
-          "when": "view == twinny.sidebar",
+          "command": "moriarty.showShortcuts",
+          "when": "view == moriarty.sidebar",
           "group": "conversation@2"
         }
       ],
       "scm/title": [
         {
-          "command": "twinny.generateCommitMessage",
+          "command": "moriarty.generateCommitMessage",
           "group": "navigation",
           "when": "scmProvider == git"
         }
       ],
       "commandPalette": [
         {
-          "command": "twinny.statusBarMenu",
+          "command": "moriarty.statusBarMenu",
           "when": "false"
         },
         {
-          "command": "twinny.acceptEdit",
-          "when": "twinnyInlineEditPending"
+          "command": "moriarty.acceptEdit",
+          "when": "moriartyInlineEditPending"
         },
         {
-          "command": "twinny.rejectEdit",
-          "when": "twinnyInlineEditPending"
+          "command": "moriarty.rejectEdit",
+          "when": "moriartyInlineEditPending"
         }
       ],
       "terminal/context": [
         {
-          "command": "twinny.fixTerminalError",
-          "group": "twinny@1"
+          "command": "moriarty.fixTerminalError",
+          "group": "moriarty@1"
         },
         {
-          "command": "twinny.terminalCommand",
-          "group": "twinny@2"
+          "command": "moriarty.terminalCommand",
+          "group": "moriarty@2"
         }
       ],
       "explorer/context": [
         {
-          "command": "twinny.addFileToContext",
-          "group": "twinny@1",
+          "command": "moriarty.addFileToContext",
+          "group": "moriarty@1",
           "when": "!explorerResourceIsFolder"
         }
       ]
     },
     "commands": [
       {
-        "command": "twinny.explain",
+        "command": "moriarty.explain",
         "title": "Moriarty - Explain"
       },
       {
-        "command": "twinny.refactor",
+        "command": "moriarty.refactor",
         "title": "Moriarty - Refactor"
       },
       {
-        "command": "twinny.edit",
+        "command": "moriarty.edit",
         "title": "Moriarty - Edit with instruction..."
       },
       {
-        "command": "twinny.acceptEdit",
+        "command": "moriarty.acceptEdit",
         "title": "Moriarty - Accept edit"
       },
       {
-        "command": "twinny.rejectEdit",
+        "command": "moriarty.rejectEdit",
         "title": "Moriarty - Reject edit"
       },
       {
-        "command": "twinny.addTypes",
+        "command": "moriarty.addTypes",
         "title": "Moriarty - Add types"
       },
       {
-        "command": "twinny.addTests",
+        "command": "moriarty.addTests",
         "title": "Moriarty - Write tests"
       },
       {
-        "command": "twinny.generateDocs",
+        "command": "moriarty.generateDocs",
         "title": "Moriarty - Generate docs"
       },
       {
-        "command": "twinny.enable",
+        "command": "moriarty.enable",
         "shortTitle": "Enable Moriarty",
         "title": "Enable Moriarty"
       },
       {
-        "command": "twinny.stopGeneration",
+        "command": "moriarty.stopGeneration",
         "title": "Stop generation"
       },
       {
-        "command": "twinny.disable",
+        "command": "moriarty.disable",
         "title": "Disable Moriarty",
         "shortTitle": "Disable Moriarty"
       },
       {
-        "command": "twinny.sidebar.focus",
+        "command": "moriarty.sidebar.focus",
         "shortTitle": "Enable Moriarty sidebar",
         "title": "Enable Moriarty sidebar"
       },
       {
-        "command": "twinny.settings",
+        "command": "moriarty.settings",
         "shortTitle": "Moriarty settings",
         "title": "Open Moriarty settings",
         "icon": "$(gear)"
       },
       {
-        "command": "twinny.setUpTeam",
+        "command": "moriarty.setUpTeam",
         "shortTitle": "Set up for your team",
         "title": "Moriarty - Set up for your team (gateway, keys, usage)",
         "icon": "$(organization)"
       },
       {
-        "command": "twinny.openTeamPlugins",
+        "command": "moriarty.openTeamPlugins",
         "shortTitle": "Team plugins",
         "title": "Moriarty - Open your team's plugins (pull requests, reviews)",
         "icon": "$(link-external)"
       },
       {
-        "command": "twinny.review",
+        "command": "moriarty.review",
         "shortTitle": "Moriarty code reviewer",
         "title": "Code reviewer",
         "icon": "$(git-pull-request)"
       },
       {
-        "command": "twinny.conversationHistory",
+        "command": "moriarty.conversationHistory",
         "shortTitle": "Moriarty conversation history",
         "title": "Open Moriarty conversation history",
         "icon": "$(history)"
       },
       {
-        "command": "twinny.openPanelChat",
+        "command": "moriarty.openPanelChat",
         "shortTitle": "Open Moriarty panel chat",
         "title": "Open Moriarty panel chat",
         "icon": "$(screen-full)"
       },
       {
-        "command": "twinny.openUiLab",
+        "command": "moriarty.openUiLab",
         "shortTitle": "Open Moriarty UI Lab",
         "title": "Moriarty: Open UI Lab",
         "icon": "$(beaker)"
       },
       {
-        "command": "twinny.exportConversation",
+        "command": "moriarty.exportConversation",
         "title": "Moriarty - Open conversation as Markdown",
         "icon": "$(markdown)"
       },
       {
-        "command": "twinny.copyEntireChat",
+        "command": "moriarty.copyEntireChat",
         "title": "Moriarty - Copy Entire Chat",
         "icon": "$(copy)"
       },
       {
-        "command": "twinny.saveEntireChat",
+        "command": "moriarty.saveEntireChat",
         "title": "Moriarty - Save Entire Chat…",
         "icon": "$(save)"
       },
       {
-        "command": "twinny.showShortcuts",
+        "command": "moriarty.showShortcuts",
         "title": "Moriarty - Chat keyboard shortcuts",
         "icon": "$(keyboard)"
       },
       {
-        "command": "twinny.forgetAlwaysRunCommands",
+        "command": "moriarty.forgetAlwaysRunCommands",
         "title": "Moriarty - Forget commands set to always run"
       },
       {
-        "command": "twinny.revokeFileAccess",
+        "command": "moriarty.revokeFileAccess",
         "title": "Moriarty - Review and revoke always-allowed file and destructive approvals"
       },
       {
-        "command": "twinny.recoverEditOperations",
+        "command": "moriarty.recoverEditOperations",
         "title": "Moriarty - Recover unresolved edit operations"
       },
       {
-        "command": "twinny.newConversation",
+        "command": "moriarty.newConversation",
         "shortTitle": "New chat",
         "title": "Start a new chat",
         "icon": "$(plus)"
       },
       {
-        "command": "twinny.templates",
+        "command": "moriarty.templates",
         "shortTitle": "Edit Moriarty templates",
         "title": "Edit Moriarty templates",
         "icon": "$(pencil)"
       },
       {
-        "command": "twinny.manageTemplates",
+        "command": "moriarty.manageTemplates",
         "shortTitle": "Manage Moriarty templates",
         "title": "Manage Moriarty templates",
         "icon": "$(book)"
       },
       {
-        "command": "twinny.manageProviders",
+        "command": "moriarty.manageProviders",
         "shortTitle": "Manage Moriarty providers",
         "title": "Manage Moriarty providers",
         "icon": "$(robot)"
       },
       {
-        "command": "twinny.showLogs",
+        "command": "moriarty.showLogs",
         "title": "Moriarty - Show logs"
       },
       {
-        "command": "twinny.openChat",
+        "command": "moriarty.openChat",
         "shortTitle": "Back to chat view",
         "title": "Back to chat view",
         "icon": "$(arrow-left)"
       },
       {
-        "command": "twinny.embeddings",
+        "command": "moriarty.embeddings",
         "shortTitle": "Moriarty embeddings",
         "title": "Embedding options",
         "icon": "$(database)"
       },
       {
-        "command": "twinny.addFileToContext",
+        "command": "moriarty.addFileToContext",
         "title": "Moriarty - Add file to context"
       },
       {
-        "command": "twinny.addSelectionToContext",
+        "command": "moriarty.addSelectionToContext",
         "title": "Moriarty: Add Selection to Context"
       },
       {
-        "command": "twinny.generateCommitMessage",
+        "command": "moriarty.generateCommitMessage",
         "title": "Moriarty - Generate commit message",
         "icon": "$(sparkle)"
       },
       {
-        "command": "twinny.statusBarMenu",
+        "command": "moriarty.statusBarMenu",
         "title": "Moriarty - Status bar options"
       },
       {
-        "command": "twinny.shareOllama",
+        "command": "moriarty.shareOllama",
         "title": "Moriarty - Share this computer's Ollama with my other devices (P2P)"
       },
       {
-        "command": "twinny.terminalCommand",
+        "command": "moriarty.terminalCommand",
         "title": "Moriarty - Write a terminal command from a description"
       },
       {
-        "command": "twinny.fixTerminalError",
+        "command": "moriarty.fixTerminalError",
         "title": "Moriarty - Fix the last terminal error"
       }
     ],
@@ -457,43 +457,43 @@
       {
         "key": "ctrl+i",
         "mac": "cmd+i",
-        "command": "twinny.edit",
+        "command": "moriarty.edit",
         "when": "editorTextFocus && !editorReadonly"
       },
       {
         "key": "CTRL+SHIFT+/",
-        "command": "twinny.stopGeneration",
-        "when": "twinnyGeneratingText"
+        "command": "moriarty.stopGeneration",
+        "when": "moriartyGeneratingText"
       },
       {
         "key": "ctrl+shift+enter",
         "mac": "cmd+shift+enter",
-        "command": "twinny.acceptEdit",
-        "when": "twinnyInlineEditPending && editorTextFocus"
+        "command": "moriarty.acceptEdit",
+        "when": "moriartyInlineEditPending && editorTextFocus"
       },
       {
         "key": "ctrl+shift+backspace",
         "mac": "cmd+shift+backspace",
-        "command": "twinny.rejectEdit",
-        "when": "twinnyInlineEditPending && editorTextFocus"
+        "command": "moriarty.rejectEdit",
+        "when": "moriartyInlineEditPending && editorTextFocus"
       }
     ],
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "twinny-sidebar-view",
+          "id": "moriarty-sidebar-view",
           "title": "Moriarty",
-          "icon": "assets/twinny.svg"
+          "icon": "assets/moriarty.svg"
         }
       ]
     },
     "views": {
-      "twinny-sidebar-view": [
+      "moriarty-sidebar-view": [
         {
           "type": "webview",
-          "id": "twinny.sidebar",
+          "id": "moriarty.sidebar",
           "name": "Moriarty",
-          "icon": "assets/twinny.svg",
+          "icon": "assets/moriarty.svg",
           "contextualTitle": "Moriarty"
         }
       ]
@@ -526,13 +526,13 @@
           "scope": "machine",
           "markdownDescription": "Conventional display-scaling factor, in image pixels per CSS pixel, that Moriarty applies to browser input coordinates when no measured pixel-to-CSS mapping is available. `0` means automatic: coordinates are resolved from the mapping measured at screenshot capture. `1` is 100% scaling, `1.25` is 125%, `1.8` is 180% and `2` is 200%. Moriarty divides image coordinates by this factor to obtain CSS viewport coordinates. A positive value is used only when no measurement exists, and every browser input result reports which source supplied the mapping."
         },
-        "twinny.enabled": {
+        "moriarty.enabled": {
           "order": 0,
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Toggles the Twinny extension on or off. When `true`, Twinny is active and ready to provide completions."
+          "markdownDescription": "Toggles the Moriarty extension on or off. When `true`, Moriarty is active and ready to provide completions."
         },
-        "twinny.enabledLanguages": {
+        "moriarty.enabledLanguages": {
           "order": 1,
           "type": "object",
           "additionalProperties": {
@@ -541,9 +541,9 @@
           "default": {
             "*": true
           },
-          "markdownDescription": "Specifies which languages to enable completions with Twinny for. Use `*` as the default for all languages. Example:\n```json\n{\n  \"*\": true,\n  \"python\": true,\n  \"javascript\": false\n}\n```"
+          "markdownDescription": "Specifies which languages to enable completions with Moriarty for. Use `*` as the default for all languages. Example:\n```json\n{\n  \"*\": true,\n  \"python\": true,\n  \"javascript\": false\n}\n```"
         },
-        "twinny.locale": {
+        "moriarty.locale": {
           "order": 2,
           "type": "string",
           "enum": [
@@ -577,179 +577,179 @@
             "Dutch"
           ],
           "default": "en",
-          "markdownDescription": "Sets the locale for Twinny. The default is `en` (English)."
+          "markdownDescription": "Sets the locale for Moriarty. The default is `en` (English)."
         },
-        "twinny.autoSuggestEnabled": {
+        "moriarty.autoSuggestEnabled": {
           "order": 3,
           "type": "boolean",
           "default": true,
-          "markdownDescription": "When `true`, Twinny will automatically suggest completions. You can still manually trigger completions using the default shortcut (`Alt+\\`)."
+          "markdownDescription": "When `true`, Moriarty will automatically suggest completions. You can still manually trigger completions using the default shortcut (`Alt+\\`)."
         },
-        "twinny.operationNotifications.enabled": { "type": "boolean", "default": false, "description": "Run an external notification executable for selected Moriarty operation events." },
-        "twinny.operationNotifications.executable": { "type": "string", "default": "", "description": "Executable path for operation notifications; JSON payload is sent on stdin." },
-        "twinny.operationNotifications.args": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Arguments passed directly to the notification executable (no shell is used)." },
-        "twinny.operationNotifications.events": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"], "description": "Operation lifecycle events that trigger notifications." },
-        "twinny.operationNotifications.desktopMode": { "type": "string", "enum": ["off", "windowNotFocused", "always"], "default": "off", "description": "Show native Linux desktop notifications always or only while the VS Code window is unfocused. Local desktop notifications are unavailable from remote extension hosts." },
-        "twinny.operationNotifications.desktopEvents": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"], "description": "Lifecycle events selected for desktop notifications." },
-        "twinny.contentHash.algorithm": {
+        "moriarty.operationNotifications.enabled": { "type": "boolean", "default": false, "description": "Run an external notification executable for selected Moriarty operation events." },
+        "moriarty.operationNotifications.executable": { "type": "string", "default": "", "description": "Executable path for operation notifications; JSON payload is sent on stdin." },
+        "moriarty.operationNotifications.args": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Arguments passed directly to the notification executable (no shell is used)." },
+        "moriarty.operationNotifications.events": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"], "description": "Operation lifecycle events that trigger notifications." },
+        "moriarty.operationNotifications.desktopMode": { "type": "string", "enum": ["off", "windowNotFocused", "always"], "default": "off", "description": "Show native Linux desktop notifications always or only while the VS Code window is unfocused. Local desktop notifications are unavailable from remote extension hosts." },
+        "moriarty.operationNotifications.desktopEvents": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"], "description": "Lifecycle events selected for desktop notifications." },
+        "moriarty.contentHash.algorithm": {
           "type": "string",
           "enum": ["xxh64", "xxh3_128", "sha256"],
           "default": "xxh64",
           "description": "Algorithm used by editing and workspace indexing for self-describing content fingerprints."
         },
-        "twinny.indexing.enabled": {
+        "moriarty.indexing.enabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Enable Twinny's persistent workspace index in extension-managed storage, separate from durable TODO data."
+          "markdownDescription": "Enable Moriarty's persistent workspace index in extension-managed storage, separate from durable TODO data."
         },
-        "twinny.indexing.auto": {
+        "moriarty.indexing.auto": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Automatically synchronize the workspace index on activation and relevant workspace changes."
         },
-        "twinny.debug.workspaceindex": {
+        "moriarty.debug.workspaceindex": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "Enable detailed debug diagnostics for WorkspaceIndex synchronization operations."
         },
-        "twinny.debug.webview": {
+        "moriarty.debug.webview": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Enable routine Twinny webview payload and message diagnostics. Errors and warnings remain visible."
+          "markdownDescription": "Enable routine Moriarty webview payload and message diagnostics. Errors and warnings remain visible."
         },
-        "twinny.debug.agent": {
+        "moriarty.debug.agent": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "Enable Moriarty agent lifecycle diagnostic tracing."
         },
-        "twinny.debug.memoryPayloads": {
+        "moriarty.debug.memoryPayloads": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "Emit periodic grouped byte-count aggregates for Moriarty conversation and webview payload diagnostics. Payload contents are never logged."
         },
-        "twinny.debug.memoryPayloadIntervalMs": {
+        "moriarty.debug.memoryPayloadIntervalMs": {
           "type": "integer",
           "minimum": 1000,
           "maximum": 3600000,
           "default": 30000,
           "markdownDescription": "Reporting interval in milliseconds for grouped webview payload aggregate statistics."
         },
-        "twinny.debug.memoryPayloadTrace": {
+        "moriarty.debug.memoryPayloadTrace": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "Log one trace-level byte count for each webview payload. Payload contents are never logged."
         },
-        "twinny.debug.prompts": {
+        "moriarty.debug.prompts": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "Enable complete Moriarty prompt and provider request payload tracing."
         },
-        "twinny.debug.promptContinuity": {
+        "moriarty.debug.promptContinuity": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Enable lightweight provider-bound prompt continuity fingerprints, prefix changes and cache-reuse metrics. Complete prompts are not included."
         },
-        "twinny.debug.thinking": {
+        "moriarty.debug.thinking": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "Enable reasoning and thinking content tracing returned by providers."
         },
-        "twinny.debug.toolcalls": {
+        "moriarty.debug.toolcalls": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "Enable complete native and MCP tool invocation and result tracing."
         },
-        "twinny.debug.nativeEditing": {
+        "moriarty.debug.nativeEditing": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "Trace native edit_lines document, editor, tab, transaction, save, verification and completion stages."
         },
-        "twinny.debug.transport": {
+        "moriarty.debug.transport": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "Enable provider transport event, stream delta, usage and parser tracing."
         },
-        "twinny.debug.repetition": {
+        "moriarty.debug.repetition": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "Trace provider-independent repetition diagnostics: channel, pattern, measured overhead and recovery decisions."
         },
-        "twinny.repetition.enabled": {
+        "moriarty.repetition.enabled": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Stop a generated continuation that repeats the same unit, word or block pathologically. Tool results, user input and retrieved evidence are never analysed."
         },
-        "twinny.repetition.maxWindowChars": {
+        "moriarty.repetition.maxWindowChars": {
           "type": "integer",
           "minimum": 256,
           "maximum": 65536,
           "default": 8192,
           "markdownDescription": "Characters the detector keeps per generated channel. Work is incremental over this window, never a rescan of the whole reply."
         },
-        "twinny.repetition.minRepeatedUnits": {
+        "moriarty.repetition.minRepeatedUnits": {
           "type": "integer",
           "minimum": 2,
           "maximum": 4096,
           "default": 8,
           "markdownDescription": "Identical consecutive units before a continuation is called pathological."
         },
-        "twinny.repetition.minCodeLikeRepeatedUnits": {
+        "moriarty.repetition.minCodeLikeRepeatedUnits": {
           "type": "integer",
           "minimum": 2,
           "maximum": 4096,
           "default": 24,
           "markdownDescription": "The same for content that looks like source code, where structural repetition is ordinary."
         },
-        "twinny.repetition.minToolArgumentRepeatedUnits": {
+        "moriarty.repetition.minToolArgumentRepeatedUnits": {
           "type": "integer",
           "minimum": 2,
           "maximum": 4096,
           "default": 10,
           "markdownDescription": "Identical consecutive units in generated tool-call arguments before they are called pathological."
         },
-        "twinny.repetition.minWordRepetitions": {
+        "moriarty.repetition.minWordRepetitions": {
           "type": "integer",
           "minimum": 2,
           "maximum": 4096,
           "default": 12,
           "markdownDescription": "Occurrences of the same word before reasoning or prose is called pathological."
         },
-        "twinny.repetition.minRepeatedChars": {
+        "moriarty.repetition.minRepeatedChars": {
           "type": "integer",
           "minimum": 8,
           "maximum": 16384,
           "default": 40,
           "markdownDescription": "How much content a pattern must cover before it is reported."
         },
-        "twinny.repetition.maxRecoveryAttempts": {
+        "moriarty.repetition.maxRecoveryAttempts": {
           "type": "integer",
           "minimum": 0,
           "maximum": 16,
           "default": 2,
           "markdownDescription": "How many times the tool loop retries after stopping a pathological continuation before it reports and suspends."
         },
-        "twinny.repetition.fuzzyEnabled": {
+        "moriarty.repetition.fuzzyEnabled": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Enable bounded similarity detection for near-identical reasoning statements and reordered wording."
         },
-        "twinny.repetition.discourseEnabled": {
+        "moriarty.repetition.discourseEnabled": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Corroborate circular reasoning with repeated discourse pivots and absence of productive tool progression."
         },
-        "twinny.repetition.compressionEnabled": {
+        "moriarty.repetition.compressionEnabled": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "Experimental bounded compression redundancy monitoring. It is not used as sole evidence."
         },
-        "twinny.repetition.sensitivity": {
+        "moriarty.repetition.sensitivity": {
           "type": "string",
           "enum": ["low", "medium", "high"],
           "default": "medium",
           "markdownDescription": "Coordinated repetition sensitivity preset. Exact cycles remain independently actionable."
         },
-        "twinny.repetition.fuzzySimilarityThreshold": {
+        "moriarty.repetition.fuzzySimilarityThreshold": {
           "type": "number",
           "minimum": 0,
           "maximum": 1,
@@ -763,180 +763,180 @@
           "default": 10,
           "markdownDescription": "Near-similar reasoning units required before fuzzy repetition is assessed."
         },
-        "twinny.repetition.minDiscourseOccurrences": {
+        "moriarty.repetition.minDiscourseOccurrences": {
           "type": "integer",
           "minimum": 2,
           "maximum": 4096,
           "default": 3,
           "markdownDescription": "Repeated discourse pivots required for the supporting discourse signal."
         },
-        "twinny.repetition.automaticRecoveryEnabled": {
+        "moriarty.repetition.automaticRecoveryEnabled": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Automatically recover the same operation after an inference repetition interruption."
         },
-        "twinny.repetition.recoveryInstruction": {
+        "moriarty.repetition.recoveryInstruction": {
           "type": "string",
           "default": "Stop thinking about it and just do it already!",
           "maxLength": 4000,
           "markdownDescription": "Short steering instruction added once after repetition quarantine. It does not bypass approvals or verification."
         },
-        "twinny.repetition.recoveryReasoningBudgetTokens": {
+        "moriarty.repetition.recoveryReasoningBudgetTokens": {
           "type": "integer",
           "minimum": 0,
           "maximum": 65536,
           "default": 0,
           "markdownDescription": "Optional temporary reasoning budget for recovery; 0 uses the normal provider configuration."
         },
-        "twinny.repetition.recoveryTemperature": {
+        "moriarty.repetition.recoveryTemperature": {
           "type": "number",
           "minimum": -1,
           "maximum": 2,
           "default": -1,
           "markdownDescription": "Optional temporary sampling temperature during recovery; -1 leaves the normal setting unchanged."
         },
-        "twinny.repetition.recoveryPresencePenalty": {
+        "moriarty.repetition.recoveryPresencePenalty": {
           "type": "number",
           "minimum": -999,
           "maximum": 2,
           "default": -999,
           "markdownDescription": "Optional temporary presence penalty where reported by a provider-specific implementation; -999 leaves unsupported adjustments unapplied."
         },
-        "twinny.debug.traceDirectory": {
+        "moriarty.debug.traceDirectory": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Optional local directory for Moriarty JSONL diagnostic traces. When empty, Twinny uses its user-scoped extension storage."
+          "markdownDescription": "Optional local directory for Moriarty JSONL diagnostic traces. When empty, Moriarty uses its user-scoped extension storage."
         },
-        "twinny.debug.traceRetentionDays": {
+        "moriarty.debug.traceRetentionDays": {
           "type": "integer",
           "minimum": 1,
           "maximum": 365,
           "default": 7,
           "markdownDescription": "Retain Moriarty diagnostic trace files for this many days."
         },
-        "twinny.debug.traceMaxBytes": {
+        "moriarty.debug.traceMaxBytes": {
           "type": "integer",
           "minimum": 1048576,
           "maximum": 1073741824,
           "default": 104857600,
           "markdownDescription": "Maximum Moriarty diagnostic storage in bytes before oldest traces are removed."
         },
-        "twinny.debug.unredacted": {
+        "moriarty.debug.unredacted": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "Disabled by default. Unredacted diagnostics explicitly allow sensitive prompt, tool and reasoning content; known credentials are still never written."
         },
-        "twinny.indexing.include": {
+        "moriarty.indexing.include": {
           "type": "array",
           "items": { "type": "string" },
           "default": ["**/*"],
           "markdownDescription": "Workspace-relative glob patterns eligible for indexing."
         },
-        "twinny.indexing.exclude": {
+        "moriarty.indexing.exclude": {
           "type": "array",
           "items": { "type": "string" },
           "default": [],
           "markdownDescription": "Additional workspace-relative glob patterns excluded from indexing. Dependencies, generated output, binaries, and common credential files are excluded by default."
         },
-        "twinny.indexing.maxFileSize": {
+        "moriarty.indexing.maxFileSize": {
           "type": "number",
           "minimum": 1024,
           "default": 1048576,
           "description": "Maximum file size in bytes for indexing. Larger files are reported as skipped."
         },
-        "twinny.contextLength": {
+        "moriarty.contextLength": {
           "order": 4,
           "type": "number",
           "default": 100,
           "markdownDescription": "Specifies how many lines of context (before and after the current line) to include in Fill-in-Middle (FIM) prompts. A higher number provides more context but may slow down completions.",
           "required": true
         },
-        "twinny.debounceWait": {
+        "moriarty.debounceWait": {
           "order": 5,
           "type": "number",
           "default": 300,
           "markdownDescription": "Sets the delay (in milliseconds) before triggering the next completion. This helps reduce API calls and improve performance.",
           "required": true
         },
-        "twinny.temperature": {
+        "moriarty.temperature": {
           "order": 6,
           "type": "number",
           "default": 0.2,
           "markdownDescription": "Controls the randomness of code completions. Lower values (e.g., 0.2) produce more focused and deterministic completions, while higher values (e.g., 0.8) lead to more diverse ones. Chat, inline edit and code review send no temperature; the server's default applies.",
           "required": true
         },
-        "twinny.multilineCompletionsEnabled": {
+        "moriarty.multilineCompletionsEnabled": {
           "order": 7,
           "type": "boolean",
           "default": true,
-          "markdownDescription": "When `true`, Twinny will attempt to generate multi-line completions. This is an experimental feature and may not work perfectly in all scenarios."
+          "markdownDescription": "When `true`, Moriarty will attempt to generate multi-line completions. This is an experimental feature and may not work perfectly in all scenarios."
         },
-        "twinny.maxLines": {
+        "moriarty.maxLines": {
           "dependencies": {
-            "twinny.multilineCompletionsEnabled": true
+            "moriarty.multilineCompletionsEnabled": true
           },
           "order": 8,
           "type": "number",
           "default": 40,
-          "markdownDescription": "Sets the maximum number of lines for multi-line completions. Only applies when `twinny.multilineCompletionsEnabled` is `true`."
+          "markdownDescription": "Sets the maximum number of lines for multi-line completions. Only applies when `moriarty.multilineCompletionsEnabled` is `true`."
         },
-        "twinny.fileContextEnabled": {
+        "moriarty.fileContextEnabled": {
           "order": 9,
           "type": "boolean",
           "default": false,
-          "markdownDescription": "When `true`, Twinny will scan neighboring documents to provide more context for completions. This is an experimental feature and may impact performance."
+          "markdownDescription": "When `true`, Moriarty will scan neighboring documents to provide more context for completions. This is an experimental feature and may impact performance."
         },
-        "twinny.recentEditsEnabled": {
+        "moriarty.recentEditsEnabled": {
           "order": 9,
           "type": "boolean",
           "default": true,
           "markdownDescription": "Shows the model the last few changes you made, in any open file, as short diffs. A half-done rename or a pattern being applied across a file then carries into completions. Up to 6 changes and 2,500 characters."
         },
-        "twinny.lspContextEnabled": {
+        "moriarty.lspContextEnabled": {
           "order": 9,
           "type": "boolean",
           "default": true,
           "markdownDescription": "Includes matching IntelliSense symbols and available type signatures in FIM context. Uses installed completion providers, with up to 20 suggestions, 2,000 characters and a 150 ms wait limit. Works independently of file context."
         },
-        "twinny.completionCacheEnabled": {
+        "moriarty.completionCacheEnabled": {
           "order": 10,
           "type": "boolean",
           "default": false,
           "markdownDescription": "Enables caching of Fill-in-Middle (FIM) completions for identical prompts. This can significantly improve performance but may use more memory."
         },
-        "twinny.numPredictFim": {
+        "moriarty.numPredictFim": {
           "order": 12,
           "type": "number",
           "default": 512,
-          "markdownDescription": "Defines the maximum number of tokens for Fill-in-Middle (FIM) completions. Use `-1` for no limit. Twinny will attempt to stop at logical line breaks regardless of this setting.",
+          "markdownDescription": "Defines the maximum number of tokens for Fill-in-Middle (FIM) completions. Use `-1` for no limit. Moriarty will attempt to stop at logical line breaks regardless of this setting.",
           "required": true
         },
-        "twinny.enableSubsequentCompletions": {
+        "moriarty.enableSubsequentCompletions": {
           "order": 13,
           "type": "boolean",
           "default": true,
-          "markdownDescription": "When `true`, Twinny will continue to make completion requests to the API after the previous completion was accepted. This can provide a more fluid completion experience."
+          "markdownDescription": "When `true`, Moriarty will continue to make completion requests to the API after the previous completion was accepted. This can provide a more fluid completion experience."
         },
-        "twinny.embeddingIgnoredGlobs": {
+        "moriarty.embeddingIgnoredGlobs": {
           "order": 14,
           "type": "array",
           "default": [],
           "markdownDescription": "Extra file patterns to skip when building embeddings, such as `**/*.md` or `**/fixtures/**`. Only source, config and documentation files are indexed to begin with; binaries such as fonts and images are always skipped."
         },
-        "twinny.embeddingUpdateOnSave": {
+        "moriarty.embeddingUpdateOnSave": {
           "order": 14,
           "type": "boolean",
           "default": true,
           "description": "Keep the workspace index current: re-embed a file when it is saved and forget it when it is deleted. Only applies once the workspace has been indexed."
         },
-        "twinny.ollamaHostname": {
+        "moriarty.ollamaHostname": {
           "order": 15,
           "type": "string",
           "default": "0.0.0.0",
           "markdownDescription": "Specifies the hostname for the Ollama API. Use `0.0.0.0` for localhost or provide a specific IP address or domain name.",
           "required": true
         },
-        "twinny.ollamaApiPort": {
+        "moriarty.ollamaApiPort": {
           "order": 16,
           "type": [
             "number",
@@ -946,7 +946,7 @@
           "markdownDescription": "Sets the port number for the Ollama API. The default is `11434`, but you can change it if your Ollama instance uses a different port.",
           "required": false
         },
-        "twinny.p2pPort": {
+        "moriarty.p2pPort": {
           "order": 16,
           "type": "number",
           "default": 49737,
@@ -954,7 +954,7 @@
           "maximum": 65535,
           "markdownDescription": "UDP port this computer listens on when sharing its Ollama with paired devices (Providers → Devices → Share). Devices on your network connect to this port, so a firewall on this computer must allow it, e.g. `sudo ufw allow 49737/udp`. Takes effect the next time sharing starts."
         },
-        "twinny.teamShareSlots": {
+        "moriarty.teamShareSlots": {
           "order": 16,
           "type": "number",
           "default": 2,
@@ -962,25 +962,25 @@
           "maximum": 8,
           "markdownDescription": "How many teammates' requests this computer runs at once while sharing it with the team (Providers → Share this computer). Takes effect the next time sharing starts."
         },
-        "twinny.keepAlive": {
+        "moriarty.keepAlive": {
           "order": 17,
           "type": "string",
           "default": "5m",
           "markdownDescription": "Sets the duration to keep models in memory for Ollama API. Use formats like `5m` for 5 minutes or `1h` for 1 hour. Set to `-1` to keep models in memory indefinitely."
         },
-        "twinny.warmUpModel": {
+        "moriarty.warmUpModel": {
           "order": 17,
           "type": "boolean",
           "default": true,
           "markdownDescription": "Load the completion model when VS Code starts or regains focus, so the first completion does not wait for a cold model. Only for local model servers (Ollama, LM Studio, llama.cpp); hosted APIs are never called."
         },
-        "twinny.ollamaUseTls": {
+        "moriarty.ollamaUseTls": {
           "order": 18,
           "type": "boolean",
           "default": false,
-          "markdownDescription": "When `true`, Twinny will use TLS encryption for connections to the Ollama API. Ensure your Ollama instance is configured for TLS before enabling this option."
+          "markdownDescription": "When `true`, Moriarty will use TLS encryption for connections to the Ollama API. Ensure your Ollama instance is configured for TLS before enabling this option."
         },
-        "twinny.secretShield": {
+        "moriarty.secretShield": {
           "order": 18,
           "type": "string",
           "enum": [
@@ -989,26 +989,26 @@
             "off"
           ],
           "enumDescriptions": [
-            "Redact credentials in prompts sent to anything that is not on this machine: hosted APIs, a Twinny gateway, a paired device, a server elsewhere on the network.",
+            "Redact credentials in prompts sent to anything that is not on this machine: hosted APIs, a Moriarty gateway, a paired device, a server elsewhere on the network.",
             "Redact credentials in every prompt, local servers included.",
             "Send prompts as they are."
           ],
           "default": "offMachine",
           "markdownDescription": "**Secret shield.** API keys, tokens, private keys and passwords in a prompt (your question, attached files, the code around the cursor) are replaced with placeholders like `REDACTED_GITHUB_TOKEN_1` before the request is sent, and put back wherever the reply repeats a placeholder. The model never sees the value; the chat shows how many were withheld. Detection covers well-known token formats, private key blocks, passwords in URLs, and secret-named values in code and `.env` files."
         },
-        "twinny.enableLogging": {
+        "moriarty.enableLogging": {
           "order": 19,
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Writes what Twinny is doing to the **Twinny** output channel: one line per completion or chat request with model, timing, size and why it stopped. Set the channel's log level to *Debug* (the dropdown in the Output panel) to also see the prompts and replies. Warnings and errors are written even when this is off."
+          "markdownDescription": "Writes what Moriarty is doing to the **Moriarty** output channel: one line per completion or chat request with model, timing, size and why it stopped. Set the channel's log level to *Debug* (the dropdown in the Output panel) to also see the prompts and replies. Warnings and errors are written even when this is off."
         },
-        "twinny.chatSuggestions": {
+        "moriarty.chatSuggestions": {
           "order": 19,
           "type": "boolean",
           "default": true,
           "markdownDescription": "Shows grey text ahead of the cursor in the chat composer; `Tab` accepts it and `Ctrl+→` accepts a word of it. It finishes words from what you have typed before, as a phone keyboard does, and once a conversation has an exchange, a pause after a word asks the chat model for the rest of the message given the last few turns. No requests are made while a reply is coming."
         },
-        "twinny.agents": {
+        "moriarty.agents": {
           "order": 20,
           "type": "object",
           "default": {
@@ -1018,14 +1018,14 @@
             "excludedPaths": []
           },
           "scope": "resource",
-          "markdownDescription": "Selectable Copilot-compatible .agent.md profiles. Twinny discovers .github/agents in each workspace and its extension global storage agents directory. MCP entries are references to servers already configured in twinny.chatToolsMcpServers; definitions in agent files are never executed. The agent a new chat starts with is set by `#twinny.agents.startupSelection#`.",
+          "markdownDescription": "Selectable Copilot-compatible .agent.md profiles. Moriarty discovers .github/agents in each workspace and its extension global storage agents directory. MCP entries are references to servers already configured in moriarty.chatToolsMcpServers; definitions in agent files are never executed. The agent a new chat starts with is set by `#moriarty.agents.startupSelection#`.",
           "properties": {
             "defaultSelection": {
               "type": "string",
               "enum": ["off", "default"],
               "default": "off",
-              "deprecationMessage": "Deprecated: use twinny.agents.startupSelection to choose the agent a new chat starts with.",
-              "description": "Deprecated and no longer read. Use twinny.agents.startupSelection."
+              "deprecationMessage": "Deprecated: use moriarty.agents.startupSelection to choose the agent a new chat starts with.",
+              "description": "Deprecated and no longer read. Use moriarty.agents.startupSelection."
             },
             "autoDiscover": { "type": "boolean", "default": true, "description": "Discover .agent.md profiles in workspace .github/agents and extension global storage." },
             "searchPaths": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Additional directories containing .agent.md files. Supports ${workspaceFolder}/ and ${extensionGlobalStorage}/ prefixes." },
@@ -1048,11 +1048,11 @@
             "ignoreAgentToolRestrictions": {
               "type": "boolean",
               "default": false,
-              "markdownDescription": "Ignore tools declared in .agent.md profiles and use Twinny's normally available tools instead."
+              "markdownDescription": "Ignore tools declared in .agent.md profiles and use Moriarty's normally available tools instead."
             }
           }
         },
-        "twinny.agents.startupSelection": {
+        "moriarty.agents.startupSelection": {
           "order": 20,
           "type": "string",
           "enum": ["off", "default", "lastUsed"],
@@ -1065,14 +1065,14 @@
           "scope": "resource",
           "markdownDescription": "Which agent a new chat starts with. Only new chats and the New chat command use this; a chat that is already open keeps its agent. Choosing Agent off yourself does not change this setting."
         },
-        "twinny.experimentalAbeEnabled": {
+        "moriarty.experimentalAbeEnabled": {
           "order": 20,
           "type": "boolean",
           "default": false,
           "scope": "resource",
           "markdownDescription": "**Experimental.** Enables Atom Balm Escape parsing for model-generated tool arguments. Ordinary JSON remains valid. Disabled by default."
         },
-        "twinny.experimentalAbeProfile": {
+        "moriarty.experimentalAbeProfile": {
           "order": 20,
           "type": "string",
           "enum": ["square", "angle", "corner", "guillemet", "jrs-square", "jrs-angle", "jrs-corner", "jrs-guillemet", "abe-single-angle", "abe-white-curly", "abe-white-paren", "abe-image", "abe-binding", "abe-black-tortoise", "abe-lenticular", "abe-cjk-square", "abe-ceiling", "abe-floor", "abe-white-tortoise", "abe-flat-paren"],
@@ -1080,7 +1080,7 @@
           "scope": "resource",
           "markdownDescription": "Preferred ABE delimiter profile for model-facing guidance."
         },
-        "twinny.experimentalAbeAcceptedProfiles": {
+        "moriarty.experimentalAbeAcceptedProfiles": {
           "order": 20,
           "type": "array",
           "items": { "type": "string", "enum": ["square", "angle", "corner", "guillemet", "jrs-square", "jrs-angle", "jrs-corner", "jrs-guillemet", "abe-single-angle", "abe-white-curly", "abe-white-paren", "abe-image", "abe-binding", "abe-black-tortoise", "abe-lenticular", "abe-cjk-square", "abe-ceiling", "abe-floor", "abe-white-tortoise", "abe-flat-paren"] },
@@ -1088,28 +1088,28 @@
           "scope": "resource",
           "markdownDescription": "Delimiter profiles accepted by the shared ABE argument decoder."
         },
-        "twinny.experimentalAbeProviders": {
+        "moriarty.experimentalAbeProviders": {
           "order": 20,
           "type": "object",
           "default": {},
           "scope": "resource",
-          "markdownDescription": "Provider/model ABE overrides. Format follows `.twinny/tool-descriptions.json`-style provider and model scopes."
+          "markdownDescription": "Provider/model ABE overrides. Format follows `.moriarty/tool-descriptions.json`-style provider and model scopes."
         },
-        "twinny.toolInstructions": {
+        "moriarty.toolInstructions": {
           "order": 20,
           "type": "object",
           "default": {},
           "scope": "resource",
           "markdownDescription": "User overrides for model-facing native and external tool instructions. JSON schema 1; tool descriptions and parameter descriptions are stored here, never executable validation or authorization constraints."
         },
-        "twinny.toolInstructionsProjectOverridesEnabled": {
+        "moriarty.toolInstructionsProjectOverridesEnabled": {
           "order": 20,
           "type": "boolean",
           "default": false,
           "scope": "resource",
-          "markdownDescription": "Allow an authorized workspace to override model-facing tool instructions from `.twinny/tool-instructions.json`."
+          "markdownDescription": "Allow an authorized workspace to override model-facing tool instructions from `.moriarty/tool-instructions.json`."
         },
-        "twinny.experimentalAbeDiagnostics": {
+        "moriarty.experimentalAbeDiagnostics": {
           "order": 20,
           "type": "boolean",
           "default": false,
@@ -1130,45 +1130,45 @@
           "scope": "machine",
           "markdownDescription": "Make the **Bootstrap** extension-lifecycle tool available: install local VSIX packages through the editor's native installer, arm a one-shot continuation of the originating conversation across the next window reload, invoke Developer: Reload Window, and compare the running and installed Moriarty extension hashes. Disabled by default; when disabled the tool is absent from the model-facing inventory, discovery and instructions."
         },
-        "twinny.chatTools": {
+        "moriarty.chatTools": {
           "order": 20,
           "type": "boolean",
           "default": false,
-          "markdownDescription": "**Experimental.** Lets the chat model work in the workspace: find, read and search files (by regular expression, and by meaning through the embeddings index), read git history, ask the language servers for errors, references and definitions, edit, create, rename, move and delete files, and run commands. Edits are applied straight away unless `#twinny.chatToolsEdits#` asks for review; each applied edit comes back with any errors the editor then reports in the file, and the reply ends with the files it changed, each of which can be compared with what it was or undone. Commands ask first unless `#twinny.chatToolsCommands#` says otherwise. The project's `AGENTS.md` (or `CLAUDE.md`) is followed, and a folder's own `AGENTS.md` once the model works there. Files ignored by a `.gitignore` are off limits, and changes to `.vscode/`, a `.gitignore` or an `AGENTS.md` are always shown for review. Each step shows in the reply at the point it ran. Needs a capable coder model such as `qwen3-coder:30b` with a context of 8k tokens or more; small models tend to call tools badly. Set in your user settings; a workspace cannot turn it on.",
+          "markdownDescription": "**Experimental.** Lets the chat model work in the workspace: find, read and search files (by regular expression, and by meaning through the embeddings index), read git history, ask the language servers for errors, references and definitions, edit, create, rename, move and delete files, and run commands. Edits are applied straight away unless `#moriarty.chatToolsEdits#` asks for review; each applied edit comes back with any errors the editor then reports in the file, and the reply ends with the files it changed, each of which can be compared with what it was or undone. Commands ask first unless `#moriarty.chatToolsCommands#` says otherwise. The project's `AGENTS.md` (or `CLAUDE.md`) is followed, and a folder's own `AGENTS.md` once the model works there. Files ignored by a `.gitignore` are off limits, and changes to `.vscode/`, a `.gitignore` or an `AGENTS.md` are always shown for review. Each step shows in the reply at the point it ran. Needs a capable coder model such as `qwen3-coder:30b` with a context of 8k tokens or more; small models tend to call tools badly. Set in your user settings; a workspace cannot turn it on.",
           "scope": "machine"
         },
-        "twinny.chatBaseInstructionsMode": {
+        "moriarty.chatBaseInstructionsMode": {
           "order": 20,
           "type": "string",
           "enum": ["default", "custom", "none"],
           "default": "default",
           "markdownDescription": "Select the optional conversational chat base instructions. Custom Markdown is read on each new request; None omits this layer without disabling runtime context, tools, or application policies."
         },
-        "twinny.chatBaseInstructionsFile": {
+        "moriarty.chatBaseInstructionsFile": {
           "order": 20,
           "type": "string",
           "default": "",
           "markdownDescription": "Path to the custom Markdown file used when Chat Base Instructions is set to Custom Markdown File."
         },
-        "twinny.promptCompiler.enabled": {
+        "moriarty.promptCompiler.enabled": {
           "order": 20,
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Make the **Prompt Compiler** available. When enabled, Ctrl+Click (Cmd+Click on macOS) the Send button to rewrite the composer draft into a clearer prompt. The result replaces the draft for you to review, edit, discard or send; it is never sent automatically, and a plain Send always sends your text as written. When disabled, Ctrl/Cmd+Click sends normally. Replaces `#twinny.chatToolsIntentCompilerEnabled#`."
+          "markdownDescription": "Make the **Prompt Compiler** available. When enabled, Ctrl+Click (Cmd+Click on macOS) the Send button to rewrite the composer draft into a clearer prompt. The result replaces the draft for you to review, edit, discard or send; it is never sent automatically, and a plain Send always sends your text as written. When disabled, Ctrl/Cmd+Click sends normally. Replaces `#moriarty.chatToolsIntentCompilerEnabled#`."
         },
-        "twinny.promptCompiler.provider": {
+        "moriarty.promptCompiler.provider": {
           "order": 20,
           "type": "string",
           "default": "",
-          "markdownDescription": "Provider used by the Prompt Compiler, given as a provider ID or label from Twinny's providers panel. Leave empty to use the provider selected for Prompt Compiler. Compiler failures never affect TODOs."
+          "markdownDescription": "Provider used by the Prompt Compiler, given as a provider ID or label from Moriarty's providers panel. Leave empty to use the provider selected for Prompt Compiler. Compiler failures never affect TODOs."
         },
-        "twinny.promptCompiler.model": {
+        "moriarty.promptCompiler.model": {
           "order": 20,
           "type": "string",
           "default": "",
           "markdownDescription": "Model used by the Prompt Compiler. Leave empty to use the model configured on the Prompt Compiler's provider."
         },
-        "twinny.promptCompiler.maxTurns": {
+        "moriarty.promptCompiler.maxTurns": {
           "order": 20,
           "type": "integer",
           "minimum": 0,
@@ -1176,68 +1176,68 @@
           "default": 3,
           "markdownDescription": "How many previous prompt/response turns the Prompt Compiler may read as context when rewriting a draft. Set to `0` to use only the draft."
         },
-        "twinny.promptCompiler.trace": {
+        "moriarty.promptCompiler.trace": {
           "order": 20,
           "type": "boolean",
           "default": false,
           "markdownDescription": "Write the raw Prompt Compiler request and provider response to a local trace file under the extension storage folder for debugging. Disabled by default; the file may contain workspace or conversation content."
         },
-        "twinny.toolTrace.fullRequests": {
+        "moriarty.toolTrace.fullRequests": {
           "order": 21,
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Write each tool-loop request, as Twinny builds it (messages, system prompt, and tool definitions before provider serialization), to the Twinny trace log. Disabled by default. The output contains your code, conversation, and tool schemas; secrets are redacted only on a best-effort basis. Enable it only while debugging, and set the Twinny log level to trace."
+          "markdownDescription": "Write each tool-loop request, as Moriarty builds it (messages, system prompt, and tool definitions before provider serialization), to the Moriarty trace log. Disabled by default. The output contains your code, conversation, and tool schemas; secrets are redacted only on a best-effort basis. Enable it only while debugging, and set the Moriarty log level to trace."
         },
-        "twinny.promptCompiler.baseInstructionsMode": {
+        "moriarty.promptCompiler.baseInstructionsMode": {
           "order": 20,
           "type": "string",
           "enum": ["default", "custom", "none"],
           "default": "default",
-          "markdownDescription": "Base instructions for the Prompt Compiler, independent of chat instructions. Twinny's response format remains enforced when this is None or customized."
+          "markdownDescription": "Base instructions for the Prompt Compiler, independent of chat instructions. Moriarty's response format remains enforced when this is None or customized."
         },
-        "twinny.promptCompiler.baseInstructionsFile": {
+        "moriarty.promptCompiler.baseInstructionsFile": {
           "order": 20,
           "type": "string",
           "default": "",
           "markdownDescription": "Path to the custom Markdown file used when Prompt Compiler base instructions are set to `custom`."
         },
-        "twinny.chatToolsIntentCompilerEnabled": {
+        "moriarty.chatToolsIntentCompilerEnabled": {
           "type": "boolean",
           "default": false,
-          "markdownDeprecationMessage": "Replaced by `#twinny.promptCompiler.enabled#`, which only makes the compiler available on Ctrl/Cmd+Click Send."
+          "markdownDeprecationMessage": "Replaced by `#moriarty.promptCompiler.enabled#`, which only makes the compiler available on Ctrl/Cmd+Click Send."
         },
-        "twinny.chatToolsIntentCompilerMode": {
+        "moriarty.chatToolsIntentCompilerMode": {
           "type": "string",
           "default": "ask",
           "markdownDeprecationMessage": "Retired and ignored. The Prompt Compiler never runs automatically; Ctrl/Cmd+Click Send compiles the draft into the composer without sending it."
         },
-        "twinny.chatToolsIntentCompilerMaxTurns": {
+        "moriarty.chatToolsIntentCompilerMaxTurns": {
           "type": "integer",
           "default": 3,
-          "markdownDeprecationMessage": "Replaced by `#twinny.promptCompiler.maxTurns#`."
+          "markdownDeprecationMessage": "Replaced by `#moriarty.promptCompiler.maxTurns#`."
         },
-        "twinny.chatToolsIntentCompilerTrace": {
+        "moriarty.chatToolsIntentCompilerTrace": {
           "type": "boolean",
           "default": false,
-          "markdownDeprecationMessage": "Replaced by `#twinny.promptCompiler.trace#`."
+          "markdownDeprecationMessage": "Replaced by `#moriarty.promptCompiler.trace#`."
         },
-        "twinny.intentBaseInstructionsMode": {
+        "moriarty.intentBaseInstructionsMode": {
           "type": "string",
           "default": "default",
-          "markdownDeprecationMessage": "Replaced by `#twinny.promptCompiler.baseInstructionsMode#`."
+          "markdownDeprecationMessage": "Replaced by `#moriarty.promptCompiler.baseInstructionsMode#`."
         },
-        "twinny.intentBaseInstructionsFile": {
+        "moriarty.intentBaseInstructionsFile": {
           "type": "string",
           "default": "",
-          "markdownDeprecationMessage": "Replaced by `#twinny.promptCompiler.baseInstructionsFile#`."
+          "markdownDeprecationMessage": "Replaced by `#moriarty.promptCompiler.baseInstructionsFile#`."
         },
-        "twinny.chatToolsAdaptiveExposureEnabled": {
+        "moriarty.chatToolsAdaptiveExposureEnabled": {
           "order": 21,
           "type": "boolean",
           "default": false,
           "markdownDescription": "Reduce MCP tools sent to chat agent turns using deterministic task-capability matching. Disabled by default; when disabled, the authorized Tool Picker selection is exposed unchanged. This never grants tools or changes approval settings."
         },
-        "twinny.chatToolsReconciliationMaxIterations": {
+        "moriarty.chatToolsReconciliationMaxIterations": {
           "order": 22,
           "type": "number",
           "default": 12,
@@ -1245,7 +1245,7 @@
           "maximum": 20,
           "markdownDescription": "Maximum automatic continuation turns for one agent task."
         },
-        "twinny.chatToolsReconciliationMaxNoProgressTurns": {
+        "moriarty.chatToolsReconciliationMaxNoProgressTurns": {
           "order": 23,
           "type": "number",
           "default": 2,
@@ -1253,7 +1253,7 @@
           "maximum": 5,
           "markdownDescription": "Stop automatic execution after this many consecutive turns without verified file progress."
         },
-        "twinny.chatToolsRegressionErrorSpike": {
+        "moriarty.chatToolsRegressionErrorSpike": {
           "order": 24,
           "type": "number",
           "default": 20,
@@ -1261,7 +1261,7 @@
           "maximum": 1000,
           "markdownDescription": "New language-server errors in one workspace edit that trigger automatic rollback."
         },
-        "twinny.chatToolsRegressionCumulativeErrors": {
+        "moriarty.chatToolsRegressionCumulativeErrors": {
           "order": 25,
           "type": "number",
           "default": 40,
@@ -1269,14 +1269,14 @@
           "maximum": 2000,
           "markdownDescription": "Cumulative new errors threshold used with a single-edit increase of at least eight errors."
         },
-        "twinny.chatToolsCheckpointsEnabled": {
+        "moriarty.chatToolsCheckpointsEnabled": {
           "order": 26,
           "type": "boolean",
           "default": true,
           "markdownDescription": "Create bounded safe-edit checkpoints for automatic rollback and recovery. Disabling checkpoints permits authorized edits but removes checkpoint-based Undo for this chat.",
           "scope": "machine"
         },
-        "twinny.chatToolsCheckpointStorageBytes": {
+        "moriarty.chatToolsCheckpointStorageBytes": {
           "order": 27,
           "type": "number",
           "default": 5242880,
@@ -1285,7 +1285,7 @@
           "markdownDescription": "Maximum metadata storage budget for active safe-edit checkpoints, in bytes. Oldest eligible checkpoints are reclaimed automatically.",
           "scope": "machine"
         },
-        "twinny.chatToolsEdits": {
+        "moriarty.chatToolsEdits": {
           "order": 20,
           "type": "string",
           "enum": [
@@ -1297,34 +1297,34 @@
             "Each edit opens as a diff to accept or reject, and the model stops until you have decided. Renames, moves and deletes ask in the chat."
           ],
           "default": "apply",
-          "markdownDescription": "What happens when the chat model changes a file (with `#twinny.chatTools#` on).",
+          "markdownDescription": "What happens when the chat model changes a file (with `#moriarty.chatTools#` on).",
           "scope": "machine"
         },
-        "twinny.chatToolsFirstDeletionAutoAllow": {
+        "moriarty.chatToolsFirstDeletionAutoAllow": {
           "order": 20,
           "type": "boolean",
           "default": true,
           "markdownDescription": "Permit the first successful deletion of each authorized project file without prompting. Recreation does not reset deletion history; later deletions ask for approval.",
           "scope": "machine"
         },
-        "twinny.chatToolsAllowedPaths": {
+        "moriarty.chatToolsAllowedPaths": {
           "order": 20,
           "type": "array",
           "items": {
             "type": "string"
           },
           "default": [],
-          "markdownDescription": "Folders outside the workspace folder the chat's tools may read, list and write in: one path per line, absolute, or starting with `~` for your home folder. A relative path, a blank line or the root of the disk does not grant anything. Only your own settings can hold this: a workspace or folder setting is not read, and a team policy cannot grant it. The rules that hold everywhere - `.git`, `node_modules` and `twinny.embeddingIgnoredGlobs` - and the team's blocked paths still hold there. These folders are not searched by meaning and never written into the project's index.",
+          "markdownDescription": "Folders outside the workspace folder the chat's tools may read, list and write in: one path per line, absolute, or starting with `~` for your home folder. A relative path, a blank line or the root of the disk does not grant anything. Only your own settings can hold this: a workspace or folder setting is not read, and a team policy cannot grant it. The rules that hold everywhere - `.git`, `node_modules` and `moriarty.embeddingIgnoredGlobs` - and the team's blocked paths still hold there. These folders are not searched by meaning and never written into the project's index.",
           "scope": "machine"
         },
-        "twinny.projectHome": {
+        "moriarty.projectHome": {
           "order": 20,
           "type": "string",
           "default": "",
-          "markdownDescription": "Where this machine keeps the project database, as `<home>/.twinny/project.sqlite`. A single-folder window uses that folder; a saved multi-root workspace uses the folder holding its `.code-workspace` file; otherwise the first workspace folder in path order. This says only where the database lives - it never decides which paths a tool may read, list or write, and the folder is never searched by meaning.",
+          "markdownDescription": "Where this machine keeps the project database, as `<home>/.moriarty/project.sqlite`. A single-folder window uses that folder; a saved multi-root workspace uses the folder holding its `.code-workspace` file; otherwise the first workspace folder in path order. This says only where the database lives - it never decides which paths a tool may read, list or write, and the folder is never searched by meaning.",
           "scope": "machine"
         },
-        "twinny.chatToolsEditorVisibility": {
+        "moriarty.chatToolsEditorVisibility": {
           "order": 20,
           "type": "string",
           "enum": [
@@ -1336,10 +1336,10 @@
             "Edited documents are shown in a persistent tab that takes focus. The model may also ask to leave an edit unsaved for your review in this mode."
           ],
           "default": "background",
-          "markdownDescription": "Where the chat model's file edits are shown in the IDE (with `#twinny.chatTools#` on). Both modes save the edit and check diagnostics.",
+          "markdownDescription": "Where the chat model's file edits are shown in the IDE (with `#moriarty.chatTools#` on). Both modes save the edit and check diagnostics.",
           "scope": "machine"
         },
-        "twinny.chatToolsCommands": {
+        "moriarty.chatToolsCommands": {
           "order": 20,
           "type": "string",
           "enum": [
@@ -1353,10 +1353,10 @@
             "The model cannot run commands."
           ],
           "default": "ask",
-          "markdownDescription": "Whether the chat model may run shell commands (tests, builds), with `#twinny.chatTools#` on. It sees the exit code and the end of the output. This sets where the **auto-run** switch in the chat's composer starts; once you switch it, the switch decides (`off` still turns commands off). Reading git (status, diff, log) never asks: it cannot change anything.",
+          "markdownDescription": "Whether the chat model may run shell commands (tests, builds), with `#moriarty.chatTools#` on. It sees the exit code and the end of the output. This sets where the **auto-run** switch in the chat's composer starts; once you switch it, the switch decides (`off` still turns commands off). Reading git (status, diff, log) never asks: it cannot change anything.",
           "scope": "machine"
         },
-        "twinny.chatToolsMcpServers": {
+        "moriarty.chatToolsMcpServers": {
           "order": 20,
           "type": "object",
           "default": {},
@@ -1371,7 +1371,7 @@
                   "enabled": {
                     "type": "boolean",
                     "default": true,
-                    "description": "Whether Twinny may start this MCP server and offer its tools. Set to false to keep it disabled."
+                    "description": "Whether Moriarty may start this MCP server and offer its tools. Set to false to keep it disabled."
                   },
                   "type": {
                     "type": "string",
@@ -1413,7 +1413,7 @@
                   "enabled": {
                     "type": "boolean",
                     "default": true,
-                    "description": "Whether Twinny may start this MCP server and offer its tools. Set to false to keep it disabled."
+                    "description": "Whether Moriarty may start this MCP server and offer its tools. Set to false to keep it disabled."
                   },
                   "type": {
                     "type": "string",
@@ -1435,16 +1435,16 @@
                   "timeoutMs": {
                     "type": "number",
                     "minimum": 1000,
-                    "description": "How long Twinny waits for an HTTP response before failing the request."
+                    "description": "How long Moriarty waits for an HTTP response before failing the request."
                   }
                 }
               }
             ]
           },
-          "markdownDescription": "Model Context Protocol servers whose tools agent mode can use (with `#twinny.chatTools#` on), by name: `{ \"github\": { \"type\": \"http\", \"url\": \"http://localhost:3000/mcp\", \"headers\": { \"Authorization\": \"Bearer …\" } } }`. Legacy stdio servers still work with `{ \"command\": \"npx\", \"args\": [\"-y\", \"@modelcontextprotocol/server-github\"], \"env\": { \"GITHUB_TOKEN\": \"…\" } }`. Set `enabled: false` to keep a server disabled. Each call is shown with Run and Skip first, unless you chose Always run for that tool or enabled `twinny.mcpNeverAskAgain`. Every tool goes into every agent request, so a server with many tools makes small models pick worse. Set in your user settings; a workspace cannot add one.",
+          "markdownDescription": "Model Context Protocol servers whose tools agent mode can use (with `#moriarty.chatTools#` on), by name: `{ \"github\": { \"type\": \"http\", \"url\": \"http://localhost:3000/mcp\", \"headers\": { \"Authorization\": \"Bearer …\" } } }`. Legacy stdio servers still work with `{ \"command\": \"npx\", \"args\": [\"-y\", \"@modelcontextprotocol/server-github\"], \"env\": { \"GITHUB_TOKEN\": \"…\" } }`. Set `enabled: false` to keep a server disabled. Each call is shown with Run and Skip first, unless you chose Always run for that tool or enabled `moriarty.mcpNeverAskAgain`. Every tool goes into every agent request, so a server with many tools makes small models pick worse. Set in your user settings; a workspace cannot add one.",
           "scope": "machine"
         },
-        "twinny.mcpNeverAskAgain": {
+        "moriarty.mcpNeverAskAgain": {
           "order": 19,
           "title": "MCP: Never ask me. EVER.",
           "type": "boolean",
@@ -1452,29 +1452,29 @@
           "scope": "machine",
           "markdownDescription": "Automatically approve every tool call from enabled MCP servers. Applies across conversations and restarts. Does not enable disabled servers or override external system permissions. This includes destructive actions offered by enabled servers."
         },
-        "twinny.chatContextFallback": {
+        "moriarty.chatContextFallback": {
           "order": 19,
           "type": "number",
           "default": 65536,
           "minimum": 1,
-          "markdownDescription": "The context size, in tokens, to plan chat requests for when no server confirms the model's context (with `#twinny.chatContextWindow#` on Auto). It is an assumption, not a confirmed capacity, and the chat says so with a warning.",
+          "markdownDescription": "The context size, in tokens, to plan chat requests for when no server confirms the model's context (with `#moriarty.chatContextWindow#` on Auto). It is an assumption, not a confirmed capacity, and the chat says so with a warning.",
           "scope": "window"
         },
-        "twinny.chatContextWindow": {
+        "moriarty.chatContextWindow": {
           "order": 19,
           "type": ["string", "number"],
           "default": "Auto",
           "markdownDescription": "The context size, in tokens, for chat requests. `Auto` asks the provider's server for the model's context, and uses the smallest size it confirms. A number sets the size yourself and is used as given, which is useful for testing small windows. Agent work needs 65536 tokens; a smaller size is reported with a warning.",
           "scope": "window"
         },
-        "twinny.chatContextAutoPruning": {
+        "moriarty.chatContextAutoPruning": {
           "order": 19,
           "type": "boolean",
           "default": true,
           "markdownDescription": "Automatically compact older chat evidence before a request reaches its utilization threshold. The threshold is a configured percent of the model's context capacity; it is not physical memory or KV-cache occupancy.",
           "scope": "machine"
         },
-        "twinny.chatContextMaxUtilization": {
+        "moriarty.chatContextMaxUtilization": {
           "order": 19,
           "type": "number",
           "default": 80,
@@ -1484,7 +1484,7 @@
           "markdownDescription": "Prune chat evidence at this estimated prompt-token utilization of the model's context capacity, from 0 to 100 percent. The percent references the capacity itself, never a reduced planning budget or admission limit. This is not physical memory or KV-cache occupancy.",
           "scope": "machine"
         },
-        "twinny.chatContextPruneStrategy": {
+        "moriarty.chatContextPruneStrategy": {
           "order": 19,
           "type": "string",
           "enum": ["two-tier", "stale-first", "aggressive"],
@@ -1492,7 +1492,7 @@
           "markdownDescription": "Choose which evidence bodies are compacted at the estimated prompt-token utilization threshold and how much is reclaimed in one operation. `two-tier` is the default control group; `aggressive` reclaims a substantially larger amount down to the compaction target. This affects prompt projection only; it does not describe physical memory or KV-cache occupancy.",
           "scope": "machine"
         },
-        "twinny.chatContextCompactionTarget": {
+        "moriarty.chatContextCompactionTarget": {
           "order": 19,
           "type": "number",
           "default": 40,
@@ -1502,7 +1502,7 @@
           "markdownDescription": "The estimated prompt-token utilization of the context capacity that compaction reclaims down to, read by strategies that use a target (currently `aggressive`). Low targets are permitted; the target is a requested objective, not a guaranteed result — when essential context prevents it, the lowest valid utilization is achieved and reported. It is never permission to discard protected content.",
           "scope": "machine"
         },
-        "twinny.chatContextHysteresisPoints": {
+        "moriarty.chatContextHysteresisPoints": {
           "order": 19,
           "type": "number",
           "default": 5,
@@ -1511,7 +1511,7 @@
           "markdownDescription": "How far below the compaction trigger compaction stops, in percentage points, so it is not needed again on the next request. `0` is valid: compaction may stop at the trigger itself. The gap is never mandatory.",
           "scope": "machine"
         },
-        "twinny.chatContextEstimationMarginPercent": {
+        "moriarty.chatContextEstimationMarginPercent": {
           "order": 19,
           "type": "number",
           "default": 10,
@@ -1520,33 +1520,33 @@
           "markdownDescription": "The discretionary safety margin held back from the context capacity against token-estimation error, as a whole percent. `0` is valid where no buffer is wanted. It is an explicit reservation reported apart from the capacity itself; a large value leaves less room for the prompt and is warned about, never silently applied.",
           "scope": "machine"
         },
-        "twinny.chatToolsMaxSteps": {
+        "moriarty.chatToolsMaxSteps": {
           "order": 20,
           "type": "number",
           "default": 30,
           "minimum": 4,
           "maximum": 1000,
-          "markdownDescription": "How many tool steps one agent reply may take before the model is asked to answer with what it has (with `#twinny.chatTools#` on). More lets a capable model finish longer tasks in one reply; each step is another request to the model.",
+          "markdownDescription": "How many tool steps one agent reply may take before the model is asked to answer with what it has (with `#moriarty.chatTools#` on). More lets a capable model finish longer tasks in one reply; each step is another request to the model.",
           "scope": "machine"
         },
-        "twinny.chatToolsMaxNoProgressSteps": {
+        "moriarty.chatToolsMaxNoProgressSteps": {
           "order": 21,
           "type": "number",
           "default": 8,
           "minimum": 2,
           "maximum": 100,
-          "markdownDescription": "How many consecutive genuinely non-progressing agent tool turns pause Moriarty. Recoverable validation and execution failures do not count unless calls are identical; successful reads and mutations reset progress. This is independent of `#twinny.chatToolsMaxSteps#`. A pause keeps the task resumable with Continue.",
+          "markdownDescription": "How many consecutive genuinely non-progressing agent tool turns pause Moriarty. Recoverable validation and execution failures do not count unless calls are identical; successful reads and mutations reset progress. This is independent of `#moriarty.chatToolsMaxSteps#`. A pause keeps the task resumable with Continue.",
           "scope": "machine"
         },
-        "twinny.chatInferenceMaxDurationSeconds": {
+        "moriarty.chatInferenceMaxDurationSeconds": {
           "order": 21,
           "type": "number",
           "default": 900,
           "minimum": 0,
-          "markdownDescription": "The longest one model request may run, in seconds, before `#twinny.chatTools#` stops it and keeps the completed tool results. `0` turns this limit off. Positive integers have no extension-imposed upper limit.",
+          "markdownDescription": "The longest one model request may run, in seconds, before `#moriarty.chatTools#` stops it and keeps the completed tool results. `0` turns this limit off. Positive integers have no extension-imposed upper limit.",
           "scope": "machine"
         },
-        "twinny.chatInferenceNoProgressSeconds": {
+        "moriarty.chatInferenceNoProgressSeconds": {
           "order": 22,
           "type": "number",
           "default": 300,
@@ -1554,7 +1554,7 @@
           "markdownDescription": "How long a model request may observe no confirmed inference progress, in seconds, before it is stopped as stalled. It counts prompt, reasoning, generation and tool-call progress, not keepalives or unchanged telemetry. `0` turns this limit off. Positive integers have no extension-imposed upper limit.",
           "scope": "machine"
         },
-        "twinny.reasoningMaxHeight": {
+        "moriarty.reasoningMaxHeight": {
           "order": 24,
           "type": "integer",
           "default": 300,
@@ -1563,7 +1563,7 @@
           "markdownDescription": "Maximum height in pixels for expanded model reasoning panels. Long reasoning streams remain vertically scrollable within this height.",
           "scope": "window"
         },
-        "twinny.chatInferenceMaxOutputTokens": {
+        "moriarty.chatInferenceMaxOutputTokens": {
           "order": 23,
           "type": [
             "number",
@@ -1575,14 +1575,14 @@
           "markdownDescription": "Output tokens asked of the server for the answer of each model request, held apart from the reasoning budget. `Auto` matches the reasoning budget the picker chose; `0` keeps the server's own limit; a positive whole number asks for exactly that many. An explicit figure is respected up to the context capacity and the provider's stated output allowance, without a percentage ceiling; when it leaves too little room for a prompt the request reports the genuine capacity limitation instead of silently reducing the figure. Automatic values keep a sensible share of the window. Legitimate provider, model and context limits still apply. A request that reaches it is stopped, and a tool call it was still writing is not run.",
           "scope": "machine"
         },
-        "twinny.prefillProgressFillColor": {
+        "moriarty.prefillProgressFillColor": {
           "order": 24,
           "type": "string",
           "default": "var(--vscode-progressBar-background)",
           "markdownDescription": "CSS fill color used by the horizontal prefill progress bar in chat.",
           "scope": "machine"
         },
-        "twinny.prefillProgressFillOpacity": {
+        "moriarty.prefillProgressFillOpacity": {
           "order": 25,
           "type": "number",
           "default": 0.32,
@@ -1591,7 +1591,7 @@
           "markdownDescription": "Opacity of the horizontal prefill progress fill, from `0` (transparent) to `1` (opaque).",
           "scope": "machine"
         },
-        "twinny.chatToolsMaxReadLines": {
+        "moriarty.chatToolsMaxReadLines": {
           "order": 20,
           "type": "number",
           "default": 1000,
@@ -1600,14 +1600,14 @@
           "markdownDescription": "The maximum number of lines any single `read_file` call may return. Lower values keep tool results smaller; higher values let the agent read wider ranges in one pass. A read longer than this is refused with suggested ranges rather than cut short.",
           "scope": "machine"
         },
-        "twinny.chatToolsAllowFullFileReadsBeyondMaxReadLines": {
+        "moriarty.chatToolsAllowFullFileReadsBeyondMaxReadLines": {
           "order": 21,
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Allow a whole-file `read_file` (one given only a path, or with `full_file` set to `true`) to return more lines than `twinny.chatToolsMaxReadLines`. Off by default. Ranges stay bounded by `twinny.chatToolsMaxReadLines`. A whole file this large uses much more of the model's context.",
+          "markdownDescription": "Allow a whole-file `read_file` (one given only a path, or with `full_file` set to `true`) to return more lines than `moriarty.chatToolsMaxReadLines`. Off by default. Ranges stay bounded by `moriarty.chatToolsMaxReadLines`. A whole file this large uses much more of the model's context.",
           "scope": "machine"
         },
-        "twinny.chatToolsMaxResultChars": {
+        "moriarty.chatToolsMaxResultChars": {
           "order": 20,
           "type": "number",
           "default": 131072,
@@ -1616,7 +1616,7 @@
           "markdownDescription": "The largest tool-result payload kept in a model's context before the agent trims older results. This scales with the model's context window while never exceeding the cap.",
           "scope": "machine"
         },
-        "twinny.chatToolsCommandsRunIn": {
+        "moriarty.chatToolsCommandsRunIn": {
           "order": 20,
           "type": "string",
           "enum": [
@@ -1625,13 +1625,13 @@
           ],
           "enumDescriptions": [
             "Each command runs in a process of its own through your shell, from the workspace root. Its output shows in the chat as it prints. Nothing can answer a prompt, and it is stopped after two minutes.",
-            "Commands run in the **twinny tools** terminal, which opens beside the editor, so you can watch and type into them. Needs VS Code's shell integration; without it they run in the background."
+            "Commands run in the **moriarty tools** terminal, which opens beside the editor, so you can watch and type into them. Needs VS Code's shell integration; without it they run in the background."
           ],
           "default": "background",
-          "markdownDescription": "Where the chat model's commands run (with `#twinny.chatToolsCommands#` not `off`).",
+          "markdownDescription": "Where the chat model's commands run (with `#moriarty.chatToolsCommands#` not `off`).",
           "scope": "machine"
         },
-        "twinny.chatToolsGitWorkflow": {
+        "moriarty.chatToolsGitWorkflow": {
           "order": 24,
           "type": "string",
           "enum": ["", "manual-approval", "local-commits", "commit-and-push", "autonomous"],
@@ -1643,10 +1643,10 @@
             "Commit and publish to the destinations this host allowed, without asking again for what was already answered for."
           ],
           "default": "",
-          "markdownDescription": "The Git workflow preset for this machine. The project's `.twinny/config.json` wins over it, and an explicit restriction (`#twinny.chatToolsGitRestrictions#`) wins over both.",
+          "markdownDescription": "The Git workflow preset for this machine. The project's `.moriarty/config.json` wins over it, and an explicit restriction (`#moriarty.chatToolsGitRestrictions#`) wins over both.",
           "scope": "machine"
         },
-        "twinny.chatToolsGitPlainCommit": {
+        "moriarty.chatToolsGitPlainCommit": {
           "order": 25,
           "type": "string",
           "enum": ["", "commit-only", "commit-and-push"],
@@ -1659,7 +1659,7 @@
           "markdownDescription": "What an ordinary commit request does, for this machine.",
           "scope": "machine"
         },
-        "twinny.chatToolsGitDestination": {
+        "moriarty.chatToolsGitDestination": {
           "order": 26,
           "type": "object",
           "properties": {
@@ -1668,10 +1668,10 @@
             "setUpstream": { "type": "boolean", "default": false }
           },
           "default": {},
-          "markdownDescription": "The Git destination for this machine: a remote name, and the branch to publish to (`current` publishes the branch HEAD is on). The project's `.twinny/config.json` wins over it. A name here is never a credential.",
+          "markdownDescription": "The Git destination for this machine: a remote name, and the branch to publish to (`current` publishes the branch HEAD is on). The project's `.moriarty/config.json` wins over it. A name here is never a credential.",
           "scope": "machine"
         },
-        "twinny.chatToolsGitRestrictions": {
+        "moriarty.chatToolsGitRestrictions": {
           "order": 27,
           "type": "object",
           "properties": {
@@ -1682,13 +1682,13 @@
           "markdownDescription": "An explicit restriction the host holds for this project: no commit, no push. It reads above every workflow preset, and nothing a model writes can lift it. Force, amend, rebase and reset are refused by native Git whatever is set here.",
           "scope": "machine"
         },
-        "twinny.githubToken": {
+        "moriarty.githubToken": {
           "order": 21,
           "type": "string",
           "default": "",
           "markdownDescription": "Your personal GitHub access token. This is used for fetching data from GitHub repositories. Keep this token secure and do not share it."
         },
-        "twinny.providerStorageLocation": {
+        "moriarty.providerStorageLocation": {
           "order": 22,
           "type": "string",
           "enum": [
@@ -1696,9 +1696,9 @@
             "file"
           ],
           "default": "globalState",
-          "markdownDescription": "Specifies where to store Twinny provider configurations. 'globalState' uses VS Code's global state (persists per domain, may be lost if domain changes frequently). 'file' stores configurations in a file within the extension's global storage directory (more resilient to domain changes)."
+          "markdownDescription": "Specifies where to store Moriarty provider configurations. 'globalState' uses VS Code's global state (persists per domain, may be lost if domain changes frequently). 'file' stores configurations in a file within the extension's global storage directory (more resilient to domain changes)."
         },
-        "twinny.reviewMaxDiffChars": {
+        "moriarty.reviewMaxDiffChars": {
           "order": 30,
           "type": "number",
           "default": 16000,

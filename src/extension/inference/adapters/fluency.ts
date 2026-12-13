@@ -25,7 +25,7 @@ import {
   combinedGenerationTokens,
   positiveTokens
 } from "../../../common/reasoning-budget"
-import { TwinnyProvider } from "../../../common/types"
+import { MoriartyProvider } from "../../../common/types"
 import { diagnosticCategoryEnabled, diagnosticEvent } from "../../diagnostics"
 import {
   activeInferenceRequestSnapshot,
@@ -47,7 +47,7 @@ import { StreamResponse, usageFromResponse } from "./fim-dialects"
 import { logRequest, streamJsonLines } from "./json-stream"
 
 /** fluency.js routes every local server through its OpenAI-compatible client. */
-export const getFluencyProvider = (provider: TwinnyProvider): LLMProvider =>
+export const getFluencyProvider = (provider: MoriartyProvider): LLMProvider =>
   (isOpenAICompatibleProvider(provider.provider)
     ? API_PROVIDERS.OpenAICompatible
     : provider.provider) as LLMProvider
@@ -57,7 +57,7 @@ export { isStrataProvider }
 
 /** Count the compatibility-system message exactly as the provider body will count it. */
 export const strataPrefixForRequest = (
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   messages: ChatMessage[]
 ): ChatRequest["strataPrefix"] =>
   isStrataProvider(provider)
@@ -72,7 +72,7 @@ export const strataPrefixForRequest = (
     : undefined
 
 /** Some hosted models refuse `stream: true`; the catalogue says which. */
-export const supportsStreaming = (provider: TwinnyProvider): boolean => 
+export const supportsStreaming = (provider: MoriartyProvider): boolean => 
 {
   const entry = catalogue[provider.provider as keyof typeof catalogue]
   const streaming = entry?.supportsStreaming
@@ -179,13 +179,13 @@ const llamaCppSchema = (
 
 const DEFAULT_SYSTEM_MESSAGE = "You are a helpful assistant."
 
-const requiresCompatibilitySystemMessage = (provider: TwinnyProvider) =>
+const requiresCompatibilitySystemMessage = (provider: MoriartyProvider) =>
   [API_PROVIDERS.LlamaCpp, API_PROVIDERS.OpenAICompatible].includes(
     provider.provider
   )
 
 const maybeWithSystemMessage = (
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   messages: ChatMessage[]
 ): ChatMessage[] => 
 {
@@ -211,7 +211,7 @@ const ensureContentForCompatibility = (
   })
 
 const withReasoningHistory = (
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   messages: ChatMessage[]
 ): ChatMessage[] =>
   messages.map((message): ChatMessage => 
@@ -230,7 +230,7 @@ const withReasoningHistory = (
   })
 
 /** OpenAI and the OpenAI-style servers take `response_format: json_object`; QVAC's own server is not known to. */
-const supportsJsonObjectMode = (provider: TwinnyProvider) =>
+const supportsJsonObjectMode = (provider: MoriartyProvider) =>
   provider.provider === API_PROVIDERS.OpenAI ||
   (isOpenAICompatibleProvider(provider.provider) &&
     provider.provider !== API_PROVIDERS.Qvac)
@@ -244,7 +244,7 @@ const supportsJsonObjectMode = (provider: TwinnyProvider) =>
  * server defines, there is no combined figure for us to ask for.
  */
 const generationAllowance = (
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   request: ChatParameters
 ): { maxTokens?: number; reasoningBudgetTokens?: number } =>
 {
@@ -261,12 +261,12 @@ const generationAllowance = (
 
 /** Only real, provider-supported API parameters. */
 const requestParameters = (
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   request: ChatParameters,
   omitReasoningEffort = false
 ) =>
 {
-  let reasoningEffort: TwinnyProvider["reasoningEffort"] | undefined
+  let reasoningEffort: MoriartyProvider["reasoningEffort"] | undefined
   if (
     !omitReasoningEffort &&
     !refusedReasoningEffort.has(serverKey(provider)) &&
@@ -421,7 +421,7 @@ const promptProgressOf = (part: unknown): ChatChunk["promptProgress"] | undefine
 }
 
 /** One server, as far as what it accepts goes. */
-const serverKey = (provider: TwinnyProvider) =>
+const serverKey = (provider: MoriartyProvider) =>
   [
     provider.provider,
     provider.apiHostname ?? "",
@@ -451,14 +451,14 @@ const rejectedReasoningEffort = (error: unknown) =>
  * take it). The count is what lets a reply say how much of the model's
  * context it used. QVAC's own server is left out: it is not known to.
  */
-const asksForUsage = (provider: TwinnyProvider) =>
+const asksForUsage = (provider: MoriartyProvider) =>
   (provider.provider === API_PROVIDERS.OpenAI ||
     (isOpenAICompatibleProvider(provider.provider) &&
       provider.provider !== API_PROVIDERS.Qvac)) &&
   !refusedStreamOptions.has(serverKey(provider))
 
 const llamaCppChat = async function* (
-  config: TwinnyProvider,
+  config: MoriartyProvider,
   request: ChatRequest,
   options?: InferenceOptions
 ): AsyncGenerator<ChatChunk> 
@@ -587,7 +587,7 @@ const usesTools = (messages: ChatMessage[], parameters: ChatParameters) =>
 
 const startSdkAttempt = (
   trace: ReturnType<typeof createInferenceTrace>,
-  config: TwinnyProvider,
+  config: MoriartyProvider,
   request: ChatRequest,
   attemptNumber: number,
   signal?: AbortSignal
@@ -844,7 +844,7 @@ const reportSerializedProviderBoundary = (
  * real API parameters.
  */
 export const buildStreamingRequest = (
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   messages: ChatMessage[],
   parameters: ChatParameters = {},
   omitReasoningEffort = false
@@ -879,7 +879,7 @@ export const buildStreamingRequest = (
 }
 
 export const buildBlockingRequest = (
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   messages: ChatMessage[],
   parameters: ChatParameters = {},
   omitReasoningEffort = false
@@ -929,7 +929,7 @@ export const hostedTakesTools = (providerKind: string): boolean =>
  */
 export async function* fluencyChat(
   client: TokenJS,
-  config: TwinnyProvider,
+  config: MoriartyProvider,
   request: ChatRequest,
   options?: InferenceOptions
 ): AsyncGenerator<ChatChunk> 

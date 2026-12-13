@@ -99,7 +99,7 @@ const readMarker = (file: string): DataFormatRecord | undefined =>
   if (!record || typeof record !== "object" || !Number.isInteger(record.format) || (record.format as number) < 1) 
 {
     throw new DataFormatError(
-      `${file} is not a data format marker. If the directory was written by this version of twinny-server, delete the file and start again; otherwise restore a backup.`,
+      `${file} is not a data format marker. If the directory was written by this version of moriarty-server, delete the file and start again; otherwise restore a backup.`,
       "unreadable"
     )
   }
@@ -133,9 +133,9 @@ export const openDataDir = (dataDir: string, options: OpenDataDirOptions): Opene
   if (format > target) 
 {
     throw new DataFormatError(
-      `${dataDir} was written by a newer twinny-server (data format ${format}` +
+      `${dataDir} was written by a newer moriarty-server (data format ${format}` +
         (marker?.server ? `, version ${marker.server}` : "") +
-        `; this version reads format ${target}). Upgrade twinny-server, or restore a backup taken by this version.`,
+        `; this version reads format ${target}). Upgrade moriarty-server, or restore a backup taken by this version.`,
       "newer"
     )
   }

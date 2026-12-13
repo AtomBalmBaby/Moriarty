@@ -148,7 +148,7 @@ interface WriteAuthorization {
  * approval can be issued through one copy and claimed through the other. Being in this set is what
  * makes an authorization genuine: an object built by hand, or one from another process, is refused.
  */
-const sharedIssued = (globalThis as { twinnyIssuedWrites?: WeakSet<WriteAuthorization> }).twinnyIssuedWrites ??=
+const sharedIssued = (globalThis as { moriartyIssuedWrites?: WeakSet<WriteAuthorization> }).moriartyIssuedWrites ??=
   new WeakSet<WriteAuthorization>()
 
 const isGitRequest = (request: AuthorizedRequest): boolean => "kind" in request

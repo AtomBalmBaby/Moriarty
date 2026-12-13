@@ -162,7 +162,7 @@ test("custom prompt instructions and workspace context are included once, with m
 
 test("MCP startup is scoped to the selected server and cannot leak a neighboring server tool", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-agent-mcp-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-agent-mcp-"))
   const fake = { command: process.execPath, args: [path.join(__dirname, "..", "suite", "support", "fake-mcp-server.js")] }
   const host = new McpHost(() => ({ first: fake, second: fake }), () => root)
   try 
@@ -194,11 +194,11 @@ test("MCP startup is scoped to the selected server and cannot leak a neighboring
 
 test("missing, disabled and invalid MCP servers do not produce invented tools", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-agent-mcp-error-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-agent-mcp-error-"))
   const host = new McpHost(() => ({
     disabled: { command: process.execPath, enabled: false },
     invalid: { args: ["no-command"] },
-    unavailable: { command: process.execPath, args: ["/path/that/does/not/exist/twinny-mcp-server.js"] }
+    unavailable: { command: process.execPath, args: ["/path/that/does/not/exist/moriarty-mcp-server.js"] }
   }), () => root, { startMs: 1_000 })
   try 
 {
@@ -348,7 +348,7 @@ test("agent glyph animations are disabled for reduced motion", () =>
 test("agents settings schema defaults new profiles to Off and provides registration fields", () => 
 {
   const packageJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8")) as { contributes: { configuration: { properties: Record<string, { default?: unknown; properties?: Record<string, unknown> }> } } }
-  const schema = packageJson.contributes.configuration.properties["twinny.agents"]
+  const schema = packageJson.contributes.configuration.properties["moriarty.agents"]
   assert.deepStrictEqual(schema.default, { autoDiscover: true, searchPaths: [], definitions: [], excludedPaths: [] })
   assert.ok(schema.properties?.definitions)
   assert.ok(schema.properties?.searchPaths)
@@ -360,12 +360,12 @@ test("startupSelection is a flat setting with off, default and lastUsed, default
 {
   const packageJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8")) as { contributes: { configuration: { properties: Record<string, { type?: string; enum?: string[]; default?: unknown; scope?: string; deprecationMessage?: string }> } } }
   const properties = packageJson.contributes.configuration.properties
-  const startup = properties[`twinny.${AGENT_STARTUP_SELECTION_SETTING}`]
-  assert.ok(startup, "twinny.agents.startupSelection must be registered as its own setting")
+  const startup = properties[`moriarty.${AGENT_STARTUP_SELECTION_SETTING}`]
+  assert.ok(startup, "moriarty.agents.startupSelection must be registered as its own setting")
   assert.strictEqual(startup.type, "string")
   assert.deepStrictEqual(startup.enum, ["off", "default", "lastUsed"])
   assert.strictEqual(startup.default, "default")
   assert.strictEqual(startup.scope, "resource")
-  const legacy = properties["twinny.agents"] as unknown as { properties: Record<string, { deprecationMessage?: string }> }
+  const legacy = properties["moriarty.agents"] as unknown as { properties: Record<string, { deprecationMessage?: string }> }
   assert.match(legacy.properties.defaultSelection.deprecationMessage ?? "", /startupSelection/)
 })

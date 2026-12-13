@@ -1,5 +1,5 @@
 /**
- * The contract between twinny's features and whatever serves their models.
+ * The contract between moriarty's features and whatever serves their models.
  *
  * A feature asks for a capability ("stream me a completion for this prompt",
  * "embed these texts") and an adapter behind `InferenceProvider` turns that
@@ -22,7 +22,7 @@ export const INFERENCE_CAPABILITIES: InferenceCapability[] = [
   "embeddings"
 ]
 
-/** A model as a provider advertises it, in twinny's terms. */
+/** A model as a provider advertises it, in moriarty's terms. */
 export interface InferenceModel {
   id: string
   name: string

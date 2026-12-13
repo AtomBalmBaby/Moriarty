@@ -27,7 +27,7 @@ import { RemoteInferenceProvider } from "../../protocol/client"
 import { Backend, startBackend } from "./support/backend"
 import { generateSigningKeys, issueLicense } from "./support/sign-license"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-recording-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-recording-test-"))
 
 const record = (over: Partial<RecordingRecord> = {}): RecordingRecord => ({
   id: newRecordingId(new Date(over.at ?? "2026-09-15T10:00:00Z")),
@@ -272,28 +272,28 @@ suite("Gateway recording (in process)", function ()
   test("without the licence feature nothing is kept, and the team route discloses nothing", async () => 
 {
     assert.strictEqual(await readAll(client().chat({ model: "coder", messages: [{ role: "user", content: "hi" }] })), "Hello there")
-    const list = json(await request(`${url}/twinny/v1/admin/recordings`, "GET", admin))
+    const list = json(await request(`${url}/moriarty/v1/admin/recordings`, "GET", admin))
     assert.deepStrictEqual(list.records, [])
     const summary = list.summary as { active: string[]; licensed: boolean; settings: { chat: boolean } }
     assert.deepStrictEqual(summary.active, [])
     assert.strictEqual(summary.licensed, false)
     assert.strictEqual(summary.settings.chat, true)
-    const team = json(await request(`${url}/twinny/v1/team`, "GET", alice))
+    const team = json(await request(`${url}/moriarty/v1/team`, "GET", alice))
     assert.strictEqual(team.policy, undefined)
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/recordings`, "GET", alice)).status, 403)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/recordings`, "GET", alice)).status, 403)
   })
 
   test("with the licence, chat, autocomplete and embedding content is kept and disclosed", async () => 
 {
     license.install(issueLicense({ org: "Acme", seats: 10, features: ["recording"] }, signing.privateKeyPem).token)
-    assert.deepStrictEqual((json(await request(`${url}/twinny/v1/team`, "GET", alice)).policy as { recording: string[] }).recording, ["chat", "fim", "embeddings"])
+    assert.deepStrictEqual((json(await request(`${url}/moriarty/v1/team`, "GET", alice)).policy as { recording: string[] }).recording, ["chat", "fim", "embeddings"])
 
     assert.strictEqual(await readAll(client().chat({ model: "coder", messages: [{ role: "system", content: "Be brief." }, { role: "user", content: "Say hello" }], temperature: 0.1 })), "Hello there")
     assert.strictEqual(await readAll(client().fim({ model: "coder", prompt: "def add(a, b):", suffix: "\nprint(add(1, 2))", maxTokens: 8 })), "def add")
     const vectors = await client().embeddings({ model: "embed", input: ["one", "two"] })
     assert.strictEqual(vectors.vectors.length, 2)
 
-    const list = json(await request(`${url}/twinny/v1/admin/recordings`, "GET", admin))
+    const list = json(await request(`${url}/moriarty/v1/admin/recordings`, "GET", admin))
     const records = list.records as Array<{ id: string; route: string; key: string; model: string; preview: string; outcome: string; thread?: string }>
     assert.deepStrictEqual(records.map((r) => r.route), ["embeddings", "fim", "chat"])
     assert.ok(records.every((r) => r.key === "alice" && r.outcome === "ok"))
@@ -302,30 +302,30 @@ suite("Gateway recording (in process)", function ()
     assert.ok(records[2].thread, "chat rows name their conversation")
     assert.strictEqual(records[1].thread, undefined)
 
-    const chat = json(await request(`${url}/twinny/v1/admin/recordings/${records[2].id}`, "GET", admin))
+    const chat = json(await request(`${url}/moriarty/v1/admin/recordings/${records[2].id}`, "GET", admin))
     assert.deepStrictEqual(chat.request, { messages: [{ role: "system", content: "Be brief." }, { role: "user", content: "Say hello" }], temperature: 0.1 })
     assert.deepStrictEqual(chat.response, { content: "Hello there" })
     assert.strictEqual(chat.provider, "local")
-    const fim = json(await request(`${url}/twinny/v1/admin/recordings/${records[1].id}`, "GET", admin))
+    const fim = json(await request(`${url}/moriarty/v1/admin/recordings/${records[1].id}`, "GET", admin))
     assert.deepStrictEqual(fim.request, { prompt: "def add(a, b):", suffix: "\nprint(add(1, 2))", maxTokens: 8 })
     assert.deepStrictEqual(fim.response, { text: "def add" })
     assert.deepStrictEqual((fim.usage as { promptTokens: number }).promptTokens, 12)
-    const embed = json(await request(`${url}/twinny/v1/admin/recordings/${records[0].id}`, "GET", admin))
+    const embed = json(await request(`${url}/moriarty/v1/admin/recordings/${records[0].id}`, "GET", admin))
     assert.deepStrictEqual(embed.request, { input: ["one", "two"] })
     assert.deepStrictEqual(embed.response, { count: 2, dimensions: 3 })
     assert.ok(!JSON.stringify(embed).includes("0.1,0.2,0.3"), "vectors must not be kept")
 
-    const exported = await request(`${url}/twinny/v1/admin/recordings/export?route=chat`, "GET", admin)
+    const exported = await request(`${url}/moriarty/v1/admin/recordings/export?route=chat`, "GET", admin)
     assert.strictEqual(exported.status, 200)
-    assert.match(String(exported.headers["content-disposition"]), /attachment; filename="twinny-recordings-chat-/)
+    assert.match(String(exported.headers["content-disposition"]), /attachment; filename="moriarty-recordings-chat-/)
     const lines = exported.body.trim().split("\n").map((line) => JSON.parse(line) as { messages: Array<{ role: string; content: string }> })
     assert.strictEqual(lines.length, 1)
     assert.deepStrictEqual(lines[0].messages.at(-1), { role: "assistant", content: "Hello there" })
-    const raw = await request(`${url}/twinny/v1/admin/recordings/export?format=raw`, "GET", admin)
+    const raw = await request(`${url}/moriarty/v1/admin/recordings/export?format=raw`, "GET", admin)
     assert.strictEqual(raw.body.trim().split("\n").length, 3)
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/recordings/export`, "GET", alice)).status, 403)
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/recordings?route=nope`, "GET", admin)).status, 400)
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/recordings/00000000000000-deadbeef`, "GET", admin)).status, 404)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/recordings/export`, "GET", alice)).status, 403)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/recordings?route=nope`, "GET", admin)).status, 400)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/recordings/00000000000000-deadbeef`, "GET", admin)).status, 404)
   })
 
   test("a tool conversation is kept whole: the tools offered, the model's calls, and each result", async () => 
@@ -337,27 +337,27 @@ suite("Gateway recording (in process)", function ()
     const second = [...first, { role: "assistant", content: null, tool_calls: [call] }, { role: "tool", tool_call_id: "call_a", content: "1: export const a = 1" }]
     assert.strictEqual(await readAll(client().chat({ model: "coder", messages: second as never, tools })), "Hello there")
 
-    const list = json(await request(`${url}/twinny/v1/admin/recordings?route=chat&q=read_file`, "GET", admin))
+    const list = json(await request(`${url}/moriarty/v1/admin/recordings?route=chat&q=read_file`, "GET", admin))
     const records = list.records as Array<{ id: string; preview: string }>
     assert.strictEqual(records.length, 2, "the search reaches calls and tool names")
     assert.strictEqual(records[0].preview, "after 1 tool result · What is in src/a.ts?")
     assert.strictEqual(records[1].preview, "What is in src/a.ts?")
 
-    const asked = json(await request(`${url}/twinny/v1/admin/recordings/${records[1].id}`, "GET", admin))
+    const asked = json(await request(`${url}/moriarty/v1/admin/recordings/${records[1].id}`, "GET", admin))
     assert.deepStrictEqual(asked.request, { messages: first, tools })
     assert.deepStrictEqual(asked.response, { content: "", toolCalls: [{ id: "call_a", name: "read_file", arguments: "{\"path\":\"src/a.ts\"}" }], finishReason: "stop" })
     assert.deepStrictEqual((asked.usage as { promptTokens: number }).promptTokens, 40)
-    const answered = json(await request(`${url}/twinny/v1/admin/recordings/${records[0].id}`, "GET", admin))
+    const answered = json(await request(`${url}/moriarty/v1/admin/recordings/${records[0].id}`, "GET", admin))
     assert.deepStrictEqual((answered.request as { messages: unknown[] }).messages, second)
     assert.deepStrictEqual(answered.response, { content: "Hello there" })
   })
 
   test("saving the configuration switches routes off live and the disclosure follows", async () => 
 {
-    const snapshot = json(await request(`${url}/twinny/v1/admin/config`, "GET", admin))
-    const saved = await request(`${url}/twinny/v1/admin/config`, "PUT", admin, { revision: snapshot.revision, recording: { chat: true, fim: false, embeddings: false, retentionDays: 30, dir: path.join(dir, "recordings"), store: "jsonl" } })
+    const snapshot = json(await request(`${url}/moriarty/v1/admin/config`, "GET", admin))
+    const saved = await request(`${url}/moriarty/v1/admin/config`, "PUT", admin, { revision: snapshot.revision, recording: { chat: true, fim: false, embeddings: false, retentionDays: 30, dir: path.join(dir, "recordings"), store: "jsonl" } })
     assert.strictEqual(saved.status, 200, saved.body)
-    assert.deepStrictEqual((json(await request(`${url}/twinny/v1/team`, "GET", alice)).policy as { recording: string[] }).recording, ["chat"])
+    assert.deepStrictEqual((json(await request(`${url}/moriarty/v1/team`, "GET", alice)).policy as { recording: string[] }).recording, ["chat"])
     const before = recorder.store.count()
     assert.strictEqual(await readAll(client().fim({ model: "coder", prompt: "x", maxTokens: 4 })), "def add")
     assert.strictEqual(recorder.store.count(), before, "fim is off now")

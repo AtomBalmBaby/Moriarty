@@ -1,0 +1,16 @@
+moriarty-server is starting.
+
+1. Make the first admin key (once):
+   kubectl exec deploy/{{ include "moriarty-server.fullname" . }} -- node /app/cli.js keys create you --admin --config /data/moriarty.gateway.json
+
+2. Reach the admin page:
+   kubectl port-forward svc/{{ include "moriarty-server.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+   open http://127.0.0.1:{{ .Values.service.port }}/admin
+{{- if .Values.ingress.enabled }}
+   or https://{{ .Values.ingress.host }}/admin
+{{- end }}
+
+3. Invite developers from People, or:
+   kubectl exec deploy/{{ include "moriarty-server.fullname" . }} -- node /app/cli.js invites create alice --url https://{{ .Values.ingress.host }} --config /data/moriarty.gateway.json
+
+Docs: https://docs.twinny.dev/teams/gateway/

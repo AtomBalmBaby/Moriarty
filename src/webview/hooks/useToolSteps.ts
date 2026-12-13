@@ -22,7 +22,7 @@ export const useToolSteps = (replyText: () => string = () => "") =>
   const stepsRef = useRef<ToolStepView[]>([])
   const placeRef = useRef(new Map<string, Pick<ToolStepView, "at" | "order">>())
 
-  useServerEvent(EVENT_NAME.twinnyToolSteps, (incoming) => 
+  useServerEvent(EVENT_NAME.moriartyToolSteps, (incoming) => 
 {
     const places = placeRef.current
     stepsRef.current = (incoming ?? []).map((step) => 

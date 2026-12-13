@@ -34,7 +34,7 @@ import {
 
 import { buildClaims, generateSigningKeys, issueLicense, signLicense } from "./support/sign-license"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-license-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-license-test-"))
 const DAY = 86_400_000
 const at = (base: Date, days: number) => new Date(base.getTime() + days * DAY)
 
@@ -407,94 +407,94 @@ suite("Gateway seats (in process)", function ()
 
   test("on the free plan the sixth key has no seat and no more can be made", async () => 
 {
-    const plan = await request(`${url}/twinny/v1/admin/license`, "GET", secrets[0])
+    const plan = await request(`${url}/moriarty/v1/admin/license`, "GET", secrets[0])
     assert.strictEqual(plan.status, 200)
     assert.strictEqual(plan.body.status, "free")
     assert.strictEqual(plan.body.used, 6)
     assert.deepStrictEqual(plan.body.unseated, ["f"])
 
-    const fifth = await request(`${url}/twinny/v1/whoami`, "GET", secrets[4])
+    const fifth = await request(`${url}/moriarty/v1/whoami`, "GET", secrets[4])
     assert.strictEqual(fifth.status, 200)
     assert.strictEqual(fifth.body.key, "e")
-    const sixth = await request(`${url}/twinny/v1/whoami`, "GET", secrets[5])
+    const sixth = await request(`${url}/moriarty/v1/whoami`, "GET", secrets[5])
     assert.strictEqual(sixth.status, 401)
     assert.match(String((sixth.body.error as { message: string }).message), /no seat/)
 
-    const more = await request(`${url}/twinny/v1/admin/keys`, "POST", secrets[0], { name: "g" })
+    const more = await request(`${url}/moriarty/v1/admin/keys`, "POST", secrets[0], { name: "g" })
     assert.strictEqual(more.status, 409)
     assert.match(String((more.body.error as { message: string }).message), /free plan allows 5/)
     assert.strictEqual(keys.active().length, 6)
 
-    const listed = await request(`${url}/twinny/v1/admin/keys`, "GET", secrets[0])
+    const listed = await request(`${url}/moriarty/v1/admin/keys`, "GET", secrets[0])
     assert.strictEqual((listed.body.plan as LicenseSummary).status, "free")
   })
 
   test("installing a licence through the API seats everyone at once; a forged one is refused", async () => 
 {
     const forged = issueLicense({ org: "Mallory", seats: 100 }, other.privateKeyPem).token
-    const refused = await request(`${url}/twinny/v1/admin/license`, "PUT", secrets[0], { token: forged })
+    const refused = await request(`${url}/moriarty/v1/admin/license`, "PUT", secrets[0], { token: forged })
     assert.strictEqual(refused.status, 400)
     assert.match(String((refused.body.error as { message: string }).message), /signature/)
     assert.strictEqual(license.installed, false)
 
     const { token } = issueLicense({ org: "Acme", seats: 10, validDays: 90 }, signing.privateKeyPem)
-    const installed = await request(`${url}/twinny/v1/admin/license`, "PUT", secrets[0], { token })
+    const installed = await request(`${url}/moriarty/v1/admin/license`, "PUT", secrets[0], { token })
     assert.strictEqual(installed.status, 200, JSON.stringify(installed.body))
     assert.strictEqual(installed.body.status, "licensed")
     assert.strictEqual(installed.body.org, "Acme")
     assert.strictEqual(installed.body.seats, 10)
     assert.deepStrictEqual(installed.body.unseated, [])
 
-    const sixth = await request(`${url}/twinny/v1/whoami`, "GET", secrets[5])
+    const sixth = await request(`${url}/moriarty/v1/whoami`, "GET", secrets[5])
     assert.strictEqual(sixth.status, 200)
     assert.strictEqual(sixth.body.key, "f")
-    const seventh = await request(`${url}/twinny/v1/admin/keys`, "POST", secrets[0], { name: "g" })
+    const seventh = await request(`${url}/moriarty/v1/admin/keys`, "POST", secrets[0], { name: "g" })
     assert.strictEqual(seventh.status, 201)
     assert.strictEqual(keys.active().length, 7)
 
     // A developer key cannot read or change the licence.
-    const dev = await request(`${url}/twinny/v1/admin/license`, "GET", secrets[1])
+    const dev = await request(`${url}/moriarty/v1/admin/license`, "GET", secrets[1])
     assert.strictEqual(dev.status, 403)
   })
 
   test("removing the licence puts the newest keys back without a seat, oldest first keep theirs", async () => 
 {
-    const removed = await request(`${url}/twinny/v1/admin/license`, "DELETE", secrets[0])
+    const removed = await request(`${url}/moriarty/v1/admin/license`, "DELETE", secrets[0])
     assert.strictEqual(removed.status, 200)
     assert.strictEqual(removed.body.status, "free")
     assert.deepStrictEqual(removed.body.unseated, ["f", "g"])
-    const admin = await request(`${url}/twinny/v1/whoami`, "GET", secrets[0])
+    const admin = await request(`${url}/moriarty/v1/whoami`, "GET", secrets[0])
     assert.strictEqual(admin.status, 200, "the admin key made first must keep its seat")
-    const sixth = await request(`${url}/twinny/v1/whoami`, "GET", secrets[5])
+    const sixth = await request(`${url}/moriarty/v1/whoami`, "GET", secrets[5])
     assert.strictEqual(sixth.status, 401)
   })
 
   test("the team policy is sent only while the licence carries the policy feature", async () => 
 {
-    const team = () => request(`${url}/twinny/v1/team`, "GET", secrets[0])
+    const team = () => request(`${url}/moriarty/v1/team`, "GET", secrets[0])
     assert.strictEqual((await team()).body.policy, undefined, "free plan must not send a policy")
     assert.deepStrictEqual((await team()).body.defaults, { chat: "coder" })
 
     const plain = issueLicense({ org: "Acme", seats: 10 }, signing.privateKeyPem).token
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/license`, "PUT", secrets[0], { token: plain })).status, 200)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/license`, "PUT", secrets[0], { token: plain })).status, 200)
     assert.strictEqual((await team()).body.policy, undefined, "a licence without the feature must not send a policy")
 
     const withPolicy = issueLicense({ org: "Acme", seats: 10, features: ["policy", "made-up"] }, signing.privateKeyPem)
     assert.deepStrictEqual(withPolicy.claims.features, ["policy"], "unknown features are dropped at issue")
-    const installed = await request(`${url}/twinny/v1/admin/license`, "PUT", secrets[0], { token: withPolicy.token })
+    const installed = await request(`${url}/moriarty/v1/admin/license`, "PUT", secrets[0], { token: withPolicy.token })
     assert.deepStrictEqual(installed.body.features, ["policy"])
     assert.deepStrictEqual((await team()).body.policy, { teamOnly: true, lockDefaults: true })
 
     for (const issuedAt of [at(new Date(), -400), at(new Date(), 1)]) 
 {
       const inactive = issueLicense({ org: "Acme", seats: 10, issuedAt, validDays: 365, features: ["policy", "recording"] }, signing.privateKeyPem)
-      const result = await request(`${url}/twinny/v1/admin/license`, "PUT", secrets[0], { token: inactive.token })
+      const result = await request(`${url}/moriarty/v1/admin/license`, "PUT", secrets[0], { token: inactive.token })
       assert.strictEqual(result.status, 200)
       assert.deepStrictEqual(result.body.features, [])
       assert.strictEqual((await team()).body.policy, undefined, "inactive licences must not enforce paid policy")
     }
 
-    await request(`${url}/twinny/v1/admin/license`, "DELETE", secrets[0])
+    await request(`${url}/moriarty/v1/admin/license`, "DELETE", secrets[0])
     assert.strictEqual((await team()).body.policy, undefined)
   })
 })

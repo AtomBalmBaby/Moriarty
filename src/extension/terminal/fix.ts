@@ -2,7 +2,7 @@ import * as fs from "fs"
 import * as path from "path"
 import { commands, Range, Uri, window, workspace } from "vscode"
 
-import { TWINNY_COMMAND_NAME } from "../../common/constants"
+import { MORIARTY_COMMAND_NAME } from "../../common/constants"
 import { Chat } from "../chat"
 import { ContextEntry } from "../chat/context-files"
 import { symbolAtLine } from "../chat/symbols"
@@ -154,7 +154,7 @@ const fixInEditor = async (
     range,
     instruction: `Fix this error reported by \`${run.commandLine.trim()}\` at line ${location.line}: ${summariseError(run.output)}`
   }
-  await commands.executeCommand(TWINNY_COMMAND_NAME.edit, args)
+  await commands.executeCommand(MORIARTY_COMMAND_NAME.edit, args)
 }
 
 /**
@@ -195,7 +195,7 @@ export const fixTerminalError = async (
         action: "chat" as const
       }
     ],
-    { title: "Twinny: fix the last terminal error", placeHolder: summariseError(run.output, 120) }
+    { title: "Moriarty: fix the last terminal error", placeHolder: summariseError(run.output, 120) }
   )
   if (!choice) return
   if (choice.action === "edit") await fixInEditor(run, first)

@@ -48,7 +48,7 @@ test("hierarchical setting selects Git V2 without changing public tool identity"
   assert.strictEqual(hierarchical!.name, "git")
 })
 
-test("hierarchical availability is read from the root configuration, never from the extension's own section", () => {
+test("hierarchical availability is read from the root configuration; the extension section aligns with the moriarty namespace", () => {
   // Mirrors the editor: getConfiguration(section).get(key) resolves to "<section>.<key>".
   const settings: Record<string, unknown> = { "moriarty.hierarchicalToolsEnabled": true }
   const inSection = (section: string, key: string, fallback: boolean): boolean => {
@@ -57,7 +57,7 @@ test("hierarchical availability is read from the root configuration, never from 
   }
   const root: RootSettingsReader = { get: (key, fallback) => inSection("", key, fallback) }
   assert.strictEqual(hierarchicalToolsEnabled(root), true, "the setting is on when read against the root configuration")
-  assert.strictEqual(inSection("twinny", "hierarchicalToolsEnabled", false), false, "the extension's own twinny section never holds this setting")
+  assert.strictEqual(inSection("moriarty", "hierarchicalToolsEnabled", false), true, "the extension's own section resolves the setting now that the section is the moriarty namespace")
   assert.ok(HIERARCHICAL_TOOLS_SETTING.startsWith("moriarty."), "the setting belongs to the moriarty section")
   // The manifest declares it under exactly the key the code reads.
   const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8")) as {

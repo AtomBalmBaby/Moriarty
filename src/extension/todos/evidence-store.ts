@@ -297,7 +297,7 @@ export class ProjectEvidenceStore implements EvidenceStore
 {
     this.sqlite = sqlite
     this.policySource = policySource
-    this.blobsDirectory = options.blobDirectory ?? path.join(projectHome, ".twinny", "blobs")
+    this.blobsDirectory = options.blobDirectory ?? path.join(projectHome, ".moriarty", "blobs")
     this.options = options
   }
 

@@ -11,7 +11,7 @@ import * as path from "path"
 
 import { providerForBackend } from "../../common/backend-route"
 import { API_PROVIDERS } from "../../common/constants"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import {
   FimRequest,
   InferenceCapability,
@@ -77,7 +77,7 @@ interface Harness {
   stop(): Promise<void>
 }
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-peers-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-peers-test-"))
 let harnessCount = 0
 
 const startHarness = async (backendPort: number, options: { pingIntervalMs?: number; helloTimeoutMs?: number; maxActiveRequests?: number } = {}): Promise<Harness> => 
@@ -92,7 +92,7 @@ const startHarness = async (backendPort: number, options: { pingIntervalMs?: num
   key.admin = keys.create("admin", { admin: true }).key
   const raw = {
     listen: { host: "127.0.0.1", port: 0 },
-    auth: { tokenEnv: "TWINNY_GATEWAY_TOKEN", keysFile: path.join(dir, "keys.json"), licenseFile: path.join(dir, "license") },
+    auth: { tokenEnv: "MORIARTY_GATEWAY_TOKEN", keysFile: path.join(dir, "keys.json"), licenseFile: path.join(dir, "license") },
     usage: { dir: path.join(dir, "usage"), retentionDays: 30 },
     providers: {
       local: { provider: "ollama", apiHostname: "127.0.0.1", apiPort: backendPort },
@@ -121,7 +121,7 @@ const startHarness = async (backendPort: number, options: { pingIntervalMs?: num
   })
   providerRegistry.register(TEAM_PROVIDER_KIND, teamPoolAdapter(peers))
   config = parseGatewayConfig(raw, providerRegistry.providerIds())
-  const secrets = readGatewaySecrets(config, { TWINNY_GATEWAY_TOKEN: TOKEN }, keys.active().length)
+  const secrets = readGatewaySecrets(config, { MORIARTY_GATEWAY_TOKEN: TOKEN }, keys.active().length)
   const routes = buildRouteTable(config, secrets, providerRegistry)
   const usage = new UsageRecorder(config.usage.dir, 30)
   usage.start()
@@ -206,14 +206,14 @@ const requester = (harness: Harness, name: string, type: "fim" | "chat" | "embed
     id: "gw",
     label: "Gateway",
     modelName: "coder",
-    provider: API_PROVIDERS.TwinnyRemote,
+    provider: API_PROVIDERS.MoriartyRemote,
     type,
     apiHostname: "127.0.0.1",
     apiPort: Number(new URL(harness.url).port),
     apiProtocol: "http",
     apiPath: "",
     apiKey: harness.key[name]
-  } satisfies TwinnyProvider)
+  } satisfies MoriartyProvider)
 
 const fimRequest = (prompt = "def add(a, b):"): FimRequest => ({ model: "coder", prompt, maxTokens: 8, temperature: 0 })
 
@@ -308,7 +308,7 @@ suite("Gateway: teammates' computers as a backend", function ()
 
   test("a sharer from before tool calls is not sent one: the refusal names tools, and plain chat still reaches it", async () => 
 {
-    const raw = await dialWebSocket(`${harness.url}/twinny/v1/peers`, { Authorization: `Bearer ${harness.key.alice}` })
+    const raw = await dialWebSocket(`${harness.url}/moriarty/v1/peers`, { Authorization: `Bearer ${harness.key.alice}` })
     const frames: string[] = []
     raw.on("message", (text) => frames.push(text))
     // No `tools` in its hello: the extension as it was.
@@ -416,7 +416,7 @@ suite("Gateway: teammates' computers as a backend", function ()
 {
       try 
 {
-        await dialWebSocket(`${harness.url}/twinny/v1/peers`, token ? { Authorization: `Bearer ${token}` } : {})
+        await dialWebSocket(`${harness.url}/moriarty/v1/peers`, token ? { Authorization: `Bearer ${token}` } : {})
         assert.fail("expected a refusal")
       }
  catch (error) 
@@ -427,7 +427,7 @@ suite("Gateway: teammates' computers as a backend", function ()
     }
     try 
 {
-      await dialWebSocket(`${harness.url}/twinny/v1/elsewhere`, { Authorization: `Bearer ${harness.key.alice}` })
+      await dialWebSocket(`${harness.url}/moriarty/v1/elsewhere`, { Authorization: `Bearer ${harness.key.alice}` })
       assert.fail("expected a refusal")
     }
  catch (error) 
@@ -440,18 +440,18 @@ suite("Gateway: teammates' computers as a backend", function ()
 
   test("no hello in time, and junk frames, close the socket with a protocol error", async () => 
 {
-    const silent = await dialWebSocket(`${harness.url}/twinny/v1/peers`, { Authorization: `Bearer ${harness.key.alice}` })
+    const silent = await dialWebSocket(`${harness.url}/moriarty/v1/peers`, { Authorization: `Bearer ${harness.key.alice}` })
     const closed = new Promise<number>((resolve) => silent.once("close", (code) => resolve(code)))
     assert.strictEqual(await closed, PEER_CLOSE.protocol)
 
-    const junk = await dialWebSocket(`${harness.url}/twinny/v1/peers`, { Authorization: `Bearer ${harness.key.alice}` })
+    const junk = await dialWebSocket(`${harness.url}/moriarty/v1/peers`, { Authorization: `Bearer ${harness.key.alice}` })
     const junkClosed = new Promise<[number, string]>((resolve) => junk.once("close", (code, reason) => resolve([code, reason])))
     await junk.send("{\"type\":\"pong\"}")
     const [code, reason] = await junkClosed
     assert.strictEqual(code, PEER_CLOSE.protocol)
     assert.match(reason, /first frame must be hello/)
 
-    const malformed = await dialWebSocket(`${harness.url}/twinny/v1/peers`, { Authorization: `Bearer ${harness.key.alice}` })
+    const malformed = await dialWebSocket(`${harness.url}/moriarty/v1/peers`, { Authorization: `Bearer ${harness.key.alice}` })
     const malformedClosed = new Promise<[number, string]>((resolve) => malformed.once("close", (code, reason) => resolve([code, reason])))
     await malformed.send("{\"type\":\"chunk\"}")
     const [malformedCode, malformedReason] = await malformedClosed
@@ -480,14 +480,14 @@ suite("Gateway: teammates' computers as a backend", function ()
     sharers.push(alice)
     await online(alice)
     const admin = (route: string, init: RequestInit = {}) =>
-      fetch(`${harness.url}/twinny/v1/admin/${route}`, { ...init, headers: { Authorization: `Bearer ${harness.key.admin}` } })
+      fetch(`${harness.url}/moriarty/v1/admin/${route}`, { ...init, headers: { Authorization: `Bearer ${harness.key.admin}` } })
     const listed = (await (await admin("peers")).json()) as { peers: Array<{ id: string; label: string; models: string[] }>; wanted: string[] }
     assert.strictEqual(listed.peers.length, 1)
     assert.strictEqual(listed.peers[0].label, "alice@alice-box")
     assert.deepStrictEqual(listed.peers[0].models, ["backend-coder:7b", "backend-embed"])
     assert.deepStrictEqual(listed.wanted, ["backend-coder:7b", "backend-embed"])
 
-    const developer = await fetch(`${harness.url}/twinny/v1/admin/peers`, { headers: { Authorization: `Bearer ${harness.key.bob}` } })
+    const developer = await fetch(`${harness.url}/moriarty/v1/admin/peers`, { headers: { Authorization: `Bearer ${harness.key.bob}` } })
     assert.strictEqual(developer.status, 403)
 
     const disconnected = await admin(`peers/${listed.peers[0].id}/disconnect`, { method: "POST" })
@@ -543,7 +543,7 @@ suite("Gateway: teammates' computers as a backend", function ()
 
   test("a raw peer that does not answer pings is dropped and its jobs fail", async () => 
 {
-    const raw = await dialWebSocket(`${harness.url}/twinny/v1/peers`, { Authorization: `Bearer ${harness.key.alice}` })
+    const raw = await dialWebSocket(`${harness.url}/moriarty/v1/peers`, { Authorization: `Bearer ${harness.key.alice}` })
     const frames: string[] = []
     raw.on("message", (text) => frames.push(text))
     await raw.send(encodePeerFrame({ type: "hello", protocol: 1, name: "silent", backend: { kind: "ollama" }, models: [{ id: "backend-coder:7b", name: "x" }], slots: 1 }))

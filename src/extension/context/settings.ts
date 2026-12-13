@@ -44,35 +44,35 @@ export interface ProjectorSettingsRead {
 export const validateProjectorSettings = (settings: ProjectorSettings): string[] =>
 {
   const problems: string[] = []
-  if (typeof settings.enabled !== "boolean") return [`twinny.${PROJECTOR_SETTING_KEYS.enabled} must be true or false`]
+  if (typeof settings.enabled !== "boolean") return [`moriarty.${PROJECTOR_SETTING_KEYS.enabled} must be true or false`]
   if (!Number.isInteger(settings.thresholdPercent))
   {
-    problems.push(`twinny.${PROJECTOR_SETTING_KEYS.thresholdPercent} must be a whole number between ${THRESHOLD_RANGE.min} and ${THRESHOLD_RANGE.max}`)
+    problems.push(`moriarty.${PROJECTOR_SETTING_KEYS.thresholdPercent} must be a whole number between ${THRESHOLD_RANGE.min} and ${THRESHOLD_RANGE.max}`)
   }
   else if (settings.thresholdPercent < THRESHOLD_RANGE.min || settings.thresholdPercent > THRESHOLD_RANGE.max)
   {
-    problems.push(`twinny.${PROJECTOR_SETTING_KEYS.thresholdPercent} is ${settings.thresholdPercent}, outside the ${THRESHOLD_RANGE.min}-${THRESHOLD_RANGE.max} range, so no threshold is planned`)
+    problems.push(`moriarty.${PROJECTOR_SETTING_KEYS.thresholdPercent} is ${settings.thresholdPercent}, outside the ${THRESHOLD_RANGE.min}-${THRESHOLD_RANGE.max} range, so no threshold is planned`)
   }
   if (!Number.isInteger(settings.hysteresisPoints))
   {
-    problems.push(`twinny.${PROJECTOR_SETTING_KEYS.hysteresisPoints} must be a whole number between ${HYSTERESIS_RANGE.min} and ${HYSTERESIS_RANGE.max}`)
+    problems.push(`moriarty.${PROJECTOR_SETTING_KEYS.hysteresisPoints} must be a whole number between ${HYSTERESIS_RANGE.min} and ${HYSTERESIS_RANGE.max}`)
   }
   else if (settings.hysteresisPoints < HYSTERESIS_RANGE.min || settings.hysteresisPoints > HYSTERESIS_RANGE.max)
   {
-    problems.push(`twinny.${PROJECTOR_SETTING_KEYS.hysteresisPoints} is ${settings.hysteresisPoints}, outside the ${HYSTERESIS_RANGE.min}-${HYSTERESIS_RANGE.max} range`)
+    problems.push(`moriarty.${PROJECTOR_SETTING_KEYS.hysteresisPoints} is ${settings.hysteresisPoints}, outside the ${HYSTERESIS_RANGE.min}-${HYSTERESIS_RANGE.max} range`)
   }
   const strategy = resolveCompactionStrategy(settings.strategy)
   if (strategy === undefined) {
-    problems.push(`twinny.${PROJECTOR_SETTING_KEYS.strategy} is "${settings.strategy}", which is not one of ${PRUNE_STRATEGIES.join(" or ")}`)
+    problems.push(`moriarty.${PROJECTOR_SETTING_KEYS.strategy} is "${settings.strategy}", which is not one of ${PRUNE_STRATEGIES.join(" or ")}`)
   }
   // The target is only read by strategies that use it; an irrelevant parameter must not block another strategy.
   if (strategy?.usesTargetPercent) {
     const target = settings.targetPercent ?? TARGET_RANGE.default
     if (!Number.isInteger(target)) {
-      problems.push(`twinny.${PROJECTOR_SETTING_KEYS.targetPercent} must be a whole number between ${TARGET_RANGE.min} and ${TARGET_RANGE.max}`)
+      problems.push(`moriarty.${PROJECTOR_SETTING_KEYS.targetPercent} must be a whole number between ${TARGET_RANGE.min} and ${TARGET_RANGE.max}`)
     }
     else if (target < TARGET_RANGE.min || target > TARGET_RANGE.max) {
-      problems.push(`twinny.${PROJECTOR_SETTING_KEYS.targetPercent} is ${target}, outside the ${TARGET_RANGE.min}-${TARGET_RANGE.max} range, so no target is planned`)
+      problems.push(`moriarty.${PROJECTOR_SETTING_KEYS.targetPercent} is ${target}, outside the ${TARGET_RANGE.min}-${TARGET_RANGE.max} range, so no target is planned`)
     }
   }
   return problems

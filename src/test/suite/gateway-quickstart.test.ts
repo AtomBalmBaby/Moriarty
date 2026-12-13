@@ -16,7 +16,7 @@ import { palette, Tui, visibleLength } from "../../gateway/tui"
 
 import { Backend, startBackend } from "./support/backend"
 
-const CLI = path.resolve(__dirname, "../../../packages/twinny-server/cli.js")
+const CLI = path.resolve(__dirname, "../../../packages/moriarty-server/cli.js")
 const ESC = String.fromCharCode(0x1b)
 
 const MODELS = [
@@ -124,7 +124,7 @@ suite("quickstart model discovery", () =>
     suiteSetup(async () => 
 {
       backend = await startBackend()
-      scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-quickstart-"))
+      scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-quickstart-"))
     })
     suiteTeardown(async () => 
 {
@@ -135,11 +135,11 @@ suite("quickstart model discovery", () =>
     test("quickstart writes the discovered models and team defaults, then serves", async () => 
 {
       const dir = path.join(scratch, "discover")
-      const file = path.join(dir, "twinny.gateway.json")
+      const file = path.join(dir, "moriarty.gateway.json")
       fs.mkdirSync(dir, { recursive: true })
       // The starter listens on the default port, which may be taken here,
       // so quickstart is stopped as soon as the file exists and checked.
-      const node = process.env.TWINNY_TEST_NODE || process.execPath
+      const node = process.env.MORIARTY_TEST_NODE || process.execPath
       const child = cp.spawn(node, [CLI, "quickstart", "--config", file, "--admin", "ops", "--backend", `ollama=127.0.0.1:${backend.port}`], {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", HOME: dir, USERPROFILE: dir },
         stdio: ["ignore", "pipe", "pipe"]
@@ -181,9 +181,9 @@ suite("quickstart model discovery", () =>
     test("with nothing listening the placeholders are written and the run says so", async () => 
 {
       const dir = path.join(scratch, "nobody")
-      const file = path.join(dir, "twinny.gateway.json")
+      const file = path.join(dir, "moriarty.gateway.json")
       fs.mkdirSync(dir, { recursive: true })
-      const node = process.env.TWINNY_TEST_NODE || process.execPath
+      const node = process.env.MORIARTY_TEST_NODE || process.execPath
       const result = await new Promise<{ code: number | null; stdout: string }>((resolve) => 
 {
         const child = cp.spawn(node, [CLI, "quickstart", "--config", file, "--admin", "bad/name", "--ollama", "127.0.0.1:1"], {

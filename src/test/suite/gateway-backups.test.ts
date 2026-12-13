@@ -20,7 +20,7 @@ import { S3Client } from "../../gateway/plugins/backups/s3"
 import { packTar, unpackTar } from "../../gateway/plugins/backups/tar"
 import type { GatewayPaths, PluginContext } from "../../gateway/plugins/host"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-backups-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-backups-test-"))
 
 /** A gateway's files as they would be on disk: config outside, usage inside the data directory. */
 const layout = (name: string): GatewayPaths => 
@@ -28,7 +28,7 @@ const layout = (name: string): GatewayPaths =>
   const root = path.join(scratch, name)
   const dataDir = path.join(root, "data")
   const paths: GatewayPaths = {
-    configFile: path.join(root, "twinny.gateway.json"),
+    configFile: path.join(root, "moriarty.gateway.json"),
     dataDir,
     keysFile: path.join(dataDir, "keys.json"),
     licenseFile: path.join(dataDir, "license"),
@@ -45,7 +45,7 @@ const layout = (name: string): GatewayPaths =>
   fs.writeFileSync(path.join(dataDir, "plugins.json"), "{\"version\":1,\"enabled\":[\"github\"]}\n")
   fs.writeFileSync(path.join(dataDir, "plugins", "github", "repos.json"), "{\"version\":1,\"repos\":[],\"settings\":{}}\n")
   fs.writeFileSync(path.join(dataDir, "plugins", "backups", "settings.json"), "{\"destination\":\"path\"}\n")
-  fs.writeFileSync(path.join(dataDir, "plugins", "backups", "twinny-backup-20260101-000000.tar.gz"), "old archive kept locally")
+  fs.writeFileSync(path.join(dataDir, "plugins", "backups", "moriarty-backup-20260101-000000.tar.gz"), "old archive kept locally")
   fs.writeFileSync(path.join(dataDir, "usage", "2026-09-20.jsonl"), "{\"ts\":\"x\"}\n")
   fs.writeFileSync(path.join(dataDir, "recordings", "chat.jsonl"), "{\"secret\":\"content\"}\n")
   fs.writeFileSync(path.join(dataDir, "keys.json.123.tmp"), "half written")
@@ -87,7 +87,7 @@ suite("Backup archive format", () =>
     const paths = layout("collect")
     const names = collectFiles(paths, false).map((entry) => entry.name)
     assert.deepStrictEqual(names, [
-      "config/twinny.gateway.json",
+      "config/moriarty.gateway.json",
       "data/keys.json",
       "data/license",
       "data/plugins.json",
@@ -98,7 +98,7 @@ suite("Backup archive format", () =>
     assert.ok(collectFiles(paths, true).some((entry) => entry.name === "recordings/chat.jsonl"))
 
     const built = buildArchive(paths, { includeRecordings: false, now: () => Date.parse("2026-09-20T03:15:00Z") })
-    assert.strictEqual(built.name, "twinny-backup-20260920-031500.tar.gz")
+    assert.strictEqual(built.name, "moriarty-backup-20260920-031500.tar.gz")
     assert.strictEqual(built.encrypted, false)
     assert.strictEqual(built.manifest.files.length, 7)
     // Readable by any tar: gzip, then ustar with a manifest first.
@@ -141,7 +141,7 @@ suite("Backup archive format", () =>
     // Without a config path, the configuration entry has nowhere to go and is reported.
     const { configFile: _ignored, ...noConfig } = to
     void _ignored
-    assert.deepStrictEqual(planRestore(opened, noConfig).skipped, ["config/twinny.gateway.json"])
+    assert.deepStrictEqual(planRestore(opened, noConfig).skipped, ["config/moriarty.gateway.json"])
   })
 })
 
@@ -223,14 +223,14 @@ suite("Backup S3 client", function ()
     const bucket = await fakeS3()
     try 
 {
-      const client = new S3Client({ endpoint: bucket.url, region: "eu-test-1", bucket: "backups", prefix: "twinny/", accessKeyId: "AKIA", secretAccessKey: "secret", forcePathStyle: true })
-      await client.put("twinny-backup-20260920-031500.tar.gz", Buffer.from("one"))
-      await client.put("twinny-backup-20260921-031500.tar.gz", Buffer.from("two!"))
-      assert.ok(bucket.objects.has("twinny/twinny-backup-20260920-031500.tar.gz"))
+      const client = new S3Client({ endpoint: bucket.url, region: "eu-test-1", bucket: "backups", prefix: "moriarty/", accessKeyId: "AKIA", secretAccessKey: "secret", forcePathStyle: true })
+      await client.put("moriarty-backup-20260920-031500.tar.gz", Buffer.from("one"))
+      await client.put("moriarty-backup-20260921-031500.tar.gz", Buffer.from("two!"))
+      assert.ok(bucket.objects.has("moriarty/moriarty-backup-20260920-031500.tar.gz"))
       const listed = await client.list()
-      assert.deepStrictEqual(listed.map((o) => `${o.key}:${o.size}`), ["twinny-backup-20260920-031500.tar.gz:3", "twinny-backup-20260921-031500.tar.gz:4"])
-      assert.strictEqual((await client.get("twinny-backup-20260921-031500.tar.gz")).toString(), "two!")
-      await client.delete("twinny-backup-20260920-031500.tar.gz")
+      assert.deepStrictEqual(listed.map((o) => `${o.key}:${o.size}`), ["moriarty-backup-20260920-031500.tar.gz:3", "moriarty-backup-20260921-031500.tar.gz:4"])
+      assert.strictEqual((await client.get("moriarty-backup-20260921-031500.tar.gz")).toString(), "two!")
+      await client.delete("moriarty-backup-20260920-031500.tar.gz")
       assert.strictEqual((await client.list()).length, 1)
       await assert.rejects(client.get("missing"), /Downloading missing: 404 NoSuchKey \(gone\)/)
 
@@ -336,9 +336,9 @@ suite("Backups plugin", function ()
     const lines: string[] = []
     const io = { out: (line: string) => lines.push(line), err: (line: string) => lines.push(`ERR ${line}`), env: {} as NodeJS.ProcessEnv }
     assert.strictEqual(await runBackup(["now", "--config", paths.configFile as string], io), 0)
-    assert.match(lines[0], /Backed up 7 files \(.* encrypted\) as twinny-backup-.*\.enc to /)
+    assert.match(lines[0], /Backed up 7 files \(.* encrypted\) as moriarty-backup-.*\.enc to /)
     assert.strictEqual(await runBackup(["list", "--config", paths.configFile as string], io), 0)
-    assert.match(lines[lines.length - 1], /twinny-backup-.*encrypted/)
+    assert.match(lines[lines.length - 1], /moriarty-backup-.*encrypted/)
     const archive = (await pathDestination(dest).list())[0].name
 
     // Something goes wrong; restore shows the plan, then does it with --yes.
@@ -357,7 +357,7 @@ suite("Backups plugin", function ()
     lines.length = 0
     assert.strictEqual(await runBackup(["restore", path.join(dest, archive), "--config", paths.configFile as string, "--yes"], io), 1)
     assert.match(lines[lines.length - 1], /encrypted; the passphrase is needed/)
-    io.env = { TWINNY_BACKUP_PASSPHRASE: "cli passphrase!" }
+    io.env = { MORIARTY_BACKUP_PASSPHRASE: "cli passphrase!" }
     assert.strictEqual(await runBackup(["restore", path.join(dest, archive), "--config", paths.configFile as string, "--yes"], io), 0)
     assert.strictEqual(fs.readFileSync(paths.keysFile, "utf8"), "{\"version\":1,\"keys\":[]}\n")
   })

@@ -10,7 +10,7 @@ import { GatewayPlugin, PluginContext, PluginError } from "./host"
 import { MEMBER_ROUTES, PullsPlugin } from "./pulls"
 
 export const BITBUCKET_URL = "https://bitbucket.org"
-const USER_AGENT = "twinny-server"
+const USER_AGENT = "moriarty-server"
 
 const statusState = (value: string): CheckState =>
   value === "SUCCESSFUL" ? "success" : value === "INPROGRESS" ? "pending" : value === "" ? "none" : "failure"

@@ -1,5 +1,5 @@
 import { getEndpointDefaults, isRemoteProvider } from "../../common/provider-validation"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { isInferenceError, resolveInferenceProvider } from "../inference"
 import { describeProviderErrorPlain } from "../providers/errors"
 
@@ -53,7 +53,7 @@ export const withTaskPrefix = (
  * added to, so for it the answer is empty; a fixed "/api/embed" there sent
  * embeddings to a route the gateway does not have.
  */
-const embeddingPath = (provider: TwinnyProvider): string =>
+const embeddingPath = (provider: MoriartyProvider): string =>
   getEndpointDefaults(provider.provider, "embedding")?.apiPath ?? ""
 
 /**
@@ -67,12 +67,12 @@ export class Embedder
   private _singleOnly = false
 
   constructor(
-    private readonly _getProvider: () => TwinnyProvider | undefined,
+    private readonly _getProvider: () => MoriartyProvider | undefined,
     private readonly _options: EmbedderOptions = {}
   ) 
 {}
 
-  public get provider(): TwinnyProvider | undefined 
+  public get provider(): MoriartyProvider | undefined 
 {
     return this._getProvider()
   }
@@ -119,7 +119,7 @@ export class Embedder
   }
 
   private async embedBatch(
-    provider: TwinnyProvider,
+    provider: MoriartyProvider,
     inputs: string[]
   ): Promise<number[][]> 
 {
@@ -153,7 +153,7 @@ export class Embedder
 
   /** One request, repeated after a pause while the server says it is busy. */
   private async request(
-    provider: TwinnyProvider,
+    provider: MoriartyProvider,
     input: string | string[]
   ): Promise<number[][]> 
 {
@@ -173,7 +173,7 @@ export class Embedder
   }
 
   private async once(
-    provider: TwinnyProvider,
+    provider: MoriartyProvider,
     input: string | string[]
   ): Promise<number[][]> 
 {

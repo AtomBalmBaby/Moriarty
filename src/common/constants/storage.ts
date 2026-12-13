@@ -1,32 +1,32 @@
-export const ACTIVE_CONVERSATION_STORAGE_KEY = "twinny.active-conversation"
-export const ACTIVE_CHAT_PROVIDER_STORAGE_KEY = "twinny.active-chat-provider"
-export const ACTIVE_INTENT_PROVIDER_STORAGE_KEY = "twinny.active-intent-provider"
+export const ACTIVE_CONVERSATION_STORAGE_KEY = "moriarty.active-conversation"
+export const ACTIVE_CHAT_PROVIDER_STORAGE_KEY = "moriarty.active-chat-provider"
+export const ACTIVE_INTENT_PROVIDER_STORAGE_KEY = "moriarty.active-intent-provider"
 export const ACTIVE_EMBEDDINGS_PROVIDER_STORAGE_KEY =
-  "twinny.active-embeddings-provider"
-export const ACTIVE_FIM_PROVIDER_STORAGE_KEY = "twinny.active-fim-provider"
-export const CONVERSATION_STORAGE_KEY = "twinny.conversations"
-export const INFERENCE_PROVIDERS_STORAGE_KEY = "twinny.inference-providers"
+  "moriarty.active-embeddings-provider"
+export const ACTIVE_FIM_PROVIDER_STORAGE_KEY = "moriarty.active-fim-provider"
+export const CONVERSATION_STORAGE_KEY = "moriarty.conversations"
+export const INFERENCE_PROVIDERS_STORAGE_KEY = "moriarty.inference-providers"
 export const DELETED_INFERENCE_PROVIDERS_STORAGE_KEY =
-  "twinny.deleted-inference-providers"
+  "moriarty.deleted-inference-providers"
 /** Paired P2P devices, keyed by their public key. */
-export const P2P_DEVICES_STORAGE_KEY = "twinny.p2p.devices"
+export const P2P_DEVICES_STORAGE_KEY = "moriarty.p2p.devices"
 /** This installation's P2P identity seed, kept in secret storage. */
-export const P2P_IDENTITY_SECRET_KEY = "twinny.p2p.identity-seed"
+export const P2P_IDENTITY_SECRET_KEY = "moriarty.p2p.identity-seed"
 /** The seed this machine uses when it shares its own Ollama. */
-export const P2P_HOST_SECRET_KEY = "twinny.p2p.host-seed"
+export const P2P_HOST_SECRET_KEY = "moriarty.p2p.host-seed"
 /** Whether this machine should share its Ollama on start. */
-export const P2P_HOST_ENABLED_STORAGE_KEY = "twinny.p2p.host-enabled"
+export const P2P_HOST_ENABLED_STORAGE_KEY = "moriarty.p2p.host-enabled"
 /** Devices allowed to use this machine's Ollama. */
-export const P2P_TRUSTED_PEERS_STORAGE_KEY = "twinny.p2p.trusted-peers"
+export const P2P_TRUSTED_PEERS_STORAGE_KEY = "moriarty.p2p.trusted-peers"
 /** Whether this machine shares its local server with the team, and which one. */
-export const TEAM_SHARE_STORAGE_KEY = "twinny.teamShare"
+export const TEAM_SHARE_STORAGE_KEY = "moriarty.teamShare"
 /** Plugin ids already announced, per gateway, so a share is announced once. */
-export const TEAM_PLUGINS_SEEN_STORAGE_KEY = "twinny.teamPluginsSeen"
+export const TEAM_PLUGINS_SEEN_STORAGE_KEY = "moriarty.teamPluginsSeen"
 /** When this installation first ran and whether the one-time team notice has been shown. */
-export const TEAM_NUDGE_STORAGE_KEY = "twinny.teamNudge"
+export const TEAM_NUDGE_STORAGE_KEY = "moriarty.teamNudge"
 
 export const GLOBAL_STORAGE_KEY = {
-  selectedModel: "twinny.selectedModel",
+  selectedModel: "moriarty.selectedModel",
   /** Whether the chat runs as an agent; switched from the composer, kept for every window. */
   agentMode: "agentMode",
   /** Whether agent mode runs commands without asking; switched from the composer. */

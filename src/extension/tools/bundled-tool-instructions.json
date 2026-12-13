@@ -903,7 +903,7 @@
   },
   {
     "name": "twinny_todo_create",
-    "description": "Create a task in Twinny's canonical native TODO list for this conversation. Give todo_parent_id to add work beneath an existing plan TODO. The result is created or existing_task, with next_action.",
+    "description": "Create a task in Moriarty's canonical native TODO list for this conversation. Give todo_parent_id to add work beneath an existing plan TODO. The result is created or existing_task, with next_action.",
     "parameters": [
       {
         "name": "title",
@@ -1053,7 +1053,7 @@
   },
   {
     "name": "twinny_todo_get",
-    "description": "Read one TODO and its evidence from the current Twinny conversation.",
+    "description": "Read one TODO and its evidence from the current Moriarty conversation.",
     "parameters": [
       {
         "name": "item_id",
@@ -1064,7 +1064,7 @@
   },
   {
     "name": "twinny_todo_list",
-    "description": "Read the canonical native TODO list for the current Twinny conversation, or read-only another conversation's list in this project.",
+    "description": "Read the canonical native TODO list for the current Moriarty conversation, or read-only another conversation's list in this project.",
     "parameters": [
       {
         "name": "include_completed",
@@ -1077,7 +1077,7 @@
         "optional": true
       }
     ],
-    "guidance": "Use this before creating or changing tasks. The conversation and project scope are supplied by Twinny and cannot be changed by the model. For every mutation, generate a non-empty unique request_id and reuse it only for an exact retry.",
+    "guidance": "Use this before creating or changing tasks. The conversation and project scope are supplied by Moriarty and cannot be changed by the model. For every mutation, generate a non-empty unique request_id and reuse it only for an exact retry.",
     "readOnly": true
   },
   {

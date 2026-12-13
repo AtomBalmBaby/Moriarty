@@ -10,9 +10,9 @@ import { Disposable, ExtensionContext } from "vscode"
 
 import { isRemoteProvider } from "../../common/provider-validation"
 import { registerProviderCredential } from "../../common/secret-shield"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 
-const SECRET_PREFIX = "twinny.gateway-token."
+const SECRET_PREFIX = "moriarty.gateway-token."
 
 const cache = new Map<string, string>()
 
@@ -24,7 +24,7 @@ export const gatewayTokenFor = (providerId: string): string | undefined =>
  * A remote provider as a request should see it: the token typed in a form
  * wins, otherwise the stored one. Anything else passes through untouched.
  */
-export const withGatewayToken = <T extends TwinnyProvider | undefined>(provider: T): T => 
+export const withGatewayToken = <T extends MoriartyProvider | undefined>(provider: T): T => 
 {
   if (!provider) return provider
   if (provider.apiKey) registerProviderCredential(provider.apiKey)
@@ -54,7 +54,7 @@ export class RemoteCredentials implements Disposable
   }
 
   /** Fills the cache for every remote provider in the list. */
-  public async load(providers: TwinnyProvider[]): Promise<void> 
+  public async load(providers: MoriartyProvider[]): Promise<void> 
 {
     await Promise.all(
       providers

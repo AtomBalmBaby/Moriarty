@@ -32,7 +32,7 @@ suite("Native file access outside the workspace, in the extension host", functio
 
   setup(() => 
 {
-    scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-file-access-"))
+    scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-file-access-"))
     root = path.join(scratch, "workspace")
     outside = path.join(scratch, "outside")
     fs.mkdirSync(root)
@@ -316,7 +316,7 @@ suite("Native file access outside the workspace, in the extension host", functio
 
     test("a lookup cannot be used to obtain a current hash for an edit that would otherwise fail its expected_hash check", async () => 
 {
-      const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-lookup-grants-"))
+      const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-lookup-grants-"))
       const storage = resolveProjectTodoStorage([{ scheme: "file", fsPath: scratch }])
       const databasePath = await prepareProjectTodoStorage(storage)
       const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [outside])
@@ -372,7 +372,7 @@ suite("Native file access outside the workspace, in the extension host", functio
 
   const activateExtension = async () => 
 {
-    const extension = vscode.extensions.getExtension("rjmacarthy.twinny")
+    const extension = vscode.extensions.getExtension("vandebelt.moriarty")
     assert.ok(extension, "the extension under test is loaded")
     await extension.activate()
   }
@@ -384,8 +384,8 @@ suite("Native file access outside the workspace, in the extension host", functio
     assert.ok(!(await read(h.tools, logFile)).failed, "the session grant is in place")
     const made = path.join(outside, "public.txt")
 
-    const created = publicOutcome(await vscode.commands.executeCommand("twinny.chatFileCreate", made, "public\n", "apply"))
-    const edited = publicOutcome(await vscode.commands.executeCommand("twinny.chatFileEdit", { file: logFile, lineEdits: [] }, "apply"))
+    const created = publicOutcome(await vscode.commands.executeCommand("moriarty.chatFileCreate", made, "public\n", "apply"))
+    const edited = publicOutcome(await vscode.commands.executeCommand("moriarty.chatFileEdit", { file: logFile, lineEdits: [] }, "apply"))
 
     assert.equal(created?.ok, false)
     assert.equal(edited?.ok, false)
@@ -401,7 +401,7 @@ suite("Native file access outside the workspace, in the extension host", functio
 
     for (const forged of forgeries) 
 {
-      const created = publicOutcome(await vscode.commands.executeCommand("twinny.chatFileCreate", made, "forged\n", "apply", forged))
+      const created = publicOutcome(await vscode.commands.executeCommand("moriarty.chatFileCreate", made, "forged\n", "apply", forged))
       assert.equal(created?.ok, false)
     }
     assert.equal(fs.existsSync(made), false)
@@ -420,11 +420,11 @@ suite("Native file access outside the workspace, in the extension host", functio
     assert.ok(!(await read(h.tools, logFile)).failed)
     const made = path.join(outside, "made.txt")
     assert.ok(!(await h.tools.run({ name: "create_file", args: { path: made, content: "made\n" } })).failed)
-    const issued = commands.find((call) => call[0] === "twinny.chatFileCreate")
+    const issued = commands.find((call) => call[0] === "moriarty.chatFileCreate")
     assert.ok(issued, "the approved create reached the edit command")
     fs.rmSync(made)
 
-    const replayed = publicOutcome(await vscode.commands.executeCommand("twinny.chatFileCreate", made, "again\n", "apply", issued[4]))
+    const replayed = publicOutcome(await vscode.commands.executeCommand("moriarty.chatFileCreate", made, "again\n", "apply", issued[4]))
 
     assert.equal(replayed?.ok, false)
     assert.equal(fs.existsSync(made), false)
@@ -436,7 +436,7 @@ suite("Native file access outside the workspace, in the extension host", functio
     const external = path.join(outside, "external-secret.log")
     fs.writeFileSync(external, "externalOnlyToken\n")
     fs.writeFileSync(path.join(root, "inside.txt"), "positiveControlToken\n")
-    const storage = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-file-access-storage-"))
+    const storage = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-file-access-storage-"))
     const originalFolders = (vscode.workspace.workspaceFolders ?? []).map((folder) => ({ uri: folder.uri, name: folder.name }))
     let index: WorkspaceIntelligenceIndex | undefined
     try 

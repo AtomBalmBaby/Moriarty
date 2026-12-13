@@ -204,7 +204,7 @@ suite("Inline edit region", () =>
   test("streams new tests into an untitled file that saves to its path", async () => 
 {
     // How writeTests opens a test file that does not exist yet.
-    const target = vscode.Uri.file("/tmp/twinny-write-tests/math.test.ts")
+    const target = vscode.Uri.file("/tmp/moriarty-write-tests/math.test.ts")
     const document = await vscode.workspace.openTextDocument(
       target.with({ scheme: "untitled" })
     )

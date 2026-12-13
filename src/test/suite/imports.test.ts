@@ -24,7 +24,7 @@ suite("Import-aware context", () =>
 
   suiteSetup(() => 
 {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-imports-"))
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-imports-"))
   })
 
   suiteTeardown(async () => 

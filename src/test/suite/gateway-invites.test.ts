@@ -21,7 +21,7 @@ import { GatewayServer } from "../../gateway/server"
 import { RemoteInferenceProvider } from "../../protocol/client"
 import { gatewayPageLink, inviteLink, teamLink } from "../../protocol/types"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-invites-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-invites-test-"))
 
 suite("Invite store", () => 
 {
@@ -92,15 +92,15 @@ suite("Invite store", () =>
     const link = inviteLink("https://ai.example.com/", "twi_00000000_" + "a".repeat(64))
     const parsed = new URL(link)
     assert.strictEqual(parsed.protocol, "vscode:")
-    assert.strictEqual(parsed.host, "rjmacarthy.twinny")
+    assert.strictEqual(parsed.host, "vandebelt.moriarty")
     assert.strictEqual(parsed.pathname, "/join")
     assert.strictEqual(parsed.searchParams.get("url"), "https://ai.example.com")
     assert.strictEqual(parsed.searchParams.get("code"), "twi_00000000_" + "a".repeat(64))
-    assert.ok(inviteLink("http://10.0.0.5:8765", "twi_x", "cursor").startsWith("cursor://rjmacarthy.twinny/join?"))
+    assert.ok(inviteLink("http://10.0.0.5:8765", "twi_x", "cursor").startsWith("cursor://vandebelt.moriarty/join?"))
     assert.strictEqual(new URL(teamLink("https://ai.example.com")).pathname, "/team")
     assert.strictEqual(gatewayPageLink("https://ai.example.com/"), "https://ai.example.com/admin")
     assert.strictEqual(gatewayPageLink("http://10.0.0.5:8765"), "http://10.0.0.5:8765/admin")
-    assert.strictEqual(invitesFileFor("/srv/twinny/keys.json"), "/srv/twinny/invites.json")
+    assert.strictEqual(invitesFileFor("/srv/moriarty/keys.json"), "/srv/moriarty/invites.json")
   })
 })
 
@@ -180,13 +180,13 @@ suite("Gateway invites (in process)", function ()
   test("an admin makes an invite, a developer opens it once and gets a working key", async () => 
 {
     // Only admins make or see invites.
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/invites`, "GET", developer)).status, 403)
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/invites`, "GET", undefined)).status, 401)
-    const noName = await request(`${url}/twinny/v1/admin/invites`, "POST", admin, { name: " " })
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/invites`, "GET", developer)).status, 403)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/invites`, "GET", undefined)).status, 401)
+    const noName = await request(`${url}/moriarty/v1/admin/invites`, "POST", admin, { name: " " })
     assert.strictEqual(noName.status, 400)
     assert.match(message(noName), /Give the invite a key name/)
 
-    const made = await request(`${url}/twinny/v1/admin/invites`, "POST", admin, { name: "alice" })
+    const made = await request(`${url}/moriarty/v1/admin/invites`, "POST", admin, { name: "alice" })
     assert.strictEqual(made.status, 201, JSON.stringify(made.body))
     const code = made.body.code as string
     assert.ok(isInviteCode(code))
@@ -195,7 +195,7 @@ suite("Gateway invites (in process)", function ()
     assert.strictEqual(invite.createdBy, "operator")
     assert.ok(!keys.active().some((k) => k.name === "alice"), "no key until the invite is opened")
 
-    const listed = await request(`${url}/twinny/v1/admin/invites`, "GET", admin)
+    const listed = await request(`${url}/moriarty/v1/admin/invites`, "GET", admin)
     const rows = listed.body.invites as Array<Record<string, unknown>>
     assert.strictEqual(rows.length, 1)
     assert.strictEqual(rows[0].id, invite.id)
@@ -208,23 +208,23 @@ suite("Gateway invites (in process)", function ()
     assert.match(opened.key, /^tsk_[0-9a-f]{8}_[0-9a-f]{64}$/)
     assert.ok(keys.active().some((k) => k.name === "alice"))
 
-    const whoami = await request(`${url}/twinny/v1/whoami`, "GET", opened.key)
+    const whoami = await request(`${url}/moriarty/v1/whoami`, "GET", opened.key)
     assert.strictEqual(whoami.status, 200)
     assert.strictEqual(whoami.body.key, "alice")
 
-    const twice = await request(`${url}/twinny/v1/join`, "POST", undefined, { code })
+    const twice = await request(`${url}/moriarty/v1/join`, "POST", undefined, { code })
     assert.strictEqual(twice.status, 410)
     assert.match(message(twice), /already been used/)
-    assert.strictEqual(((await request(`${url}/twinny/v1/admin/invites`, "GET", admin)).body.invites as unknown[]).length, 0)
+    assert.strictEqual(((await request(`${url}/moriarty/v1/admin/invites`, "GET", admin)).body.invites as unknown[]).length, 0)
   })
 
   test("an admin invite makes an admin key; replace revokes the old key; withdrawn and unknown codes fail", async () => 
 {
-    const made = await request(`${url}/twinny/v1/admin/invites`, "POST", admin, { name: "alice" })
+    const made = await request(`${url}/moriarty/v1/admin/invites`, "POST", admin, { name: "alice" })
     assert.strictEqual(made.status, 409, "alice already holds a key")
     assert.match(message(made), /already exists/)
 
-    const replacing = await request(`${url}/twinny/v1/admin/invites`, "POST", admin, { name: "alice", replace: true, admin: true })
+    const replacing = await request(`${url}/moriarty/v1/admin/invites`, "POST", admin, { name: "alice", replace: true, admin: true })
     assert.strictEqual(replacing.status, 201)
     const before = keys.active().find((k) => k.name === "alice")?.id
     const client = new RemoteInferenceProvider({ baseUrl: url })
@@ -234,37 +234,37 @@ suite("Gateway invites (in process)", function ()
     assert.strictEqual(after.length, 1, "one alice key holds a seat")
     assert.notStrictEqual(after[0].id, before)
     assert.strictEqual(after[0].admin, true)
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/invites`, "GET", opened.key)).status, 200, "the new key opens the admin page")
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/invites`, "GET", opened.key)).status, 200, "the new key opens the admin page")
 
-    const withdrawn = await request(`${url}/twinny/v1/admin/invites`, "POST", admin, { name: "bob" })
+    const withdrawn = await request(`${url}/moriarty/v1/admin/invites`, "POST", admin, { name: "bob" })
     const id = (withdrawn.body.invite as { id: string }).id
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/invites/${id}`, "DELETE", admin)).status, 200)
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/invites/${id}`, "DELETE", admin)).status, 404)
-    const late = await request(`${url}/twinny/v1/join`, "POST", undefined, { code: withdrawn.body.code })
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/invites/${id}`, "DELETE", admin)).status, 200)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/invites/${id}`, "DELETE", admin)).status, 404)
+    const late = await request(`${url}/moriarty/v1/join`, "POST", undefined, { code: withdrawn.body.code })
     assert.strictEqual(late.status, 410)
     assert.match(message(late), /withdrawn/)
 
-    assert.strictEqual((await request(`${url}/twinny/v1/join`, "POST", undefined, { code: "nonsense" })).status, 400)
-    assert.strictEqual((await request(`${url}/twinny/v1/join`, "GET", undefined)).status, 405)
+    assert.strictEqual((await request(`${url}/moriarty/v1/join`, "POST", undefined, { code: "nonsense" })).status, 400)
+    assert.strictEqual((await request(`${url}/moriarty/v1/join`, "GET", undefined)).status, 405)
     await assert.rejects(client.join({ code: `twi_${"0".repeat(8)}_${"0".repeat(64)}` }), /not known/)
   })
 
   test("a full free plan refuses the invite when made and when opened", async () => 
 {
     // operator, dev, alice exist; two more fill the free plan.
-    const open = await request(`${url}/twinny/v1/admin/invites`, "POST", admin, { name: "erin" })
+    const open = await request(`${url}/moriarty/v1/admin/invites`, "POST", admin, { name: "erin" })
     assert.strictEqual(open.status, 201)
     keys.create("d4")
     keys.create("d5")
-    const full = await request(`${url}/twinny/v1/admin/invites`, "POST", admin, { name: "frank" })
+    const full = await request(`${url}/moriarty/v1/admin/invites`, "POST", admin, { name: "frank" })
     assert.strictEqual(full.status, 409)
     assert.match(message(full), /free plan allows 5/)
 
-    const refused = await request(`${url}/twinny/v1/join`, "POST", undefined, { code: open.body.code })
+    const refused = await request(`${url}/moriarty/v1/join`, "POST", undefined, { code: open.body.code })
     assert.strictEqual(refused.status, 409)
     assert.match(message(refused), /free plan allows 5.*Ask your admin/)
     assert.ok(!keys.active().some((k) => k.name === "erin"))
-    assert.strictEqual(((await request(`${url}/twinny/v1/admin/invites`, "GET", admin)).body.invites as unknown[]).length, 1, "the invite stays open for when a seat frees up")
+    assert.strictEqual(((await request(`${url}/moriarty/v1/admin/invites`, "GET", admin)).body.invites as unknown[]).length, 1, "the invite stays open for when a seat frees up")
 
     keys.revoke("d5")
     const client = new RemoteInferenceProvider({ baseUrl: url })

@@ -1,8 +1,8 @@
 /**
  * Where a node keeps its identity and settings on disk.
  *
- *   ~/.twinny/node/identity.json       the seed its key pair comes from
- *   ~/.twinny/node/trusted-peers.json  the devices allowed to use it
+ *   ~/.moriarty/node/identity.json       the seed its key pair comes from
+ *   ~/.moriarty/node/trusted-peers.json  the devices allowed to use it
  */
 
 import fs from "node:fs"
@@ -11,7 +11,7 @@ import path from "node:path"
 
 import { createSeed, SEED_BYTES } from "../p2p/identity"
 
-export const DEFAULT_NODE_DIR = path.join(os.homedir(), ".twinny", "node")
+export const DEFAULT_NODE_DIR = path.join(os.homedir(), ".moriarty", "node")
 export const DEFAULT_OLLAMA_URL = "http://localhost:11434"
 /**
  * The UDP port a node listens on. Fixed rather than random so a firewall
@@ -64,12 +64,12 @@ export const loadOrCreateSeed = (dir: string): Buffer =>
 export const parseArgs = (argv: string[], env = process.env): NodeConfig | "help" => 
 {
   const config: NodeConfig = {
-    dir: env.TWINNY_NODE_DIR || DEFAULT_NODE_DIR,
-    name: env.TWINNY_NODE_NAME || os.hostname(),
+    dir: env.MORIARTY_NODE_DIR || DEFAULT_NODE_DIR,
+    name: env.MORIARTY_NODE_NAME || os.hostname(),
     ollamaUrl: env.OLLAMA_HOST
       ? normaliseOllamaUrl(env.OLLAMA_HOST)
       : DEFAULT_OLLAMA_URL,
-    port: parsePort(env.TWINNY_NODE_PORT) ?? DEFAULT_NODE_PORT,
+    port: parsePort(env.MORIARTY_NODE_PORT) ?? DEFAULT_NODE_PORT,
     pairOnStart: true
   }
 
@@ -130,15 +130,15 @@ const parsePort = (value: string | undefined): number | undefined =>
 const normaliseOllamaUrl = (value: string) =>
   /^https?:\/\//i.test(value) ? value : `http://${value}`
 
-export const HELP = `Twinny node — share this machine's Ollama with your other devices.
+export const HELP = `Moriarty node — share this machine's Ollama with your other devices.
 
-Usage: twinny-node [options]
+Usage: moriarty-node [options]
 
   -n, --name <name>     What paired devices see this machine as (default: hostname)
   -o, --ollama <url>    Ollama address (default: ${DEFAULT_OLLAMA_URL}, or $OLLAMA_HOST)
   -d, --dir <path>      Where to keep the node identity and trusted devices
                         (default: ${DEFAULT_NODE_DIR})
-  -p, --port <port>     UDP port to listen on (default: ${DEFAULT_NODE_PORT}, or $TWINNY_NODE_PORT).
+  -p, --port <port>     UDP port to listen on (default: ${DEFAULT_NODE_PORT}, or $MORIARTY_NODE_PORT).
                         Devices on your network reach the node on this port, so a
                         firewall must allow it, e.g. \`sudo ufw allow ${DEFAULT_NODE_PORT}/udp\`.
       --no-pair         Start without opening a pairing window

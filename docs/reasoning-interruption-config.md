@@ -1,7 +1,7 @@
 # Cooperative reasoning interruption experiment
 
 This experiment is disabled by default. Add the following section to
-`<projectHome>/.twinny/config.json`:
+`<projectHome>/.moriarty/config.json`:
 
 ```json
 {
@@ -16,13 +16,13 @@ The prefill status bar is configured in VS Code's main `settings.json`:
 
 ```json
 {
-  "twinny.prefillProgressFillColor": "var(--vscode-progressBar-background)",
-  "twinny.prefillProgressFillOpacity": 0.32
+  "moriarty.prefillProgressFillColor": "var(--vscode-progressBar-background)",
+  "moriarty.prefillProgressFillOpacity": 0.32
 }
 ```
 
-`twinny.prefillProgressFillOpacity` accepts `0` through `1`.
-`twinny.prefillProgressFillColor` accepts a CSS color or theme variable.
+`moriarty.prefillProgressFillOpacity` accepts `0` through `1`.
+`moriarty.prefillProgressFillColor` accepts a CSS color or theme variable.
 
 ## Values
 

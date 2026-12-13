@@ -18,7 +18,7 @@ import {
 import { MEMBER_ROUTES, PullsPlugin } from "./pulls"
 
 export const GITLAB_URL = "https://gitlab.com"
-const USER_AGENT = "twinny-server"
+const USER_AGENT = "moriarty-server"
 
 const PULLS_QUERY = `query($path: ID!, $first: Int!) {
   project(fullPath: $path) {

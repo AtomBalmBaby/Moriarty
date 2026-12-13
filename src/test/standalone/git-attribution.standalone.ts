@@ -142,8 +142,8 @@ test("a commit in a scratch repository carries the identities the matrix decided
 {
   const base = scratch("git-attribution-")
   const home = path.join(base, "home")
-  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "local-commits" }, identity: { email: MORIARTY.email, human: { name: HUMAN.name, email: HUMAN.email } } } }))
+  fs.mkdirSync(path.join(home, ".moriarty"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "local-commits" }, identity: { email: MORIARTY.email, human: { name: HUMAN.name, email: HUMAN.email } } } }))
   const repo = path.join(base, "repo")
   fs.mkdirSync(repo)
   git(repo, ["init", "-q"])
@@ -186,8 +186,8 @@ test("explicit commit scope commits unproven changes with the repository's confi
 {
   const base = scratch("git-explicit-configured-identity-")
   const home = path.join(base, "home")
-  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({
+  fs.mkdirSync(path.join(home, ".moriarty"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({
     git: {
       workflow: { mode: "local-commits", plainCommit: "commit-only" },
       identity: { email: MORIARTY.email }
@@ -238,8 +238,8 @@ test("prepare_commit does not reference an observation that has not been recorde
 {
   const base = scratch("git-observation-lifecycle-")
   const home = path.join(base, "home")
-  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({
+  fs.mkdirSync(path.join(home, ".moriarty"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({
     git: {
       workflow: { mode: "local-commits", plainCommit: "commit-only" },
       identity: { email: MORIARTY.email }
@@ -260,7 +260,7 @@ test("prepare_commit does not reference an observation that has not been recorde
   assert.ok(!("code" in capture), JSON.stringify(capture))
   const ownership = createGitOwnershipStore(baselines)
   const transactions = createGitTransactionStore("project-observation-lifecycle")
-  const todoDb = path.join(base, ".twinny", "project.sqlite")
+  const todoDb = path.join(base, ".moriarty", "project.sqlite")
   fs.mkdirSync(path.dirname(todoDb), { recursive: true })
   const todoRepository = new TodoRepository(todoDb)
   const todoScope = {
@@ -303,8 +303,8 @@ test("committing only existing work names the human as author and Moriarty as co
 {
   const base = scratch("git-attribution-")
   const home = path.join(base, "home")
-  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "local-commits" }, identity: { email: MORIARTY.email, human: { name: HUMAN.name, email: HUMAN.email } } } }))
+  fs.mkdirSync(path.join(home, ".moriarty"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "local-commits" }, identity: { email: MORIARTY.email, human: { name: HUMAN.name, email: HUMAN.email } } } }))
   const repo = path.join(base, "repo")
   fs.mkdirSync(repo)
   git(repo, ["init", "-q"])
@@ -350,8 +350,8 @@ test("explicit existing-work scope survives interruption and cross-conversation 
 {
   const base = scratch("git-attribution-recovery-")
   const home = path.join(base, "home")
-  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({
+  fs.mkdirSync(path.join(home, ".moriarty"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({
     git: {
       workflow: { mode: "local-commits", plainCommit: "commit-only" },
       identity: { email: MORIARTY.email, human: { name: HUMAN.name, email: HUMAN.email } }
@@ -420,8 +420,8 @@ test("persistent evidence reconciles previous-conversation edits and moves witho
 {
   const base = scratch("git-persistent-evidence-")
   const home = path.join(base, "home")
-  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({
+  fs.mkdirSync(path.join(home, ".moriarty"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({
     git: {
       workflow: { mode: "local-commits", plainCommit: "commit-only" },
       identity: { email: MORIARTY.email, human: { name: HUMAN.name, email: HUMAN.email } }

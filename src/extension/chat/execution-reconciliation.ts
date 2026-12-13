@@ -318,13 +318,13 @@ export const continuationContext = (input: {
   const section = (name: string, values: string[], limit: number) =>
     `${name}:\n${values.slice(0, 8).map((value) => `- ${value.slice(0, limit)}`).join("\n") || "- None"}${values.length > 8 ? `\n- … ${values.length - 8} more not shown` : ""}`
   return [
-    "Twinny is automatically resuming this execution after independent review. This is an instruction to continue the existing task, not a new user request.",
+    "Moriarty is automatically resuming this execution after independent review. This is an instruction to continue the existing task, not a new user request.",
     `Original goal: ${input.goal.slice(0, 1200)}`,
     section("Constraints", input.constraints, 300),
     `Current unresolved task: ${input.task.slice(0, 600)}`,
     section("Acceptance criteria", input.criteria, 400),
     section("Outstanding TODO items", input.todoTargets ?? [], 400),
-    section("Verified Twinny observations", input.verifiedObservations ?? [], 400),
+    section("Verified Moriarty observations", input.verifiedObservations ?? [], 400),
     ...(input.unresolvedEvidence?.length ? [section("Evidence for unresolved criteria", input.unresolvedEvidence, 600)] : []),
     section("Failed actions not to repeat", input.failedActions ?? [], 400),
     section("Operation guidance", input.guidance, 500),

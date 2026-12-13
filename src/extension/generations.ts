@@ -78,7 +78,7 @@ export class GenerationTracker
   public stopAll(initiator: StopInitiator = "user") 
 {
     const reason = new DOMException(
-      `Twinny ${initiator === "user" ? "user stop" : "host cancellation"}`,
+      `Moriarty ${initiator === "user" ? "user stop" : "host cancellation"}`,
       "AbortError"
     )
     for (const run of [...this._live]) run.abort(reason)

@@ -466,7 +466,7 @@ interface DevicesSectionProps {
 }
 
 /**
- * Other computers paired over Twinny P2P, and this one as a node. Folded
+ * Other computers paired over Moriarty P2P, and this one as a node. Folded
  * away until it is in use, so people who never pair anything do not scroll
  * past it.
  */

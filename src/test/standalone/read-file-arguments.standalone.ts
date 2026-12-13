@@ -13,7 +13,7 @@ const TEXT = "const a = 1\nconst b = 2\nconst c = 3\n"
 
 const fixture = () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-read-args-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-read-args-"))
   fs.writeFileSync(path.join(root, "three.ts"), TEXT)
   return workspaceTools(root)
 }
@@ -213,7 +213,7 @@ const LIMIT = 120
 /** A workspace with one file per case, plus a file outside it and an ignored file beside it. */
 const makeRoot = () => 
 {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-full-file-"))
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-full-file-"))
   const root = path.join(base, "root")
   fs.mkdirSync(root)
   fs.writeFileSync(path.join(base, "outside.txt"), "outside the workspace\n")
@@ -261,7 +261,7 @@ test("a whole file over the line limit is refused with its size, the limit, sugg
     "  start_line=121, end_line=240",
     "  start_line=241, end_line=250",
     "",
-    "Or enable the full-file limit override in Twinny settings: \"Allow Full-File Reads Beyond Maximum Lines\" (twinny.chatToolsAllowFullFileReadsBeyondMaxReadLines)."
+    "Or enable the full-file limit override in Moriarty settings: \"Allow Full-File Reads Beyond Maximum Lines\" (moriarty.chatToolsAllowFullFileReadsBeyondMaxReadLines)."
   ].join("\n"))
   const explicit = await readFrom(workspace(), { full_file: "true" })
   isFailure(explicit)
@@ -455,7 +455,7 @@ test("partial evidence retains delivered coverage and continuation metadata", as
 
 test("an oversized line returns deterministic fragments with source provenance", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-long-line-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-long-line-"))
   const line = "X".repeat(25_000)
   fs.writeFileSync(path.join(root, "huge-line.md"), `before\n${line}\nafter\n`)
   const tools = workspaceTools(root, [], { readFileMaxLines: 1400 })
@@ -531,7 +531,7 @@ test("the override is declared in package.json as an off-by-default boolean besi
 {
   const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8"))
   const properties = manifest.contributes.configuration.properties
-  assert.equal(properties["twinny.chatToolsAllowFullFileReadsBeyondMaxReadLines"].type, "boolean")
-  assert.equal(properties["twinny.chatToolsAllowFullFileReadsBeyondMaxReadLines"].default, false)
-  assert.equal(properties["twinny.chatToolsMaxReadLines"].default, 1000)
+  assert.equal(properties["moriarty.chatToolsAllowFullFileReadsBeyondMaxReadLines"].type, "boolean")
+  assert.equal(properties["moriarty.chatToolsAllowFullFileReadsBeyondMaxReadLines"].default, false)
+  assert.equal(properties["moriarty.chatToolsMaxReadLines"].default, 1000)
 })

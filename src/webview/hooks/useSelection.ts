@@ -18,7 +18,7 @@ export const useSelection = (onSelect?: () => void) =>
   useEffect(() => 
 {
     let cancelled = false
-    bridge.request(EVENT_NAME.twinnyTextSelection).then((text) => 
+    bridge.request(EVENT_NAME.moriartyTextSelection).then((text) => 
 {
       if (!cancelled) 
 {
@@ -33,7 +33,7 @@ export const useSelection = (onSelect?: () => void) =>
     }
   }, [])
 
-  useServerEvent(EVENT_NAME.twinnyTextSelection, (text) => 
+  useServerEvent(EVENT_NAME.moriartyTextSelection, (text) => 
 {
     const next = text?.trim() || ""
     if (lastSelection.current === next) return

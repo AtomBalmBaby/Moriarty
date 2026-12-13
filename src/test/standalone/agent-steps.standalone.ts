@@ -1,5 +1,5 @@
 /**
- * The tool steps one agent reply may take. `twinny.chatToolsMaxSteps` accepts 4
+ * The tool steps one agent reply may take. `moriarty.chatToolsMaxSteps` accepts 4
  * to 1000, but the chat used to resolve the limit with a ceiling of its own
  * (100), so a reply configured for 1000 ran out of steps at 100. These tests
  * keep the range the setting declares and the number the tool loop is given
@@ -55,7 +55,7 @@ const collect = async (stream: AsyncIterable<ChatChunk>) =>
 
 const workspace = (files: Record<string, string>) => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-step-limit-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-step-limit-"))
   for (const [file, content] of Object.entries(files)) 
 {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
@@ -69,17 +69,17 @@ const ask = (content: string): ChatRequest => ({ model: "m", messages: [{ role: 
 
 test("the emergency no-progress setting is bounded and independent of the normal step limit", () => 
 {
-  const setting = properties["twinny.chatToolsMaxNoProgressSteps"]
+  const setting = properties["moriarty.chatToolsMaxNoProgressSteps"]
   assert.equal(setting.type, "number")
   assert.equal(setting.minimum, 2)
   assert.equal(setting.maximum, 100)
   assert.equal(setting.default, 8)
-  assert.equal(properties["twinny.chatToolsMaxSteps"].maximum, 1000)
+  assert.equal(properties["moriarty.chatToolsMaxSteps"].maximum, 1000)
 })
 
 test("the range the settings declare is the range the code uses", () => 
 {
-  const setting = properties["twinny.chatToolsMaxSteps"]
+  const setting = properties["moriarty.chatToolsMaxSteps"]
   assert.equal(setting.type, "number")
   assert.equal(setting.minimum, MIN_STEPS_SETTING, "the code's minimum is the setting's")
   assert.equal(setting.maximum, MAX_STEPS_SETTING, "the code's maximum is the setting's, not a lower ceiling")

@@ -19,8 +19,8 @@ import type { FrameSample, RenderReport } from "../harness/conversation-render-h
  * When no browser is available this says so rather than asserting anything: a
  * passing source test does not show how the view moves.
  */
-const BROWSER = process.env.TWINNY_BROWSER || "google-chrome"
-const PORT = Number(process.env.TWINNY_RENDER_PORT || 9443)
+const BROWSER = process.env.MORIARTY_BROWSER || "google-chrome"
+const PORT = Number(process.env.MORIARTY_RENDER_PORT || 9443)
 
 const browserAvailable = (): boolean => 
 {
@@ -133,7 +133,7 @@ const summary = (report: RenderReport): string =>
 
 test("the rendered view is moved by one authority, and only when it must", { skip: !browserAvailable() }, async () => 
 {
-  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-render-"))
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-render-"))
   const url = `file://${buildPage(outDir)}`
   const browser = spawn(BROWSER, ["--headless=new", "--disable-gpu", "--no-sandbox",
     `--remote-debugging-port=${PORT}`, `--user-data-dir=${path.join(outDir, "profile")}`], { stdio: "pipe" })
@@ -141,8 +141,8 @@ test("the rendered view is moved by one authority, and only when it must", { ski
   try 
 {
     const report = await readReport(url)
-    if (process.env.TWINNY_RENDER_DEBUG) console.log(summary(report))
-    if (process.env.TWINNY_RENDER_DEBUG) console.log(JSON.stringify(report.decisions.map((d) => [d.path, d.origin, d.following, d.positionBefore, d.target, d.applied]), null, 1))
+    if (process.env.MORIARTY_RENDER_DEBUG) console.log(summary(report))
+    if (process.env.MORIARTY_RENDER_DEBUG) console.log(JSON.stringify(report.decisions.map((d) => [d.path, d.origin, d.following, d.positionBefore, d.target, d.applied]), null, 1))
 
     assert.ok(report.samples.length >= 20, `${report.samples.length} frames is not enough to see how the view moves`)
 

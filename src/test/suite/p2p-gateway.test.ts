@@ -1,7 +1,7 @@
 import * as assert from "assert"
 import http from "node:http"
 
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { resolveProviderEndpoint, setP2pGateway } from "../../extension/p2p/endpoint"
 import {
   matchGatewayRoute,
@@ -144,8 +144,8 @@ suite("P2P gateway server", () =>
 
   test("points a P2P provider at itself, per job", () => 
 {
-    const p2p: TwinnyProvider = {
-      id: "1", label: "Home", modelName: "m", provider: "twinny-p2p", type: "chat", deviceId: DEVICE
+    const p2p: MoriartyProvider = {
+      id: "1", label: "Home", modelName: "m", provider: "moriarty-p2p", type: "chat", deviceId: DEVICE
     }
     const chat = resolveProviderEndpoint(p2p)
     assert.strictEqual(chat.apiHostname, "127.0.0.1")
@@ -156,7 +156,7 @@ suite("P2P gateway server", () =>
     const embed = resolveProviderEndpoint({ ...chat, type: "embedding" })
     assert.strictEqual(embed.apiPath, `${base()}/api/embed`)
     // Other providers pass straight through.
-    const ollama: TwinnyProvider = { id: "2", label: "o", modelName: "m", provider: "ollama", type: "chat", apiHostname: "localhost" }
+    const ollama: MoriartyProvider = { id: "2", label: "o", modelName: "m", provider: "ollama", type: "chat", apiHostname: "localhost" }
     assert.strictEqual(resolveProviderEndpoint(ollama), ollama)
   })
 

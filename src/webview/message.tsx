@@ -8,7 +8,7 @@ import DOMPurify from "dompurify"
 import remarkGfm from "remark-gfm"
 import { Markdown as TiptapMarkdown } from "tiptap-markdown"
 
-import { ASSISTANT, EVENT_NAME, TWINNY, YOU } from "../common/constants"
+import { ASSISTANT, EVENT_NAME, MORIARTY, YOU } from "../common/constants"
 import { WorkspaceSearchReport } from "../common/messaging/protocol"
 import type { ReplyRowPart } from "../common/reply-parts"
 import {
@@ -324,7 +324,7 @@ const InstructionsBadge = ({ files }: { files: string[] }) =>
       type="button"
       className={styles.replyInstructions}
       title={t("reply-instructions-title", { files: files.join(", ") })}
-      onClick={() => emit(EVENT_NAME.twinnyOpenFile, { path: files[0] })}
+      onClick={() => emit(EVENT_NAME.moriartyOpenFile, { path: files[0] })}
     >
       <span className="codicon codicon-book" aria-hidden="true" />
       {files.length > 1 ? t("reply-instructions-more", { file: files[0], count: files.length - 1 }) : files[0]}
@@ -563,7 +563,7 @@ export const Message: React.FC<MessageProps> = ({
 
   const handleOpenFile = useCallback((filePath: string) => 
 {
-    emit(EVENT_NAME.twinnyOpenFile, filePath)
+    emit(EVENT_NAME.moriartyOpenFile, filePath)
   }, [])
 
   const { suggestion, filePaths } = useSuggestion()
@@ -889,7 +889,7 @@ export const Message: React.FC<MessageProps> = ({
                 &#10095;
               </span>
             )}
-            {message.role === ASSISTANT ? TWINNY : YOU}
+            {message.role === ASSISTANT ? MORIARTY : YOU}
           </span>
           {!footerActions && options}
         </div>

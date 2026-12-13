@@ -6,7 +6,7 @@
  */
 import * as cheerio from "cheerio"
 
-import { ASSISTANT, CONTINUATION_PREFIX, TWINNY, USER, YOU } from "./constants"
+import { ASSISTANT, CONTINUATION_PREFIX, MORIARTY, USER, YOU } from "./constants"
 import { closes, Fence, opens, replyParts } from "./reply-parts"
 import { getThinkingMessage, messageText } from "./text"
 import type {
@@ -644,7 +644,7 @@ const renderAssistant = (
 {
   const { thinking, message: text } = getThinkingMessage(textOf(message))
   const model = message.meta?.model ? ` · \`${message.meta.model}\`` : ""
-  const lines = [`## ${number}. ${TWINNY}${model}`, ""]
+  const lines = [`## ${number}. ${MORIARTY}${model}`, ""]
   // Thinking written into the text itself, from before rounds were kept, has no place among the activity: it opens the reply.
   if (thinking) lines.push(quoted("Reasoning", balanceMarkup(thinking)), "")
   const steps = message.toolSteps ?? []

@@ -29,7 +29,7 @@ import {
   policyIsEmpty,
   policyRefusal
 } from "../../common/team-policy"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { useProviders } from "../hooks/useProviders"
 import { bridge, emit, useServerEvent } from "../messaging"
 
@@ -48,7 +48,7 @@ type View =
   | { name: "list" }
   | { name: "team"; open?: TeamOpen }
   | { name: "gallery"; type: ProviderType }
-  | { name: "form"; provider: TwinnyProvider }
+  | { name: "form"; provider: MoriartyProvider }
 
 const SECTION_ICONS: Record<ProviderType, string> = {
   chat: "comment-discussion",
@@ -58,7 +58,7 @@ const SECTION_ICONS: Record<ProviderType, string> = {
 }
 
 /** A blank draft for the custom form: any OpenAI-compatible server, on the usual local port. */
-const blankProvider = (type: ProviderType): TwinnyProvider => 
+const blankProvider = (type: ProviderType): MoriartyProvider => 
 {
   const defaults = getEndpointDefaults(
     DEFAULT_PROVIDER_FORM_VALUES.provider,
@@ -76,11 +76,11 @@ const blankProvider = (type: ProviderType): TwinnyProvider =>
 const deviceProvider = (
   device: P2pDeviceStatus,
   type: ProviderType
-): TwinnyProvider => ({
+): MoriartyProvider => ({
   id: "",
   label: type === "chat" ? device.name : `${device.name} ${type.toUpperCase()}`,
   modelName: "",
-  provider: API_PROVIDERS.TwinnyP2P,
+  provider: API_PROVIDERS.MoriartyP2P,
   type,
   deviceId: device.id,
   apiHostname: "",
@@ -228,7 +228,7 @@ export const Providers = ({ onDone }: ProvidersProps) =>
     }
   }
 
-  const runTest = async (provider: TwinnyProvider) => 
+  const runTest = async (provider: MoriartyProvider) => 
 {
     setTesting((current) => new Set(current).add(provider.id))
     setResults((current) => 
@@ -248,14 +248,14 @@ export const Providers = ({ onDone }: ProvidersProps) =>
   }
 
   const openGallery = (type: ProviderType) => setView({ name: "gallery", type })
-  const openForm = (provider: TwinnyProvider) =>
+  const openForm = (provider: MoriartyProvider) =>
     setView({ name: "form", provider })
   const closeView = () => setView({ name: "list" })
 
   const finishSetup = () => 
 {
     fromWelcome.current = false
-    emit(EVENT_NAME.twinnyHideBackButton)
+    emit(EVENT_NAME.moriartyHideBackButton)
     onDone?.()
   }
 
@@ -550,7 +550,7 @@ export const Providers = ({ onDone }: ProvidersProps) =>
         <>
           <div className={styles.teamEntry}>
             <span>
-              <strong>Using twinny with your team?</strong>
+              <strong>Using moriarty with your team?</strong>
               <br />
               Open the invite link your admin sent, or connect here with the
               gateway address.

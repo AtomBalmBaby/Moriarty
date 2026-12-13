@@ -1,20 +1,20 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "twinny-server.fullname" . }}
+  name: {{ include "moriarty-server.fullname" . }}
   labels:
-    {{- include "twinny-server.labels" . | nindent 4 }}
+    {{- include "moriarty-server.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
   strategy:
     type: Recreate
   selector:
     matchLabels:
-      {{- include "twinny-server.selectorLabels" . | nindent 6 }}
+      {{- include "moriarty-server.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "twinny-server.selectorLabels" . | nindent 8 }}
+        {{- include "moriarty-server.selectorLabels" . | nindent 8 }}
       annotations:
         checksum/config: {{ toJson .Values.config | sha256sum }}
         {{- with .Values.podAnnotations }}
@@ -28,17 +28,17 @@ spec:
       initContainers:
         - name: config
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
-          command: ["sh", "-c", "cp /config/twinny.gateway.json /data/twinny.gateway.json && chown 100:100 /data/twinny.gateway.json || true"]
+          command: ["sh", "-c", "cp /config/moriarty.gateway.json /data/moriarty.gateway.json && chown 100:100 /data/moriarty.gateway.json || true"]
           securityContext:
             runAsUser: 0
           volumeMounts:
             - { name: config, mountPath: /config }
             - { name: data, mountPath: /data }
       containers:
-        - name: twinny-server
+        - name: moriarty-server
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["serve", "--config", "/data/twinny.gateway.json"{{- range .Values.extraArgs }}, {{ . | quote }}{{- end }}]
+          args: ["serve", "--config", "/data/moriarty.gateway.json"{{- range .Values.extraArgs }}, {{ . | quote }}{{- end }}]
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           ports:
@@ -67,11 +67,11 @@ spec:
       volumes:
         - name: config
           configMap:
-            name: {{ include "twinny-server.fullname" . }}-config
+            name: {{ include "moriarty-server.fullname" . }}-config
         - name: data
           {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:
-            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "twinny-server.fullname" .)) }}
+            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "moriarty-server.fullname" .)) }}
           {{- else }}
           emptyDir: {}
           {{- end }}

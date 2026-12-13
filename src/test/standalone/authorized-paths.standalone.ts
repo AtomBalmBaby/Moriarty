@@ -1,5 +1,5 @@
 /**
- * What `twinny.chatToolsAllowedPaths` can grant, read as plain path work:
+ * What `moriarty.chatToolsAllowedPaths` can grant, read as plain path work:
  * the same rules the view and the edit service use. Nothing here touches the
  * filesystem, so a path is judged by what was written, not by what is there.
  */

@@ -6,6 +6,6 @@ const EMPTY: ModelCatalogue = {}
 
 export const useModels = () => 
 {
-  const { data } = useServerState(EVENT_NAME.twinnyGetModels, EMPTY)
+  const { data } = useServerState(EVENT_NAME.moriartyGetModels, EMPTY)
   return { models: data ?? EMPTY }
 }

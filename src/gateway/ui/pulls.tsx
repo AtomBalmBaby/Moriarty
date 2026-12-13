@@ -1606,7 +1606,7 @@ const IssuesPanel = ({ host, overview, base, apiKey, review, onChanged }: { host
   const [reply, setReply] = useState("")
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | undefined>()
-  const [filters, setFilters] = useStoredState<IssueFilters>(`twinny-server.issues.${host}`, DEFAULT_ISSUE_FILTERS, isIssueFilters)
+  const [filters, setFilters] = useStoredState<IssueFilters>(`moriarty-server.issues.${host}`, DEFAULT_ISSUE_FILTERS, isIssueFilters)
   const [search, setSearch] = useState("")
   const repos = overview.repos.filter((repo) => repo.issuesSupported)
   const all = useMemo(() => repos.flatMap((repo) => repo.issues.map((issue) => ({ repo, issue, triage: repo.triage[issue.number] as TriageBrief | undefined }))), [repos])
@@ -1940,10 +1940,10 @@ const IssuesPanel = ({ host, overview, base, apiKey, review, onChanged }: { host
 export const PullsPanel = ({ host, apiKey, member = false }: { host: PullsHost; apiKey: string; member?: boolean }) => 
 {
   const words = WORDS[host]
-  const base = `/twinny/v1/admin/plugins/${host}/api`
+  const base = `/moriarty/v1/admin/plugins/${host}/api`
   const [overview, setOverview] = useState<Overview | null>(null)
   const [error, setError] = useState<string | undefined>()
-  const [filters, setFilters] = useStoredState<PullFilters>(`twinny-server.pulls.${host}`, DEFAULT_PULL_FILTERS, isPullFilters)
+  const [filters, setFilters] = useStoredState<PullFilters>(`moriarty-server.pulls.${host}`, DEFAULT_PULL_FILTERS, isPullFilters)
   const [search, setSearch] = useState("")
   const [opened, setOpened] = useState<{ repoId: string; number: number } | null>(null)
   const [detail, setDetail] = useState<PullPage | null>(null)

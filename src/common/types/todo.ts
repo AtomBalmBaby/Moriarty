@@ -145,7 +145,7 @@ export type CriterionVerification =
   | { kind: "workspace_mutation"; operation?: WorkspaceMutationOperation }
   /**
    * Proven when the latest host-recorded run of this exact command exited with the given code and no successful
-   * workspace mutation Twinny recorded in the task came after that run. `scope: "historical"` states a diagnostic
+   * workspace mutation Moriarty recorded in the task came after that run. `scope: "historical"` states a diagnostic
    * about an earlier revision: it ignores later mutations and proves nothing about the current workspace.
    * `execution: "after_activation"` requires that run to come after the task's requirement activation, so a run that
    * completed earlier cannot satisfy it. Omitted means `"recorded"`: any recorded run may satisfy the criterion.

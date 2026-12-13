@@ -1,9 +1,9 @@
 import * as assert from "assert"
 
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { ModelWarmer, shouldWarm, WARM_INTERVAL_MS } from "../../extension/completion/warm-up"
 
-const provider = (overrides: Partial<TwinnyProvider> = {}): TwinnyProvider => ({
+const provider = (overrides: Partial<MoriartyProvider> = {}): MoriartyProvider => ({
   id: "p",
   label: "p",
   provider: "ollama",
@@ -15,7 +15,7 @@ const provider = (overrides: Partial<TwinnyProvider> = {}): TwinnyProvider => ({
 })
 
 /** A warmer over a fake clock and a send that records what it was asked. */
-const warmerFor = (active: TwinnyProvider | undefined, fail = false) => 
+const warmerFor = (active: MoriartyProvider | undefined, fail = false) => 
 {
   const sent: string[] = []
   let now = 1_000_000

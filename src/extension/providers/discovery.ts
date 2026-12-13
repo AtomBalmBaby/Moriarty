@@ -3,7 +3,7 @@
  *
  * Every usual address (Ollama, LM Studio, llama.cpp, Oobabooga, LiteLLM,
  * Open WebUI, and any OpenAI-compatible server on 8080) is asked for its
- * model list at once; whichever answer is what twinny sets itself up with.
+ * model list at once; whichever answer is what moriarty sets itself up with.
  */
 import { v4 as uuidv4 } from "uuid"
 import { workspace } from "vscode"
@@ -17,7 +17,7 @@ import {
   LocalServerCandidate,
   providersForServer
 } from "../../common/provider-discovery"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 
 import { listProviderModels } from "./probe"
 import { ProviderStore } from "./store"
@@ -29,7 +29,7 @@ import { ProviderStore } from "./store"
  */
 const configuredOllama = (): LocalServerCandidate => 
 {
-  const config = workspace.getConfiguration("twinny")
+  const config = workspace.getConfiguration("moriarty")
   const hostname = config.get<string>("ollamaHostname") || "localhost"
   return {
     provider: API_PROVIDERS.Ollama,
@@ -40,7 +40,7 @@ const configuredOllama = (): LocalServerCandidate =>
   }
 }
 
-const asChatDraft = (candidate: LocalServerCandidate): TwinnyProvider => ({
+const asChatDraft = (candidate: LocalServerCandidate): MoriartyProvider => ({
   id: "",
   label: "",
   modelName: "",
@@ -93,7 +93,7 @@ export const applyDiscoveredServer = async (
   store: ProviderStore,
   server: DiscoveredServer,
   allowDeleted = false
- ): Promise<TwinnyProvider[]> =>
+ ): Promise<MoriartyProvider[]> =>
 {
   const providers = providersForServer(server, uuidv4)
   if (allowDeleted) await store.allowProviders(providers)

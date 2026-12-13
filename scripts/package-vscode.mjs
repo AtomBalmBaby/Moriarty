@@ -18,8 +18,9 @@ execFileSync(
   { stdio: "inherit" }
 )
 
-const out = flag("--out") ||
-  (target ? `moriarty-copilot-${target}.vsix` : "moriarty-copilot.vsix")
+const rootPackage = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"))
+const base = `${rootPackage.name}-${rootPackage.version}`
+const out = flag("--out") || (target ? `${base}-${target}.vsix` : `${base}.vsix`)
 const listing = execFileSync("unzip", ["-l", out], { encoding: "utf8" })
 const required = [
   "extension/out/index.js",

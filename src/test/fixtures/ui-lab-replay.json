@@ -10,7 +10,7 @@
       "id": "replay-1",
       "sequence": 1,
       "recordedAt": 1764870000000,
-      "type": "twinny-on-loading",
+      "type": "moriarty-on-loading",
       "data": {
         "operationId": "fixture-operation"
       },
@@ -22,7 +22,7 @@
       "id": "replay-2",
       "sequence": 2,
       "recordedAt": 1764870000200,
-      "type": "twinny-on-reasoning",
+      "type": "moriarty-on-reasoning",
       "data": {
         "round": "fixture-round",
         "text": "Recorded reasoning."
@@ -35,7 +35,7 @@
       "id": "replay-3",
       "sequence": 3,
       "recordedAt": 1764870001000,
-      "type": "twinny-on-completion",
+      "type": "moriarty-on-completion",
       "data": {
         "id": "fixture-message",
         "role": "assistant",
@@ -50,7 +50,7 @@
       "id": "replay-4",
       "sequence": 4,
       "recordedAt": 1764870001100,
-      "type": "twinny-stop-generation",
+      "type": "moriarty-stop-generation",
       "data": {
         "operationId": "fixture-operation",
         "cancelled": false

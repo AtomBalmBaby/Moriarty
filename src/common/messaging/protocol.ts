@@ -41,7 +41,7 @@ import type {
   TodoListSnapshot,
   TodoPriority,
   ToolStepView,
-  TwinnyProvider
+  MoriartyProvider
 } from "../types"
 
 export interface ToolInventoryItem {
@@ -293,7 +293,7 @@ export interface ProviderTestResult {
   latencyMs?: number
   /** What came back, e.g. the first few tokens, to show the model is alive. */
   sample?: string
-  /** For a Twinny gateway: the key name the gateway attributed the test to. */
+  /** For a Moriarty gateway: the key name the gateway attributed the test to. */
   identity?: string
 }
 
@@ -342,8 +342,8 @@ export interface CopilotSdkStatus {
 /** Reply to add/update: either the stored provider or the field errors. */
 export interface ProviderSaveResult {
   success: boolean
-  provider?: TwinnyProvider
-  errors?: Partial<Record<keyof TwinnyProvider, string>>
+  provider?: MoriartyProvider
+  errors?: Partial<Record<keyof MoriartyProvider, string>>
 }
 
 /** What the embeddings tab shows about the workspace index. */
@@ -636,97 +636,97 @@ export interface ContextUsageStatus {
 }
 
 export interface ClientEvents {
-  [EVENT_NAME.twinnyUiLabReady]: Channel<void, UiLabObservationEntry[]>
-  [EVENT_NAME.twinnyUiLabGetHistory]: Channel<void, UiLabHistorySummary[]>
-  [EVENT_NAME.twinnyUiLabGetHistoryConversation]: Channel<string, import("../types").Conversation | undefined>
-  [EVENT_NAME.twinnyUiLabGetReplayFixtures]: Channel<void, Array<Omit<UiLabReplayFixture, "events">>>
-  [EVENT_NAME.twinnyUiLabGetReplayFixture]: Channel<string, UiLabReplayFixture | undefined>
-  [EVENT_NAME.twinnyUiLabGetUnfiltered]: Channel<void, UiLabObservationEntry[]>
-  [EVENT_NAME.twinnyUiLabSetObservationFilter]: Channel<UiLabObservationFilterConfig, void>
-  [EVENT_NAME.twinnyUiLabGetObservationMetrics]: Channel<void, UiLabObservationMetrics>
-  [EVENT_NAME.twinnyUiLabExportRecording]: Channel<void, void>
-  [EVENT_NAME.twinnyUiLabCopyRecording]: Channel<void, { copied: boolean; eventCount: number; error?: string }>
-  [EVENT_NAME.twinnyUiLabImportRecording]: Channel<void, UiLabImportRecordingResult>
+  [EVENT_NAME.moriartyUiLabReady]: Channel<void, UiLabObservationEntry[]>
+  [EVENT_NAME.moriartyUiLabGetHistory]: Channel<void, UiLabHistorySummary[]>
+  [EVENT_NAME.moriartyUiLabGetHistoryConversation]: Channel<string, import("../types").Conversation | undefined>
+  [EVENT_NAME.moriartyUiLabGetReplayFixtures]: Channel<void, Array<Omit<UiLabReplayFixture, "events">>>
+  [EVENT_NAME.moriartyUiLabGetReplayFixture]: Channel<string, UiLabReplayFixture | undefined>
+  [EVENT_NAME.moriartyUiLabGetUnfiltered]: Channel<void, UiLabObservationEntry[]>
+  [EVENT_NAME.moriartyUiLabSetObservationFilter]: Channel<UiLabObservationFilterConfig, void>
+  [EVENT_NAME.moriartyUiLabGetObservationMetrics]: Channel<void, UiLabObservationMetrics>
+  [EVENT_NAME.moriartyUiLabExportRecording]: Channel<void, void>
+  [EVENT_NAME.moriartyUiLabCopyRecording]: Channel<void, { copied: boolean; eventCount: number; error?: string }>
+  [EVENT_NAME.moriartyUiLabImportRecording]: Channel<void, UiLabImportRecordingResult>
   [TODO_EVENT_NAME.getList]: Channel<{ conversationId: string }, TodoListSnapshot | undefined>
   [TODO_EVENT_NAME.createItem]: Channel<TodoCreateRequest, TodoListSnapshot>
   [TODO_EVENT_NAME.updateItem]: Channel<TodoUpdateRequest, TodoListSnapshot>
   [TODO_EVENT_NAME.completeItem]: Channel<TodoCompleteRequest, TodoListSnapshot>
   [TODO_EVENT_NAME.renewRequirement]: Channel<TodoRenewRequirementRequest, TodoListSnapshot>
-  [EVENT_NAME.twinnyToolInventory]: Channel<void, ToolInventoryItem[]>
-  [EVENT_NAME.twinntGetLocale]: Channel<void, string>
-  [EVENT_NAME.twinnyAcceptSolution]: Channel<string>
-  [EVENT_NAME.twinnyAgentRegistry]: Channel<AgentRegistryRequest, AgentProfileSummary[]>
-  [EVENT_NAME.twinnyPromptInstructions]: Channel<PromptInstructionsRequest, PromptInstructionsResponse>
-  [EVENT_NAME.twinnyChatMessage]: Channel<ChatRequest>
-  [EVENT_NAME.twinnyCompilePrompt]: Channel<PromptCompileRequest, PromptCompileResult>
-  [EVENT_NAME.twinnyCancelPromptCompile]: Channel<{ requestId: string }>
-  [EVENT_NAME.twinnyClickSuggestion]: Channel<string>
+  [EVENT_NAME.moriartyToolInventory]: Channel<void, ToolInventoryItem[]>
+  [EVENT_NAME.moriartyGetLocale]: Channel<void, string>
+  [EVENT_NAME.moriartyAcceptSolution]: Channel<string>
+  [EVENT_NAME.moriartyAgentRegistry]: Channel<AgentRegistryRequest, AgentProfileSummary[]>
+  [EVENT_NAME.moriartyPromptInstructions]: Channel<PromptInstructionsRequest, PromptInstructionsResponse>
+  [EVENT_NAME.moriartyChatMessage]: Channel<ChatRequest>
+  [EVENT_NAME.moriartyCompilePrompt]: Channel<PromptCompileRequest, PromptCompileResult>
+  [EVENT_NAME.moriartyCancelPromptCompile]: Channel<{ requestId: string }>
+  [EVENT_NAME.moriartyClickSuggestion]: Channel<string>
   /**
    * The rest of the message being typed, as the chat model guesses it from
    * the last few turns; empty when it has no good guess.
    */
-  [EVENT_NAME.twinnyComposerSuggest]: Channel<{ draft: string; recent: ComposerTurn[] }, string>
-  [EVENT_NAME.twinnyEditDefaultTemplates]: Channel
-  [EVENT_NAME.twinnyFileListRequest]: Channel<void, string[]>
-  [EVENT_NAME.twinnyGetConfigValue]: Channel<{ key: string }, ConfigValue>
-  [EVENT_NAME.twinnyGetContextItems]: Channel
-  [EVENT_NAME.twinnyGetContextWindow]: Channel<TwinnyProvider, ContextWindowStatus | null>
-  [EVENT_NAME.twinnyGetContextUsage]: Channel<{ conversationId?: string }, ContextUsageStatus | null>
-  [EVENT_NAME.twinnyGetGitChanges]: Channel
+  [EVENT_NAME.moriartyComposerSuggest]: Channel<{ draft: string; recent: ComposerTurn[] }, string>
+  [EVENT_NAME.moriartyEditDefaultTemplates]: Channel
+  [EVENT_NAME.moriartyFileListRequest]: Channel<void, string[]>
+  [EVENT_NAME.moriartyGetConfigValue]: Channel<{ key: string }, ConfigValue>
+  [EVENT_NAME.moriartyGetContextItems]: Channel
+  [EVENT_NAME.moriartyGetContextWindow]: Channel<MoriartyProvider, ContextWindowStatus | null>
+  [EVENT_NAME.moriartyGetContextUsage]: Channel<{ conversationId?: string }, ContextUsageStatus | null>
+  [EVENT_NAME.moriartyGetGitChanges]: Channel
   /** The read-only Git status for this project, as the host reads it: what is in force, which layer decided it, and what was answered for this call. Never a credential value and never the tagging opt-out. */
-  [EVENT_NAME.twinnyGitStatus]: Channel<void, GitStatusDisplay | null>
-  [EVENT_NAME.twinnyGetModels]: Channel<void, ModelCatalogue>
-  [EVENT_NAME.twinnyGetWorkspaceContext]: Channel<{ key: string }, ContextValue>
-  [EVENT_NAME.twinnyGlobalContext]: Channel<{ key: string }, ContextValue>
-  [EVENT_NAME.twinnyHideBackButton]: Channel
-  [EVENT_NAME.twinnyListTemplates]: Channel<void, string[]>
-  [EVENT_NAME.twinnyNewConversation]: Channel
-  [EVENT_NAME.twinnyNewDocument]: Channel<NewDocumentRequest>
-  [EVENT_NAME.twinnyEntireChatExport]: Channel<EntireChatExportRequest>
-  [EVENT_NAME.twinnyNotification]: Channel<string>
-  [EVENT_NAME.twinnyOpenFile]: Channel<string | FileLocation>
-  [EVENT_NAME.twinnyOpenProviders]: Channel
-  [EVENT_NAME.twinnyRemoveContextItem]: Channel<string>
-  [EVENT_NAME.twinnyRunInTerminal]: Channel<string>
-  [EVENT_NAME.twinnyInsertAtCursor]: Channel<string>
-  [EVENT_NAME.twinnySendLanguage]: Channel<void, LanguageType>
-  [EVENT_NAME.twinnySendTheme]: Channel<void, ThemeType>
-  [EVENT_NAME.twinnySessionContext]: Channel<{ key: string }, ContextValue>
-  [EVENT_NAME.twinnySetConfigValue]: Channel<ConfigValue, void>
-  [EVENT_NAME.twinnySetGlobalContext]: Channel<ContextValue>
-  [EVENT_NAME.twinnySetSessionContext]: Channel<ContextValue>
-  [EVENT_NAME.twinnySetWorkspaceContext]: Channel<ContextValue>
-  [EVENT_NAME.twinnySidebarReady]: Channel
+  [EVENT_NAME.moriartyGitStatus]: Channel<void, GitStatusDisplay | null>
+  [EVENT_NAME.moriartyGetModels]: Channel<void, ModelCatalogue>
+  [EVENT_NAME.moriartyGetWorkspaceContext]: Channel<{ key: string }, ContextValue>
+  [EVENT_NAME.moriartyGlobalContext]: Channel<{ key: string }, ContextValue>
+  [EVENT_NAME.moriartyHideBackButton]: Channel
+  [EVENT_NAME.moriartyListTemplates]: Channel<void, string[]>
+  [EVENT_NAME.moriartyNewConversation]: Channel
+  [EVENT_NAME.moriartyNewDocument]: Channel<NewDocumentRequest>
+  [EVENT_NAME.moriartyEntireChatExport]: Channel<EntireChatExportRequest>
+  [EVENT_NAME.moriartyNotification]: Channel<string>
+  [EVENT_NAME.moriartyOpenFile]: Channel<string | FileLocation>
+  [EVENT_NAME.moriartyOpenProviders]: Channel
+  [EVENT_NAME.moriartyRemoveContextItem]: Channel<string>
+  [EVENT_NAME.moriartyRunInTerminal]: Channel<string>
+  [EVENT_NAME.moriartyInsertAtCursor]: Channel<string>
+  [EVENT_NAME.moriartySendLanguage]: Channel<void, LanguageType>
+  [EVENT_NAME.moriartySendTheme]: Channel<void, ThemeType>
+  [EVENT_NAME.moriartySessionContext]: Channel<{ key: string }, ContextValue>
+  [EVENT_NAME.moriartySetConfigValue]: Channel<ConfigValue, void>
+  [EVENT_NAME.moriartySetGlobalContext]: Channel<ContextValue>
+  [EVENT_NAME.moriartySetSessionContext]: Channel<ContextValue>
+  [EVENT_NAME.moriartySetWorkspaceContext]: Channel<ContextValue>
+  [EVENT_NAME.moriartySidebarReady]: Channel
   /** Interrupts the open operation without ending its task; `operationId` must be the one it is running. */
-  [EVENT_NAME.twinnyPauseGeneration]: Channel<{ operationId?: string }>
-  [EVENT_NAME.twinnyStopGeneration]: Channel<{ cancelled?: boolean; cancellationReason?: "user" | "host" }>
-  [EVENT_NAME.twinnySymbolSearch]: Channel<{ query: string }, ContextItem[]>
-  [EVENT_NAME.twinnyTextSelection]: Channel<void, string>
+  [EVENT_NAME.moriartyPauseGeneration]: Channel<{ operationId?: string }>
+  [EVENT_NAME.moriartyStopGeneration]: Channel<{ cancelled?: boolean; cancellationReason?: "user" | "host" }>
+  [EVENT_NAME.moriartySymbolSearch]: Channel<{ query: string }, ContextItem[]>
+  [EVENT_NAME.moriartyTextSelection]: Channel<void, string>
   /**
    * The user's answer to a command waiting in the tool steps; `always`
    * runs that same command without asking from then on.
    */
-  [EVENT_NAME.twinnyToolApproval]: Channel<{ id: string; run: boolean; always?: boolean; project?: boolean }>
+  [EVENT_NAME.moriartyToolApproval]: Channel<{ id: string; run: boolean; always?: boolean; project?: boolean }>
   /** Stop the command a running tool step is waiting on, and only that. */
-  [EVENT_NAME.twinnyToolStop]: Channel<{ id: string }>
+  [EVENT_NAME.moriartyToolStop]: Channel<{ id: string }>
   /**
    * A message queued while an agent reply works, offered for the model to
    * read at its next step; without `text`, the offer is taken back. One
    * the model reads comes back as a `said` tool step with the id
    * `said.<id>`; one it never reached stays queued.
    */
-  [EVENT_NAME.twinnySteer]: Channel<{ id: string; text?: string }>
+  [EVENT_NAME.moriartySteer]: Channel<{ id: string; text?: string }>
   /** The agent's settings in VS Code's settings editor. */
-  [EVENT_NAME.twinnyOpenAgentSettings]: Channel
+  [EVENT_NAME.moriartyOpenAgentSettings]: Channel
   /** A file an agent reply changed, beside what it was before the reply. */
-  [EVENT_NAME.twinnyOpenChange]: Channel<{ id: string; path: string }>
+  [EVENT_NAME.moriartyOpenChange]: Channel<{ id: string; path: string }>
   /**
    * Put an agent reply's changed files (all, or `paths`) back as they
    * were; answers with the changes as they then stand, or why not.
    */
-  [EVENT_NAME.twinnyUndoChanges]: Channel<{ id: string; paths?: string[] }, { view?: ReplyChangesView; error?: string }>
+  [EVENT_NAME.moriartyUndoChanges]: Channel<{ id: string; paths?: string[] }, { view?: ReplyChangesView; error?: string }>
   /** Accept one or all remaining changes without editing the workspace. */
-  [EVENT_NAME.twinnyAcceptChanges]: Channel<{ id: string; paths?: string[] }, { view?: ReplyChangesView; error?: string }>
+  [EVENT_NAME.moriartyAcceptChanges]: Channel<{ id: string; paths?: string[] }, { view?: ReplyChangesView; error?: string }>
 
   [CONVERSATION_EVENT_NAME.clearAllConversations]: Channel
   [CONVERSATION_EVENT_NAME.getActiveConversation]: Channel
@@ -743,7 +743,7 @@ export interface ClientEvents {
   [EMBEDDING_EVENT_NAME.rebuild]: Channel
   [EMBEDDING_EVENT_NAME.getStatus]: Channel<void, EmbeddingStatus>
 
-  [PROVIDER_EVENT_NAME.addProvider]: Channel<TwinnyProvider, ProviderSaveResult>
+  [PROVIDER_EVENT_NAME.addProvider]: Channel<MoriartyProvider, ProviderSaveResult>
   [PROVIDER_EVENT_NAME.getChatGPTPlanStatus]: Channel<void, ChatGPTPlanStatus>
   [PROVIDER_EVENT_NAME.signInChatGPTPlan]: Channel<void, ChatGPTPlanStatus>
   [PROVIDER_EVENT_NAME.signOutChatGPTPlan]: Channel<void, ChatGPTPlanStatus>
@@ -764,7 +764,7 @@ export interface ClientEvents {
   [PROVIDER_EVENT_NAME.pollTeamSignIn]: Channel<{ id: string }, TeamSignInStatus>
   /** What an invite link asked the tab to show, once; null when nothing is waiting. */
   [PROVIDER_EVENT_NAME.takeTeamOpen]: Channel<void, TeamOpen | null>
-  [PROVIDER_EVENT_NAME.copyProvider]: Channel<TwinnyProvider>
+  [PROVIDER_EVENT_NAME.copyProvider]: Channel<MoriartyProvider>
   [PROVIDER_EVENT_NAME.discoverProviders]: Channel<void, DiscoveredServer[]>
   [PROVIDER_EVENT_NAME.exportProviders]: Channel
   [PROVIDER_EVENT_NAME.getActiveChatProvider]: Channel
@@ -774,23 +774,23 @@ export interface ClientEvents {
   [PROVIDER_EVENT_NAME.getAllProviders]: Channel
   [PROVIDER_EVENT_NAME.importProviders]: Channel
   [PROVIDER_EVENT_NAME.listProviderModels]: Channel<
-    TwinnyProvider,
+    MoriartyProvider,
     ProviderModelList
   >
-  [PROVIDER_EVENT_NAME.removeProvider]: Channel<TwinnyProvider>
+  [PROVIDER_EVENT_NAME.removeProvider]: Channel<MoriartyProvider>
   [PROVIDER_EVENT_NAME.resetProvidersToDefaults]: Channel
-  [PROVIDER_EVENT_NAME.setActiveChatProvider]: Channel<TwinnyProvider>
-  [PROVIDER_EVENT_NAME.setActiveEmbeddingsProvider]: Channel<TwinnyProvider>
-  [PROVIDER_EVENT_NAME.setActiveFimProvider]: Channel<TwinnyProvider>
-  [PROVIDER_EVENT_NAME.setActiveIntentProvider]: Channel<TwinnyProvider>
-  [PROVIDER_EVENT_NAME.testProvider]: Channel<TwinnyProvider, ProviderTestResult>
+  [PROVIDER_EVENT_NAME.setActiveChatProvider]: Channel<MoriartyProvider>
+  [PROVIDER_EVENT_NAME.setActiveEmbeddingsProvider]: Channel<MoriartyProvider>
+  [PROVIDER_EVENT_NAME.setActiveFimProvider]: Channel<MoriartyProvider>
+  [PROVIDER_EVENT_NAME.setActiveIntentProvider]: Channel<MoriartyProvider>
+  [PROVIDER_EVENT_NAME.testProvider]: Channel<MoriartyProvider, ProviderTestResult>
   [PROVIDER_EVENT_NAME.updateProvider]: Channel<
-    TwinnyProvider,
+    MoriartyProvider,
     ProviderSaveResult
   >
   [PROVIDER_EVENT_NAME.useDiscoveredServer]: Channel<
     DiscoveredServer,
-    TwinnyProvider[]
+    MoriartyProvider[]
   >
 
   [GITHUB_EVENT_NAME.getPullRequests]: Channel<PullRequestQuery, GitHubPr[]>
@@ -826,44 +826,44 @@ export interface ClientEvents {
 
 export interface ServerEvents {
   [TODO_EVENT_NAME.changed]: TodoListSnapshot
-  [EVENT_NAME.twinnyAddMessage]: ChatCompletionMessage | undefined
-  [EVENT_NAME.twinnyAgentRegistry]: AgentProfileSummary[]
-  [EVENT_NAME.twinnyPromptInstructions]: PromptInstructionsResponse
-  [EVENT_NAME.twinnyConfigValueChanged]: ConfigValue
-  [EVENT_NAME.twinnyGetConfigValue]: ConfigValue
-  [EVENT_NAME.twinnyGetModels]: ModelCatalogue
-  [EVENT_NAME.twinnyGetWorkspaceContext]: ContextValue
-  [EVENT_NAME.twinnyGlobalContext]: ContextValue
-  [EVENT_NAME.twinnyListTemplates]: string[]
-  [EVENT_NAME.twinnyNewConversation]: void
-  [EVENT_NAME.twinnyExportConversation]: void
-  [EVENT_NAME.twinnyExportEntireChat]: EntireChatAction
-  [EVENT_NAME.twinnyReplySteps]: ToolStepView[]
-  [EVENT_NAME.twinnyShowShortcuts]: void
-  [EVENT_NAME.twinnyOnCompletion]: ChatCompletionMessage
+  [EVENT_NAME.moriartyAddMessage]: ChatCompletionMessage | undefined
+  [EVENT_NAME.moriartyAgentRegistry]: AgentProfileSummary[]
+  [EVENT_NAME.moriartyPromptInstructions]: PromptInstructionsResponse
+  [EVENT_NAME.moriartyConfigValueChanged]: ConfigValue
+  [EVENT_NAME.moriartyGetConfigValue]: ConfigValue
+  [EVENT_NAME.moriartyGetModels]: ModelCatalogue
+  [EVENT_NAME.moriartyGetWorkspaceContext]: ContextValue
+  [EVENT_NAME.moriartyGlobalContext]: ContextValue
+  [EVENT_NAME.moriartyListTemplates]: string[]
+  [EVENT_NAME.moriartyNewConversation]: void
+  [EVENT_NAME.moriartyExportConversation]: void
+  [EVENT_NAME.moriartyExportEntireChat]: EntireChatAction
+  [EVENT_NAME.moriartyReplySteps]: ToolStepView[]
+  [EVENT_NAME.moriartyShowShortcuts]: void
+  [EVENT_NAME.moriartyOnCompletion]: ChatCompletionMessage
   /** `continuation` counts the automatic turns after the first in one request; `operationId` names the operation. */
-  [EVENT_NAME.twinnyOnLoading]: { continuation?: number; operationId?: string } | void
-  [EVENT_NAME.twinnyInferenceProgress]: {
+  [EVENT_NAME.moriartyOnLoading]: { continuation?: number; operationId?: string } | void
+  [EVENT_NAME.moriartyInferenceProgress]: {
     operationId?: string
     requestId?: string
     progress: InferenceProgressView
   }
   /** Reasoning streamed for the turn in progress, as it arrives. `round` names the thinking round the text belongs to. */
-  [EVENT_NAME.twinnyOnReasoning]: { round: string; text: string; operationId?: string }
-  [EVENT_NAME.twinnySendLanguage]: LanguageType
-  [EVENT_NAME.twinnySendLoader]: string
-  [EVENT_NAME.twinnySendTheme]: ThemeType
-  [EVENT_NAME.twinnySessionContext]: ContextValue
-  [EVENT_NAME.twinnySetLocale]: string
-  [EVENT_NAME.twinnySetTab]: string
+  [EVENT_NAME.moriartyOnReasoning]: { round: string; text: string; operationId?: string }
+  [EVENT_NAME.moriartySendLanguage]: LanguageType
+  [EVENT_NAME.moriartySendLoader]: string
+  [EVENT_NAME.moriartySendTheme]: ThemeType
+  [EVENT_NAME.moriartySessionContext]: ContextValue
+  [EVENT_NAME.moriartySetLocale]: string
+  [EVENT_NAME.moriartySetTab]: string
   /** `paused` ends the operation as a pause: its task can still be continued. */
-  [EVENT_NAME.twinnyStopGeneration]: { operationId?: string; cancelled?: boolean; cancellationReason?: "user" | "host"; paused?: boolean }
-  [EVENT_NAME.twinnyTextSelection]: string
-  [EVENT_NAME.twinnyUpdateContextItems]: AnyContextItem[]
-  [EVENT_NAME.twinnyWorkspaceSearch]: WorkspaceSearchReport
+  [EVENT_NAME.moriartyStopGeneration]: { operationId?: string; cancelled?: boolean; cancellationReason?: "user" | "host"; paused?: boolean }
+  [EVENT_NAME.moriartyTextSelection]: string
+  [EVENT_NAME.moriartyUpdateContextItems]: AnyContextItem[]
+  [EVENT_NAME.moriartyWorkspaceSearch]: WorkspaceSearchReport
   /** The tool steps of the reply being written, whole, each time one changes. */
-  [EVENT_NAME.twinnyToolSteps]: ToolStepView[]
-  [EVENT_NAME.twinnyNotification]: string
+  [EVENT_NAME.moriartyToolSteps]: ToolStepView[]
+  [EVENT_NAME.moriartyNotification]: string
 
   [CONVERSATION_EVENT_NAME.getConversations]: Record<string, Conversation>
   [CONVERSATION_EVENT_NAME.setActiveConversation]: Conversation | undefined
@@ -872,11 +872,11 @@ export interface ServerEvents {
   [EMBEDDING_EVENT_NAME.progress]: EmbeddingProgress
 
   [PROVIDER_EVENT_NAME.focusProviderTab]: string
-  [PROVIDER_EVENT_NAME.getActiveChatProvider]: TwinnyProvider | undefined
-  [PROVIDER_EVENT_NAME.getActiveEmbeddingsProvider]: TwinnyProvider | undefined
-  [PROVIDER_EVENT_NAME.getActiveFimProvider]: TwinnyProvider | undefined
-  [PROVIDER_EVENT_NAME.getActiveIntentProvider]: TwinnyProvider | undefined
-  [PROVIDER_EVENT_NAME.getAllProviders]: Record<string, TwinnyProvider>
+  [PROVIDER_EVENT_NAME.getActiveChatProvider]: MoriartyProvider | undefined
+  [PROVIDER_EVENT_NAME.getActiveEmbeddingsProvider]: MoriartyProvider | undefined
+  [PROVIDER_EVENT_NAME.getActiveFimProvider]: MoriartyProvider | undefined
+  [PROVIDER_EVENT_NAME.getActiveIntentProvider]: MoriartyProvider | undefined
+  [PROVIDER_EVENT_NAME.getAllProviders]: Record<string, MoriartyProvider>
   [PROVIDER_EVENT_NAME.getTeamPolicy]: TeamStatus | null
   [PROVIDER_EVENT_NAME.openTeam]: TeamOpen
 

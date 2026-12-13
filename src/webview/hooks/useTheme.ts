@@ -4,6 +4,6 @@ import { useServerState } from "../messaging"
 
 export const useTheme = (): ThemeType => 
 {
-  const { data } = useServerState(EVENT_NAME.twinnySendTheme, "Dark")
+  const { data } = useServerState(EVENT_NAME.moriartySendTheme, "Dark")
   return data ?? "Dark"
 }

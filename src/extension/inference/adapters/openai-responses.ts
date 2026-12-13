@@ -12,7 +12,7 @@ import {
   getProviderOrigin,
   normalizeReasoningEffort
 } from "../../../common/provider-validation"
-import { TwinnyProvider } from "../../../common/types"
+import { MoriartyProvider } from "../../../common/types"
 import { diagnosticEvent } from "../../diagnostics"
 import { createInferenceTrace, startInferenceAttempt } from "../trace"
 import {
@@ -39,7 +39,7 @@ export const needsResponsesApi = (request: ChatRequest) =>
       !!(message as { tool_calls?: unknown[] }).tool_calls?.length
   )
 
-const baseUrl = (config: TwinnyProvider) =>
+const baseUrl = (config: MoriartyProvider) =>
   config.apiHostname
     ? `${getProviderOrigin(config)}${config.apiPath || "/v1"}`.replace(
         /\/$/,
@@ -47,9 +47,9 @@ const baseUrl = (config: TwinnyProvider) =>
       )
     : DEFAULT_BASE
 
-/** One request to `/v1/responses`, streamed as twinny chat chunks. */
+/** One request to `/v1/responses`, streamed as moriarty chat chunks. */
 export async function* responsesChat(
-  config: TwinnyProvider,
+  config: MoriartyProvider,
   request: ChatRequest,
   options?: InferenceOptions
 ): AsyncGenerator<ChatChunk> 

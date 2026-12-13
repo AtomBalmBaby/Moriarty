@@ -53,8 +53,8 @@ const conversation = (id: string, title: string, messages = [message("user", `${
 const harness = (stored: Record<string, Conversation>, activeId: string, titleReply = "Locate run_command", activity: { text: string; steps: unknown[] } = { text: "", steps: [] }) => 
 {
   const state = new Map<string, unknown>([
-    ["twinny.conversations", stored],
-    ["twinny.active-conversation", stored[activeId]]
+    ["moriarty.conversations", stored],
+    ["moriarty.active-conversation", stored[activeId]]
   ])
   const emitted: Array<{ name: string; payload: unknown }> = []
   const prompts: string[] = []
@@ -87,8 +87,8 @@ const harness = (stored: Record<string, Conversation>, activeId: string, titleRe
     }
   }
   const history = new ConversationHistory(context as never, bridge as never, chat as never)
-  const saved = () => state.get("twinny.conversations") as Record<string, Conversation>
-  const active = () => state.get("twinny.active-conversation") as Conversation
+  const saved = () => state.get("moriarty.conversations") as Record<string, Conversation>
+  const active = () => state.get("moriarty.active-conversation") as Conversation
   return { history, saved, active, emitted, prompts, dispatch: (name: string, payload: unknown) => handlers[name]?.(payload) }
 }
 
@@ -140,7 +140,7 @@ test("startup with no active conversation emits no active record and clears stal
   history.resetConversation()
   assert.equal(active(), undefined)
   assert.ok(emitted.some((event) =>
-    event.name === "twinny.set-active-conversation" && event.payload === undefined
+    event.name === "moriarty.set-active-conversation" && event.payload === undefined
   ))
 })
 
@@ -152,7 +152,7 @@ test("startup restoration emits the stored active conversation once", () =>
   assert.equal(active()?.id, "conv-a")
   assert.equal(
     emitted.filter((event) =>
-      event.name === "twinny.set-active-conversation" &&
+      event.name === "moriarty.set-active-conversation" &&
       (event.payload as Conversation)?.id === "conv-a"
     ).length,
     1
@@ -161,11 +161,11 @@ test("startup restoration emits the stored active conversation once", () =>
 
 test("large conversation history migrates to global storage and leaves globalState empty", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-conversations-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-conversations-"))
   const stored = conversation("conv-disk", "Disk")
   const state = new Map<string, unknown>([
-    ["twinny.conversations", { "conv-disk": stored }],
-    ["twinny.active-conversation", stored]
+    ["moriarty.conversations", { "conv-disk": stored }],
+    ["moriarty.active-conversation", stored]
   ])
   const context = {
     globalStorageUri: { fsPath: root },
@@ -194,7 +194,7 @@ test("large conversation history migrates to global storage and leaves globalSta
   assert.equal(history.getConversations()?.["conv-disk"].id, "conv-disk")
   assert.equal(fs.existsSync(path.join(root, "conversations.json")), true)
   await new Promise((resolve) => setImmediate(resolve))
-  assert.equal(state.get("twinny.conversations"), undefined)
+  assert.equal(state.get("moriarty.conversations"), undefined)
 
   await history.saveConversation(conversation("conv-disk", "Updated", [
     message("user", "q"),
@@ -224,7 +224,7 @@ test("a reload persists the reply being written's activity and asks no model for
 
 test("settleSaves waits for a save dispatched through the established handler", async () => {
   const { history, saved, dispatch } = harness({ "conv-a": conversation("conv-a", "Draft A") }, "conv-a")
-  dispatch("twinny.save-conversation", conversation("conv-a", "Draft A", [message("user", "q"), message("assistant", "a")]))
+  dispatch("moriarty.save-conversation", conversation("conv-a", "Draft A", [message("user", "q"), message("assistant", "a")]))
   await history.settleSaves()
   assert.equal(saved()["conv-a"].messages[0].content, "q", "the dispatched save completed before the reload began")
   assert.equal(saved()["conv-a"].title, "Locate run_command", "the dispatched save's title landed")

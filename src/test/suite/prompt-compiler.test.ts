@@ -99,7 +99,7 @@ const SETTING_KEYS = [
 
 const resetSettings = async () => 
 {
-  const settings = vscode.workspace.getConfiguration("twinny")
+  const settings = vscode.workspace.getConfiguration("moriarty")
   for (const key of SETTING_KEYS) 
 {
     await settings.update(key, undefined, vscode.ConfigurationTarget.Global)
@@ -109,7 +109,7 @@ const resetSettings = async () =>
 
 const setSetting = async (key: string, value: unknown) => 
 {
-  const settings = vscode.workspace.getConfiguration("twinny")
+  const settings = vscode.workspace.getConfiguration("moriarty")
   await settings.update(key, value, vscode.ConfigurationTarget.Global)
   await settings.update(key, value, vscode.ConfigurationTarget.Workspace)
 }
@@ -120,7 +120,7 @@ suite("Prompt Compiler", () =>
 
   setup(async () => 
 {
-    const settings = vscode.workspace.getConfiguration("twinny")
+    const settings = vscode.workspace.getConfiguration("moriarty")
     for (const key of SETTING_KEYS) 
 {
       const inspection = settings.inspect<unknown>(key)
@@ -136,7 +136,7 @@ suite("Prompt Compiler", () =>
 
   teardown(async () => 
 {
-    const settings = vscode.workspace.getConfiguration("twinny")
+    const settings = vscode.workspace.getConfiguration("moriarty")
     for (const key of SETTING_KEYS) 
 {
       const original = originalSettings.get(key)
@@ -152,7 +152,7 @@ suite("Prompt Compiler", () =>
     const chat = new Chat(new GenerationTracker(), undefined, makeContext(), makeBridge(), undefined)
     try 
 {
-      assert.equal(isPromptCompilerEnabled(vscode.workspace.getConfiguration("twinny")), false)
+      assert.equal(isPromptCompilerEnabled(vscode.workspace.getConfiguration("moriarty")), false)
       const result = await chat.compilePrompt({ requestId: "disabled-1", prompt: "Fix the parser." })
       assert.equal(result.status, "disabled")
       assert.deepEqual(model.requests, [])
@@ -165,7 +165,7 @@ suite("Prompt Compiler", () =>
 
   test("a legacy automatic mode alone does not enable compilation; a legacy enable flag does", async () => 
 {
-    const settings = () => vscode.workspace.getConfiguration("twinny")
+    const settings = () => vscode.workspace.getConfiguration("moriarty")
     await setSetting("chatToolsIntentCompilerMode", "always-refined")
     assert.equal(isPromptCompilerEnabled(settings()), false)
     await setSetting("chatToolsIntentCompilerEnabled", true)
@@ -180,7 +180,7 @@ suite("Prompt Compiler", () =>
     const chatModel = new ScriptedRoleModel()
     providerRegistry.register("scripted-chat-executor", { id: "scripted-chat-executor", create: () => chatModel })
     const chatProvider = { ...roleProvider, id: "chat-provider", modelName: "chat-model", provider: "scripted-chat-executor", type: "chat" as const }
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-compile-only-"))
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "moriarty-compile-only-"))
     const context = makeContext({}, { [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: roleProvider, [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: chatProvider })
     const repository = new TodoRepository(path.join(root, "todos.sqlite"))
     const emitted: Array<{ event: string; data: unknown }> = []
@@ -210,7 +210,7 @@ suite("Prompt Compiler", () =>
 {
     await setSetting(PROMPT_COMPILER_ENABLED_KEY, true)
     await setSetting(PROMPT_COMPILER_PROVIDER_KEY, "missing-compiler-provider")
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-compile-isolation-"))
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "moriarty-compile-isolation-"))
     const context = makeContext()
     const repository = new TodoRepository(path.join(root, "todos.sqlite"))
     const chat = new Chat(new GenerationTracker(), undefined, context, makeBridge(), undefined, undefined, repository)
@@ -233,7 +233,7 @@ suite("Prompt Compiler", () =>
 {
     await setSetting(PROMPT_COMPILER_ENABLED_KEY, true)
     const chat = new Chat(new GenerationTracker(), undefined, makeContext(), makeBridge(), undefined)
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-compiler-instructions-"))
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "moriarty-compiler-instructions-"))
     const customFile = path.join(root, "compiler.md")
     try 
 {
@@ -267,7 +267,7 @@ suite("Prompt Compiler", () =>
 
   test("chat effective prompt preview uses only chat instructions", async () => 
 {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-chat-instructions-"))
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "moriarty-chat-instructions-"))
     const chatFile = path.join(root, "chat.md")
     const compilerFile = path.join(root, "compiler.md")
     await fs.writeFile(chatFile, "Chat-only base instructions")
@@ -300,7 +300,7 @@ suite("Prompt Compiler", () =>
 
   test("legacy base-instruction settings are still honored", async () => 
 {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-legacy-instructions-"))
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "moriarty-legacy-instructions-"))
     const compilerFile = path.join(root, "compiler.md")
     await fs.writeFile(compilerFile, "Legacy compiler instructions")
     await setSetting("intentBaseInstructionsFile", compilerFile)
@@ -376,9 +376,9 @@ suite("Prompt Compiler", () =>
 
   test("trace mode is off by default and writes one credential-free trace per request when on", async () => 
 {
-    assert.strictEqual(vscode.workspace.getConfiguration("twinny").get<boolean>(PROMPT_COMPILER_TRACE_KEY), false)
+    assert.strictEqual(vscode.workspace.getConfiguration("moriarty").get<boolean>(PROMPT_COMPILER_TRACE_KEY), false)
     await setSetting(PROMPT_COMPILER_ENABLED_KEY, true)
-    const temp = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-compiler-trace-"))
+    const temp = await fs.mkdtemp(path.join(os.tmpdir(), "moriarty-compiler-trace-"))
     const chat = new Chat(new GenerationTracker(), undefined, makeContext({ globalStorageUri: { fsPath: temp }, storageUri: { fsPath: temp } }), makeBridge(), undefined)
     const traceDir = path.join(temp, "prompt-compiler-traces")
     try 

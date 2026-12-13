@@ -23,7 +23,7 @@ import { REMOTE_PROTOCOL_BASE } from "../../protocol/types"
 
 test("a handler that throws answers 500, is logged, and the gateway keeps serving", async () => 
 {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-crash-"))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-crash-"))
   const keysFile = path.join(dir, "keys.json")
   // No refresh throttle: every request looks at the file.
   const keys = KeyStore.open(keysFile, 0)

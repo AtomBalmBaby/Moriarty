@@ -5,7 +5,7 @@ import path from "node:path"
 import { test } from "node:test"
 
 import { registerProviderCredential } from "../../common/secret-shield"
-import type { TwinnyProvider } from "../../common/types"
+import type { MoriartyProvider } from "../../common/types"
 import { type SecretShieldMode,shouldShield } from "../../extension/inference/shield"
 import { LiveObservationHub, redactLiveObservationPayload } from "../../extension/live-observation"
 import type { ExtensionBridge } from "../../extension/messaging/bridge"
@@ -23,32 +23,32 @@ test("UI Lab live observation replays a bounded journal and reconnects read-only
     }
   } as unknown as ExtensionBridge
 
-  hub.publish("twinny-on-loading", { operationId: "op-1" } as never)
-  hub.publish("twinny-on-reasoning", { round: "r-1", text: "thinking" } as never)
-  hub.publish("twinny-tool-steps", [{ id: "tool-1" }] as never)
+  hub.publish("moriarty-on-loading", { operationId: "op-1" } as never)
+  hub.publish("moriarty-on-reasoning", { round: "r-1", text: "thinking" } as never)
+  hub.publish("moriarty-tool-steps", [{ id: "tool-1" }] as never)
 
   const unsubscribe = hub.subscribe(observer)
   assert.deepEqual(deliveries.map((entry) => entry.type), [
-    "twinny-on-loading",
-    "twinny-on-reasoning",
-    "twinny-tool-steps"
+    "moriarty-on-loading",
+    "moriarty-on-reasoning",
+    "moriarty-tool-steps"
   ])
   assert.equal(hub.snapshot().length, 3)
 
-  hub.publish("twinny-stop-generation", { operationId: "op-1", cancelled: true } as never)
+  hub.publish("moriarty-stop-generation", { operationId: "op-1", cancelled: true } as never)
   assert.equal(hub.snapshot().length, 3)
-  assert.equal(deliveries.at(-1)?.type, "twinny-stop-generation")
+  assert.equal(deliveries.at(-1)?.type, "moriarty-stop-generation")
 
   unsubscribe()
   const count = deliveries.length
-  hub.publish("twinny-on-loading", { operationId: "op-2" } as never)
+  hub.publish("moriarty-on-loading", { operationId: "op-2" } as never)
   assert.equal(deliveries.length, count)
 })
 
 test("UI Lab observation journal can be cleared", () => 
 {
   const hub = new LiveObservationHub()
-  hub.publish("twinny-add-message", { role: "assistant", content: "hello" } as never)
+  hub.publish("moriarty-add-message", { role: "assistant", content: "hello" } as never)
   assert.equal(hub.snapshot().length, 1)
   hub.clear()
   assert.equal(hub.snapshot().length, 0)
@@ -72,7 +72,7 @@ test("UI Lab live observation redacts credentials before journal and delivery", 
   assert.match(serialized, /REDACTED|Bearer \*\*\*|API_KEY/)
 
   const hub = new LiveObservationHub()
-  hub.publish("twinny-add-message", value as never)
+  hub.publish("moriarty-add-message", value as never)
   assert.doesNotMatch(JSON.stringify(hub.snapshot()), new RegExp(githubToken))
   assert.doesNotMatch(JSON.stringify(hub.snapshot()), new RegExp(anthropicKey))
 })
@@ -88,7 +88,7 @@ test("provider credential payloads never enter the UI Lab journal", () =>
     nested: { password: "another-secret-value" }
   }
 
-  hub.publish("twinny-get-models", value as never)
+  hub.publish("moriarty-get-models", value as never)
   assert.equal(hub.snapshot().length, 0)
 
   const redacted = redactLiveObservationPayload(value) as Record<string, unknown>
@@ -101,7 +101,7 @@ test("provider credential payloads never enter the UI Lab journal", () =>
 
 test("provider credentials are excluded from Lab and evidence for both SecretShield modes", () => 
 {
-  const provider: TwinnyProvider = {
+  const provider: MoriartyProvider = {
     id: "credential-regression",
     label: "Credential regression",
     modelName: "test-model",
@@ -121,7 +121,7 @@ test("provider credentials are excluded from Lab and evidence for both SecretShi
       meta: { provider: provider.label, withheld: mode === "off" ? undefined : [] }
     }
     const hub = new LiveObservationHub()
-    hub.publish("twinny-on-completion", protectedPayload as never)
+    hub.publish("moriarty-on-completion", protectedPayload as never)
 
     const snapshot = JSON.stringify(hub.snapshot())
     assert.doesNotMatch(snapshot, new RegExp(credential))
@@ -135,10 +135,10 @@ test("provider credentials are excluded from Lab and evidence for both SecretShi
 test("replay recording deduplicates cumulative reasoning and keeps a periodic full checkpoint", () => 
 {
   const hub = new LiveObservationHub(2000)
-  hub.publish("twinny-on-reasoning", { round: "r1", text: "A" } as never)
-  hub.publish("twinny-on-reasoning", { round: "r1", text: "AB" } as never)
-  hub.publish("twinny-on-reasoning", { round: "r1", text: "ABC" } as never)
-  hub.publish("twinny-on-reasoning", { round: "r1", text: "ABC" } as never)
+  hub.publish("moriarty-on-reasoning", { round: "r1", text: "A" } as never)
+  hub.publish("moriarty-on-reasoning", { round: "r1", text: "AB" } as never)
+  hub.publish("moriarty-on-reasoning", { round: "r1", text: "ABC" } as never)
+  hub.publish("moriarty-on-reasoning", { round: "r1", text: "ABC" } as never)
 
   const events = hub.replayFixture().events
   assert.equal(events.length, 3)
@@ -150,7 +150,7 @@ test("replay recording deduplicates cumulative reasoning and keeps a periodic fu
 
   for (let index = 0; index < 22; index++) 
 {
-    hub.publish("twinny-on-loading", { operationId: `op-${index}` } as never)
+    hub.publish("moriarty-on-loading", { operationId: `op-${index}` } as never)
   }
   assert.ok(hub.replayFixture().events.some((event) => event.recordingKind === "checkpoint"))
 })
@@ -161,12 +161,12 @@ test("supplied Agent Bench native-edit recording imports with 147 ordered events
     id: `replay-${index + 2}`,
     sequence: index + 2,
     recordedAt: 1796499123901 + index * 10,
-    type: "twinny-on-loading",
+    type: "moriarty-on-loading",
     data: { operationId: `op-manual-${index}` },
     fidelity: "recorded",
     timingFidelity: "recorded",
     recordingKind: "event",
-    streamId: `twinny-on-loading:op-manual-${index}`,
+    streamId: `moriarty-on-loading:op-manual-${index}`,
     lifecycle: "update"
   }))
   const packageValue = {
@@ -192,7 +192,7 @@ test("supplied Agent Bench native-edit recording imports with 147 ordered events
       events: 147,
       deltas: 0,
       checkpoints: 0,
-      byType: { "twinny-on-loading": 147 }
+      byType: { "moriarty-on-loading": 147 }
     },
     events
   }
@@ -212,9 +212,9 @@ test("supplied Agent Bench native-edit recording imports with 147 ordered events
 test("Agent Bench recording export and import preserves sanitized replay data separately", () => 
 {
   const live = new LiveObservationHub(2000)
-  live.publish("twinny-on-loading", { operationId: "op-1", apiKey: "secret-live-key" } as never)
-  live.publish("twinny-on-reasoning", { round: "r1", operationId: "op-1", text: "A" } as never)
-  live.publish("twinny-on-reasoning", { round: "r1", operationId: "op-1", text: "AB" } as never)
+  live.publish("moriarty-on-loading", { operationId: "op-1", apiKey: "secret-live-key" } as never)
+  live.publish("moriarty-on-reasoning", { round: "r1", operationId: "op-1", text: "A" } as never)
+  live.publish("moriarty-on-reasoning", { round: "r1", operationId: "op-1", text: "AB" } as never)
 
   const packageValue = live.exportRecording()
   assert.equal(packageValue.format, "moriarty-agent-bench-recording")
@@ -255,7 +255,7 @@ test("Agent Bench recording import rejects malformed, unsupported and oversized 
     id: `e-${index}`,
     sequence: index + 1,
     recordedAt: index,
-    type: "twinny-on-loading",
+    type: "moriarty-on-loading",
     data: { operationId: `op-${index}` },
     fidelity: "recorded",
     timingFidelity: "recorded",
@@ -266,7 +266,7 @@ test("Agent Bench recording import rejects malformed, unsupported and oversized 
     formatVersion: 1,
     metadata: { id: "x", title: "Large", source: "live", createdAt: 1, timingFidelity: "recorded", rawPayloadFidelity: "recorded" },
     retention: { limit: 2000, capturedEventCount: 2001, retainedEventCount: 2000, truncated: true, droppedEventCount: 1 },
-    counts: { events: 2001, deltas: 0, checkpoints: 0, byType: { "twinny-on-loading": 2001 } },
+    counts: { events: 2001, deltas: 0, checkpoints: 0, byType: { "moriarty-on-loading": 2001 } },
     events: tooMany
   })
   assert.equal(result.imported, false)
@@ -324,7 +324,7 @@ test("Replay visual and read-only identity is present in the Lab UI", () =>
   assert.match(ui, /Copy Recording/)
   assert.match(ui, /Import Recording/)
   assert.match(ui, /IMPORTED - READ ONLY/)
-  assert.doesNotMatch(ui, /twinnyChatMessage|twinnyToolApproval|twinnyRunInTerminal/)
+  assert.doesNotMatch(ui, /moriartyChatMessage|moriartyToolApproval|moriartyRunInTerminal/)
 })
 
 test("observation filtering coalesces exact duplicates and cumulative updates from complete payloads", () => 
@@ -335,9 +335,9 @@ test("observation filtering coalesces exact duplicates and cumulative updates fr
     unfilteredLimit: 2000
   })
   const reasoningPrefix = "x".repeat(600)
-  hub.publish("twinny-on-reasoning", { round: "r1", text: reasoningPrefix + "A" } as never)
-  hub.publish("twinny-on-reasoning", { round: "r1", text: reasoningPrefix + "A" } as never)
-  hub.publish("twinny-on-reasoning", { round: "r1", text: reasoningPrefix + "AB" } as never)
+  hub.publish("moriarty-on-reasoning", { round: "r1", text: reasoningPrefix + "A" } as never)
+  hub.publish("moriarty-on-reasoning", { round: "r1", text: reasoningPrefix + "A" } as never)
+  hub.publish("moriarty-on-reasoning", { round: "r1", text: reasoningPrefix + "AB" } as never)
 
   const filtered = hub.snapshot()
   assert.equal(filtered.length, 1)
@@ -347,8 +347,8 @@ test("observation filtering coalesces exact duplicates and cumulative updates fr
   assert.equal(hub.unfilteredSnapshot().length, 3)
 
   const distinctTail = "y".repeat(600)
-  hub.publish("twinny-on-reasoning", { round: "r2", text: distinctTail + "A" } as never)
-  hub.publish("twinny-on-reasoning", { round: "r2", text: distinctTail + "B" } as never)
+  hub.publish("moriarty-on-reasoning", { round: "r2", text: distinctTail + "A" } as never)
+  hub.publish("moriarty-on-reasoning", { round: "r2", text: distinctTail + "B" } as never)
   assert.equal(hub.snapshot().length, 2)
   assert.doesNotThrow(() => JSON.stringify(hub.snapshot()))
 })
@@ -361,21 +361,21 @@ test("spam filtering reserves journal space for lifecycle, tool and warning obse
   })
   for (let index = 0; index < 100; index++) 
 {
-    hub.publish("twinny-inference-progress", {
+    hub.publish("moriarty-inference-progress", {
       operationId: "busy",
       progress: { label: `progress-${index}` }
     } as never)
   }
-  hub.publish("twinny-on-loading", { operationId: "operation-1", continuation: 0 } as never)
-  hub.publish("twinny-tool-steps", [{ id: "tool-1", state: "running" }] as never)
-  hub.publish("twinny-notification", "warning retained" as never)
-  hub.publish("twinny-stop-generation", { operationId: "operation-1", cancelled: false } as never)
+  hub.publish("moriarty-on-loading", { operationId: "operation-1", continuation: 0 } as never)
+  hub.publish("moriarty-tool-steps", [{ id: "tool-1", state: "running" }] as never)
+  hub.publish("moriarty-notification", "warning retained" as never)
+  hub.publish("moriarty-stop-generation", { operationId: "operation-1", cancelled: false } as never)
 
   const filtered = hub.snapshot()
-  assert.ok(filtered.some((entry) => entry.type === "twinny-on-loading"))
-  assert.ok(filtered.some((entry) => entry.type === "twinny-tool-steps"))
-  assert.ok(filtered.some((entry) => entry.type === "twinny-notification"))
-  assert.ok(filtered.some((entry) => entry.type === "twinny-stop-generation"))
+  assert.ok(filtered.some((entry) => entry.type === "moriarty-on-loading"))
+  assert.ok(filtered.some((entry) => entry.type === "moriarty-tool-steps"))
+  assert.ok(filtered.some((entry) => entry.type === "moriarty-notification"))
+  assert.ok(filtered.some((entry) => entry.type === "moriarty-stop-generation"))
   assert.equal(hub.unfilteredSnapshot().length, 104)
 })
 
@@ -384,7 +384,7 @@ test("observation storm unfiltered mode retains every sanitized event and source
   const hub = new LiveObservationHub(20)
   for (let index = 0; index < 500; index++) 
 {
-    hub.publish("twinny-on-completion", {
+    hub.publish("moriarty-on-completion", {
       role: "assistant",
       content: "x".repeat(index + 1)
     } as never)
@@ -403,22 +403,22 @@ test("observation storm unfiltered mode retains every sanitized event and source
 test("progressive streams merge by operation and retain bounded update metadata", () => 
 {
   const hub = new LiveObservationHub(50)
-  hub.publish("twinny-on-loading", { operationId: "op-A", continuation: 0 } as never)
-  hub.publish("twinny-on-completion", { operationId: "op-A", role: "assistant", content: "a" } as never)
-  hub.publish("twinny-on-completion", { operationId: "op-A", role: "assistant", content: "ab" } as never)
-  hub.publish("twinny-on-completion", { operationId: "op-A", role: "assistant", content: "a-correction" } as never)
-  hub.publish("twinny-inference-progress", { operationId: "op-A", requestId: "r-A", progress: { phase: "active" } } as never)
-  hub.publish("twinny-inference-progress", { operationId: "op-A", requestId: "r-A", progress: { phase: "completed" } } as never)
+  hub.publish("moriarty-on-loading", { operationId: "op-A", continuation: 0 } as never)
+  hub.publish("moriarty-on-completion", { operationId: "op-A", role: "assistant", content: "a" } as never)
+  hub.publish("moriarty-on-completion", { operationId: "op-A", role: "assistant", content: "ab" } as never)
+  hub.publish("moriarty-on-completion", { operationId: "op-A", role: "assistant", content: "a-correction" } as never)
+  hub.publish("moriarty-inference-progress", { operationId: "op-A", requestId: "r-A", progress: { phase: "active" } } as never)
+  hub.publish("moriarty-inference-progress", { operationId: "op-A", requestId: "r-A", progress: { phase: "completed" } } as never)
 
   const entries = hub.snapshot()
-  const completion = entries.find((entry) => entry.type === "twinny-on-completion")
+  const completion = entries.find((entry) => entry.type === "moriarty-on-completion")
   assert.ok(completion)
   assert.equal(completion.count, 3)
   assert.ok(completion.updates.length <= 64)
   assert.ok(completion.retainedPayloadBytes < 200)
   assert.ok(completion.updates.some((update) => update.kind === "replacement"))
 
-  const progress = entries.find((entry) => entry.type === "twinny-inference-progress")
+  const progress = entries.find((entry) => entry.type === "moriarty-inference-progress")
   assert.ok(progress)
   assert.equal(progress.operationId, "op-A")
 })
@@ -431,7 +431,7 @@ test("stream storm memory and retained payload measurements stay bounded", () =>
   for (let index = 0; index < 5000; index++) 
 {
     longText += index % 100 === 0 ? "\ncheckpoint" : "x"
-    hub.publish("twinny-on-completion", {
+    hub.publish("moriarty-on-completion", {
       operationId: "long-op",
       role: "assistant",
       content: longText.slice(-50_000)
@@ -496,13 +496,13 @@ test("progressive observations keep item keys and viewport follow is directional
 
 test("UI Lab replay migrates recordings larger than 128 MiB off globalState and retains bounded disk tail", () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-ui-lab-replay-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-ui-lab-replay-"))
   const values = new Map<string, unknown>()
   const events = Array.from({ length: 130 }, (_, index) => ({
     id: `legacy-${index}`,
     sequence: index + 1,
     recordedAt: index,
-    type: "twinny-on-loading",
+    type: "moriarty-on-loading",
     data: { operationId: `op-${index}`, payload: "x".repeat(1024 * 1024) },
     fidelity: "recorded",
     timingFidelity: "recorded",
@@ -539,7 +539,7 @@ test("UI Lab persistence audit keeps replay data disk-backed and conversation pe
   const lab = fs.readFileSync(path.join(process.cwd(), "src/extension/webview/lab.ts"), "utf8")
   const conversation = fs.readFileSync(path.join(process.cwd(), "src/extension/chat/conversation-history.ts"), "utf8")
 
-  assert.doesNotMatch(live, /globalState\.update\("twinny\.uiLabReplayV1"/)
+  assert.doesNotMatch(live, /globalState\.update\("moriarty\.uiLabReplayV1"/)
   assert.doesNotMatch(live, /globalState\.get<.*uiLabReplay|globalState\.get\([^\n]*uiLabReplay/i)
   assert.match(store, /globalStorageUri/)
   assert.match(store, /replay\.jsonl/)

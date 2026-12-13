@@ -10,13 +10,13 @@ import {
   EVENT_NAME,
   GLOBAL_STORAGE_KEY,
   INFERENCE_PROVIDERS_STORAGE_KEY,
-  TWINNY_PROVIDERS_FILENAME
+  MORIARTY_PROVIDERS_FILENAME
 } from "../../common/constants"
 import { messageOf } from "../../common/errors"
 import { PROVIDER_TYPES, ProviderType } from "../../common/provider-validation"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 
-export type Providers = Record<string, TwinnyProvider>
+export type Providers = Record<string, MoriartyProvider>
 
 export type DeletedProviderConfig = { id: string; signature: string }
 
@@ -43,7 +43,7 @@ export class ProviderStore
   constructor(private readonly _context: ExtensionContext) 
 {
     this._location =
-      workspace.getConfiguration("twinny").get("providerStorageLocation") ||
+      workspace.getConfiguration("moriarty").get("providerStorageLocation") ||
       "globalState"
   }
 
@@ -106,18 +106,18 @@ export class ProviderStore
   /*  Active providers                                                       */
   /* ---------------------------------------------------------------------- */
 
-  public getActive(type: ProviderType): TwinnyProvider | undefined 
+  public getActive(type: ProviderType): MoriartyProvider | undefined 
 {
-    return this._context.globalState.get<TwinnyProvider>(ACTIVE_KEYS[type])
+    return this._context.globalState.get<MoriartyProvider>(ACTIVE_KEYS[type])
   }
 
-  public async setActive(type: ProviderType, provider?: TwinnyProvider) 
+  public async setActive(type: ProviderType, provider?: MoriartyProvider) 
 {
     await this._context.globalState.update(ACTIVE_KEYS[type], provider)
     if (type === "chat") 
 {
       await this._context.globalState.update(
-        `${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.selectedModel}`,
+        `${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.selectedModel}`,
         provider?.modelName
       )
     }
@@ -130,7 +130,7 @@ export class ProviderStore
     ) || []
   }
 
-  private _signature(provider: TwinnyProvider): string
+  private _signature(provider: MoriartyProvider): string
 {
     const hostname = provider.apiHostname || ""
     const port = provider.apiPort ?? ""
@@ -140,7 +140,7 @@ export class ProviderStore
     return [provider.provider, asType(provider.type), hostname, port, protocol, path, device].join("|")
   }
 
-  public isDeleted(provider: TwinnyProvider): boolean
+  public isDeleted(provider: MoriartyProvider): boolean
 {
     const deleted = this._deleted()
     return deleted.some((entry) =>
@@ -148,7 +148,7 @@ export class ProviderStore
     )
   }
 
-  public async rememberDeleted(provider: TwinnyProvider): Promise<void>
+  public async rememberDeleted(provider: MoriartyProvider): Promise<void>
 {
     const deleted = this._deleted()
     const entry: DeletedProviderConfig = { id: provider.id, signature: this._signature(provider) }
@@ -159,7 +159,7 @@ export class ProviderStore
     await this._context.globalState.update(DELETED_INFERENCE_PROVIDERS_STORAGE_KEY, next)
   }
 
-  public async allowProvider(provider: TwinnyProvider): Promise<void>
+  public async allowProvider(provider: MoriartyProvider): Promise<void>
 {
     const deleted = this._deleted()
     const signature = this._signature(provider)
@@ -169,7 +169,7 @@ export class ProviderStore
     await this._context.globalState.update(DELETED_INFERENCE_PROVIDERS_STORAGE_KEY, next)
   }
 
-  public async allowProviders(providers: TwinnyProvider[]): Promise<void>
+  public async allowProviders(providers: MoriartyProvider[]): Promise<void>
 {
     for (const provider of providers) await this.allowProvider(provider)
   }
@@ -179,7 +179,7 @@ export class ProviderStore
    * where that job has none yet. Returns the types whose active entry
    * changed, so a caller with a webview can announce them.
    */
-  public async addAll(providers: TwinnyProvider[]): Promise<ProviderType[]> 
+  public async addAll(providers: MoriartyProvider[]): Promise<ProviderType[]> 
 {
     const eligible = providers.filter((provider) => !this.isDeleted(provider))
     const all = await this.getProviders()
@@ -235,7 +235,7 @@ export class ProviderStore
 
   private _fileUri() 
 {
-    return Uri.joinPath(this._context.globalStorageUri, TWINNY_PROVIDERS_FILENAME)
+    return Uri.joinPath(this._context.globalStorageUri, MORIARTY_PROVIDERS_FILENAME)
   }
 
   private async _readFile(): Promise<Providers | undefined> 
@@ -266,7 +266,7 @@ export class ProviderStore
 {
       console.error(e)
       window.showErrorMessage(
-        `twinny could not write ${TWINNY_PROVIDERS_FILENAME}: ${
+        `moriarty could not write ${MORIARTY_PROVIDERS_FILENAME}: ${
           messageOf(e)
         }`
       )

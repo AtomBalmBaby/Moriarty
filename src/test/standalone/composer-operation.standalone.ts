@@ -202,9 +202,9 @@ let heldListReplies: { conversationId: string; reply: () => void }[] | undefined
 const hostAnswers = new Map<string, unknown>()
 const hostReply = (type: string, request?: unknown): unknown => 
 {
-  if (type === EVENT_NAME.twinnyAgentRegistry) return []
+  if (type === EVENT_NAME.moriartyAgentRegistry) return []
   if (hostAnswers.has(type)) return hostAnswers.get(type)
-  if (type === EVENT_NAME.twinnyTextSelection) return ""
+  if (type === EVENT_NAME.moriartyTextSelection) return ""
   if (type === TODO_EVENT_NAME.getList) return todoLists.get((request as { conversationId: string }).conversationId)
   return {}
 }
@@ -407,13 +407,13 @@ const visibleButton = (document: Document): "pause" | "send" | "none" =>
 }
 
 const postedPauses = (): { type: string; data?: unknown; id?: string }[] =>
-  outbound.filter((message) => message.type === EVENT_NAME.twinnyPauseGeneration)
+  outbound.filter((message) => message.type === EVENT_NAME.moriartyPauseGeneration)
 
 const postedStops = (): { type: string; data?: unknown; id?: string }[] =>
-  outbound.filter((message) => message.type === EVENT_NAME.twinnyStopGeneration)
+  outbound.filter((message) => message.type === EVENT_NAME.moriartyStopGeneration)
 
 const postedChats = (): { type: string; data?: unknown; id?: string }[] =>
-  outbound.filter((message) => message.type === EVENT_NAME.twinnyChatMessage)
+  outbound.filter((message) => message.type === EVENT_NAME.moriartyChatMessage)
 
 const hasText = (document: Document, text: string): boolean => document.body.textContent?.includes(text) ?? false
 
@@ -425,20 +425,20 @@ test("the Pause button stays visible through review and automatic continuation",
 {
     assert.equal(visibleButton(chat.document), "send")
 
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0 })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0 })
     assert.equal(visibleButton(chat.document), "pause")
 
     // The first request has replied; the host is still working before the next request.
-    await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: "First request" })
+    await sendHost(EVENT_NAME.moriartyOnCompletion, { role: "assistant", content: "First request" })
     assert.equal(visibleButton(chat.document), "pause")
 
     // The gap before the continuation is dispatched carries no host event.
     assert.equal(visibleButton(chat.document), "pause")
 
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 1 })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 1 })
     assert.equal(visibleButton(chat.document), "pause")
 
-    await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: "Continuation" })
+    await sendHost(EVENT_NAME.moriartyOnCompletion, { role: "assistant", content: "Continuation" })
     assert.equal(visibleButton(chat.document), "pause")
     assert.equal(postedPauses().length, 0)
     assert.equal(postedStops().length, 0)
@@ -455,7 +455,7 @@ test("Pause interrupts the task, leaves the composer usable, and ignores late ev
   const chat = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0 })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0 })
     await clickPause(chat.document)
 
     assert.equal(postedPauses().length, 1)
@@ -463,12 +463,12 @@ test("Pause interrupts the task, leaves the composer usable, and ignores late ev
     assert.equal(visibleButton(chat.document), "send")
 
     // Late events from the paused operation must not make the composer busy again.
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 1 })
-    await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: "Late reply" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 1 })
+    await sendHost(EVENT_NAME.moriartyOnCompletion, { role: "assistant", content: "Late reply" })
     assert.equal(visibleButton(chat.document), "send")
     assert.equal(postedPauses().length, 1)
 
-    await sendHost(EVENT_NAME.twinnyStopGeneration, { cancelled: true, paused: true })
+    await sendHost(EVENT_NAME.moriartyStopGeneration, { cancelled: true, paused: true })
     assert.equal(visibleButton(chat.document), "send")
   }
  finally 
@@ -481,7 +481,7 @@ test("a webview reconnect during an operation restores Pause once the host re-an
 {
   outbound.length = 0
   const first = await mountChat()
-  await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 1 })
+  await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 1 })
   assert.equal(visibleButton(first.document), "pause")
   await first.unmount()
 
@@ -490,18 +490,18 @@ test("a webview reconnect during an operation restores Pause once the host re-an
   try 
 {
     assert.ok(
-      outbound.some((message) => message.type === EVENT_NAME.twinnySidebarReady),
+      outbound.some((message) => message.type === EVENT_NAME.moriartySidebarReady),
       "a fresh webview announces itself to the host"
     )
     // The host answers the announcement by re-sending the active operation.
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 1 })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 1 })
     assert.equal(visibleButton(second.document), "pause")
 
     await clickPause(second.document)
     assert.equal(postedPauses().length, 1)
     assert.equal(visibleButton(second.document), "send")
 
-    await sendHost(EVENT_NAME.twinnyStopGeneration, { cancelled: true, paused: true })
+    await sendHost(EVENT_NAME.moriartyStopGeneration, { cancelled: true, paused: true })
     assert.equal(visibleButton(second.document), "send")
   }
  finally 
@@ -522,10 +522,10 @@ test("a paused reply shows its duration, paused, and Continue and Stop controls"
   const chat = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
-    await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
-    await sendHost(EVENT_NAME.twinnyAddMessage, PAUSED_REPLY)
+    await sendHost(EVENT_NAME.moriartyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
+    await sendHost(EVENT_NAME.moriartyAddMessage, PAUSED_REPLY)
 
     assert.ok(hasText(chat.document, "paused"), "the footer should say paused")
     assert.ok(!hasText(chat.document, "stopped"), "a paused reply is not shown as stopped")
@@ -546,10 +546,10 @@ test("Continue resumes a paused task once: the control is replaced at once, so a
   try 
 {
     await setConversation("conv-1", [])
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
-    await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
-    await sendHost(EVENT_NAME.twinnyAddMessage, PAUSED_REPLY)
+    await sendHost(EVENT_NAME.moriartyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
+    await sendHost(EVENT_NAME.moriartyAddMessage, PAUSED_REPLY)
 
     await clickFooterButton(chat.document, "Continue")
 
@@ -572,11 +572,11 @@ test("Continue stays available after a host notice follows the paused reply, and
   try 
 {
     await setConversation("conv-1", [])
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
-    await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
-    await sendHost(EVENT_NAME.twinnyAddMessage, PAUSED_REPLY)
-    await sendHost(EVENT_NAME.twinnyAddMessage, { role: "assistant", content: "Authoritative TODO status for plan plan-001 (revision 1)." })
+    await sendHost(EVENT_NAME.moriartyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
+    await sendHost(EVENT_NAME.moriartyAddMessage, PAUSED_REPLY)
+    await sendHost(EVENT_NAME.moriartyAddMessage, { role: "assistant", content: "Authoritative TODO status for plan plan-001 (revision 1)." })
 
     assert.ok(footerButton(chat.document, "Continue"), "Continue is offered on the paused reply, not only when it is last")
     assert.ok(footerButton(chat.document, "Stop"))
@@ -597,10 +597,10 @@ test("Continue without a bound conversation sends nothing, rather than inventing
   const chat = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
-    await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
-    await sendHost(EVENT_NAME.twinnyAddMessage, PAUSED_REPLY)
+    await sendHost(EVENT_NAME.moriartyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
+    await sendHost(EVENT_NAME.moriartyAddMessage, PAUSED_REPLY)
 
     await clickFooterButton(chat.document, "Continue")
     assert.equal(postedChats().length, 0)
@@ -617,10 +617,10 @@ test("Stop ends a paused task for good: no controls remain and nothing is sent t
   const chat = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
-    await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
-    await sendHost(EVENT_NAME.twinnyAddMessage, PAUSED_REPLY)
+    await sendHost(EVENT_NAME.moriartyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
+    await sendHost(EVENT_NAME.moriartyAddMessage, PAUSED_REPLY)
 
     await clickFooterButton(chat.document, "Stop")
 
@@ -631,7 +631,7 @@ test("Stop ends a paused task for good: no controls remain and nothing is sent t
     assert.equal(visibleButton(chat.document), "send")
 
     // A late terminal for the paused operation changes nothing.
-    await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
+    await sendHost(EVENT_NAME.moriartyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
     assert.ok(hasText(chat.document, "stopped"))
     assert.ok(!hasText(chat.document, "Continue"))
   }
@@ -672,10 +672,10 @@ test("a new message while paused is independent work and does not stop the pause
   const chat = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
-    await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
-    await sendHost(EVENT_NAME.twinnyAddMessage, PAUSED_REPLY)
+    await sendHost(EVENT_NAME.moriartyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
+    await sendHost(EVENT_NAME.moriartyAddMessage, PAUSED_REPLY)
 
     await sendComposerText(chat.document, "A different question")
 
@@ -697,10 +697,10 @@ test("Stop on a paused reply does not touch a newer request that is running", as
   const chat = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
-    await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
-    await sendHost(EVENT_NAME.twinnyAddMessage, PAUSED_REPLY)
+    await sendHost(EVENT_NAME.moriartyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
+    await sendHost(EVENT_NAME.moriartyAddMessage, PAUSED_REPLY)
     await sendComposerText(chat.document, "A different question")
 
     await clickFooterButton(chat.document, "Stop")
@@ -721,19 +721,19 @@ test("late events for a stopped task cannot revive it or change a newer running 
   const chat = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-7" })
     await clickPause(chat.document)
-    await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
-    await sendHost(EVENT_NAME.twinnyAddMessage, PAUSED_REPLY)
+    await sendHost(EVENT_NAME.moriartyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
+    await sendHost(EVENT_NAME.moriartyAddMessage, PAUSED_REPLY)
     await clickFooterButton(chat.document, "Stop")
 
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 1, operationId: "op-7" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 1, operationId: "op-7" })
     assert.equal(visibleButton(chat.document), "send", "a late event does not revive the stopped task")
     assert.equal(footerButton(chat.document, "Continue"), undefined)
 
     await sendComposerText(chat.document, "A different question")
     assert.equal(visibleButton(chat.document), "pause")
-    await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
+    await sendHost(EVENT_NAME.moriartyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
     assert.equal(visibleButton(chat.document), "pause", "a late terminal for the stopped task leaves the newer request running")
   }
  finally 
@@ -748,12 +748,12 @@ test("legacy stopped replies: the last one is paused and continuable, an earlier
   const chat = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Write it" })
-    await sendHost(EVENT_NAME.twinnyAddMessage, { role: "assistant", content: "Cut", meta: { stopped: true, durationMs: 1000 } })
+    await sendHost(EVENT_NAME.moriartyAddMessage, { role: "user", content: "Write it" })
+    await sendHost(EVENT_NAME.moriartyAddMessage, { role: "assistant", content: "Cut", meta: { stopped: true, durationMs: 1000 } })
     assert.ok(hasText(chat.document, "paused"), "the last legacy stopped reply reads paused")
     assert.ok(footerButton(chat.document, "Continue"), "the last legacy stopped reply stays continuable")
 
-    await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Later" })
+    await sendHost(EVENT_NAME.moriartyAddMessage, { role: "user", content: "Later" })
     assert.equal(footerButton(chat.document, "Continue"), undefined)
     assert.ok(hasText(chat.document, "stopped"), "an earlier legacy reply reads stopped")
     assert.ok(!hasText(chat.document, "paused"))
@@ -779,7 +779,7 @@ test("Escape and Ctrl+C pause a running reply and never stop a paused task", asy
   const escape = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-7" })
     await press(escape.document, { key: "Escape" })
     assert.equal(postedPauses().length, 1)
     assert.equal(postedStops().length, 0)
@@ -794,7 +794,7 @@ test("Escape and Ctrl+C pause a running reply and never stop a paused task", asy
   const ctrlC = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-8" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-8" })
     await press(ctrlC.document, { key: "c", ctrlKey: true })
     assert.equal(postedPauses().length, 1)
     assert.equal(postedStops().length, 0)
@@ -810,9 +810,9 @@ test("a paused task survives a reload and a conversation switch, and Stop persis
 {
   outbound.length = 0
   const first = await mountChat()
-  await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-7" })
+  await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-7" })
   await clickPause(first.document)
-  await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
+  await sendHost(EVENT_NAME.moriartyStopGeneration, { operationId: "op-7", cancelled: true, paused: true })
   await setConversation("conv-a", [{ role: "user", content: "Write it" }, PAUSED_REPLY])
   assert.ok(footerButton(first.document, "Continue"), "the paused reply is continuable on screen")
   await first.unmount()
@@ -1147,16 +1147,16 @@ test("streamed reasoning opens while thinking and collapses when the answer begi
   const chat = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Think it through" })
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-r1" })
-    await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r1:0", text: "Weighing options" })
-    await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r1:0", text: " carefully" })
+    await sendHost(EVENT_NAME.moriartyAddMessage, { role: "user", content: "Think it through" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-r1" })
+    await sendHost(EVENT_NAME.moriartyOnReasoning, { round: "r1:0", text: "Weighing options" })
+    await sendHost(EVENT_NAME.moriartyOnReasoning, { round: "r1:0", text: " carefully" })
     await settleReasoning()
 
     assert.ok(hasText(chat.document, "Weighing options carefully"), "the active reasoning is visible while streaming")
     assert.equal(reasoningSections(chat.document)[0]?.getAttribute("data-reasoning-state"), "active")
 
-    await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: "The answer" })
+    await sendHost(EVENT_NAME.moriartyOnCompletion, { role: "assistant", content: "The answer" })
     assert.equal(hasText(chat.document, "Weighing options carefully"), false, "completed reasoning collapses")
     assert.ok(reasoningHeader(chat.document, "Thought"), "the completed block shows a compact header")
     assert.ok(hasText(chat.document, "The answer"))
@@ -1173,14 +1173,14 @@ test("reasoning-to-commentary preserves fragmented first characters in the rende
   const chat = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Continue with Now" })
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-fragment" })
-    await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "fragment:0", text: "Inspecting" })
+    await sendHost(EVENT_NAME.moriartyAddMessage, { role: "user", content: "Continue with Now" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-fragment" })
+    await sendHost(EVENT_NAME.moriartyOnReasoning, { round: "fragment:0", text: "Inspecting" })
     await settleReasoning()
 
-    await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: "N" })
+    await sendHost(EVENT_NAME.moriartyOnCompletion, { role: "assistant", content: "N" })
     assert.ok(hasText(chat.document, "N"), "the first commentary fragment is rendered")
-    await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: "Now I will continue." })
+    await sendHost(EVENT_NAME.moriartyOnCompletion, { role: "assistant", content: "Now I will continue." })
     assert.ok(hasText(chat.document, "Now I will continue."), "fragmented commentary is accumulated without losing its first character")
   }
  finally 
@@ -1195,11 +1195,11 @@ test("a new reasoning round starts its own block and closes the previous one", a
   const chat = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Two rounds" })
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-r4" })
-    await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r4:0", text: "First round" })
+    await sendHost(EVENT_NAME.moriartyAddMessage, { role: "user", content: "Two rounds" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-r4" })
+    await sendHost(EVENT_NAME.moriartyOnReasoning, { round: "r4:0", text: "First round" })
     await settleReasoning()
-    await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r4:1", text: "Second round" })
+    await sendHost(EVENT_NAME.moriartyOnReasoning, { round: "r4:1", text: "Second round" })
     await settleReasoning()
 
     assert.equal(hasText(chat.document, "First round"), false, "the earlier round is collapsed")
@@ -1220,16 +1220,16 @@ test("a later reasoning round keeps every streamed delta after the reply already
   try 
 {
     const visible = "I'll look at the code."
-    await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Find it" })
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-late" })
-    await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r12:0", text: "Let me look" })
-    await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: visible })
-    await sendHost(EVENT_NAME.twinnyToolSteps, [{ id: "t-r12", name: "read_file", summary: "read a.ts", status: "done" }])
+    await sendHost(EVENT_NAME.moriartyAddMessage, { role: "user", content: "Find it" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-late" })
+    await sendHost(EVENT_NAME.moriartyOnReasoning, { round: "r12:0", text: "Let me look" })
+    await sendHost(EVENT_NAME.moriartyOnCompletion, { role: "assistant", content: visible })
+    await sendHost(EVENT_NAME.moriartyToolSteps, [{ id: "t-r12", name: "read_file", summary: "read a.ts", status: "done" }])
     // Every delta of the second round arrives with the reply's cumulative content, as the extension sends it.
     for (const delta of ["The user", " wants the", " panel fixed."]) 
 {
-      await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r12:1", text: delta })
-      await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: visible })
+      await sendHost(EVENT_NAME.moriartyOnReasoning, { round: "r12:1", text: delta })
+      await sendHost(EVENT_NAME.moriartyOnCompletion, { role: "assistant", content: visible })
     }
     await settleReasoning()
 
@@ -1264,13 +1264,13 @@ test("reasoning and tool rows render in the order they happened, not grouped", a
 {
     const read = { id: "t-read", name: "read_file", summary: "read a.ts", status: "done" }
     const grep = { id: "t-grep", name: "grep", summary: "searched for foo", status: "done" }
-    await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Investigate" })
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-order" })
-    await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r9:0", text: "Thinking one" })
-    await sendHost(EVENT_NAME.twinnyToolSteps, [read])
-    await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r9:1", text: "Thinking two" })
-    await sendHost(EVENT_NAME.twinnyToolSteps, [read, grep])
-    await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r9:2", text: "Thinking three" })
+    await sendHost(EVENT_NAME.moriartyAddMessage, { role: "user", content: "Investigate" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-order" })
+    await sendHost(EVENT_NAME.moriartyOnReasoning, { round: "r9:0", text: "Thinking one" })
+    await sendHost(EVENT_NAME.moriartyToolSteps, [read])
+    await sendHost(EVENT_NAME.moriartyOnReasoning, { round: "r9:1", text: "Thinking two" })
+    await sendHost(EVENT_NAME.moriartyToolSteps, [read, grep])
+    await sendHost(EVENT_NAME.moriartyOnReasoning, { round: "r9:2", text: "Thinking three" })
     await settleReasoning()
 
     assert.deepEqual(renderedActivityOrder(chat.document, [read.summary, grep.summary]), [
@@ -1281,7 +1281,7 @@ test("reasoning and tool rows render in the order they happened, not grouped", a
       "reasoning 2"
     ])
 
-    await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: "Final answer" })
+    await sendHost(EVENT_NAME.moriartyOnCompletion, { role: "assistant", content: "Final answer" })
     const body = chat.document.body.textContent ?? ""
     assert.ok(body.indexOf("searched for foo") < body.indexOf("Final answer"), "the answer follows the last tool row")
     assert.equal(reasoningSections(chat.document).length, 3, "each round keeps its own block")
@@ -1299,9 +1299,9 @@ test("a reply without reasoning shows no reasoning block", async () =>
   const chat = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Plain question" })
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-r5" })
-    await sendHost(EVENT_NAME.twinnyOnCompletion, { role: "assistant", content: "Plain answer" })
+    await sendHost(EVENT_NAME.moriartyAddMessage, { role: "user", content: "Plain question" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-r5" })
+    await sendHost(EVENT_NAME.moriartyOnCompletion, { role: "assistant", content: "Plain answer" })
     assert.equal(reasoningSections(chat.document).length, 0, "no empty reasoning block")
     assert.ok(hasText(chat.document, "Plain answer"))
   }
@@ -1317,8 +1317,8 @@ test("a saved reply's reasoning reloads collapsed and can be expanded", async ()
   const chat = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Think" })
-    await sendHost(EVENT_NAME.twinnyAddMessage, {
+    await sendHost(EVENT_NAME.moriartyAddMessage, { role: "user", content: "Think" })
+    await sendHost(EVENT_NAME.moriartyAddMessage, {
       role: "assistant",
       content: "Final",
       reasoningRounds: [{ id: "old:0", text: "Remembered thinking", complete: true, durationMs: 4000 }]
@@ -1342,13 +1342,13 @@ test("Pause keeps the reasoning received so far, labelled paused rather than com
   const chat = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Pause me" })
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-r6" })
-    await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r6:0", text: "Half a thought" })
+    await sendHost(EVENT_NAME.moriartyAddMessage, { role: "user", content: "Pause me" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-r6" })
+    await sendHost(EVENT_NAME.moriartyOnReasoning, { round: "r6:0", text: "Half a thought" })
     await settleReasoning()
     await clickPause(chat.document)
-    await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-r6", cancelled: true, paused: true })
-    await sendHost(EVENT_NAME.twinnyAddMessage, {
+    await sendHost(EVENT_NAME.moriartyStopGeneration, { operationId: "op-r6", cancelled: true, paused: true })
+    await sendHost(EVENT_NAME.moriartyAddMessage, {
       role: "assistant",
       content: "Partial",
       meta: { stopped: true, durationMs: 1000, task: { operationId: "op-r6", state: "paused" } }
@@ -1372,12 +1372,12 @@ test("Stop finalises the open reasoning as stopped and keeps it out of the activ
   const chat = await mountChat()
   try 
 {
-    await sendHost(EVENT_NAME.twinnyAddMessage, { role: "user", content: "Stop me" })
-    await sendHost(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: "op-r7" })
-    await sendHost(EVENT_NAME.twinnyOnReasoning, { round: "r7:0", text: "Abandoned" })
+    await sendHost(EVENT_NAME.moriartyAddMessage, { role: "user", content: "Stop me" })
+    await sendHost(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: "op-r7" })
+    await sendHost(EVENT_NAME.moriartyOnReasoning, { round: "r7:0", text: "Abandoned" })
     await settleReasoning()
-    await sendHost(EVENT_NAME.twinnyStopGeneration, { operationId: "op-r7", cancelled: true })
-    await sendHost(EVENT_NAME.twinnyAddMessage, {
+    await sendHost(EVENT_NAME.moriartyStopGeneration, { operationId: "op-r7", cancelled: true })
+    await sendHost(EVENT_NAME.moriartyAddMessage, {
       role: "assistant",
       content: "Cut short",
       meta: { stopped: true, task: { operationId: "op-r7", state: "stopped" } }
@@ -1402,8 +1402,8 @@ test("the composer row renders the projector's counters as estimates, not as mem
   // The provider above serves its own models, so it is asked what it has; the harness answers an
   // unlisted request with an empty shape, which is not a model list. Answer it as the host does.
   hostAnswers.set(PROVIDER_EVENT_NAME.listProviderModels, { models: ["test-model"] })
-  hostAnswers.set(EVENT_NAME.twinnyGetContextWindow, { tokens: 4096, source: "override", confirmed: true, assumed: false, basis: "user-setting" })
-  hostAnswers.set(EVENT_NAME.twinnyGetContextUsage, {
+  hostAnswers.set(EVENT_NAME.moriartyGetContextWindow, { tokens: 4096, source: "override", confirmed: true, assumed: false, basis: "user-setting" })
+  hostAnswers.set(EVENT_NAME.moriartyGetContextUsage, {
     tokens: 2500,
     counted: false,
     capacity: 4096,

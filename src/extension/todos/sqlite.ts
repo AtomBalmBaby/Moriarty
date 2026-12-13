@@ -547,7 +547,7 @@ const openReadonlyDatabase = (target: string): Database =>
 const refusedVersion = (version: number, databasePath: string): string => 
 {
   const direction = version > GIT_SCHEMA_VERSION ? "newer" : "older"
-  return `TODO database version ${version} is ${direction} than this Twinny version (v${GIT_SCHEMA_VERSION}, migrating v${BASE_SCHEMA_VERSION} additively), so it was left untouched. To reset this development database, delete ${databasePath} and its -wal and -shm sidecars and reopen; Twinny never migrates or deletes a database by itself.`
+  return `TODO database version ${version} is ${direction} than this Moriarty version (v${GIT_SCHEMA_VERSION}, migrating v${BASE_SCHEMA_VERSION} additively), so it was left untouched. To reset this development database, delete ${databasePath} and its -wal and -shm sidecars and reopen; Moriarty never migrates or deletes a database by itself.`
 }
 
 const schemaVersion = (database: Database): number => Number(database.pragma("user_version", { simple: true }))
@@ -580,7 +580,7 @@ export interface GitMigrationOptions {
 
 const refuseGitMigration = (summary: string, output: string): GitMigrationRefusal => ({ ok: false, code: "git_migration_refused", executed: false, summary, output })
 
-/** The timestamped copy named in §0.4, kept in the project's .twinny directory next to the database. */
+/** The timestamped copy named in §0.4, kept in the project's .moriarty directory next to the database. */
 export const gitMigrationBackupName = (at: Date): string => `.git-migration-backup-${at.toISOString().replace(/[:.]/g, "-")}.sqlite`
 
 /**
@@ -628,7 +628,7 @@ const backupPathIsPlain = async (target: string): Promise<string | undefined> =>
 
 /**
  * Stage 6's additive migration. An existing v21 database is checked, copied to a timestamped
- * .git-migration-backup-* file in the project's .twinny directory, and that copy is verified before anything
+ * .git-migration-backup-* file in the project's .moriarty directory, and that copy is verified before anything
  * is created. The additive statements run in one transaction, and user_version is set only after it commits
  * and the re-check passes. Any integrity or backup failure refuses the migration: the database is left
  * exactly as it was, never reset, replaced or deleted. A brand-new file has nothing to preserve, so no copy
@@ -747,7 +747,7 @@ export class SqliteFile
 
   private open(): Promise<Database> 
 {
-    if (this.closed) return Promise.reject(new Error("The Twinny TODO database is closed"))
+    if (this.closed) return Promise.reject(new Error("The Moriarty TODO database is closed"))
     if (!this.connection) 
 {
       this.connection = this.openDatabase().catch((error) => 
@@ -774,7 +774,7 @@ export class SqliteFile
       verifyIntegrity(database, this.databasePath)
       await this.migrate(database)
       this.onOpened?.(database, homePathOfDatabase(this.databasePath))
-      if (this.closed) throw new Error("The Twinny TODO database was closed while opening")
+      if (this.closed) throw new Error("The Moriarty TODO database was closed while opening")
       this.database = database
       return database
     }
@@ -782,7 +782,7 @@ export class SqliteFile
 {
       database.close()
       const reason = error instanceof Error ? error.message : String(error)
-      throw new Error(`Could not open the Twinny TODO database at ${this.databasePath}: ${reason}. The existing file was left in place and no replacement was created.`)
+      throw new Error(`Could not open the Moriarty TODO database at ${this.databasePath}: ${reason}. The existing file was left in place and no replacement was created.`)
     }
   }
 
@@ -844,12 +844,12 @@ export const closeTodoDatabases = (): void =>
 }
 
 
-const LEGACY_TODO_DATABASE_NAME = "twinny-state.sqlite"
-const LEGACY_TODO_SIDECAR = /^twinny-state\.sqlite(?:-wal|-shm|-journal|\.v\d+\.bak|\.\d+\.[0-9a-f-]{36}\.tmp)$/
+const LEGACY_TODO_DATABASE_NAME = "moriarty-state.sqlite"
+const LEGACY_TODO_SIDECAR = /^moriarty-state\.sqlite(?:-wal|-shm|-journal|\.v\d+\.bak|\.\d+\.[0-9a-f-]{36}\.tmp)$/
 const SQLITE_HEADER = "SQLite format 3\u0000"
 const LOCK_STALE_MS = 120_000
-const GITIGNORE_ENTRY = ".twinny/"
-const GITIGNORE_EQUIVALENTS = new Set([".twinny", ".twinny/", "/.twinny", "/.twinny/"])
+const GITIGNORE_ENTRY = ".moriarty/"
+const GITIGNORE_EQUIVALENTS = new Set([".moriarty", ".moriarty/", "/.moriarty", "/.moriarty/"])
 
 /** The project that owns the project database, decided without workspace folder order. */
 export const resolveProjectTodoStorage = (folders: readonly WorkspaceFolderLocation[], options: ProjectHomeOptions = {}): ProjectTodoStorage =>
@@ -870,7 +870,7 @@ const refuseSymbolicLink = async (target: string): Promise<void> =>
   }
 }
 
-/** Creates `.twinny/`, ensures it is git-ignored, and returns the database path. Symlinked storage is refused. */
+/** Creates `.moriarty/`, ensures it is git-ignored, and returns the database path. Symlinked storage is refused. */
 export const prepareProjectTodoStorage = async (storage: ProjectTodoStorage): Promise<string> => 
 {
   const directory = path.dirname(storage.databasePath)
@@ -881,7 +881,7 @@ export const prepareProjectTodoStorage = async (storage: ProjectTodoStorage): Pr
   return storage.databasePath
 }
 
-/** Appends `.twinny/` to the project's .gitignore without changing existing lines. */
+/** Appends `.moriarty/` to the project's .gitignore without changing existing lines. */
 export const ensureProjectGitignore = async (projectRoot: string): Promise<void> => 
 {
   const gitignorePath = path.join(projectRoot, ".gitignore")
@@ -954,9 +954,9 @@ const readSqliteHeader = async (file: string): Promise<string> =>
 }
 
 /**
- * One-time removal of the extension-global TODO database. Deletes only `twinny-state.sqlite` and its exact
+ * One-time removal of the extension-global TODO database. Deletes only `moriarty-state.sqlite` and its exact
  * SQLite sidecar names, and only after verifying the main file is a regular SQLite database not held by another
- * Twinny process (via the same `.lock` protocol the repository uses). Anything unexpected blocks the removal.
+ * Moriarty process (via the same `.lock` protocol the repository uses). Anything unexpected blocks the removal.
  */
 export const retireLegacyTodoDatabase = async (globalStorageDir: string, activeDatabasePath: string): Promise<LegacyTodoRetirement> => 
 {
@@ -968,7 +968,7 @@ export const retireLegacyTodoDatabase = async (globalStorageDir: string, activeD
   const lockPath = `${legacyPath}.lock`
   if (!(await acquireLegacyLock(lockPath))) 
 {
-    return { status: "blocked", legacyPath, reason: "another Twinny process holds the legacy database lock" }
+    return { status: "blocked", legacyPath, reason: "another Moriarty process holds the legacy database lock" }
   }
   try 
 {

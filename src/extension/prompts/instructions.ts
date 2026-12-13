@@ -43,7 +43,7 @@ export class PromptInstructionResolver
 
   public async resolve(route: InstructionRoute): Promise<ResolvedInstructions> 
 {
-    const config = workspace.getConfiguration("twinny")
+    const config = workspace.getConfiguration("moriarty")
     const setting = ROUTES[route]
     const configuredMode = readSettingWithLegacy(config, setting.modeKey) ?? "default"
     const mode = isMode(configuredMode) ? configuredMode : "default"

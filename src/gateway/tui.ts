@@ -1,7 +1,7 @@
 /**
  * A small terminal toolkit for the CLI: colour, steps, a spinner, a boxed
  * message and two prompts (pick from a list, type a value). No dependencies,
- * so it bundles into the single-file `twinny-server`.
+ * so it bundles into the single-file `moriarty-server`.
  *
  * Everything degrades: without a TTY (pipes, CI, tests) colour is off, the
  * spinner prints one line, and prompts are never shown, callers pick the
@@ -103,7 +103,7 @@ export class Tui
     this.colour = wantsColour(streams)
     this.interactive = isInteractive(streams)
     this.c = palette(this.colour)
-    this.g = glyphs(streams.env.TERM !== "dumb" && !streams.env.TWINNY_ASCII)
+    this.g = glyphs(streams.env.TERM !== "dumb" && !streams.env.MORIARTY_ASCII)
   }
 
   public write(text: string): void 
@@ -116,7 +116,7 @@ export class Tui
     this.write(`${text}\n`)
   }
 
-  /** A titled heading: `twinny-server 4.0.18 · quickstart`. */
+  /** A titled heading: `moriarty-server 4.0.18 · quickstart`. */
   public title(name: string, detail: string): void 
 {
     this.line("")
@@ -322,7 +322,7 @@ export class Spinner
 export const decorateBanner = (tui: Tui, line: string): string => 
 {
   if (!tui.colour) return line
-  const listening = /^(Twinny gateway )(\S+ )?(listening on )(\S+)(.*)$/.exec(line)
+  const listening = /^(Moriarty gateway )(\S+ )?(listening on )(\S+)(.*)$/.exec(line)
   if (listening) 
 {
     return `${tui.c.bold(listening[1])}${listening[2] ? tui.c.dim(listening[2]) : ""}${tui.c.bold(listening[3])}${tui.c.accent(tui.c.underline(listening[4]))}${listening[5]}`

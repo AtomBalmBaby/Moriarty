@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "moriarty-server.fullname" . }}-config
+  labels:
+    {{- include "moriarty-server.labels" . | nindent 4 }}
+data:
+  moriarty.gateway.json: |
+    {{- toPrettyJson .Values.config | nindent 4 }}

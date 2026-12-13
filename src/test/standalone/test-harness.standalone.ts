@@ -22,7 +22,7 @@ test("test harness lists standalone and VS Code inventories", () =>
 
 test("VS Code runner rejects missing and invalid provider fixtures", () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-harness-provider-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-harness-provider-"))
   const runner = path.join(repositoryRoot, "out/test/runTest.js")
   try 
 {
@@ -31,10 +31,10 @@ test("VS Code runner rejects missing and invalid provider fixtures", () =>
       encoding: "utf8",
       env: {
         ...process.env,
-        TWINNY_TEST_LOCKED: "1",
-        TWINNY_TEST_SCRATCH_ROOT: root,
-        TWINNY_TEST_REPORT_ROOT: root,
-        TWINNY_DEV_PROVIDERS_FILE: path.join(root, "missing.json")
+        MORIARTY_TEST_LOCKED: "1",
+        MORIARTY_TEST_SCRATCH_ROOT: root,
+        MORIARTY_TEST_REPORT_ROOT: root,
+        MORIARTY_DEV_PROVIDERS_FILE: path.join(root, "missing.json")
       }
     })
 
@@ -48,10 +48,10 @@ test("VS Code runner rejects missing and invalid provider fixtures", () =>
       encoding: "utf8",
       env: {
         ...process.env,
-        TWINNY_TEST_LOCKED: "1",
-        TWINNY_TEST_SCRATCH_ROOT: root,
-        TWINNY_TEST_REPORT_ROOT: root,
-        TWINNY_DEV_PROVIDERS_FILE: invalid
+        MORIARTY_TEST_LOCKED: "1",
+        MORIARTY_TEST_SCRATCH_ROOT: root,
+        MORIARTY_TEST_REPORT_ROOT: root,
+        MORIARTY_DEV_PROVIDERS_FILE: invalid
       }
     })
     assert.strictEqual(bad.status, 1)
@@ -254,9 +254,9 @@ test("test harness rejects overlapping scratch and report roots", () =>
 test("test harness status returns latest and specific absolute run paths without starting tests", () => 
 {
   const env = { ...process.env }
-  delete env.TWINNY_TEST_SCRATCH_ROOT
-  delete env.TWINNY_TEST_REPORT_ROOT
-  delete env.TWINNY_TEST_RUN_ID
+  delete env.MORIARTY_TEST_SCRATCH_ROOT
+  delete env.MORIARTY_TEST_REPORT_ROOT
+  delete env.MORIARTY_TEST_RUN_ID
   const latest = spawnSync(process.execPath, [harness, "--status"], {
     cwd: repositoryRoot,
     encoding: "utf8",
@@ -285,7 +285,7 @@ test("test harness status returns latest and specific absolute run paths without
 
 test("test artifact freshness detects changed TypeScript and orphan compiled tests", () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-test-artifacts-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-test-artifacts-"))
   try 
 {
     const sourceDir = path.join(root, "src/test/standalone")

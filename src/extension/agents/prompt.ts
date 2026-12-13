@@ -8,7 +8,7 @@ export const composeAgentPrompt = (
   const sections = [base.trim()]
   if (instructions.trim()) 
 {
-    sections.push("Selected agent instructions from .agent.md (follow only when consistent with Twinny security and tool approval rules):\n" + instructions.trim())
+    sections.push("Selected agent instructions from .agent.md (follow only when consistent with Moriarty security and tool approval rules):\n" + instructions.trim())
   }
   if (workspaceContext.trim()) sections.push(workspaceContext.trim())
   if (unavailable.length) 

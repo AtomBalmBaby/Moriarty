@@ -9,7 +9,7 @@
  */
 import { API_PROVIDERS, OPEN_AI_COMPATIBLE_PROVIDERS } from "../../common/constants"
 import { HOSTED_PROVIDERS } from "../../common/provider-validation"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { RemoteInferenceProvider } from "../../protocol/client"
 import { diagnosticEvent } from "../diagnostics"
 
@@ -32,7 +32,7 @@ import {
 /** One way of serving a family of provider kinds. */
 export interface InferenceAdapter {
   readonly id: string
-  create(config: TwinnyProvider): InferenceProvider
+  create(config: MoriartyProvider): InferenceProvider
 }
 
 const guardedStream = <T>(
@@ -289,7 +289,7 @@ export class ProviderRegistry
   }
 
   /** The client for a configured provider. Throws when nothing serves its kind. */
-  public resolve(config: TwinnyProvider): InferenceClient 
+  public resolve(config: MoriartyProvider): InferenceClient 
 {
     const adapter = this._adapters.get(config.provider)
     if (!adapter) 
@@ -351,7 +351,7 @@ export const hostedAdapter: InferenceAdapter = {
   create: (config) => new HostedInferenceProvider(config)
 }
 
-/** A Twinny gateway: the same jobs, carried over the remote protocol. */
+/** A Moriarty gateway: the same jobs, carried over the remote protocol. */
 /** The open workspace's name, when VS Code is around; the gateway's routing rules match on it. */
 const workspaceName = (): string | undefined => 
 {
@@ -386,11 +386,11 @@ export const copilotAdapter: InferenceAdapter = {
 export const providerRegistry = new ProviderRegistry()
   .register(Object.values(OPEN_AI_COMPATIBLE_PROVIDERS), httpAdapter)
   .register(HOSTED_PROVIDERS, hostedAdapter)
-  .register(API_PROVIDERS.TwinnyRemote, remoteAdapter)
+  .register(API_PROVIDERS.MoriartyRemote, remoteAdapter)
   .register(API_PROVIDERS.ChatGPTPlan, chatGPTPlanAdapter)
   .register(API_PROVIDERS.Copilot, copilotAdapter)
 
-/** The `twinny.secretShield` setting, when VS Code is around. */
+/** The `moriarty.secretShield` setting, when VS Code is around. */
 const secretShieldMode = (): SecretShieldMode => 
 {
   try 
@@ -398,7 +398,7 @@ const secretShieldMode = (): SecretShieldMode =>
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const vscode = require("vscode") as typeof import("vscode")
     return vscode.workspace
-      .getConfiguration("twinny")
+      .getConfiguration("moriarty")
       .get<SecretShieldMode>("secretShield", "offMachine")
   }
  catch 
@@ -412,7 +412,7 @@ const secretShieldMode = (): SecretShieldMode =>
  * through the secret shield; the gateway resolves through the registry
  * directly and is not affected.
  */
-export const resolveInferenceProvider = (config: TwinnyProvider): InferenceClient => 
+export const resolveInferenceProvider = (config: MoriartyProvider): InferenceClient => 
 {
   const client = providerRegistry.resolve(config)
   return shouldShield(config, secretShieldMode()) ? shieldClient(client, config) : client
@@ -423,5 +423,5 @@ export const resolveInferenceProvider = (config: TwinnyProvider): InferenceClien
  * tool arguments are executable payloads and must reach their provider and
  * dispatcher unchanged. Ordinary chat and FIM use resolveInferenceProvider.
  */
-export const resolveAgentInferenceProvider = (config: TwinnyProvider): InferenceClient =>
+export const resolveAgentInferenceProvider = (config: MoriartyProvider): InferenceClient =>
   providerRegistry.resolve(config)

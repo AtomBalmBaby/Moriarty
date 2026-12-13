@@ -46,7 +46,7 @@ const git = (cwd: string, args: string[]): string => execFileSync("git", ["--no-
 const withIndex = async (prefix: string, files: Record<string, string>, run: (ctx: { root: string; index: GitOwnershipIndex; write: (file: string, content: string) => void; remove: (file: string) => void }) => Promise<void>): Promise<void> => 
 {
   const home = scratch(prefix)
-  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
+  fs.mkdirSync(path.join(home, ".moriarty"), { recursive: true })
   const root = path.join(home, "repo")
   fs.mkdirSync(root)
   git(root, ["init", "-q"])

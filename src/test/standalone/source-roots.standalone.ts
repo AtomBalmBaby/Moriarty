@@ -177,12 +177,12 @@ test("dot segments, duplicate separators and backslashes are normalized before m
   }
 })
 
-test("homePathOfDatabase maps <project>/.twinny/project.sqlite to <project> and <dir>/todos.sqlite to <dir>", () => 
+test("homePathOfDatabase maps <project>/.moriarty/project.sqlite to <project> and <dir>/todos.sqlite to <dir>", () => 
 {
-  assert.equal(homePathOfDatabase("/project/.twinny/project.sqlite"), "/project")
+  assert.equal(homePathOfDatabase("/project/.moriarty/project.sqlite"), "/project")
   assert.equal(homePathOfDatabase("/dir/todos.sqlite"), "/dir")
-  assert.equal(homePathOfDatabase("C:\\project\\.twinny\\project.sqlite"), "C:/project")
-  const opened = openRoots(homePathOfDatabase("/project/.twinny/project.sqlite"))
+  assert.equal(homePathOfDatabase("C:\\project\\.moriarty\\project.sqlite"), "C:/project")
+  const opened = openRoots(homePathOfDatabase("/project/.moriarty/project.sqlite"))
   try 
 {
     assert.equal(opened.roots.home().locator, "/project")

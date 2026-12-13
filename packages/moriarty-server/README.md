@@ -1,10 +1,10 @@
-# twinny-server
+# moriarty-server
 
-Serve the models on one machine to the [Twinny](https://github.com/twinnydotdev/twinny)
+Serve the models on one machine to the [Moriarty](https://github.com/AtomBalmBaby/moriarty)
 VS Code extension on every other. One process, one config file, a key per developer.
 
 ```
-VS Code + Twinny  →  twinny-server  →  Ollama / LM Studio / llama.cpp / any OpenAI-compatible server / teammates' computers
+VS Code + Moriarty  →  moriarty-server  →  Ollama / LM Studio / llama.cpp / any OpenAI-compatible server / teammates' computers
 ```
 
 Needs Node 18 or newer. No other dependencies.
@@ -22,21 +22,21 @@ Free for up to 5 developers (active keys), for good. Larger teams install a
 licence token, $15 a seat a month from [twinny.dev](https://twinny.dev/#pricing),
 or a free [30-day trial](https://twinny.dev/#trial) first; see
 [Licensing and seats](https://docs.twinny.dev/teams/licensing/).
-The server never contacts Twinny. What changed in each version is in the
-[changelog](https://github.com/twinnydotdev/twinny/blob/main/CHANGELOG.md).
+The server never contacts Moriarty. What changed in each version is in the
+[changelog](https://github.com/AtomBalmBaby/moriarty/blob/main/CHANGELOG.md).
 
 ## Quick start
 
 On the machine with the models:
 
 ```sh
-npx twinny-server quickstart
+npx moriarty-server quickstart
 ```
 
 That looks for a model server on this machine (Ollama, LM Studio,
 llama.cpp, QVAC, Open WebUI, LiteLLM, any OpenAI-compatible server; or the
 one you name with `--backend`), asks it which models it has, and writes
-`./twinny.gateway.json` with them (you pick a chat, an autocomplete and an
+`./moriarty.gateway.json` with them (you pick a chat, an autocomplete and an
 embedding model from the list; `--yes` takes the recommendations), makes an
 admin key for you (printed once; keep it), and starts serving. The banner
 shows where it listens (`127.0.0.1:8765` by default), how many model
@@ -51,20 +51,20 @@ requests.
 The same, step by step:
 
 ```sh
-npx twinny-server init
-# edit twinny.gateway.json: set each alias's "model" to one you have pulled
-npx twinny-server keys create you --admin   # shown once
-npx twinny-server keys create alice         # one key per developer
-npx twinny-server serve --config twinny.gateway.json
+npx moriarty-server init
+# edit moriarty.gateway.json: set each alias's "model" to one you have pulled
+npx moriarty-server keys create you --admin   # shown once
+npx moriarty-server keys create alice         # one key per developer
+npx moriarty-server serve --config moriarty.gateway.json
 ```
 
 To throw everything away and start again (stop the gateway first):
 
 ```sh
-npx twinny-server quickstart --fresh        # or: twinny-server reset --yes --all
+npx moriarty-server quickstart --fresh        # or: moriarty-server reset --yes --all
 ```
 
-In VS Code: Twinny → Providers → **Connect to team**. A developer enters
+In VS Code: Moriarty → Providers → **Connect to team**. A developer enters
 the address and either pastes their key or chooses **Request a key**: they
 read you a short code, you approve it on the admin page, and their key
 arrives in VS Code by itself.
@@ -77,23 +77,23 @@ front of it. Anything but loopback is exposed to that network.
 
 | Command | What it does |
 | --- | --- |
-| `twinny-server quickstart [--yes] [--fresh] [--admin <name>] [--backend [kind=]host[:port]]` | Finds the model server (or asks the named one) for its models and writes the configuration if missing, makes an admin key if there is none, serves. `--yes` skips the questions; `--fresh` wipes keys, licence, usage, recordings and the configuration first. |
-| `twinny-server init [file] [--backend [kind=]host[:port]]` | Writes a starter configuration for one server (`lmstudio=10.0.0.5`, `llamacpp=gpu-box:8080`, `http://host:8000`; Ollama here by default). Never overwrites. |
-| `twinny-server reset --yes [--all]` | Removes keys, licence, usage and recordings; `--all` also the configuration file. Without `--yes` it only lists them. |
-| `twinny-server serve --config <file> [--port <n>] [--host <addr>]` | Runs the gateway until SIGINT/SIGTERM. `--demo` serves a public, read-only admin page with one-hour guest keys. |
-| `twinny-server keys create <name>` | Makes an access key for a developer. Printed once; only its hash is stored. |
-| `twinny-server keys list` / `revoke <name>` | Shows keys; stops one, effective without a restart. |
-| `twinny-server usage [--since 7d] [--by key]` | Requests, failures and reported token counts by key and model. |
-| `twinny-server keys create <name> --admin [--read-only]` | A key that can also open the admin page at `http://<gateway>/admin`. Read-only admins can look but not change anything. |
-| `twinny-server invites create <name> --url <gateway> [--admin] [--replace]` / `list` / `withdraw <id>` | An invite link that opens VS Code and connects the developer. One use, seven days, no seat until opened. |
-| `twinny-server license [set <token>\|remove]` | The plan and seats. Free: up to 5 active keys. A licence from Twinny raises that; install it here or on the admin page. |
-| `twinny-server recordings export [--format training\|raw]` / `stats` | Recorded request content (licence feature) as training data. |
-| `twinny-server backup now` / `list` / `restore <archive> --yes` | The Backups plugin from the shell. Restore with the gateway stopped. |
-| `twinny-server --version` | Prints the version. Track the extension's version. |
+| `moriarty-server quickstart [--yes] [--fresh] [--admin <name>] [--backend [kind=]host[:port]]` | Finds the model server (or asks the named one) for its models and writes the configuration if missing, makes an admin key if there is none, serves. `--yes` skips the questions; `--fresh` wipes keys, licence, usage, recordings and the configuration first. |
+| `moriarty-server init [file] [--backend [kind=]host[:port]]` | Writes a starter configuration for one server (`lmstudio=10.0.0.5`, `llamacpp=gpu-box:8080`, `http://host:8000`; Ollama here by default). Never overwrites. |
+| `moriarty-server reset --yes [--all]` | Removes keys, licence, usage and recordings; `--all` also the configuration file. Without `--yes` it only lists them. |
+| `moriarty-server serve --config <file> [--port <n>] [--host <addr>]` | Runs the gateway until SIGINT/SIGTERM. `--demo` serves a public, read-only admin page with one-hour guest keys. |
+| `moriarty-server keys create <name>` | Makes an access key for a developer. Printed once; only its hash is stored. |
+| `moriarty-server keys list` / `revoke <name>` | Shows keys; stops one, effective without a restart. |
+| `moriarty-server usage [--since 7d] [--by key]` | Requests, failures and reported token counts by key and model. |
+| `moriarty-server keys create <name> --admin [--read-only]` | A key that can also open the admin page at `http://<gateway>/admin`. Read-only admins can look but not change anything. |
+| `moriarty-server invites create <name> --url <gateway> [--admin] [--replace]` / `list` / `withdraw <id>` | An invite link that opens VS Code and connects the developer. One use, seven days, no seat until opened. |
+| `moriarty-server license [set <token>\|remove]` | The plan and seats. Free: up to 5 active keys. A licence from Moriarty raises that; install it here or on the admin page. |
+| `moriarty-server recordings export [--format training\|raw]` / `stats` | Recorded request content (licence feature) as training data. |
+| `moriarty-server backup now` / `list` / `restore <archive> --yes` | The Backups plugin from the shell. Restore with the gateway stopped. |
+| `moriarty-server --version` | Prints the version. Track the extension's version. |
 
 Exit codes from `serve`: `2` invalid config or arguments, `3` no way in or a
 named environment variable is unset, `4` unsupported provider kind, `5` port
-in use, `6` the data directory was written by a newer twinny-server.
+in use, `6` the data directory was written by a newer moriarty-server.
 
 ## Docker
 
@@ -102,17 +102,17 @@ docker compose up -d ollama
 docker compose exec ollama ollama pull qwen2.5-coder:7b
 docker compose exec ollama ollama pull codellama:7b-code
 docker compose exec ollama ollama pull nomic-embed-text
-docker compose run --rm twinny-server init /data/twinny.gateway.json --host 0.0.0.0 --ollama ollama
-docker compose run --rm twinny-server keys create you --admin --config /data/twinny.gateway.json
+docker compose run --rm moriarty-server init /data/moriarty.gateway.json --host 0.0.0.0 --ollama ollama
+docker compose run --rm moriarty-server keys create you --admin --config /data/moriarty.gateway.json
 docker compose up -d
 ```
 
 `docker-compose.yml` runs Ollama and the gateway together; the image is
-`ghcr.io/twinnydotdev/twinny-server`. Keys, usage and the licence live in
-the `twinny-data` volume, and every `docker compose run --rm twinny-server …`
+`ghcr.io/atombalbbaby/moriarty-server`. Keys, usage and the licence live in
+the `moriarty-data` volume, and every `docker compose run --rm moriarty-server …`
 command shares it with the running gateway.
 
-For Kubernetes, `deploy/helm/twinny-server` in the repository is a Helm chart:
+For Kubernetes, `deploy/helm/moriarty-server` in the repository is a Helm chart:
 one pod, one volume, an optional Ingress with TLS, and a ServiceMonitor for
 `/metrics`. Keep one replica.
 
@@ -127,7 +127,7 @@ on their usual ports; for anything else, or a second backend, open
 **Providers & models** on the admin page: add the provider, pick a model
 from the list it fetches, give it an alias and capabilities, and set the
 team defaults. Saves apply to new requests without a restart. Nothing
-installs software or downloads models. Use **Test provider** in Twinny, or
+installs software or downloads models. Use **Test provider** in Moriarty, or
 **Connect to team**, to check generation end to end.
 
 ## Reach it from other machines
@@ -163,11 +163,11 @@ tailnet with `"listen": { "host": "0.0.0.0" }` in the configuration.
 
 - **New developer:** on `/admin` → **People → Invite**, type their name and
   send the link; opening it in VS Code connects them. From a terminal:
-  `twinny-server invites create alice --url https://ai.example.com`.
-  Keys by hand still work: `twinny-server keys create alice`.
-- **Leaving developer:** `twinny-server keys revoke alice` (or the page).
+  `moriarty-server invites create alice --url https://ai.example.com`.
+  Keys by hand still work: `moriarty-server keys create alice`.
+- **Leaving developer:** `moriarty-server keys revoke alice` (or the page).
   Effective within a second, no restart.
-- **First admin:** `twinny-server keys create you --admin`, then open
+- **First admin:** `moriarty-server keys create you --admin`, then open
   `/admin` and sign in.
 - **Providers and models:** open **Providers & models** on `/admin`. Add or
   edit a provider, choose a model from its fetched list, then **Apply to draft**
@@ -187,7 +187,7 @@ tailnet with `"listen": { "host": "0.0.0.0" }` in the configuration.
 - **Audit log:** every admin change, hash-chained, under **Team → Audit log**;
   filter, verify and export. `/metrics` answers Prometheus scrapes with an
   admin key (a read-only one will do).
-- **Files:** everything is in one directory, `~/.twinny/server` by default:
+- **Files:** everything is in one directory, `~/.moriarty/server` by default:
   keys (hashes only), invites, the licence, `plugins/`, `audit/`, usage (one
   file per day, deleted after 30 days) and recordings. `format.json` names
   the layout; a newer server migrates it on start, an older one refuses to
@@ -202,7 +202,7 @@ In `/admin` → **Providers & models → Team defaults**, select the chat,
 autocomplete and embedding aliases, then save. Then invite each developer from
 **People → Invite**: the link opens VS Code, makes their key, and shows the
 team's models; one click on **Connect** and they are in. Without a link they
-open Twinny → **Providers → Connect to team** with the gateway URL and a key,
+open Moriarty → **Providers → Connect to team** with the gateway URL and a key,
 or **Request a key** and read you a short code. Features without a default keep
 their current settings, existing personal providers are retained, and keys live
 in VS Code secret storage. Reconnecting updates the same team entries.
@@ -224,7 +224,7 @@ variables named in `auth.tokenEnv` and `providers.*.apiKeyEnv`.
 
 The full reference, the request log format, and the authentication and
 lifecycle details are in
-[docs/gateway.md](https://github.com/twinnydotdev/twinny/blob/main/docs/gateway.md).
+[docs/gateway.md](https://github.com/AtomBalmBaby/moriarty/blob/main/docs/gateway.md).
 
 ## Security
 
@@ -237,7 +237,7 @@ lifecycle details are in
 - Logs and usage records contain request metadata only: never prompts,
   completions, headers or backend bodies. Opt-in recording stores request content
   separately. Inference requests go to the backends you configure; there is no
-  telemetry or licence check sent to Twinny.
+  telemetry or licence check sent to Moriarty.
 - Every change made through the admin page or CLI is in the audit log, each
   line carrying the hash of the one before it; tokens for forges and webhooks
   are kept in files only the server's user can read and never shown again.

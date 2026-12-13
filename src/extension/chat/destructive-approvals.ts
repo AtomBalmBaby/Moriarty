@@ -17,8 +17,8 @@ export interface DestructiveApprovalMemento {
   update(key: string, value: unknown): PromiseLike<void>
 }
 
-export const DESTRUCTIVE_PROJECT_APPROVALS_KEY = "twinny.destructiveProjectApprovals"
-export const SESSION_FILE_DELETIONS_KEY = "twinny.sessionSuccessfulFileDeletions"
+export const DESTRUCTIVE_PROJECT_APPROVALS_KEY = "moriarty.destructiveProjectApprovals"
+export const SESSION_FILE_DELETIONS_KEY = "moriarty.sessionSuccessfulFileDeletions"
 
 interface SuccessfulFileDeletion {
   projectHome: string

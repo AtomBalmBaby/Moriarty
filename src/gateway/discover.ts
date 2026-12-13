@@ -14,7 +14,7 @@
 import { API_PROVIDERS, PROVIDER_DISPLAY_NAMES } from "../common/constants"
 import { candidateList, dedupeServers, DiscoveredServer, LocalServerCandidate } from "../common/provider-discovery"
 import { getEndpointDefaults } from "../common/provider-validation"
-import { TwinnyProvider } from "../common/types"
+import { MoriartyProvider } from "../common/types"
 import { providerRegistry } from "../extension/inference/registry"
 
 import { isGatewayServableProvider } from "./config"
@@ -100,7 +100,7 @@ export const localCandidates = (): LocalServerCandidate[] =>
 export const describeCandidate = (candidate: LocalServerCandidate): string =>
   `${PROVIDER_DISPLAY_NAMES[candidate.provider] || candidate.provider} at ${candidate.apiHostname}:${candidate.apiPort}`
 
-const asChatDraft = (candidate: LocalServerCandidate): TwinnyProvider => ({
+const asChatDraft = (candidate: LocalServerCandidate): MoriartyProvider => ({
   id: "discovery",
   label: describeCandidate(candidate),
   modelName: "",

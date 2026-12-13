@@ -1,4 +1,4 @@
-import { TwinnyProvider } from "../../../common/types"
+import { MoriartyProvider } from "../../../common/types"
 import { diagnosticEvent } from "../../diagnostics"
 import {
   COPILOT_SDK_VERSION,
@@ -236,7 +236,7 @@ const operationKey = (options?: InferenceOptions): string =>
   options?.trace?.operationId || "standalone"
 
 const sessionKey = (
-  config: TwinnyProvider,
+  config: MoriartyProvider,
   request: ChatRequest,
   options?: InferenceOptions
 ): string =>
@@ -247,12 +247,12 @@ const sessionKey = (
     config.copilotContextTier === "long_context" ? "long_context" : "default"
   ].join("|")
 
-declare const __TWINNY_BUILD_REVISION__: string | undefined
-declare const __TWINNY_PACKAGE_VERSION__: string | undefined
+declare const __MORIARTY_BUILD_REVISION__: string | undefined
+declare const __MORIARTY_PACKAGE_VERSION__: string | undefined
 
 export const copilotSdkBundleFingerprint = (): string =>
-  `${typeof __TWINNY_PACKAGE_VERSION__ === "string" ? __TWINNY_PACKAGE_VERSION__ : "unknown"}@` +
-  `${typeof __TWINNY_BUILD_REVISION__ === "string" ? __TWINNY_BUILD_REVISION__.slice(0, 16) : "unknown"}`
+  `${typeof __MORIARTY_PACKAGE_VERSION__ === "string" ? __MORIARTY_PACKAGE_VERSION__ : "unknown"}@` +
+  `${typeof __MORIARTY_BUILD_REVISION__ === "string" ? __MORIARTY_BUILD_REVISION__.slice(0, 16) : "unknown"}`
 
 const pruneSessionSlots = () => 
 {
@@ -296,7 +296,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
   private readonly _reconnections = new Map<string, SdkReconnectionController>()
 
   constructor(
-    private readonly _config: TwinnyProvider,
+    private readonly _config: MoriartyProvider,
     dependencies: CopilotSdkProviderDependencies = {}
   ) 
 {
@@ -363,8 +363,8 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
       provider: this._config.provider
     }, {
       bundle: copilotSdkBundleFingerprint(),
-      packageVersion: typeof __TWINNY_PACKAGE_VERSION__ === "string" ? __TWINNY_PACKAGE_VERSION__ : "unknown",
-      buildRevision: typeof __TWINNY_BUILD_REVISION__ === "string" ? __TWINNY_BUILD_REVISION__ : "unknown",
+      packageVersion: typeof __MORIARTY_PACKAGE_VERSION__ === "string" ? __MORIARTY_PACKAGE_VERSION__ : "unknown",
+      buildRevision: typeof __MORIARTY_BUILD_REVISION__ === "string" ? __MORIARTY_BUILD_REVISION__ : "unknown",
       sdkPinnedVersion: COPILOT_SDK_VERSION,
       sdkInstalledVersion: installed?.version,
       sdkInstalled: !!installed

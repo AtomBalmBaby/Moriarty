@@ -3,16 +3,16 @@ import { emit, useServerState } from "../messaging"
 
 export const useTemplates = () => 
 {
-  const { data: templates } = useServerState(EVENT_NAME.twinnyListTemplates)
+  const { data: templates } = useServerState(EVENT_NAME.moriartyListTemplates)
 
   const saveTemplates = (selected: string[]) =>
-    emit(EVENT_NAME.twinnySetWorkspaceContext, {
+    emit(EVENT_NAME.moriartySetWorkspaceContext, {
       key: WORKSPACE_STORAGE_KEY.selectedTemplates,
       value: selected
     })
 
   const editDefaultTemplates = () =>
-    emit(EVENT_NAME.twinnyEditDefaultTemplates)
+    emit(EVENT_NAME.moriartyEditDefaultTemplates)
 
   return { templates, saveTemplates, editDefaultTemplates }
 }

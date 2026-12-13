@@ -69,7 +69,7 @@ export class StdioMcpClient
     await this.request("initialize", {
       protocolVersion: "2025-06-18",
       capabilities: {},
-      clientInfo: { name: "twinny", version: "1" }
+      clientInfo: { name: "moriarty", version: "1" }
     }, this._options.startTimeoutMs ?? START_TIMEOUT_MS)
     this.notify("notifications/initialized")
   }
@@ -201,7 +201,7 @@ export class StdioMcpClient
         this.send(
           message.method === "ping"
             ? { jsonrpc: "2.0", id: message.id, result: {} }
-            : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: `twinny does not offer ${message.method}.` } }
+            : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: `moriarty does not offer ${message.method}.` } }
         )
       }
       return

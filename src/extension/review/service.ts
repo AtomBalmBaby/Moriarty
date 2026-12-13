@@ -137,7 +137,7 @@ export class ReviewService
         if (!base) 
 {
           window.showErrorMessage(
-            "Twinny could not work out which branch to compare against. Enter a base branch."
+            "Moriarty could not work out which branch to compare against. Enter a base branch."
           )
           return undefined
         }
@@ -156,7 +156,7 @@ export class ReviewService
 {
       logger.error(error instanceof Error ? error : String(error))
       window.showErrorMessage(
-        `Twinny could not read the git diff: ${
+        `Moriarty could not read the git diff: ${
           error instanceof Error ? error.message.split("\n")[0] : String(error)
         }`
       )
@@ -167,11 +167,11 @@ export class ReviewService
   private githubHeaders(accept: string) 
 {
     const token = workspace
-      .getConfiguration("twinny")
+      .getConfiguration("moriarty")
       .get<string>("githubToken", "")
     return {
       Accept: accept,
-      "User-Agent": "twinny-vscode",
+      "User-Agent": "moriarty-vscode",
       ...(token ? { Authorization: `Bearer ${token}` } : {})
     }
   }
@@ -182,7 +182,7 @@ export class ReviewService
     if (response.ok) return response
 
     const hints: Record<number, string> = {
-      401: "Check the GitHub token in the Twinny settings.",
+      401: "Check the GitHub token in the Moriarty settings.",
       403: "GitHub refused the request; the token may lack access or the rate limit is exhausted.",
       404: "Repository or pull request not found. Check the owner and repository name, and that the token can see it."
     }
@@ -257,7 +257,7 @@ export class ReviewService
   private budget(): ReviewBudget 
 {
     const perRequest = workspace
-      .getConfiguration("twinny")
+      .getConfiguration("moriarty")
       .get<number>(
         "reviewMaxDiffChars",
         DEFAULT_REVIEW_BUDGET.maxCharsPerRequest
@@ -322,10 +322,10 @@ export class ReviewService
 {
     commands.executeCommand(
       "setContext",
-      EXTENSION_CONTEXT_NAME.twinnyReviewTab,
+      EXTENSION_CONTEXT_NAME.moriartyReviewTab,
       false
     )
-    this._bridge.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.chat)
+    this._bridge.emit(EVENT_NAME.moriartySetTab, WEBUI_TABS.chat)
   }
 
   private async runReview(
@@ -358,9 +358,9 @@ export class ReviewService
     for (const [index, part] of plan.parts.entries()) 
 {
       if (this._chat.cancelled) break
-      this._bridge.emit(EVENT_NAME.twinnyOnLoading)
+      this._bridge.emit(EVENT_NAME.moriartyOnLoading)
       this._bridge.emit(
-        EVENT_NAME.twinnySendLoader,
+        EVENT_NAME.moriartySendLoader,
         total > 1 ? `Reviewing part ${index + 1} of ${total}` : "Reviewing"
       )
 
@@ -374,7 +374,7 @@ export class ReviewService
       )
       if (!prompt) 
 {
-        window.showErrorMessage("Twinny could not load the review template.")
+        window.showErrorMessage("Moriarty could not load the review template.")
         return
       }
 
@@ -402,8 +402,8 @@ export class ReviewService
     save: () => void
   ) 
 {
-    this._bridge.emit(EVENT_NAME.twinnyOnLoading)
-    this._bridge.emit(EVENT_NAME.twinnySendLoader, "Summarising the review")
+    this._bridge.emit(EVENT_NAME.moriartyOnLoading)
+    this._bridge.emit(EVENT_NAME.moriartySendLoader, "Summarising the review")
 
     const prompt = await this._templateProvider.readTemplate<TemplateData>(
       "review-summary",

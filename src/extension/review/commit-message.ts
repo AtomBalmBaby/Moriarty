@@ -117,7 +117,7 @@ export const generateCommitMessage = async (
 {
     logger.error(error instanceof Error ? error : String(error))
     window.showErrorMessage(
-      "Twinny could not read the git diff. Is this folder a git repository?"
+      "Moriarty could not read the git diff. Is this folder a git repository?"
     )
     return
   }
@@ -135,14 +135,14 @@ export const generateCommitMessage = async (
   )
   if (!prompt) 
 {
-    window.showErrorMessage("Twinny could not load the commit-message template.")
+    window.showErrorMessage("Moriarty could not load the commit-message template.")
     return
   }
 
   const message = await window.withProgress(
     {
       location: ProgressLocation.SourceControl,
-      title: "Twinny: writing commit message"
+      title: "Moriarty: writing commit message"
     },
     async () => 
 {
@@ -154,7 +154,7 @@ export const generateCommitMessage = async (
   if (!message) 
 {
     window.showErrorMessage(
-      "Twinny could not generate a commit message. Check the chat provider and the Twinny output log."
+      "Moriarty could not generate a commit message. Check the chat provider and the Moriarty output log."
     )
     return
   }
@@ -167,7 +167,7 @@ export const generateCommitMessage = async (
     if (!staged) 
 {
       window.setStatusBarMessage(
-        "Twinny: commit message written from unstaged changes",
+        "Moriarty: commit message written from unstaged changes",
         5000
       )
     }

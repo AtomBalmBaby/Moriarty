@@ -171,7 +171,7 @@ test("a partial delivery for a successful tool reports both delivered coverage a
 {
   await withProject("stage3-coverage-", async (project) => 
 {
-    fs.writeFileSync(path.join(project.root, ".twinny", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 400, maxBlobBytes: 10_000 } } }))
+    fs.writeFileSync(path.join(project.root, ".moriarty", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 400, maxBlobBytes: 10_000 } } }))
     const access = await project.repository.evidenceAccess(project.scope)
     const capped = workspaceTools(project.root, [], { evidence: { access } })
     const bytes = Buffer.from("b".repeat(600), "utf8")
@@ -195,7 +195,7 @@ test("an evicted observation, a wrong-typed argument and a command whose output 
 {
   await withProject("stage3-negatives-", async (project) => 
 {
-    fs.writeFileSync(path.join(project.root, ".twinny", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 400, maxBlobBytes: 10_000 } } }))
+    fs.writeFileSync(path.join(project.root, ".moriarty", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 400, maxBlobBytes: 10_000 } } }))
     const access = await project.repository.evidenceAccess(project.scope)
     const capped = workspaceTools(project.root, [], { evidence: { access } })
     const kept = await recordToolResult({ repository: project.repository, scope: project.scope }, { name: "run_command", args: { command: "check" } }, { output: "ran check", summary: "ran check", failed: false, rawOutput: "a".repeat(400), rawStreams: { stdout: Buffer.from("a".repeat(400), "utf8") } }, { invocationId: "stage3-kept-then-evicted" })

@@ -14,7 +14,7 @@ import { createGatewayLog } from "../../gateway/log"
 import { chunkLines, ContextPlugin } from "../../gateway/plugins/context"
 import type { PluginContext } from "../../gateway/plugins/host"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-context-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-context-test-"))
 
 /** A deterministic "embedding": letter frequencies, so similar text lands nearby. */
 const embed = (text: string): number[] => 

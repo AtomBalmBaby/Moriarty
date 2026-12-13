@@ -21,7 +21,7 @@ const KNOWN = providerRegistry.providerIds()
 
 const valid = () => ({
   listen: { host: "127.0.0.1", port: 8765 },
-  auth: { tokenEnv: "TWINNY_GATEWAY_TOKEN" },
+  auth: { tokenEnv: "MORIARTY_GATEWAY_TOKEN" },
   providers: {
     local: { provider: "ollama", apiHostname: "127.0.0.1", apiPort: 11434 }
   },
@@ -54,7 +54,7 @@ suite("Gateway configuration", () =>
       KNOWN
     )
     assert.deepStrictEqual(config.listen, { host: "127.0.0.1", port: 8765 })
-    assert.strictEqual(config.auth.tokenEnv, "TWINNY_GATEWAY_TOKEN")
+    assert.strictEqual(config.auth.tokenEnv, "MORIARTY_GATEWAY_TOKEN")
     assert.deepStrictEqual(config.limits, DEFAULT_LIMITS)
   })
 
@@ -131,7 +131,7 @@ suite("Gateway configuration", () =>
   test("a provider kind the gateway cannot serve is its own failure", () => 
 {
     const input = valid()
-    input.providers.local.provider = "twinny-p2p"
+    input.providers.local.provider = "moriarty-p2p"
     assert.strictEqual(problemsOf(input).code, "unsupported-provider")
     input.providers.local.provider = "hal9000"
     const { code, problems } = problemsOf(input)
@@ -163,14 +163,14 @@ suite("Gateway configuration", () =>
       (error: unknown) =>
         error instanceof GatewayConfigError &&
         error.code === "missing-env" &&
-        error.problems.some((p) => /TWINNY_GATEWAY_TOKEN/.test(p)) &&
+        error.problems.some((p) => /MORIARTY_GATEWAY_TOKEN/.test(p)) &&
         error.problems.some((p) => /LOCAL_KEY/.test(p))
     )
     assert.throws(
-      () => readGatewaySecrets(config, { TWINNY_GATEWAY_TOKEN: "   ", LOCAL_KEY: "k" }),
-      /TWINNY_GATEWAY_TOKEN/
+      () => readGatewaySecrets(config, { MORIARTY_GATEWAY_TOKEN: "   ", LOCAL_KEY: "k" }),
+      /MORIARTY_GATEWAY_TOKEN/
     )
-    const secrets = readGatewaySecrets(config, { TWINNY_GATEWAY_TOKEN: "t", LOCAL_KEY: "k" })
+    const secrets = readGatewaySecrets(config, { MORIARTY_GATEWAY_TOKEN: "t", LOCAL_KEY: "k" })
     assert.strictEqual(secrets.token, "t")
     assert.strictEqual(secrets.providerKeys.local, "k")
   })

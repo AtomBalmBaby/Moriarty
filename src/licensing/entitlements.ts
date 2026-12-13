@@ -152,7 +152,7 @@ export const seatRefusal = (entitlements: Entitlements, activeKeys: number): str
       : `the licence for ${entitlements.org} allows ${entitlements.seats}`
   return (
     `No seat for a new key: ${activeKeys} active key${activeKeys === 1 ? "" : "s"} and ${plan}. ` +
-    "Revoke a key you no longer need, or add seats with a Twinny licence (twinny-server license --help)."
+    "Revoke a key you no longer need, or add seats with a Moriarty licence (moriarty-server license --help)."
   )
 }
 

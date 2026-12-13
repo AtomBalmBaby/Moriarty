@@ -4,7 +4,7 @@ import { AddressInfo } from "node:net"
 import { test } from "node:test"
 
 import { API_PROVIDERS } from "../../common/constants"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import {
   isInferenceError,
   ProviderRegistry,
@@ -68,7 +68,7 @@ const serve = async (
   }
 }
 
-const config: TwinnyProvider = {
+const config: MoriartyProvider = {
   id: "plan",
   label: "ChatGPT Plan",
   modelName: "gpt-test",

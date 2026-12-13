@@ -9,7 +9,7 @@ import { explicitSetting, planSettingMigrations, RETIRED_SETTING_KEYS } from "..
  * fall back to them at runtime. The retired Feedback provider subsystem is not
  * migrated here; its stored settings are cleaned by the one-way migration.
  */
-export const migrateIntentSettings = async (config = workspace.getConfiguration("twinny")): Promise<void> => 
+export const migrateIntentSettings = async (config = workspace.getConfiguration("moriarty")): Promise<void> => 
 {
   for (const migration of planSettingMigrations(config)) 
 {
@@ -21,17 +21,17 @@ export const migrateIntentSettings = async (config = workspace.getConfiguration(
         migration.value,
         migration.scope === "global" ? ConfigurationTarget.Global : ConfigurationTarget.Workspace
       )
-      logger.info(`[Intent] migrated twinny.${migration.from} to twinny.${migration.key} (${migration.scope})`)
+      logger.info(`[Intent] migrated moriarty.${migration.from} to moriarty.${migration.key} (${migration.scope})`)
     }
  catch (error) 
 {
-      logger.warn(`[Intent] could not migrate twinny.${migration.from}: ${error instanceof Error ? error.message : String(error)}`)
+      logger.warn(`[Intent] could not migrate moriarty.${migration.from}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
   for (const key of RETIRED_SETTING_KEYS) 
 {
     const value = explicitSetting<unknown>(config, key)
     if (value === undefined) continue
-    logger.info(`[Intent] twinny.${key}=${JSON.stringify(value)} is retired: the Prompt Compiler only runs on Ctrl/Cmd+Click Send and never submits automatically`)
+    logger.info(`[Intent] moriarty.${key}=${JSON.stringify(value)} is retired: the Prompt Compiler only runs on Ctrl/Cmd+Click Send and never submits automatically`)
   }
 }

@@ -1,12 +1,12 @@
 import { ContextItem } from "../types"
 
-export const EXTENSION_NAME = "@ext:rjmacarthy.twinny"
+export const EXTENSION_NAME = "@ext:vandebelt.moriarty"
 /** The team gateway's page on the website: what it is, the quick start, pricing and the trial. */
 export const URL_TEAMS = "https://twinny.dev/#teams"
 export const URL_TEAM_TRIAL = "https://twinny.dev/#trial"
-export const TEAM_QUICKSTART_COMMAND = "npx twinny-server quickstart"
+export const TEAM_QUICKSTART_COMMAND = "npx moriarty-server quickstart"
 /**
- * Tool steps one agent reply may take unless \`twinny.chatToolsMaxSteps\`
+ * Tool steps one agent reply may take unless \`moriarty.chatToolsMaxSteps\`
  * says otherwise. A change across a few files (search, read each, edit
  * each, check) takes 15–25; a model going round in circles is stopped
  * after three repeats, long before this.
@@ -18,7 +18,7 @@ export const ASSISTANT = "assistant"
 /** The line an automatic continuation's reply opens with: where one run ends and the next picks up. */
 export const CONTINUATION_PREFIX = "Moriarty · continuing automatically\n\n"
 export const USER = "user"
-export const TWINNY = "Moriarty"
+export const MORIARTY = "Moriarty"
 export const SYSTEM = "system"
 export const YOU = "You"
 export const EMPTY_MESAGE = "Sorry, I don’t understand. Please try again."
@@ -37,7 +37,7 @@ export const QUOTES_REGEX = /["'`]/g
  * 0.12 and 0.9, so this is the gap between them, not a midpoint.
  */
 export const DEFAULT_RERANK_THRESHOLD = 0.08
-export const TWINNY_PROVIDERS_FILENAME = "twinny-providers.json"
+export const MORIARTY_PROVIDERS_FILENAME = "moriarty-providers.json"
 
 /**
  * Characters per indexed chunk: about 25 lines of code. Sized so the

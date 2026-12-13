@@ -33,7 +33,7 @@ export const AuditPage = ({ apiKey }: { apiKey: string }) =>
       const query = new URLSearchParams({ since, limit: "500" })
       if (action) query.set("action", action)
       if (actor.trim()) query.set("actor", actor.trim())
-      setAnswer(await api<Answer>(`/twinny/v1/admin/audit?${query.toString()}`, apiKey))
+      setAnswer(await api<Answer>(`/moriarty/v1/admin/audit?${query.toString()}`, apiKey))
       setError(undefined)
     }
  catch (e) 
@@ -49,12 +49,12 @@ export const AuditPage = ({ apiKey }: { apiKey: string }) =>
 
   const exportLog = async () => 
 {
-    const response = await fetch("/twinny/v1/admin/audit/export", { headers: { Authorization: `Bearer ${apiKey}` } })
+    const response = await fetch("/moriarty/v1/admin/audit/export", { headers: { Authorization: `Bearer ${apiKey}` } })
     const blob = await response.blob()
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
     a.href = url
-    a.download = "twinny-audit.jsonl"
+    a.download = "moriarty-audit.jsonl"
     a.click()
     URL.revokeObjectURL(url)
   }

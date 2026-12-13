@@ -254,7 +254,7 @@ export const SvgGroq = () =>
   )
 }
 
-export const SvgTwinny = () => (
+export const SvgMoriarty = () => (
   <svg
     width="157.3401mm"
     height="135.14787mm"

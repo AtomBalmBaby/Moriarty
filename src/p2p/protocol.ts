@@ -1,5 +1,5 @@
 /**
- * The Twinny peer-to-peer inference protocol.
+ * The Moriarty peer-to-peer inference protocol.
  *
  * Two parties: a *client* (the VS Code extension) and a *node* (a machine
  * running Ollama). They speak newline-delimited JSON frames over one
@@ -23,7 +23,7 @@ export const MAX_FRAME_BYTES = 16 * 1024 * 1024
 /**
  * The only Ollama routes a node will forward to, keyed by the request type
  * the client sends. `chat` is Ollama's OpenAI-compatible endpoint, which is
- * what twinny's chat already speaks; the other two are Ollama's own.
+ * what moriarty's chat already speaks; the other two are Ollama's own.
  */
 export const INFERENCE_ROUTES = {
   chat: "/v1/chat/completions",

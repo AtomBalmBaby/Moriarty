@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 
 import { ASSISTANT, EVENT_NAME } from "../../common/constants"
 import { formatCount, logger } from "../../common/logger"
-import { ChatCompletionMessage, ReplyChangesView, ReplyMeta, TwinnyProvider } from "../../common/types"
+import { ChatCompletionMessage, ReplyChangesView, ReplyMeta, MoriartyProvider } from "../../common/types"
 import { diagnosticEvent } from "../diagnostics"
 import { GenerationRun, GenerationTracker, StopInitiator } from "../generations"
 import {
@@ -52,7 +52,7 @@ const contentLength = (content: ChatCompletionMessage["content"]) =>
 /** Build only the synthetic continuation created by experimental reasoning interruption. */
 export const buildReasoningInterruptionContinuationRequest = (
   request: ChatRequest,
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   reasoning: string,
   prompt: string
 ): ChatRequest => 
@@ -173,7 +173,7 @@ export class ChatGeneration
       cancelInferenceOperation(this._trace, initiator, "generation-stopped")
     }
     this._run?.abort(new DOMException(
-      `Twinny ${initiator === "user" ? "user stop" : "host cancellation"}`,
+      `Moriarty ${initiator === "user" ? "user stop" : "host cancellation"}`,
       "AbortError"
     ))
   }
@@ -208,7 +208,7 @@ export class ChatGeneration
   public async generate(
     inference: InferenceClient,
     request: ChatRequest,
-    provider: TwinnyProvider,
+    provider: MoriartyProvider,
     prefix = "",
     extras: ReplyExtras = {},
     existingMonitor?: CooperativeReasoningMonitor
@@ -293,7 +293,7 @@ export class ChatGeneration
       const now = Date.now()
       if (!force && now - lastReasoningEmitAt < 50) return
       lastReasoningEmitAt = now
-      this._bridge.emit(EVENT_NAME.twinnyOnReasoning, {
+      this._bridge.emit(EVENT_NAME.moriartyOnReasoning, {
         round: reasoningPendingRound || `${reasoningRun}:0`,
         text: reasoningPending,
         operationId: trace.operationId
@@ -306,7 +306,7 @@ export class ChatGeneration
       const now = Date.now()
       if (!force && now - lastCompletionEmitAt < 50) return
       lastCompletionEmitAt = now
-      this._bridge.emit(EVENT_NAME.twinnyOnCompletion, {
+      this._bridge.emit(EVENT_NAME.moriartyOnCompletion, {
         content: text || " ",
         role: ASSISTANT,
         operationId: trace.operationId
@@ -461,7 +461,7 @@ export class ChatGeneration
           ? "the provider emitted no response chunks"
           : streamedContentChars === 0
             ? "the stream contained no visible text"
-            : "Twinny received content but no usable text or completed tool call remained after response parsing"
+            : "Moriarty received content but no usable text or completed tool call remained after response parsing"
         const reasoning = reasoningChars ? `; ${reasoningChars} reasoning characters were received without visible content` : ""
         throw new InferenceError("inference-failure", `The provider completed without usable chat content or a completed tool call (${streamState}; finish reason: ${finishReason ?? "not provided"}${reasoning}). Check the model/server response and tool-call support, then retry.`, { reason: "malformed-response" })
       }
@@ -573,7 +573,7 @@ export class ChatGeneration
       deliveryChannel: "webview",
       heldReleased: !!this._held
     })
-    this._bridge.emit(EVENT_NAME.twinnyAddMessage, {
+    this._bridge.emit(EVENT_NAME.moriartyAddMessage, {
       content,
       role: ASSISTANT,
       ...(meta ? { meta } : {}),
@@ -589,7 +589,7 @@ export class ChatGeneration
    */
   private logRequest(
     messages: ChatCompletionMessage[],
-    provider: TwinnyProvider
+    provider: MoriartyProvider
   ) 
 {
     const chars = messages.reduce((sum, m) => sum + contentLength(m.content), 0)
@@ -629,7 +629,7 @@ export class ChatGeneration
    * One line saying what went wrong, with the record of how the generation ended: an engine that
    * stopped on its own is a failure even when part of the answer was written before it stopped.
    */
-  private report(error: unknown, provider: TwinnyProvider, meta?: ReplyMeta) 
+  private report(error: unknown, provider: MoriartyProvider, meta?: ReplyMeta) 
 {
     if (isAbortError(error) || this._cancelled) return
     logger.error(`Chat failed: ${describeProviderErrorPlain(error, provider)}`)

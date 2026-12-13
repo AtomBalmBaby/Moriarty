@@ -6,7 +6,7 @@ import * as vscode from "vscode"
 import { ACTIVE_EMBEDDINGS_PROVIDER_STORAGE_KEY } from "../../common/constants"
 import { messageOf } from "../../common/errors"
 import { logger } from "../../common/logger"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { resolveProviderEndpoint } from "../providers/endpoint"
 import { sanitizeWorkspaceName } from "../utils"
 
@@ -51,7 +51,7 @@ export class WorkspaceIndex implements vscode.Disposable
     this.db = new EmbeddingDatabase(dbPath)
     this.embedder = new Embedder(() =>
       resolveProviderEndpoint(
-        _context.globalState.get<TwinnyProvider>(ACTIVE_EMBEDDINGS_PROVIDER_STORAGE_KEY)
+        _context.globalState.get<MoriartyProvider>(ACTIVE_EMBEDDINGS_PROVIDER_STORAGE_KEY)
       )
     )
     this.reranker = new Reranker()
@@ -79,7 +79,7 @@ export class WorkspaceIndex implements vscode.Disposable
   }
 
   /**
-   * Opens the index for the current workspace under ~/.twinny. Returns
+   * Opens the index for the current workspace under ~/.moriarty. Returns
    * nothing when there is no workspace or the store cannot be opened; the
    * rest of the extension must still come up, only the embeddings tab goes
    * without.
@@ -92,7 +92,7 @@ export class WorkspaceIndex implements vscode.Disposable
     if (!workspaceName) return undefined
     try 
 {
-      const dbDir = path.join(os.homedir(), ".twinny/embeddings")
+      const dbDir = path.join(os.homedir(), ".moriarty/embeddings")
       if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true })
       const index = new WorkspaceIndex(context, path.join(dbDir, workspaceName))
       await index.db.connect()
@@ -118,7 +118,7 @@ export class WorkspaceIndex implements vscode.Disposable
   private get updatesOnSave(): boolean 
 {
     return vscode.workspace
-      .getConfiguration("twinny")
+      .getConfiguration("moriarty")
       .get<boolean>("embeddingUpdateOnSave", true)
   }
 

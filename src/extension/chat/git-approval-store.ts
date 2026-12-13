@@ -20,8 +20,8 @@ export interface GitApprovalMemento {
   update(key: string, value: unknown): PromiseLike<void>
 }
 
-export const GIT_PROJECT_APPROVALS_KEY = "twinny.gitProjectApprovals"
-export const GIT_SESSION_APPROVALS_KEY = "twinny.gitSessionApprovals"
+export const GIT_PROJECT_APPROVALS_KEY = "moriarty.gitProjectApprovals"
+export const GIT_SESSION_APPROVALS_KEY = "moriarty.gitSessionApprovals"
 
 const canonical = (repository: string): string => 
 {

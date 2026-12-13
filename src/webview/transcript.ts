@@ -1,4 +1,4 @@
-import { ASSISTANT, TWINNY, USER, YOU } from "../common/constants"
+import { ASSISTANT, MORIARTY, USER, YOU } from "../common/constants"
 import { ChatCompletionMessage } from "../common/types"
 
 import { getThinkingMessage } from "./utils"
@@ -67,7 +67,7 @@ export const conversationMarkdown = (
         return `## ${YOU}\n\n${m.contentFormat === "markdown" ? content : composerMarkdown(content)}`
       }
       const model = m.meta?.model ? ` · \`${m.meta.model}\`` : ""
-      return `## ${TWINNY}${model}\n\n${withSaid(getThinkingMessage(content).message, m.toolSteps).trim()}`
+      return `## ${MORIARTY}${model}\n\n${withSaid(getThinkingMessage(content).message, m.toolSteps).trim()}`
     })
   const heading = title?.trim() ? `# ${composerMarkdown(title)}\n\n` : ""
   return `${heading}${turns.join("\n\n")}\n`

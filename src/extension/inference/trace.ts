@@ -312,7 +312,7 @@ export const startInferenceRequest = (
       })
       return
     }
-    if (reason === "Twinny tool call detected")
+    if (reason === "Moriarty tool call detected")
     {
       inferenceEvent("request.stream_stopped", {
         operation_id: trace.operationId,
@@ -325,9 +325,9 @@ export const startInferenceRequest = (
     cancelInferenceOperation(
       trace,
       trace.cancellationInitiator ??
-        (reason.includes("Twinny host cancellation")
+        (reason.includes("Moriarty host cancellation")
           ? "host"
-          : reason.includes("Twinny user stop")
+          : reason.includes("Moriarty user stop")
             ? "user"
             : "unspecified"),
       signal?.reason instanceof Error ? signal.reason.name : "abort-signal"

@@ -70,7 +70,7 @@ const gatewayAddress = (): string =>
   return `${origin}${pathname.replace(/\/admin(\/.*)?$/, "")}`.replace(/\/+$/, "")
 }
 
-const ADDRESS_KEY = "twinny-server.invite-address"
+const ADDRESS_KEY = "moriarty-server.invite-address"
 
 /** The address the last invite was made with, when the admin changed it. */
 const rememberedAddress = (): string => 
@@ -129,7 +129,7 @@ export const InvitePanel = ({ apiKey, seatsLeft, activeNames = [], onSeatsFull }
 {
     try 
 {
-      const { invites } = await api<{ invites: PendingInvite[] }>("/twinny/v1/admin/invites", apiKey)
+      const { invites } = await api<{ invites: PendingInvite[] }>("/moriarty/v1/admin/invites", apiKey)
       setInvites(invites)
       setNow(Date.now())
     }
@@ -155,7 +155,7 @@ export const InvitePanel = ({ apiKey, seatsLeft, activeNames = [], onSeatsFull }
     setError(undefined)
     try 
 {
-      const result = await api<MadeInvite>("/twinny/v1/admin/invites", apiKey, {
+      const result = await api<MadeInvite>("/moriarty/v1/admin/invites", apiKey, {
         method: "POST",
         body: { name: name.trim(), admin, ...(clash && replace ? { replace: true } : {}) }
       })
@@ -184,7 +184,7 @@ export const InvitePanel = ({ apiKey, seatsLeft, activeNames = [], onSeatsFull }
     setError(undefined)
     try 
 {
-      await api(`/twinny/v1/admin/invites/${invite.id}`, apiKey, { method: "DELETE" })
+      await api(`/moriarty/v1/admin/invites/${invite.id}`, apiKey, { method: "DELETE" })
       if (made?.invite.id === invite.id) setMade(null)
       await load()
     }
@@ -201,11 +201,11 @@ export const InvitePanel = ({ apiKey, seatsLeft, activeNames = [], onSeatsFull }
   const link = made ? inviteLink(address.trim() || gatewayAddress(), made.code) : ""
   const message = made
     ? [
-        "You're invited to our Twinny team.",
+        "You're invited to our Moriarty team.",
         "",
-        "1. Install Twinny in VS Code: https://marketplace.visualstudio.com/items?itemName=rjmacarthy.Twinny",
+        "1. Install Moriarty in VS Code: https://marketplace.visualstudio.com/items?itemName=rjmacarthy.Moriarty",
         `2. Open this link (it opens VS Code and connects you): ${link}`,
-        "3. Confirm the team's models in the Twinny sidebar.",
+        "3. Confirm the team's models in the Moriarty sidebar.",
         "",
         `The link works once and expires ${when(made.invite.expiresAt)}. On Cursor or VSCodium, replace vscode:// with cursor:// or vscodium://.`
       ].join("\n")
@@ -400,7 +400,7 @@ export const SignInPanel = ({ apiKey, onChanged, onCount, seatsLeft, activeNames
 {
     try 
 {
-      const { requests } = await api<{ requests: PendingSignIn[] }>("/twinny/v1/admin/signin", apiKey)
+      const { requests } = await api<{ requests: PendingSignIn[] }>("/moriarty/v1/admin/signin", apiKey)
       setRequests(requests)
       onCount?.(requests.length)
       setNow(Date.now())
@@ -428,7 +428,7 @@ export const SignInPanel = ({ apiKey, onChanged, onCount, seatsLeft, activeNames
       const name = (names[code] ?? requests.find((r) => r.userCode === code)?.name ?? "").trim()
       const replace = activeNames.includes(name) && replaces[code] === true
       const body = action === "approve" ? { name, admin: admins[code] === true, ...(replace ? { replace: true } : {}) } : undefined
-      const result = await api<{ name?: string; replaced?: string }>(`/twinny/v1/admin/signin/${code}/${action}`, apiKey, { method: "POST", body })
+      const result = await api<{ name?: string; replaced?: string }>(`/moriarty/v1/admin/signin/${code}/${action}`, apiKey, { method: "POST", body })
       setNotice(
         action !== "approve"
           ? `Denied ${code}.`
@@ -803,7 +803,7 @@ export const KeysPanel = ({ keys, sharedToken, plan, me, usage, period, onCreate
                       <span className="entity-name">{k.name}</span>
                       {k.admin && <span className="tag admin">admin</span>}{k.readOnly && <span className="tag admin">read-only</span>}
                       {k.name === me && <span className="tag you">you</span>}
-                      <div className="key-id muted mono" title="The key's id, for twinny-server keys revoke">
+                      <div className="key-id muted mono" title="The key's id, for moriarty-server keys revoke">
                         {k.id}
                       </div>
                     </td>
@@ -938,7 +938,7 @@ export const SharingPanel = ({ apiKey, usage }: { apiKey: string; usage?: UsageS
 {
     try 
 {
-      setData(await api<PeersResponse>("/twinny/v1/admin/peers", apiKey))
+      setData(await api<PeersResponse>("/moriarty/v1/admin/peers", apiKey))
       setNow(Date.now())
     }
  catch (err) 
@@ -961,7 +961,7 @@ export const SharingPanel = ({ apiKey, usage }: { apiKey: string; usage?: UsageS
     setError(undefined)
     try 
 {
-      await api(`/twinny/v1/admin/peers/${peer.id}/disconnect`, apiKey, { method: "POST" })
+      await api(`/moriarty/v1/admin/peers/${peer.id}/disconnect`, apiKey, { method: "POST" })
       await load()
     }
  catch (err) 
@@ -981,11 +981,11 @@ export const SharingPanel = ({ apiKey, usage }: { apiKey: string; usage?: UsageS
       {error && <div className="error">{error}</div>}
       {!data.configured ? (
         <div className="empty">
-          No team pool yet. Add a <b>Team members' computers</b> provider under Providers &amp; models and point aliases at it; developers then see <b>Share this computer with the team</b> in Twinny.
+          No team pool yet. Add a <b>Team members' computers</b> provider under Providers &amp; models and point aliases at it; developers then see <b>Share this computer with the team</b> in Moriarty.
         </div>
       ) : !data.peers.length ? (
         <div className="empty">
-          Nobody is sharing right now. The pool wants {data.wanted.length ? data.wanted.map((m) => <code key={m}>{m}</code>).reduce<React.ReactNode[]>((acc, el, i) => (i ? [...acc, ", ", el] : [el]), []) : "no models yet"}. A developer switches sharing on from the Twinny sidebar.
+          Nobody is sharing right now. The pool wants {data.wanted.length ? data.wanted.map((m) => <code key={m}>{m}</code>).reduce<React.ReactNode[]>((acc, el, i) => (i ? [...acc, ", ", el] : [el]), []) : "no models yet"}. A developer switches sharing on from the Moriarty sidebar.
         </div>
       ) : (
         <div className="scroll">

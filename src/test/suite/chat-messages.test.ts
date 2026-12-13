@@ -73,7 +73,7 @@ suite("Chat messages", () =>
     assert.strictEqual(blocking.messages[0].content, "Hi")
   })
 
-  test("sends no twinny-only fields to the provider", async () => 
+  test("sends no moriarty-only fields to the provider", async () => 
 {
     const turn = await buildChatTurn(
       [

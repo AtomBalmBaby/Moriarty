@@ -58,7 +58,7 @@ const sequence = schedule === "consecutive"
   ? modes.flatMap((mode) => Array.from({ length: runs }, () => mode))
   : Array.from({ length: runs * modes.length }, (_, index) => modes[index % modes.length])
 
-const root = mkdtempSync(path.join(tmpdir(), "twinny-abe-benchmark-"))
+const root = mkdtempSync(path.join(tmpdir(), "moriarty-abe-benchmark-"))
 const runResults = []
 try {
   for (let run = 0; run < sequence.length; run++) {
@@ -111,8 +111,8 @@ try {
 }
 
 const stamp = new Date().toISOString().replace(/[:.]/g, "-")
-const reportRoot = process.env.TWINNY_TEST_REPORT_ROOT
-  ? path.join(process.env.TWINNY_TEST_REPORT_ROOT, "abe-benchmark", stamp)
+const reportRoot = process.env.MORIARTY_TEST_REPORT_ROOT
+  ? path.join(process.env.MORIARTY_TEST_REPORT_ROOT, "abe-benchmark", stamp)
   : path.join(process.cwd(), "benchmark-results", "abe", stamp)
 mkdirSync(reportRoot, { recursive: true })
 const report = {

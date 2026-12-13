@@ -17,7 +17,7 @@ import { rememberTeamPolicy } from "../../common/team-policy"
 
 export { currentTeamPolicy, describePolicy, isTeamProvider, policyIsEmpty, policyRefusal, teamProviderIdFor } from "../../common/team-policy"
 
-export const TEAM_POLICY_STORAGE_KEY = "twinny.teamPolicy"
+export const TEAM_POLICY_STORAGE_KEY = "moriarty.teamPolicy"
 
 export interface TeamPolicyStorage {
   get(): TeamPolicyState | undefined

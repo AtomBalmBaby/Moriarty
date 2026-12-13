@@ -45,7 +45,7 @@ const Summary = ({ text }: { text: string }) => (
  * composer's keys answer through this too.
  */
 export const answerToolStep = (step: ToolStepView, how: "run" | "session" | "project" | "always" | "skip") =>
-  emit(EVENT_NAME.twinnyToolApproval, {
+  emit(EVENT_NAME.moriartyToolApproval, {
     id: step.id,
     run: how !== "skip",
     ...(how === "always" && step.approval !== "change" && !step.noAlways ? { always: true } : {}),
@@ -119,7 +119,7 @@ const Step = ({ step }: { step: ToolStepView }) =>
             <button
               type="button"
               className={styles.stop}
-              onClick={() => emit(EVENT_NAME.twinnyRunInTerminal, finishedCommand)}
+              onClick={() => emit(EVENT_NAME.moriartyRunInTerminal, finishedCommand)}
               title={t("tool-command-to-terminal-title")}
               aria-label={t("tool-command-to-terminal")}
             >
@@ -130,7 +130,7 @@ const Step = ({ step }: { step: ToolStepView }) =>
             <button
               type="button"
               className={styles.stop}
-              onClick={() => emit(EVENT_NAME.twinnyToolStop, { id: step.id })}
+              onClick={() => emit(EVENT_NAME.moriartyToolStop, { id: step.id })}
               title={t("tool-stop-title")}
               aria-label={t("tool-stop")}
             >

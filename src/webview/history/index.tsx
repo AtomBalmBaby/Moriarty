@@ -82,14 +82,14 @@ export const ConversationHistory = ({ onSelect }: ConversationHistoryProps) =>
 {
     setActiveConversation(conversation)
     onSelect()
-    emit(EVENT_NAME.twinnyHideBackButton)
+    emit(EVENT_NAME.moriartyHideBackButton)
   }
 
   const startNew = () => 
 {
-    emit(EVENT_NAME.twinnyNewConversation)
+    emit(EVENT_NAME.moriartyNewConversation)
     onSelect()
-    emit(EVENT_NAME.twinnyHideBackButton)
+    emit(EVENT_NAME.moriartyHideBackButton)
   }
 
   const commitRename = () => 

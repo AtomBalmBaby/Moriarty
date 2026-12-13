@@ -1,7 +1,7 @@
 /**
  * The workspace as the tools see it: one root folder, its ignore rules,
  * and the checks that keep every tool inside it, or inside a folder the
- * user named in `twinny.chatToolsAllowedPaths`.
+ * user named in `moriarty.chatToolsAllowedPaths`.
  *
  * Paths are resolved and their real location checked, so `..` and
  * symlinks cannot leave the root. Whatever a `.gitignore` ignores (where
@@ -92,7 +92,7 @@ export class WorkspaceView
   /** Paths the team's rules keep from the agent, said so when one is asked for. */
   private readonly _blocked?: Ignore
 
-  /** Folders the user set in `twinny.chatToolsAllowedPaths`, outside the root, never inside it. */
+  /** Folders the user set in `moriarty.chatToolsAllowedPaths`, outside the root, never inside it. */
   private readonly _static: AuthorizedRoot[]
 
   /** Read on each use, so a grant made during a reply applies to the calls after it. */
@@ -465,11 +465,11 @@ export class WorkspaceView
       const denied = this.externalDenied(external, path.join(realParent, path.relative(parent, absolute)), false)
       if (denied === "blocked") 
 {
-        throw new ToolInputError(`${cleaned} is kept from the agent by the team's rules; twinny does not write there.`)
+        throw new ToolInputError(`${cleaned} is kept from the agent by the team's rules; moriarty does not write there.`)
       }
       if (denied === "ignored") 
 {
-        throw new ToolInputError(`${cleaned} is ignored; twinny does not write there.`)
+        throw new ToolInputError(`${cleaned} is ignored; moriarty does not write there.`)
       }
       return absolute
     }
@@ -481,8 +481,8 @@ export class WorkspaceView
 {
       throw new ToolInputError(
         this.blocked(rel)
-          ? `${cleaned} is kept from the agent by the team's rules; twinny does not write there.`
-          : `${cleaned} is ignored by .gitignore; twinny does not write there.`
+          ? `${cleaned} is kept from the agent by the team's rules; moriarty does not write there.`
+          : `${cleaned} is ignored by .gitignore; moriarty does not write there.`
       )
     }
     return absolute

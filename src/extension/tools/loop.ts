@@ -149,7 +149,7 @@ export interface GenerationLimits {
 
 export const NO_GENERATION_LIMITS: GenerationLimits = { maxDurationSeconds: 0, noProgressSeconds: 0, maxOutputTokens: 0, outputAllowanceExplicit: false }
 
-/** Defaults for the `twinny.chatInference*` settings, in whole seconds and tokens. */
+/** Defaults for the `moriarty.chatInference*` settings, in whole seconds and tokens. */
 export const GENERATION_LIMIT_DEFAULTS = { durationSeconds: 900, noProgressSeconds: 300, outputTokens: DEFAULT_OUTPUT_ALLOWANCE_TOKENS }
 /** How often a running request is compared with its limits. */
 const GENERATION_CHECK_MS = 1000
@@ -280,7 +280,7 @@ const NATIVE_TOOL_KINDS = new Set<string>([
   API_PROVIDERS.Copilot,
   // A gateway passes tools on to its backend; one from before it could
   // refuses the field by name, and the loop carries on in text.
-  API_PROVIDERS.TwinnyRemote
+  API_PROVIDERS.MoriartyRemote
 ])
 
 /**
@@ -423,7 +423,7 @@ export interface ToolLoopOptions {
    */
   onRequest?(promptChars: number, step: number, mode: ToolMode, estimatedTokens: number, breakdown: RequestBreakdown): void
   /**
-   * Called before each request with the messages and tool definitions it carries, as Twinny built them.
+   * Called before each request with the messages and tool definitions it carries, as Moriarty built them.
    * Only set when the host wants the full request, since it can be large.
    */
   onRequestPayload?(step: number, payload: FullRequestPayload): void
@@ -1708,7 +1708,7 @@ class ToolLoop
 {
         if (watch) clearInterval(watch)
         outer?.removeEventListener("abort", forward)
-        if (found) stepAbort.abort(new Error("Twinny tool call detected"))
+        if (found) stepAbort.abort(new Error("Moriarty tool call detected"))
         else stepAbort.abort()
       }
 

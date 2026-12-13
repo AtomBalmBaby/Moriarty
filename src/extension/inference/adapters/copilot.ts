@@ -1,4 +1,4 @@
-import { TwinnyProvider } from "../../../common/types"
+import { MoriartyProvider } from "../../../common/types"
 import { diagnosticEvent } from "../../diagnostics"
 import { InferenceError } from "../errors"
 import {
@@ -60,7 +60,7 @@ export class CopilotInferenceProvider implements InferenceProvider
   public readonly id: string
   private readonly _sdk: CopilotSdkInferenceProvider
 
-  constructor(private readonly _config: TwinnyProvider) 
+  constructor(private readonly _config: MoriartyProvider) 
 {
     this.id = _config.provider
     this._sdk = new CopilotSdkInferenceProvider(_config)

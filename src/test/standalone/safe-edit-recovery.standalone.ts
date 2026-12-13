@@ -159,7 +159,7 @@ test("diagnostic escalation catches a large spike but ignores harmless transient
   assert.equal(monitor.record("panel.tsx", 167), true)
 })
 
-const temporaryWorkspace = () => fs.mkdtempSync(path.join(os.tmpdir(), "twinny-safe-edit-"))
+const temporaryWorkspace = () => fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-safe-edit-"))
 
 const diskCheckpoints = () => 
 {

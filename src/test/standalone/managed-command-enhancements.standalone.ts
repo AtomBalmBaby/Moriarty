@@ -242,7 +242,7 @@ test("§4 defaults include synchronousWait and pollingBackoff nested objects", a
 test("§4 nested pollingBackoff from file overrides defaults", async () => 
 {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "enh-config-pb-"))
-  const file = path.join(root, ".twinny", "config.json")
+  const file = path.join(root, ".moriarty", "config.json")
   try 
 {
     fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -264,7 +264,7 @@ test("§4 nested pollingBackoff from file overrides defaults", async () =>
 test("§4 nested synchronousWait from file overrides defaults", async () => 
 {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "enh-config-sw-"))
-  const file = path.join(root, ".twinny", "config.json")
+  const file = path.join(root, ".moriarty", "config.json")
   try 
 {
     fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -284,7 +284,7 @@ test("§4 nested synchronousWait from file overrides defaults", async () =>
 test("§4 invalid nested value reported as error", async () => 
 {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "enh-config-err-"))
-  const file = path.join(root, ".twinny", "config.json")
+  const file = path.join(root, ".moriarty", "config.json")
   try 
 {
     fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -737,7 +737,7 @@ test("§8 explicit cancellation ends the operation and a later completion does n
 test("§2 executionTimeoutMs can be raised above its 120s default within documented bounds", async () => 
 {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "enh-longrun-config-"))
-  const file = path.join(root, ".twinny", "config.json")
+  const file = path.join(root, ".moriarty", "config.json")
   try 
 {
     assert.equal(DEFAULT_COMMAND_CONFIG.executionTimeoutMs, 120_000, "the documented default is 120 seconds")

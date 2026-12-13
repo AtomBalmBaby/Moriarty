@@ -7,7 +7,7 @@
  * turn is turned into the plain text the user meant here, before anything
  * else is added to it, so attached code never passes through an HTML parser
  * and the model never sees composer markup. `@workspace`, `@problems`, `@git`
- * and `@terminal` name sources of context for twinny to fetch; they are read
+ * and `@terminal` name sources of context for moriarty to fetch; they are read
  * once, here, and are not words for the model.
  */
 import * as cheerio from "cheerio"

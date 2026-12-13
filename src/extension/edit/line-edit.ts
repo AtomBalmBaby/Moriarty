@@ -13,7 +13,7 @@ import type { ChatEditOutcome } from "./service"
  */
 export type EditorVisibility = "visible" | "background"
 
-export const UNSAVED_REQUIRES_VISIBLE = "save false is only allowed when twinny.chatToolsEditorVisibility is visible; the edit was not applied. Retry with save true, or ask the user to change the setting."
+export const UNSAVED_REQUIRES_VISIBLE = "save false is only allowed when moriarty.chatToolsEditorVisibility is visible; the edit was not applied. Retry with save true, or ask the user to change the setting."
 
 export interface DocumentEditOptions {
   /** Saves the complete resulting document. `false` leaves the edit unsaved for review, and is only allowed when `visibility` is `visible`. */
@@ -36,7 +36,7 @@ interface NativeEditDebugSnapshot {
 }
 
 const nativeEditingDebugEnabled = (): boolean =>
-  workspace.getConfiguration("twinny").get<boolean>("debug.nativeEditing", false)
+  workspace.getConfiguration("moriarty").get<boolean>("debug.nativeEditing", false)
 
 export const nativeEditDebugSnapshot = (
   stage: string,
@@ -54,7 +54,7 @@ export const nativeEditDebugSnapshot = (
   const snapshot: NativeEditDebugSnapshot = {
     stage,
     targetUri: uri.toString(),
-    effectiveSetting: visibility ?? workspace.getConfiguration("twinny").get<EditorVisibility>("chatToolsEditorVisibility", "background"),
+    effectiveSetting: visibility ?? workspace.getConfiguration("moriarty").get<EditorVisibility>("chatToolsEditorVisibility", "background"),
     activeEditorUri: active?.document.uri.toString(),
     activeTabUri,
     activeTabIsPreview: activeTab?.isPreview,

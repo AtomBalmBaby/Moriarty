@@ -90,12 +90,12 @@ test("prefill bar settings are VS Code configuration keys", () =>
     contributes: { configuration: { properties: Record<string, { type?: string; default?: unknown; minimum?: number; maximum?: number }> } }
   }
   const properties = manifest.contributes.configuration.properties
-  assert.equal(properties["twinny.prefillProgressFillColor"].type, "string")
-  assert.equal(properties["twinny.prefillProgressFillColor"].default, "var(--vscode-progressBar-background)")
-  assert.equal(properties["twinny.prefillProgressFillOpacity"].type, "number")
-  assert.equal(properties["twinny.prefillProgressFillOpacity"].default, 0.32)
-  assert.equal(properties["twinny.prefillProgressFillOpacity"].minimum, 0)
-  assert.equal(properties["twinny.prefillProgressFillOpacity"].maximum, 1)
+  assert.equal(properties["moriarty.prefillProgressFillColor"].type, "string")
+  assert.equal(properties["moriarty.prefillProgressFillColor"].default, "var(--vscode-progressBar-background)")
+  assert.equal(properties["moriarty.prefillProgressFillOpacity"].type, "number")
+  assert.equal(properties["moriarty.prefillProgressFillOpacity"].default, 0.32)
+  assert.equal(properties["moriarty.prefillProgressFillOpacity"].minimum, 0)
+  assert.equal(properties["moriarty.prefillProgressFillOpacity"].maximum, 1)
 })
 
 test("later tool rounds preserve and emit prefill before fallback activity", () => 
@@ -164,11 +164,11 @@ test("one live operation status renders prefill and all fallback operations", ()
   assert.match(reasoning, /reasoningActiveBody/)
 
   const startup = source("src/index.ts")
-  assert.match(startup, /__TWINNY_BUILD_REVISION__/)
+  assert.match(startup, /__MORIARTY_BUILD_REVISION__/)
   assert.match(startup, /build=/)
   const build = source("scripts/build.mjs")
   assert.match(build, /gitRevision/)
-  assert.match(build, /__TWINNY_BUILD_REVISION__/)
+  assert.match(build, /__MORIARTY_BUILD_REVISION__/)
 })
 
 test("tool-call chunks are classified after reasoning and preparation is attached historically", () => 

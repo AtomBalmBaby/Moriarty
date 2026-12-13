@@ -39,13 +39,13 @@ const scratch = (prefix: string): string => fs.realpathSync(fs.mkdtempSync(path.
 const projectHome = (prefix: string): string => 
 {
   const home = scratch(prefix)
-  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
+  fs.mkdirSync(path.join(home, ".moriarty"), { recursive: true })
   return home
 }
 
 /** Reading a status or an inspection must not create a project database. */
 const noDatabase = (home: string): void =>
-  assert.deepEqual(fs.readdirSync(path.join(home, ".twinny")).filter((name) => name !== "config.json"), [], "the tool created no project database")
+  assert.deepEqual(fs.readdirSync(path.join(home, ".moriarty")).filter((name) => name !== "config.json"), [], "the tool created no project database")
 
 type RepositoryRef = { top: string; head: string | null; branch: string | null }
 type StatusReading = {
@@ -482,7 +482,7 @@ test("git inspect rejects outside-workspace repository", async () =>
 test("git status does not dump credentials", async () => 
 {
   const home = projectHome("git-dispatch-credentials-")
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { auth: { mode: "environment", env: { GIT_HTTP_EXTRA_HEADER: { env: "MORIARTY_GIT_HTTP_EXTRA_HEADER" } } } } }))
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { auth: { mode: "environment", env: { GIT_HTTP_EXTRA_HEADER: { env: "MORIARTY_GIT_HTTP_EXTRA_HEADER" } } } } }))
   process.env.MORIARTY_GIT_HTTP_EXTRA_HEADER = SECRET
   await withRepository({ "a.ts": "one\n" }, async ({ root }) => 
 {
@@ -494,7 +494,7 @@ test("git status does not dump credentials", async () =>
     assert.ok(!JSON.stringify(reading).includes(SECRET), "and what it holds is not in the reading")
     assert.ok(!result.output.includes(SECRET) && !result.summary.includes(SECRET) && !(result.rawOutput ?? "").includes(SECRET), "nor anywhere else the call returns")
     const invalid = projectHome("git-dispatch-invalid-config-")
-    fs.writeFileSync(path.join(invalid, ".twinny", "config.json"), JSON.stringify({ git: { auth: { mode: "wrong" } } }))
+    fs.writeFileSync(path.join(invalid, ".moriarty", "config.json"), JSON.stringify({ git: { auth: { mode: "wrong" } } }))
     const reported = statusOf(await toolsFor(root, { configSource: createGitConfigSource(invalid) }).run({ name: "git", args: { operation: "status" } }))
     assert.ok(reported.capabilities === undefined, "an invalid file reports itself instead of falling back on a preset")
     assert.match(reported.configProblem ?? "", /must be/, reported.configProblem)
@@ -748,14 +748,14 @@ test("the workflow preset decides what one call may do, and each request is answ
   }
   for (const [mode, want] of Object.entries(expected)) 
 {
-    fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode, plainCommit: mode === "commit-and-push" ? "commit-and-push" : "commit-only" } } }))
+    fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode, plainCommit: mode === "commit-and-push" ? "commit-and-push" : "commit-only" } } }))
     const decided = await decisionFor(home)
     assert.equal(decided.mode, mode, "the preset as the settings name it")
     assert.deepEqual(decided.approval, want === undefined ? {} : { commit: want.commit, push: want.push }, `${mode}: what the preset grants, said separately for each request`)
     assert.equal(decided.publishes, want!.publishes, `${mode}: what an ordinary commit request does`)
     assert.ok(decided.basis.includes(mode), `the basis names the preset that decided it: ${decided.basis}`)
   }
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-only" } } }))
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-only" } } }))
   assert.equal((await decisionFor(home)).publishes, false, "plain commit in commit-and-push with plainCommit=commit-only stays local")
   fs.rmSync(home, { recursive: true, force: true })
 })
@@ -763,12 +763,12 @@ test("the workflow preset decides what one call may do, and each request is answ
 test("the explicit restrictions win over any preset", async () => 
 {
   const home = projectHome("git-dispatch-restriction-")
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "autonomous", plainCommit: "commit-and-push" } } }))
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "autonomous", plainCommit: "commit-and-push" } } }))
   const noCommit = await decisionFor(home, { noCommit: true })
   assert.equal(noCommit.approval.commit, "denied", "no-commit wins over autonomous")
   assert.equal(noCommit.publishes, false, "a call that cannot commit cannot publish either")
   assert.ok(noCommit.basis.includes("the task says no commit"), noCommit.basis)
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" } } }))
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" } } }))
   const noPush = await decisionFor(home, { noPush: true })
   assert.equal(noPush.approval.push, "denied", "no-push wins over commit-and-push")
   assert.equal(noPush.publishes, false)
@@ -779,7 +779,7 @@ test("the explicit restrictions win over any preset", async () =>
 test("the requests one call is asked for come from the host's decision, not from its arguments", async () => 
 {
   const home = projectHome("git-dispatch-asked-")
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" } } }))
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" } } }))
   const reading = await createGitConfigSource(home).effective()
   assert.ok(reading.state === "effective", JSON.stringify(reading))
   const decided = decideGitCall(reading.reading, {}, {})
@@ -812,7 +812,7 @@ test("a status reading says which preset and which restriction decided it, throu
   const home = projectHome("git-dispatch-status-decision-")
   await withRepository({ "a.ts": "one\n" }, async ({ root }) => 
 {
-    fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "local-commits", plainCommit: "commit-and-push" } } }))
+    fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "local-commits", plainCommit: "commit-and-push" } } }))
     const tools = toolsFor(root, { configSource: createGitConfigSource(home), policy: { restrictions: { noPush: true } } })
     const reading = statusOf(await tools.run({ name: "git", args: { operation: "status" } }))
     assert.equal(reading.capabilities?.commit, "allowed", "the preset's permission for commit, said as a permission and not as an approval")
@@ -850,7 +850,7 @@ test("force, amend, rebase and reset are refused by native git, and the shell pa
 test("the settings status names where a value came from and never shows a credential value or the tagging opt-out", async () => 
 {
   const home = projectHome("git-dispatch-ui-")
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({
     git: {
       workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" },
       destination: { remote: "https://github.com/owner/repo", branch: "release", setUpstream: false },
@@ -874,7 +874,7 @@ test("the settings status names where a value came from and never shows a creden
   assert.ok(withLogin.remote.includes("[credential withheld]"), `the login is named as withheld, not as what it is: ${withLogin.remote}`)
   assert.ok(!("tagging" in shown), "the attribution opt-out is not part of what the settings show")
   const refused = projectHome("git-dispatch-ui-refused-")
-  fs.writeFileSync(path.join(refused, ".twinny", "config.json"), JSON.stringify({ git: { destination: { remote: "https://user:secretpassword@github.com/owner/repo" } } }))
+  fs.writeFileSync(path.join(refused, ".moriarty", "config.json"), JSON.stringify({ git: { destination: { remote: "https://user:secretpassword@github.com/owner/repo" } } }))
   const bad = await createGitConfigSource(refused).effective()
   assert.ok(bad.state === "invalid", JSON.stringify(bad))
   assert.ok(!bad.reason.includes("secretpassword"), `the report names the problem without echoing the file: ${bad.reason}`)
@@ -896,7 +896,7 @@ test("a profile selects the git tool by name and through the git group, and only
 test("a plain commit stays local when the settings say so, and no send is attempted for it", async () => 
 {
   const home = projectHome("git-dispatch-plain-commit-")
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-only" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-only" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
   await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => 
 {
     const source = createGitConfigSource(home)
@@ -945,7 +945,7 @@ test("a plain commit stays local when the settings say so, and no send is attemp
 test("manual approval asks for the commit and the send as two separate questions", async () => 
 {
   const home = projectHome("git-dispatch-separate-ask-")
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "manual-approval", plainCommit: "commit-and-push" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "manual-approval", plainCommit: "commit-and-push" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
   await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => 
 {
     const source = createGitConfigSource(home)

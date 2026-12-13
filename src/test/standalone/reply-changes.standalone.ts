@@ -21,7 +21,7 @@ import {
 
 const workspace = (files: Record<string, string | Buffer>) => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-changes-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-changes-"))
   for (const [file, content] of Object.entries(files)) 
 {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
@@ -153,7 +153,7 @@ test("undo puts each file back, and says which changed after the reply", async (
 
 test("the store keeps the newest replies, marks what was undone, and reads only its own ids", async () => 
 {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-change-store-"))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-change-store-"))
   const store = new ChangeStore(dir, 2)
   const root = workspace({ "a.ts": "x\n" })
   const ids: string[] = []
@@ -182,7 +182,7 @@ test("the store keeps the newest replies, marks what was undone, and reads only 
 
 test("acceptance persists, survives reload, and keeps accepted files out of undo all", async () => 
 {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-change-acceptance-"))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-change-acceptance-"))
   const store = new ChangeStore(dir)
   const root = workspace({ "a.ts": "before a\n", "b.ts": "before b\n" })
   const changes = new ReplyChanges(root)
@@ -211,7 +211,7 @@ test("acceptance persists, survives reload, and keeps accepted files out of undo
 
 test("historical conversation hydration replaces serialized views from the persisted record", () => 
 {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-change-hydration-"))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-change-hydration-"))
   const store = new ChangeStore(dir)
   const root = workspace({ "a.ts": "before\n" })
   const record = {
@@ -252,7 +252,7 @@ test("acceptance does not change working-tree or staged Git state", async () =>
   const record = (await changes.record())!
   const stagedBefore = git("diff", "--cached", "--binary")
   const workBefore = git("diff", "--binary")
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-change-git-"))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-change-git-"))
   const store = new ChangeStore(dir)
   store.save(record)
   store.markAccepted(record.id)

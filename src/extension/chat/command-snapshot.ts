@@ -69,7 +69,7 @@ export const snapshotTree = async (cwd: string): Promise<TreeSnapshot | undefine
 {
   const repository = await repositoryOf(cwd)
   if (!repository) return undefined
-  const index = path.join(os.tmpdir(), `twinny-index-${randomUUID()}`)
+  const index = path.join(os.tmpdir(), `moriarty-index-${randomUUID()}`)
   try 
 {
     // A copy of the real index: its file stats spare git rehashing what did not change.

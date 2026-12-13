@@ -18,7 +18,7 @@ const row = (file: string, content: string, seed: number, part = 0, startLine = 
 
 const withDb = async (run: (db: EmbeddingDatabase) => Promise<void>) => 
 {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-db-"))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-db-"))
   const db = new EmbeddingDatabase(dir)
   try 
 {
@@ -36,7 +36,7 @@ suite("Embeddings: database", () =>
   test("keyword search builds the missing index instead of failing", async function () 
 {
     this.timeout(30000)
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-db-"))
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-db-"))
     const db = new EmbeddingDatabase(dir)
     try 
 {

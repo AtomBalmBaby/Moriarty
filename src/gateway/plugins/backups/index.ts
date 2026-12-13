@@ -3,7 +3,7 @@
  * miss (configuration, keys, licence, invites, plugins and their files,
  * usage; recordings if asked) to a directory or an S3-compatible bucket,
  * optionally encrypted, with the last N kept. Restoring is a CLI job
- * done with the server stopped: `twinny-server backup restore <archive>`.
+ * done with the server stopped: `moriarty-server backup restore <archive>`.
  *
  *   GET    api/                  → settings (no secrets), last run, next run, archives at the destination
  *   PUT    api/settings          → destination, time, retention, encryption
@@ -94,7 +94,7 @@ export interface Destination {
 
 const createdAtOf = (name: string): string => 
 {
-  const match = /^twinny-backup-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/.exec(name)
+  const match = /^moriarty-backup-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/.exec(name)
   return match ? `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}Z` : ""
 }
 
@@ -470,8 +470,8 @@ export class BackupsPlugin implements PluginInstance
     if (route === "check" && method === "POST") 
 {
       const destination = destinationFor(this._settings, this._context.fetch)
-      const probe = `twinny-backup-probe-${this._context.now()}.txt`
-      await destination.put(probe, Buffer.from("twinny-server can write here.\n"))
+      const probe = `moriarty-backup-probe-${this._context.now()}.txt`
+      await destination.put(probe, Buffer.from("moriarty-server can write here.\n"))
       await destination.delete(probe)
       await this.refreshArchives()
       return json({ ok: true, destination: destination.describe(), archives: this._archives })
@@ -482,7 +482,7 @@ export class BackupsPlugin implements PluginInstance
       return json({ run, ...this.overview() }, run.ok ? 200 : 502)
     }
     if (route === "archives" && method === "GET") return json({ archives: await this.refreshArchives(), error: this._archivesError })
-    const one = /^archives\/(twinny-backup-[0-9-]+\.tar\.gz(?:\.enc)?)$/.exec(route)
+    const one = /^archives\/(moriarty-backup-[0-9-]+\.tar\.gz(?:\.enc)?)$/.exec(route)
     if (one && method === "DELETE") 
 {
       const destination = destinationFor(this._settings, this._context.fetch)

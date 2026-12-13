@@ -1,14 +1,14 @@
 /**
- * The one place the rest of twinny meets P2P.
+ * The one place the rest of moriarty meets P2P.
  *
- * A `twinny-p2p` provider is stored without an address. At request time the
+ * A `moriarty-p2p` provider is stored without an address. At request time the
  * central provider getters pass it through here, which points it at the
  * local gateway for its device. Chat, FIM, embeddings, probes, and anything
  * written later see an ordinary HTTP provider.
  */
 
 import { API_PROVIDERS } from "../../common/constants"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 
 import type { P2pGateway } from "./gateway"
 
@@ -31,16 +31,16 @@ const ROUTE_FOR_TYPE: Record<string, string> = {
  * gateway. Empty for anything but a P2P provider, so callers can prepend it
  * blindly. The per-type route in `apiPath` is for inference, not listing.
  */
-export const p2pListingBase = (provider: TwinnyProvider): string =>
-  provider.provider === API_PROVIDERS.TwinnyP2P
+export const p2pListingBase = (provider: MoriartyProvider): string =>
+  provider.provider === API_PROVIDERS.MoriartyP2P
     ? gateway?.addressFor(provider.deviceId || "")?.basePath || ""
     : ""
 
-export const resolveProviderEndpoint = <T extends TwinnyProvider | undefined>(
+export const resolveProviderEndpoint = <T extends MoriartyProvider | undefined>(
   provider: T
 ): T => 
 {
-  if (!provider || provider.provider !== API_PROVIDERS.TwinnyP2P) return provider
+  if (!provider || provider.provider !== API_PROVIDERS.MoriartyP2P) return provider
   const deviceId = provider.deviceId || ""
   const address = gateway?.addressFor(deviceId)
   if (!address) 

@@ -138,7 +138,7 @@ export const PlanPage = ({ plan, onInstall, onRemove, onNavigate }: PlanPageProp
       <section className="panel">
         <div className="section-heading">
           <h2>{hasLicense ? "Replace the licence" : "Install a licence"}</h2>
-          <span className="muted">One token, signed by Twinny</span>
+          <span className="muted">One token, signed by Moriarty</span>
         </div>
         <form
           className="newkey"

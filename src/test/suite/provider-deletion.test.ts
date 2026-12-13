@@ -4,7 +4,7 @@ import * as vscode from "vscode"
 import { INFERENCE_PROVIDERS_STORAGE_KEY } from "../../common/constants"
 import { API_PROVIDERS } from "../../common/constants/providers"
 import { reconcileSelectedModel } from "../../common/provider-validation"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { ProviderStore } from "../../extension/providers/store"
 
 class MemoryMemento implements vscode.Memento
@@ -29,7 +29,7 @@ class MemoryMemento implements vscode.Memento
 
 const contextFor = (): vscode.ExtensionContext => ({
   globalState: new MemoryMemento(),
-  globalStorageUri: vscode.Uri.file("/tmp/twinny-provider-deletion-test"),
+  globalStorageUri: vscode.Uri.file("/tmp/moriarty-provider-deletion-test"),
   subscriptions: []
 } as unknown as vscode.ExtensionContext)
 
@@ -69,7 +69,7 @@ suite("Provider deletion persistence", () =>
   test("deleted ChatGPT Plan stays deleted through reload and unrelated providers survive", async () =>
 {
     const context = contextFor()
-    const plan: TwinnyProvider = {
+    const plan: MoriartyProvider = {
       id: "plan-1",
       label: "ChatGPT Plan",
       modelName: "gpt-5",
@@ -80,7 +80,7 @@ suite("Provider deletion persistence", () =>
       apiPath: "",
       apiProtocol: "https"
     }
-    const ollama: TwinnyProvider = {
+    const ollama: MoriartyProvider = {
       id: "ollama-1",
       label: "Ollama",
       modelName: "llama",
@@ -111,7 +111,7 @@ suite("Provider deletion persistence", () =>
   test("automatic discovery cannot recreate a deleted provider but manual re-add can", async () =>
 {
     const context = contextFor()
-    const deleted: TwinnyProvider = {
+    const deleted: MoriartyProvider = {
       id: "old-ollama",
       label: "Ollama",
       modelName: "llama",
@@ -128,7 +128,7 @@ suite("Provider deletion persistence", () =>
     await store.saveProviders({ [deleted.id]: deleted })
     await store.rememberDeleted(deleted)
 
-    const rediscovered: TwinnyProvider = {
+    const rediscovered: MoriartyProvider = {
       ...deleted,
       id: "new-discovery-id",
       label: "Ollama discovered again"
@@ -145,7 +145,7 @@ suite("Provider deletion persistence", () =>
   test("missing provider and pending model discovery preserve the explicit selection", async () =>
   {
     const context = contextFor()
-    const copilot: TwinnyProvider = {
+    const copilot: MoriartyProvider = {
       id: "copilot-1",
       label: "Copilot",
       modelName: "copilot-selected-model",
@@ -170,7 +170,7 @@ suite("Provider deletion persistence", () =>
     const contextB = contextFor()
     const first = new ProviderStore(contextA)
     const second = new ProviderStore(contextB)
-    const copilot: TwinnyProvider = {
+    const copilot: MoriartyProvider = {
       id: "copilot-a",
       label: "Copilot",
       modelName: "copilot-model",
@@ -181,7 +181,7 @@ suite("Provider deletion persistence", () =>
       apiPath: "",
       apiProtocol: "https"
     }
-    const ollama: TwinnyProvider = {
+    const ollama: MoriartyProvider = {
       id: "ollama-b",
       label: "Ollama",
       modelName: "ollama-model",
@@ -205,7 +205,7 @@ suite("Provider deletion persistence", () =>
   test("an active operation binding is not migrated by later provider discovery", async () =>
   {
     const context = contextFor()
-    const copilot: TwinnyProvider = {
+    const copilot: MoriartyProvider = {
       id: "operation-copilot",
       label: "Copilot",
       modelName: "operation-model",
@@ -216,7 +216,7 @@ suite("Provider deletion persistence", () =>
       apiPath: "",
       apiProtocol: "https"
     }
-    const jarvis: TwinnyProvider = {
+    const jarvis: MoriartyProvider = {
       id: "jarvis-discovered",
       label: "Jarvis",
       modelName: "jarvis-model",
@@ -243,7 +243,7 @@ suite("Provider deletion persistence", () =>
   test("re-addition reconciles provider configuration but preserves the model binding", async () =>
   {
     const context = contextFor()
-    const copilot: TwinnyProvider = {
+    const copilot: MoriartyProvider = {
       id: "copilot-readded",
       label: "Old Copilot label",
       modelName: "selected-model",
@@ -275,7 +275,7 @@ suite("Provider deletion persistence", () =>
     const store = new ProviderStore(context)
     await store.saveProviders({})
     assert.deepStrictEqual(
-      context.globalState.get<Record<string, TwinnyProvider>>(INFERENCE_PROVIDERS_STORAGE_KEY),
+      context.globalState.get<Record<string, MoriartyProvider>>(INFERENCE_PROVIDERS_STORAGE_KEY),
       {}
     )
   })

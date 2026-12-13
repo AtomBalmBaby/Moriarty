@@ -1,5 +1,5 @@
 /**
- * A Twinny node: the thing that runs next to Ollama on the GPU machine.
+ * A Moriarty node: the thing that runs next to Ollama on the GPU machine.
  *
  * It listens on its own DHT key. The firewall turns away every key
  * that is not in the trust store unless a pairing window is open, and even
@@ -28,7 +28,7 @@ import { PeerDht, PeerServer, PeerStream } from "../p2p/types"
 import { OllamaProxy } from "./ollama"
 import { TrustStore } from "./peers"
 
-export interface TwinnyNodeOptions {
+export interface MoriartyNodeOptions {
   seed: Buffer
   name: string
   ollamaUrl: string
@@ -64,7 +64,7 @@ interface PeerState {
 const DEFAULT_MAX_IN_FLIGHT = 4
 const DEFAULT_PAIRING_IDLE_MS = 60_000
 
-export class TwinnyNode extends EventEmitter 
+export class MoriartyNode extends EventEmitter 
 {
   public readonly publicKey: Buffer
   public readonly publicKeyHex: string
@@ -75,7 +75,7 @@ export class TwinnyNode extends EventEmitter
   private _pairing?: PairingWindow
   private _pairingTimer?: ReturnType<typeof setTimeout>
 
-  constructor(private readonly _options: TwinnyNodeOptions) 
+  constructor(private readonly _options: MoriartyNodeOptions) 
 {
     super()
     this.publicKey = keyPairFromSeed(_options.seed).publicKey
@@ -327,12 +327,12 @@ export class TwinnyNode extends EventEmitter
       return
     }
 
-    this.trust.add(hex, name || "Twinny device")
+    this.trust.add(hex, name || "Moriarty device")
     state.trusted = true
     if (state.idleTimer) clearTimeout(state.idleTimer)
     state.idleTimer = undefined
     this.reply(state, { id, type: "paired", node: this.info() })
-    this.emit(NODE_EVENT.paired, { publicKey: hex, name: name || "Twinny device" })
+    this.emit(NODE_EVENT.paired, { publicKey: hex, name: name || "Moriarty device" })
     this.closePairing()
   }
 

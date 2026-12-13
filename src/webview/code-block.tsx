@@ -112,14 +112,14 @@ export const CodeBlock = (props: CodeBlockProps) =>
     window.setTimeout(() => setCopied(false), COPIED_MS)
   }
 
-  const handleApply = () => emit(EVENT_NAME.twinnyAcceptSolution, code)
+  const handleApply = () => emit(EVENT_NAME.moriartyAcceptSolution, code)
 
   const handleNewDocument = () =>
-    emit(EVENT_NAME.twinnyNewDocument, { content: code, language: lang })
+    emit(EVENT_NAME.moriartyNewDocument, { content: code, language: lang })
 
-  const handleTerminal = () => emit(EVENT_NAME.twinnyRunInTerminal, code)
+  const handleTerminal = () => emit(EVENT_NAME.moriartyRunInTerminal, code)
 
-  const handleInsert = () => emit(EVENT_NAME.twinnyInsertAtCursor, code)
+  const handleInsert = () => emit(EVENT_NAME.moriartyInsertAtCursor, code)
 
   // A fence with nothing in it (a model's stray ``` pair, a stream cut
   // mid-block) is an empty box with buttons that do nothing.

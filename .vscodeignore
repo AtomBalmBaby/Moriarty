@@ -16,7 +16,7 @@ deploy
 packages/**
 target
 .vscode-test.json
-twinny/**
+moriarty/**
 test-results/**
 benchmark-results/**
 .maxential/**
@@ -33,14 +33,15 @@ CUSTOM_AGENT_PROFILES.md
 INTENT.md
 MCP_STREAMABLE_HTTP.md
 MORIARTY_TODO_FEEDBACK_ARCHITECTURE_NATIVE_SQLITE.md
-TWINNY_EVIDENCE_MANIFESTO.md
-Twinny_Custom_Agents_Spec.md
+MORIARTY_EVIDENCE_MANIFESTO.md
+Moriarty_Custom_Agents_Spec.md
 
 # Never in the extension: local state, editor-side tooling, compiled tests, packages.
 .claude/**
+.moriarty/**
 .twinny/**
 .vscode-test.js
-twinny.gateway.json
+moriarty.gateway.json
 out/test/**
 *.vsix
 *.tgz

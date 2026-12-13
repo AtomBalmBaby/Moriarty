@@ -147,7 +147,7 @@ const FileLink = ({ path, line, endLine, label }: FileLinkProps) => (
     className={styles.fileLink}
     title={line !== undefined ? `${path}:${line}` : path}
     onClick={() =>
-      emit(EVENT_NAME.twinnyOpenFile, {
+      emit(EVENT_NAME.moriartyOpenFile, {
         path,
         ...(line !== undefined ? { startLine: line - 1, endLine: (endLine ?? line) - 1 } : {})
       })

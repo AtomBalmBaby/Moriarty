@@ -60,7 +60,7 @@ const readerOf = (values: Record<string, unknown>) => <T,>(key: string, fallback
 
 const workspace = (files: Record<string, string>) => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-stage8-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-stage8-"))
   for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(root, file), content)
   return root
 }

@@ -73,13 +73,13 @@ export const toPosixPath = (value: string): string =>
 }
 
 /**
- * The home for a database file: a database inside `.twinny/` belongs to the
+ * The home for a database file: a database inside `.moriarty/` belongs to the
  * folder that holds that folder, otherwise to its own directory.
  */
 export const homePathOfDatabase = (databasePath: string): string => 
 {
   const directory = path.posix.dirname(toPosixPath(databasePath))
-  return path.posix.basename(directory) === ".twinny" ? path.posix.dirname(directory) : directory
+  return path.posix.basename(directory) === ".moriarty" ? path.posix.dirname(directory) : directory
 }
 
 /** Whole-segment containment, so /p2/x is not under /p. */

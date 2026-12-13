@@ -51,7 +51,7 @@ const EventPicker = ({ kinds, value, onChange, disabled }: { kinds: PluginEventK
 
 export const NotifyPanel = ({ host, apiKey }: { host: NotifyHostId; apiKey: string }) => 
 {
-  const base = `/twinny/v1/admin/plugins/${host}/api`
+  const base = `/moriarty/v1/admin/plugins/${host}/api`
   const name = NAMES[host]
   const [overview, setOverview] = useState<Overview | null>(null)
   const [error, setError] = useState<string | undefined>()

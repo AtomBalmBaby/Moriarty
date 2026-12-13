@@ -14,9 +14,9 @@ import {
   usesEndpoint,
   validateProvider
 } from "../../common/provider-validation"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 
-const ollamaChat: TwinnyProvider = {
+const ollamaChat: MoriartyProvider = {
   id: "1",
   label: "Ollama",
   modelName: "codellama:7b-instruct",
@@ -435,7 +435,7 @@ suite("Provider validation", () =>
       id: "",
       label: "Home RTX",
       modelName: "qwen3:30b",
-      provider: API_PROVIDERS.TwinnyP2P,
+      provider: API_PROVIDERS.MoriartyP2P,
       type: "chat",
       deviceId: device.toUpperCase()
     }
@@ -466,8 +466,8 @@ suite("Provider validation", () =>
 
     test("has no configurable endpoint but does use one", () => 
 {
-      assert.strictEqual(hasConfigurableEndpoint(API_PROVIDERS.TwinnyP2P, "chat"), false)
-      assert.strictEqual(usesEndpoint(API_PROVIDERS.TwinnyP2P, "chat"), true)
+      assert.strictEqual(hasConfigurableEndpoint(API_PROVIDERS.MoriartyP2P, "chat"), false)
+      assert.strictEqual(usesEndpoint(API_PROVIDERS.MoriartyP2P, "chat"), true)
       assert.strictEqual(describeProviderEndpoint(normalizeProvider(p2p)), "")
       assert.strictEqual(summarizeProvider(normalizeProvider(p2p)), "qwen3:30b · P2P device")
     })

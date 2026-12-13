@@ -52,7 +52,7 @@ const machineName = (): string =>
 /** The Ollama from settings, as the default thing to share. */
 const configuredOllama = (): TeamShareBackend => 
 {
-  const config = workspace.getConfiguration("twinny")
+  const config = workspace.getConfiguration("moriarty")
   const hostname = config.get<string>("ollamaHostname") || "localhost"
   return {
     provider: API_PROVIDERS.Ollama,
@@ -65,7 +65,7 @@ const configuredOllama = (): TeamShareBackend =>
 
 const configuredSlots = (): number => 
 {
-  const slots = workspace.getConfiguration("twinny").get<number>("teamShareSlots")
+  const slots = workspace.getConfiguration("moriarty").get<number>("teamShareSlots")
   return Number.isInteger(slots) && slots! >= 1 && slots! <= 8 ? slots! : 2
 }
 

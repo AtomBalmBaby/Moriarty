@@ -16,7 +16,7 @@ import { parseGatewayConfig, readGatewaySecrets } from "../../gateway/config"
 import { hashSecret, KeyStore } from "../../gateway/keys"
 import { dayOf, parseSince, summarizeUsage, UsageRecorder } from "../../gateway/usage"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-keys-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-keys-test-"))
 
 suite("Gateway access keys", () => 
 {
@@ -86,7 +86,7 @@ suite("Gateway access keys", () =>
     fs.writeFileSync(file, "{ nope")
     assert.throws(() => KeyStore.open(file), /not valid JSON/)
     fs.writeFileSync(file, JSON.stringify({ version: 2, keys: [] }))
-    assert.throws(() => KeyStore.open(file), /not a twinny-server keys file/)
+    assert.throws(() => KeyStore.open(file), /not a moriarty-server keys file/)
   })
 
   test("the shared token is optional once keys exist, and can be retired", () => 
@@ -98,11 +98,11 @@ suite("Gateway access keys", () =>
     const config = parseGatewayConfig(base, ["ollama"])
     assert.throws(() => readGatewaySecrets(config, {}, 0), /keys create/)
     assert.deepStrictEqual(readGatewaySecrets(config, {}, 1), { providerKeys: {} })
-    assert.strictEqual(readGatewaySecrets(config, { TWINNY_GATEWAY_TOKEN: "t" }, 1).token, "t")
+    assert.strictEqual(readGatewaySecrets(config, { MORIARTY_GATEWAY_TOKEN: "t" }, 1).token, "t")
 
     const retired = parseGatewayConfig({ ...base, auth: { tokenEnv: null } }, ["ollama"])
     assert.strictEqual(retired.auth.tokenEnv, null)
-    assert.strictEqual(readGatewaySecrets(retired, { TWINNY_GATEWAY_TOKEN: "t" }, 1).token, undefined)
+    assert.strictEqual(readGatewaySecrets(retired, { MORIARTY_GATEWAY_TOKEN: "t" }, 1).token, undefined)
     assert.throws(() => readGatewaySecrets(retired, {}, 0), /no active keys/)
 
     const custom = parseGatewayConfig(

@@ -23,7 +23,7 @@ export const useWorkspaceSearch = () =>
   const [report, setReport] = useState<WorkspaceSearchReport | undefined>()
   const reportRef = useRef<WorkspaceSearchReport | undefined>()
 
-  useServerEvent(EVENT_NAME.twinnyWorkspaceSearch, (incoming) => 
+  useServerEvent(EVENT_NAME.moriartyWorkspaceSearch, (incoming) => 
 {
     reportRef.current = incoming
     setReport(incoming)

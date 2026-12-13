@@ -13,8 +13,8 @@ import { ReplyChangesView } from "../../common/types"
 
 import { ChangeStore, planUndo, viewOf } from "./reply-changes"
 
-/** `twinny-before:/src/a.ts?<id>`: a file as it was before reply `<id>` changed it. */
-export const BEFORE_SCHEME = "twinny-before"
+/** `moriarty-before:/src/a.ts?<id>`: a file as it was before reply `<id>` changed it. */
+export const BEFORE_SCHEME = "moriarty-before"
 
 /** The store the read-only views read from; every chat in a window shares one. */
 let current: ChangeStore | undefined
@@ -56,7 +56,7 @@ export class ReplyChangesEditor
     const change = record?.files.find((f) => f.path === file)
     if (!record || !change) 
 {
-      void window.showInformationMessage("twinny no longer keeps what this reply changed.")
+      void window.showInformationMessage("moriarty no longer keeps what this reply changed.")
       return
     }
     const absolute = Uri.file(path.join(record.root, ...file.split("/")))
@@ -75,7 +75,7 @@ export class ReplyChangesEditor
   accept(id: string, paths?: string[]): UndoAnswer 
 {
     const record = this._store.load(id)
-    if (!record) return { error: "twinny no longer keeps what this reply changed." }
+    if (!record) return { error: "moriarty no longer keeps what this reply changed." }
     const updated = this._store.markAccepted(id, paths)
     return { view: updated ? viewOf(updated) : undefined }
   }
@@ -88,7 +88,7 @@ export class ReplyChangesEditor
   async undo(id: string, paths?: string[]): Promise<UndoAnswer> 
 {
     const record = this._store.load(id)
-    if (!record) return { error: "twinny no longer keeps what this reply changed, so it cannot be undone from here." }
+    if (!record) return { error: "moriarty no longer keeps what this reply changed, so it cannot be undone from here." }
     const steps = await planUndo(record, paths, this._open)
     if (!steps.length) return { view: viewOf(record) }
 

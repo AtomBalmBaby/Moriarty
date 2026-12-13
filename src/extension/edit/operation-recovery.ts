@@ -128,7 +128,7 @@ export class EditOperationRecoveryHost
     const operations = await this.list(scope)
     if (!operations.length) 
 {
-      await vscode.window.showInformationMessage("Twinny: no unresolved edit operations are recorded.")
+      await vscode.window.showInformationMessage("Moriarty: no unresolved edit operations are recorded.")
       return
     }
     const picked = await vscode.window.showQuickPick(operations.map((operation) => 
@@ -144,7 +144,7 @@ export class EditOperationRecoveryHost
         detail: `${operation.detail || "No reconciliation detail."}\nPre ${operation.preDigest}\nPost ${operation.postDigest}`,
         operation
       }
-    }), { title: "Twinny unresolved edit operations", placeHolder: "Select an operation to inspect" })
+    }), { title: "Moriarty unresolved edit operations", placeHolder: "Select an operation to inspect" })
     if (!picked) return
     const action = await vscode.window.showQuickPick([
       { label: "$(refresh) Attempt verified reconciliation", detail: "Only settle from actual pre/post evidence or preserve divergence.", action: "reconcile" },

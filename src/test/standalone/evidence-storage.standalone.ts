@@ -231,7 +231,7 @@ test("invalid UTF-8 and binary bytes round-trip losslessly, or are recorded as e
     assert.equal(storedBytesOf(project.databasePath, stream.blobId!).equals(raw), true, "the bytes come back exactly as they arrived")
 
     const secret = Buffer.from("apiKey: \"sk-ant-abcdefghijklmnopqrstuvwx\",", "utf8")
-    const config = path.join(project.root, ".twinny", "config.json")
+    const config = path.join(project.root, ".moriarty", "config.json")
     fs.writeFileSync(config, JSON.stringify({ evidence: { storage: { redactionMode: "exclude_raw_secrets" } } }))
     const excluded = await project.store.record(capturedOf("secret-excluded", [{ stream: "stdout", bytes: secret }]), { projectId: project.projectId })
     const excludedStream = excluded.streams[0]
@@ -248,7 +248,7 @@ test("a result larger than maxBlobBytes is recorded incomplete with the exact co
 {
   await withProject("stage1-blob-cap-", async (project) => 
 {
-    fs.writeFileSync(path.join(project.root, ".twinny", "config.json"), JSON.stringify({ evidence: { storage: { maxBlobBytes: 1_000 } } }))
+    fs.writeFileSync(path.join(project.root, ".moriarty", "config.json"), JSON.stringify({ evidence: { storage: { maxBlobBytes: 1_000 } } }))
     const big = Buffer.from("x".repeat(2_400), "utf8")
     const outcome = await project.store.record(capturedOf("over-blob-cap", [{ stream: "stdout", bytes: big }]), { projectId: project.projectId })
     const stream = outcome.streams[0]
@@ -269,7 +269,7 @@ test("project storage exhaustion is visible: a capped write reports partial, and
 {
   await withProject("stage1-project-cap-", async (project) => 
 {
-    const config = path.join(project.root, ".twinny", "config.json")
+    const config = path.join(project.root, ".moriarty", "config.json")
     fs.writeFileSync(config, JSON.stringify({ evidence: { storage: { maxProjectBytes: 400, maxBlobBytes: 10_000 } } }))
     const first = Buffer.from("a".repeat(600), "utf8")
     const capped = await project.store.record(capturedOf("capped-write", [{ stream: "stdout", bytes: first }]), { projectId: project.projectId })
@@ -298,7 +298,7 @@ test("project config cache identity tracks content through rapid rewrites, repla
 {
   await withProject("stage1-config-cache-", async (project) => 
 {
-    const config = path.join(project.root, ".twinny", "config.json")
+    const config = path.join(project.root, ".moriarty", "config.json")
     fs.rmSync(config, { force: true })
     const source = createDocumentSource(project.root)
     const absent = await source.effective()
@@ -329,7 +329,7 @@ test("project config cache identity tracks content through rapid rewrites, repla
     const malformed = await source.effective()
     assert.equal(malformed.state, "invalid")
 
-    const replacement = path.join(project.root, ".twinny", "config.replacement")
+    const replacement = path.join(project.root, ".moriarty", "config.replacement")
     fs.writeFileSync(replacement, JSON.stringify({ evidence: { storage: { maxProjectBytes: 16384 } } }))
     fs.renameSync(replacement, config)
     fs.utimesSync(config, fixed, fixed)
@@ -354,7 +354,7 @@ test("project config.json defaults, overrides, reload, invalid JSON, invalid val
 {
   await withProject("stage1-config-", async (project) => 
 {
-    const config = path.join(project.root, ".twinny", "config.json")
+    const config = path.join(project.root, ".moriarty", "config.json")
     const defaults = await readEvidenceStoragePolicy(project.root)
     assert.equal(defaults.state, "effective")
     if (defaults.state === "effective") 
@@ -523,7 +523,7 @@ test("registered provider credentials are excluded under presentation-only polic
 {
     const credential = "provider-live-token-AbCdEfGh123456789"
     registerProviderCredential(credential)
-    const config = path.join(project.root, ".twinny", "config.json")
+    const config = path.join(project.root, ".moriarty", "config.json")
     fs.writeFileSync(config, JSON.stringify({ evidence: { storage: { redactionMode: "presentation_only" } } }))
     const outcome = await project.store.record(
       capturedOf("provider-credential", [{ stream: "stdout", bytes: Buffer.from(`Authorization: Bearer ${credential}`, "utf8") }]),
@@ -591,7 +591,7 @@ test("a storage write failure is reported as storage_error, never as a successfu
 {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "stage1-write-fault-"))
   const root = path.join(directory, "project")
-  fs.mkdirSync(path.join(root, ".twinny"), { recursive: true })
+  fs.mkdirSync(path.join(root, ".moriarty"), { recursive: true })
   const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
   const blocked = path.join(directory, "byte-folder-is-a-file")
   fs.writeFileSync(blocked, "this path is a file, not the byte folder")

@@ -32,7 +32,7 @@ import { RemoteInferenceProvider } from "../../protocol/client"
 
 import { generateSigningKeys, issueLicense } from "./support/sign-license"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-plugins-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-plugins-test-"))
 
 const request = (
   target: string,
@@ -365,32 +365,32 @@ suite("Plugin store", function ()
 
   test("the bundled plugins are listed, off; a developer sees only what is shared with them", async () => 
 {
-    const listed = await request(`${url}/twinny/v1/admin/plugins`, "GET", admin)
+    const listed = await request(`${url}/moriarty/v1/admin/plugins`, "GET", admin)
     assert.strictEqual(listed.status, 200)
     const ids = (listed.body.plugins as Array<{ id: string; enabled: boolean }>).map((plugin) => `${plugin.id}:${plugin.enabled}`)
     assert.deepStrictEqual(ids, ["github:false", "gitlab:false", "gitea:false", "bitbucket:false", "slack:false", "discord:false", "teams:false", "oidc:false", "context:false", "backups:false"])
     const shareable = (listed.body.plugins as Array<{ id: string; shareable: boolean }>).filter((plugin) => plugin.shareable).map((plugin) => plugin.id)
     assert.deepStrictEqual(shareable, ["github", "gitlab", "gitea", "bitbucket"], "the forges can be shared; notifiers, sign-in, context and backups cannot")
-    const mine = await request(`${url}/twinny/v1/admin/plugins`, "GET", dev)
+    const mine = await request(`${url}/moriarty/v1/admin/plugins`, "GET", dev)
     assert.strictEqual(mine.status, 200)
     assert.deepStrictEqual(mine.body.plugins, [])
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/github/enable`, "POST", dev)).status, 403)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/plugins/github/enable`, "POST", dev)).status, 403)
   })
 
   test("a plugin's routes answer 409 while it is off, and its store entry survives a restart", async () => 
 {
-    const off = await request(`${url}/twinny/v1/admin/plugins/gitlab/api/`, "GET", admin)
+    const off = await request(`${url}/moriarty/v1/admin/plugins/gitlab/api/`, "GET", admin)
     assert.strictEqual(off.status, 409)
     assert.match(message(off), /switched off/)
 
-    const on = await request(`${url}/twinny/v1/admin/plugins/gitlab/enable`, "POST", admin)
+    const on = await request(`${url}/moriarty/v1/admin/plugins/gitlab/enable`, "POST", admin)
     assert.strictEqual(on.status, 200)
     assert.deepStrictEqual((on.body.plugin as { enabled: boolean }).enabled, true)
     assert.ok(plugins.instance("gitlab"))
     assert.deepStrictEqual(PluginStore.open(pluginsFileFor(path.join(dir, "keys.json"))).enabled(), ["gitlab"])
     assert.ok(fs.existsSync(path.join(dir, "plugins", "gitlab")), "the plugin got a directory")
 
-    const listing = await request(`${url}/twinny/v1/admin/plugins/gitlab/api/`, "GET", admin)
+    const listing = await request(`${url}/moriarty/v1/admin/plugins/gitlab/api/`, "GET", admin)
     assert.strictEqual(listing.status, 200)
     assert.deepStrictEqual(listing.body.repos, [])
     assert.strictEqual(listing.body.appAuth, false)
@@ -402,7 +402,7 @@ suite("Plugin store", function ()
     assert.strictEqual(again.instance("github"), undefined)
     await again.stop()
 
-    const offAgain = await request(`${url}/twinny/v1/admin/plugins/gitlab/disable`, "POST", admin)
+    const offAgain = await request(`${url}/moriarty/v1/admin/plugins/gitlab/disable`, "POST", admin)
     assert.strictEqual(offAgain.status, 200)
     assert.strictEqual(plugins.instance("gitlab"), undefined)
     assert.deepStrictEqual(PluginStore.open(pluginsFileFor(path.join(dir, "keys.json"))).enabled(), [])
@@ -410,9 +410,9 @@ suite("Plugin store", function ()
 
   test("unknown plugins and wrong methods are refused", async () => 
 {
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/nope/enable`, "POST", admin)).status, 404)
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/github/enable`, "GET", admin)).status, 405)
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/github`, "GET", admin)).status, 404)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/plugins/nope/enable`, "POST", admin)).status, 404)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/plugins/github/enable`, "GET", admin)).status, 405)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/plugins/github`, "GET", admin)).status, 404)
   })
 })
 
@@ -449,34 +449,34 @@ suite("Plugins and the licence", function ()
     const url = (await server.start()).url
     try 
 {
-      const listed = await request(`${url}/twinny/v1/admin/plugins`, "GET", admin)
+      const listed = await request(`${url}/moriarty/v1/admin/plugins`, "GET", admin)
       assert.strictEqual(listed.body.licensed, false)
-      const refused = await request(`${url}/twinny/v1/admin/plugins/gitlab/enable`, "POST", admin)
+      const refused = await request(`${url}/moriarty/v1/admin/plugins/gitlab/enable`, "POST", admin)
       assert.strictEqual(refused.status, 403)
       assert.match(message(refused), /licence with the plugins feature/)
 
       const token = issueLicense({ org: "Acme", seats: 10, features: ["plugins"] }, signing.privateKeyPem).token
-      assert.strictEqual((await request(`${url}/twinny/v1/admin/license`, "PUT", admin, { token })).status, 200)
-      assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/gitlab/enable`, "POST", admin)).status, 200)
-      assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/gitlab/api/`, "GET", admin)).status, 200)
-      assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins`, "GET", admin)).body.licensed, true)
+      assert.strictEqual((await request(`${url}/moriarty/v1/admin/license`, "PUT", admin, { token })).status, 200)
+      assert.strictEqual((await request(`${url}/moriarty/v1/admin/plugins/gitlab/enable`, "POST", admin)).status, 200)
+      assert.strictEqual((await request(`${url}/moriarty/v1/admin/plugins/gitlab/api/`, "GET", admin)).status, 200)
+      assert.strictEqual((await request(`${url}/moriarty/v1/admin/plugins`, "GET", admin)).body.licensed, true)
 
       // The licence goes: the plugin stops and its routes refuse, but its switch is kept.
-      assert.strictEqual((await request(`${url}/twinny/v1/admin/license`, "DELETE", admin)).status, 200)
+      assert.strictEqual((await request(`${url}/moriarty/v1/admin/license`, "DELETE", admin)).status, 200)
       assert.strictEqual(plugins.instance("gitlab"), undefined)
-      const off = await request(`${url}/twinny/v1/admin/plugins/gitlab/api/`, "GET", admin)
+      const off = await request(`${url}/moriarty/v1/admin/plugins/gitlab/api/`, "GET", admin)
       assert.strictEqual(off.status, 403)
       assert.deepStrictEqual(PluginStore.open(pluginsFileFor(config.auth.keysFile)).enabled(), ["gitlab"])
-      const stillListed = (await request(`${url}/twinny/v1/admin/plugins`, "GET", admin)).body.plugins as Array<{ id: string; enabled: boolean }>
+      const stillListed = (await request(`${url}/moriarty/v1/admin/plugins`, "GET", admin)).body.plugins as Array<{ id: string; enabled: boolean }>
       assert.strictEqual(stillListed.find((plugin) => plugin.id === "gitlab")?.enabled, false)
 
       // A licence without the feature is not enough; one with it brings the plugin straight back.
       const seatsOnly = issueLicense({ org: "Acme", seats: 10, features: ["policy"] }, signing.privateKeyPem).token
-      await request(`${url}/twinny/v1/admin/license`, "PUT", admin, { token: seatsOnly })
+      await request(`${url}/moriarty/v1/admin/license`, "PUT", admin, { token: seatsOnly })
       assert.strictEqual(plugins.instance("gitlab"), undefined)
-      await request(`${url}/twinny/v1/admin/license`, "PUT", admin, { token })
+      await request(`${url}/moriarty/v1/admin/license`, "PUT", admin, { token })
       assert.ok(plugins.instance("gitlab"), "running again without anyone pressing the switch")
-      assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/gitlab/api/`, "GET", admin)).status, 200)
+      assert.strictEqual((await request(`${url}/moriarty/v1/admin/plugins/gitlab/api/`, "GET", admin)).status, 200)
     }
  finally 
 {
@@ -495,7 +495,7 @@ suite("GitHub plugin", function ()
   let admin: string
   let dir: string
   let github: FakeGitHub & { privateKey: string }
-  const api = "/twinny/v1/admin/plugins/github/api"
+  const api = "/moriarty/v1/admin/plugins/github/api"
 
   suiteSetup(async () => 
 {
@@ -506,7 +506,7 @@ suite("GitHub plugin", function ()
     admin = built.keys.create("operator", { admin: true }).key
     url = (await server.start()).url
     github = (await fakeGitHub()) as FakeGitHub & { privateKey: string }
-    await request(`${url}/twinny/v1/admin/plugins/github/enable`, "POST", admin)
+    await request(`${url}/moriarty/v1/admin/plugins/github/enable`, "POST", admin)
     const set = await request(`${url}${api}/settings`, "PUT", admin, { baseUrl: `${github.url}/ignored/path` })
     assert.strictEqual(set.status, 200)
     assert.strictEqual((set.body.host as { baseUrl: string }).baseUrl, github.url)
@@ -716,7 +716,7 @@ suite("Sharing a plugin with developers", function ()
   let dir: string
   let github: FakeGitHub
   let repoId: string
-  const base = "/twinny/v1/admin/plugins"
+  const base = "/moriarty/v1/admin/plugins"
   const api = `${base}/github/api`
   const share = (body: unknown, key = admin) => request(`${url}${base}/github/access`, "PUT", key, body)
 
@@ -821,9 +821,9 @@ suite("Sharing a plugin with developers", function ()
     // The rest of the admin API stays shut.
     for (const route of ["usage", "keys", "audit", "license", "config", "plugins/github", "plugins/nope/api/"]) 
 {
-      assert.notStrictEqual((await request(`${url}/twinny/v1/admin/${route}`, "GET", alice)).status, 200, route)
+      assert.notStrictEqual((await request(`${url}/moriarty/v1/admin/${route}`, "GET", alice)).status, 200, route)
     }
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/keys`, "GET", alice)).status, 403)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/keys`, "GET", alice)).status, 403)
     assert.strictEqual((await request(`${url}${base}/nope/api/`, "GET", alice)).status, 404)
   })
 
@@ -914,11 +914,11 @@ suite("Sharing on a demo gateway", function ()
     const url = (await built.server.start()).url
     try 
 {
-      await request(`${url}/twinny/v1/admin/plugins/github/enable`, "POST", admin)
-      assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/github/access`, "PUT", admin, { everyone: true })).status, 200)
-      assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/github/api/`, "GET", member)).status, 200)
-      assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins`, "GET", guest)).status, 403)
-      assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/github/api/`, "GET", guest)).status, 403)
+      await request(`${url}/moriarty/v1/admin/plugins/github/enable`, "POST", admin)
+      assert.strictEqual((await request(`${url}/moriarty/v1/admin/plugins/github/access`, "PUT", admin, { everyone: true })).status, 200)
+      assert.strictEqual((await request(`${url}/moriarty/v1/admin/plugins/github/api/`, "GET", member)).status, 200)
+      assert.strictEqual((await request(`${url}/moriarty/v1/admin/plugins`, "GET", guest)).status, 403)
+      assert.strictEqual((await request(`${url}/moriarty/v1/admin/plugins/github/api/`, "GET", guest)).status, 403)
     }
  finally 
 {
@@ -936,7 +936,7 @@ suite("GitLab plugin", function ()
   let url: string
   let admin: string
   let gitlab: { url: string; close: () => void }
-  const api = "/twinny/v1/admin/plugins/gitlab/api"
+  const api = "/moriarty/v1/admin/plugins/gitlab/api"
 
   suiteSetup(async () => 
 {
@@ -946,7 +946,7 @@ suite("GitLab plugin", function ()
     admin = built.keys.create("operator", { admin: true }).key
     url = (await server.start()).url
     gitlab = await fakeGitLab()
-    await request(`${url}/twinny/v1/admin/plugins/gitlab/enable`, "POST", admin)
+    await request(`${url}/moriarty/v1/admin/plugins/gitlab/enable`, "POST", admin)
     await request(`${url}${api}/settings`, "PUT", admin, { baseUrl: gitlab.url })
   })
 
@@ -1450,7 +1450,7 @@ suite("Pull-request reviews", function ()
     assert.strictEqual(review.postedBy, "op")
     assert.ok(review.postedAt)
     assert.deepStrictEqual(posts.map((post) => `${post.number}:${post.as}`), ["1:approve"])
-    assert.match(posts[0].body, /Reviewed by twinny-server with `coder`/)
+    assert.match(posts[0].body, /Reviewed by moriarty-server with `coder`/)
     assert.ok(seen.includes("review.posted"))
     const listing = await p.handle(req("GET", ""))
     assert.strictEqual((listing.body as { repos: Array<{ reviews: Record<number, { posted?: boolean }> }> }).repos[0].reviews[1].posted, true)
@@ -1560,7 +1560,7 @@ suite("Pull-request reviews", function ()
     const after = (posted.body as { triage: TriageRecord }).triage
     assert.ok(after.repliedAt && after.labeledAt)
     assert.deepStrictEqual(comments.map((c) => c.number), [9])
-    assert.match(comments[0].body, /Thanks, see #7\.\n\n---\n_Triaged by twinny-server/)
+    assert.match(comments[0].body, /Thanks, see #7\.\n\n---\n_Triaged by moriarty-server/)
     assert.deepStrictEqual(labelled, [{ number: 9, labels: ["bug"] }])
 
     // Auto-triage picks the untriaged issue when no review is due; posting still waits for a person.

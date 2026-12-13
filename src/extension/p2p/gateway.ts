@@ -78,7 +78,7 @@ export const matchGatewayRoute = (
   }
 }
 
-/** Ollama's `/api/tags` shape, which twinny's model listing already reads. */
+/** Ollama's `/api/tags` shape, which moriarty's model listing already reads. */
 export const toOllamaTags = (models: RemoteModel[]) => ({
   models: models.map((model) => ({
     name: model.name,
@@ -97,7 +97,7 @@ export const toOpenAiModels = (models: RemoteModel[]) => ({
   data: models.map((model) => ({
     id: model.name,
     object: "model",
-    owned_by: "twinny-p2p"
+    owned_by: "moriarty-p2p"
   }))
 })
 

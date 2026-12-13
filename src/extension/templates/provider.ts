@@ -9,7 +9,7 @@ import { logger } from "../../common/logger"
 import { defaultTemplates } from "./defaults"
 
 /**
- * twinny's own Handlebars environment, so the helpers templates rely on are
+ * moriarty's own Handlebars environment, so the helpers templates rely on are
  * there however many providers exist and whichever of them was initialised.
  */
 const handlebars = Handlebars.create()
@@ -53,7 +53,7 @@ const NON_INTERACTIVE = new Set(
 )
 
 /**
- * The prompts twinny sends, as Handlebars templates. Each one is read from
+ * The prompts moriarty sends, as Handlebars templates. Each one is read from
  * `<basePath>/<name>.hbs`, where the developer can edit it, and falls back
  * to the built-in copy when the file is missing, empty or will not render.
  * A template's `{{systemMessage}}` is `<name>-system.hbs` when there is

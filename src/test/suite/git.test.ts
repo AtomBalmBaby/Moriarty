@@ -17,14 +17,14 @@ suite("Git remotes", () =>
 {
   test("parses the URL forms git accepts", () => 
 {
-    const expected = { owner: "twinnydotdev", repo: "twinny" }
+    const expected = { owner: "AtomBalmBaby", repo: "moriarty" }
     for (const url of [
-      "https://github.com/twinnydotdev/twinny.git",
-      "https://github.com/twinnydotdev/twinny",
-      "https://github.com/twinnydotdev/twinny/",
-      "git@github.com:twinnydotdev/twinny.git",
-      "ssh://git@github.com/twinnydotdev/twinny.git",
-      "https://user@github.com/twinnydotdev/twinny.git\n"
+      "https://github.com/AtomBalmBaby/moriarty.git",
+      "https://github.com/AtomBalmBaby/moriarty",
+      "https://github.com/AtomBalmBaby/moriarty/",
+      "git@github.com:AtomBalmBaby/moriarty.git",
+      "ssh://git@github.com/AtomBalmBaby/moriarty.git",
+      "https://user@github.com/AtomBalmBaby/moriarty.git\n"
     ]) 
 {
       assert.deepStrictEqual(parseGitHubRemote(url), expected, url)
@@ -58,7 +58,7 @@ suite("Git dispatch in the extension host", () =>
 
   test("one tool name, and a real repository read asks for no approval", async () => 
 {
-    const root = scratchRepository("twinny-git-harness-read-")
+    const root = scratchRepository("moriarty-git-harness-read-")
     const view = new WorkspaceView(root, [], undefined, [], [], () => [])
     const store = new AccessStore(undefined, "harness")
     const preflight = createAccessPreflight({ store, view, approve: async (prompt) => prompt.access === "write" ? { target: "exact", lifetime: "once" } : "deny" })
@@ -95,7 +95,7 @@ suite("Git dispatch in the extension host", () =>
 
   test("a host fact lets the same call stage by name, and the commit is still asked for on its own", async () => 
 {
-    const root = scratchRepository("twinny-git-harness-fact-")
+    const root = scratchRepository("moriarty-git-harness-fact-")
     const view = new WorkspaceView(root, [], undefined, [], [], () => [])
     const store = new AccessStore(undefined, "harness")
     const preflight = createAccessPreflight({ store, view, approve: async (prompt) => prompt.access === "write" ? { target: "exact", lifetime: "once" } : "deny" })

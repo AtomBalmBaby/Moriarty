@@ -306,8 +306,8 @@ test("an evicted or stale-index record answers history_unavailable/unknown, neve
 {
     // The project's own policy file is what evicts bytes. A smaller character budget on the repository only
     // shortens the presentation copy, so it could not make this claim.
-    fs.mkdirSync(path.join(project.root, ".twinny"), { recursive: true })
-    fs.writeFileSync(path.join(project.root, ".twinny", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 400, maxBlobBytes: 10_000, enabled: true } } }))
+    fs.mkdirSync(path.join(project.root, ".moriarty"), { recursive: true })
+    fs.writeFileSync(path.join(project.root, ".moriarty", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 400, maxBlobBytes: 10_000, enabled: true } } }))
     const file = "src/big.ts"
     fs.writeFileSync(path.join(project.root, file), "x".repeat(600))
     const id = await recordResult(project, { name: "read_file", args: { path: file, start_line: 1, end_line: 1 } }, "big-read")

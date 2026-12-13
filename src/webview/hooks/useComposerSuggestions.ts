@@ -75,7 +75,7 @@ export const useComposerSuggestions = ({
   useEffect(() => 
 {
     bridge
-      .request(EVENT_NAME.twinnyGetConfigValue, { key: "chatSuggestions" })
+      .request(EVENT_NAME.moriartyGetConfigValue, { key: "chatSuggestions" })
       .then(({ value }) => setEnabled(value !== false))
       .catch(() => undefined)
   }, [])
@@ -108,7 +108,7 @@ export const useComposerSuggestions = ({
     let completion = ""
     try 
 {
-      completion = await bridge.request(EVENT_NAME.twinnyComposerSuggest, {
+      completion = await bridge.request(EVENT_NAME.moriartyComposerSuggest, {
         draft,
         recent
       })

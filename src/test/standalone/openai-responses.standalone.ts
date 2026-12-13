@@ -1,5 +1,5 @@
 /**
- * OpenAI's Responses API, as twinny speaks it for tool conversations:
+ * OpenAI's Responses API, as moriarty speaks it for tool conversations:
  * the conversation mapped to input items, and the event stream read back
  * as text, tool calls and usage. Run against a local fake server.
  */
@@ -9,7 +9,7 @@ import { AddressInfo } from "node:net"
 import { test } from "node:test"
 
 import { logger } from "../../common/logger"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import {
   needsResponsesApi,
   responsesChat
@@ -110,7 +110,7 @@ const serve = async (
     apiProtocol: "http",
     apiPath: "/v1",
     apiKey: "sk-test"
-  } as TwinnyProvider
+  } as MoriartyProvider
   return { config, received, close: () => server.close() }
 }
 

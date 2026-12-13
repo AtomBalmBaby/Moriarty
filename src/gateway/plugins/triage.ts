@@ -138,7 +138,7 @@ export class TriageStore
       }
       throw error
     }
-    if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.triages)) throw new Error(`${this.file} is not a twinny-server triage file.`)
+    if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.triages)) throw new Error(`${this.file} is not a moriarty-server triage file.`)
     this._triages = parsed.triages.filter(
       (t): t is TriageRecord => isRecord(t) && typeof t.repoId === "string" && typeof t.number === "number" && (t.status === "done" || t.status === "failed")
     )

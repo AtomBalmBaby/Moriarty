@@ -35,7 +35,7 @@ import {
 import { MEMBER_ROUTES, PullsPlugin } from "./pulls"
 
 export const GITHUB_URL = "https://github.com"
-const USER_AGENT = "twinny-server"
+const USER_AGENT = "moriarty-server"
 /** GitHub caps a JWT at ten minutes; a little slack covers clock skew. */
 const JWT_TTL_S = 9 * 60
 /** Installation tokens live an hour; renew this long before the end. */

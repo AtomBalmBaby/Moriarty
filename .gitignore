@@ -6,15 +6,16 @@ node_modules
 *.vsix
 /test-results/
 
-# built by `npm run build`; published from packages/twinny-server, never committed
-packages/twinny-server/cli.js
-packages/twinny-server/*.tgz
+# built by `npm run build`; published from packages/moriarty-server, never committed
+packages/moriarty-server/cli.js
+packages/moriarty-server/*.tgz
 
 # local Claude Code settings and worktrees
 .claude/
-twinny.gateway.json
+moriarty.gateway.json
 .maxential/
 .github/copilot-instructions.md
-.twinny/
+.moriarty/
 test-results/
 /.vscode/settings.json
+.twinny/

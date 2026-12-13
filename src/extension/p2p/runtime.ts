@@ -269,7 +269,7 @@ export class P2pRuntime implements Disposable
 {
       throw new P2pRequestError(
         "unauthorized",
-        "That device is no longer paired with this Twinny. Pair it again from the providers tab."
+        "That device is no longer paired with this Moriarty. Pair it again from the providers tab."
       )
     }
     const network = await this.network()

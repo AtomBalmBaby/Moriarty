@@ -219,7 +219,7 @@ export class P2pClient extends EventEmitter
         this._connectWaiters = []
         const error = new P2pRequestError(
           "timeout",
-          `Could not reach the device. Check that the Twinny node is running and online.${
+          `Could not reach the device. Check that the Moriarty node is running and online.${
             this._lastDialError ? ` Last attempt: ${describe(this._lastDialError)}.` : ""
           }`
         )

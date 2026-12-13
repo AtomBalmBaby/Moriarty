@@ -4,7 +4,7 @@ import * as os from "os"
 import * as path from "path"
 import * as vscode from "vscode"
 
-import { TWINNY_COMMAND_NAME } from "../../common/constants"
+import { MORIARTY_COMMAND_NAME } from "../../common/constants"
 import { ChangeStore, ReplyChanges } from "../../extension/chat/reply-changes"
 import { ReplyChangesEditor } from "../../extension/chat/reply-changes-editor"
 import { recoverSignificantEdit, SignificantEditRecoveryResult } from "../../extension/chat/safe-edit-recovery"
@@ -36,7 +36,7 @@ suite("Hash-verified native line edits", () =>
 
   setup(async () => 
 {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-editor-lines-"))
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-editor-lines-"))
     file = path.join(root, "source.txt")
     fs.writeFileSync(file, "first\nsecond\nthird\nfourth\n")
     originalFolders = (vscode.workspace.workspaceFolders ?? []).map((folder) => ({ uri: folder.uri, name: folder.name }))
@@ -1421,7 +1421,7 @@ suite("Hash-verified native line edits", () =>
     const target = path.join(root, "proposed-by-the-sink.txt")
     const order: string[] = []
     const { calls, saw, refreshIndex } = changeSpy(order)
-    const config = vscode.workspace.getConfiguration("twinny")
+    const config = vscode.workspace.getConfiguration("moriarty")
     const original = config.inspect<string>("chatToolsEditorVisibility")?.globalValue
     await config.update("chatToolsEditorVisibility", "visible", vscode.ConfigurationTarget.Global)
     let outcome
@@ -1441,7 +1441,7 @@ suite("Hash-verified native line edits", () =>
     assert.strictEqual(outcome.indexRefresh, undefined)
     assert.strictEqual(outcome.contentHash, undefined, "and the hash line stays out of the tool output")
     assert.strictEqual(fs.existsSync(target), false, "a pending create writes nothing")
-    await vscode.commands.executeCommand(TWINNY_COMMAND_NAME.rejectEdit)
+    await vscode.commands.executeCommand(MORIARTY_COMMAND_NAME.rejectEdit)
   })
 
   const renamePair = (name: string) => 

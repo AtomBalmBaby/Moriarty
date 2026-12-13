@@ -3,7 +3,7 @@
  * local models to the team through the gateway.
  *
  * One WebSocket per sharing machine, opened by the extension to
- * `GET {base}/twinny/v1/peers` with its usual bearer key. Text frames,
+ * `GET {base}/moriarty/v1/peers` with its usual bearer key. Text frames,
  * one JSON object each. The gateway hands the peer jobs in the same
  * shapes its own adapters get (`FimRequest`, `ChatRequest`,
  * `EmbeddingRequest`, already validated); the peer streams back the

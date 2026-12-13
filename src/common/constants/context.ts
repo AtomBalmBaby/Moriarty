@@ -1,15 +1,15 @@
 export const EXTENSION_CONTEXT_NAME = {
-  twinnyConversationHistory: "twinnyConversationHistory",
-  twinnyGeneratingText: "twinnyGeneratingText",
-  twinnyInlineEditPending: "twinnyInlineEditPending",
-  twinnyManageProviders: "twinnyManageProviders",
-  twinnyManageTemplates: "twinnyManageTemplates",
-  twinnyMaxChunkSize: "twinnyMaxChunkSize",
-  twinnyMinChunkSize: "twinnyMinChunkSize",
-  twinnyOverlapSize: "twinnyOverlapSize",
-  twinnyRelevantCodeSnippets: "twinnyRelevantCodeSnippets",
-  twinnyRerankThreshold: "twinnyRerankThreshold",
-  twinnyWorkspaceAutoContext: "twinnyWorkspaceAutoContext",
-  twinnyReviewTab: "twinnyReviewTab",
-  twinnyEmbeddingsTab: "twinnyEmbeddingsTab"
+  moriartyConversationHistory: "moriartyConversationHistory",
+  moriartyGeneratingText: "moriartyGeneratingText",
+  moriartyInlineEditPending: "moriartyInlineEditPending",
+  moriartyManageProviders: "moriartyManageProviders",
+  moriartyManageTemplates: "moriartyManageTemplates",
+  moriartyMaxChunkSize: "moriartyMaxChunkSize",
+  moriartyMinChunkSize: "moriartyMinChunkSize",
+  moriartyOverlapSize: "moriartyOverlapSize",
+  moriartyRelevantCodeSnippets: "moriartyRelevantCodeSnippets",
+  moriartyRerankThreshold: "moriartyRerankThreshold",
+  moriartyWorkspaceAutoContext: "moriartyWorkspaceAutoContext",
+  moriartyReviewTab: "moriartyReviewTab",
+  moriartyEmbeddingsTab: "moriartyEmbeddingsTab"
 }

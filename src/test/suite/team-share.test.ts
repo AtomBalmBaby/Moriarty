@@ -171,7 +171,7 @@ suite("Team share: sharer lifecycle", function ()
 
   test("handshake failures read as advice", () => 
 {
-    assert.match(describeHandshakeFailure(new WebSocketHandshakeError("x", 400)), /enable WebSocket upgrades for \/twinny\/v1\/peers/)
+    assert.match(describeHandshakeFailure(new WebSocketHandshakeError("x", 400)), /enable WebSocket upgrades for \/moriarty\/v1\/peers/)
     assert.match(describeHandshakeFailure(new WebSocketHandshakeError("x", 404)), /no team pool/)
     assert.match(describeHandshakeFailure(new Error("ECONNREFUSED")), /ECONNREFUSED/)
   })
@@ -179,7 +179,7 @@ suite("Team share: sharer lifecycle", function ()
 
 suite("Team share: window lock", () => 
 {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-lock-test-"))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-lock-test-"))
 
   test("one holder per machine; a dead holder is taken over; a live one is respected", () => 
 {

@@ -43,7 +43,7 @@ export const resolveEstimationMarginPercent = (value: unknown): { percent: numbe
   {
     return {
       percent: DEFAULT_ESTIMATION_MARGIN_PERCENT,
-      problem: `twinny.${ESTIMATION_MARGIN_PERCENT_SETTING} is ${String(value)}, not a whole number between ${ESTIMATION_MARGIN_RANGE.min} and ${ESTIMATION_MARGIN_RANGE.max}; the documented default of ${DEFAULT_ESTIMATION_MARGIN_PERCENT}% is used`
+      problem: `moriarty.${ESTIMATION_MARGIN_PERCENT_SETTING} is ${String(value)}, not a whole number between ${ESTIMATION_MARGIN_RANGE.min} and ${ESTIMATION_MARGIN_RANGE.max}; the documented default of ${DEFAULT_ESTIMATION_MARGIN_PERCENT}% is used`
     }
   }
   return { percent: value }
@@ -58,7 +58,7 @@ export const MINIMUM_PROMPT_TOKENS = 512
 export const DEFAULT_REPLY_RESERVE_TOKENS = 2048
 
 /** The setting that asks for the reply's room, named when that room cannot fit. */
-export const OUTPUT_TOKENS_SETTING = "twinny.chatInferenceMaxOutputTokens"
+export const OUTPUT_TOKENS_SETTING = "moriarty.chatInferenceMaxOutputTokens"
 
 /** The trigger percent pruning begins at when no configured percent says otherwise. A percent of the context capacity itself, not of a reduced budget. Policy, not capacity. */
 export const DEFAULT_TRIGGER_SHARE = 0.8
@@ -547,7 +547,7 @@ export const trimmedResult = (output: string, facts?: GuidanceFacts): string =>
   return `${first}\n[The rest was trimmed to save context. ${facts === undefined ? "Run the tool again if you need it." : guidanceFor(facts)}]`
 }
 
-/** The prompt size of a conversation's latest model request: the server's count once it reports one, otherwise Twinny's estimate. */
+/** The prompt size of a conversation's latest model request: the server's count once it reports one, otherwise Moriarty's estimate. */
 export interface ContextUsage {
   tokens: number
   counted: boolean

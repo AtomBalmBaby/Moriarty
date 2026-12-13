@@ -103,7 +103,7 @@ export class ChatContextBuilder
   private globalSetting<T>(key: string): T | undefined 
 {
     return this._context.globalState.get<T>(
-      `${EVENT_NAME.twinnyGlobalContext}-${key}`
+      `${EVENT_NAME.moriartyGlobalContext}-${key}`
     )
   }
 
@@ -200,7 +200,7 @@ export class ChatContextBuilder
 {
     if (!question) return null
     const automatic = this.globalSetting<boolean>(
-      EXTENSION_CONTEXT_NAME.twinnyWorkspaceAutoContext
+      EXTENSION_CONTEXT_NAME.moriartyWorkspaceAutoContext
     )
     if (!mentioned && !automatic) return null
 
@@ -208,7 +208,7 @@ export class ChatContextBuilder
     const root = workspace.workspaceFolders?.[0]?.uri.fsPath
     const focus = this.focusFiles(previousSourceFiles(history, root))
     const threshold =
-      Number(this.globalSetting(EXTENSION_CONTEXT_NAME.twinnyRerankThreshold)) ||
+      Number(this.globalSetting(EXTENSION_CONTEXT_NAME.moriartyRerankThreshold)) ||
       DEFAULT_RERANK_THRESHOLD
     const report: WorkspaceSearchReport = {
       stage: "unavailable",
@@ -217,7 +217,7 @@ export class ChatContextBuilder
       hits: [],
       nearMisses: []
     }
-    const send = () => this._bridge.emit(EVENT_NAME.twinnyWorkspaceSearch, { ...report })
+    const send = () => this._bridge.emit(EVENT_NAME.moriartyWorkspaceSearch, { ...report })
 
     // The team's shared index, when connected to one that has it, is asked alongside.
     const teamHits = searchTeamContext(query, DEFAULT_TEAM_CONTEXT_COUNT)
@@ -242,7 +242,7 @@ export class ChatContextBuilder
     const startedAt = Date.now()
     const result = await this._search.searchDetailed(query, {
       limit:
-        Number(this.globalSetting(EXTENSION_CONTEXT_NAME.twinnyRelevantCodeSnippets)) ||
+        Number(this.globalSetting(EXTENSION_CONTEXT_NAME.moriartyRelevantCodeSnippets)) ||
         DEFAULT_RELEVANT_CODE_COUNT,
       threshold,
       maxChars: DEFAULT_WORKSPACE_CONTEXT_CHARS,

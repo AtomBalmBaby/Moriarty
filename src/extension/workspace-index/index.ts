@@ -96,7 +96,7 @@ interface SymbolRow {
 const DEFAULT_EXCLUDES = [
   "**/.git/**", "**/node_modules/**", "**/vendor/**", "**/dist/**", "**/build/**",
   "**/out/**", "**/coverage/**", "**/.next/**", "**/target/**", "**/.venv/**",
-  "**/venv/**", "**/.vscode-test/**", "**/.cache/**", "**/.turbo/**", "**/.twinny/**", "**/.parcel-cache/**",
+  "**/venv/**", "**/.vscode-test/**", "**/.cache/**", "**/.turbo/**", "**/.moriarty/**", "**/.parcel-cache/**",
   "**/*.min.js", "**/*.map", "**/*.lockb", "**/.env", "**/.env.*",
   "**/*.pem", "**/*.key", "**/*credentials*", "**/*secret*"
 ]
@@ -280,10 +280,10 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
       }),
       vscode.workspace.onDidChangeConfiguration((event) => 
 {
-        const watcherConfigurationChanged = event.affectsConfiguration("twinny.indexing.enabled") ||
-          event.affectsConfiguration("twinny.indexing.auto") || event.affectsConfiguration("twinny.indexing.include")
+        const watcherConfigurationChanged = event.affectsConfiguration("moriarty.indexing.enabled") ||
+          event.affectsConfiguration("moriarty.indexing.auto") || event.affectsConfiguration("moriarty.indexing.include")
         if (watcherConfigurationChanged) this.resetFileWatchers()
-        const config = vscode.workspace.getConfiguration("twinny")
+        const config = vscode.workspace.getConfiguration("moriarty")
         const enabled = config.get<boolean>("indexing.enabled", true)
         const automatic = config.get<boolean>("indexing.auto", true)
         if (!enabled || !automatic) 
@@ -291,8 +291,8 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
           this.cancelQueuedWork(!enabled ? "disabled" : "paused")
           return
         }
-        if (watcherConfigurationChanged || event.affectsConfiguration("twinny.contentHash.algorithm") ||
-          event.affectsConfiguration("twinny.indexing.exclude") || event.affectsConfiguration("twinny.indexing.maxFileSize") ||
+        if (watcherConfigurationChanged || event.affectsConfiguration("moriarty.contentHash.algorithm") ||
+          event.affectsConfiguration("moriarty.indexing.exclude") || event.affectsConfiguration("moriarty.indexing.maxFileSize") ||
           event.affectsConfiguration("files.exclude") || event.affectsConfiguration("search.exclude")) 
 {
           void this.synchronize(false, true, "configuration")
@@ -435,7 +435,7 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
 
   async start(): Promise<void> 
 {
-    if (!vscode.workspace.getConfiguration("twinny").get<boolean>("indexing.enabled", true)) 
+    if (!vscode.workspace.getConfiguration("moriarty").get<boolean>("indexing.enabled", true)) 
 {
       this.update({ status: "disabled" })
       return
@@ -446,7 +446,7 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
       return
     }
     await this.initialize()
-    if (vscode.workspace.getConfiguration("twinny").get<boolean>("indexing.auto", true)) void this.synchronize(false, false, "startup")
+    if (vscode.workspace.getConfiguration("moriarty").get<boolean>("indexing.auto", true)) void this.synchronize(false, false, "startup")
     else this.update({ status: this.state.lastSynchronized ? "paused" : "not-initialized" })
   }
 
@@ -470,7 +470,7 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
 
   async rebuild(): Promise<void> 
 {
-    if (this.disposed || !vscode.workspace.getConfiguration("twinny").get<boolean>("indexing.enabled", true)) 
+    if (this.disposed || !vscode.workspace.getConfiguration("moriarty").get<boolean>("indexing.enabled", true)) 
 {
       this.update({ status: "disabled" })
       return
@@ -495,7 +495,7 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
     try 
 {
       if (this.disposed) return { status: "failed", reason: "the workspace index has been disposed" }
-      const config = vscode.workspace.getConfiguration("twinny")
+      const config = vscode.workspace.getConfiguration("moriarty")
       if (!config.get<boolean>("indexing.enabled", true)) return { status: "skipped", reason: "indexing is disabled" }
       if (!this.projectAvailable()) return { status: "skipped", reason: "no project database" }
       await this.initialize()
@@ -688,13 +688,13 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
 
   private automaticSyncEnabled(): boolean 
 {
-    const config = vscode.workspace.getConfiguration("twinny")
+    const config = vscode.workspace.getConfiguration("moriarty")
     return !this.disposed && !this.paused && config.get<boolean>("indexing.enabled", true) && config.get<boolean>("indexing.auto", true)
   }
 
   private workspaceIndexDebug(message: string): void 
 {
-    if (vscode.workspace.getConfiguration("twinny").get<boolean>("debug.workspaceindex", false)) 
+    if (vscode.workspace.getConfiguration("moriarty").get<boolean>("debug.workspaceindex", false)) 
 {
       logger.debug(message)
     }
@@ -706,7 +706,7 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
     this.watcherListeners.length = 0
     for (const watcher of this.fileWatchers) watcher.dispose()
     this.fileWatchers.length = 0
-    const config = vscode.workspace.getConfiguration("twinny")
+    const config = vscode.workspace.getConfiguration("moriarty")
     if (this.disposed || !config.get<boolean>("indexing.enabled", true) || !config.get<boolean>("indexing.auto", true)) return
     const patterns = new Set([...config.get<string[]>("indexing.include", ["**/*"]), "**/.gitignore"])
     for (const folder of vscode.workspace.workspaceFolders ?? []) 
@@ -818,7 +818,7 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
           const [key, uri] = first
           this.pendingUris.delete(key)
           this.update({ status: "indexing", discoveryComplete: false, queueDepth: this.pendingUris.size, filesPending: this.pendingUris.size, activeWorkers: 1 })
-          const algorithm = vscode.workspace.getConfiguration("twinny").get<ContentHashAlgorithm>("contentHash.algorithm", "xxh64")
+          const algorithm = vscode.workspace.getConfiguration("moriarty").get<ContentHashAlgorithm>("contentHash.algorithm", "xxh64")
           await this.indexFile(uri, algorithm, controller.signal)
           processed += 1
           this.update({ activeWorkers: 0, queueDepth: this.pendingUris.size, filesPending: this.pendingUris.size })
@@ -937,7 +937,7 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
   async search(request: WorkspaceSearchRequest, scope?: string, signal?: AbortSignal): Promise<{ results: WorkspaceSearchHit[]; total: number }> 
 {
     if (this.disposed) throw new Error("Workspace index has been disposed.")
-    if (!vscode.workspace.getConfiguration("twinny").get<boolean>("indexing.enabled", true)) throw new Error("Workspace indexing is disabled in Twinny settings.")
+    if (!vscode.workspace.getConfiguration("moriarty").get<boolean>("indexing.enabled", true)) throw new Error("Workspace indexing is disabled in Moriarty settings.")
     if (!this.projectAvailable()) return { results: [], total: 0 }
     await this.initialize()
     const query = request.query.trim()
@@ -946,7 +946,7 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
     const mode = request.mode ?? "auto"
     const database = this.database!
     const all = await rows<DocRow>(database, "SELECT uri,workspace_uri,relative_path,filename,language_id,fingerprint,hash_algorithm,size,mtime_ms,'' AS text,indexed_at,skip_reason,error FROM documents WHERE skip_reason IS NULL AND error IS NULL")
-    const config = vscode.workspace.getConfiguration("twinny")
+    const config = vscode.workspace.getConfiguration("moriarty")
     const include = config.get<string[]>("indexing.include", ["**/*"])
     const exclude = [...DEFAULT_EXCLUDES, ...config.get<string[]>("indexing.exclude", []), ...vscodeExcludePatterns()]
     const documents = all.filter((doc) => 
@@ -1162,15 +1162,15 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
     database.pragma("temp_store = FILE")
     this.state.fts5 = true
     this.database = database
-    const algorithm = vscode.workspace.getConfiguration("twinny").get<ContentHashAlgorithm>("contentHash.algorithm", "xxh64")
+    const algorithm = vscode.workspace.getConfiguration("moriarty").get<ContentHashAlgorithm>("contentHash.algorithm", "xxh64")
     const stored = (await get<{ value: string }>(database, "SELECT value FROM index_meta WHERE key='hash_algorithm'"))?.value
     if (stored && stored !== algorithm) await this.migrateFingerprints(database, algorithm)
     await run(database, "INSERT OR REPLACE INTO index_meta(key,value) VALUES('hash_algorithm',?)", [algorithm])
     const lastSynchronized = (await get<{ value: string }>(database, "SELECT value FROM index_meta WHERE key='last_synchronized'"))?.value
     const indexingConfiguration = JSON.stringify({
-      include: vscode.workspace.getConfiguration("twinny").get<string[]>("indexing.include", ["**/*"]),
-      exclude: [...DEFAULT_EXCLUDES, ...vscode.workspace.getConfiguration("twinny").get<string[]>("indexing.exclude", []), ...vscodeExcludePatterns()],
-      maxFileSize: vscode.workspace.getConfiguration("twinny").get<number>("indexing.maxFileSize", 1048576)
+      include: vscode.workspace.getConfiguration("moriarty").get<string[]>("indexing.include", ["**/*"]),
+      exclude: [...DEFAULT_EXCLUDES, ...vscode.workspace.getConfiguration("moriarty").get<string[]>("indexing.exclude", []), ...vscodeExcludePatterns()],
+      maxFileSize: vscode.workspace.getConfiguration("moriarty").get<number>("indexing.maxFileSize", 1048576)
     })
     const previousConfiguration = (await get<{ value: string }>(database, "SELECT value FROM index_meta WHERE key='indexing_configuration'"))?.value
     if (this.disposed) return
@@ -1248,7 +1248,7 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
           })
         })
       }
-      const config = vscode.workspace.getConfiguration("twinny")
+      const config = vscode.workspace.getConfiguration("moriarty")
       const include = config.get<string[]>("indexing.include", ["**/*"])
       const exclude = [...DEFAULT_EXCLUDES, ...config.get<string[]>("indexing.exclude", []), ...vscodeExcludePatterns()]
       this.symbolProviderCalls = 0
@@ -1398,7 +1398,7 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
 {
       const stat = await vscode.workspace.fs.stat(uri)
       this.throwIfCancelled(signal)
-      const maxBytes = vscode.workspace.getConfiguration("twinny").get<number>("indexing.maxFileSize", 1048576)
+      const maxBytes = vscode.workspace.getConfiguration("moriarty").get<number>("indexing.maxFileSize", 1048576)
       if (stat.size > maxBytes) 
 {
         await this.storeSkipped(uri, folder.uri.toString(), displayPath, stat.size, "file exceeds configured size limit", signal, scanId)
@@ -1584,7 +1584,7 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
     const folder = this.folderFor(uri)
     if (!folder) return false
     const localPath = path.posix.relative(folder.uri.path, uri.path)
-    const config = vscode.workspace.getConfiguration("twinny")
+    const config = vscode.workspace.getConfiguration("moriarty")
     const include = config.get<string[]>("indexing.include", ["**/*"])
     const exclude = [...DEFAULT_EXCLUDES, ...config.get<string[]>("indexing.exclude", []), ...vscodeExcludePatterns()]
     return !this.isInternalStorageArtifact(uri) &&
@@ -1609,7 +1609,7 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
       }
     }
     const normalized = fsPath.replace(/\\/g, "/")
-    return /\/\.twinny\/project\.sqlite(?:-(?:wal|shm|journal)|\.tmp|\.bak)?$/i.test(normalized)
+    return /\/\.moriarty\/project\.sqlite(?:-(?:wal|shm|journal)|\.tmp|\.bak)?$/i.test(normalized)
   }
 
   private folderFor(uri: vscode.Uri): vscode.WorkspaceFolder | undefined 

@@ -149,7 +149,7 @@ const replayProjection = (events: UiLabReplayEvent[], endIndex: number) =>
     }
     projected.push({ ...event, data })
 
-    if (event.type === EVENT_NAME.twinnyOnCompletion && data) 
+    if (event.type === EVENT_NAME.moriartyOnCompletion && data) 
 {
       const incoming = data as ChatCompletionMessage
       let index = -1
@@ -164,7 +164,7 @@ const replayProjection = (events: UiLabReplayEvent[], endIndex: number) =>
       if (index >= 0) messages[index] = incoming
       else messages.push(incoming)
     }
-    if (event.type === EVENT_NAME.twinnyAddMessage && data) 
+    if (event.type === EVENT_NAME.moriartyAddMessage && data) 
 {
       messages.push(data as ChatCompletionMessage)
     }
@@ -259,9 +259,9 @@ export const UiLab = () =>
         next[existingIndex] = updated
         return next
       }
-      const cumulative = type === EVENT_NAME.twinnyOnReasoning ||
-        type === EVENT_NAME.twinnyOnCompletion ||
-        type === EVENT_NAME.twinnyInferenceProgress
+      const cumulative = type === EVENT_NAME.moriartyOnReasoning ||
+        type === EVENT_NAME.moriartyOnCompletion ||
+        type === EVENT_NAME.moriartyInferenceProgress
       if (existing && elapsed <= 250 && cumulative) 
 {
         const updated = {
@@ -283,8 +283,8 @@ export const UiLab = () =>
         return next
       }
       const meaningfulCoalescible =
-        type === EVENT_NAME.twinnyToolSteps ||
-        type === EVENT_NAME.twinnyReplySteps ||
+        type === EVENT_NAME.moriartyToolSteps ||
+        type === EVENT_NAME.moriartyReplySteps ||
         type === TODO_EVENT_NAME.changed
       if (existing && elapsed <= 250 && meaningfulCoalescible) 
 {
@@ -352,14 +352,14 @@ export const UiLab = () =>
     ])
   }
 
-  useServerEvent(EVENT_NAME.twinnyAddMessage, (data) => observe(EVENT_NAME.twinnyAddMessage, data))
-  useServerEvent(EVENT_NAME.twinnyOnCompletion, (data) => observe(EVENT_NAME.twinnyOnCompletion, data))
-  useServerEvent(EVENT_NAME.twinnyOnLoading, (data) => observe(EVENT_NAME.twinnyOnLoading, data))
-  useServerEvent(EVENT_NAME.twinnyInferenceProgress, (data) => observe(EVENT_NAME.twinnyInferenceProgress, data))
-  useServerEvent(EVENT_NAME.twinnyOnReasoning, (data) => observe(EVENT_NAME.twinnyOnReasoning, data))
-  useServerEvent(EVENT_NAME.twinnyStopGeneration, (data) => observe(EVENT_NAME.twinnyStopGeneration, data))
-  useServerEvent(EVENT_NAME.twinnyToolSteps, (data) => observe(EVENT_NAME.twinnyToolSteps, data))
-  useServerEvent(EVENT_NAME.twinnyReplySteps, (data) => observe(EVENT_NAME.twinnyReplySteps, data))
+  useServerEvent(EVENT_NAME.moriartyAddMessage, (data) => observe(EVENT_NAME.moriartyAddMessage, data))
+  useServerEvent(EVENT_NAME.moriartyOnCompletion, (data) => observe(EVENT_NAME.moriartyOnCompletion, data))
+  useServerEvent(EVENT_NAME.moriartyOnLoading, (data) => observe(EVENT_NAME.moriartyOnLoading, data))
+  useServerEvent(EVENT_NAME.moriartyInferenceProgress, (data) => observe(EVENT_NAME.moriartyInferenceProgress, data))
+  useServerEvent(EVENT_NAME.moriartyOnReasoning, (data) => observe(EVENT_NAME.moriartyOnReasoning, data))
+  useServerEvent(EVENT_NAME.moriartyStopGeneration, (data) => observe(EVENT_NAME.moriartyStopGeneration, data))
+  useServerEvent(EVENT_NAME.moriartyToolSteps, (data) => observe(EVENT_NAME.moriartyToolSteps, data))
+  useServerEvent(EVENT_NAME.moriartyReplySteps, (data) => observe(EVENT_NAME.moriartyReplySteps, data))
   useServerEvent(TODO_EVENT_NAME.changed, (data) => observe(TODO_EVENT_NAME.changed, data))
 
   useEffect(() => 
@@ -371,7 +371,7 @@ export const UiLab = () =>
 {
     let cancelled = false
     bridge
-      .request(EVENT_NAME.twinnyUiLabReady)
+      .request(EVENT_NAME.moriartyUiLabReady)
       .then((entries) => 
 {
         if (cancelled) return
@@ -392,7 +392,7 @@ export const UiLab = () =>
       })
       .catch(() => undefined)
     bridge
-      .request(EVENT_NAME.twinnyUiLabGetUnfiltered)
+      .request(EVENT_NAME.moriartyUiLabGetUnfiltered)
       .then((entries) => 
 {
         if (cancelled) return
@@ -413,11 +413,11 @@ export const UiLab = () =>
       })
       .catch(() => undefined)
     bridge
-      .request(EVENT_NAME.twinnyUiLabGetHistory)
+      .request(EVENT_NAME.moriartyUiLabGetHistory)
       .then((entries) => !cancelled && setHistory(entries))
       .catch(() => undefined)
     bridge
-      .request(EVENT_NAME.twinnyUiLabGetReplayFixtures)
+      .request(EVENT_NAME.moriartyUiLabGetReplayFixtures)
       .then((entries) => !cancelled && setReplayFixtures(entries))
       .catch(() => undefined)
     return () => 
@@ -432,7 +432,7 @@ export const UiLab = () =>
     const refresh = () => 
 {
       bridge
-        .request(EVENT_NAME.twinnyUiLabGetObservationMetrics)
+        .request(EVENT_NAME.moriartyUiLabGetObservationMetrics)
         .then((metrics) => !cancelled && setObservationMetrics(metrics))
         .catch(() => undefined)
     }
@@ -489,13 +489,13 @@ export const UiLab = () =>
 
   const openHistory = async (id: string) => 
 {
-    const conversation = await bridge.request(EVENT_NAME.twinnyUiLabGetHistoryConversation, id)
+    const conversation = await bridge.request(EVENT_NAME.moriartyUiLabGetHistoryConversation, id)
     setSelectedHistory(conversation)
   }
 
   const openReplay = async (id: string) => 
 {
-    const fixture = await bridge.request(EVENT_NAME.twinnyUiLabGetReplayFixture, id)
+    const fixture = await bridge.request(EVENT_NAME.moriartyUiLabGetReplayFixture, id)
     setReplayFixture(fixture)
     setReplayIndex(0)
     setReplayPaused(true)
@@ -506,7 +506,7 @@ export const UiLab = () =>
     setRecordingNotice("Exporting retained recording...")
     try 
 {
-      await bridge.request(EVENT_NAME.twinnyUiLabExportRecording)
+      await bridge.request(EVENT_NAME.moriartyUiLabExportRecording)
       setRecordingNotice("Recording export complete")
     }
  catch (error) 
@@ -520,7 +520,7 @@ export const UiLab = () =>
     setRecordingNotice("Copying retained recording...")
     try 
 {
-      const result = await bridge.request(EVENT_NAME.twinnyUiLabCopyRecording)
+      const result = await bridge.request(EVENT_NAME.moriartyUiLabCopyRecording)
       setRecordingNotice(result.copied
         ? `Copied ${result.eventCount} retained recording events to the clipboard`
         : `Clipboard copy failed: ${result.error ?? "unknown error"}`)
@@ -537,7 +537,7 @@ export const UiLab = () =>
     try 
 {
       const result = await bridge.request(
-        EVENT_NAME.twinnyUiLabImportRecording,
+        EVENT_NAME.moriartyUiLabImportRecording,
         undefined,
         { timeoutMs: 300_000 }
       ) as UiLabImportRecordingResult
@@ -549,7 +549,7 @@ export const UiLab = () =>
         }
  else if (result.fixtureId) 
 {
-          const fixture = await bridge.request(EVENT_NAME.twinnyUiLabGetReplayFixture, result.fixtureId)
+          const fixture = await bridge.request(EVENT_NAME.moriartyUiLabGetReplayFixture, result.fixtureId)
           setReplayFixture(fixture)
         }
         setReplayFixtures((fixtures) =>
@@ -648,7 +648,7 @@ export const UiLab = () =>
 {
                   const next = Number(event.target.value)
                   setCoalesceWindowMs(next)
-                  void bridge.request(EVENT_NAME.twinnyUiLabSetObservationFilter, {
+                  void bridge.request(EVENT_NAME.moriartyUiLabSetObservationFilter, {
                     cumulativeWindowMs: next,
                     exactDuplicateWindowMs: Math.max(next * 4, 1000)
                   })

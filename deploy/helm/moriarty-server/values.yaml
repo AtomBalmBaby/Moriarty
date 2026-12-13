@@ -1,9 +1,9 @@
-# The Twinny gateway on Kubernetes. One pod, one volume; the models run
+# The Moriarty gateway on Kubernetes. One pod, one volume; the models run
 # elsewhere (Ollama, vLLM, llama.cpp, a hosted API) and are named in the
 # configuration below.
 
 image:
-  repository: ghcr.io/twinnydotdev/twinny-server
+  repository: ghcr.io/atombalbbaby/moriarty-server
   tag: ""            # defaults to the chart's appVersion
   pullPolicy: IfNotPresent
 
@@ -17,10 +17,10 @@ ingress:
   enabled: false
   className: ""
   annotations: {}
-  host: twinny.example.com
+  host: moriarty.example.com
   tls:
     enabled: false
-    secretName: twinny-tls
+    secretName: moriarty-tls
 
 # Where keys, usage, licence, audit, plugins and recordings live.
 persistence:
@@ -29,7 +29,7 @@ persistence:
   storageClass: ""
   existingClaim: ""
 
-# The configuration file, written to /data/twinny.gateway.json. Everything
+# The configuration file, written to /data/moriarty.gateway.json. Everything
 # the docs describe under "Configuration" goes here; secrets are named by
 # environment variable and supplied through `env` or `envFrom` below.
 config:
@@ -52,7 +52,7 @@ config:
 # Environment for backend API keys named in the configuration (apiKeyEnv).
 env: []
 #  - name: OPENAI_API_KEY
-#    valueFrom: { secretKeyRef: { name: twinny-backends, key: openai } }
+#    valueFrom: { secretKeyRef: { name: moriarty-backends, key: openai } }
 envFrom: []
 
 # Extra flags for `serve` (e.g. ["--demo"]).
@@ -79,4 +79,4 @@ securityContext:
 serviceMonitor:
   enabled: false
   interval: 30s
-  secretName: twinny-metrics
+  secretName: moriarty-metrics

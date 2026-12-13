@@ -30,8 +30,8 @@ suite("Peer protocol", () =>
 {
   test("the route sits under the protocol base", () => 
 {
-    assert.strictEqual(peerRoutePath(), "/twinny/v1/peers")
-    assert.strictEqual(peerRoutePath("/ai"), "/ai/twinny/v1/peers")
+    assert.strictEqual(peerRoutePath(), "/moriarty/v1/peers")
+    assert.strictEqual(peerRoutePath("/ai"), "/ai/moriarty/v1/peers")
     assert.strictEqual(peerLabel("alice", "desktop"), "alice@desktop")
   })
 

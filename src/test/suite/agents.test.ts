@@ -10,14 +10,14 @@ suite("custom agent registry", () =>
 {
   test("discovers only agent profiles and persists enable, remove and create operations", async () => 
 {
-    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-agent-registry-"))
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-agent-registry-"))
     const workspaceRoot = path.join(tempRoot, "workspace")
     const storageRoot = path.join(tempRoot, "storage")
     fs.mkdirSync(path.join(workspaceRoot, ".github", "agents"), { recursive: true })
     fs.mkdirSync(storageRoot, { recursive: true })
     fs.writeFileSync(path.join(workspaceRoot, ".github", "agents", "review.agent.md"), "---\nname: Review Agent\n---\nReview changes carefully.\n")
     fs.writeFileSync(path.join(workspaceRoot, "AGENTS.md"), "Project instructions, not a selectable profile.")
-    const configuration = vscode.workspace.getConfiguration("twinny")
+    const configuration = vscode.workspace.getConfiguration("moriarty")
     const originalAgents = configuration.inspect<unknown>("agents")?.globalValue
     const originalWorkspaceAgents = configuration.inspect<unknown>("agents")?.workspaceValue
     try 
@@ -68,8 +68,8 @@ suite("custom agent registry", () =>
 
   test("startupSelection is registered beside the agents object and survives agent profile changes", async () => 
 {
-    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-startup-setting-"))
-    const configuration = vscode.workspace.getConfiguration("twinny")
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-startup-setting-"))
+    const configuration = vscode.workspace.getConfiguration("moriarty")
     const inspected = configuration.inspect<string>("agents.startupSelection")
     assert.strictEqual(inspected?.defaultValue, "default")
     const originalStartup = inspected?.workspaceValue
@@ -82,9 +82,9 @@ suite("custom agent registry", () =>
       const profile = created.find((candidate) => candidate.name === "Startup Agent")
       assert.ok(profile?.valid)
       createdId = profile.id
-      assert.strictEqual(vscode.workspace.getConfiguration("twinny").get("agents.startupSelection"), "lastUsed")
+      assert.strictEqual(vscode.workspace.getConfiguration("moriarty").get("agents.startupSelection"), "lastUsed")
       await registry.setEnabled(profile.id, false)
-      assert.strictEqual(vscode.workspace.getConfiguration("twinny").get("agents.startupSelection"), "lastUsed")
+      assert.strictEqual(vscode.workspace.getConfiguration("moriarty").get("agents.startupSelection"), "lastUsed")
     }
  finally 
 {

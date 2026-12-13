@@ -213,7 +213,7 @@ suite("Embeddings: focus files and widening", () =>
 
 suite("Embeddings: widening against a real file", () => 
 {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-widen-"))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-widen-"))
   const file = path.join(dir, "c.ts")
   const lines = [
     "import a from \"a\"",

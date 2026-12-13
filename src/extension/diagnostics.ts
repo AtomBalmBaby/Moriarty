@@ -86,7 +86,7 @@ export const flushDiagnosticTrace = async (): Promise<void> =>
 export const diagnosticCategoriesEnabled = (): Set<DiagnosticCategory> => 
 {
   if (!vscode) return new Set()
-  const config = vscode.workspace.getConfiguration("twinny")
+  const config = vscode.workspace.getConfiguration("moriarty")
   const enabled = new Set<DiagnosticCategory>()
   for (const category of Object.keys(categorySetting) as DiagnosticCategory[]) 
 {
@@ -101,10 +101,10 @@ export const diagnosticCategoryEnabled = (category: DiagnosticCategory): boolean
 
 const configuredTraceDirectory = (): string => 
 {
-  if (!vscode) return path.join(os.tmpdir(), "twinny-diagnostics")
-  const configured = vscode.workspace.getConfiguration("twinny").get<string>("debug.traceDirectory", "").trim()
+  if (!vscode) return path.join(os.tmpdir(), "moriarty-diagnostics")
+  const configured = vscode.workspace.getConfiguration("moriarty").get<string>("debug.traceDirectory", "").trim()
   if (configured) return path.resolve(configured)
-  return path.join(storageDirectory ?? os.homedir(), "twinny-diagnostics")
+  return path.join(storageDirectory ?? os.homedir(), "moriarty-diagnostics")
 }
 
 const redactPayload = (value: unknown, unredacted: boolean): unknown => 
@@ -133,7 +133,7 @@ const redactPayload = (value: unknown, unredacted: boolean): unknown =>
 const rotateAndPrune = async (directory: string): Promise<void> => 
 {
   if (!vscode) return
-  const config = vscode.workspace.getConfiguration("twinny")
+  const config = vscode.workspace.getConfiguration("moriarty")
   const retentionDays = config.get<number>("debug.traceRetentionDays", 7)
   const maxBytes = config.get<number>("debug.traceMaxBytes", 104857600)
   const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000
@@ -201,7 +201,7 @@ export const diagnosticEvent = (
 const redactionForCategory = (_category: DiagnosticCategory, data: unknown): unknown => 
 {
   if (!vscode) return redactPayload(data, false)
-  const unredacted = vscode.workspace.getConfiguration("twinny").get<boolean>("debug.unredacted", false)
+  const unredacted = vscode.workspace.getConfiguration("moriarty").get<boolean>("debug.unredacted", false)
   return unredacted
     ? redactPayload(data, true)
     : redactPayload(data, false)

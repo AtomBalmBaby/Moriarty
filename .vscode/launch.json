@@ -8,8 +8,8 @@
       "request": "launch",
       "runtimeExecutable": "${execPath}",
       "env": {
-        "TWINNY_DEV_PROVIDERS_FILE": "/home/stark/.twinny/twinny-providers.json",
-        "TWINNY_DEV_PROVIDERS_OVERRIDE": "1"
+        "MORIARTY_DEV_PROVIDERS_FILE": "/home/stark/.moriarty/moriarty-providers.json",
+        "MORIARTY_DEV_PROVIDERS_OVERRIDE": "1"
       },
       "args": [
         "--extensionDevelopmentPath=${workspaceFolder}",
@@ -23,13 +23,13 @@
       "preLaunchTask": "npm: build"
     },
     {
-      "name": "Twinny Tests",
+      "name": "Moriarty Tests",
       "type": "extensionHost",
       "request": "launch",
       "runtimeExecutable": "${execPath}",
       "env": {
-        "TWINNY_DEV_PROVIDERS_FILE": "/home/stark/.twinny/twinny-providers.json",
-        "TWINNY_DEV_PROVIDERS_OVERRIDE": "1"
+        "MORIARTY_DEV_PROVIDERS_FILE": "/home/stark/.moriarty/moriarty-providers.json",
+        "MORIARTY_DEV_PROVIDERS_OVERRIDE": "1"
       },
       "args": [
         "--disable-extensions",

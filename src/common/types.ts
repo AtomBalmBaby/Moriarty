@@ -316,7 +316,7 @@ export interface ToolStepView {
   said?: boolean
 }
 
-/** What twinny knows about how one reply was produced. */
+/** What moriarty knows about how one reply was produced. */
 /**
  * Why an execution ended without delivering its answer, recorded on the message that reports it so the
  * export and the transcript agree. Each field is bounded text or an identifier, never a withheld reply.
@@ -621,7 +621,7 @@ export interface InteractionItem {
   }[]
 }
 
-export interface TwinnyProvider {
+export interface MoriartyProvider {
   apiHostname?: string
   apiKey?: string
   apiPath?: string
@@ -633,7 +633,7 @@ export interface TwinnyProvider {
   copilotContextTier?: "default" | "long_context"
   /** Automatically choose the lowest-cost compatible Copilot model for a new chat session. */
   copilotAutoLowestCost?: boolean
-  /** For `twinny-p2p` providers: the public key of the paired device. */
+  /** For `moriarty-p2p` providers: the public key of the paired device. */
   deviceId?: string
   features?: string[]
   fimTemplate?: string

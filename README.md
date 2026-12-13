@@ -1,6 +1,6 @@
 # Moriarty
 
-Moriarty is an independent, MIT-licensed AI software engineering assistant for Visual Studio Code and VSCodium. Originally forked from Twinny, it has evolved into a project focused on reliable agent execution, developer control and working with models of your choice.
+Moriarty is an independent, MIT-licensed AI software engineering assistant for Visual Studio Code and VSCodium. Originally forked from Moriarty, it has evolved into a project focused on reliable agent execution, developer control and working with models of your choice.
 
 Moriarty is actively under development. Run inference locally, on your own network or through a hosted provider. The project aims to make capable AI-assisted development accessible without requiring a particular commercial inference service.
 
@@ -35,7 +35,7 @@ Moriarty still retains some inherited extension IDs, command names, settings and
 - **Task management.** Native TODO records let agents organize work and record progress and supporting evidence across multi-step tasks.
 - **Managed command execution.** Run commands in managed sessions, retrieve output and exit status, and continue other work while background commands execute.
 - **Git integration.** Native repository inspection and mutation tools support reviewable Git workflows, including commit and push policies.
-- **Native source editing.** `read_file` returns complete numbered lines and a self-describing fingerprint of the full editor buffer, including unsaved changes. xxHash64 is the default; xxHash3-128 and SHA-256 are configurable. `edit_lines` verifies that fingerprint before replacing, inserting or deleting 1-based line ranges in one undoable transaction, validating stale fingerprints and overlapping edits before applying changes. All coordinates refer to the original snapshot; a terminal newline is not an extra source line. Insert before line 1 (or after line 0) in an empty document, or before `total_lines + 1` / after `total_lines` at EOF. Line edits retain line endings. Edits apply to the editor's current buffer, so the user's unsaved changes in the file are kept. The editor setting `twinny.chatToolsEditorVisibility` chooses where the edited document is shown, and does not change saving. `background` (the default) edits a document already open in an editor in place, without taking focus; otherwise it shows the document as a preview tab without taking focus. `visible` shows the document in a persistent tab and gives it focus. Both modes check diagnostics, because the TypeScript service reports them only for documents in an editor. By default (`save: true`) the complete document is saved and read back from disk, so a verified successful result means the change is on disk; save failures and inconclusive or partial verification are reported separately. `save: false`, used only when the task asks for it, is allowed only in `visible` mode; it leaves the edit unsaved for review and is reported as a successful edit with `persisted: false`. In `background` mode it is refused. Undo works in the editor as usual. Review mode and protected files require chat approval. The exact-text `edit_file` tool is retired from the agent's tools; `edit_lines` is the only native editing tool, and saved profiles that name `edit_file` are given `edit_lines`.
+- **Native source editing.** `read_file` returns complete numbered lines and a self-describing fingerprint of the full editor buffer, including unsaved changes. xxHash64 is the default; xxHash3-128 and SHA-256 are configurable. `edit_lines` verifies that fingerprint before replacing, inserting or deleting 1-based line ranges in one undoable transaction, validating stale fingerprints and overlapping edits before applying changes. All coordinates refer to the original snapshot; a terminal newline is not an extra source line. Insert before line 1 (or after line 0) in an empty document, or before `total_lines + 1` / after `total_lines` at EOF. Line edits retain line endings. Edits apply to the editor's current buffer, so the user's unsaved changes in the file are kept. The editor setting `moriarty.chatToolsEditorVisibility` chooses where the edited document is shown, and does not change saving. `background` (the default) edits a document already open in an editor in place, without taking focus; otherwise it shows the document as a preview tab without taking focus. `visible` shows the document in a persistent tab and gives it focus. Both modes check diagnostics, because the TypeScript service reports them only for documents in an editor. By default (`save: true`) the complete document is saved and read back from disk, so a verified successful result means the change is on disk; save failures and inconclusive or partial verification are reported separately. `save: false`, used only when the task asks for it, is allowed only in `visible` mode; it leaves the edit unsaved for review and is reported as a successful edit with `persisted: false`. In `background` mode it is refused. Undo works in the editor as usual. Review mode and protected files require chat approval. The exact-text `edit_file` tool is retired from the agent's tools; `edit_lines` is the only native editing tool, and saved profiles that name `edit_file` are given `edit_lines`.
 - **Workspace intelligence and retained evidence.** A persistent, project-scoped SQLite index supports incremental file discovery and search, with retained tool observations and source fingerprints. See [evidence storage configuration](docs/evidence-storage-config.md).
 - **Chat and code assistance.** Conversations, code completion, inline edits, code review, commit-message assistance and configurable prompt templates.
 - **Tool integration.** Native tools and Model Context Protocol (MCP) integrations, including Streamable HTTP and stdio.
@@ -55,15 +55,15 @@ Moriarty supports multiple provider configurations. Use a local model for one ta
 
 See [provider configuration and request tracing](docs/providers.md) and [reasoning interruption configuration](docs/reasoning-interruption-config.md).
 
-The inherited gateway implementation remains in this repository under the technical package name `twinny-server`. Its [operator reference](docs/gateway.md) describes the existing protocol, configuration and licensing mechanisms. Upstream commercial plans are not Moriarty offerings.
+The inherited gateway implementation remains in this repository under the technical package name `moriarty-server`. Its [operator reference](docs/gateway.md) describes the existing protocol, configuration and licensing mechanisms. Upstream commercial plans are not Moriarty offerings.
 
 ## Development
 
 ## Development provider bootstrap
 
-For local Extension Development Host debugging, Moriarty can auto-load a provider fixture from a JSON export that matches the normal `twinny-providers.json` format. Set `TWINNY_DEV_PROVIDERS_FILE` to a file such as `.vscode/twinny-debug-providers.json`, and either launch the extension with `TWINNY_DEV_PROVIDERS_OVERRIDE=1` for a persistent F5 default or set `TWINNY_LIVE=1`/`TWINNY_DEV_PROVIDERS_OVERRIDE=1` for automated live-model tests. The provider file is only consumed in VS Code Development/Test mode; production builds ignore it entirely.
+For local Extension Development Host debugging, Moriarty can auto-load a provider fixture from a JSON export that matches the normal `moriarty-providers.json` format. Set `MORIARTY_DEV_PROVIDERS_FILE` to a file such as `.vscode/moriarty-debug-providers.json`, and either launch the extension with `MORIARTY_DEV_PROVIDERS_OVERRIDE=1` for a persistent F5 default or set `MORIARTY_LIVE=1`/`MORIARTY_DEV_PROVIDERS_OVERRIDE=1` for automated live-model tests. The provider file is only consumed in VS Code Development/Test mode; production builds ignore it entirely.
 
-`TWINNY_DEV_PROVIDERS_FILE` is read before provider discovery and inference begin, and the active chat provider is set from the configured file if no manual provider selection is already active or override mode is requested. Missing files, invalid JSON, and unreachable servers are logged as development bootstrap warnings so the extension still loads and the providers UI can be used to fix the setup.
+`MORIARTY_DEV_PROVIDERS_FILE` is read before provider discovery and inference begin, and the active chat provider is set from the configured file if no manual provider selection is already active or override mode is requested. Missing files, invalid JSON, and unreachable servers are logged as development bootstrap warnings so the extension still loads and the providers UI can be used to fix the setup.
 
 ## Test infrastructure
 
@@ -80,7 +80,7 @@ npm run test:cancel --
 
 The latest result for the current worktree is returned by `npm run test:status --`; it never reruns tests. Use `--status=<run-id>` to retrieve a retained specific execution. Status JSON includes the run identifier, overall status, counts, exit code, duration, absolute report and manifest paths, and failed-test assertions. Completed runs are retained under the configured report root.
 
-Ordinary runs isolate disposable scratch data and use a deterministic provider fixture. `TWINNY_TEST_SCRATCH_ROOT` changes the scratch root and `TWINNY_TEST_REPORT_ROOT` changes retained reports. Scratch for the current worktree is replaced before every new execution; reports are preserved. Live runs require `TWINNY_LIVE=1` and `TWINNY_DEV_PROVIDERS_FILE` explicitly. See [Moriarty test infrastructure design](docs/Moriarty_Test_Infrastructure_Design.md).
+Ordinary runs isolate disposable scratch data and use a deterministic provider fixture. `MORIARTY_TEST_SCRATCH_ROOT` changes the scratch root and `MORIARTY_TEST_REPORT_ROOT` changes retained reports. Scratch for the current worktree is replaced before every new execution; reports are preserved. Live runs require `MORIARTY_LIVE=1` and `MORIARTY_DEV_PROVIDERS_FILE` explicitly. See [Moriarty test infrastructure design](docs/Moriarty_Test_Infrastructure_Design.md).
 
 ## Repository layout
 
@@ -91,7 +91,7 @@ Ordinary runs isolate disposable scratch data and use a deterministic provider f
 | `src/protocol` | Gateway and peer communication protocols |
 | `src/gateway` | Inherited gateway implementation |
 | `src/licensing` | Inherited licence verification |
-| `packages/twinny-server` | Gateway package |
+| `packages/moriarty-server` | Gateway package |
 | `deploy/helm` | Gateway deployment chart |
 | `docs` | User guides, architecture and implementation plans |
 

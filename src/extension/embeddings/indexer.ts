@@ -92,7 +92,7 @@ export class WorkspaceIndexer
     }
     ig.add(
       vscode.workspace
-        .getConfiguration("twinny")
+        .getConfiguration("moriarty")
         .get<string[]>("embeddingIgnoredGlobs", [])
     )
     ig.add([".git", ".gitignore"])

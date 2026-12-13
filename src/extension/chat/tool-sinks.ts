@@ -36,8 +36,8 @@ import {
 import {
   DEFAULT_RERANK_THRESHOLD,
   DEFAULT_WORKSPACE_HIT_CHARS,
-  TWINNY,
-  TWINNY_COMMAND_NAME
+  MORIARTY,
+  MORIARTY_COMMAND_NAME
 } from "../../common/constants"
 import { logger } from "../../common/logger"
 import type { AuthorizationSnapshot, EngineExecutionRecord, EvidenceExecutionRecord, ExecutionId, ExecutionLifecycleEvent, ExecutionRequest, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
@@ -265,7 +265,7 @@ export const createSafeEditCheckpoints = (
 }
 
 export type ChatCommandMode = "ask" | "allow" | "off"
-/** Where the model's commands run: a process of their own, or the twinny tools terminal. */
+/** Where the model's commands run: a process of their own, or the moriarty tools terminal. */
 export type ChatCommandPlace = "background" | "terminal"
 
 /** How long a command may run before the model is given what it has so far. */
@@ -546,7 +546,7 @@ const editedBuffer = (outcome: ChatEditOutcome) => !outcome.pending && (outcome.
 
 /**
  * Edits and new files applied and saved, or shown for review, as
- * `twinny.chatToolsEdits` says; deletes and moves likewise, asked in the
+ * `moriarty.chatToolsEdits` says; deletes and moves likewise, asked in the
  * chat when reviewing since they have no diff.
  */
 export const editorEdits = (
@@ -757,7 +757,7 @@ export const editorEdits = (
 {
           await changes?.touch(file)
           return (await runCommand<ChatEditOutcome>(
-            TWINNY_COMMAND_NAME.chatFileEdit, { file, lineEdits: request, save, visibility }, "apply", write
+            MORIARTY_COMMAND_NAME.chatFileEdit, { file, lineEdits: request, save, visibility }, "apply", write
           )) ?? { ok: false, message: "Not changed: the editor did not answer.", error: lineEditFailure("application_failed", "The editor did not answer.") }
         }), async () => 
 {
@@ -815,7 +815,7 @@ export const editorEdits = (
 {
             if (modeFor(file) === "apply") await changes?.touch(file)
             return (await runCommand<ChatEditOutcome>(
-              TWINNY_COMMAND_NAME.chatFileEdit,
+              MORIARTY_COMMAND_NAME.chatFileEdit,
               { file, ...replacement },
               modeFor(file),
               write
@@ -889,7 +889,7 @@ export const editorEdits = (
 {
             if (modeFor(file) === "apply") await changes?.touch(file)
             return (await runCommand<ChatEditOutcome>(
-              TWINNY_COMMAND_NAME.chatFileEdit,
+              MORIARTY_COMMAND_NAME.chatFileEdit,
               {
                 file,
                 startLine: 0,
@@ -941,7 +941,7 @@ export const editorEdits = (
 {
             if (modeFor(file) === "apply") await changes?.touch(file)
             return (await runCommand<ChatEditOutcome>(
-              TWINNY_COMMAND_NAME.chatFileCreate,
+              MORIARTY_COMMAND_NAME.chatFileCreate,
               file,
               content,
               modeFor(file),
@@ -1361,7 +1361,7 @@ export const editorHint = (view: WorkspaceView): string =>
 }
 
 /** The terminal the chat's commands run in, apart from the one other features type into. */
-export const TOOLS_TERMINAL = `${TWINNY} tools`
+export const TOOLS_TERMINAL = `${MORIARTY} tools`
 
 /** Terminals with a command of ours still running in them: one that outlived its wait. */
 const busy = new WeakSet<Terminal>()
@@ -1494,7 +1494,7 @@ const verifyIntegration = async (terminal: Terminal, integration: TerminalShellI
   if (signal?.aborted) return false
   // This has no user side effects. Never retry a user's command after an
   // ambiguous timeout: it may already have executed successfully.
-  const marker = "TWINNY_SHELL_INTEGRATION_OK"
+  const marker = "MORIARTY_SHELL_INTEGRATION_OK"
   const probe = execute(terminal, () => integration.executeCommand(`echo ${marker}`), INTEGRATION_WAIT_MS, signal)
   const ended = await probe.ended
   await Promise.race([probe.reading, new Promise((resolve) => setTimeout(resolve, 300))])
@@ -1709,7 +1709,7 @@ const runInBackground = (
 
 /** Asks in a notification, for hosts without a chat to ask in. */
 const askInNotification = async (command: string) =>
-  (await window.showInformationMessage(`Twinny wants to run: ${command}`, "Run", "Skip")) === "Run"
+  (await window.showInformationMessage(`Moriarty wants to run: ${command}`, "Run", "Skip")) === "Run"
 
 /**
  * Commands the model asks for: put to the user first while `mode` says

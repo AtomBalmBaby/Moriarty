@@ -35,7 +35,7 @@ const scratch = (prefix: string): string => fs.realpathSync(fs.mkdtempSync(path.
 /** A project home holding only the folder the shared reader expects. */
 const projectHome = (prefix: string): string => {
   const home = scratch(prefix)
-  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
+  fs.mkdirSync(path.join(home, ".moriarty"), { recursive: true })
   return home
 }
 
@@ -43,7 +43,7 @@ const gitRunIn = (cwd: string, args: string[]): string => execFileSync("git", ar
 
 /** Reading or staging must not create a project database. */
 const noDatabase = (home: string): void =>
-  assert.deepEqual(fs.readdirSync(path.join(home, ".twinny")).filter((name) => name !== "config.json"), [], "the tool created no project database")
+  assert.deepEqual(fs.readdirSync(path.join(home, ".moriarty")).filter((name) => name !== "config.json"), [], "the tool created no project database")
 
 type Repo = { root: string; write: (file: string, content: string) => void }
 
@@ -165,7 +165,7 @@ test("a failed chain stage terminates the chain and no dependent stage runs", as
 
 test("an authorization refusal is reported as itself, never as an invalid invocation", async () => {
   const home = projectHome("hier-runtime-auth-")
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-only" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-only" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
   await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => {
     const source = createGitConfigSource(home)
     const baselines = createGitBaselineStore(source, { hostKey: HOST })
@@ -256,7 +256,7 @@ test("a hierarchical expression names the same requests as the typed spelling", 
 
 test("the native prepare-and-commit workflow completes through the hierarchical interface", async () => {
   const home = projectHome("hier-runtime-commit-")
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-only" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-only" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
   await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => {
     const source = createGitConfigSource(home)
     const baselines = createGitBaselineStore(source, { hostKey: HOST })
@@ -311,7 +311,7 @@ test("the native prepare-and-commit workflow completes through the hierarchical 
 
 test("a commit the settings decide publishes claims its whole approval set once", async () => {
   const home = projectHome("hier-runtime-publish-")
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
   await withRepository({ "a.ts": "original\n" }, async ({ root, write }) => {
     const source = createGitConfigSource(home)
     const baselines = createGitBaselineStore(source, { hostKey: HOST })
@@ -386,7 +386,7 @@ test("a persistent approval is reused instead of asked for again", async () => {
 
 test("a stated authorship choice reaches the same execution semantics under either spelling", async () => {
   const home = projectHome("hier-runtime-choice-")
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-only" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-only" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
   await withRepository({ "a.ts": "original" }, async ({ root, write }) => {
     const source = createGitConfigSource(home)
     const baselines = createGitBaselineStore(source, { hostKey: HOST })
@@ -447,7 +447,7 @@ test("a stated authorship choice reaches the same execution semantics under eith
 
 test("a publishing send reports the remote ref it actually observed", async () => {
   const home = projectHome("hier-runtime-send-")
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" }, destination: { remote: "origin", branch: "current", setUpstream: false }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" }, destination: { remote: "origin", branch: "current", setUpstream: false }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
   const root = scratch("hier-runtime-send-repo-")
   const remote = scratch("hier-runtime-send-remote-")
   gitRunIn(root, ["init", "-q"])
@@ -566,7 +566,7 @@ test("a shorthand merge and a named merge reach identical execution", async () =
   const run = async (expression: string): Promise<string> => {
     const root = await build()
     const home = projectHome("hier-runtime-merge-home-")
-    fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" }, destination: { remote: "origin", branch: "current", setUpstream: false }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
+    fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" }, destination: { remote: "origin", branch: "current", setUpstream: false }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
     const source = createGitConfigSource(home)
     const baselines = createGitBaselineStore(source, { hostKey: HOST })
     const captured = await baselines.capture("conversation-merge", root)

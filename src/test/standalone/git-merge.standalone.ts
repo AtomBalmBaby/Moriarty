@@ -35,7 +35,7 @@ const scratch = (prefix: string): string => fs.realpathSync(fs.mkdtempSync(path.
 /** A project home holding only the folder the shared reader expects, and nothing else. */
 const projectHome = (prefix: string): string => {
   const home = scratch(prefix)
-  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
+  fs.mkdirSync(path.join(home, ".moriarty"), { recursive: true })
   return home
 }
 
@@ -102,8 +102,8 @@ interface Rig {
 const withRig = async (settings: RigSettings, run: (rig: Rig) => Promise<void>): Promise<void> => {
   const base = scratch("git-merge-")
   const home = path.join(base, "home")
-  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({
+  fs.mkdirSync(path.join(home, ".moriarty"), { recursive: true })
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({
     git: {
       workflow: { mode: settings.mode ?? "local-commits", plainCommit: settings.plainCommit ?? "commit-only" },
       identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } }
@@ -597,7 +597,7 @@ test("a merge that is already in progress is refused rather than started again",
 
 test("an ordinary preparation delivers no index inventory while the whole reading is retained", async () => {
   const home = projectHome("git-merge-sparse-")
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "local-commits", plainCommit: "commit-only" }, identity: { email: "moriarty@example.org" } } }))
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({ git: { workflow: { mode: "local-commits", plainCommit: "commit-only" }, identity: { email: "moriarty@example.org" } } }))
   const root = scratch("git-merge-sparse-repo-")
   const gitIn = (args: string[]): void => { execFileSync("git", args, { cwd: root, stdio: "pipe" }) }
   try {

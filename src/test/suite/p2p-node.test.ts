@@ -13,7 +13,7 @@ import os from "node:os"
 import path from "node:path"
 
 import { TrustStore } from "../../node/peers"
-import { NODE_EVENT, TwinnyNode } from "../../node/server"
+import { NODE_EVENT, MoriartyNode } from "../../node/server"
 import {
   createSeed,
   decodePairingCode,
@@ -127,14 +127,14 @@ suite("P2P node and client", function ()
   let ollama: { server: http.Server; url: string }
   let trustFile: string
   const nodeSeed = createSeed()
-  let node: TwinnyNode
+  let node: MoriartyNode
   let network: PeerNetwork
   let strangers: PeerNetwork
   let client: P2pClient
 
   const startNode = async () => 
 {
-    const started = new TwinnyNode({
+    const started = new MoriartyNode({
       seed: nodeSeed,
       name: "test-node",
       ollamaUrl: ollama.url,
@@ -150,7 +150,7 @@ suite("P2P node and client", function ()
     testnet = (await createTestnet(3)) as Testnet
     ollama = await startFakeOllama()
     trustFile = path.join(
-      fs.mkdtempSync(path.join(os.tmpdir(), "twinny-p2p-")),
+      fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-p2p-")),
       "trusted.json"
     )
     node = await startNode()

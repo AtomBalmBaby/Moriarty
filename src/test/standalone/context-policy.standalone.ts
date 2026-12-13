@@ -204,7 +204,7 @@ test("overflow at the loop is a recoverable limitation: named capacity, named re
   const { client, requests } = scripted(["Answered."])
   const diagnostics: ContextDiagnostics[] = []
   const reply = await collect(
-    withTools(client, workspaceTools(fs.mkdtempSync(path.join(os.tmpdir(), "twinny-policy-"))), {
+    withTools(client, workspaceTools(fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-policy-"))), {
       mode: "native",
       contextWindow: () => 4_096,
       generationLimits: () => ({ maxDurationSeconds: 0, noProgressSeconds: 0, maxOutputTokens: 2_048 }),
@@ -229,7 +229,7 @@ test("a zero configured estimation margin flows through the loop and is honoured
   const { client, requests } = scripted(["Answered."])
   const diagnostics: ContextDiagnostics[] = []
   const reply = await collect(
-    withTools(client, workspaceTools(fs.mkdtempSync(path.join(os.tmpdir(), "twinny-policy-"))), {
+    withTools(client, workspaceTools(fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-policy-"))), {
       mode: "native",
       contextWindow: () => 4_096,
       estimationMarginPercent: 0,
@@ -279,24 +279,24 @@ test("all context settings are registered in package.json with their documented 
     contributes: { configuration: { properties: Record<string, Record<string, unknown>> } }
   }
   const properties = manifest.contributes.configuration.properties
-  const maxUtilization = properties["twinny.chatContextMaxUtilization"]
+  const maxUtilization = properties["moriarty.chatContextMaxUtilization"]
   assert.strictEqual(maxUtilization.minimum, 0, "the trigger allows the whole range down to 0")
   assert.strictEqual(maxUtilization.maximum, 100, "the trigger allows up to 100%")
   assert.strictEqual(maxUtilization.default, THRESHOLD_RANGE.default)
-  const target = properties["twinny.chatContextCompactionTarget"]
+  const target = properties["moriarty.chatContextCompactionTarget"]
   assert.strictEqual(target.minimum, 0, "a low target carries no arbitrary minimum requirement")
   assert.strictEqual(target.maximum, 100)
   assert.strictEqual(target.default, TARGET_RANGE.default)
-  const hysteresis = properties["twinny.chatContextHysteresisPoints"]
+  const hysteresis = properties["moriarty.chatContextHysteresisPoints"]
   assert.ok(hysteresis !== undefined, "the hysteresis setting is registered")
   assert.strictEqual(hysteresis.default, DEFAULT_HYSTERESIS_POINTS)
   assert.strictEqual(hysteresis.minimum, 0, "zero hysteresis is a selectable value")
-  const margin = properties[`twinny.${ESTIMATION_MARGIN_PERCENT_SETTING}`]
+  const margin = properties[`moriarty.${ESTIMATION_MARGIN_PERCENT_SETTING}`]
   assert.ok(margin !== undefined, "the estimation margin setting is registered")
   assert.strictEqual(margin.default, DEFAULT_ESTIMATION_MARGIN_PERCENT)
   assert.strictEqual(margin.minimum, 0, "a zero margin is a selectable value")
-  assert.strictEqual(properties["twinny.chatContextAutoPruning"].default, true)
-  const strategy = properties["twinny.chatContextPruneStrategy"]
+  assert.strictEqual(properties["moriarty.chatContextAutoPruning"].default, true)
+  const strategy = properties["moriarty.chatContextPruneStrategy"]
   assert.deepStrictEqual(strategy.enum, ["two-tier", "stale-first", "aggressive"])
   assert.strictEqual(strategy.default, "two-tier")
   assert.strictEqual(PROJECTOR_SETTING_KEYS.hysteresisPoints, "chatContextHysteresisPoints", "the reader key is the registered setting")

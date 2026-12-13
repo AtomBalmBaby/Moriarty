@@ -214,7 +214,7 @@ test("long-line fragments and exact byte offsets round-trip, and a query beyond 
     assert.equal(byts.state, "retained")
     assert.equal(Buffer.from(captured, "utf8").subarray(10, 20).equals(Buffer.from(byts.text ?? "", "utf8")), true, "byte offsets count stored bytes exactly")
 
-    fs.writeFileSync(path.join(project.root, ".twinny", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 400, maxBlobBytes: 10_000 } } }))
+    fs.writeFileSync(path.join(project.root, ".moriarty", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 400, maxBlobBytes: 10_000 } } }))
     const capped = await project.store.record(capturedOf("partial-store", [{ stream: "stdout", bytes: Buffer.from("b".repeat(600), "utf8") }]), { projectId: project.projectId })
     const beyond = await project.access.range(capped.observationId, { startByte: 500, endByte: 600 })
     assert.equal(beyond.state, "missing_tail", "a query past retained coverage says what is not there")
@@ -308,7 +308,7 @@ test("an evicted blob, a missing tail and an inaccessible record each report the
 {
   await withProject("stage2-states-", async (project) => 
 {
-    fs.writeFileSync(path.join(project.root, ".twinny", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 500, maxBlobBytes: 10_000 } } }))
+    fs.writeFileSync(path.join(project.root, ".moriarty", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 500, maxBlobBytes: 10_000 } } }))
     const kept = await project.store.record(capturedOf("kept-then-evicted", [{ stream: "stdout", bytes: Buffer.from("a".repeat(400), "utf8") }]), { projectId: project.projectId })
     await project.store.record(capturedOf("needed-room", [{ stream: "stderr", bytes: Buffer.from("b".repeat(200), "utf8") }]), { projectId: project.projectId })
     const evicted = await project.access.range(kept.observationId, { stream: "stdout" })
@@ -321,7 +321,7 @@ test("an evicted blob, a missing tail and an inaccessible record each report the
 
     const byFile = await new ProjectEvidenceStore(new SqliteFile(project.databasePath), createPolicySource(project.root), project.root, { forceStorageKind: "file" }).record(capturedOf("external-bytes", [{ stream: "stdout", bytes: Buffer.from("verified bytes\n", "utf8") }]), { projectId: project.projectId })
     const row = withSqlite(project.databasePath, (database) => database.prepare("SELECT relative_path FROM evidence_blobs WHERE id = ?").get(byFile.streams[0].blobId!)) as { relative_path: string | null }
-    fs.writeFileSync(path.join(project.root, ".twinny", "blobs", row.relative_path ?? ""), "bytes that no longer match the row\n")
+    fs.writeFileSync(path.join(project.root, ".moriarty", "blobs", row.relative_path ?? ""), "bytes that no longer match the row\n")
     const unverifiable = await project.access.range(byFile.observationId, { stream: "stdout" })
     assert.equal(unverifiable.state, "unknown_content", "content the store cannot verify is not presented as retrievable")
     assert.equal(unverifiable.text, undefined)
@@ -424,9 +424,9 @@ test("every state §4.3 names is reachable by a real request", async () =>
     reached.add((await project.access.range(missing.observationId, { startByte: 40, endByte: 60 })).state)
     const unknown = await new ProjectEvidenceStore(new SqliteFile(project.databasePath), createPolicySource(project.root), project.root, { forceStorageKind: "file" }).record(capturedOf("state-unknown", [{ stream: "stderr", bytes: Buffer.from([0xff, 0xfe]) }]), { projectId: project.projectId })
     const row = withSqlite(project.databasePath, (database) => database.prepare("SELECT relative_path FROM evidence_blobs WHERE id = ?").get(unknown.streams[0].blobId!)) as { relative_path: string | null }
-    fs.writeFileSync(path.join(project.root, ".twinny", "blobs", row.relative_path ?? ""), "not what the row claims")
+    fs.writeFileSync(path.join(project.root, ".moriarty", "blobs", row.relative_path ?? ""), "not what the row claims")
     reached.add((await project.access.range(unknown.observationId, { stream: "stderr" })).state)
-    fs.writeFileSync(path.join(project.root, ".twinny", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 60, maxBlobBytes: 10_000 } } }))
+    fs.writeFileSync(path.join(project.root, ".moriarty", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 60, maxBlobBytes: 10_000 } } }))
     const small = await project.store.record(capturedOf("state-evicted", [{ stream: "stdout", bytes: Buffer.from("y".repeat(50), "utf8") }]), { projectId: project.projectId })
     await project.store.record(capturedOf("state-room", [{ stream: "stderr", bytes: Buffer.from("z".repeat(20), "utf8") }]), { projectId: project.projectId })
     reached.add((await project.access.range(small.observationId, { stream: "stdout" })).state)
@@ -465,7 +465,7 @@ test("a policy that forbids exposing a raw secret reports the count while withho
     const line = "apiKey: \"sk-ant-abcdefghijklmnopqrstuvwx\","
     const outcome = await project.store.record(capturedOf("secret-line", [{ stream: "payload", bytes: Buffer.from(`${line}\nsecond line\n`, "utf8") }], { toolName: "grep" }), { projectId: project.projectId })
     assert.equal(outcome.streams[0].redaction, "none", "the bytes were retained whole under the policy in force at the write")
-    fs.writeFileSync(path.join(project.root, ".twinny", "config.json"), JSON.stringify({ evidence: { storage: { redactionMode: "exclude_raw_secrets" } } }))
+    fs.writeFileSync(path.join(project.root, ".moriarty", "config.json"), JSON.stringify({ evidence: { storage: { redactionMode: "exclude_raw_secrets" } } }))
     const page = await project.access.search(outcome.observationId, { query: "apikey" })
     assert.equal(page.matchCount, 1, "the bounded count the scan measured is still reported")
     assert.equal(page.matches[0].withheld, true)

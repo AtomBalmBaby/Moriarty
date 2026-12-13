@@ -24,7 +24,7 @@ process.once("exit", () =>
 
 const fixture = (initial: string) => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-line-edit-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-line-edit-"))
   fs.writeFileSync(path.join(root, "panel.tsx"), initial)
   fs.writeFileSync(path.join(root, ".gitignore"), "secret.txt\n")
   fs.writeFileSync(path.join(root, "secret.txt"), "secret\n")
@@ -692,7 +692,7 @@ test("an external run-command-style modification is preserved by stale-hash reje
 test("create_file rejects empty content before its sink or approval-like side effects", async () => 
 {
   let creates = 0
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-empty-create-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-empty-create-"))
   roots.push(root)
   fs.writeFileSync(path.join(root, "existing.txt"), "existing\n")
   const sink: EditSink = {
@@ -723,7 +723,7 @@ test("create_file rejects empty content without filesystem mutation and preserve
 {
   const recorded: string[] = []
   let creates = 0
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-whitespace-create-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-whitespace-create-"))
   roots.push(root)
   fs.writeFileSync(path.join(root, "existing.txt"), "existing\n")
   const sink: EditSink = {
@@ -1184,7 +1184,7 @@ test("rapid sequential edits use the returned final hash after a transformed sav
   assert.equal(f.text(), "a\nB2\nc\n")
 })
 
-test("concurrent Twinny requests serialize and revalidate instead of racing", async () => 
+test("concurrent Moriarty requests serialize and revalidate instead of racing", async () => 
 {
   const f = fixture("a\n")
   const expected = hash(f.text())

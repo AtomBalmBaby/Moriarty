@@ -1,5 +1,5 @@
 /**
- * First run. Twinny used to write three Ollama providers on start whether
+ * First run. Moriarty used to write three Ollama providers on start whether
  * or not Ollama existed, so the first thing a new user saw was an error.
  * Now: if nothing is configured, look for whatever local server is
  * actually running and use that; if none is, say so once and point at
@@ -7,17 +7,17 @@
  */
 import { commands, ExtensionContext, window } from "vscode"
 
-import { TWINNY_COMMAND_NAME } from "../../common/constants"
+import { MORIARTY_COMMAND_NAME } from "../../common/constants"
 import { messageOf } from "../../common/errors"
 import { logger } from "../../common/logger"
 import { describeServer } from "../../common/provider-discovery"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 
 import { applyDiscoveredServer, discoverLocalServers } from "./discovery"
 import { ProviderStore } from "./store"
 
 /** Set once the "nothing found" notice has been shown, so it is shown once. */
-const SETUP_NOTICE_KEY = "twinny.provider-setup-notice-shown"
+const SETUP_NOTICE_KEY = "moriarty.provider-setup-notice-shown"
 
 const JOB_NAMES: Record<string, string> = {
   chat: "chat",
@@ -25,13 +25,13 @@ const JOB_NAMES: Record<string, string> = {
   embedding: "embeddings"
 }
 
-const listJobs = (providers: TwinnyProvider[]) =>
+const listJobs = (providers: MoriartyProvider[]) =>
   providers.map((p) => JOB_NAMES[p.type] || p.type).join(", ")
 
 export const openProviderTab = async () => 
 {
-  await commands.executeCommand(TWINNY_COMMAND_NAME.focusSidebar)
-  await commands.executeCommand(TWINNY_COMMAND_NAME.manageProviders)
+  await commands.executeCommand(MORIARTY_COMMAND_NAME.focusSidebar)
+  await commands.executeCommand(MORIARTY_COMMAND_NAME.manageProviders)
 }
 
 let setupDone: Promise<void> = Promise.resolve()
@@ -78,7 +78,7 @@ async function run(context: ExtensionContext, store: ProviderStore)
       logger.info(`Set up ${listJobs(providers)} from ${describeServer(server)}`)
       void window
         .showInformationMessage(
-          `Twinny found ${describeServer(server)} and set it up for ${listJobs(
+          `Moriarty found ${describeServer(server)} and set it up for ${listJobs(
             providers
           )}.`,
           "Change providers"
@@ -92,7 +92,7 @@ async function run(context: ExtensionContext, store: ProviderStore)
   await context.globalState.update(SETUP_NOTICE_KEY, true)
   void window
     .showInformationMessage(
-      "Twinny needs a model provider. No local server (Ollama, LM Studio, llama.cpp…) answered on the usual ports.",
+      "Moriarty needs a model provider. No local server (Ollama, LM Studio, llama.cpp…) answered on the usual ports.",
       "Choose a provider"
     )
     .then((choice) => choice && openProviderTab())

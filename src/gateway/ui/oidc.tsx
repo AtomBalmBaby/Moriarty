@@ -26,7 +26,7 @@ interface Overview {
 
 export const OidcPanel = ({ apiKey }: { apiKey: string }) => 
 {
-  const base = "/twinny/v1/admin/plugins/oidc/api"
+  const base = "/moriarty/v1/admin/plugins/oidc/api"
   const [overview, setOverview] = useState<Overview | null>(null)
   const [error, setError] = useState<string | undefined>()
   const [notice, setNotice] = useState<string | undefined>()

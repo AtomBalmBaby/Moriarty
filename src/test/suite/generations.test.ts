@@ -2,7 +2,7 @@ import * as assert from "assert"
 import * as vscode from "vscode"
 
 import { EVENT_NAME } from "../../common/constants"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { ChatGeneration } from "../../extension/chat/generation"
 import { FileInteractionCache } from "../../extension/completion/file-interaction"
 import { CompletionProvider } from "../../extension/completion/provider"
@@ -18,7 +18,7 @@ const provider = {
   modelName: "fake-model",
   provider: "fake-chat",
   type: "chat"
-} as TwinnyProvider
+} as MoriartyProvider
 
 const stubBridge = () => 
 {
@@ -133,12 +133,12 @@ suite("Generation tracker", () =>
       assert.strictEqual(tracker.state.stoppable, true)
 
       tracker.stopAll()
-      bridge.emit(EVENT_NAME.twinnyStopGeneration, { cancelled: true })
+      bridge.emit(EVENT_NAME.moriartyStopGeneration, { cancelled: true })
       assert.strictEqual(tracker.state.busy, false)
       assert.strictEqual(await reply, "partial")
       assert.ok(generation.cancelled)
-      assert.ok(emitted.includes(EVENT_NAME.twinnyStopGeneration))
-      assert.deepStrictEqual(events.find((event) => event.type === EVENT_NAME.twinnyStopGeneration)?.data, { cancelled: true })
+      assert.ok(emitted.includes(EVENT_NAME.moriartyStopGeneration))
+      assert.deepStrictEqual(events.find((event) => event.type === EVENT_NAME.moriartyStopGeneration)?.data, { cancelled: true })
       // A later part does not start until the next request resets it.
       assert.strictEqual(await generation.generate(client, request, provider), "")
       assert.strictEqual(tracker.state.busy, false)
@@ -164,7 +164,7 @@ suite("Generation tracker", () =>
     try 
 {
       assert.strictEqual(await generation.generate(client, request, provider), "")
-      const failure = messages.find(({ type }) => type === EVENT_NAME.twinnyAddMessage)?.data as { content?: string } | undefined
+      const failure = messages.find(({ type }) => type === EVENT_NAME.moriartyAddMessage)?.data as { content?: string } | undefined
       assert.match(failure?.content ?? "", /without usable chat content or a completed tool call/i)
       assert.match(failure?.content ?? "", /finish reason: stop/i)
     }
@@ -189,8 +189,8 @@ suite("Generation tracker", () =>
     try 
 {
       await generation.generate(client, request, provider)
-      const failure = messages.find(({ type }) => type === EVENT_NAME.twinnyAddMessage)?.data as { content?: string } | undefined
-      assert.match(failure?.content ?? "", /Twinny received content but no usable text/i)
+      const failure = messages.find(({ type }) => type === EVENT_NAME.moriartyAddMessage)?.data as { content?: string } | undefined
+      assert.match(failure?.content ?? "", /Moriarty received content but no usable text/i)
       assert.match(failure?.content ?? "", /8 reasoning characters were received/i)
     }
  finally 
@@ -222,7 +222,7 @@ suite("Generation tracker", () =>
 {
       const wrapped = withTools(client, tools, { mode: "native" })
       await generation.generate(wrapped, request, provider)
-      const failure = messages.find(({ type }) => type === EVENT_NAME.twinnyAddMessage)?.data as { content?: string } | undefined
+      const failure = messages.find(({ type }) => type === EVENT_NAME.moriartyAddMessage)?.data as { content?: string } | undefined
       assert.match(failure?.content ?? "", /8 reasoning characters were received/i)
       assert.match(failure?.content ?? "", /finish reason: stop/i)
     }

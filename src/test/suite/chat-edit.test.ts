@@ -68,14 +68,14 @@ suite("Chat edit_file", () =>
 
   setup(async () => 
 {
-    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-chat-edit-"))
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-chat-edit-"))
     file = path.join(tempRoot, "a.ts")
     fs.writeFileSync(file, ORIGINAL)
     try 
 {
       closeWorkspace = await openWorkspace(tempRoot)
       service = new InlineEditService(fakeContext(tempRoot), new GenerationTracker())
-      const config = vscode.workspace.getConfiguration("twinny")
+      const config = vscode.workspace.getConfiguration("moriarty")
       originalVisibility = config.inspect<string>("chatToolsEditorVisibility")?.globalValue as "background" | "visible" | undefined
       await config.update("chatToolsEditorVisibility", "visible", vscode.ConfigurationTarget.Global)
     }
@@ -152,7 +152,7 @@ suite("Chat edit_file", () =>
     }
  finally 
 {
-      await vscode.workspace.getConfiguration("twinny").update("chatToolsEditorVisibility", originalVisibility, vscode.ConfigurationTarget.Global)
+      await vscode.workspace.getConfiguration("moriarty").update("chatToolsEditorVisibility", originalVisibility, vscode.ConfigurationTarget.Global)
       try 
 {
         await vscode.commands.executeCommand("workbench.action.closeAllEditors")
@@ -255,7 +255,7 @@ suite("Chat edit_file", () =>
     const tab = vscode.window.tabGroups.activeTabGroup.activeTab
     assert.ok(tab?.input instanceof vscode.TabInputTextDiff, "a diff opens")
     const before = (tab!.input as vscode.TabInputTextDiff).original
-    assert.strictEqual(before.scheme, "twinny-before")
+    assert.strictEqual(before.scheme, "moriarty-before")
     assert.strictEqual((await vscode.workspace.openTextDocument(before)).getText(), ORIGINAL)
 
     const one = await editor.undo(record.id, ["made.ts"])
@@ -272,7 +272,7 @@ suite("Chat edit_file", () =>
   test("files a command changes join the reply's changes, and undo puts them back", async function () 
 {
     this.timeout(30000)
-    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-cmd-changes-"))
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-cmd-changes-"))
     const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "pipe" })
     git("init", "-q")
     git("config", "user.email", "t@example.com")
@@ -298,7 +298,7 @@ suite("Chat edit_file", () =>
       ],
       "ignored and blocked files are not listed"
     )
-    const store = new ChangeStore(path.join(repo, ".git", "twinny-test-changes"))
+    const store = new ChangeStore(path.join(repo, ".git", "moriarty-test-changes"))
     store.save(record!)
     const undone = await new ReplyChangesEditor(store, openDocumentText).undo(record!.id)
     assert.strictEqual(undone.error, undefined)
@@ -388,7 +388,7 @@ suite("Chat edit_file", () =>
 
   test("create_file applies the effective editor visibility setting to actual reveals", async () => 
 {
-    const config = vscode.workspace.getConfiguration("twinny")
+    const config = vscode.workspace.getConfiguration("moriarty")
     const original = config.inspect<string>("chatToolsEditorVisibility")?.globalValue
     const tabFor = (uri: vscode.Uri) => vscode.window.tabGroups.all
       .flatMap((group) => group.tabs)
@@ -450,7 +450,7 @@ suite("Chat edit_file", () =>
 
   test("background create review mode refuses instead of opening a pending editor", async () => 
 {
-    const config = vscode.workspace.getConfiguration("twinny")
+    const config = vscode.workspace.getConfiguration("moriarty")
     const original = config.inspect<string>("chatToolsEditorVisibility")?.globalValue
     try 
 {
@@ -470,7 +470,7 @@ suite("Chat edit_file", () =>
 
   test("create_file in review mode opens the file unsaved until accepted", async () => 
 {
-    const config = vscode.workspace.getConfiguration("twinny")
+    const config = vscode.workspace.getConfiguration("moriarty")
     const original = config.inspect<string>("chatToolsEditorVisibility")?.globalValue
     await config.update("chatToolsEditorVisibility", "visible", vscode.ConfigurationTarget.Global)
     const target = path.join(path.dirname(file), "c.ts")
@@ -498,9 +498,9 @@ suite("Chat edit_file", () =>
 {
       this.timeout(30000)
       const commands = terminalCommands(() => "allow", path.dirname(file), undefined, { place })
-      const ok = await commands.run("printf 'TWINNY_TEST_OK\\n'")
+      const ok = await commands.run("printf 'MORIARTY_TEST_OK\\n'")
       assert.strictEqual(ok.ran, true)
-      assert.match(ok.output, /TWINNY_TEST_OK/)
+      assert.match(ok.output, /MORIARTY_TEST_OK/)
       assert.strictEqual(ok.timedOut, undefined)
       assert.strictEqual(ok.exitCode, 0)
       const failed = await commands.run("sh -c 'exit 3'")
@@ -528,7 +528,7 @@ suite("Chat edit_file", () =>
       onOutput: (output) => heard.push(output)
     })
     const stop = new AbortController()
-    const marker = path.join(path.dirname(file), "twinny-still-running")
+    const marker = path.join(path.dirname(file), "moriarty-still-running")
     const running = commands.run(`echo first; sleep 1; (sleep 3; touch ${marker}) & wait`, stop.signal)
     await new Promise((resolve) => setTimeout(resolve, 600))
     assert.ok(heard.some((output) => output.includes("first")), "output arrives while it runs")
@@ -543,7 +543,7 @@ suite("Chat edit_file", () =>
   test("a command that leaves something running in the background ends, and takes it with it", async function () 
 {
     this.timeout(20000)
-    const marker = path.join(path.dirname(file), "twinny-left-behind")
+    const marker = path.join(path.dirname(file), "moriarty-left-behind")
     const commands = terminalCommands(() => "allow", path.dirname(file))
     const started = Date.now()
     const outcome = await commands.run(`(sleep 2; touch ${marker}) & echo started`)
@@ -641,7 +641,7 @@ suite("Chat edit_file", () =>
   test("deleting asks only when git could not bring the file back", async function () 
 {
     this.timeout(20000)
-    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-chat-del-"))
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-chat-del-"))
     const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "pipe" })
     git("init", "-q")
     git("config", "user.email", "t@example.com")
@@ -771,7 +771,7 @@ suite("Chat edit_file", () =>
   test("the editor reports diagnostics, what is open and selected, and says when it cannot rename", async () => 
 {
     const knowledge = editorKnowledge(new WorkspaceView(path.dirname(file)), "apply", async () => true)
-    const collection = vscode.languages.createDiagnosticCollection("twinny-test")
+    const collection = vscode.languages.createDiagnosticCollection("moriarty-test")
     try 
 {
       const uri = vscode.Uri.file(file)

@@ -1,9 +1,9 @@
 /**
- * Demo mode (`twinny-server serve --demo`): a gateway anyone may look at.
+ * Demo mode (`moriarty-server serve --demo`): a gateway anyone may look at.
  *
  *   visitor  GET  /admin                     the page opens with no key, read-only
- *   visitor  POST /twinny/v1/demo/invite     → { code, name, expiresAt }   (no credential)
- *   VS Code  POST /twinny/v1/join            the ordinary invite route; the key is a guest key
+ *   visitor  POST /moriarty/v1/demo/invite     → { code, name, expiresAt }   (no credential)
+ *   VS Code  POST /moriarty/v1/join            the ordinary invite route; the key is a guest key
  *
  * The page signs in as the visitor: an admin that may read and change
  * nothing, and that may not run inference. Trying the gateway from VS Code

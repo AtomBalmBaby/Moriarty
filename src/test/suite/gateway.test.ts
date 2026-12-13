@@ -12,7 +12,7 @@ import * as os from "os"
 import * as path from "path"
 
 import { API_PROVIDERS } from "../../common/constants"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import {
   ChatChunk,
   ChatRequest,
@@ -29,7 +29,7 @@ import { KeyStore } from "../../gateway/keys"
 
 import { Backend, NO_TOOLS, STALL, startBackend } from "./support/backend"
 
-const CLI = path.resolve(__dirname, "../../../packages/twinny-server/cli.js")
+const CLI = path.resolve(__dirname, "../../../packages/moriarty-server/cli.js")
 const TOKEN = "tok-SECRETMARKER-4f1c"
 const PROMPT_MARKER = "PROMPTMARKER-9a7e"
 const CHAT_MARKER = "CHATMARKER-c33d"
@@ -51,7 +51,7 @@ interface Gateway {
   stop(): Promise<number | null>
 }
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-gateway-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-gateway-test-"))
 
 const writeConfig = (name: string, config: unknown): string => 
 {
@@ -66,7 +66,7 @@ const dataDirFor = (name: string) => path.join(scratch, "data", name)
 const configFor = (backendPort: number, extra: Record<string, unknown> = {}, data = "main") => ({
   listen: { host: "127.0.0.1", port: 0 },
   auth: {
-    tokenEnv: "TWINNY_GATEWAY_TOKEN",
+    tokenEnv: "MORIARTY_GATEWAY_TOKEN",
     keysFile: path.join(dataDirFor(data), "keys.json"),
     licenseFile: path.join(dataDirFor(data), "license")
   },
@@ -82,14 +82,14 @@ const configFor = (backendPort: number, extra: Record<string, unknown> = {}, dat
 })
 
 /**
- * Spawns `twinny-node serve` with the test host's own binary running as Node.
+ * Spawns `moriarty-node serve` with the test host's own binary running as Node.
  * Its home is the scratch directory, so every default path (recordings, the
  * data format marker, whatever is added next) lands there: `reset --all`
- * once removed the real ~/.twinny/server/recordings.
+ * once removed the real ~/.moriarty/server/recordings.
  */
 const spawnCli = (args: string[], env: Record<string, string | undefined>) => 
 {
-  const node = process.env.TWINNY_TEST_NODE || process.execPath
+  const node = process.env.MORIARTY_TEST_NODE || process.execPath
   const home = path.join(scratch, "home")
   fs.mkdirSync(home, { recursive: true })
   const merged: Record<string, string | undefined> = { ...process.env, ELECTRON_RUN_AS_NODE: "1", HOME: home, USERPROFILE: home, ...env }
@@ -103,7 +103,7 @@ const spawnCli = (args: string[], env: Record<string, string | undefined>) =>
 const startGateway = (configFile: string, env: Record<string, string | undefined> = {}): Promise<Gateway> =>
   new Promise((resolve, reject) => 
 {
-    const child = spawnCli(["serve", "--config", configFile], { TWINNY_GATEWAY_TOKEN: TOKEN, ...env })
+    const child = spawnCli(["serve", "--config", configFile], { MORIARTY_GATEWAY_TOKEN: TOKEN, ...env })
     const gateway: Gateway = {
       port: 0,
       url: "",
@@ -153,11 +153,11 @@ const runCli = (
     child.on("exit", (code) => resolve({ code, stdout, stderr }))
   })
 
-const remoteProvider = (gateway: Gateway, extra: Partial<TwinnyProvider> = {}): TwinnyProvider => ({
+const remoteProvider = (gateway: Gateway, extra: Partial<MoriartyProvider> = {}): MoriartyProvider => ({
   id: "gw",
   label: "Gateway",
   modelName: "coder",
-  provider: API_PROVIDERS.TwinnyRemote,
+  provider: API_PROVIDERS.MoriartyRemote,
   type: "fim",
   apiHostname: "127.0.0.1",
   apiPort: gateway.port,
@@ -225,8 +225,8 @@ suite("Gateway process", function ()
 
   test("starts standalone and says where it listens, without secrets", () => 
 {
-    assert.match(gateway.stdout, /Twinny gateway \S+ listening on http:\/\/127\.0\.0\.1:\d+/)
-    assert.match(gateway.stdout, /protocol: twinny\/v1/)
+    assert.match(gateway.stdout, /Moriarty gateway \S+ listening on http:\/\/127\.0\.0\.1:\d+/)
+    assert.match(gateway.stdout, /protocol: moriarty\/v1/)
     assert.match(gateway.stdout, /models: {3}2 aliases/)
     assert.ok(!gateway.stdout.includes(TOKEN))
     assert.ok(!gateway.stderr.includes(TOKEN))
@@ -362,8 +362,8 @@ suite("Gateway process", function ()
 
   test("the tool loop runs natively through the gateway, and in text when the backend's model has no tools", async () => 
 {
-    assert.strictEqual(toolModeFor(API_PROVIDERS.TwinnyRemote), "native")
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-gw-tools-"))
+    assert.strictEqual(toolModeFor(API_PROVIDERS.MoriartyRemote), "native")
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-gw-tools-"))
     fs.mkdirSync(path.join(root, "src"))
     fs.writeFileSync(path.join(root, "src", "a.ts"), "export const a = 1\n")
     const client = resolveInferenceProvider(remoteProvider(gateway, { type: "chat" }))
@@ -398,7 +398,7 @@ suite("Gateway process", function ()
 {
     const post = async (body: Record<string, unknown>) => 
 {
-      const response = await fetch(`${gateway.url}/twinny/v1/chat`, {
+      const response = await fetch(`${gateway.url}/moriarty/v1/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
         body: JSON.stringify({ model: "coder", messages: [{ role: "user", content: "x" }], ...body })
@@ -463,7 +463,7 @@ suite("Gateway process", function ()
     await expectKind(() => readText(client.fim({ ...fimRequest(), model: "embed" })), "unsupported-capability")
     await expectKind(() => client.embeddings({ model: "coder", input: "x" }), "unsupported-capability")
 
-    const response = await fetch(`${gateway.url}/twinny/v1/fim`, {
+    const response = await fetch(`${gateway.url}/moriarty/v1/fim`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
       body: JSON.stringify({ model: "coder", prompt: "p", apiHostname: "attacker", apiKey: "x" })
@@ -729,10 +729,10 @@ suite("Gateway process: startup failures", function ()
 {
     const result = await runCli(["serve", "--help"])
     assert.strictEqual(result.code, 0)
-    assert.match(result.stdout, /twinny-server serve --config/)
+    assert.match(result.stdout, /moriarty-server serve --config/)
     const top = await runCli(["--help"])
     assert.strictEqual(top.code, 0)
-    assert.match(top.stdout, /npx twinny-server quickstart/)
+    assert.match(top.stdout, /npx moriarty-server quickstart/)
     const version = await runCli(["--version"])
     assert.match(version.stdout.trim(), /^\d+\.\d+\.\d+$/)
   })
@@ -743,10 +743,10 @@ suite("Gateway process: startup failures", function ()
     fs.mkdirSync(newer, { recursive: true })
     fs.writeFileSync(path.join(newer, "format.json"), JSON.stringify({ format: 99, server: "9.0.0" }))
     const result = await runCli(["serve", "--config", writeConfig("newer", configFor(11434, {}, "newer"))], {
-      TWINNY_GATEWAY_TOKEN: TOKEN
+      MORIARTY_GATEWAY_TOKEN: TOKEN
     })
     assert.strictEqual(result.code, 6)
-    assert.match(result.stderr, /data-format.*newer twinny-server \(data format 99, version 9\.0\.0; this version reads format 1\)/)
+    assert.match(result.stderr, /data-format.*newer moriarty-server \(data format 99, version 9\.0\.0; this version reads format 1\)/)
 
     const gateway = await startGateway(writeConfig("fresh", configFor(11434, {}, "fresh")))
     try 
@@ -764,10 +764,10 @@ suite("Gateway process: startup failures", function ()
 
   test("init writes a starter config that serve accepts, and never overwrites", async () => 
 {
-    const file = path.join(scratch, "init", "twinny.gateway.json")
+    const file = path.join(scratch, "init", "moriarty.gateway.json")
     const first = await runCli(["init", file])
     assert.strictEqual(first.code, 0, first.stderr)
-    assert.match(first.stdout, /twinny-server serve --config/)
+    assert.match(first.stdout, /moriarty-server serve --config/)
     const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { models: unknown[] }
     assert.ok(parsed.models.length >= 1)
     const again = await runCli(["init", file])
@@ -776,7 +776,7 @@ suite("Gateway process: startup failures", function ()
     // Valid as far as the loader is concerned; only the backend is missing.
     // The default port may be taken on this machine, so let the OS pick.
     fs.writeFileSync(file, JSON.stringify({ ...parsed, listen: { host: "127.0.0.1", port: 0 } }))
-    const gateway = await startGateway(file, { TWINNY_GATEWAY_TOKEN: TOKEN })
+    const gateway = await startGateway(file, { MORIARTY_GATEWAY_TOKEN: TOKEN })
     assert.match(gateway.stdout, /models: {3}3 aliases/)
     await gateway.stop()
   })
@@ -785,14 +785,14 @@ suite("Gateway process: startup failures", function ()
 {
     // Keys and usage live under the scratch directory, so the data paths are
     // written into the configuration before quickstart starts from it.
-    const file = path.join(scratch, "quickstart", "twinny.gateway.json")
+    const file = path.join(scratch, "quickstart", "moriarty.gateway.json")
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, JSON.stringify(configFor(11434, {}, "quickstart")))
     const keysFile = path.join(dataDirFor("quickstart"), "keys.json")
 
     const first = await new Promise<Gateway>((resolve) => 
 {
-      const child = spawnCli(["quickstart", "--config", file, "--admin", "ops"], { TWINNY_GATEWAY_TOKEN: undefined })
+      const child = spawnCli(["quickstart", "--config", file, "--admin", "ops"], { MORIARTY_GATEWAY_TOKEN: undefined })
       const gateway: Gateway = {
         port: 0,
         url: "",
@@ -852,7 +852,7 @@ suite("Gateway process: startup failures", function ()
   test("a malformed configuration is refused with exit 2", async () => 
 {
     const file = writeConfig("malformed", "{ not json")
-    const result = await runCli(["serve", "--config", file], { TWINNY_GATEWAY_TOKEN: TOKEN })
+    const result = await runCli(["serve", "--config", file], { MORIARTY_GATEWAY_TOKEN: TOKEN })
     assert.strictEqual(result.code, 2)
     assert.match(result.stderr, /not valid JSON/)
 
@@ -863,7 +863,7 @@ suite("Gateway process: startup failures", function ()
         { alias: "a", provider: "nowhere", model: "m", capabilities: ["nope"] }
       ]
     })
-    const second = await runCli(["serve", "--config", invalid], { TWINNY_GATEWAY_TOKEN: TOKEN })
+    const second = await runCli(["serve", "--config", invalid], { MORIARTY_GATEWAY_TOKEN: TOKEN })
     assert.strictEqual(second.code, 2)
     assert.match(second.stderr, /already used/)
     assert.match(second.stderr, /"nowhere" is not in providers/)
@@ -872,19 +872,19 @@ suite("Gateway process: startup failures", function ()
   test("no shared token and no keys is exit 3 and says how to get in", async () => 
 {
     const file = writeConfig("no-token", configFor(11434, {}, "no-token"))
-    const result = await runCli(["serve", "--config", file], { TWINNY_GATEWAY_TOKEN: undefined })
+    const result = await runCli(["serve", "--config", file], { MORIARTY_GATEWAY_TOKEN: undefined })
     assert.strictEqual(result.code, 3)
-    assert.match(result.stderr, /TWINNY_GATEWAY_TOKEN/)
+    assert.match(result.stderr, /MORIARTY_GATEWAY_TOKEN/)
     assert.match(result.stderr, /keys create/)
   })
 
   test("an unsupported provider kind is exit 4", async () => 
 {
     const file = writeConfig("unsupported", {
-      providers: { local: { provider: "twinny-p2p" } },
+      providers: { local: { provider: "moriarty-p2p" } },
       models: [{ alias: "a", provider: "local", model: "m", capabilities: ["fim"] }]
     })
-    const result = await runCli(["serve", "--config", file], { TWINNY_GATEWAY_TOKEN: TOKEN })
+    const result = await runCli(["serve", "--config", file], { MORIARTY_GATEWAY_TOKEN: TOKEN })
     assert.strictEqual(result.code, 4)
     assert.match(result.stderr, /not a provider kind this gateway can serve/)
   })
@@ -897,7 +897,7 @@ suite("Gateway process: startup failures", function ()
     try 
 {
       const file = writeConfig("occupied", { ...configFor(11434), listen: { host: "127.0.0.1", port } })
-      const result = await runCli(["serve", "--config", file], { TWINNY_GATEWAY_TOKEN: TOKEN })
+      const result = await runCli(["serve", "--config", file], { MORIARTY_GATEWAY_TOKEN: TOKEN })
       assert.strictEqual(result.code, 5)
       assert.match(result.stderr, /already in use/)
     }
@@ -1035,7 +1035,7 @@ suite("Gateway process: access keys and usage", function ()
 
   test("with keys and no shared token the server starts; with neither it does not", async () => 
 {
-    const withKeys = await startGateway(configFile, { TWINNY_GATEWAY_TOKEN: undefined })
+    const withKeys = await startGateway(configFile, { MORIARTY_GATEWAY_TOKEN: undefined })
     try 
 {
       assert.match(withKeys.stdout, /access: {3}1 active key$/m)
@@ -1101,7 +1101,7 @@ suite("Gateway process: identity, status, admin page, per-key limits", function 
     configFile = writeConfig("admin", config)
     adminKey = keyFrom((await runCli(["keys", "create", "ops", "--admin", "--config", configFile])).stdout)
     devKey = keyFrom((await runCli(["keys", "create", "dev", "--config", configFile])).stdout)
-    gateway = await startGateway(configFile, { TWINNY_GATEWAY_TOKEN: undefined })
+    gateway = await startGateway(configFile, { MORIARTY_GATEWAY_TOKEN: undefined })
   })
 
   suiteTeardown(async () => 
@@ -1124,11 +1124,11 @@ suite("Gateway process: identity, status, admin page, per-key limits", function 
 
   test("whoami names the key and whether it is an admin", async () => 
 {
-    const admin = (await (await get("/twinny/v1/whoami", adminKey)).json()) as Record<string, unknown>
+    const admin = (await (await get("/moriarty/v1/whoami", adminKey)).json()) as Record<string, unknown>
     assert.deepStrictEqual(admin, { protocol: 1, key: "ops", shared: false, admin: true })
-    const dev = (await (await get("/twinny/v1/whoami", devKey)).json()) as Record<string, unknown>
+    const dev = (await (await get("/moriarty/v1/whoami", devKey)).json()) as Record<string, unknown>
     assert.deepStrictEqual(dev, { protocol: 1, key: "dev", shared: false })
-    assert.strictEqual((await get("/twinny/v1/whoami", "tsk_00000000_" + "0".repeat(64))).status, 401)
+    assert.strictEqual((await get("/moriarty/v1/whoami", "tsk_00000000_" + "0".repeat(64))).status, 401)
   })
 
   test("the provider test reports who the gateway took it for", async () => 
@@ -1141,7 +1141,7 @@ suite("Gateway process: identity, status, admin page, per-key limits", function 
 
   test("status checks the backends live, for any valid key", async () => 
 {
-    const response = await get("/twinny/v1/status", devKey)
+    const response = await get("/moriarty/v1/status", devKey)
     assert.strictEqual(response.status, 200)
     const status = (await response.json()) as { backends: Array<{ provider: string; ok: boolean; kind?: string }>; models: Array<{ id: string; ok: boolean }> }
     const byProvider = Object.fromEntries(status.backends.map((b) => [b.provider, b]))
@@ -1160,24 +1160,24 @@ suite("Gateway process: identity, status, admin page, per-key limits", function 
     assert.strictEqual(page.status, 200)
     assert.match(page.headers.get("content-type") || "", /text\/html/)
     const html = await page.text()
-    assert.match(html, /<title>twinny-server<\/title>/)
+    assert.match(html, /<title>moriarty-server<\/title>/)
     assert.match(html, /id="root"/)
     assert.ok(!html.includes(adminKey))
 
-    const forbidden = await get("/twinny/v1/admin/keys", devKey)
+    const forbidden = await get("/moriarty/v1/admin/keys", devKey)
     assert.strictEqual(forbidden.status, 403)
-    const anonymous = await fetch(`${gateway.url}/twinny/v1/admin/keys`)
+    const anonymous = await fetch(`${gateway.url}/moriarty/v1/admin/keys`)
     assert.strictEqual(anonymous.status, 401)
 
-    const keys = (await (await get("/twinny/v1/admin/keys", adminKey)).json()) as { keys: Array<Record<string, unknown>>; sharedToken: boolean }
+    const keys = (await (await get("/moriarty/v1/admin/keys", adminKey)).json()) as { keys: Array<Record<string, unknown>>; sharedToken: boolean }
     assert.deepStrictEqual(keys.keys.map((k) => [k.name, k.admin ?? false]), [["ops", true], ["dev", false]])
     assert.ok(keys.keys.every((k) => !("hash" in k)), "hashes must not leave the server")
     assert.strictEqual(keys.sharedToken, false)
 
-    const usage = (await (await get("/twinny/v1/admin/usage?since=1h", adminKey)).json()) as { total: { requests: number }; byDay: unknown[] }
+    const usage = (await (await get("/moriarty/v1/admin/usage?since=1h", adminKey)).json()) as { total: { requests: number }; byDay: unknown[] }
     assert.ok(typeof usage.total.requests === "number")
     assert.ok(Array.isArray(usage.byDay))
-    assert.strictEqual((await get("/twinny/v1/admin/usage?since=soon", adminKey)).status, 400)
+    assert.strictEqual((await get("/moriarty/v1/admin/usage?since=soon", adminKey)).status, 400)
   })
 
   test("an admin creates and revokes keys from the page's API; never their own", async () => 
@@ -1188,32 +1188,32 @@ suite("Gateway process: identity, status, admin page, per-key limits", function 
         headers: { Authorization: `Bearer ${key}`, ...(body ? { "Content-Type": "application/json" } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {})
       })
-    assert.strictEqual((await post("/twinny/v1/admin/keys", devKey, { name: "eve" })).status, 403)
-    assert.strictEqual((await post("/twinny/v1/admin/keys", adminKey, { name: "bad name!" })).status, 400)
+    assert.strictEqual((await post("/moriarty/v1/admin/keys", devKey, { name: "eve" })).status, 403)
+    assert.strictEqual((await post("/moriarty/v1/admin/keys", adminKey, { name: "bad name!" })).status, 400)
 
-    const created = await post("/twinny/v1/admin/keys", adminKey, { name: "carol", admin: false })
+    const created = await post("/moriarty/v1/admin/keys", adminKey, { name: "carol", admin: false })
     assert.strictEqual(created.status, 201)
     const body = (await created.json()) as { key: string; record: { id: string; name: string } }
     assert.match(body.key, /^tsk_[0-9a-f]{8}_[0-9a-f]{64}$/)
     assert.strictEqual(body.record.name, "carol")
-    const who = (await (await get("/twinny/v1/whoami", body.key)).json()) as { key: string }
+    const who = (await (await get("/moriarty/v1/whoami", body.key)).json()) as { key: string }
     assert.strictEqual(who.key, "carol")
     const listed = await runCli(["keys", "list", "--config", configFile])
     assert.match(listed.stdout, /carol .*active/)
 
-    const ops = (await (await get("/twinny/v1/admin/keys", adminKey)).json()) as { keys: Array<{ id: string; name: string }> }
+    const ops = (await (await get("/moriarty/v1/admin/keys", adminKey)).json()) as { keys: Array<{ id: string; name: string }> }
     const opsId = ops.keys.find((k) => k.name === "ops")?.id
     assert.ok(opsId)
-    const self = await post(`/twinny/v1/admin/keys/${opsId}/revoke`, adminKey)
+    const self = await post(`/moriarty/v1/admin/keys/${opsId}/revoke`, adminKey)
     assert.strictEqual(self.status, 400)
     assert.match(((await self.json()) as { error: { message: string } }).error.message, /signed in with/)
 
-    const revoked = await post(`/twinny/v1/admin/keys/${body.record.id}/revoke`, adminKey)
+    const revoked = await post(`/moriarty/v1/admin/keys/${body.record.id}/revoke`, adminKey)
     assert.strictEqual(revoked.status, 200)
     await wait(1_100)
-    assert.strictEqual((await get("/twinny/v1/whoami", body.key)).status, 401)
-    assert.strictEqual((await post(`/twinny/v1/admin/keys/${body.record.id}/revoke`, adminKey)).status, 404)
-    assert.strictEqual((await get(`/twinny/v1/admin/keys/${body.record.id}/revoke`, adminKey)).status, 502)
+    assert.strictEqual((await get("/moriarty/v1/whoami", body.key)).status, 401)
+    assert.strictEqual((await post(`/moriarty/v1/admin/keys/${body.record.id}/revoke`, adminKey)).status, 404)
+    assert.strictEqual((await get(`/moriarty/v1/admin/keys/${body.record.id}/revoke`, adminKey)).status, 502)
     assert.match(gateway.stderr, /event=admin\.key-created key=ops .*reason=carol/)
     assert.ok(!gateway.stderr.includes(body.key.split("_")[2]), "secret in the log")
   })
@@ -1273,14 +1273,14 @@ suite("Gateway process: provider and model management", function ()
   let admin: string
   let developer: string
   let sequence = 0
-  const endpoint = "/twinny/v1/admin/config"
+  const endpoint = "/moriarty/v1/admin/config"
   const get = (key = admin) => fetch(`${gateway.url}${endpoint}`, { headers: { Authorization: `Bearer ${key}` } })
   const snapshot = async () => (await (await get()).json()) as ConfigurationSnapshot
   const put = (body: unknown, key = admin) => fetch(`${gateway.url}${endpoint}`, {
     method: "PUT", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, body: JSON.stringify(body)
   })
   const payload = (config: ConfigurationSnapshot) => ({ revision: config.revision, providers: config.providers, models: config.models })
-  const listed = async () => (await (await fetch(`${gateway.url}/twinny/v1/models`, { headers: { Authorization: `Bearer ${developer}` } })).json()) as { models: Array<{ id: string }> }
+  const listed = async () => (await (await fetch(`${gateway.url}/moriarty/v1/models`, { headers: { Authorization: `Bearer ${developer}` } })).json()) as { models: Array<{ id: string }> }
 
   suiteSetup(async () => 
 {
@@ -1364,7 +1364,7 @@ suite("Gateway process: provider and model management", function ()
       { ...payload(initial), providers: {} },
       { ...payload(initial), models: [] },
       { ...payload(initial), models: [...initial.models, initial.models[0]] },
-      { ...payload(initial), providers: { local: { provider: "ollama", apiKeyEnv: "TWINNY_UNSET_BACKEND_KEY_TEST" } } },
+      { ...payload(initial), providers: { local: { provider: "ollama", apiKeyEnv: "MORIARTY_UNSET_BACKEND_KEY_TEST" } } },
       { ...payload(initial), providers: { local: { provider: "anthropic" } } },
       { ...payload(initial), auth: { tokenEnv: null } },
       { ...payload(initial), providers: { local: { provider: "ollama", apiKey: "do-not-store" } } },
@@ -1418,7 +1418,7 @@ suite("Gateway process: provider and model management", function ()
     const initial = await snapshot()
     const response = await put({ ...payload(initial), teamDefaults: { chat: "coder", fim: "coder", embeddings: "embed" } })
     assert.strictEqual(response.status, 200)
-    const teamUrl = `${gateway.url}/twinny/v1/team`
+    const teamUrl = `${gateway.url}/moriarty/v1/team`
     assert.strictEqual((await fetch(teamUrl)).status, 401)
     const team = await (await fetch(teamUrl, { headers: { Authorization: `Bearer ${developer}` } })).json() as { defaults: unknown; models: unknown[] }
     assert.deepStrictEqual(team.defaults, { chat: "coder", fim: "coder", embeddings: "embed" })
@@ -1437,7 +1437,7 @@ suite("Gateway process: provider and model management", function ()
 {
     const before = fs.readFileSync(file, "utf8")
     const draft = { provider: "openai-compatible", apiHostname: "127.0.0.1", apiPort: backend.port }
-    const discover = (body: unknown, key = admin) => fetch(`${gateway.url}/twinny/v1/admin/provider-models`, {
+    const discover = (body: unknown, key = admin) => fetch(`${gateway.url}/moriarty/v1/admin/provider-models`, {
       method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, body: JSON.stringify(body)
     })
     assert.strictEqual((await discover({ provider: draft }, developer)).status, 403)
@@ -1445,7 +1445,7 @@ suite("Gateway process: provider and model management", function ()
     assert.strictEqual(response.status, 200, await response.clone().text())
     const result = await response.json() as { models: Array<{ id: string }> }
     assert.deepStrictEqual(result.models.map((model) => model.id), ["backend-coder:7b", "backend-embed"])
-    assert.strictEqual((await discover({ provider: { ...draft, apiKeyEnv: "TWINNY_UNSET_BACKEND_KEY_TEST" } })).status, 400)
+    assert.strictEqual((await discover({ provider: { ...draft, apiKeyEnv: "MORIARTY_UNSET_BACKEND_KEY_TEST" } })).status, 400)
     assert.strictEqual((await discover({ provider: { ...draft, apiHostname: "bad host" } })).status, 400)
     const unavailable = await startBackend()
     await unavailable.close()
@@ -1521,14 +1521,14 @@ suite("Gateway process: plan and seats", function ()
 {
       assert.match(gateway.stdout, /plan: {5}Free plan, 6 of 5 seats used/)
       await until(() => /note: {5}1 key has no seat and will be refused: f\./.test(gateway.stdout))
-      const refused = await fetch(`${gateway.url}/twinny/v1/whoami`, { headers: { Authorization: `Bearer ${extra}` } })
+      const refused = await fetch(`${gateway.url}/moriarty/v1/whoami`, { headers: { Authorization: `Bearer ${extra}` } })
       assert.strictEqual(refused.status, 401)
       const body = (await refused.json()) as { error: { message: string } }
       assert.match(body.error.message, /no seat/)
       const revoked = await runCli(["keys", "revoke", "a", "--config", configFile])
       assert.strictEqual(revoked.code, 0, revoked.stderr)
       await wait(1_100)
-      const seated = await fetch(`${gateway.url}/twinny/v1/whoami`, { headers: { Authorization: `Bearer ${extra}` } })
+      const seated = await fetch(`${gateway.url}/moriarty/v1/whoami`, { headers: { Authorization: `Bearer ${extra}` } })
       assert.strictEqual(seated.status, 200, "revoking a key frees a seat for the next in line without a restart")
     }
  finally 

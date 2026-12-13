@@ -17,7 +17,7 @@ import type { PluginContext } from "../../gateway/plugins/host"
 import { PullsPlugin } from "../../gateway/plugins/pulls"
 import { teamsPayload } from "../../gateway/plugins/teams"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-forges-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-forges-test-"))
 
 const DIFF = `diff --git a/src/a.ts b/src/a.ts
 index 1111111..2222222 100644

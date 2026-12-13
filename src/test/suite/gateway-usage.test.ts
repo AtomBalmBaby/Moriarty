@@ -25,7 +25,7 @@ const record = (offsetMs: number, extra: Partial<UsageRecord> = {}): UsageRecord
 
 const write = (records: UsageRecord[]): string => 
 {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-usage-test-"))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-usage-test-"))
   fs.writeFileSync(path.join(dir, "2026-09-15.jsonl"), records.map((r) => JSON.stringify(r)).join("\n") + "\n")
   return dir
 }
@@ -91,7 +91,7 @@ suite("Usage costs", () =>
 {
   test("tokens are priced per alias when prices are given, and the currency rides on the summary", () => 
 {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-usage-cost-"))
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-usage-cost-"))
     const ts = new Date().toISOString()
     const lines: UsageRecord[] = [
       { ts, key: "alice", route: "chat", alias: "gpt", outcome: "ok", status: 200, ms: 10, promptTokens: 1_000_000, completionTokens: 500_000 },

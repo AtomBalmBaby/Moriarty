@@ -17,11 +17,11 @@ type ResultTest = {
 }
 
 const resultFile =
-  process.env.TWINNY_TEST_RESULTS_FILE ||
+  process.env.MORIARTY_TEST_RESULTS_FILE ||
   path.resolve(process.cwd(), "test-results", "integration-results.jsonl")
 const runManifestFile =
-  process.env.TWINNY_TEST_REPORT_ROOT
-    ? path.join(process.env.TWINNY_TEST_REPORT_ROOT, "run.json")
+  process.env.MORIARTY_TEST_REPORT_ROOT
+    ? path.join(process.env.MORIARTY_TEST_REPORT_ROOT, "run.json")
     : path.resolve(process.cwd(), "test-results", "run.json")
 
 const appendResult = (value: Record<string, unknown>) => 
@@ -71,7 +71,7 @@ class MoriartyReporter extends Mocha.reporters.Base
       appendResult({
         schemaVersion: 1,
         event: "suite_start",
-        runId: process.env.TWINNY_TEST_RUN_ID,
+        runId: process.env.MORIARTY_TEST_RUN_ID,
         time: new Date().toISOString()
       })
     })
@@ -114,7 +114,7 @@ class MoriartyReporter extends Mocha.reporters.Base
         appendResult({
           schemaVersion: 1,
           event: "hook_failure",
-          runId: process.env.TWINNY_TEST_RUN_ID,
+          runId: process.env.MORIARTY_TEST_RUN_ID,
           ...hookFailure
         })
         console.error(`  ! hook failed: ${test.fullTitle()}`)
@@ -161,7 +161,7 @@ class MoriartyReporter extends Mocha.reporters.Base
       appendResult({
         schemaVersion: 1,
         event: "suite_end",
-        runId: process.env.TWINNY_TEST_RUN_ID,
+        runId: process.env.MORIARTY_TEST_RUN_ID,
         time: new Date().toISOString(),
         discovered,
         pass,
@@ -196,7 +196,7 @@ class MoriartyReporter extends Mocha.reporters.Base
     appendResult({
       schemaVersion: 1,
       event: "test_result",
-      runId: process.env.TWINNY_TEST_RUN_ID,
+      runId: process.env.MORIARTY_TEST_RUN_ID,
       ...result
     })
     return result
@@ -213,11 +213,11 @@ export function run(): Promise<void>
       hookFailures.length = 0
       const mocha = new Mocha({ ui: "tdd", reporter: MoriartyReporter })
       const argvGrep = process.argv.find((arg) => arg.startsWith("--grep="))?.slice("--grep=".length)
-      const grep = process.env.TWINNY_TEST_GREP?.trim() || argvGrep?.trim()
+      const grep = process.env.MORIARTY_TEST_GREP?.trim() || argvGrep?.trim()
       if (grep) mocha.grep(grep)
       const testsRoot = path.resolve(__dirname, "..")
 
-      const fileSelection = (process.env.TWINNY_TEST_FILES || "")
+      const fileSelection = (process.env.MORIARTY_TEST_FILES || "")
         .split(",")
         .map((file) => file.trim())
         .filter(Boolean)
@@ -257,7 +257,7 @@ export function run(): Promise<void>
           appendResult({
             schemaVersion: 1,
             event: "selection_error",
-            runId: process.env.TWINNY_TEST_RUN_ID,
+            runId: process.env.MORIARTY_TEST_RUN_ID,
             message
           })
           reject(new Error(message))

@@ -38,11 +38,11 @@ delimiter does not occur in the payload; otherwise it falls back to JSON escapin
 
 ABE is disabled by default.
 
-- `twinny.experimentalAbeEnabled`: enable/disable.
-- `twinny.experimentalAbeProfile`: preferred model-facing profile.
-- `twinny.experimentalAbeAcceptedProfiles`: decoder allowlist.
-- `twinny.experimentalAbeProviders`: provider/model overrides.
-- `twinny.experimentalAbeDiagnostics`: diagnostic output.
+- `moriarty.experimentalAbeEnabled`: enable/disable.
+- `moriarty.experimentalAbeProfile`: preferred model-facing profile.
+- `moriarty.experimentalAbeAcceptedProfiles`: decoder allowlist.
+- `moriarty.experimentalAbeProviders`: provider/model overrides.
+- `moriarty.experimentalAbeDiagnostics`: diagnostic output.
 
 ## Local Qwen through Strata
 
@@ -62,14 +62,14 @@ ABE for that provider/model with VS Code user settings:
 
 ```json
 {
-  "twinny.experimentalAbeEnabled": true,
-  "twinny.experimentalAbeProfile": "abe-flat-paren",
-  "twinny.experimentalAbeAcceptedProfiles": [
+  "moriarty.experimentalAbeEnabled": true,
+  "moriarty.experimentalAbeProfile": "abe-flat-paren",
+  "moriarty.experimentalAbeAcceptedProfiles": [
     "abe-flat-paren",
     "jrs-square",
     "abe-ceiling"
   ],
-  "twinny.experimentalAbeProviders": {
+  "moriarty.experimentalAbeProviders": {
     "providers": {
       "openai-compatible": {
         "enabled": true,
@@ -95,7 +95,7 @@ The provider/model key must match Moriarty's configured provider kind and
 
 Provider/model precedence is model-specific provider override, global model override,
 provider override, then built-in settings. The project file
-`.twinny/tool-descriptions.json` is supported with the provider/model and
+`.moriarty/tool-descriptions.json` is supported with the provider/model and
 `encodingDescriptions` structure documented in the ABE research repository.
 
 ## Provider compatibility
@@ -119,7 +119,7 @@ node scripts/abe-benchmark.mjs --schedule consecutive --runs 20 --profile square
 ```
 
 Each run is written beneath `benchmark-results/abe/<timestamp>/` by default.
-Set `TWINNY_TEST_REPORT_ROOT` to use a report root instead. `run.json` and
+Set `MORIARTY_TEST_REPORT_ROOT` to use a report root instead. `run.json` and
 `results.jsonl` preserve individual fixture, size, timing, exactness and
 placeholder live-inference fields. Live inference is not run by this script and
 must be coordinated separately.
@@ -132,7 +132,7 @@ names and exact fixture discipline without replacing those results.
 
 - No live provider inference is executed by preliminary benchmark fixtures.
 - Provider-native structured output compatibility is not assumed.
-- The `.twinny/tool-descriptions.json` importer is validation-light and
+- The `.moriarty/tool-descriptions.json` importer is validation-light and
   model-generated text is treated as untrusted prose; it cannot change schemas or
   authorization.
 - Automated v8 description discovery, held-out calibration, revision history and

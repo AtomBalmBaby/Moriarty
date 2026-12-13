@@ -10,20 +10,20 @@ async function main()
   const extensionDevelopmentPath = path.resolve(__dirname, "../../")
   const suiteIndexPath = path.resolve(__dirname, "./suite/index")
   const runId =
-    process.env.TWINNY_TEST_RUN_ID ||
+    process.env.MORIARTY_TEST_RUN_ID ||
     `moriarty-${startTime.toISOString().replace(/[:.]/g, "-")}-${process.pid}`
   const scratchRoot = path.resolve(
-    process.env.TWINNY_TEST_SCRATCH_ROOT ||
+    process.env.MORIARTY_TEST_SCRATCH_ROOT ||
     path.join(os.tmpdir(), "moriarty-tests")
   )
-  const runScratch = process.env.TWINNY_TEST_LOCKED === "1"
+  const runScratch = process.env.MORIARTY_TEST_LOCKED === "1"
     ? scratchRoot
     : path.join(scratchRoot, runId)
   const reportRoot = path.resolve(
-    process.env.TWINNY_TEST_REPORT_ROOT ||
+    process.env.MORIARTY_TEST_REPORT_ROOT ||
     path.join(extensionDevelopmentPath, "test-results")
   )
-  const runReport = process.env.TWINNY_TEST_PARENT_RUN === "1"
+  const runReport = process.env.MORIARTY_TEST_PARENT_RUN === "1"
     ? reportRoot
     : path.join(reportRoot, runId)
   const userDataDir = path.join(runScratch, "user-data")
@@ -70,7 +70,7 @@ async function main()
     )
   }
 
-  if (process.env.TWINNY_TEST_LOCKED !== "1") 
+  if (process.env.MORIARTY_TEST_LOCKED !== "1") 
 {
     fs.mkdirSync(activeDir, { recursive: true })
     for (const file of fs.readdirSync(activeDir).filter((entry) => entry.endsWith(".lock"))) 
@@ -119,20 +119,20 @@ async function main()
     fs.mkdirSync(directory, { recursive: true })
   }
 
-  const fileSelection = (process.env.TWINNY_TEST_FILES || "")
+  const fileSelection = (process.env.MORIARTY_TEST_FILES || "")
     .split(",")
     .map((file) => file.trim())
     .filter(Boolean)
 
-  const callerProviderFile = (process.env.TWINNY_DEV_PROVIDERS_FILE || "").trim()
+  const callerProviderFile = (process.env.MORIARTY_DEV_PROVIDERS_FILE || "").trim()
   const providerFile = callerProviderFile ||
-    path.resolve(extensionDevelopmentPath, "src/test/twinny-providers.json")
+    path.resolve(extensionDevelopmentPath, "src/test/moriarty-providers.json")
   try 
 {
     if (!fs.existsSync(providerFile)) 
 {
       throw new Error(
-        `TWINNY_DEV_PROVIDERS_FILE points to a missing provider fixture: ${providerFile}`
+        `MORIARTY_DEV_PROVIDERS_FILE points to a missing provider fixture: ${providerFile}`
       )
     }
     let providers: unknown
@@ -143,7 +143,7 @@ async function main()
  catch (error) 
 {
       throw new Error(
-        `Could not parse TWINNY_DEV_PROVIDERS_FILE at ${providerFile}: ${
+        `Could not parse MORIARTY_DEV_PROVIDERS_FILE at ${providerFile}: ${
           error instanceof Error ? error.message : String(error)
         }`
       )
@@ -188,7 +188,7 @@ async function main()
     }
     writeJson(path.join(runReport, "run.json"), failure)
     appendEvent({ event: "provider_bootstrap_error", message })
-    if (process.env.TWINNY_TEST_LOCKED !== "1") 
+    if (process.env.MORIARTY_TEST_LOCKED !== "1") 
 {
       try 
 {
@@ -206,19 +206,19 @@ async function main()
   }
 
   const settings = {
-    "twinny.projectHome": projectHomeDir,
-    "twinny.chatToolsIntentCompilerEnabled": false,
-    "twinny.promptCompiler.enabled": false,
-    "twinny.agents.startupSelection": "off",
-    "twinny.agents": {
+    "moriarty.projectHome": projectHomeDir,
+    "moriarty.chatToolsIntentCompilerEnabled": false,
+    "moriarty.promptCompiler.enabled": false,
+    "moriarty.agents.startupSelection": "off",
+    "moriarty.agents": {
       autoDiscover: false,
       searchPaths: [],
       definitions: [],
       excludedPaths: [],
       ignoreAgentToolRestrictions: false
     },
-    "twinny.chatToolsMcpServers": {},
-    "twinny.mcpNeverAskAgain": false
+    "moriarty.chatToolsMcpServers": {},
+    "moriarty.mcpNeverAskAgain": false
   }
   fs.mkdirSync(path.join(workspaceDir, ".vscode"), { recursive: true })
   fs.writeFileSync(
@@ -243,7 +243,7 @@ async function main()
     }, null, 2)}\n`
   )
 
-  if (process.env.TWINNY_TEST_LOCKED !== "1") 
+  if (process.env.MORIARTY_TEST_LOCKED !== "1") 
 {
     writeJson(lockPath, {
       runId,
@@ -256,7 +256,7 @@ async function main()
 
   const manifestPath = path.join(runReport, "run.json")
   const existingManifest =
-    process.env.TWINNY_TEST_PARENT_RUN === "1"
+    process.env.MORIARTY_TEST_PARENT_RUN === "1"
       ? (() => 
 {
           try 
@@ -274,15 +274,15 @@ async function main()
     runId,
     sourceRevision: revision,
     testConfiguration: {
-      mode: process.env.TWINNY_TEST_MODE || "vscode",
+      mode: process.env.MORIARTY_TEST_MODE || "vscode",
       scratchRoot: runScratch,
       reportRoot: runReport,
-      live: process.env.TWINNY_LIVE === "1"
+      live: process.env.MORIARTY_LIVE === "1"
     },
     requestedSelection: {
-      mode: process.env.TWINNY_TEST_MODE || "vscode",
+      mode: process.env.MORIARTY_TEST_MODE || "vscode",
       files: fileSelection,
-      grep: process.env.TWINNY_TEST_GREP || ""
+      grep: process.env.MORIARTY_TEST_GREP || ""
     },
     inventory: {
       standaloneFiles: 0,
@@ -343,9 +343,9 @@ async function main()
     }
   }
 
-  const grep = process.env.TWINNY_TEST_GREP?.trim() || ""
-  const override = process.env.TWINNY_DEV_PROVIDERS_OVERRIDE?.trim() ||
-    (process.env.TWINNY_LIVE === "1" ? "1" : "1")
+  const grep = process.env.MORIARTY_TEST_GREP?.trim() || ""
+  const override = process.env.MORIARTY_DEV_PROVIDERS_OVERRIDE?.trim() ||
+    (process.env.MORIARTY_LIVE === "1" ? "1" : "1")
   // The variable decides how the editor process starts, and it is inherited from whatever ran this
   // script; the launcher merges its own environment into the child's, so setting only the child copy
   // does not change the start. Suites that need node-through-Electron set it for their own children,
@@ -359,27 +359,27 @@ async function main()
     VSCODE_IPC_HOOK: undefined,
     VSCODE_PID: undefined,
     VSCODE_CWD: undefined,
-    TWINNY_TEST_RUN_ID: runId,
-    TWINNY_TEST_SCRATCH_ROOT: runScratch,
-    TWINNY_TEST_REPORT_ROOT: runReport,
-    TWINNY_TEST_RESULTS_FILE: path.join(runReport, "integration-results.jsonl"),
-    TWINNY_TEST_USER_DATA_DIR: userDataDir,
-    TWINNY_TEST_EXTENSION_DIR: extensionsDir,
-    TWINNY_TEST_WORKSPACE_DIR: workspaceDir,
-    TWINNY_TEST_GLOBAL_STORAGE_DIR: globalStorageDir,
-    TWINNY_TEST_WORKSPACE_STORAGE_DIR: workspaceStorageDir,
-    TWINNY_TEST_DATABASE_DIR: databaseDir,
-    TWINNY_TEST_LOG_DIR: logDir,
-    TWINNY_TEST_PROVIDER_DIR: providersDir,
+    MORIARTY_TEST_RUN_ID: runId,
+    MORIARTY_TEST_SCRATCH_ROOT: runScratch,
+    MORIARTY_TEST_REPORT_ROOT: runReport,
+    MORIARTY_TEST_RESULTS_FILE: path.join(runReport, "integration-results.jsonl"),
+    MORIARTY_TEST_USER_DATA_DIR: userDataDir,
+    MORIARTY_TEST_EXTENSION_DIR: extensionsDir,
+    MORIARTY_TEST_WORKSPACE_DIR: workspaceDir,
+    MORIARTY_TEST_GLOBAL_STORAGE_DIR: globalStorageDir,
+    MORIARTY_TEST_WORKSPACE_STORAGE_DIR: workspaceStorageDir,
+    MORIARTY_TEST_DATABASE_DIR: databaseDir,
+    MORIARTY_TEST_LOG_DIR: logDir,
+    MORIARTY_TEST_PROVIDER_DIR: providersDir,
     HOME: gitHomeDir,
     USERPROFILE: gitHomeDir,
     PATH: process.env.PATH || "/usr/bin:/bin",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: gitConfigFile,
     MORIARTY_GIT_EMAIL: "moriarty.test@example.invalid",
-    TWINNY_DEV_PROVIDERS_FILE: providerFile,
-    TWINNY_DEV_PROVIDERS_OVERRIDE: override,
-    TWINNY_TEST_GREP: grep
+    MORIARTY_DEV_PROVIDERS_FILE: providerFile,
+    MORIARTY_DEV_PROVIDERS_OVERRIDE: override,
+    MORIARTY_TEST_GREP: grep
   }
 
   try 
@@ -447,9 +447,9 @@ async function main()
  finally 
 {
     refreshTestResultsFromDisk()
-    if (process.env.TWINNY_TEST_LOCKED !== "1") 
+    if (process.env.MORIARTY_TEST_LOCKED !== "1") 
 {
-      if (process.env.TWINNY_TEST_RETAIN_FAILED !== "1" || manifest.status === "passed") 
+      if (process.env.MORIARTY_TEST_RETAIN_FAILED !== "1" || manifest.status === "passed") 
 {
         try 
 {

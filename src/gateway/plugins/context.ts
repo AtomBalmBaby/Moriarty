@@ -7,7 +7,7 @@
  *   admin  POST api/repos { url, name?, branch?, token? }   clone (shallow) and index
  *   admin  POST api/repos/<id>/sync                        fetch, re-index what changed
  *   admin  PUT  api/settings { alias?, intervalMinutes? }
- *   dev    POST /twinny/v1/plugins/context/search { query, k?, repos? }   with a gateway key
+ *   dev    POST /moriarty/v1/plugins/context/search { query, k?, repos? }   with a gateway key
  *
  * Files are chunked by lines (a window with overlap, cut at blank lines),
  * embedded in batches, and kept per repository as chunks.json plus a
@@ -575,7 +575,7 @@ export class ContextPlugin implements PluginInstance
       alias: this.alias,
       aliases: this._context.inference?.embeddingAliases() ?? [],
       intervalMinutes: this._settings.intervalMinutes,
-      searchPath: "/twinny/v1/plugins/context/search",
+      searchPath: "/moriarty/v1/plugins/context/search",
       gitAvailable: true
     }
   }

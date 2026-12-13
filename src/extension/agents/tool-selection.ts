@@ -33,7 +33,7 @@ const normalize = (name: string) => name.trim().replace(/([a-z0-9])([A-Z])/g, "$
 const builtinName = (name: string) => 
 {
   const [namespace, local] = name.split("/", 2)
-  return local && ["twinny", "vscode", "workspace", "builtin"].includes(namespace) ? local : name
+  return local && ["moriarty", "vscode", "workspace", "builtin"].includes(namespace) ? local : name
 }
 
 export const resolveAgentToolSelection = <TNative extends NamedAgentTool, TMcp extends McpAgentTool>(
@@ -131,7 +131,7 @@ export const agentToolSelectionDiagnostic = (
     ? `The profile explicitly restricts tools to: ${selected.join(", ")}.`
     : "The profile explicitly declares an empty tools list."
   const unresolved = unmatched.length ? ` Unmatched names: ${unmatched.join(", ")}.` : ""
-  const alternatives = available.length ? ` Available alternatives: ${available.join(", ")}.` : " No tools are currently eligible under Twinny's settings and security policy."
+  const alternatives = available.length ? ` Available alternatives: ${available.join(", ")}.` : " No tools are currently eligible under Moriarty's settings and security policy."
   const outcome = resolvedCount === 0 ? "Agent tool selection resolved to no tools." : "Agent tool selection is partially unresolved."
   return `${outcome} ${selection}${unresolved}${alternatives}`
 }

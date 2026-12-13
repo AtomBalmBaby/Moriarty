@@ -95,7 +95,7 @@ test("streaming UTF-8 and delimiter fragments assemble to one complete object", 
 
 test("decoded create_file content produces exact intended file changes", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-abe-edit-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-abe-edit-"))
   try 
 {
     const intended = "export const q = \"雪\";\nconst re = /\\d+/;\n"
@@ -164,7 +164,7 @@ test("provider-bound tool prompt adds ABE once only when enabled", () =>
 {
   const policy = enabled(["abe-ceiling"], "abe-ceiling")
   const instruction = abeEncodingInstructions(policy)
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-abe-schema-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-abe-schema-"))
   fs.writeFileSync(path.join(root, "panel.tsx"), "a\n")
   const editSink: EditSink = {
     mode: "apply",
@@ -202,7 +202,7 @@ test("provider-bound tool prompt adds ABE once only when enabled", () =>
 
 test("fragmented native ABE arguments dispatch exact edit_lines replace_text results", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-abe-native-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-abe-native-"))
   try 
 {
     const original = "const first = \"hello\";\n" +

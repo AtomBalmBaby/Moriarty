@@ -38,7 +38,7 @@ import {
   ReplyChangesView,
   TodoListSnapshot,
   ToolStepView,
-  TwinnyProvider} from "../common/types"
+  MoriartyProvider} from "../common/types"
 
 import { useAgentMode } from "./hooks/useAgentMode"
 import { useAutoRun } from "./hooks/useAutoRun"
@@ -94,8 +94,8 @@ const IS_MAC = isMacPlatform(typeof navigator === "undefined" ? undefined : navi
 const PROMPT_COMPILE_TIMEOUT_MS = 130_000
 
 const COMPOSER_MIN_HEIGHT = 44
-const COMPOSER_HEIGHT_KEY = "twinny.composerHeight"
-const PROMPT_HISTORY_KEY = "twinny.promptHistory"
+const COMPOSER_HEIGHT_KEY = "moriarty.composerHeight"
+const PROMPT_HISTORY_KEY = "moriarty.promptHistory"
 const PROMPT_HISTORY_LIMIT = 50
 /** Two presses of Esc this close together clear the draft. */
 const DOUBLE_ESCAPE_MS = 800
@@ -259,21 +259,21 @@ export const Chat = (props: ChatProps): JSX.Element =>
   useEffect(() => 
 {
     bridge
-      .request(EVENT_NAME.twinnyGetConfigValue, { key: PROMPT_COMPILER_ENABLED_KEY })
+      .request(EVENT_NAME.moriartyGetConfigValue, { key: PROMPT_COMPILER_ENABLED_KEY })
       .then((answer) => setPromptCompilerEnabled(answer?.value === true))
       .catch(() => undefined)
   }, [])
   useEffect(() => 
 {
     bridge
-      .request(EVENT_NAME.twinnyGetConfigValue, { key: "prefillProgressFillColor" })
+      .request(EVENT_NAME.moriartyGetConfigValue, { key: "prefillProgressFillColor" })
       .then(({ value }) => 
 {
         if (typeof value === "string") setPrefillProgressConfig((current) => ({ ...current, fillColor: value }))
       })
       .catch(() => undefined)
     bridge
-      .request(EVENT_NAME.twinnyGetConfigValue, { key: "prefillProgressFillOpacity" })
+      .request(EVENT_NAME.moriartyGetConfigValue, { key: "prefillProgressFillOpacity" })
       .then(({ value }) => 
 {
         if (typeof value === "number" && Number.isFinite(value)) 
@@ -283,7 +283,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
       })
       .catch(() => undefined)
   }, [])
-  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => 
+  useServerEvent(EVENT_NAME.moriartyConfigValueChanged, ({ key, value }) => 
 {
     if (key === PROMPT_COMPILER_ENABLED_KEY && typeof value === "boolean") setPromptCompilerEnabled(value)
     if (key === "prefillProgressFillColor" && typeof value === "string") 
@@ -376,7 +376,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
   const selectedReasoningLabel =
     reasoningEffortOptions.find((option) => option.value === selectedReasoningValue)?.label ?? "Auto"
   /** What one rung asks the provider for: a token count, an effort word, or neither. */
-  const reasoningChoiceFor = (provider: TwinnyProvider, value: string): Partial<TwinnyProvider> =>
+  const reasoningChoiceFor = (provider: MoriartyProvider, value: string): Partial<MoriartyProvider> =>
   {
     if (value === "") return { reasoningEffort: undefined, reasoningEffortAuto: true }
     if (supportsReasoningTokenBudget(provider))
@@ -388,7 +388,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
       }
     }
     return {
-      reasoningEffort: value as TwinnyProvider["reasoningEffort"],
+      reasoningEffort: value as MoriartyProvider["reasoningEffort"],
       reasoningEffortAuto: undefined
     }
   }
@@ -520,7 +520,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
   useEffect(() => 
 {
     let cancelled = false
-    bridge.request(EVENT_NAME.twinnyAgentRegistry, { action: "list" })
+    bridge.request(EVENT_NAME.moriartyAgentRegistry, { action: "list" })
       .then((profiles) => 
 {
         if (cancelled) return
@@ -542,7 +542,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
 }
   }, [])
 
-  useServerEvent(EVENT_NAME.twinnyNotification, (message) => setAgentPickerError(message))
+  useServerEvent(EVENT_NAME.moriartyNotification, (message) => setAgentPickerError(message))
 
   useEffect(() => 
 {
@@ -552,9 +552,9 @@ export const Chat = (props: ChatProps): JSX.Element =>
     if (conversation.agentSelection) setAgentSelection(conversation.agentSelection, "history-restore")
   }, [conversation?.agentSelection, conversation?.id, setAgentSelection])
 
-  useServerEvent(EVENT_NAME.twinnyNewConversation, resetAgentSelectionForNewChat)
+  useServerEvent(EVENT_NAME.moriartyNewConversation, resetAgentSelectionForNewChat)
 
-  useServerEvent(EVENT_NAME.twinnyAgentRegistry, (profiles) => 
+  useServerEvent(EVENT_NAME.moriartyAgentRegistry, (profiles) => 
 {
     setAgentProfiles(profiles)
     setAgentProfilesLoaded(true)
@@ -568,7 +568,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
     const selected = agentProfiles.find((profile) => profile.id === storedAgentSelection)
     if (selected?.valid && selected.enabled && selected.userInvocable) return
     setAgentSelection("off")
-    emit(EVENT_NAME.twinnyNotification, "The selected agent is unavailable or disabled. Agent selection was reset to Agent off.")
+    emit(EVENT_NAME.moriartyNotification, "The selected agent is unavailable or disabled. Agent selection was reset to Agent off.")
   }, [agentProfiles, agentProfilesLoaded, agentSessionReady, setAgentSelection, storedAgentSelection])
 
   // A compilation belongs to the conversation it started in.
@@ -577,7 +577,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
   useEffect(() => 
 {
     const pending = pendingCompileRef.current
-    if (pending) emit(EVENT_NAME.twinnyCancelPromptCompile, { requestId: pending.requestId })
+    if (pending) emit(EVENT_NAME.moriartyCancelPromptCompile, { requestId: pending.requestId })
     pendingCompileRef.current = null
     setCompileState(null)
   }, [conversation?.id])
@@ -710,12 +710,12 @@ export const Chat = (props: ChatProps): JSX.Element =>
     setCompletion(null)
   }
 
-  useServerEvent(EVENT_NAME.twinnyAddMessage, (incoming) => 
+  useServerEvent(EVENT_NAME.moriartyAddMessage, (incoming) => 
 {
     handleAddMessage(incoming)
   })
 
-  useServerEvent(EVENT_NAME.twinnyOnCompletion, (incoming) => 
+  useServerEvent(EVENT_NAME.moriartyOnCompletion, (incoming) => 
 {
     const previous = String(completionRef.current?.content ?? "")
     completionRef.current = incoming
@@ -732,7 +732,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
     setCompletion(incoming)
   })
 
-  useServerEvent(EVENT_NAME.twinnyOnLoading, (turn) => 
+  useServerEvent(EVENT_NAME.moriartyOnLoading, (turn) => 
 {
     if (typeof turn === "object" && turn.operationId && closedOperationsRef.current.has(turn.operationId)) return
     const operationId = typeof turn === "object" ? turn.operationId : undefined
@@ -772,7 +772,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
     dispatchOperation({ type: "started" })
   })
 
-  useServerEvent(EVENT_NAME.twinnyInferenceProgress, (update) => 
+  useServerEvent(EVENT_NAME.moriartyInferenceProgress, (update) => 
 {
     if (!update) return
     if (update.operationId && closedOperationsRef.current.has(update.operationId)) return
@@ -780,7 +780,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
     setInferenceProgress(update.progress)
   })
 
-  useServerEvent(EVENT_NAME.twinnyNewConversation, () => 
+  useServerEvent(EVENT_NAME.moriartyNewConversation, () => 
 {
     updateQueue([])
     setMessages([])
@@ -803,7 +803,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
     }, 1000)
   })
 
-  useServerEvent(EVENT_NAME.twinnyStopGeneration, (stop) => 
+  useServerEvent(EVENT_NAME.moriartyStopGeneration, (stop) => 
 {
     // A terminal from an operation the webview is no longer tracking, or one whose task was stopped, changes nothing.
     if (stop?.operationId && closedOperationsRef.current.has(stop.operationId)) return
@@ -855,7 +855,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
   // A queued message the model has read is in the reply now, no longer
   // waiting. Taken as the steps arrive, ahead of the reply's end, which
   // sends what is still queued.
-  useServerEvent(EVENT_NAME.twinnyToolSteps, (incoming) => 
+  useServerEvent(EVENT_NAME.moriartyToolSteps, (incoming) => 
 {
     // Tool calls begin only after the reasoning that asked for them has ended.
     if (incoming?.length) reasoningRounds.close(true)
@@ -906,7 +906,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
 {
     if (!generatingRef.current) return false
     dispatchOperation({ type: "pause-requested" })
-    emit(EVENT_NAME.twinnyPauseGeneration, { operationId: activeOperationIdRef.current })
+    emit(EVENT_NAME.moriartyPauseGeneration, { operationId: activeOperationIdRef.current })
     return true
   }, [dispatchOperation])
 
@@ -923,7 +923,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
       if (!prev) return prev
       const updatedMessages = prev.slice(0, index)
 
-      emit(EVENT_NAME.twinnyChatMessage, withAgentSelection({
+      emit(EVENT_NAME.moriartyChatMessage, withAgentSelection({
         messages: updatedMessages,
         mentions: mentions || [],
         conversationId: conversation?.id,
@@ -1002,7 +1002,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
         }
       ]
 
-      emit(EVENT_NAME.twinnyChatMessage, withAgentSelection({
+      emit(EVENT_NAME.moriartyChatMessage, withAgentSelection({
         messages: updatedMessages,
         mentions: mentions || [],
         conversationId: conversation?.id,
@@ -1119,7 +1119,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
     if (!generatingRef.current) return false
     userStoppedRef.current = true
     dispatchOperation({ type: "stop-requested" })
-    emit(EVENT_NAME.twinnyStopGeneration, {})
+    emit(EVENT_NAME.moriartyStopGeneration, {})
     return true
   }, [dispatchOperation])
 
@@ -1214,7 +1214,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
       saveLastConversation(currentConversation)
       setActiveConversation(currentConversation)
 
-      emit(EVENT_NAME.twinnyChatMessage, withAgentSelection({
+      emit(EVENT_NAME.moriartyChatMessage, withAgentSelection({
         messages: updatedMessages,
         mentions: message.mentions,
         conversationId,
@@ -1289,7 +1289,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
       }
     }
 
-    // The extension trims this to twinny.promptCompiler.maxTurns.
+    // The extension trims this to moriarty.promptCompiler.maxTurns.
     return completed.slice(-20)
   }, [conversation?.messages, messages])
 
@@ -1324,7 +1324,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
     clearEditor()
     rememberPrompt(html)
     // Sending takes the draft as written; a compilation of it is moot.
-    if (pendingCompileRef.current) emit(EVENT_NAME.twinnyCancelPromptCompile, { requestId: pendingCompileRef.current.requestId })
+    if (pendingCompileRef.current) emit(EVENT_NAME.moriartyCancelPromptCompile, { requestId: pendingCompileRef.current.requestId })
     pendingCompileRef.current = null
     setCompileState(null)
 
@@ -1334,7 +1334,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
       // files or images waits for a turn of its own, where those are added.
       const steer = agentModeRef.current && !message.mentions.length && !message.images.length
       updateQueue([...queuedRef.current, { ...message, steer }])
-      if (steer) emit(EVENT_NAME.twinnySteer, { id: message.id, text: steeringText(input) })
+      if (steer) emit(EVENT_NAME.moriartySteer, { id: message.id, text: steeringText(input) })
       return
     }
 
@@ -1374,7 +1374,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
     let result: PromptCompileResult
     try 
 {
-      result = await bridge.request(EVENT_NAME.twinnyCompilePrompt, {
+      result = await bridge.request(EVENT_NAME.moriartyCompilePrompt, {
         requestId: pending.requestId,
         prompt: draft,
         history: resolveCompilerHistoryRef.current(),
@@ -1383,7 +1383,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
     }
  catch (error) 
 {
-      emit(EVENT_NAME.twinnyCancelPromptCompile, { requestId: pending.requestId })
+      emit(EVENT_NAME.moriartyCancelPromptCompile, { requestId: pending.requestId })
       result = { requestId: pending.requestId, status: "failed", error: error instanceof Error ? error.message : String(error) }
     }
     const latestRequestId = pendingCompileRef.current?.requestId
@@ -1422,7 +1422,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
   const cancelCompile = useCallback(() => 
 {
     const pending = pendingCompileRef.current
-    if (pending) emit(EVENT_NAME.twinnyCancelPromptCompile, { requestId: pending.requestId })
+    if (pending) emit(EVENT_NAME.moriartyCancelPromptCompile, { requestId: pending.requestId })
     pendingCompileRef.current = null
     setCompileState(null)
     editorRef.current?.commands.focus()
@@ -1475,7 +1475,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
         }
       ]
       saveLastConversation({ ...conversation, messages: updatedMessages })
-      emit(EVENT_NAME.twinnyChatMessage, withAgentSelection({
+      emit(EVENT_NAME.moriartyChatMessage, withAgentSelection({
         messages: updatedMessages,
         mentions: [],
         conversationId: conversation?.id,
@@ -1488,14 +1488,14 @@ export const Chat = (props: ChatProps): JSX.Element =>
   const handleOpenAsMarkdown = useCallback(() => 
 {
     if (!messages.length) return
-    emit(EVENT_NAME.twinnyNewDocument, {
+    emit(EVENT_NAME.moriartyNewDocument, {
       content: conversationMarkdown(conversation?.title, messages),
       language: "markdown"
     })
   }, [conversation?.title, messages])
 
   // The sidebar's title-bar menu asks; the panel has its own button.
-  useServerEvent(EVENT_NAME.twinnyExportConversation, handleOpenAsMarkdown)
+  useServerEvent(EVENT_NAME.moriartyExportConversation, handleOpenAsMarkdown)
 
   /**
    * The whole chat as Markdown, from the conversation state: every saved
@@ -1513,13 +1513,13 @@ export const Chat = (props: ChatProps): JSX.Element =>
       },
       { title: conversation?.title }
     )
-    emit(EVENT_NAME.twinnyEntireChatExport, { action, markdown })
+    emit(EVENT_NAME.moriartyEntireChatExport, { action, markdown })
   }
 
-  useServerEvent(EVENT_NAME.twinnyExportEntireChat, handleEntireChatExport)
+  useServerEvent(EVENT_NAME.moriartyExportEntireChat, handleEntireChatExport)
 
   // A review step that arrives after its reply was saved joins that reply.
-  useServerEvent(EVENT_NAME.twinnyReplySteps, (late) => 
+  useServerEvent(EVENT_NAME.moriartyReplySteps, (late) => 
 {
     const last = messages[messages.length - 1]
     if (!last || last.role !== ASSISTANT || !late?.length) return
@@ -1542,7 +1542,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
       messages: []
     })
 
-    emit(EVENT_NAME.twinnyNewConversation)
+    emit(EVENT_NAME.moriartyNewConversation)
   }, [setActiveConversation, t])
 
   // The composer's key map outlives a render, so it calls through a ref.
@@ -1556,7 +1556,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
     return true
   }, [stopIfGenerating])
 
-  useServerEvent(EVENT_NAME.twinnyShowShortcuts, () => setShortcuts(true))
+  useServerEvent(EVENT_NAME.moriartyShowShortcuts, () => setShortcuts(true))
 
   /*
    * The same keys with the focus on the transcript rather than the composer.
@@ -1615,7 +1615,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
 
   const handleOpenFile = useCallback((filePath: string) => 
 {
-    emit(EVENT_NAME.twinnyOpenFile, filePath)
+    emit(EVENT_NAME.moriartyOpenFile, filePath)
   }, [])
 
   // Coming back to the chat hides the other tabs' back button and puts the
@@ -1623,13 +1623,13 @@ export const Chat = (props: ChatProps): JSX.Element =>
   useEffect(() => 
 {
     if (!active) return
-    emit(EVENT_NAME.twinnyHideBackButton)
+    emit(EVENT_NAME.moriartyHideBackButton)
     editorRef.current?.commands.focus()
   }, [active])
 
   useEffect(() => 
 {
-    if (editorRef.current) emit(EVENT_NAME.twinnySidebarReady)
+    if (editorRef.current) emit(EVENT_NAME.moriartySidebarReady)
   }, [editorRef.current])
 
   useEffect(() => 
@@ -2159,7 +2159,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
                     className={styles.queuedRemove}
                     onClick={() => 
 {
-                      if (message.steer) emit(EVENT_NAME.twinnySteer, { id: message.id })
+                      if (message.steer) emit(EVENT_NAME.moriartySteer, { id: message.id })
                       updateQueue(queuedRef.current.filter((entry) => entry.id !== message.id))
                     }}
                     title={t("queued-remove")}
@@ -2283,7 +2283,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
                     aria-label="Select chat agent"
                     aria-haspopup="menu"
                     aria-expanded={agentMenuOpen}
-                    aria-controls="twinny-agent-menu"
+                    aria-controls="moriarty-agent-menu"
                     title={agentPickerError || agentPreferenceError || selectedAgentLabel}
                     aria-describedby={agentPickerError || agentPreferenceError ? "agent-picker-status" : undefined}
                     onClick={() => setAgentMenuOpen((open) => !open)}
@@ -2300,7 +2300,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
                     <span className="codicon codicon-chevron-down" aria-hidden="true" />
                   </button>
                   {agentMenuOpen && (
-                    <div className={styles.agentMenu} id="twinny-agent-menu" role="menu" aria-label="Chat agent">
+                    <div className={styles.agentMenu} id="moriarty-agent-menu" role="menu" aria-label="Chat agent">
                       {agentMenuOptions.map((option, index) => (
                         <button
                           key={option.value}
@@ -2357,7 +2357,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
                       aria-label={reasoningPickerTitle}
                       aria-haspopup="menu"
                       aria-expanded={reasoningMenuOpen}
-                      aria-controls="twinny-reasoning-menu"
+                      aria-controls="moriarty-reasoning-menu"
                       title={`${reasoningPickerTitle}: ${selectedReasoningLabel}`}
                       onClick={() => setReasoningMenuOpen((open) => !open)}
                       onKeyDown={(event) =>
@@ -2373,7 +2373,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
                       <span className="codicon codicon-chevron-down" aria-hidden="true" />
                     </button>
                     {reasoningMenuOpen && (
-                      <div className={styles.agentMenu} id="twinny-reasoning-menu" role="menu" aria-label={reasoningPickerTitle}>
+                      <div className={styles.agentMenu} id="moriarty-reasoning-menu" role="menu" aria-label={reasoningPickerTitle}>
                         {reasoningEffortOptions.map((option, index) => (
                           <button
                             key={option.value || "auto"}

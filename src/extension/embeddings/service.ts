@@ -135,7 +135,7 @@ export class EmbeddingService implements Disposable
       const result = await window.withProgress(
         {
           location: ProgressLocation.Notification,
-          title: mode === "rebuild" ? "twinny: rebuilding index" : "twinny: updating index",
+          title: mode === "rebuild" ? "moriarty: rebuilding index" : "moriarty: updating index",
           cancellable: true
         },
         (progress, notificationToken) => 

@@ -40,7 +40,7 @@ export class FullScreenProvider extends BaseProvider
  else 
 {
       this._panel = vscode.window.createWebviewPanel(
-        "twinnyFullScreenPanel",
+        "moriartyFullScreenPanel",
         "Moriarty",
         columnToShowIn || vscode.ViewColumn.One,
         {

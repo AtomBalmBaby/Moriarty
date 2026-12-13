@@ -29,7 +29,7 @@ test("project config parsing accepts seconds and a bounded prompt", () =>
   const reading = parseReasoningInterruptionConfig({
     state: "effective",
     reading: {
-      path: "/project/.twinny/config.json",
+      path: "/project/.moriarty/config.json",
       source: "config.json",
       document: {
         reasoningInterruption: {
@@ -51,7 +51,7 @@ test("invalid project config values fail closed to the disabled default", () =>
   const reading = parseReasoningInterruptionConfig({
     state: "effective",
     reading: {
-      path: "/project/.twinny/config.json",
+      path: "/project/.moriarty/config.json",
       source: "config.json",
       document: {
         reasoningInterruption: {
@@ -146,7 +146,7 @@ test("prefill and tool-call/response activity never dispatch a reasoning interru
 
 test("a mocked stream is resent with accumulated reasoning and the configurable prompt", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-reasoning-interruption-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-reasoning-interruption-"))
   fs.writeFileSync(path.join(root, "keep.txt"), "keep\n")
   const requests: ChatRequest[] = []
   const metrics: Array<{ dispatched: boolean; promptTokensAfter?: number }> = []

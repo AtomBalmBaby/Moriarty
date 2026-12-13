@@ -23,7 +23,7 @@ export const teamsPayload = (event: PluginEvent) => ({
         body: [
           { type: "TextBlock", text: event.title, weight: "Bolder", size: "Medium", wrap: true, color: STYLE[event.level] },
           ...(event.text.trim() ? [{ type: "TextBlock", text: event.text.trim(), wrap: true }] : []),
-          { type: "TextBlock", text: `twinny-server · ${event.source}`, isSubtle: true, size: "Small", spacing: "Small" }
+          { type: "TextBlock", text: `moriarty-server · ${event.source}`, isSubtle: true, size: "Small", spacing: "Small" }
         ],
         ...(event.url ? { actions: [{ type: "Action.OpenUrl", title: "Open", url: event.url }] } : {})
       }

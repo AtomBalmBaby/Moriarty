@@ -172,8 +172,8 @@ const RecordingSettings = ({ apiKey, summary, licensed, onSaved }: { apiKey: str
     setNotice(undefined)
     try 
 {
-      const snapshot = await api<ConfigurationSnapshot>("/twinny/v1/admin/config", apiKey)
-      await api("/twinny/v1/admin/config", apiKey, {
+      const snapshot = await api<ConfigurationSnapshot>("/moriarty/v1/admin/config", apiKey)
+      await api("/moriarty/v1/admin/config", apiKey, {
         method: "PUT",
         body: { revision: snapshot.revision, recording: { ...snapshot.recording, chat: draft.chat, fim: draft.fim, embeddings: draft.embeddings, retentionDays: draft.retentionDays } }
       })
@@ -804,7 +804,7 @@ export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features
     autoPages.current = 0
     try 
 {
-      setData(await api<ListResponse>(`/twinny/v1/admin/recordings?${params().toString()}`, apiKey))
+      setData(await api<ListResponse>(`/moriarty/v1/admin/recordings?${params().toString()}`, apiKey))
       setMore([])
       setNow(Date.now())
     }
@@ -846,7 +846,7 @@ export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features
 {
       const p = params()
       p.set("before", before)
-      const page = await api<ListResponse>(`/twinny/v1/admin/recordings?${p.toString()}`, apiKey)
+      const page = await api<ListResponse>(`/moriarty/v1/admin/recordings?${p.toString()}`, apiKey)
       setMore((current) => [...current, ...page.records])
       setData((current) => (current ? { ...current, nextBefore: page.nextBefore } : current))
     }
@@ -875,7 +875,7 @@ export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features
 {
       try 
 {
-        setOpen(await api<RecordingRecord>(`/twinny/v1/admin/recordings/${id}`, apiKey))
+        setOpen(await api<RecordingRecord>(`/moriarty/v1/admin/recordings/${id}`, apiKey))
       }
  catch (e) 
 {
@@ -928,13 +928,13 @@ export const RecordingsPanel = ({ apiKey, features }: { apiKey: string; features
 {
       const p = params()
       p.set("format", format)
-      const response = await fetch(`/twinny/v1/admin/recordings/export?${p.toString()}`, { headers: { Authorization: `Bearer ${apiKey}` } })
+      const response = await fetch(`/moriarty/v1/admin/recordings/export?${p.toString()}`, { headers: { Authorization: `Bearer ${apiKey}` } })
       if (!response.ok) throw new Error(`The gateway answered ${response.status}.`)
       const blob = await response.blob()
       const url = URL.createObjectURL(blob)
       const a = document.createElement("a")
       a.href = url
-      a.download = `twinny-recordings-${route || "all"}-${format}.jsonl`
+      a.download = `moriarty-recordings-${route || "all"}-${format}.jsonl`
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 10_000)
     }

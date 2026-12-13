@@ -71,7 +71,7 @@ export class TrustStore
   public add(publicKeyHex: string, name: string) 
 {
     this._peers[publicKeyHex] = {
-      name: name.trim() || "Twinny device",
+      name: name.trim() || "Moriarty device",
       pairedAt: Date.now(),
       lastSeenAt: Date.now()
     }
@@ -108,7 +108,7 @@ export class TrustStore
           if (/^[0-9a-f]{64}$/i.test(key) && value && typeof value === "object") 
 {
             this._peers[key.toLowerCase()] = {
-              name: String(value.name || "Twinny device"),
+              name: String(value.name || "Moriarty device"),
               pairedAt: Number(value.pairedAt) || Date.now(),
               lastSeenAt: value.lastSeenAt ? Number(value.lastSeenAt) : undefined
             }

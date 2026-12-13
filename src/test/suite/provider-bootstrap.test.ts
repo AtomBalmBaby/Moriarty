@@ -15,17 +15,17 @@ suite("Development provider bootstrap", () =>
 {
   test("extension-host run receives an explicit valid provider fixture", () => 
 {
-    const runId = process.env.TWINNY_TEST_RUN_ID
-    const providerFile = process.env.TWINNY_DEV_PROVIDERS_FILE
-    assert.ok(runId, "the test harness sets TWINNY_TEST_RUN_ID")
-    assert.ok(providerFile, "the test host receives TWINNY_DEV_PROVIDERS_FILE")
+    const runId = process.env.MORIARTY_TEST_RUN_ID
+    const providerFile = process.env.MORIARTY_DEV_PROVIDERS_FILE
+    assert.ok(runId, "the test harness sets MORIARTY_TEST_RUN_ID")
+    assert.ok(providerFile, "the test host receives MORIARTY_DEV_PROVIDERS_FILE")
     assert.ok(fs.existsSync(providerFile), `provider fixture exists: ${providerFile}`)
   })
 
   test("ordinary extension-host run uses deterministic provider bootstrap", () => 
 {
-    assert.strictEqual(process.env.TWINNY_TEST_DETERMINISTIC, "1")
-    assert.strictEqual(process.env.TWINNY_LIVE, "0")
+    assert.strictEqual(process.env.MORIARTY_TEST_DETERMINISTIC, "1")
+    assert.strictEqual(process.env.MORIARTY_LIVE, "0")
   })
 
   test("extension-host workspace is an isolated repository workspace", () => 
@@ -38,7 +38,7 @@ suite("Development provider bootstrap", () =>
     )
   })
 
-  test("accepts the exported Twinny provider object format", () => 
+  test("accepts the exported Moriarty provider object format", () => 
 {
     const providers = parseDevelopmentProviders(JSON.stringify({
       a: {
@@ -91,15 +91,15 @@ suite("Development provider bootstrap", () =>
   test("only applies in development or test mode and when the env file is configured", () => 
 {
     assert.strictEqual(
-      shouldApplyDevelopmentProviders({ extensionMode: 2 }, { TWINNY_DEV_PROVIDERS_FILE: "/tmp/providers.json" }),
+      shouldApplyDevelopmentProviders({ extensionMode: 2 }, { MORIARTY_DEV_PROVIDERS_FILE: "/tmp/providers.json" }),
       true
     )
     assert.strictEqual(
-      shouldApplyDevelopmentProviders({ extensionMode: 0 }, { TWINNY_DEV_PROVIDERS_FILE: "/tmp/providers.json" }),
+      shouldApplyDevelopmentProviders({ extensionMode: 0 }, { MORIARTY_DEV_PROVIDERS_FILE: "/tmp/providers.json" }),
       false
     )
     assert.strictEqual(
-      shouldApplyDevelopmentProviders({ extensionMode: 1 }, { TWINNY_DEV_PROVIDERS_FILE: "" }),
+      shouldApplyDevelopmentProviders({ extensionMode: 1 }, { MORIARTY_DEV_PROVIDERS_FILE: "" }),
       false
     )
     assert.strictEqual(isDevelopmentHost({ extensionMode: 1 }), true)
@@ -109,15 +109,15 @@ suite("Development provider bootstrap", () =>
   test("allows explicit test override or live-model opt-in", () => 
 {
     assert.strictEqual(
-      isDevProviderOverrideEnabled({ TWINNY_DEV_PROVIDERS_OVERRIDE: "1" }),
+      isDevProviderOverrideEnabled({ MORIARTY_DEV_PROVIDERS_OVERRIDE: "1" }),
       true
     )
     assert.strictEqual(
-      isDevProviderOverrideEnabled({ TWINNY_LIVE: "1" }),
+      isDevProviderOverrideEnabled({ MORIARTY_LIVE: "1" }),
       true
     )
     assert.strictEqual(
-      isDevProviderOverrideEnabled({ TWINNY_DEV_PROVIDERS_OVERRIDE: "0" }),
+      isDevProviderOverrideEnabled({ MORIARTY_DEV_PROVIDERS_OVERRIDE: "0" }),
       false
     )
   })

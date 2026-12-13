@@ -14,7 +14,7 @@ import { AGENT_PROMPT_MARKER } from "../extension/tools/protocol"
  * text, and would carry on.
  */
 export const OUTDATED_AGENT_CLIENT =
-  "Your team's agent rules need a newer twinny extension. Update twinny in VS Code, or switch agent mode off, and send this again."
+  "Your team's agent rules need a newer moriarty extension. Update moriarty in VS Code, or switch agent mode off, and send this again."
 
 const textOf = (content: unknown): string =>
   typeof content === "string"

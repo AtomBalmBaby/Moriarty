@@ -132,7 +132,7 @@ export function createStreamRequestBodyFim(
     case API_PROVIDERS.OpenAICompatible:
     case API_PROVIDERS.OpenWebUI:
     case API_PROVIDERS.Ollama:
-    case API_PROVIDERS.TwinnyP2P:
+    case API_PROVIDERS.MoriartyP2P:
       return {
         model: options.model,
         prompt,
@@ -224,7 +224,7 @@ export const getFimDataFromProvider = (
     case API_PROVIDERS.OpenAICompatible:
     case API_PROVIDERS.Ollama:
     case API_PROVIDERS.OpenWebUI:
-    case API_PROVIDERS.TwinnyP2P:
+    case API_PROVIDERS.MoriartyP2P:
       if (typeof data.response === "string") return data.response
       break
     case API_PROVIDERS.LlamaCpp:

@@ -62,17 +62,17 @@ apart from the one documented shape addition (`targetPercent` carried by the set
 
 Existing settings are reused; nothing new replaces them:
 
-- `twinny.chatContextAutoPruning` — whether proactive automatic compaction runs (unchanged meaning).
-- `twinny.chatContextMaxUtilization` — the compaction trigger, a percent of the model's context capacity
+- `moriarty.chatContextAutoPruning` — whether proactive automatic compaction runs (unchanged meaning).
+- `moriarty.chatContextMaxUtilization` — the compaction trigger, a percent of the model's context capacity
   itself (default 80, range 0–100, whole steps). The percent references the capacity resolved by the
   existing capacity resolution mechanism, never a reduced planning budget or admission limit.
-- `twinny.chatContextPruneStrategy` — the strategy selector (enum extended with `aggressive`; default `two-tier`).
-- `twinny.chatContextCompactionTarget` — post-compaction target utilization in percent (default 40,
+- `moriarty.chatContextPruneStrategy` — the strategy selector (enum extended with `aggressive`; default `two-tier`).
+- `moriarty.chatContextCompactionTarget` — post-compaction target utilization in percent (default 40,
   range 0–100, whole steps), read by strategies that use a target (currently `aggressive`). Low targets
   are permitted without any arbitrary minimum utilization requirement.
-- `twinny.chatContextHysteresisPoints` — registered in `package.json` (default 5, range 0–100); read by the
+- `moriarty.chatContextHysteresisPoints` — registered in `package.json` (default 5, range 0–100); read by the
   two-tier control group. `0` is valid: compaction may stop at the trigger itself; no gap is mandatory.
-- `twinny.chatContextEstimationMarginPercent` — **new**: the discretionary estimation safety margin held
+- `moriarty.chatContextEstimationMarginPercent` — **new**: the discretionary estimation safety margin held
   back from the capacity (default 10, range 0–100). `0` is valid where the operator asks for no buffer.
   An invalid value is reported by name and the documented default is used; it is never silently applied.
 
@@ -127,7 +127,7 @@ are preserved (the settings reader keeps its existing precedence; only the key s
   capacity, and the admission boundary is its own token figure. The former `thresholdUtilizationPercent`
   and `admissionUtilizationPercent` are removed rather than recomputed against a reduced denominator.
 - **The artificial output-reserve share cap is gone.** The configured answer reservation
-  (`twinny.chatInferenceMaxOutputTokens`) is honoured as asked up to the room beside the smallest usable
+  (`moriarty.chatInferenceMaxOutputTokens`) is honoured as asked up to the room beside the smallest usable
   prompt; a configured answer that cannot fit is reported as a reservation problem naming the setting.
 
 ## 5. Diagnostic fields and measurement sources
@@ -254,7 +254,7 @@ documented behaviour; assertions were not weakened.
 
 The **full** VS Code integration suite could not be run to completion in this session. The restriction is the
 managed execution engine, not the repository harness: `scripts/test-harness.mjs` only arms a timeout when
-`--timeout`/`TWINNY_TEST_TIMEOUT_MS` is positive (default `0`, disabled), and no `test_timeout` event appears in
+`--timeout`/`MORIARTY_TEST_TIMEOUT_MS` is positive (default `0`, disabled), and no `test_timeout` event appears in
 any retained run record — every recent run shows zero such events. The process is therefore terminated from
 outside the harness (SIGTERM, `status=cancelled exitCode=143`) while the `vscode-integration` phase is still
 starting, so it never reaches its tests. Background execution with status polling does not avoid this, because the
@@ -498,11 +498,11 @@ updated to match; this section records the decisions and the verification.
   (`capacityUtilizationPercent` / `capacityTokens`).
 - **User configuration authority.** Trigger and target accept any whole percent 0–100; the mandatory
   `MIN_TARGET_GAP_POINTS` gap and the step-5 restrictions are removed. Hysteresis is registered in
-  `package.json` (`twinny.chatContextHysteresisPoints`, default 5; `0` valid). New
-  `twinny.chatContextEstimationMarginPercent` (default 10, range 0–100) makes the discretionary
+  `package.json` (`moriarty.chatContextHysteresisPoints`, default 5; `0` valid). New
+  `moriarty.chatContextEstimationMarginPercent` (default 10, range 0–100) makes the discretionary
   estimation margin explicit; `0` is valid and an invalid value is reported by name with the
   documented default used. The artificial 25% output-reserve share now shapes only the default reply
-  room; a configured `twinny.chatInferenceMaxOutputTokens` is honoured as asked up to the room beside
+  room; a configured `moriarty.chatInferenceMaxOutputTokens` is honoured as asked up to the room beside
   the smallest usable prompt and reported as a reservation problem when it cannot fit.
 - **Single compaction authority.** The selected strategy decides when and how context is compacted;
   the planner computes the configured trigger/target against the capacity and the loop's fallback

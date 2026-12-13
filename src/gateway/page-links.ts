@@ -2,9 +2,9 @@
  * Page links: how a developer lands on the gateway's page signed in,
  * without their key ever being shown, pasted or put in a URL.
  *
- *   VS Code  → POST /twinny/v1/page-link { } with its key  → { code, expiresAt }
+ *   VS Code  → POST /moriarty/v1/page-link { } with its key  → { code, expiresAt }
  *   VS Code  opens <gateway>/admin#link=<code>
- *   page     → POST /twinny/v1/page-link/open { code }     → { key, name }   (once)
+ *   page     → POST /moriarty/v1/page-link/open { code }     → { key, name }   (once)
  *
  * The code rides in the fragment, which the browser never sends, so no
  * proxy or access log sees it. It opens once, within a minute, and only

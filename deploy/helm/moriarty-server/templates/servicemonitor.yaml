@@ -2,13 +2,13 @@
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
-  name: {{ include "twinny-server.fullname" . }}
+  name: {{ include "moriarty-server.fullname" . }}
   labels:
-    {{- include "twinny-server.labels" . | nindent 4 }}
+    {{- include "moriarty-server.labels" . | nindent 4 }}
 spec:
   selector:
     matchLabels:
-      {{- include "twinny-server.selectorLabels" . | nindent 6 }}
+      {{- include "moriarty-server.selectorLabels" . | nindent 6 }}
   endpoints:
     - port: http
       path: /metrics

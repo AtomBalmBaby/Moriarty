@@ -7,7 +7,7 @@
  * significant milestones. Debug adds request starts and outcomes, retries,
  * and the prompts and replies themselves. Trace adds transport internals:
  * headers, first bytes, stream cleanup. Warnings and errors are always
- * written; the `twinny.enableLogging` setting turns everything else off.
+ * written; the `moriarty.enableLogging` setting turns everything else off.
  */
 import type * as VsCode from "vscode"
 
@@ -45,8 +45,8 @@ const headlessSink = (): LogSink => ({
   info: () => undefined,
   debug: () => undefined,
   trace: () => undefined,
-  warn: (message) => process.stderr.write(`[twinny] warn ${message}\n`),
-  error: (message) => process.stderr.write(`[twinny] error ${message}\n`),
+  warn: (message) => process.stderr.write(`[moriarty] warn ${message}\n`),
+  error: (message) => process.stderr.write(`[moriarty] error ${message}\n`),
   show: () => undefined
 })
 
@@ -109,7 +109,7 @@ export class Logger
 {
     if (!vscode) return false
     return vscode.workspace
-      .getConfiguration("twinny")
+      .getConfiguration("moriarty")
       .get<boolean>("enableLogging", true)
   }
 
@@ -138,7 +138,7 @@ export class Logger
           : `${message}: ${describe(error)}`
         : describe(message)
     this.channel.error(redact(text))
-    if (vscode) console.error(`[twinny] ${redact(text)}`)
+    if (vscode) console.error(`[moriarty] ${redact(text)}`)
   }
 
   /** Detail worth having when something is wrong: prompts, replies, bodies. */

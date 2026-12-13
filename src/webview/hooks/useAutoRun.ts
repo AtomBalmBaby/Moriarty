@@ -9,7 +9,7 @@ import { StorageType, useStorageContext } from "./useStorageContext"
 /**
  * Whether agent mode runs the model's commands without asking. Kept in
  * global storage like agent mode itself; until it is first switched,
- * `twinny.chatToolsCommands` decides (`allow` is on). `available` is false
+ * `moriarty.chatToolsCommands` decides (`allow` is on). `available` is false
  * when that setting is `off`: there are no commands to run.
  */
 export const useAutoRun = (team?: TeamAgentPolicy) => 
@@ -25,7 +25,7 @@ export const useAutoRun = (team?: TeamAgentPolicy) =>
 {
     if (!loaded) return
     bridge
-      .request(EVENT_NAME.twinnyGetConfigValue, { key: "chatToolsCommands" })
+      .request(EVENT_NAME.moriartyGetConfigValue, { key: "chatToolsCommands" })
       .then(({ value }) => typeof value === "string" && setSetting(value))
   }, [loaded])
 

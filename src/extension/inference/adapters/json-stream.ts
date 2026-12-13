@@ -295,7 +295,7 @@ export async function* streamJsonLines(
     attempt_id: attemptId,
     reason: timedOut
       ? "timeout"
-      : signal?.reason instanceof Error && signal.reason.message === "Twinny tool call detected"
+      : signal?.reason instanceof Error && signal.reason.message === "Moriarty tool call detected"
         ? "tool-call-detected"
         : "cancelled",
     initiator: trace.cancellationInitiator ?? "unspecified",

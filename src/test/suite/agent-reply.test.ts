@@ -17,7 +17,7 @@ import * as vscode from "vscode"
 import { AGENT_SELECTION_STORAGE_KEY } from "../../common/agents"
 import { ACTIVE_CHAT_PROVIDER_STORAGE_KEY, ACTIVE_CONVERSATION_STORAGE_KEY, ACTIVE_INTENT_PROVIDER_STORAGE_KEY, CONTINUATION_PREFIX, EVENT_NAME, GLOBAL_STORAGE_KEY, TODO_EVENT_NAME } from "../../common/constants"
 import { CONTINUE_PROMPT } from "../../common/messaging/chat-continuation"
-import { ChatCompletionMessage, ReplyChangesView, TodoListSnapshot, ToolStepView, TwinnyProvider } from "../../common/types"
+import { ChatCompletionMessage, ReplyChangesView, TodoListSnapshot, ToolStepView, MoriartyProvider } from "../../common/types"
 import { AgentRegistry } from "../../extension/agents/registry"
 import { Chat } from "../../extension/chat/index"
 import { createSafeEditCheckpoints, type EditCommandRunner, openDocumentText, openDocumentVersion } from "../../extension/chat/tool-sinks"
@@ -70,7 +70,7 @@ class ScriptedModel implements InferenceProvider
   }
 }
 
-const provider: TwinnyProvider = {
+const provider: MoriartyProvider = {
   id: "scripted",
   label: "Scripted",
   modelName: "scripted-model",
@@ -159,7 +159,7 @@ suite("Agent reply, end to end", function ()
 
   test("native TODO tools remain available in ordinary chat when Agent mode is off", async () => 
 {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-chat-todos-"))
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-chat-todos-"))
     const model = new ScriptedModel([
       call("twinny_todo_create", { title: "Verify native TODO persistence", request_id: "create-todo" }),
       "Created the TODO."
@@ -168,11 +168,11 @@ suite("Agent reply, end to end", function ()
     // The native plan already covers the ordinary send; no duplicate task is created.
     const planner = new ScriptedModel([JSON.stringify({ track: false, plan: null })])
     providerRegistry.register("scripted-planner", { id: "scripted-planner", create: () => planner })
-    const plannerProvider: TwinnyProvider = { ...provider, id: "scripted-planner", provider: "scripted-planner", type: "intent" }
+    const plannerProvider: MoriartyProvider = { ...provider, id: "scripted-planner", provider: "scripted-planner", type: "intent" }
     const stored: Record<string, unknown> = { [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: provider, [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: plannerProvider }
     const context = {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-      globalStorageUri: vscode.Uri.file(path.join(directory, ".twinny-global-storage")),
+      globalStorageUri: vscode.Uri.file(path.join(directory, ".moriarty-global-storage")),
       globalState: { get: (key: string) => stored[key], update: async (key: string, value: unknown) => void (stored[key] = value) },
       workspaceState: { get: () => undefined, update: async () => undefined },
       subscriptions: []
@@ -200,7 +200,7 @@ suite("Agent reply, end to end", function ()
 
   test("production Chat cold start reuses the lazy repository database for host events", async () => 
 {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-cold-chat-"))
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-cold-chat-"))
     const databasePath = path.join(directory, "todos.sqlite")
     const seed = new TodoRepository(databasePath)
     await seed.initialize()
@@ -216,11 +216,11 @@ suite("Agent reply, end to end", function ()
     providerRegistry.register("scripted-agent", { id: "scripted-agent", create: () => model })
     const planner = new ScriptedModel([JSON.stringify({ track: false, plan: null })])
     providerRegistry.register("scripted-planner", { id: "scripted-planner", create: () => planner })
-    const plannerProvider: TwinnyProvider = { ...provider, id: "scripted-planner", provider: "scripted-planner", type: "intent" }
+    const plannerProvider: MoriartyProvider = { ...provider, id: "scripted-planner", provider: "scripted-planner", type: "intent" }
     const stored: Record<string, unknown> = { [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: provider, [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: plannerProvider }
     const context = {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-      globalStorageUri: vscode.Uri.file(path.join(directory, ".twinny-global-storage")),
+      globalStorageUri: vscode.Uri.file(path.join(directory, ".moriarty-global-storage")),
       globalState: { get: (key: string) => stored[key], update: async (key: string, value: unknown) => void (stored[key] = value) },
       workspaceState: { get: () => undefined, update: async () => undefined },
       subscriptions: []
@@ -259,18 +259,18 @@ suite("Agent reply, end to end", function ()
 
   test("the implementing chat receives only its bounded active intent-task projection", async () => 
 {
-    const settings = vscode.workspace.getConfiguration("twinny")
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-task-context-"))
+    const settings = vscode.workspace.getConfiguration("moriarty")
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-task-context-"))
     const model = new ScriptedModel(["Done.", "Done.", "Done."])
     providerRegistry.register("scripted-agent", { id: "scripted-agent", create: () => model })
     // The scripted intent provider remains isolated from the agent request queue.
     const planner = new ScriptedModel([], JSON.stringify({ track: false, plan: null }))
     providerRegistry.register("scripted-task-planner", { id: "scripted-task-planner", create: () => planner })
-    const plannerProvider: TwinnyProvider = { ...provider, id: "scripted-task-planner", provider: "scripted-task-planner", type: "intent" }
+    const plannerProvider: MoriartyProvider = { ...provider, id: "scripted-task-planner", provider: "scripted-task-planner", type: "intent" }
     const stored: Record<string, unknown> = { [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: provider, [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: plannerProvider }
     const context = {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-      globalStorageUri: vscode.Uri.file(path.join(directory, ".twinny-global-storage")),
+      globalStorageUri: vscode.Uri.file(path.join(directory, ".moriarty-global-storage")),
       globalState: { get: (key: string) => stored[key], update: async (key: string, value: unknown) => void (stored[key] = value) },
       workspaceState: { get: () => undefined, update: async () => undefined },
       subscriptions: []
@@ -298,7 +298,7 @@ suite("Agent reply, end to end", function ()
 {
       await chat.completion([{ role: "user", content: "Implement it." }], [], "off", scope.conversationId)
       const nativeSystem = model.requests[0].messages.map((message) => String(message.content ?? "")).join("\n")
-      const taskProjection = nativeSystem.slice(nativeSystem.indexOf("Active task from Twinny's native TODO plan"))
+      const taskProjection = nativeSystem.slice(nativeSystem.indexOf("Active task from Moriarty's native TODO plan"))
       assert.match(taskProjection, /twinny_active_intent_task/)
       assert.match(taskProjection, /The active task acceptance criterion is visible to the model\./)
       assert.match(taskProjection, /"status":"pending"/)
@@ -334,17 +334,17 @@ suite("Agent reply, end to end", function ()
 
   test("Continue resumes the existing task plan: same plan ID, TODO IDs and goal, and no planning request", async () => 
 {
-    const settings = vscode.workspace.getConfiguration("twinny")
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-continue-plan-"))
+    const settings = vscode.workspace.getConfiguration("moriarty")
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-continue-plan-"))
     const model = new ScriptedModel(["Done.", "Done.", "Done."])
     providerRegistry.register("scripted-agent", { id: "scripted-agent", create: () => model })
     const planner = new ScriptedModel([], JSON.stringify({ track: false, plan: null }))
     providerRegistry.register("scripted-task-planner", { id: "scripted-task-planner", create: () => planner })
-    const plannerProvider: TwinnyProvider = { ...provider, id: "scripted-task-planner", provider: "scripted-task-planner", type: "intent" }
+    const plannerProvider: MoriartyProvider = { ...provider, id: "scripted-task-planner", provider: "scripted-task-planner", type: "intent" }
     const stored: Record<string, unknown> = { [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: provider, [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: plannerProvider }
     const context = {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-      globalStorageUri: vscode.Uri.file(path.join(directory, ".twinny-global-storage")),
+      globalStorageUri: vscode.Uri.file(path.join(directory, ".moriarty-global-storage")),
       globalState: { get: (key: string) => stored[key], update: async (key: string, value: unknown) => void (stored[key] = value) },
       workspaceState: { get: () => undefined, update: async () => undefined },
       subscriptions: []
@@ -403,7 +403,7 @@ suite("Agent reply, end to end", function ()
 
   test("safe edit rollback preserves a dirty editor buffer and its distinct disk contents", async () => 
 {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-dirty-buffer-checkpoint-"))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-dirty-buffer-checkpoint-"))
     const file = path.join(root, "panel.tsx")
     fs.writeFileSync(file, "disk before\n")
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file))
@@ -436,7 +436,7 @@ suite("Agent reply, end to end", function ()
 
   test("the webview message channel drives the same Chat completion and tool loop as a user prompt", async () => 
 {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-webview-message-"))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-webview-message-"))
     const file = path.join(root, "a.ts")
     fs.writeFileSync(file, "export const a = 1\n")
     const closeWorkspace = await openWorkspace(root)
@@ -450,11 +450,11 @@ suite("Agent reply, end to end", function ()
 
     const stored: Record<string, unknown> = {
       [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: provider,
-      [`${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.agentMode}`]: true
+      [`${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.agentMode}`]: true
     }
     const context = {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-      globalStorageUri: vscode.Uri.file(path.join(root, ".twinny-global-storage")),
+      globalStorageUri: vscode.Uri.file(path.join(root, ".moriarty-global-storage")),
       globalState: {
         get: (key: string) => stored[key],
         update: async (key: string, value: unknown) => 
@@ -472,13 +472,13 @@ suite("Agent reply, end to end", function ()
     const intent = new ScriptedModel([], JSON.stringify({ track: false, plan: null }))
     providerRegistry.register("scripted-intent", { id: "scripted-intent", create: () => intent })
     stored[ACTIVE_INTENT_PROVIDER_STORAGE_KEY] = { ...provider, id: "scripted-intent", provider: "scripted-intent", type: "intent" }
-    const storage = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-webview-storage-"))
+    const storage = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-webview-storage-"))
     const repository = new TodoRepository(path.join(storage, "todos.sqlite"))
     await repository.initialize()
     const chat = new ChatIn(new GenerationTracker(), undefined, context, bridge, undefined, undefined, repository)
     chat.root = root
     bridge.handleAll({
-      [EVENT_NAME.twinnyChatMessage]: async ({ messages, mentions, agentSelection, conversationId }) => 
+      [EVENT_NAME.moriartyChatMessage]: async ({ messages, mentions, agentSelection, conversationId }) => 
 {
         await chat.completion(messages, mentions, agentSelection, conversationId)
       }
@@ -489,7 +489,7 @@ suite("Agent reply, end to end", function ()
       await (bridge as unknown as {
         _dispatch: (message: { type: string; data: unknown }) => Promise<void>
       })._dispatch({
-        type: EVENT_NAME.twinnyChatMessage,
+        type: EVENT_NAME.moriartyChatMessage,
         data: {
           messages: [{ role: "user", content: "Update the constant in a.ts to 2." }],
           mentions: [],
@@ -510,7 +510,7 @@ suite("Agent reply, end to end", function ()
             typeof payload === "object" &&
             payload !== null &&
             "type" in payload &&
-            payload.type === EVENT_NAME.twinnyAddMessage
+            payload.type === EVENT_NAME.moriartyAddMessage
         )
       )
     }
@@ -525,8 +525,8 @@ suite("Agent reply, end to end", function ()
 
   test("an MCP server's tool is asked for first, and Always run keeps the tool, not the call", async () => 
 {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-agent-mcp-"))
-    const settings = vscode.workspace.getConfiguration("twinny")
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-agent-mcp-"))
+    const settings = vscode.workspace.getConfiguration("moriarty")
     const previousApproval = settings.inspect<boolean>("mcpNeverAskAgain")?.globalValue
     await settings.update("mcpNeverAskAgain", false, vscode.ConfigurationTarget.Global)
     await settings.update(
@@ -548,11 +548,11 @@ suite("Agent reply, end to end", function ()
     providerRegistry.register("scripted-agent", { id: "scripted-agent", create: () => model })
     const stored: Record<string, unknown> = {
       [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: provider,
-      [`${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.agentMode}`]: true
+      [`${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.agentMode}`]: true
     }
     const context = {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-      globalStorageUri: vscode.Uri.file(path.join(root, ".twinny-global-storage")),
+      globalStorageUri: vscode.Uri.file(path.join(root, ".moriarty-global-storage")),
       globalState: { get: (key: string) => stored[key], update: async (key: string, value: unknown) => void (stored[key] = value) },
       workspaceState: { get: () => undefined, update: async () => undefined },
       subscriptions: []
@@ -564,7 +564,7 @@ suite("Agent reply, end to end", function ()
       handle: () => undefined,
       emit: (type: string, data: unknown) => 
 {
-        if (type !== EVENT_NAME.twinnyToolSteps) return
+        if (type !== EVENT_NAME.moriartyToolSteps) return
         const waiting = (data as ToolStepView[]).find((step) => step.status === "waiting")
         if (!waiting || asked.includes(waiting.id)) return
         asked.push(waiting.id)
@@ -583,7 +583,7 @@ suite("Agent reply, end to end", function ()
       assert.match(JSON.stringify(model.requests[1].messages.at(-1)?.content), /5 \(a:number,b:number\)/)
       assert.match(JSON.stringify(model.requests[2].messages.at(-1)?.content), /9 \(a:number,b:number\)/)
       assert.strictEqual(asked.length, 1, "asked once: Always run held for the second call with other arguments")
-      assert.deepStrictEqual(stored[`${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.alwaysRunMcpTools}`], ["fake/add"])
+      assert.deepStrictEqual(stored[`${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.alwaysRunMcpTools}`], ["fake/add"])
     }
  finally 
 {
@@ -595,8 +595,8 @@ suite("Agent reply, end to end", function ()
 
   test("global MCP approval survives a new chat and can be changed without a new chat", async () => 
 {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-agent-mcp-global-"))
-    const settings = vscode.workspace.getConfiguration("twinny")
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-agent-mcp-global-"))
+    const settings = vscode.workspace.getConfiguration("moriarty")
     const previousApproval = settings.inspect<boolean>("mcpNeverAskAgain")?.globalValue
     const previousCommands = settings.inspect<string>("chatToolsCommands")?.globalValue
     const previousServers = settings.inspect<Record<string, unknown>>("chatToolsMcpServers")?.globalValue
@@ -609,12 +609,12 @@ suite("Agent reply, end to end", function ()
     await settings.update("mcpNeverAskAgain", true, vscode.ConfigurationTarget.Global)
 
     const stored: Record<string, unknown> = {
-      [EVENT_NAME.twinnyGlobalContext + "-" + GLOBAL_STORAGE_KEY.agentMode]: true,
+      [EVENT_NAME.moriartyGlobalContext + "-" + GLOBAL_STORAGE_KEY.agentMode]: true,
       [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: provider
     }
     const context = {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-      globalStorageUri: vscode.Uri.file(path.join(root, ".twinny-global-storage")),
+      globalStorageUri: vscode.Uri.file(path.join(root, ".moriarty-global-storage")),
       globalState: { get: (key: string) => stored[key], update: async (key: string, value: unknown) => void (stored[key] = value) },
       workspaceState: { get: () => undefined, update: async () => undefined },
       subscriptions: []
@@ -627,7 +627,7 @@ suite("Agent reply, end to end", function ()
       handle: () => undefined,
       emit: (type: string, data: unknown) => 
 {
-        if (type !== EVENT_NAME.twinnyToolSteps) return
+        if (type !== EVENT_NAME.moriartyToolSteps) return
         const waiting = (data as ToolStepView[]).find((step) => step.status === "waiting")
         if (!waiting) return
         asked.push(waiting.mcpTool ?? "")
@@ -657,7 +657,7 @@ suite("Agent reply, end to end", function ()
         handle: () => undefined,
         emit: (type: string, data: unknown) => 
 {
-          if (type !== EVENT_NAME.twinnyToolSteps) return
+          if (type !== EVENT_NAME.moriartyToolSteps) return
           const waiting = (data as ToolStepView[]).find((step) => step.status === "waiting")
           if (!waiting) return
           asked.push(waiting.mcpTool ?? "")
@@ -677,14 +677,14 @@ suite("Agent reply, end to end", function ()
 
       await settings.update("mcpNeverAskAgain", true, vscode.ConfigurationTarget.Global)
       await settings.update("chatToolsCommands", "ask", vscode.ConfigurationTarget.Global)
-      const ordinaryModel = new ScriptedModel([call("run_command", { command: "echo twinny-ordinary-tool" }), "command complete"])
+      const ordinaryModel = new ScriptedModel([call("run_command", { command: "echo moriarty-ordinary-tool" }), "command complete"])
       model = ordinaryModel
       const ordinaryRef: { current?: ChatIn } = {}
       const ordinaryBridge = {
         handle: () => undefined,
         emit: (type: string, data: unknown) => 
 {
-          if (type !== EVENT_NAME.twinnyToolSteps) return
+          if (type !== EVENT_NAME.moriartyToolSteps) return
           const waiting = (data as ToolStepView[]).find((step) => step.status === "waiting")
           if (!waiting) return
           asked.push(waiting.mcpTool ?? "ordinary")
@@ -696,7 +696,7 @@ suite("Agent reply, end to end", function ()
       ordinaryChat.root = root
       assert.strictEqual(await ordinaryChat.completion([{ role: "user", content: "Run the harmless command." } as ChatCompletionMessage]), "command complete")
       assert.deepStrictEqual(asked, ["fake/fail", "ordinary"], "global MCP approval does not auto-approve ordinary tools")
-      assert.match(JSON.stringify(ordinaryModel.requests[1].messages.at(-1)?.content), /twinny-ordinary-tool/)
+      assert.match(JSON.stringify(ordinaryModel.requests[1].messages.at(-1)?.content), /moriarty-ordinary-tool/)
     }
  finally 
 {
@@ -718,7 +718,7 @@ suite("Agent reply, end to end", function ()
 
   test("reads, edits and runs through the real tools, hands the reply over with what it changed, and undoes it", async () => 
 {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-agent-e2e-"))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-agent-e2e-"))
     const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" })
     git("init", "-q")
     git("config", "user.email", "t@example.com")
@@ -741,21 +741,21 @@ suite("Agent reply, end to end", function ()
     const bridge = { handle: () => undefined, emit: (type: string, data: unknown) => emitted.push({ type, data }) } as unknown as ExtensionBridge
     const stored: Record<string, unknown> = {
       [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: provider,
-      [`${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.agentMode}`]: true,
-      [`${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.autoRunCommands}`]: true
+      [`${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.agentMode}`]: true,
+      [`${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.autoRunCommands}`]: true
     }
     const context = {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-      globalStorageUri: vscode.Uri.file(path.join(root, ".twinny-global-storage")),
+      globalStorageUri: vscode.Uri.file(path.join(root, ".moriarty-global-storage")),
       globalState: { get: (key: string) => stored[key], update: async () => undefined },
       workspaceState: { get: () => undefined, update: async () => undefined },
-      storageUri: vscode.Uri.file(path.join(root, ".git", "twinny-storage")),
+      storageUri: vscode.Uri.file(path.join(root, ".git", "moriarty-storage")),
       subscriptions: []
     } as unknown as vscode.ExtensionContext
     const intent = new ScriptedModel([], JSON.stringify({ track: false, plan: null }))
     providerRegistry.register("scripted-intent", { id: "scripted-intent", create: () => intent })
     stored[ACTIVE_INTENT_PROVIDER_STORAGE_KEY] = { ...provider, id: "scripted-intent", provider: "scripted-intent", type: "intent" }
-    const storage = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-e2e-storage-"))
+    const storage = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-e2e-storage-"))
     const repository = new TodoRepository(path.join(storage, "todos.sqlite"))
     await repository.initialize()
     const chat = new ChatIn(new GenerationTracker(), undefined, context, bridge, undefined, undefined, repository)
@@ -777,7 +777,7 @@ suite("Agent reply, end to end", function ()
       assert.strictEqual(fs.readFileSync(path.join(root, "made.txt"), "utf8"), "made\n")
 
       // What the webview was handed.
-      const steps = emitted.filter((e) => e.type === EVENT_NAME.twinnyToolSteps).pop()?.data as ToolStepView[]
+      const steps = emitted.filter((e) => e.type === EVENT_NAME.moriartyToolSteps).pop()?.data as ToolStepView[]
       assert.deepStrictEqual(
         steps.map((s) => [s.name, s.status]),
         [
@@ -787,7 +787,7 @@ suite("Agent reply, end to end", function ()
           ["run_command", "done"]
         ]
       )
-      const added = emitted.filter((e) => e.type === EVENT_NAME.twinnyAddMessage).pop()?.data as ChatCompletionMessage
+      const added = emitted.filter((e) => e.type === EVENT_NAME.moriartyAddMessage).pop()?.data as ChatCompletionMessage
       assert.strictEqual(added.content, "I set a to 2 and made made.txt.")
       assert.deepStrictEqual(added.meta?.instructions, ["AGENTS.md"])
       assert.match(added.toolNotes ?? "", /run_command/)
@@ -817,10 +817,10 @@ suite("Agent reply, end to end", function ()
 
   test("a message sent mid-reply reaches the model at its next step; using every step says so in the reply", async () => 
 {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-agent-steer-"))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-agent-steer-"))
     fs.writeFileSync(path.join(root, "a.ts"), "export const a = 1\n")
     fs.writeFileSync(path.join(root, "b.ts"), "export const b = 2\n")
-    const settings = vscode.workspace.getConfiguration("twinny")
+    const settings = vscode.workspace.getConfiguration("moriarty")
     await settings.update("chatToolsMaxSteps", 4, vscode.ConfigurationTarget.Global)
     const model = new ScriptedModel([
       call("read_file", { path: "a.ts" }),
@@ -832,11 +832,11 @@ suite("Agent reply, end to end", function ()
     providerRegistry.register("scripted-agent", { id: "scripted-agent", create: () => model })
     const stored: Record<string, unknown> = {
       [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: provider,
-      [`${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.agentMode}`]: true
+      [`${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.agentMode}`]: true
     }
     const context = {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-      globalStorageUri: vscode.Uri.file(path.join(root, ".twinny-global-storage")),
+      globalStorageUri: vscode.Uri.file(path.join(root, ".moriarty-global-storage")),
       globalState: { get: (key: string) => stored[key], update: async () => undefined },
       workspaceState: { get: () => undefined, update: async () => undefined },
       subscriptions: []
@@ -850,7 +850,7 @@ suite("Agent reply, end to end", function ()
 {
         emitted.push({ type, data })
         // The user types while the first read runs.
-        if (type === EVENT_NAME.twinnyToolSteps && !offered && (data as ToolStepView[]).length) 
+        if (type === EVENT_NAME.moriartyToolSteps && !offered && (data as ToolStepView[]).length) 
 {
           offered = true
           chatRef.current?.steer("q1", "Look at b.ts too.")
@@ -872,7 +872,7 @@ suite("Agent reply, end to end", function ()
       assert.match(String(model.requests[1].messages.at(-1)?.content), /While you were working, the user wrote:\n\nLook at b\.ts too\./)
       assert.ok(!sent[0].includes("Look at b.ts"), "not before the step it arrived during")
 
-      const steps = emitted.filter((e) => e.type === EVENT_NAME.twinnyToolSteps).pop()?.data as ToolStepView[]
+      const steps = emitted.filter((e) => e.type === EVENT_NAME.moriartyToolSteps).pop()?.data as ToolStepView[]
       assert.deepStrictEqual(
         steps.map((s) => [s.name, s.said ?? false]),
         [
@@ -884,7 +884,7 @@ suite("Agent reply, end to end", function ()
         ]
       )
       assert.strictEqual(steps[1].id, "said.q1")
-      const added = emitted.filter((e) => e.type === EVENT_NAME.twinnyAddMessage).pop()?.data as ChatCompletionMessage
+      const added = emitted.filter((e) => e.type === EVENT_NAME.moriartyAddMessage).pop()?.data as ChatCompletionMessage
       assert.strictEqual(added.meta?.outOfSteps, true)
       assert.match(added.toolNotes ?? "", /The user, while you worked: Look at b\.ts too\./)
 
@@ -902,9 +902,9 @@ suite("Agent reply, end to end", function ()
   })
   test("the limit each agent-loop path uses is the number the settings hold, bounded by the range the setting declares", async () => 
 {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-step-limit-"))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-step-limit-"))
     for (let i = 0; i < 101; i++) fs.writeFileSync(path.join(root, `a${i}.ts`), `line ${i}\n`)
-    const settings = vscode.workspace.getConfiguration("twinny")
+    const settings = vscode.workspace.getConfiguration("moriarty")
     const previousSteps = settings.inspect<number>("chatToolsMaxSteps")?.globalValue
     const model = new ScriptedModel([
       ...Array.from({ length: 101 }, (_, i) => call("read_file", { path: `a${i}.ts` })),
@@ -915,13 +915,13 @@ suite("Agent reply, end to end", function ()
     providerRegistry.register("scripted-agent", { id: "scripted-agent", create: () => model })
     const stored: Record<string, unknown> = {
       [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: provider,
-      [`${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.agentMode}`]: true
+      [`${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.agentMode}`]: true
     }
     const emitted: { type: string; data: unknown }[] = []
     const bridge = { handle: () => undefined, emit: (type: string, data: unknown) => emitted.push({ type, data }) } as unknown as ExtensionBridge
     const context = {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-      globalStorageUri: vscode.Uri.file(path.join(root, ".twinny-global-storage")),
+      globalStorageUri: vscode.Uri.file(path.join(root, ".moriarty-global-storage")),
       globalState: { get: (key: string) => stored[key], update: async () => undefined },
       workspaceState: { get: () => undefined, update: async () => undefined },
       subscriptions: []
@@ -929,8 +929,8 @@ suite("Agent reply, end to end", function ()
     const repository = new TodoRepository(path.join(root, "todos.sqlite"))
     const chat = new ChatIn(new GenerationTracker(), undefined, context, bridge, undefined, undefined, repository)
     chat.root = root
-    const notices = () => emitted.filter((entry) => entry.type === EVENT_NAME.twinnyNotification).map((entry) => String(entry.data)).filter((notice) => notice.includes("step limit"))
-    const lastReply = () => emitted.filter((entry) => entry.type === EVENT_NAME.twinnyAddMessage).pop()?.data as ChatCompletionMessage
+    const notices = () => emitted.filter((entry) => entry.type === EVENT_NAME.moriartyNotification).map((entry) => String(entry.data)).filter((notice) => notice.includes("step limit"))
+    const lastReply = () => emitted.filter((entry) => entry.type === EVENT_NAME.moriartyAddMessage).pop()?.data as ChatCompletionMessage
     try 
 {
       // The agent tools path, with the largest number the setting accepts.
@@ -955,11 +955,11 @@ suite("Agent reply, end to end", function ()
   })
   test("Chat Base Instructions=None leaves eligible agent tools intact and profile restrictions resolve safely", async () => 
 {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-agent-tool-resolution-"))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-agent-tool-resolution-"))
     const profilePath = path.join(root, ".github", "agents", "plan.agent.md")
     fs.mkdirSync(path.dirname(profilePath), { recursive: true })
     const closeWorkspace = await openWorkspace(root)
-    const settings = vscode.workspace.getConfiguration("twinny")
+    const settings = vscode.workspace.getConfiguration("moriarty")
     const previousAgents = settings.inspect("agents")?.globalValue
     const previousWorkspaceAgents = settings.inspect("agents")?.workspaceValue
     const previousBaseMode = settings.inspect("chatBaseInstructionsMode")?.globalValue
@@ -967,12 +967,12 @@ suite("Agent reply, end to end", function ()
     const model = new ScriptedModel(["Done.", "Done.", "Done.", "Done."])
     const providerKind = "llamacpp"
     const previousAdapter = providerRegistry.get(providerKind)
-    const configuredProvider: TwinnyProvider = { ...provider, provider: providerKind }
+    const configuredProvider: MoriartyProvider = { ...provider, provider: providerKind }
     providerRegistry.register(providerKind, { id: "scripted-llamacpp", create: () => model })
     const stored: Record<string, unknown> = { [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: configuredProvider }
     const context = {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-      globalStorageUri: vscode.Uri.file(path.join(root, ".twinny-storage")),
+      globalStorageUri: vscode.Uri.file(path.join(root, ".moriarty-storage")),
       globalState: {
         get: (key: string) => stored[key],
         update: async (key: string, value: unknown) => 
@@ -1048,7 +1048,7 @@ suite("Agent reply, end to end", function ()
 
   test("agent tool restrictions can be ignored without touching the profile", async () => 
 {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-agent-tool-override-"))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-agent-tool-override-"))
     const profilePath = path.join(root, ".github", "agents", "plan.agent.md")
     fs.mkdirSync(path.dirname(profilePath), { recursive: true })
     fs.writeFileSync(path.join(root, "a.ts"), "export const a = 1\n")
@@ -1059,11 +1059,11 @@ suite("Agent reply, end to end", function ()
 
     const stored: Record<string, unknown> = {
       [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: provider,
-      [`${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.agentMode}`]: true
+      [`${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.agentMode}`]: true
     }
     const context = {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-      globalStorageUri: vscode.Uri.file(path.join(root, ".twinny-global-storage")),
+      globalStorageUri: vscode.Uri.file(path.join(root, ".moriarty-global-storage")),
       globalState: {
         get: (key: string) => stored[key],
         update: async (key: string, value: unknown) => 
@@ -1081,7 +1081,7 @@ const bridgeMessages: Array<{ type: string; data: unknown }> = []
     const chat = new ChatIn(new GenerationTracker(), undefined, context, bridge, undefined)
     chat.root = root
 
-    const settings = vscode.workspace.getConfiguration("twinny")
+    const settings = vscode.workspace.getConfiguration("moriarty")
     const previousAgents = settings.inspect("agents")?.globalValue
     const previousWorkspaceAgents = settings.inspect("agents")?.workspaceValue
     const previousMcpServers = settings.inspect("chatToolsMcpServers")?.globalValue
@@ -1144,7 +1144,7 @@ const bridgeMessages: Array<{ type: string; data: unknown }> = []
 {
         const ignoredNames = ignored.tools.map((tool) => tool.name)
         assert.ok(ignoredNames.includes("read_file"), "read_file must be offered despite the incompatible declaration")
-        assert.ok(ignoredNames.length > 1, "the agent must receive Twinny's normally eligible tools")
+        assert.ok(ignoredNames.length > 1, "the agent must receive Moriarty's normally eligible tools")
       }
       assert.match(notification().pop() ?? "", /Ignored the agent profile's tool restrictions; \d+ eligible tools? exposed to the provider./)
 
@@ -1282,7 +1282,7 @@ const treeOf = (root: string, dir = root): Record<string, string> => Object.from
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry): Array<[string, string]> => 
 {
     const full = path.join(dir, entry.name)
-    if (entry.isDirectory()) return entry.name === ".twinny" ? [] : Object.entries(treeOf(root, full))
+    if (entry.isDirectory()) return entry.name === ".moriarty" ? [] : Object.entries(treeOf(root, full))
     return [[path.relative(root, full), fs.readFileSync(full, "utf8")]]
   })
 )
@@ -1347,22 +1347,22 @@ suite("Read-file acceptance, production controller", function ()
 
   const withWorkspace = async (run: (workspace: Workspace) => Promise<void>, sources: Record<string, string> = { "src/tools.ts": toolsSource }) => 
 {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-acceptance-workspace-"))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-acceptance-workspace-"))
     for (const [file, text] of Object.entries(sources)) 
 {
       fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
       fs.writeFileSync(path.join(root, file), text)
     }
-    fs.mkdirSync(path.join(root, ".twinny"), { recursive: true })
-    const storage = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-acceptance-storage-"))
+    fs.mkdirSync(path.join(root, ".moriarty"), { recursive: true })
+    const storage = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-acceptance-storage-"))
     const closeWorkspace = await openWorkspace(root)
-    const settings = vscode.workspace.getConfiguration("twinny")
+    const settings = vscode.workspace.getConfiguration("moriarty")
     try 
 {
       await run({
         root,
         storage,
-        databasePath: path.join(root, ".twinny", "todos.sqlite"),
+        databasePath: path.join(root, ".moriarty", "todos.sqlite"),
         projectFingerprint: PROJECT_FINGERPRINT
       })
     }
@@ -1407,12 +1407,12 @@ suite("Read-file acceptance, production controller", function ()
     const stored: Record<string, unknown> = {
       [ACTIVE_CHAT_PROVIDER_STORAGE_KEY]: { ...provider, id: agentId, provider: agentId },
       [ACTIVE_INTENT_PROVIDER_STORAGE_KEY]: { ...provider, id: intentProviderId, provider: intentProviderId, type: "intent" },
-      [`${EVENT_NAME.twinnyGlobalContext}-${AGENT_SELECTION_STORAGE_KEY}`]: "default",
-      [`${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.autoRunCommands}`]: options.autoRunCommands === true
+      [`${EVENT_NAME.moriartyGlobalContext}-${AGENT_SELECTION_STORAGE_KEY}`]: "default",
+      [`${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.autoRunCommands}`]: options.autoRunCommands === true
     }
     const context = {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-      globalStorageUri: vscode.Uri.file(path.join(workspace.storage, ".twinny-global-storage")),
+      globalStorageUri: vscode.Uri.file(path.join(workspace.storage, ".moriarty-global-storage")),
       globalState: { get: (key: string) => stored[key], update: async (key: string, value: unknown) => void (stored[key] = value) },
       workspaceState: { get: () => undefined, update: async () => undefined },
       subscriptions: []
@@ -1429,7 +1429,7 @@ suite("Read-file acceptance, production controller", function ()
         const { type, data } = message as { type: string; data: unknown }
         posted.push({ type, data })
         const chat = current.chat
-        if (type !== EVENT_NAME.twinnyToolSteps || !chat) return
+        if (type !== EVENT_NAME.moriartyToolSteps || !chat) return
         for (const step of data as ToolStepView[]) 
 {
           const key = `${step.id}:${step.status}`
@@ -1551,7 +1551,7 @@ suite("Read-file acceptance, production controller", function ()
     await withWorkspace(async (workspace) => 
 {
       fs.writeFileSync(path.join(workspace.root, "src", "big.ts"), big)
-      const settings = vscode.workspace.getConfiguration("twinny")
+      const settings = vscode.workspace.getConfiguration("moriarty")
       const previousWindow = settings.inspect<number | string>("chatContextWindow")?.globalValue
       // A window small enough that the result has to be cut for the model, while the store keeps what was produced.
       await settings.update("chatContextWindow", 4096, vscode.ConfigurationTarget.Global)
@@ -1589,7 +1589,7 @@ suite("Read-file acceptance, production controller", function ()
     await withWorkspace(async (workspace) => 
 {
       fs.writeFileSync(path.join(workspace.root, "src", "big.ts"), body)
-      const settings = vscode.workspace.getConfiguration("twinny")
+      const settings = vscode.workspace.getConfiguration("moriarty")
       const previousWindow = settings.inspect<number | string>("chatContextWindow")?.globalValue
       const previousPruning = settings.inspect<boolean>("chatContextAutoPruning")?.globalValue
       const previousUtilization = settings.inspect<number>("chatContextMaxUtilization")?.globalValue
@@ -2018,7 +2018,7 @@ suite("Read-file acceptance, production controller", function ()
       assert.notEqual(await statusOf(turn, investigateTitle), "completed", "the impossible predicate is never satisfied")
       assert.equal((await observationCounts(workspace)).read_file, 1, "the correct read is not repeated to chase the predicate")
       assert.ok(turn.agent.requests.length <= 5, "the continuations are bounded")
-      const stopped = turn.posted.find((message) => message.type === EVENT_NAME.twinnyAddMessage && JSON.stringify(message.data).includes("Execution stopped"))
+      const stopped = turn.posted.find((message) => message.type === EVENT_NAME.moriartyAddMessage && JSON.stringify(message.data).includes("Execution stopped"))
       assert.ok(stopped, "the stop is visible")
       assert.ok(JSON.stringify(stopped.data).includes("no measurable progress"), "the stop names the no-progress cause")
     }, { [file]: source })
@@ -2114,7 +2114,7 @@ suite("Read-file acceptance, production controller", function ()
       const posted = JSON.stringify(turn.posted)
       // The answer arrives in a continuation, so it is stored after the continuation marker.
       const answerContents = [incomplete, `${CONTINUATION_PREFIX}${incomplete}`]
-      const shownAnswer = turn.posted.filter((message) => message.type === EVENT_NAME.twinnyAddMessage && answerContents.includes((message.data as { content?: string }).content ?? ""))
+      const shownAnswer = turn.posted.filter((message) => message.type === EVENT_NAME.moriartyAddMessage && answerContents.includes((message.data as { content?: string }).content ?? ""))
       assert.equal(shownAnswer.length, 1, "the unverified answer is shown once, not dropped")
       assert.equal((shownAnswer[0].data as { meta?: { unverified?: { reason?: string } } }).meta?.unverified?.reason, "delivery", "the shown answer is marked as unverified")
       assert.ok(posted.includes("Execution stopped"), "the exhausted correction stops the turn with a visible notice")
@@ -2256,7 +2256,7 @@ suite("Read-file acceptance, production controller", function ()
       assert.ok(["pending", "in_progress"].includes(String(await statusOf(turn, investigateTitle))), "the blocked task stays open and resumable, neither completed nor abandoned")
       assert.ok(!turn.reply?.startsWith(CONTINUATION_PREFIX), "a timeout does not auto-resume")
       assert.equal((await observationCounts(workspace)).read_file ?? 0, 0, "the read has not run when the timeout blocks the task")
-      const stopped = turn.posted.find((message) => message.type === EVENT_NAME.twinnyAddMessage && JSON.stringify(message.data).includes("Execution stopped"))
+      const stopped = turn.posted.find((message) => message.type === EVENT_NAME.moriartyAddMessage && JSON.stringify(message.data).includes("Execution stopped"))
       assert.ok(stopped, "the stop is reported to the user")
       assert.ok(JSON.stringify(stopped.data).includes("Last provider error"), "the stop keeps the provider diagnostic")
     })
@@ -2298,7 +2298,7 @@ suite("Read-file acceptance, production controller", function ()
 
   test("repeated failed tool calls with no new evidence stop the task with a no-progress reason", async () => 
 {
-  const settings = vscode.workspace.getConfiguration("twinny")
+  const settings = vscode.workspace.getConfiguration("moriarty")
   const previous = settings.inspect<number>("chatToolsMaxNoProgressSteps")?.globalValue
   await settings.update("chatToolsMaxNoProgressSteps", 3, vscode.ConfigurationTarget.Global)
   try 
@@ -2315,7 +2315,7 @@ suite("Read-file acceptance, production controller", function ()
       })
 
       assert.notEqual(await statusOf(turn, investigateTitle), "completed")
-      const stopped = turn.posted.find((message) => message.type === EVENT_NAME.twinnyAddMessage && JSON.stringify(message.data).includes("Execution stopped"))
+      const stopped = turn.posted.find((message) => message.type === EVENT_NAME.moriartyAddMessage && JSON.stringify(message.data).includes("Execution stopped"))
       assert.ok(stopped, "the stop is reported to the user")
       assert.ok(JSON.stringify(stopped.data).includes("no measurable progress"), "the stop names the no-progress cause")
       // Three tool-loop iterations plus the baseline and continuation
@@ -2863,7 +2863,7 @@ suite("Read-file acceptance, production controller", function ()
       assert.deepEqual(waiting, ["echo made > made.txt", "test -f made.txt"], "the always-approved exact command is not prompted again")
       assert.equal(fs.existsSync(madeFile(workspace)), true)
       assert.equal(await statusOf(turn, commandTitle), "completed")
-      const alwaysKey = `${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.alwaysRunCommands}`
+      const alwaysKey = `${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.alwaysRunCommands}`
       assert.equal((turn.stored[alwaysKey] as string[] | undefined)?.length, 1, "exactly one always-run rule is stored")
     })
   })
@@ -3612,7 +3612,7 @@ suite("Read-file acceptance, production controller", function ()
         assert.equal(occurrences(await bufferOf(workspace), editReplace), 1, "the edit is applied exactly once")
         assert.deepEqual(await statusesOf(workspace), ["succeeded"], "the settled edit keeps its terminal state")
         const messages = turn.posted
-          .filter((message) => message.type === EVENT_NAME.twinnyAddMessage)
+          .filter((message) => message.type === EVENT_NAME.moriartyAddMessage)
           .map((message) => String((message.data as ChatCompletionMessage).content ?? ""))
         assert.ok(messages.some((content) => content.includes("the TODO plan could not be read")), "the user is told why execution paused")
         // The first plain reply legitimately continued once before the edit; after the plan read fails, no further request is sent.
@@ -3651,11 +3651,11 @@ suite("Read-file acceptance, production controller", function ()
       git("config", "user.email", "t@example.com")
       git("add", ".")
       git("commit", "-qm", "first")
-      const remote = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-acceptance-remote-"))
+      const remote = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-acceptance-remote-"))
       const created = git("init", "--bare", remote)
       assert.ok(fs.existsSync(path.join(remote, "HEAD")), `the scratch bare remote was not created: git init said ${created || "nothing"} at ${remote}`)
       // The Moriarty email is resolved at execution time, so this scratch project supplies one.
-      fs.writeFileSync(path.join(workspace.root, ".twinny", "config.json"), JSON.stringify({ git: { identity: { email: "moriarty@example.com" } } }))
+      fs.writeFileSync(path.join(workspace.root, ".moriarty", "config.json"), JSON.stringify({ git: { identity: { email: "moriarty@example.com" } } }))
       const branch = git("rev-parse", "--abbrev-ref", "HEAD").trim()
       git("push", "-q", remote, `${branch}:refs/heads/${branch}`)
       const pushedAt = git("rev-parse", `refs/heads/${branch}`).trim()
@@ -3736,8 +3736,8 @@ suite("Stage 12: the host hands the boundary the repository owns the document th
 
   test("a buffer reference is decided against the real open document, and a reference for a file that is not open falls back to the saved file", async () => 
 {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-stage12-editor-"))
-    const databasePath = path.join(root, ".twinny", "project.sqlite")
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-stage12-editor-"))
+    const databasePath = path.join(root, ".moriarty", "project.sqlite")
     fs.mkdirSync(path.dirname(databasePath), { recursive: true })
     const openedFile = "src/open.ts"
     const closedFile = "src/closed.ts"

@@ -17,7 +17,7 @@ import {
   EVENT_NAME
 } from "../../common/constants"
 import { normalizeProvider } from "../../common/provider-validation"
-import { ChatCompletionMessage, TwinnyProvider } from "../../common/types"
+import { ChatCompletionMessage, MoriartyProvider } from "../../common/types"
 import { ChatGeneration } from "../../extension/chat/generation"
 import { Chat } from "../../extension/chat/index"
 import { FileInteractionCache } from "../../extension/completion/file-interaction"
@@ -153,8 +153,8 @@ const fimConfig = (
   provider: string,
   port: number,
   apiPath: string,
-  extra: Partial<TwinnyProvider> = {}
-): TwinnyProvider => ({
+  extra: Partial<MoriartyProvider> = {}
+): MoriartyProvider => ({
   id: `${provider}-${port}`,
   label: `Fake ${provider}`,
   modelName: "codellama:7b-code",
@@ -204,7 +204,7 @@ class FakeChatProvider implements InferenceProvider
   }
 }
 
-const fakeChatConfig: TwinnyProvider = {
+const fakeChatConfig: MoriartyProvider = {
   id: "fake",
   label: "Fake",
   modelName: "fake-model",
@@ -235,7 +235,7 @@ const stubBridge = () =>
   return { bridge, emitted }
 }
 
-const contextWith = (active: Record<string, TwinnyProvider>) =>
+const contextWith = (active: Record<string, MoriartyProvider>) =>
   ({
     extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
     ...contextStorageUris("moriarty-inference-global-"),
@@ -313,7 +313,7 @@ suite("Inference layer", function ()
 
     test("live Copilot native tool round trip", async function () 
 {
-      if (process.env.TWINNY_LIVE !== "1") this.skip()
+      if (process.env.MORIARTY_LIVE !== "1") this.skip()
       const models = await vscode.lm.selectChatModels({ vendor: "copilot" })
       assert.ok(models.length, "no Copilot models were available")
       const model = models[0]
@@ -378,7 +378,7 @@ suite("Inference layer", function ()
 
     test("live Copilot SDK native tool round trip", async function () 
 {
-      if (process.env.TWINNY_LIVE !== "1") this.skip()
+      if (process.env.MORIARTY_LIVE !== "1") this.skip()
       const installer = new OptionalComponentInstaller()
       if (!installer.status().installed) this.skip()
       const sdk = installer.loadSdk()
@@ -725,7 +725,7 @@ suite("Inference layer", function ()
           { path: "a.ts", content: "const first = <T>(xs: T[]) => xs[0]" }
         ])
         const shown = emitted.find(
-          (e) => e.type === EVENT_NAME.twinnyAddMessage && (e.data as ChatCompletionMessage).role === "user"
+          (e) => e.type === EVENT_NAME.moriartyAddMessage && (e.data as ChatCompletionMessage).role === "user"
         )?.data as ChatCompletionMessage
         assert.strictEqual(shown.content, "Fix the failing command")
         assert.ok(shown.prompt?.includes("const first = <T>"))
@@ -789,9 +789,9 @@ suite("Inference layer", function ()
           fakeChatConfig
         )
         assert.strictEqual(reply, "Hello")
-        const partials = emitted.filter((e) => e.type === EVENT_NAME.twinnyOnCompletion)
+        const partials = emitted.filter((e) => e.type === EVENT_NAME.moriartyOnCompletion)
         assert.strictEqual(partials.length, replies.length)
-        const added = emitted.find((e) => e.type === EVENT_NAME.twinnyAddMessage)
+        const added = emitted.find((e) => e.type === EVENT_NAME.moriartyAddMessage)
           ?.data as ChatCompletionMessage
         assert.ok(added, "the finished reply is added")
         // The reply records who wrote it and how long it took, for the footer.
@@ -824,7 +824,7 @@ suite("Inference layer", function ()
           )
         })
       )
-      const configs: TwinnyProvider[] = [
+      const configs: MoriartyProvider[] = [
         { ...fimConfig(API_PROVIDERS.Ollama, ollama.port, "/api/embed"), type: "embedding" },
         { ...fimConfig(API_PROVIDERS.LMStudio, openai.port, "/v1/embeddings"), type: "embedding" }
       ]
@@ -845,7 +845,7 @@ suite("Inference layer", function ()
 {
       // A team provider's path is the gateway's base; the protocol route
       // is added to it. A fixed "/api/embed" here once sent the request to
-      // /api/embed/twinny/v1/embeddings, which the gateway does not serve.
+      // /api/embed/moriarty/v1/embeddings, which the gateway does not serve.
       const gateway = await serve(
         startServer((request, response) => 
 {
@@ -860,10 +860,10 @@ suite("Inference layer", function ()
           response.end(JSON.stringify({ embeddings: inputs.map((_, i) => [i, 1]) }))
         })
       )
-      const cases: Array<[TwinnyProvider, string, number[][]]> = [
+      const cases: Array<[MoriartyProvider, string, number[][]]> = [
         [
-          { ...fimConfig(API_PROVIDERS.TwinnyRemote, gateway.port, ""), type: "embedding" },
-          "/twinny/v1/embeddings",
+          { ...fimConfig(API_PROVIDERS.MoriartyRemote, gateway.port, ""), type: "embedding" },
+          "/moriarty/v1/embeddings",
           [[0, 3], [1, 3]]
         ],
         [
@@ -897,7 +897,7 @@ suite("Inference layer", function ()
           response.end(JSON.stringify({ embeddings: inputs.map((_, i) => [i, 1]) }))
         })
       )
-      const config: TwinnyProvider = { ...fimConfig(API_PROVIDERS.Ollama, busy.port, "/api/embed"), type: "embedding" }
+      const config: MoriartyProvider = { ...fimConfig(API_PROVIDERS.Ollama, busy.port, "/api/embed"), type: "embedding" }
       const embedder = new Embedder(() => config, { rateLimitDelaysMs: [10, 10, 10] })
       assert.deepStrictEqual(await embedder.embed(["a", "b"], "document"), [[0, 1], [1, 1]])
       assert.strictEqual(busy.received.length, 3, "two refusals, then the answer")
@@ -1255,7 +1255,7 @@ suite("Inference layer", function ()
   suite("existing configuration", () => 
 {
     /** Entries as older builds stored them, untouched by any migration. */
-    const stored: TwinnyProvider[] = [
+    const stored: MoriartyProvider[] = [
       {
         id: "1", label: "Ollama FIM", modelName: "codellama:7b-code", provider: "ollama",
         type: "fim", apiHostname: "localhost", apiPort: 11434, apiProtocol: "http",
@@ -1278,7 +1278,7 @@ suite("Inference layer", function ()
         id: "6", label: "OpenAI embeddings", modelName: "text-embedding-3-small", provider: "openai",
         type: "embedding", apiHostname: "api.openai.com", apiProtocol: "https", apiPath: "/v1/embeddings", apiKey: "k"
       },
-      { id: "7", label: "Laptop", modelName: "x", provider: "twinny-p2p", type: "fim", deviceId: "a".repeat(64) }
+      { id: "7", label: "Laptop", modelName: "x", provider: "moriarty-p2p", type: "fim", deviceId: "a".repeat(64) }
     ]
     const capabilityFor: Record<string, InferenceCapability> = {
       chat: "chat",

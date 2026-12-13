@@ -32,7 +32,7 @@ export const searchTeamContext = async (query: string, limit: number, fetchImpl:
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try 
 {
-    const response = await fetchImpl(`${state.url.replace(/\/+$/, "")}/twinny/v1/plugins/context/search`, {
+    const response = await fetchImpl(`${state.url.replace(/\/+$/, "")}/moriarty/v1/plugins/context/search`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ query, k: limit }),

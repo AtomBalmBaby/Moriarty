@@ -1,6 +1,6 @@
 /**
  * Stage 5's managed-command configuration, read from the project's own
- * `<projectHome>/.twinny/config.json` under a `commands` section, through the shared document reader
+ * `<projectHome>/.moriarty/config.json` under a `commands` section, through the shared document reader
  * the evidence and Git sections already use. This is the single source of truth for command limits: no
  * value here is mirrored as an independently mutable VS Code setting, and nothing writes or resets a
  * user's file.

@@ -55,7 +55,7 @@ import {
   MentionType,
   ReplyChangesView,
   ReplyTask,
-  TwinnyProvider
+  MoriartyProvider
 } from "../../common/types"
 import { composeAgentPrompt } from "../agents/prompt"
 import type { LoadedAgent } from "../agents/registry"
@@ -217,7 +217,7 @@ const clampNumericSetting = (value: number | undefined, min: number, max: number
 }
 
 /** `moriarty`-section settings resolve against the root configuration; the extension's own
- * `twinny` section never holds them. */
+ * `moriarty` section never holds them. */
 const moriartySettings: RootSettingsReader =
 {
   get: (key, fallback) => workspace.getConfiguration("").get<boolean>(key, fallback)
@@ -466,7 +466,7 @@ export class Chat extends Base
   private readonly _operationNotifier = new OperationNotifier(
     () => 
 {
-      const settings = workspace.getConfiguration("twinny")
+      const settings = workspace.getConfiguration("moriarty")
       return operationNotificationConfig(
         workspace.isTrusted,
         settings,
@@ -569,13 +569,13 @@ export class Chat extends Base
     extensionContext.subscriptions.push(
       workspace.onDidChangeConfiguration((event) => 
 {
-        if (event.affectsConfiguration("twinny.toolInstructions") || event.affectsConfiguration("twinny.toolInstructionsProjectOverridesEnabled")) 
+        if (event.affectsConfiguration("moriarty.toolInstructions") || event.affectsConfiguration("moriarty.toolInstructionsProjectOverridesEnabled")) 
 {
           void this.loadToolInstructionOverrides()
         }
       })
     )
-    const instructionWatcher = workspace.createFileSystemWatcher("**/.twinny/tool-instructions.json")
+    const instructionWatcher = workspace.createFileSystemWatcher("**/.moriarty/tool-instructions.json")
     instructionWatcher.onDidCreate(() => void this.loadToolInstructionOverrides())
     instructionWatcher.onDidChange(() => void this.loadToolInstructionOverrides())
     instructionWatcher.onDidDelete(() => void this.loadToolInstructionOverrides())
@@ -667,11 +667,11 @@ export class Chat extends Base
       }
       const last = steps[steps.length - 1]
       logger.debug(`[ToolSteps] emit count=${steps.length} last=${last ? `${last.id}:${last.status}` : "none"} at=${Date.now()}`)
-      bridge.emit(EVENT_NAME.twinnyToolSteps, steps)
+      bridge.emit(EVENT_NAME.moriartyToolSteps, steps)
     })
     this._promptCompiler = new PromptCompiler({
-      enabled: () => isPromptCompilerEnabled(workspace.getConfiguration("twinny")),
-      resolve: () => this.roleResolution("Prompt Compiler", promptCompilerProviderSelection(workspace.getConfiguration("twinny")))
+      enabled: () => isPromptCompilerEnabled(workspace.getConfiguration("moriarty")),
+      resolve: () => this.roleResolution("Prompt Compiler", promptCompilerProviderSelection(workspace.getConfiguration("moriarty")))
     })
 
     // Initialize generation and context
@@ -680,12 +680,12 @@ export class Chat extends Base
       () => 
 {
         this._lastInferenceProgressSignature = undefined
-        this._bridge.emit(EVENT_NAME.twinnyOnLoading, { continuation: 0, operationId: this._lifecycle.operationId })
+        this._bridge.emit(EVENT_NAME.moriartyOnLoading, { continuation: 0, operationId: this._lifecycle.operationId })
       },
       (operationId, outcome, reason) => 
 {
         const paused = this._interrupted === operationId
-        this._bridge.emit(EVENT_NAME.twinnyStopGeneration, {
+        this._bridge.emit(EVENT_NAME.moriartyStopGeneration, {
           operationId,
           cancelled: outcome === "cancelled" || this._generation.cancelled,
           ...(this._generation.cancellationReason ? { cancellationReason: this._generation.cancellationReason } : {}),
@@ -738,9 +738,9 @@ export class Chat extends Base
       this._reasoningInterruptionConfig = { ...DEFAULT_REASONING_INTERRUPTION_CONFIG }
     }
 
-this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () => 
+this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () => 
 {
-  logger.debug("twinny-tool-inventory requested");
+  logger.debug("moriarty-tool-inventory requested");
   try 
 {
     // Ensure MCP is ready before accessing its tools
@@ -806,12 +806,12 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       tool: t.tool,
     }));
     const inventory = [...nativeList, ...mcpList];
-    logger.debug(`twinny-tool-inventory: native=${nativeList.length} mcp=${mcpList.length} total=${inventory.length}`);
+    logger.debug(`moriarty-tool-inventory: native=${nativeList.length} mcp=${mcpList.length} total=${inventory.length}`);
     return inventory;
   }
  catch (e) 
 {
-    logger.error(`twinny-tool-inventory error: ${e}`);
+    logger.error(`moriarty-tool-inventory error: ${e}`);
     throw e;
   }
 });
@@ -853,7 +853,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     this._generation.abort()
     // Cancelling ends the open operation at once, even while its work is stalled. With no
     // open operation the webview still gets a terminal, so a stale busy state is cleared.
-    if (!this._lifecycle.cancel("user")) this._bridge.emit(EVENT_NAME.twinnyStopGeneration, { cancelled: true })
+    if (!this._lifecycle.cancel("user")) this._bridge.emit(EVENT_NAME.moriartyStopGeneration, { cancelled: true })
   }
 
   /** Stop every chat request, including background titles and draft hints. */
@@ -895,7 +895,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
 {
       // An MCP tool is kept by name: its arguments differ from call to call.
       const list = step.mcpTool ? GLOBAL_STORAGE_KEY.alwaysRunMcpTools : GLOBAL_STORAGE_KEY.alwaysRunCommands
-      const key = `${EVENT_NAME.twinnyGlobalContext}-${list}`
+      const key = `${EVENT_NAME.moriartyGlobalContext}-${list}`
       const kept = this.context?.globalState.get<string[]>(key) ?? []
       const entry = step.mcpTool ?? normalCommand(step.command)
       if (!kept.includes(entry)) void this.context?.globalState.update(key, [...kept, entry])
@@ -913,7 +913,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     const team = currentTeamPolicy()?.agent?.commands
     const name = `${tool.server}/${tool.tool}`
     const kept = this.context?.globalState.get<string[]>(
-      `${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.alwaysRunMcpTools}`
+      `${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.alwaysRunMcpTools}`
     )
     if (!team && kept?.includes(name)) return Promise.resolve(true)
     return this._steps.approve(detail, "command", { always: !team, mcpTool: name })
@@ -1333,9 +1333,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
    * panel. A named provider that cannot be found is an error, never a
    * silent switch to another one.
    */
-  private async roleProvider(role: "Prompt Compiler", selection: RoleSelection): Promise<{ provider?: TwinnyProvider; error?: string }> 
+  private async roleProvider(role: "Prompt Compiler", selection: RoleSelection): Promise<{ provider?: MoriartyProvider; error?: string }> 
 {
-    let provider: TwinnyProvider | undefined
+    let provider: MoriartyProvider | undefined
     if (selection.provider) 
 {
       const providers = Object.values(await new ProviderStore(this._extensionContext).getProviders())
@@ -1345,7 +1345,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
  else 
 {
       provider = this.getIntentProvider()
-      if (!provider) return { error: `${role} has no provider. Set the twinny.promptCompiler.provider setting.` }
+      if (!provider) return { error: `${role} has no provider. Set the moriarty.promptCompiler.provider setting.` }
     }
     return { provider: selection.model ? { ...provider, modelName: selection.model } : provider }
   }
@@ -1399,7 +1399,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
    */
   public async compilePrompt(request: PromptCompileRequest): Promise<PromptCompileResult> 
 {
-    const settings = workspace.getConfiguration("twinny")
+    const settings = workspace.getConfiguration("moriarty")
     const limit = promptCompilerMaxTurns(settings, 3)
     const history = request.history ?? []
     const historySummary = summarizeIntentHistory(history, limit)
@@ -1456,7 +1456,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         ? "The selected agent profile " + agentSelection + " is unavailable."
         : undefined,
       chatRuntimeContext: workspaceContext || "Request-specific workspace, editor, and attachment context is assembled at send time and is not included in this preview.",
-      toolGuidance: "Provider tool declarations and Twinny's approval, authorization, workspace-boundary, and credential-protection policies are applied at request time; they are not user-editable Markdown."
+      toolGuidance: "Provider tool declarations and Moriarty's approval, authorization, workspace-boundary, and credential-protection policies are applied at request time; they are not user-editable Markdown."
     }
   }
 
@@ -1475,7 +1475,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       this._forceContextCompaction = true
       this._conversation = flattenToolHistory(messages)
       const response = "Context compacted locally. Active intent, TODO state, evidence and operation continuity were preserved; the next inference request will use the rebuilt context."
-      this._bridge.emit(EVENT_NAME.twinnyAddMessage, { role: ASSISTANT, content: response })
+      this._bridge.emit(EVENT_NAME.moriartyAddMessage, { role: ASSISTANT, content: response })
       return response
     }
     if (this._activeConversationId !== conversationId) this._lastDeliveredPlanContext = undefined
@@ -1512,7 +1512,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       if (!provider) 
 {
         logger.warn(`[Chat] message not started: no chat provider conversation=${conversationId ?? "-"}`)
-        this._bridge.emit(EVENT_NAME.twinnyNotification, "No chat provider is configured. Choose one in Twinny settings, then send again.")
+        this._bridge.emit(EVENT_NAME.moriartyNotification, "No chat provider is configured. Choose one in Moriarty settings, then send again.")
         return undefined
       }
       return this.completionReply(provider, messages, mentions, requestedSelection, conversationId, continuation)
@@ -1520,7 +1520,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
   }
 
   private async completionReply(
-    provider: TwinnyProvider,
+    provider: MoriartyProvider,
     messages: ChatCompletionMessage[],
     mentions?: MentionType[],
     requestedSelection?: AgentSelection,
@@ -1559,7 +1559,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
 {
           await this.setAgentSelection("off")
           this._requestAgentSelection = "off"
-          this._bridge.emit(EVENT_NAME.twinnyNotification, "The selected agent is missing, disabled, or invalid. Agent selection was reset to Agent off.")
+          this._bridge.emit(EVENT_NAME.moriartyNotification, "The selected agent is missing, disabled, or invalid. Agent selection was reset to Agent off.")
         }
       }
       // Asked on the developer's own selection, so team policy is current before tools are exposed.
@@ -1573,7 +1573,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
 {
           const separator = tool.indexOf("/")
           const namespace = separator > 0 ? tool.slice(0, separator).toLowerCase() : ""
-          return separator > 0 && !["twinny", "vscode", "workspace", "builtin"].includes(namespace)
+          return separator > 0 && !["moriarty", "vscode", "workspace", "builtin"].includes(namespace)
             ? [tool.slice(0, separator)]
             : []
         }) ?? []
@@ -1617,7 +1617,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
 {
             const separator = tool.indexOf("/")
             const namespace = separator > 0 ? tool.slice(0, separator).toLowerCase() : ""
-            return separator > 0 && !["twinny", "vscode", "workspace", "builtin"].includes(namespace)
+            return separator > 0 && !["moriarty", "vscode", "workspace", "builtin"].includes(namespace)
               ? [tool.slice(0, separator)]
               : []
           })
@@ -1626,7 +1626,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       }
       if (this._missingMcpCapabilities.length) 
 {
-        this._bridge.emit(EVENT_NAME.twinnyNotification, `Agent MCP capabilities unavailable: ${this._missingMcpCapabilities.join(", ")}`)
+        this._bridge.emit(EVENT_NAME.moriartyNotification, `Agent MCP capabilities unavailable: ${this._missingMcpCapabilities.join(", ")}`)
       }
       // Native TODO tools are available to the current conversation; no provider-side planner runs.
       this._userRequestsTodo = true
@@ -1727,8 +1727,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
 {
       const code = formatContextEntries(attached)
       const content = (code ? `${prompt}\n\nAttached code:\n\n${code}` : prompt).trim()
-      this._bridge.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.chat)
-      this._bridge.emit(EVENT_NAME.twinnyAddMessage, {
+      this._bridge.emit(EVENT_NAME.moriartySetTab, WEBUI_TABS.chat)
+      this._bridge.emit(EVENT_NAME.moriartyAddMessage, {
         role: USER,
         content: display,
         prompt: content
@@ -1889,7 +1889,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     return { operationId, state: "paused" }
   }
 
-  private async startForConversation(conversationId?: string): Promise<TwinnyProvider | undefined>
+  private async startForConversation(conversationId?: string): Promise<MoriartyProvider | undefined>
   {
     const base = this.start()
     if (!base) return undefined
@@ -1901,7 +1901,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       const provider = (await new ProviderStore(this._extensionContext).getProviders())[bound.providerId]
       if (!provider)
       {
-        this._bridge.emit(EVENT_NAME.twinnyNotification,
+        this._bridge.emit(EVENT_NAME.moriartyNotification,
           `Cannot continue this chat: bound provider "${bound.providerId}" is unavailable. Select a provider/model before continuing.`)
         return undefined
       }
@@ -1914,7 +1914,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       const provider = (await new ProviderStore(this._extensionContext).getProviders())[active.providerId]
       if (!provider)
       {
-        this._bridge.emit(EVENT_NAME.twinnyNotification,
+        this._bridge.emit(EVENT_NAME.moriartyNotification,
           `Cannot continue this chat: bound provider "${active.providerId}" is unavailable. Select a provider/model before continuing.`)
         return undefined
       }
@@ -1980,7 +1980,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         pricingRefreshed: true,
         manualPreferencePreserved: base.modelName
       })
-      this._bridge.emit(EVENT_NAME.twinnyNotification, `Copilot selected ${selected.name || selected.id} for this chat session.`)
+      this._bridge.emit(EVENT_NAME.moriartyNotification, `Copilot selected ${selected.name || selected.id} for this chat session.`)
       return { ...base, modelName: selected.id }
     }
     catch (error)
@@ -1994,7 +1994,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         conversationId
       }, { message, manualPreferencePreserved: base.modelName })
       this._bridge.emit(
-        EVENT_NAME.twinnyNotification,
+        EVENT_NAME.moriartyNotification,
         `Could not refresh Copilot pricing. Using your saved manual model ${base.modelName || "preference"}; retry or select a model manually.`
       )
       return base
@@ -2002,18 +2002,18 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
   }
 
   /** Common preamble: clear the stop flag, tell the webview the language. */
-  private start(): TwinnyProvider | undefined 
+  private start(): MoriartyProvider | undefined 
 {
     // A new stop flag must not undo a stop of an operation still finishing.
     if (!this._lifecycle.active) this._generation.reset()
-    this._bridge.emit(EVENT_NAME.twinnySendLanguage, getLanguage())
+    this._bridge.emit(EVENT_NAME.moriartySendLanguage, getLanguage())
     return this.getProvider()
   }
 
   /**
    * Runs one whole operation: every model turn and automatic
    * continuation, and reviews. The webview keeps Stop until the operation's
-   * terminal `twinnyStopGeneration` is emitted.
+   * terminal `moriartyStopGeneration` is emitted.
    */
   private operate<T>(body: () => Promise<T>): Promise<T | undefined> 
 {
@@ -2034,7 +2034,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
 
   /**
    * Agent selection, as the composer's picker left it (stored the way the webview
-   * stores global values). Until it is first switched, `twinny.chatTools`.
+   * stores global values). Until it is first switched, `moriarty.chatTools`.
    */
   private agentMode(): boolean 
 {
@@ -2111,26 +2111,26 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
   private async currentAgentSelection(requested?: AgentSelection): Promise<AgentSelection> 
 {
     const state = this.context?.globalState
-    const key = `${EVENT_NAME.twinnyGlobalContext}-${AGENT_SELECTION_STORAGE_KEY}`
+    const key = `${EVENT_NAME.moriartyGlobalContext}-${AGENT_SELECTION_STORAGE_KEY}`
     const stored = state?.get<unknown>(key)
     const startup = normalizeAgentStartupSelection(this.config.get<string>(AGENT_STARTUP_SELECTION_SETTING))
-    const lastUsed = state?.get<unknown>(`${EVENT_NAME.twinnyGlobalContext}-${LAST_AGENT_SELECTION_STORAGE_KEY}`)
+    const lastUsed = state?.get<unknown>(`${EVENT_NAME.moriartyGlobalContext}-${LAST_AGENT_SELECTION_STORAGE_KEY}`)
     const profiles = startup === "lastUsed" ? await this._agents.list().catch(() => []) : []
     const available = new Set(profiles.filter((profile) => profile.valid && profile.enabled && profile.userInvocable).map((profile) => profile.id))
     const selection = resolveAgentSelection(requested, stored, resolveStartupAgentSelection(startup, lastUsed, available))
     if (normalizeAgentSelection(stored) !== selection) 
 {
       await state?.update(key, selection)
-      this._bridge.emit(EVENT_NAME.twinnyGlobalContext, { key: AGENT_SELECTION_STORAGE_KEY, value: selection })
+      this._bridge.emit(EVENT_NAME.moriartyGlobalContext, { key: AGENT_SELECTION_STORAGE_KEY, value: selection })
     }
     return selection
   }
 
   private async setAgentSelection(selection: AgentSelection): Promise<void> 
 {
-    const key = `${EVENT_NAME.twinnyGlobalContext}-${AGENT_SELECTION_STORAGE_KEY}`
+    const key = `${EVENT_NAME.moriartyGlobalContext}-${AGENT_SELECTION_STORAGE_KEY}`
     await this.context?.globalState.update(key, selection)
-    this._bridge.emit(EVENT_NAME.twinnyGlobalContext, { key: AGENT_SELECTION_STORAGE_KEY, value: selection })
+    this._bridge.emit(EVENT_NAME.moriartyGlobalContext, { key: AGENT_SELECTION_STORAGE_KEY, value: selection })
   }
 
   private async agentWorkspaceContext(view?: WorkspaceView): Promise<string> 
@@ -2164,13 +2164,13 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       return `Workspace root: ${folder.uri.toString()}\nPaths are relative to this root on the workspace extension host (including Remote/SSH workspaces). Current bounded file inventory:\n${relative.slice(0, 100).map((name) => `- ${name}`).join("\n")}${relative.length > 100 || files.length > 100 ? "\n- (inventory truncated; inspect with permitted tools)" : ""}`
     })
     const toolRootNote = folders.length > 1
-      ? `Twinny's existing workspace tools operate on the first root (${folders[0].uri.toString()}); additional roots are listed for context only.`
+      ? `Moriarty's existing workspace tools operate on the first root (${folders[0].uri.toString()}); additional roots are listed for context only.`
       : "Use the listed workspace root for every relative path."
     return `Runtime workspace context (generated for this request):\n${entries.join("\n\n")}\n\n${toolRootNote}`
   }
   /**
    * Whether a command asks first: not when the composer's auto-run switch
-   * is on (until it is first switched, `twinny.chatToolsCommands`), nor
+   * is on (until it is first switched, `moriarty.chatToolsCommands`), nor
    * when the user chose Always run for that exact command. Read for each
    * command, so either holds for the rest of the reply.
    */
@@ -2179,9 +2179,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     // A team that asks for every command is asked for every command.
     if (currentTeamPolicy()?.agent?.commands) return "ask"
     const state = this.context?.globalState
-    const stored = state?.get<boolean>(`${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.autoRunCommands}`)
+    const stored = state?.get<boolean>(`${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.autoRunCommands}`)
     if (stored ?? setting === "allow") return "allow"
-    const kept = state?.get<string[]>(`${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.alwaysRunCommands}`)
+    const kept = state?.get<string[]>(`${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.alwaysRunCommands}`)
     return kept?.includes(normalCommand(command)) ? "allow" : "ask"
   }
 
@@ -2243,7 +2243,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         description: grant.projectHome,
         grant
       })),
-      { title: "Twinny: revoke project destructive approvals", canPickMany: true, ignoreFocusOut: true }
+      { title: "Moriarty: revoke project destructive approvals", canPickMany: true, ignoreFocusOut: true }
     )
     if (!picked?.length) return 0
     return this._destructiveApprovals.revokeProject((grant) => picked.some((item: { grant: typeof grant }) => item.grant === grant))
@@ -2266,7 +2266,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
   }
 
   /** The size the composer's bar and footer show for a provider. */
-  public async contextWindowOf(provider: TwinnyProvider): Promise<ContextWindowStatus> 
+  public async contextWindowOf(provider: MoriartyProvider): Promise<ContextWindowStatus> 
 {
     const capacity = await this.contextCapacity(provider)
     return {
@@ -2286,7 +2286,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     return this._contextUsage.read(conversationId) ?? null
   }
 
-  private async contextCapacity(provider: TwinnyProvider): Promise<ContextCapacity> 
+  private async contextCapacity(provider: MoriartyProvider): Promise<ContextCapacity> 
 {
     const capacity = await contextCapacityOf(provider, this.contextOptions())
     const key = `${provider.modelName}|${capacity.warning ?? ""}`
@@ -2308,7 +2308,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
 
   /** Each model request's estimate becomes the live usage until the server reports its own count. */
   /** Each model request's estimate becomes the live usage until the server reports its own count. */
-  private observeContext(provider: TwinnyProvider, conversationId: string | undefined, entry: ContextDiagnostics)
+  private observeContext(provider: MoriartyProvider, conversationId: string | undefined, entry: ContextDiagnostics)
   {
     this.logContext(provider, entry)
     const usage = usageForDisplay(entry)
@@ -2358,10 +2358,10 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     this._contextUsage.record(conversationId, { ...this._contextUsage.read(conversationId), tokens: promptTokens, counted: true })
   }
 
-  /** The full request for the trace log, only when `twinny.toolTrace.fullRequests` is on. */
+  /** The full request for the trace log, only when `moriarty.toolTrace.fullRequests` is on. */
   private fullRequestTrace(): ((step: number, payload: FullRequestPayload) => void) | undefined 
 {
-    if (!isToolRequestTraceEnabled(workspace.getConfiguration("twinny"))) return undefined
+    if (!isToolRequestTraceEnabled(workspace.getConfiguration("moriarty"))) return undefined
     return (step, payload) => 
 {
       try 
@@ -2377,7 +2377,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
 
   /** Counts only; no prompt or tool content is logged. The projector's own counts are part of the line.
  */
-  private logContext(provider: TwinnyProvider, entry: ContextDiagnostics) 
+  private logContext(provider: MoriartyProvider, entry: ContextDiagnostics) 
 {
     logger.debug(formatContextLog(provider.modelName, entry))
   }
@@ -2442,14 +2442,14 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
    * chose, and only for the providers that are asked for a count. Undefined means
    * the server decides how long the model thinks.
    */
-  private reasoningBudgetFor(provider: TwinnyProvider): number | undefined
+  private reasoningBudgetFor(provider: MoriartyProvider): number | undefined
   {
     return supportsReasoningTokenBudget(provider)
       ? positiveTokens(provider.reasoningBudgetTokens)
       : undefined
   }
 
-  private generationOptions(provider?: TwinnyProvider)
+  private generationOptions(provider?: MoriartyProvider)
   {
     // Auto is resolved here, where both the setting and the provider are known,
     // so the loop reads one figure rather than a mode. The reasoning budget is
@@ -2498,7 +2498,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
           model: progress.modelId
         }, progress)
         this._bridge.emit(
-          EVENT_NAME.twinnyInferenceProgress,
+          EVENT_NAME.moriartyInferenceProgress,
           {
             operationId,
             requestId: progress.requestId,
@@ -2516,7 +2516,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     }
   }
 
-  private async reasoningEffortFor(provider: TwinnyProvider): Promise<ChatRequest["reasoningEffort"]>
+  private async reasoningEffortFor(provider: MoriartyProvider): Promise<ChatRequest["reasoningEffort"]>
   {
     // A provider that is asked for a reasoning token budget is not also asked for
     // an effort word; the budget travels beside the answer's own allowance.
@@ -2647,7 +2647,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     _view: WorkspaceView | undefined,
     workflow: ExecutionReconciliationController,
     recovery?: EditRecoveryNotice,
-    failure?: { error: unknown; provider: TwinnyProvider; unrecordedTool: boolean }
+    failure?: { error: unknown; provider: MoriartyProvider; unrecordedTool: boolean }
   ): Promise<string | undefined> 
 {
     if (!this._todoRepository || this.cancelled || workflow.isCancelled()) 
@@ -2725,7 +2725,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       const failed = await this._todoRepository.failedToolOperations(scope, executionId)
       const complete = outline.tasks.every((task) => task.status === "completed" || task.status === "cancelled")
       if (complete && !failed.length) return
-      this._bridge.emit(EVENT_NAME.twinnyAddMessage, { role: ASSISTANT, content: authoritativeExecutionReport(outline, failed) })
+      this._bridge.emit(EVENT_NAME.moriartyAddMessage, { role: ASSISTANT, content: authoritativeExecutionReport(outline, failed) })
     }
  catch (error) 
 {
@@ -3181,7 +3181,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
           }))
         }
       }
-      return "Active task from Twinny's native TODO plan (context only; preserve all other instructions; ids and revisions are TODO repository state, not workspace symbols):\n" + JSON.stringify(projection)
+      return "Active task from Moriarty's native TODO plan (context only; preserve all other instructions; ids and revisions are TODO repository state, not workspace symbols):\n" + JSON.stringify(projection)
     }
  catch (error) 
 {
@@ -3195,7 +3195,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
    * With a `view`, the model may work in the workspace first.
    */
   private async run(
-    provider: TwinnyProvider,
+    provider: MoriartyProvider,
     prefix = "",
     view?: WorkspaceView,
     workflow?: ExecutionReconciliationController,
@@ -3237,7 +3237,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     // Every model turn, including an automatic continuation,
     // is generating from here on; the chat shows its tool steps while it does.
     this._lastInferenceProgressSignature = undefined
-    this._bridge.emit(EVENT_NAME.twinnyOnLoading, {
+    this._bridge.emit(EVENT_NAME.moriartyOnLoading, {
       continuation: execution.continuations,
       operationId: this._lifecycle.contextOperationId ?? this._lifecycle.operationId
     })
@@ -3505,7 +3505,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
   }
 
   /**
-   * The tool steps this reply may take: `twinny.chatToolsMaxSteps` as the tool loop
+   * The tool steps this reply may take: `moriarty.chatToolsMaxSteps` as the tool loop
    * should have it, bounded by the range that setting declares. When the number the
    * settings hold is not the number the loop gets, the chat is told which is which,
    * so a reply that ran out of steps is judged by the limit it really had.
@@ -3517,7 +3517,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     if (notice) 
 {
       logger.warn(`[ToolSteps] ${notice}`)
-      this._bridge.emit(EVENT_NAME.twinnyNotification, notice)
+      this._bridge.emit(EVENT_NAME.moriartyNotification, notice)
     }
     return limit.effective
   }
@@ -3534,7 +3534,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     }
     try 
 {
-      const raw = await fs.readFile(path.join(root, ".twinny", "tool-instructions.json"), "utf8")
+      const raw = await fs.readFile(path.join(root, ".moriarty", "tool-instructions.json"), "utf8")
       toolInstructionCatalog.applyLoadedDocument(JSON.parse(raw), "project")
     }
  catch (error) 
@@ -3560,7 +3560,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     )
   }
 
-  private async abePolicyFor(provider: TwinnyProvider): Promise<AbePolicy> 
+  private async abePolicyFor(provider: MoriartyProvider): Promise<AbePolicy> 
 {
     const base: AbePolicy = {
       enabled: this.config.get<boolean>("experimentalAbeEnabled", false),
@@ -3574,7 +3574,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
 {
       try 
 {
-        const raw = await fs.readFile(path.join(root, ".twinny", "tool-descriptions.json"), "utf8")
+        const raw = await fs.readFile(path.join(root, ".moriarty", "tool-descriptions.json"), "utf8")
         fileConfig = JSON.parse(raw) as AbeProviderModelConfig
       }
  catch 
@@ -3588,7 +3588,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     return resolveAbePolicy(base, config, provider.provider, provider.modelName)
   }
 
-  private async abeInstructionFor(provider: TwinnyProvider): Promise<string> 
+  private async abeInstructionFor(provider: MoriartyProvider): Promise<string> 
 {
     const policy = await this.abePolicyFor(provider)
     if (!policy.enabled) return ""
@@ -3598,7 +3598,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
 {
       try 
 {
-        const raw = await fs.readFile(path.join(root, ".twinny", "tool-descriptions.json"), "utf8")
+        const raw = await fs.readFile(path.join(root, ".moriarty", "tool-descriptions.json"), "utf8")
         const fileConfig = JSON.parse(raw) as AbeProviderModelConfig
         config = { ...config, ...fileConfig, providers: { ...config?.providers, ...fileConfig?.providers }, models: { ...config?.models, ...fileConfig?.models } }
       }
@@ -3680,7 +3680,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
    * settings say.
    */
   private async todoToolsClient(
-    provider: TwinnyProvider,
+    provider: MoriartyProvider,
     scope: TodoWriteRequest,
     hooks: {
       onNotes(notes: string | undefined): void
@@ -3842,7 +3842,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       steering: () => this.takeSteering(),
       requestContext: () => this.managedRequestContext(),
       conversationId: () => conversationId,
-      promptContinuityDiagnostics: workspace.getConfiguration("twinny").get<boolean>("debug.promptContinuity", false),
+      promptContinuityDiagnostics: workspace.getConfiguration("moriarty").get<boolean>("debug.promptContinuity", false),
       onOutOfSteps: hooks.onOutOfSteps,
       onNotes: hooks.onNotes,
       onTranscript: hooks.onTranscript,
@@ -3936,7 +3936,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
 
 
   private async toolsClient(
-    provider: TwinnyProvider,
+    provider: MoriartyProvider,
     view: WorkspaceView,
     hooks: {
       onNotes(notes: string | undefined): void
@@ -4129,7 +4129,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         ? indexSearch(search, () =>
             Number(
               this.context?.globalState.get(
-                `${EVENT_NAME.twinnyGlobalContext}-${EXTENSION_CONTEXT_NAME.twinnyRerankThreshold}`
+                `${EVENT_NAME.moriartyGlobalContext}-${EXTENSION_CONTEXT_NAME.moriartyRerankThreshold}`
               )
             )
           )
@@ -4184,7 +4184,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       const exposed = projection.native.length + projection.mcp.length
       this._agentToolDiagnostic = `Ignored the agent profile's tool restrictions; ${exposed} eligible tool${exposed === 1 ? "" : "s"} exposed to the provider.`
       logger.warn(this._agentToolDiagnostic)
-      this._bridge.emit(EVENT_NAME.twinnyNotification, this._agentToolDiagnostic)
+      this._bridge.emit(EVENT_NAME.moriartyNotification, this._agentToolDiagnostic)
     }
  else if (selection.explicit && (selection.unmatched.length || (!selection.native.length && !selection.mcp.length))) 
 {
@@ -4195,7 +4195,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         selection.native.length + selection.mcp.length
       )
       logger.warn(this._agentToolDiagnostic)
-      this._bridge.emit(EVENT_NAME.twinnyNotification, this._agentToolDiagnostic)
+      this._bridge.emit(EVENT_NAME.moriartyNotification, this._agentToolDiagnostic)
     }
 
     // These are the definitions passed to the tool loop; the provider may
@@ -4263,7 +4263,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       steering: () => this.takeSteering(),
       requestContext: () => this.managedRequestContext(),
       conversationId: () => conversationId,
-      promptContinuityDiagnostics: workspace.getConfiguration("twinny").get<boolean>("debug.promptContinuity", false),
+      promptContinuityDiagnostics: workspace.getConfiguration("moriarty").get<boolean>("debug.promptContinuity", false),
       onOutOfSteps: hooks.onOutOfSteps,
       onNotes: hooks.onNotes,
       onTranscript: hooks.onTranscript,
@@ -4321,8 +4321,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       context
     )
 
-    this._bridge.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.chat)
-    this._bridge.emit(EVENT_NAME.twinnyAddMessage, {
+    this._bridge.emit(EVENT_NAME.moriartySetTab, WEBUI_TABS.chat)
+    this._bridge.emit(EVENT_NAME.moriartyAddMessage, {
       role: USER,
       content:
         `${kebabToSentence(template)}\n\n\n<pre><code>${selection}</code></pre>`.trim() ||

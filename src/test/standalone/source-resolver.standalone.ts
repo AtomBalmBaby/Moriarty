@@ -17,7 +17,7 @@ process.once("exit", () =>
 
 const fixture = (files: Record<string, string>) => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-source-resolver-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-source-resolver-"))
   for (const [name, text] of Object.entries(files)) 
 {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })

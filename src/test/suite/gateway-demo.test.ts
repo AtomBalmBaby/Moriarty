@@ -22,7 +22,7 @@ import { parseServeArgs } from "../../gateway/serve"
 import { GatewayServer } from "../../gateway/server"
 import type { RemoteRouteTarget } from "../../protocol/handler"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-demo-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-demo-test-"))
 
 const request = (
   target: string,
@@ -125,14 +125,14 @@ suite("Gateway demo mode (in process)", function ()
     const page = await request(`${url}/admin`, "GET", undefined)
     assert.match(page.text, /<html[^>]* data-demo="1"/)
 
-    const who = await request(`${url}/twinny/v1/whoami`, "GET", DEMO_VISITOR_TOKEN)
+    const who = await request(`${url}/moriarty/v1/whoami`, "GET", DEMO_VISITOR_TOKEN)
     assert.strictEqual(who.status, 200)
     assert.strictEqual(who.body.key, DEMO_VISITOR)
     assert.strictEqual(who.body.admin, true)
 
     for (const route of ["keys", "usage", "invites", "config", "license", "peers"]) 
 {
-      const read = await request(`${url}/twinny/v1/admin/${route}`, "GET", DEMO_VISITOR_TOKEN)
+      const read = await request(`${url}/moriarty/v1/admin/${route}`, "GET", DEMO_VISITOR_TOKEN)
       assert.notStrictEqual(read.status, 401, route)
       assert.notStrictEqual(read.status, 403, route)
     }
@@ -152,7 +152,7 @@ suite("Gateway demo mode (in process)", function ()
     ]
     for (const [method, route, body] of attempts) 
 {
-      const refused = await request(`${url}/twinny/v1/admin/${route}`, method, DEMO_VISITOR_TOKEN, body)
+      const refused = await request(`${url}/moriarty/v1/admin/${route}`, method, DEMO_VISITOR_TOKEN, body)
       assert.strictEqual(refused.status, 403, `${method} ${route}`)
       assert.match(message(refused), /public demo/)
     }
@@ -160,14 +160,14 @@ suite("Gateway demo mode (in process)", function ()
     assert.strictEqual(keys.list().length, before)
     assert.strictEqual(keys.active().length, 5)
 
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/recordings`, "GET", DEMO_VISITOR_TOKEN)).status, 403)
-    const chat = await request(`${url}/twinny/v1/chat`, "POST", DEMO_VISITOR_TOKEN, { model: "coder", messages: [{ role: "user", content: "hi" }] })
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/recordings`, "GET", DEMO_VISITOR_TOKEN)).status, 403)
+    const chat = await request(`${url}/moriarty/v1/chat`, "POST", DEMO_VISITOR_TOKEN, { model: "coder", messages: [{ role: "user", content: "hi" }] })
     assert.strictEqual(chat.status, 403)
   })
 
   test("a guest invite opens into a key that holds no seat, and guests are bounded", async () => 
 {
-    const made = await request(`${url}/twinny/v1/demo/invite`, "POST", undefined)
+    const made = await request(`${url}/moriarty/v1/demo/invite`, "POST", undefined)
     assert.strictEqual(made.status, 201, JSON.stringify(made.body))
     assert.ok(isInviteCode(made.body.code))
     assert.ok(isGuestName(made.body.name as string))
@@ -175,29 +175,29 @@ suite("Gateway demo mode (in process)", function ()
     assert.ok(Date.parse(made.body.expiresAt as string) - Date.now() <= DEFAULT_DEMO.inviteTtlMs)
 
     // The team's seats are full, and the guest still gets in.
-    const joined = await request(`${url}/twinny/v1/join`, "POST", undefined, { code: made.body.code })
+    const joined = await request(`${url}/moriarty/v1/join`, "POST", undefined, { code: made.body.code })
     assert.strictEqual(joined.status, 201, JSON.stringify(joined.body))
-    const who = await request(`${url}/twinny/v1/whoami`, "GET", joined.body.key as string)
+    const who = await request(`${url}/moriarty/v1/whoami`, "GET", joined.body.key as string)
     assert.strictEqual(who.body.key, made.body.name)
     assert.notStrictEqual(who.body.admin, true)
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/keys`, "GET", joined.body.key as string)).status, 403)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/keys`, "GET", joined.body.key as string)).status, 403)
 
     // The plan counts the team, not the guest; the team's invite list leaves guests out.
-    const plan = await request(`${url}/twinny/v1/admin/license`, "GET", DEMO_VISITOR_TOKEN)
+    const plan = await request(`${url}/moriarty/v1/admin/license`, "GET", DEMO_VISITOR_TOKEN)
     assert.strictEqual(plan.body.used, 5)
     assert.deepStrictEqual(plan.body.unseated, [])
-    await request(`${url}/twinny/v1/demo/invite`, "POST", undefined, undefined, { "X-Forwarded-For": "203.0.113.7" })
-    const listed = await request(`${url}/twinny/v1/admin/invites`, "GET", DEMO_VISITOR_TOKEN)
+    await request(`${url}/moriarty/v1/demo/invite`, "POST", undefined, undefined, { "X-Forwarded-For": "203.0.113.7" })
+    const listed = await request(`${url}/moriarty/v1/admin/invites`, "GET", DEMO_VISITOR_TOKEN)
     assert.deepStrictEqual(listed.body.invites, [])
 
     // Three an hour per address; the proxy's header names the visitor behind loopback.
-    assert.strictEqual((await request(`${url}/twinny/v1/demo/invite`, "POST", undefined)).status, 201)
-    assert.strictEqual((await request(`${url}/twinny/v1/demo/invite`, "POST", undefined)).status, 201)
-    const throttled = await request(`${url}/twinny/v1/demo/invite`, "POST", undefined)
+    assert.strictEqual((await request(`${url}/moriarty/v1/demo/invite`, "POST", undefined)).status, 201)
+    assert.strictEqual((await request(`${url}/moriarty/v1/demo/invite`, "POST", undefined)).status, 201)
+    const throttled = await request(`${url}/moriarty/v1/demo/invite`, "POST", undefined)
     assert.strictEqual(throttled.status, 429)
     assert.match(message(throttled), /from your address/)
     // One key and three open invites are the four guests this demo takes.
-    const full = await request(`${url}/twinny/v1/demo/invite`, "POST", undefined, undefined, { "X-Forwarded-For": "203.0.113.8" })
+    const full = await request(`${url}/moriarty/v1/demo/invite`, "POST", undefined, undefined, { "X-Forwarded-For": "203.0.113.8" })
     assert.strictEqual(full.status, 429)
     assert.match(message(full), /as many guests/)
   })
@@ -234,9 +234,9 @@ suite("Gateway without demo mode", function ()
 {
       const page = await request(`${url}/admin`, "GET", undefined)
       assert.doesNotMatch(page.text, /data-demo/)
-      assert.strictEqual((await request(`${url}/twinny/v1/whoami`, "GET", DEMO_VISITOR_TOKEN)).status, 401)
-      assert.strictEqual((await request(`${url}/twinny/v1/admin/keys`, "GET", DEMO_VISITOR_TOKEN)).status, 401)
-      assert.strictEqual((await request(`${url}/twinny/v1/demo/invite`, "POST", undefined)).status, 404)
+      assert.strictEqual((await request(`${url}/moriarty/v1/whoami`, "GET", DEMO_VISITOR_TOKEN)).status, 401)
+      assert.strictEqual((await request(`${url}/moriarty/v1/admin/keys`, "GET", DEMO_VISITOR_TOKEN)).status, 401)
+      assert.strictEqual((await request(`${url}/moriarty/v1/demo/invite`, "POST", undefined)).status, 404)
     }
  finally 
 {

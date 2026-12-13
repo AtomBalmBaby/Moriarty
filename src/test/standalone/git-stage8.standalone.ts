@@ -3,7 +3,7 @@
  * on scratch repositories and local bare remotes only.
  *
  * Every case here runs in a repository this suite created under /tmp and a project database it created beside
- * it. Nothing opens the development `.twinny/project.sqlite`, nothing reaches GitHub, GitLab or any hosting
+ * it. Nothing opens the development `.moriarty/project.sqlite`, nothing reaches GitHub, GitLab or any hosting
  * service, and no live credential is used - a remote in this suite is always a local bare repository. What a
  * commit or a send did is read back from git's own state, not from what the tool said it did: the user's index
  * is hashed byte for byte before a call runs and compared after, porcelain answers the same, HEAD and the
@@ -121,9 +121,9 @@ const withRig = async (settings: RigSettings, run: (rig: Rig) => Promise<void>):
 {
   const base = scratch("git-stage8-")
   const home = path.join(base, "home")
-  fs.mkdirSync(path.join(home, ".twinny"), { recursive: true })
+  fs.mkdirSync(path.join(home, ".moriarty"), { recursive: true })
   const conversation = settings.conversation ?? CONVERSATION
-  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({
+  fs.writeFileSync(path.join(home, ".moriarty", "config.json"), JSON.stringify({
     evidence: { storage: { enabled: true } },
     git: {
       workflow: { mode: settings.mode ?? "manual-approval", plainCommit: settings.plainCommit ?? "commit-only" },
@@ -169,7 +169,7 @@ const withRig = async (settings: RigSettings, run: (rig: Rig) => Promise<void>):
     fs.chmodSync(hook, 0o755)
   }
 
-  const repository = new TodoRepository(path.join(home, ".twinny", "project.sqlite"), undefined, () => [home, repo])
+  const repository = new TodoRepository(path.join(home, ".moriarty", "project.sqlite"), undefined, () => [home, repo])
   await repository.initialize()
   const scope: TodoWriteRequest = { projectFingerprint: workspaceProjectFingerprint([`file://${home}`]), conversationId: conversation, writer: conversation }
   await repository.getList(scope)
@@ -664,7 +664,7 @@ rig.note("a.ts", contentDigest("original\n"), contentDigest("the change this ses
     assert.equal((messageSecret.error as Json).code, "git_commit_message_secret", JSON.stringify(messageSecret))
     const recorded = await rig.repository.projectObservations(rig.scope, { limit: 20 })
     assert.ok(recorded.length > 0 && !JSON.stringify(recorded).includes(SECRET), JSON.stringify(recorded))
-    const database = fs.readFileSync(path.join(rig.home, ".twinny", "project.sqlite"))
+    const database = fs.readFileSync(path.join(rig.home, ".moriarty", "project.sqlite"))
     assert.ok(!database.includes(SECRET), "no value in the project database either")
   })
   delete process.env.MORIARTY_STAGE8_SECRET
@@ -673,7 +673,7 @@ test("an unrelated environment value does not refuse an ordinary commit message,
 {
   const noise = "pruning";
   const key = "q7kzx3mqt8v9jy6x5w4t3s2r1qpal";
-  process.env.TWINNY_STAGE8_UNRELATED = noise;
+  process.env.MORIARTY_STAGE8_UNRELATED = noise;
   try 
 {
     await withRig({ approve: async () => true }, async (rig) => 
@@ -682,7 +682,7 @@ test("an unrelated environment value does not refuse an ordinary commit message,
       rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
       const ordinary = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "what the guard does before pruning runs" }, "inv-env-noise"))
       assert.equal(ordinary.kind, "git_commit_prepared", `an ordinary message was refused because of an unrelated variable: ${JSON.stringify(ordinary)}`)
-      process.env.TWINNY_STAGE8_KEY = key;
+      process.env.MORIARTY_STAGE8_KEY = key;
       const held = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: `the message repeats ${key}` }, "inv-env-key"))
       assert.equal((held.error as Json).code, "git_commit_message_secret", JSON.stringify(held))
       assert.equal((held.error as Json).executed, false, "nothing ran and nothing was recorded for it")
@@ -695,8 +695,8 @@ test("an unrelated environment value does not refuse an ordinary commit message,
   }
  finally 
 {
-    delete process.env.TWINNY_STAGE8_UNRELATED;
-    delete process.env.TWINNY_STAGE8_KEY;
+    delete process.env.MORIARTY_STAGE8_UNRELATED;
+    delete process.env.MORIARTY_STAGE8_KEY;
   }
 })
 
@@ -776,7 +776,7 @@ test("two conversations in one repository keep separate baselines and cannot re-
     rig.write("a.ts", "the agent's change\n")
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"))
     const prepared = jsonOf(await rig.call({ operation: "prepare_commit", paths: ["a.ts"], message: "conversation A" }, "inv-a-prepare"))
-    const second = new TodoRepository(path.join(rig.home, ".twinny", "project.sqlite"), undefined, () => [rig.home, rig.repo])
+    const second = new TodoRepository(path.join(rig.home, ".moriarty", "project.sqlite"), undefined, () => [rig.home, rig.repo])
     const other = second.gitStore({ projectFingerprint: rig.scope.projectFingerprint, conversationId: "conversation-b", writer: "conversation-b" })
     const wrong = await other.settleOperation(prepared.operationId as string, "prepared", "succeeded")
     assert.equal(wrong.ok, false, JSON.stringify(wrong))
@@ -964,7 +964,7 @@ test("two hosts over one project store: a moved commit point is refused and only
     const raced = jsonOf(await rig.call({ operation: "commit", operationId: prepared.operationId as string }, "inv-race-commit"))
     assert.equal((raced.error as Json).code, "git_head_changed", JSON.stringify(raced))
     assert.equal(commitsIn(rig.repo), 2, "only the other host's commit is in the log")
-    const second = new TodoRepository(path.join(rig.home, ".twinny", "project.sqlite"), undefined, () => [rig.home, rig.repo])
+    const second = new TodoRepository(path.join(rig.home, ".moriarty", "project.sqlite"), undefined, () => [rig.home, rig.repo])
     await second.initialize()
     const otherHost = second.gitStore({ projectFingerprint: rig.scope.projectFingerprint, conversationId: rig.scope.conversationId ?? CONVERSATION, writer: rig.scope.writer ?? CONVERSATION })
     const row = await rig.durable.operation(prepared.operationId as string)
@@ -1106,7 +1106,7 @@ test("one call keeps its commit and its send as two records with keys of their o
 test("the migration is additive on a scratch copy, and a second run changes nothing", async () => 
 {
   const base = scratch("git-stage8-migration-")
-  const databasePath = path.join(base, ".twinny", "project.sqlite")
+  const databasePath = path.join(base, ".moriarty", "project.sqlite")
   fs.mkdirSync(path.dirname(databasePath), { recursive: true })
   const database = new BetterSqlite(databasePath)
   database.exec(BASE_SCHEMA)
@@ -1119,7 +1119,7 @@ test("the migration is additive on a scratch copy, and a second run changes noth
   const second = await migrateGitSchema(database, databasePath)
   assert.ok(second.ok === true, JSON.stringify(second))
   assert.equal((second as { from: number }).from, 22, "a run with nothing to add does not reset the database")
-  assert.ok(fs.existsSync(path.join(base, ".twinny")) && path.resolve(databasePath).startsWith(`${path.resolve(base)}${path.sep}`) && path.resolve(base).startsWith(path.resolve(os.tmpdir())), "only this test's scratch database under the system temp directory was touched")
+  assert.ok(fs.existsSync(path.join(base, ".moriarty")) && path.resolve(databasePath).startsWith(`${path.resolve(base)}${path.sep}`) && path.resolve(base).startsWith(path.resolve(os.tmpdir())), "only this test's scratch database under the system temp directory was touched")
   const kept = (database.prepare("SELECT COUNT(*) AS n FROM git_operations").get() as { n: number }).n
   assert.equal(kept, 0, "the tables are there and empty; nothing was carried over or rewritten")
   database.close()
@@ -1131,10 +1131,10 @@ test("this suite touches only scratch repositories and scratch databases", async
   await withRig({ approve: async () => true }, async (rig) => 
 {
     assert.ok(path.resolve(rig.home).startsWith(fs.realpathSync(os.tmpdir())), JSON.stringify(rig.home));
-    const before = fs.existsSync(path.join(rig.home, ".twinny", "project.sqlite"));
+    const before = fs.existsSync(path.join(rig.home, ".moriarty", "project.sqlite"));
     rig.write("a.ts", "the agent's change\n");
     rig.note("a.ts", contentDigest("original\n"), contentDigest("the agent's change\n"));
     await rig.call({ operation: "status" }, "inv-scratch-status");
-    assert.ok(!before || fs.existsSync(path.join(rig.home, ".twinny", "project.sqlite")), "the database this suite opened is its own under /tmp");
+    assert.ok(!before || fs.existsSync(path.join(rig.home, ".moriarty", "project.sqlite")), "the database this suite opened is its own under /tmp");
   })
 })

@@ -1,13 +1,13 @@
 /**
- * `twinny-server`: the Twinny inference gateway as an npm package.
+ * `moriarty-server`: the Moriarty inference gateway as an npm package.
  *
- *   twinny-server quickstart               config + admin key + serve, in one go
- *   twinny-server init [file]              write a starter configuration
- *   twinny-server serve --config <file>    run the gateway
- *   twinny-server reset --yes              remove keys, licence, usage, recordings
+ *   moriarty-server quickstart               config + admin key + serve, in one go
+ *   moriarty-server init [file]              write a starter configuration
+ *   moriarty-server serve --config <file>    run the gateway
+ *   moriarty-server reset --yes              remove keys, licence, usage, recordings
  *
- * Built by esbuild into `packages/twinny-server/cli.js` with no runtime
- * dependencies, so `npx twinny-server` needs nothing but Node.
+ * Built by esbuild into `packages/moriarty-server/cli.js` with no runtime
+ * dependencies, so `npx moriarty-server` needs nothing but Node.
  */
 import { messageOf } from "../common/errors"
 
@@ -18,13 +18,13 @@ import { runQuickstart, runReset } from "./quickstart"
 import { defaultServeIo, EXIT_CODE, runServe, SERVE_HELP } from "./serve"
 import { SERVER_VERSION as VERSION } from "./version"
 
-export const HELP = `twinny-server ${VERSION} — serve your models to Twinny extensions on other machines.
+export const HELP = `moriarty-server ${VERSION} — serve your models to Moriarty extensions on other machines.
 
-Usage: twinny-server <command> [options]
+Usage: moriarty-server <command> [options]
 
 Commands:
   quickstart [--fresh]     Write the configuration, make an admin key and serve, in one go
-  init [file]              Write a starter configuration (default: ./twinny.gateway.json)
+  init [file]              Write a starter configuration (default: ./moriarty.gateway.json)
   serve --config <file>    Start the gateway
                            (--port, --host: where to listen; --demo: a public, read-only demo)
   reset --yes              Remove keys, licence, usage and recordings (--all: the configuration too)
@@ -40,11 +40,11 @@ Commands:
   --help                   Show this help
 
 Quick start (on the machine with the models):
-  npx twinny-server quickstart
+  npx moriarty-server quickstart
 
 It prints an admin key once and the admin page address. Sign in there and
 invite developers from People: each gets a link that opens VS Code and
-connects them. Or from here: npx twinny-server invites create alice --url https://…
+connects them. Or from here: npx moriarty-server invites create alice --url https://…
 Step by step instead: init, edit the models, keys create, serve.
 Commands that take --config use the key and usage paths that configuration names.
 `
@@ -106,12 +106,12 @@ export const main = async (argv: string[]): Promise<number> =>
       out(HELP)
       return command === undefined ? EXIT_CODE.config : EXIT_CODE.ok
     default:
-      // `twinny-server --config x` is a common slip; treat it as serve.
+      // `moriarty-server --config x` is a common slip; treat it as serve.
       if (command === "--config" || command === "-c" || command.startsWith("--config=")) 
 {
         return runServe(argv)
       }
-      err(`Unknown command "${command}". Try: twinny-server --help`)
+      err(`Unknown command "${command}". Try: moriarty-server --help`)
       return EXIT_CODE.config
   }
 }

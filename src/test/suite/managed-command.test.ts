@@ -6,7 +6,7 @@ import * as vscode from "vscode"
 
 import { ACTIVE_CHAT_PROVIDER_STORAGE_KEY } from "../../common/constants"
 import type { AuthorizationSnapshot, EngineExecutionRecord, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
-import type { TwinnyProvider } from "../../common/types"
+import type { MoriartyProvider } from "../../common/types"
 import { Chat } from "../../extension/chat/index"
 import { managedTerminalCommands } from "../../extension/chat/tool-sinks"
 import { CompletedDelivery, sqliteHostEventStore } from "../../extension/command/completion-delivery"
@@ -83,7 +83,7 @@ suite("managed-command VS Code integration", function ()
     const mock = new MockProvider()
     const providerId = "managed-chat-mock"
     providerRegistry.register(providerId, { id: providerId, create: () => mock })
-    const provider: TwinnyProvider = {
+    const provider: MoriartyProvider = {
       id: providerId,
       label: "Managed chat mock",
       modelName: "managed-chat-mock",
@@ -126,7 +126,7 @@ suite("managed-command VS Code integration", function ()
     }
     await repository.synchronizeIntentPlan(todoScope, plan, { plan })
     const chat = new ChatIn(new GenerationTracker(), undefined, context, bridge, undefined, undefined, repository)
-    const settings = vscode.workspace.getConfiguration("twinny")
+    const settings = vscode.workspace.getConfiguration("moriarty")
     const previousCommands = settings.inspect<string>("chatToolsCommands")
     try 
 {

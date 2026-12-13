@@ -3,8 +3,8 @@
  * identity provider (Okta, Entra ID, Google Workspace, Keycloak, Authentik,
  * anything OpenID Connect) instead of an invite or a code.
  *
- *   browser  GET /twinny/v1/plugins/oidc/start      → redirect to the provider (PKCE, state, nonce)
- *   provider GET /twinny/v1/plugins/oidc/callback   → code for id_token, verified against the JWKS,
+ *   browser  GET /moriarty/v1/plugins/oidc/start      → redirect to the provider (PKCE, state, nonce)
+ *   provider GET /moriarty/v1/plugins/oidc/callback   → code for id_token, verified against the JWKS,
  *                                                     a key minted for the email, VS Code opened with it
  *
  * The key is minted through a one-time invite with `replace`, so signing
@@ -127,7 +127,7 @@ const landingHtml = (title: string, body: string, link?: string): string => `<!d
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
 <style>html,body{margin:0;background:#0d1012;color:#d7dee2;font:15px/1.5 ui-monospace,Menlo,Consolas,monospace}main{max-width:560px;margin:12vh auto;padding:24px;background:#131719;border:1px solid #1f2629;border-radius:8px}h1{font-size:18px;margin:0 0 8px}h1 span{color:#23d18b}p{color:#8b979d}a{color:#23d18b}a.button{display:inline-block;margin-top:10px;padding:8px 14px;background:#23d18b;color:#0d1012;border-radius:5px;text-decoration:none;font-weight:600}</style>
 ${link ? `<meta http-equiv="refresh" content="1;url=${link.replace(/"/g, "&quot;")}">` : ""}
-</head><body><main><h1>twinny<span>-server</span></h1><p>${body}</p>${link ? `<a class="button" href="${link.replace(/"/g, "&quot;")}">Open VS Code</a>` : ""}</main></body></html>
+</head><body><main><h1>moriarty<span>-server</span></h1><p>${body}</p>${link ? `<a class="button" href="${link.replace(/"/g, "&quot;")}">Open VS Code</a>` : ""}</main></body></html>
 `
 
 export class OidcPlugin implements PluginInstance 
@@ -222,7 +222,7 @@ export class OidcPlugin implements PluginInstance
 
   private redirectUri(request: PublicPluginRequest): string 
 {
-    return `${this.publicUrl(request)}/twinny/v1/plugins/oidc/callback`
+    return `${this.publicUrl(request)}/moriarty/v1/plugins/oidc/callback`
   }
 
   /** Verifies an RS256 id_token against the provider's keys and this client; returns its claims. */
@@ -383,8 +383,8 @@ export class OidcPlugin implements PluginInstance
       discovery: this._discovery ? { issuer: this._discovery.issuer, authorization: this._discovery.authorization_endpoint } : null,
       discoveryError: this._discoveryError,
       signIns: [...this._signIns].reverse(),
-      startPath: "/twinny/v1/plugins/oidc/start",
-      callbackPath: "/twinny/v1/plugins/oidc/callback",
+      startPath: "/moriarty/v1/plugins/oidc/start",
+      callbackPath: "/moriarty/v1/plugins/oidc/callback",
       pending: this._pending.size,
       ...(request ? {} : {})
     }

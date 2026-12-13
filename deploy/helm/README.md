@@ -1,9 +1,9 @@
-# twinny-server on Kubernetes
+# moriarty-server on Kubernetes
 
 ```sh
-helm install twinny ./deploy/helm/twinny-server \
+helm install moriarty ./deploy/helm/moriarty-server \
   --set config.providers.local.apiHostname=ollama.models.svc.cluster.local \
-  --set ingress.enabled=true --set ingress.host=twinny.example.com --set ingress.tls.enabled=true
+  --set ingress.enabled=true --set ingress.host=moriarty.example.com --set ingress.tls.enabled=true
 ```
 
 The chart runs one pod with one volume for keys, usage, licence, audit,
@@ -14,5 +14,5 @@ in as environment variables named by `apiKeyEnv` (see `env`/`envFrom`).
 With the Prometheus operator, `serviceMonitor.enabled=true` scrapes
 `/metrics` with a read-only admin key kept in a secret under `token`.
 
-Image: `ghcr.io/twinnydotdev/twinny-server`, built by
+Image: `ghcr.io/atombalbbaby/moriarty-server`, built by
 `.github/workflows/docker.yml` on every `v*` tag.

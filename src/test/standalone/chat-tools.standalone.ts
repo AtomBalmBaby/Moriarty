@@ -243,7 +243,7 @@ test("reads the fenced form, and bare JSON only when it ends the reply with argu
   const found = findToolCall(bare, true)
   assert.deepStrictEqual(found?.call, { name: "grep", args: { pattern: "a}b" } })
   assert.strictEqual(found?.start, "Let me search.\n\n".length)
-  assert.strictEqual(findToolCall("{\"name\": \"twinny\", \"version\": \"4.2.10\"}", true), undefined)
+  assert.strictEqual(findToolCall("{\"name\": \"moriarty\", \"version\": \"4.2.10\"}", true), undefined)
   assert.strictEqual(findToolCall("{\"name\": \"grep\", \"arguments\": {}} and more", true), undefined)
 })
 
@@ -316,7 +316,7 @@ test("schema-aware native dispatch and planning rewrites only edit_lines path qu
   assert.deepStrictEqual(normalizeToolArgumentsForName("grep", { "path\"": "literal" }), { args: { "path\"": "literal" } })
   assert.ok("error" in normalizeToolArgumentsForName("edit_lines", { path: "a.ts", "path\"": "b.ts", edits: [] }))
 
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-native-path-key-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-native-path-key-"))
   fs.mkdirSync(path.join(root, "src"))
   fs.writeFileSync(path.join(root, "src", "a.ts"), "a\n")
   let text = "a\n"
@@ -356,7 +356,7 @@ test("schema-aware native dispatch and planning rewrites only edit_lines path qu
 
 test("native edit_lines rejects duplicate keys and lenient repairable malformed arguments before dispatch", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-native-strict-args-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-native-strict-args-"))
   fs.mkdirSync(path.join(root, "src"))
   fs.writeFileSync(path.join(root, "src", "a.ts"), "a\n")
   let text = "a\n"
@@ -469,7 +469,7 @@ test("holds back a tail that may become a call, and nothing else", () =>
 
 const makeWorkspace = () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-tools-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-tools-"))
   fs.mkdirSync(path.join(root, "src"))
   fs.writeFileSync(path.join(root, ".gitignore"), ".env\nbuild/\n")
   fs.writeFileSync(path.join(root, ".env"), "API_KEY=secret\n")
@@ -480,7 +480,7 @@ const makeWorkspace = () =>
     "export class ModelWarmer {\n  public async warm() {\n    return 1\n  }\n}\n"
   )
   fs.writeFileSync(path.join(root, "src", "main.ts"), "import { ModelWarmer } from './warmer'\nnew ModelWarmer().warm()\n")
-  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-outside-"))
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-outside-"))
   fs.writeFileSync(path.join(outside, "private.txt"), "nope\n")
   fs.symlinkSync(outside, path.join(root, "link"))
   return root
@@ -529,8 +529,8 @@ type Reply = string | { text?: string; calls?: ChatChunk["toolCalls"]; refuse?: 
 test("a folder the user granted outside the workspace is read and listed by its own name, and nothing else is", async () => 
 {
   const root = makeWorkspace()
-  const allowed = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-allowed-"))
-  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-elsewhere-"))
+  const allowed = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-allowed-"))
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-elsewhere-"))
   const text = "one\n  two\n"
   fs.writeFileSync(path.join(allowed, "notes.md"), text)
   fs.mkdirSync(path.join(allowed, ".git"))
@@ -1108,16 +1108,16 @@ test("run_command exposes cwd and temporary session parameters to the managed si
       run: async (_command, _signal, options) => 
 {
         received = options
-        return { ran: true, output: "ok", exitCode: 0, cwd: "/tmp/twinny-work" }
+        return { ran: true, output: "ok", exitCode: 0, cwd: "/tmp/moriarty-work" }
       }
     }
   })
   const result = await tools.run({
     name: "run_command",
-    args: { command: "npm test", cwd: "/tmp/twinny-work", temporary: "true", mode: "foreground" }
+    args: { command: "npm test", cwd: "/tmp/moriarty-work", temporary: "true", mode: "foreground" }
   })
-  assert.deepStrictEqual(received, { mode: "foreground", sessionId: undefined, cwd: "/tmp/twinny-work", temporary: true })
-  assert.match(result.output, /cwd=\/tmp\/twinny-work/)
+  assert.deepStrictEqual(received, { mode: "foreground", sessionId: undefined, cwd: "/tmp/moriarty-work", temporary: true })
+  assert.match(result.output, /cwd=\/tmp\/moriarty-work/)
   assert.strictEqual(result.failed, undefined)
 })
 
@@ -1169,14 +1169,14 @@ test("unchanged text-selection state does not repeat webview traffic", () =>
 test("webview payload diagnostics aggregate repeated payload types", () => 
 {
   const diagnostics = new WebviewPayloadDiagnostics()
-  diagnostics.record("twinny-text-selection", "const a")
-  diagnostics.record("twinny-text-selection", "const a")
-  diagnostics.record("twinny-tool-steps", [{ id: "1", status: "done" }])
+  diagnostics.record("moriarty-text-selection", "const a")
+  diagnostics.record("moriarty-text-selection", "const a")
+  diagnostics.record("moriarty-tool-steps", [{ id: "1", status: "done" }])
   const snapshot = diagnostics.snapshot()
-  assert.equal(snapshot["twinny-text-selection"].count, 2)
-  assert.equal(snapshot["twinny-text-selection"].bytes, snapshot["twinny-text-selection"].maxBytes * 2)
-  assert.equal(snapshot["twinny-tool-steps"].count, 1)
-  assert.ok(snapshot["twinny-tool-steps"].bytes > 0)
+  assert.equal(snapshot["moriarty-text-selection"].count, 2)
+  assert.equal(snapshot["moriarty-text-selection"].bytes, snapshot["moriarty-text-selection"].maxBytes * 2)
+  assert.equal(snapshot["moriarty-tool-steps"].count, 1)
+  assert.ok(snapshot["moriarty-tool-steps"].bytes > 0)
 })
 
 test("ToolSteps suppresses duplicate unchanged snapshots", () => 
@@ -1442,7 +1442,7 @@ test("the loop reports each call before and after it runs, and can leave step li
 test("hosted providers use native tools when supported; Perplexity and QVAC use text", () => 
 {
   const modes = Object.fromEntries(
-    ["anthropic", "gemini", "mistral", "groq", "openrouter", "openai", "openai-chatgpt-plan", "copilot", "ollama", "lmstudio", "perplexity", "qvac", "twinny-remote", "twinny-p2p"].map((kind) => [kind, toolModeFor(kind)])
+    ["anthropic", "gemini", "mistral", "groq", "openrouter", "openai", "openai-chatgpt-plan", "copilot", "ollama", "lmstudio", "perplexity", "qvac", "moriarty-remote", "moriarty-p2p"].map((kind) => [kind, toolModeFor(kind)])
   )
   assert.deepStrictEqual(modes, {
     anthropic: "native",
@@ -1457,8 +1457,8 @@ test("hosted providers use native tools when supported; Perplexity and QVAC use 
     lmstudio: "native",
     perplexity: "text",
     qvac: "text",
-    "twinny-remote": "native",
-    "twinny-p2p": "native"
+    "moriarty-remote": "native",
+    "moriarty-p2p": "native"
   })
 })
 
@@ -1574,7 +1574,7 @@ test("a find that misses shows the nearest lines as they are now, and where they
   assert.match(planReplacement(file, "something else entirely()", "x") as string, /^find is not in the file; read the file again with read_file/, "nothing near enough")
 
   // The tool hands the model the whole refusal, not its first line.
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-tools-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-tools-"))
   fs.writeFileSync(path.join(root, "sum.ts"), file)
   const tools = workspaceTools(root, [], {
     legacyEditFile: true,
@@ -1877,7 +1877,7 @@ test("a command hands the hook its streams in arrival order, not as one merged t
 
 test("Stage 11: the lookup counts accepted facts and recorded observations apart, and names a retrieval tool only when this reply has one", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-stage11-lookup-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-stage11-lookup-"))
   fs.mkdirSync(path.join(root, "src"), { recursive: true })
   fs.writeFileSync(path.join(root, "src", "known.ts"), "one\ntwo\nthree\n")
   const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))

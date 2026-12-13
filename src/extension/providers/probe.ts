@@ -13,7 +13,7 @@ import {
   ProviderTestResult
 } from "../../common/messaging/protocol"
 import { isRemoteProvider, usesEndpoint } from "../../common/provider-validation"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { fetchRemoteIdentity } from "../../protocol/client"
 import { InferenceClient, readText, resolveInferenceProvider } from "../inference"
 
@@ -30,7 +30,7 @@ const EMBED_PROBE_INPUT = "hello"
 
 const testChat = (
   client: InferenceClient,
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   signal: AbortSignal
 ): Promise<string> =>
   readText(
@@ -53,7 +53,7 @@ const testChat = (
  */
 const testFim = async (
   client: InferenceClient,
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   signal: AbortSignal
 ): Promise<string> => 
 {
@@ -70,7 +70,7 @@ const testFim = async (
 
 const testEmbedding = async (
   client: InferenceClient,
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   signal: AbortSignal
 ): Promise<string> => 
 {
@@ -82,7 +82,7 @@ const testEmbedding = async (
 }
 
 export const testProvider = async (
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   timeoutMs = PROBE_TIMEOUT_MS,
   parentSignal?: AbortSignal
 ): Promise<ProviderTestResult> => 
@@ -147,7 +147,7 @@ export const testProvider = async (
 
 /** Asks the provider what it has, for the model dropdown. */
 export const listProviderModels = async (
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   signal?: AbortSignal
 ): Promise<ProviderModelList> => 
 {

@@ -1,6 +1,6 @@
 # Moriarty
 
-Moriarty 是面向 Visual Studio Code 和 VSCodium 的独立 AI 软件工程助手，采用 MIT 许可证。项目最初源于 Twinny 的分支，现专注于可靠的智能体执行、开发者控制以及自主选择 AI 模型。
+Moriarty 是面向 Visual Studio Code 和 VSCodium 的独立 AI 软件工程助手，采用 MIT 许可证。项目最初源于 Moriarty 的分支，现专注于可靠的智能体执行、开发者控制以及自主选择 AI 模型。
 
 [英文主文档](README.md) 提供最新的安装说明、功能介绍、模型提供商配置及开发指南。完整中文译文将随文档的发展逐步更新。
 

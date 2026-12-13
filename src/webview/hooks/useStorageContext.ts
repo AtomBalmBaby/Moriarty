@@ -15,7 +15,7 @@ export enum StorageType {
  * doubles as the change broadcast, so a value written by one component
  * reaches every other component watching the same key.
  *
- * This used to be three channels per *key* — `twinny-global-context-<key>` —
+ * This used to be three channels per *key* — `moriarty-global-context-<key>` —
  * because the transport had no way to say which request a reply belonged to.
  * The bridge correlates replies by id now, so the key is payload, not name.
  */
@@ -24,16 +24,16 @@ const CHANNELS: Record<
   { read: ClientEventName; write: ClientEventName }
 > = {
   [StorageType.Global]: {
-    read: EVENT_NAME.twinnyGlobalContext,
-    write: EVENT_NAME.twinnySetGlobalContext
+    read: EVENT_NAME.moriartyGlobalContext,
+    write: EVENT_NAME.moriartySetGlobalContext
   },
   [StorageType.Session]: {
-    read: EVENT_NAME.twinnySessionContext,
-    write: EVENT_NAME.twinnySetSessionContext
+    read: EVENT_NAME.moriartySessionContext,
+    write: EVENT_NAME.moriartySetSessionContext
   },
   [StorageType.Workspace]: {
-    read: EVENT_NAME.twinnyGetWorkspaceContext,
-    write: EVENT_NAME.twinnySetWorkspaceContext
+    read: EVENT_NAME.moriartyGetWorkspaceContext,
+    write: EVENT_NAME.moriartySetWorkspaceContext
   }
 }
 
@@ -48,7 +48,7 @@ export const useStorageContext = <T>(storageType: StorageType, key: string) =>
 {
     let cancelled = false
     bridge
-      .request(read as typeof EVENT_NAME.twinnyGlobalContext, { key })
+      .request(read as typeof EVENT_NAME.moriartyGlobalContext, { key })
       .then(({ value }) => 
 {
         if (cancelled) return
@@ -62,7 +62,7 @@ export const useStorageContext = <T>(storageType: StorageType, key: string) =>
   }, [read, key])
 
   useServerEvent(
-    read as typeof EVENT_NAME.twinnyGlobalContext,
+    read as typeof EVENT_NAME.moriartyGlobalContext,
     useCallback(
       (update) => 
 {
@@ -76,7 +76,7 @@ export const useStorageContext = <T>(storageType: StorageType, key: string) =>
     (value: T) => 
 {
       setContextState(value)
-      bridge.emit(write as typeof EVENT_NAME.twinnySetGlobalContext, {
+      bridge.emit(write as typeof EVENT_NAME.moriartySetGlobalContext, {
         key,
         value
       })

@@ -18,7 +18,7 @@ export const ToolPicker: React.FC = () =>
 {
       try 
 {
-        const data = await bridge.request(EVENT_NAME.twinnyToolInventory);
+        const data = await bridge.request(EVENT_NAME.moriartyToolInventory);
         setInventory(data ?? []);
       }
  catch (e) 

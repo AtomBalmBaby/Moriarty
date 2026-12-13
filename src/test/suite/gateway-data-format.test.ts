@@ -16,7 +16,7 @@ import {
   openDataDir
 } from "../../gateway/data-format"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-data-format-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-data-format-"))
 let n = 0
 const fresh = () => path.join(scratch, `dir-${n++}`)
 

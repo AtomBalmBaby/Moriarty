@@ -1,10 +1,10 @@
 {
   "listen": { "host": "127.0.0.1", "port": 8765 },
   "auth": {
-    "tokenEnv": "TWINNY_GATEWAY_TOKEN",
-    "keysFile": "~/.twinny/server/keys.json"
+    "tokenEnv": "MORIARTY_GATEWAY_TOKEN",
+    "keysFile": "~/.moriarty/server/keys.json"
   },
-  "usage": { "dir": "~/.twinny/server/usage", "retentionDays": 30 },
+  "usage": { "dir": "~/.moriarty/server/usage", "retentionDays": 30 },
   "providers": {
     "local-ollama": {
       "provider": "ollama",

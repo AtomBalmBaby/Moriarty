@@ -97,7 +97,7 @@ const collect = async (stream: AsyncIterable<ChatChunk>) =>
 
 const workspace = (files: Record<string, string>) => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-loop-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-loop-"))
   for (const [file, content] of Object.entries(files)) 
 {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
@@ -1844,7 +1844,7 @@ test("a continued Markdown question keeps its Markdown, after the previous reply
 
 test("the logged llama.cpp edit_lines call accepts type as an operation alias and saves through the native loop", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-native-edit-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-native-edit-"))
   try 
 {
     const original = "{\n  \"a\": 1,\n  \"empty-chat-title\": \"Old\",\n  \"c\": 3\n}\n"
@@ -1934,7 +1934,7 @@ test("a native edit_lines call the tool refuses is logged as a warning, with wha
   ])
   const tools = workspaceTools(root, [], { edits: editSink(), git: false, instructions: false })
   const log = await captureStderr(() => collect(withTools(client, tools, { mode: "native", provider: "llamacpp" }).chat(ask("Edit."))))
-  assert.match(log, /\[twinny\] warn tool failed · edit_lines \(native, llamacpp\) · call 2, step 0\.0 · edit_lines failed · /)
+  assert.match(log, /\[moriarty\] warn tool failed · edit_lines \(native, llamacpp\) · call 2, step 0\.0 · edit_lines failed · /)
   assert.match(log, /sent: \{"path":"<7 chars>","expected_hash":"<\d+ chars>","edits":\[\{"type":"replace","start_line":2,"end_line":2,"content":\["<\d+ chars>"\]\}\]\}/)
   assert.match(log, /received: \{"path":"<7 chars>","expected_hash":"<\d+ chars>","edits":\[\{"type":"replace"/)
   assert.doesNotMatch(log, /mismatch:/, "what was sent and what was received agree")
@@ -1950,7 +1950,7 @@ test("a native null argument is preserved and refused by type, never dropped or 
     "Not there."
   ])
   const log = await captureStderr(() => collect(withTools(client, workspaceTools(root), { mode: "native", provider: "llamacpp" }).chat(ask("Read."))))
-  assert.match(log, /\[twinny\] warn tool failed · read_file \(native, llamacpp\) · call 1, step 0\.0/)
+  assert.match(log, /\[moriarty\] warn tool failed · read_file \(native, llamacpp\) · call 1, step 0\.0/)
   assert.match(log, /sent: \{"path":"<10 chars>","start_line":null\}/)
   assert.match(log, /received: \{"path":"<10 chars>","start_line":null\}/)
   assert.doesNotMatch(log, /mismatch:/)
@@ -1962,7 +1962,7 @@ test("a call the model wrote that could not be read is logged with its raw text 
   const root = workspace({ "a.ts": "x\n" })
   const { client } = scripted([{ calls: [{ id: "1", name: "read_file", arguments: "{path: a.ts" }] }, "Sorry."])
   const log = await captureStderr(() => collect(withTools(client, workspaceTools(root), { mode: "native", provider: "llamacpp" }).chat(ask("Read."))))
-  assert.match(log, /\[twinny\] warn tool failed · read_file \(native, llamacpp\) · call 1, step 0\.0 · tool call not understood · /)
+  assert.match(log, /\[moriarty\] warn tool failed · read_file \(native, llamacpp\) · call 1, step 0\.0 · tool call not understood · /)
   assert.match(log, /sent: not JSON \(11 chars; /)
   assert.match(log, /received: not read as a call/)
 })
@@ -1975,7 +1975,7 @@ test("a text-mode call that fails is logged with the arguments it was written wi
     "Not there."
   ])
   const log = await captureStderr(() => collect(withTools(client, workspaceTools(root), { mode: "text", provider: "ollama" }).chat(ask("Read."))))
-  assert.match(log, /\[twinny\] warn tool failed · read_file \(text, ollama\) · call none, step 0\.0/)
+  assert.match(log, /\[moriarty\] warn tool failed · read_file \(text, ollama\) · call none, step 0\.0/)
   assert.match(log, /sent: \{"path":"<10 chars>"\}/)
   assert.match(log, /received: \{"path":"<10 chars>"\}/)
 })

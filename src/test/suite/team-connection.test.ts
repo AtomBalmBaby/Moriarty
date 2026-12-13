@@ -4,7 +4,7 @@ import { AddressInfo } from "node:net"
 
 import { API_PROVIDERS } from "../../common/constants"
 import { ProviderType } from "../../common/provider-validation"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { policyIsEmpty, policyRefusal } from "../../extension/providers/policy"
 import { memoryPolicyStorage, TeamConnection, teamUrl } from "../../extension/providers/team"
 import { RemoteTeam } from "../../protocol/types"
@@ -22,8 +22,8 @@ suite("Connect to team", function ()
   /** Inference calls the fake gateway saw; connecting must make none. */
   let inferenceRequests: number
   let service: TeamConnection
-  let providers: Record<string, TwinnyProvider>
-  let active: Partial<Record<ProviderType, TwinnyProvider>>
+  let providers: Record<string, MoriartyProvider>
+  let active: Partial<Record<ProviderType, MoriartyProvider>>
   let tokens: Map<string, string>
   let failSave: boolean
   let policies: ReturnType<typeof memoryPolicyStorage>
@@ -32,7 +32,7 @@ suite("Connect to team", function ()
   /** The fake gateway's one invite. */
   let invite: { code: string; opened: number }
   const token = "personal-secret-test-value"
-  const personal = (type: ProviderType): TwinnyProvider => ({
+  const personal = (type: ProviderType): MoriartyProvider => ({
     id: `personal-${type}`,
     provider: "ollama",
     label: `Personal ${type}`,
@@ -71,7 +71,7 @@ suite("Connect to team", function ()
       req.on("end", () => 
 {
         res.setHeader("Content-Type", "application/json")
-        if (req.url === "/base/twinny/v1/signin") 
+        if (req.url === "/base/moriarty/v1/signin") 
 {
           assert.strictEqual(req.headers.authorization, undefined, "sign-in must carry no credential")
           const body = JSON.parse(raw) as { name?: string; machine?: string }
@@ -86,7 +86,7 @@ suite("Connect to team", function ()
           )
           return
         }
-        if (req.url === "/base/twinny/v1/join") 
+        if (req.url === "/base/moriarty/v1/join") 
 {
           assert.strictEqual(req.headers.authorization, undefined, "join must carry no credential")
           const body = JSON.parse(raw) as { code?: string; machine?: string }
@@ -100,7 +100,7 @@ suite("Connect to team", function ()
           res.writeHead(201).end(JSON.stringify({ key: token, name: "alice", admin: false }))
           return
         }
-        if (req.url === "/base/twinny/v1/signin/poll") 
+        if (req.url === "/base/moriarty/v1/signin/poll") 
 {
           assert.strictEqual(req.headers.authorization, undefined)
           assert.strictEqual((JSON.parse(raw) as { deviceCode: string }).deviceCode, signIn.deviceCode)
@@ -126,23 +126,23 @@ suite("Connect to team", function ()
             )
           return
         }
-        if (req.url === "/base/twinny/v1/team") 
+        if (req.url === "/base/moriarty/v1/team") 
 {
           res.end(JSON.stringify(team))
           return
         }
-        if (req.url === "/base/twinny/v1/whoami") 
+        if (req.url === "/base/moriarty/v1/whoami") 
 {
           res.end(JSON.stringify({ protocol: 1, key: "alice", shared }))
           return
         }
         if (/\/(embeddings|fim|chat)$/.test(req.url ?? "")) inferenceRequests++
-        if (req.url === "/base/twinny/v1/embeddings") 
+        if (req.url === "/base/moriarty/v1/embeddings") 
 {
           res.end(JSON.stringify({ vectors: [[0.1, 0.2]] }))
           return
         }
-        if (req.url === "/base/twinny/v1/fim" && failFim) 
+        if (req.url === "/base/moriarty/v1/fim" && failFim) 
 {
           res
             .writeHead(503)
@@ -246,7 +246,7 @@ suite("Connect to team", function ()
       Object.values(providers).every(
         (provider) =>
           provider.apiKey === "" &&
-          provider.provider === API_PROVIDERS.TwinnyRemote &&
+          provider.provider === API_PROVIDERS.MoriartyRemote &&
           provider.apiPath === "/base"
       )
     )
@@ -447,7 +447,7 @@ suite("Connect to team", function ()
     assert.match(policyRefusal(state, "add", { ...personal, provider: "ollama" }) ?? "", /does not allow ollama providers/)
     assert.match(policyRefusal({ ...state, policy: { lockDefaults: true } }, "activate", { ...personal, provider: "ollama" }, "chat") ?? "", /keeps its default chat model/)
     assert.strictEqual(policyRefusal({ ...state, policy: { lockDefaults: true } }, "add", { ...personal, provider: "ollama" }), undefined)
-    assert.strictEqual(policyRefusal(state, "add", { ...personal, provider: "twinny-remote" }), undefined, "another gateway may be added")
+    assert.strictEqual(policyRefusal(state, "add", { ...personal, provider: "moriarty-remote" }), undefined, "another gateway may be added")
     assert.strictEqual(policyRefusal(state, "activate", providers[state.providerIds[0]], "chat"), undefined, "the team's own entries are always allowed")
     assert.strictEqual(policyRefusal(undefined, "add", personal), undefined)
 
@@ -589,7 +589,7 @@ suite("Connect to team", function ()
       "https://host/?key=x",
       "https://host/#key",
       "https://host/admin",
-      "https://host/twinny/v1",
+      "https://host/moriarty/v1",
       "not-a-url"
     ])
       assert.throws(() => teamUrl(value))

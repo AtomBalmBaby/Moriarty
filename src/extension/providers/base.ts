@@ -8,11 +8,11 @@ import {
 } from "../../common/constants"
 
 import { resolveProviderEndpoint } from "./endpoint"
-import { TwinnyProvider } from "./manager"
+import { MoriartyProvider } from "./manager"
 
 export class Base 
 {
-  public config = vscode.workspace.getConfiguration("twinny")
+  public config = vscode.workspace.getConfiguration("moriarty")
   public context?: vscode.ExtensionContext
   private _configListener: vscode.Disposable
 
@@ -23,7 +23,7 @@ export class Base
     this._configListener = vscode.workspace.onDidChangeConfiguration(
       (event) => 
 {
-        if (!event.affectsConfiguration("twinny")) return
+        if (!event.affectsConfiguration("moriarty")) return
         this.updateConfig()
       }
     )
@@ -37,7 +37,7 @@ export class Base
 
   public getFimProvider = () => 
 {
-    const provider = this.context?.globalState.get<TwinnyProvider>(
+    const provider = this.context?.globalState.get<MoriartyProvider>(
       ACTIVE_FIM_PROVIDER_STORAGE_KEY
     )
     return resolveProviderEndpoint(provider)
@@ -49,7 +49,7 @@ export class Base
    */
   public getProvider = () => 
 {
-    const provider = this.context?.globalState.get<TwinnyProvider>(
+    const provider = this.context?.globalState.get<MoriartyProvider>(
       ACTIVE_CHAT_PROVIDER_STORAGE_KEY
     )
     return resolveProviderEndpoint(provider)
@@ -57,7 +57,7 @@ export class Base
 
   public getIntentProvider = () => 
 {
-    const provider = this.context?.globalState.get<TwinnyProvider>(
+    const provider = this.context?.globalState.get<MoriartyProvider>(
       ACTIVE_INTENT_PROVIDER_STORAGE_KEY
     )
     return resolveProviderEndpoint(provider)
@@ -65,7 +65,7 @@ export class Base
 
   public getEmbeddingProvider = () => 
 {
-    const provider = this.context?.globalState.get<TwinnyProvider>(
+    const provider = this.context?.globalState.get<MoriartyProvider>(
       ACTIVE_EMBEDDINGS_PROVIDER_STORAGE_KEY
     )
     return resolveProviderEndpoint(provider)
@@ -73,6 +73,6 @@ export class Base
 
   public updateConfig() 
 {
-    this.config = vscode.workspace.getConfiguration("twinny")
+    this.config = vscode.workspace.getConfiguration("moriarty")
   }
 }

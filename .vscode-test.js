@@ -2,9 +2,9 @@ const path = require('path');
 const { defineConfig } = require('@vscode/test-cli');
 
 const extensionRoot = __dirname;
-const workspace = process.env.TWINNY_TEST_WORKSPACE_DIR || path.join(extensionRoot, 'test-results', 'workspace');
-const userData = process.env.TWINNY_TEST_USER_DATA_DIR || path.join(extensionRoot, '.vscode-test', 'user-data');
-const extensions = process.env.TWINNY_TEST_EXTENSION_DIR || path.join(extensionRoot, '.vscode-test', 'extensions');
+const workspace = process.env.MORIARTY_TEST_WORKSPACE_DIR || path.join(extensionRoot, 'test-results', 'workspace');
+const userData = process.env.MORIARTY_TEST_USER_DATA_DIR || path.join(extensionRoot, '.vscode-test', 'user-data');
+const extensions = process.env.MORIARTY_TEST_EXTENSION_DIR || path.join(extensionRoot, '.vscode-test', 'extensions');
 
 module.exports = defineConfig({
   files: ['out/test/suite/*.test.js'],

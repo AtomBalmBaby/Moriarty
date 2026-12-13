@@ -22,7 +22,7 @@ import {
 } from "../../common/copilot-model-pricing"
 import { logger } from "../../common/logger"
 import { normalizeProvider } from "../../common/provider-validation"
-import { ChatCompletionMessage, TwinnyProvider } from "../../common/types"
+import { ChatCompletionMessage, MoriartyProvider } from "../../common/types"
 import { ToolSteps } from "../../extension/chat/tool-steps"
 import { createInferenceTrace } from "../../extension/inference"
 import {
@@ -63,8 +63,8 @@ import { ContextDiagnostics, ContextUsageStore, usageForDisplay } from "../../ex
 import { formatContextLog } from "../../extension/tools/context-breakdown"
 import { assembleNativeToolCallFragments } from "../../extension/tools/loop"
 
-const provider = (kind: string, extra: Partial<TwinnyProvider> = {}): TwinnyProvider =>
-  ({ id: kind, label: kind, provider: kind, type: "chat", modelName: "m", ...extra }) as TwinnyProvider
+const provider = (kind: string, extra: Partial<MoriartyProvider> = {}): MoriartyProvider =>
+  ({ id: kind, label: kind, provider: kind, type: "chat", modelName: "m", ...extra }) as MoriartyProvider
 
 test("the output cap goes to Chat Completions-style servers as max_tokens, and is omitted when unset", () => 
 {
@@ -97,12 +97,12 @@ test("chat context settings are declared under their runtime keys with window sc
     contributes: { configuration: { properties: Record<string, unknown> } }
   }
   const properties = manifest.contributes.configuration.properties
-  const window = properties["twinny.chatContextWindow"] as {
+  const window = properties["moriarty.chatContextWindow"] as {
     default: unknown
     scope: unknown
     type: unknown
   }
-  const fallback = properties["twinny.chatContextFallback"] as {
+  const fallback = properties["moriarty.chatContextFallback"] as {
     default: unknown
     scope: unknown
     type: unknown
@@ -337,7 +337,7 @@ const fakeServer = async (routes: Record<string, (body: unknown) => unknown>) =>
 }
 
 const auto = { setting: "Auto", fallback: 65_536 }
-const at = (port: number): Partial<TwinnyProvider> => ({
+const at = (port: number): Partial<MoriartyProvider> => ({
   apiHostname: "127.0.0.1",
   apiPort: port,
   apiProtocol: "http",

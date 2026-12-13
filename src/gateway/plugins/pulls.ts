@@ -696,7 +696,7 @@ export class PullsPlugin implements PluginInstance
           if (body.reply !== false && record.reply && this._forge.commentIssue) 
 {
             const text = typeof body.replyText === "string" && body.replyText.trim() ? body.replyText.trim() : record.reply
-            await this._forge.commentIssue(repo, number, `${text}\n\n---\n_Triaged by twinny-server with \`${record.alias}\`._`, signal)
+            await this._forge.commentIssue(repo, number, `${text}\n\n---\n_Triaged by moriarty-server with \`${record.alias}\`._`, signal)
             updated = { ...updated, reply: text, repliedAt: new Date(this._context.now()).toISOString() }
           }
           if (body.labels !== false && record.labels.length && this._forge.labelIssue) 
@@ -890,7 +890,7 @@ export class PullsPlugin implements PluginInstance
   private async postReview(repo: RepoRecord, pull: PullSummary, review: ReviewRecord, as: ReviewPostAs, by: string): Promise<ReviewRecord> 
 {
     const hash = this._forge.noun === "Merge request" ? "!" : "#"
-    const body = `${review.text.trim()}\n\n---\n_Reviewed by twinny-server with \`${review.alias}\`${review.headSha ? ` at ${review.headSha.slice(0, 7)}` : ""}._`
+    const body = `${review.text.trim()}\n\n---\n_Reviewed by moriarty-server with \`${review.alias}\`${review.headSha ? ` at ${review.headSha.slice(0, 7)}` : ""}._`
     try 
 {
       const posted = await this._forge.postReview(repo, pull, body, as, withTimeout(this._stopped.signal, REQUEST_TIMEOUT_MS))

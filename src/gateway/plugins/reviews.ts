@@ -125,7 +125,7 @@ const parseReviewsFile = (text: string, file: string): ReviewsFile =>
     )
   }
   if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.reviews))
-    throw new Error(`${file} is not a twinny-server reviews file.`)
+    throw new Error(`${file} is not a moriarty-server reviews file.`)
   const reviews: ReviewRecord[] = []
   for (const entry of parsed.reviews) 
 {

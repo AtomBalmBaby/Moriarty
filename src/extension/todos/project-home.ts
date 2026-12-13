@@ -11,7 +11,7 @@ import path from "node:path"
 
 import { toPosixPath } from "./source-roots"
 
-export const PROJECT_TODO_DIRECTORY = ".twinny"
+export const PROJECT_TODO_DIRECTORY = ".moriarty"
 export const PROJECT_TODO_DATABASE_NAME = "project.sqlite"
 
 export interface WorkspaceFolderLocation {
@@ -39,7 +39,7 @@ export interface ProjectIdentity {
   readonly roots: readonly string[]
 }
 
-/** The project database belongs to the home folder; `.twinny/` is git-ignored. */
+/** The project database belongs to the home folder; `.moriarty/` is git-ignored. */
 export interface ProjectTodoStorage extends ProjectIdentity {
   readonly databasePath: string
 }
@@ -61,12 +61,12 @@ export const validatedProjectHome = (configured: string | undefined, home = os.h
   const value = configured?.trim()
   if (!value) return undefined
   const expanded = value === "~" ? home : /^[~][\\/]/.test(value) ? path.resolve(path.join(home, value.slice(1))) : path.resolve(value)
-  if (!path.isAbsolute(expanded)) throw new Error(`twinny.projectHome must name an absolute folder, not ${value}`)
+  if (!path.isAbsolute(expanded)) throw new Error(`moriarty.projectHome must name an absolute folder, not ${value}`)
   return toPosixPath(expanded)
 }
 
 /**
- * Which folder owns the project database: the validated `twinny.projectHome`
+ * Which folder owns the project database: the validated `moriarty.projectHome`
  * setting first, then the folder of a single root, then the folder holding the
  * `.code-workspace` file of a saved multi-root window, and finally the
  * path-sorted first local root. That last fallback is deterministic but depends
@@ -81,8 +81,8 @@ export const resolveProjectHome = (input: ProjectHomeInput): string =>
 {
     const scheme = input.folders[0]?.scheme
     throw new Error(scheme
-      ? `Twinny TODO storage needs a local project folder, not a "${scheme}" folder`
-      : `Twinny TODO storage needs an open project folder to create ${PROJECT_TODO_DIRECTORY}/${PROJECT_TODO_DATABASE_NAME}`)
+      ? `Moriarty TODO storage needs a local project folder, not a "${scheme}" folder`
+      : `Moriarty TODO storage needs an open project folder to create ${PROJECT_TODO_DIRECTORY}/${PROJECT_TODO_DATABASE_NAME}`)
   }
   if (roots.length === 1) return roots[0]
   if (input.workspaceFile && path.posix.extname(toPosixPath(input.workspaceFile)) === ".code-workspace") 

@@ -12,10 +12,10 @@ const container = document.querySelector("#root")
 const panelContainer = document.querySelector("#root-panel")
 
 bridge
-  .request(EVENT_NAME.twinnyGetConfigValue, { key: "debug.webview" })
+  .request(EVENT_NAME.moriartyGetConfigValue, { key: "debug.webview" })
   .then(({ value }) => setWebviewDebugEnabled(value === true))
   .catch(() => setWebviewDebugEnabled(false))
-bridge.on(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => 
+bridge.on(EVENT_NAME.moriartyConfigValueChanged, ({ key, value }) => 
 {
   if (key === "debug.webview" && typeof value === "boolean") 
 {

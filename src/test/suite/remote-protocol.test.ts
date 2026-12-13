@@ -8,7 +8,7 @@ import * as http from "http"
 import { AddressInfo } from "net"
 
 import { API_PROVIDERS } from "../../common/constants"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import {
   ChatRequest,
   EmbeddingRequest,
@@ -177,11 +177,11 @@ const startGateway = (
     })
   })
 
-const remoteConfig = (port: number, extra: Partial<TwinnyProvider> = {}): TwinnyProvider => ({
+const remoteConfig = (port: number, extra: Partial<MoriartyProvider> = {}): MoriartyProvider => ({
   id: "remote-1",
   label: "Gateway",
   modelName: "coder",
-  provider: API_PROVIDERS.TwinnyRemote,
+  provider: API_PROVIDERS.MoriartyRemote,
   type: "fim",
   apiHostname: "127.0.0.1",
   apiPort: port,
@@ -220,12 +220,12 @@ suite("Remote protocol: wire", () =>
 {
   test("routes are matched below the protocol base, with any prefix", () => 
 {
-    assert.strictEqual(matchRemoteRoute("/twinny/v1/models")?.route, "models")
-    assert.strictEqual(matchRemoteRoute("/twinny/v1/fim")?.method, "POST")
-    assert.strictEqual(matchRemoteRoute("/ai/twinny/v1/chat", "/ai")?.route, "chat")
-    assert.strictEqual(matchRemoteRoute("/twinny/v1/chat", "/ai"), undefined)
+    assert.strictEqual(matchRemoteRoute("/moriarty/v1/models")?.route, "models")
+    assert.strictEqual(matchRemoteRoute("/moriarty/v1/fim")?.method, "POST")
+    assert.strictEqual(matchRemoteRoute("/ai/moriarty/v1/chat", "/ai")?.route, "chat")
+    assert.strictEqual(matchRemoteRoute("/moriarty/v1/chat", "/ai"), undefined)
     assert.strictEqual(matchRemoteRoute("/v1/models"), undefined)
-    assert.strictEqual(matchRemoteRoute("/twinny/v1/embeddings/")?.route, "embeddings")
+    assert.strictEqual(matchRemoteRoute("/moriarty/v1/embeddings/")?.route, "embeddings")
   })
 
   test("every error kind has a status and comes back from it", () => 
@@ -283,7 +283,7 @@ suite("Remote protocol: round trip", () =>
   test("the remote provider is resolved through the registry", () => 
 {
     const client = resolveInferenceProvider(remoteConfig(gateway.port))
-    assert.strictEqual(client.id, API_PROVIDERS.TwinnyRemote)
+    assert.strictEqual(client.id, API_PROVIDERS.MoriartyRemote)
     assert.deepStrictEqual(client.capabilities(), ["fim", "chat", "embeddings"])
   })
 
@@ -375,7 +375,7 @@ suite("Remote protocol: round trip", () =>
 
   test("a request that tries to carry provider settings is refused before any provider work", async () => 
 {
-    const response = await fetch(`http://127.0.0.1:${gateway.port}/twinny/v1/fim`, {
+    const response = await fetch(`http://127.0.0.1:${gateway.port}/moriarty/v1/fim`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model: "coder", prompt: "p", apiHostname: "attacker" })
@@ -396,7 +396,7 @@ suite("Remote protocol: round trip", () =>
 
   test("a wrong method is 405, not a provider call", async () => 
 {
-    const response = await fetch(`http://127.0.0.1:${gateway.port}/twinny/v1/models`, {
+    const response = await fetch(`http://127.0.0.1:${gateway.port}/moriarty/v1/models`, {
       method: "POST"
     })
     assert.strictEqual(response.status, 405)

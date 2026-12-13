@@ -19,10 +19,10 @@ import { get, run, transaction } from "../../extension/workspace-index/sql"
 
 test("the TODO database opens when process.report yields no report, as in some extension-host processes", () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-native-binding-"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-native-binding-"))
   try 
 {
-    const databasePath = path.join(directory, "twinny-state.sqlite")
+    const databasePath = path.join(directory, "moriarty-state.sqlite")
     // A child process has a fresh better-sqlite3 binding cache, so the open must not depend on earlier opens.
     const script = `
       process.report.getReport = () => undefined
@@ -43,10 +43,10 @@ test("the TODO database opens when process.report yields no report, as in some e
 
 test("the repository rejects TODO writes whose writer is not the target conversation, and leaves the list unchanged", async () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-write-isolation-"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-write-isolation-"))
   try 
 {
-    const databasePath = path.join(directory, "twinny-state.sqlite")
+    const databasePath = path.join(directory, "moriarty-state.sqlite")
     const project = workspaceProjectFingerprint(["file:///write-isolation"])
     const owner = { projectFingerprint: project, conversationId: "owner-chat", writer: "owner-chat" }
     const intruder = { ...owner, writer: "intruder-chat" }
@@ -86,7 +86,7 @@ test("model completion is immediate and can reopen and persist", async () =>
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "todo-autonomous-"))
   try 
 {
-    const databasePath = path.join(directory, "twinny-state.sqlite")
+    const databasePath = path.join(directory, "moriarty-state.sqlite")
     const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///todo-autonomous"]), conversationId: "chat-autonomous", writer: "chat-autonomous" }
     const repository = new TodoRepository(databasePath)
     try 
@@ -122,10 +122,10 @@ test("model completion is immediate and can reopen and persist", async () =>
 
 test("native TODO SQLite repository persists scoped lists, idempotency, and user completion", async () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-todos-"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-todos-"))
   try 
 {
-    const databasePath = path.join(directory, "twinny-state.sqlite")
+    const databasePath = path.join(directory, "moriarty-state.sqlite")
     const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///project-a"]), conversationId: "chat-a", writer: "chat-a" }
     const repository = new TodoRepository(databasePath)
 
@@ -219,10 +219,10 @@ test("native TODO SQLite repository persists scoped lists, idempotency, and user
 
 test("native TODO repository serializes concurrent writers across repository instances", async () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-todos-concurrent-"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-todos-concurrent-"))
   try 
 {
-    const databasePath = path.join(directory, "twinny-state.sqlite")
+    const databasePath = path.join(directory, "moriarty-state.sqlite")
     const scope = { projectFingerprint: "project", conversationId: "chat", writer: "chat" }
     const first = new TodoRepository(databasePath)
     const second = new TodoRepository(databasePath)
@@ -244,11 +244,11 @@ test("native TODO repository serializes concurrent writers across repository ins
 
 test("native TODO toolset is namespaced, scoped, and sends authoritative snapshots", async () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-todos-tools-"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-todos-tools-"))
   try 
 {
     const scope = { projectFingerprint: "tool-project", conversationId: "tool-chat", writer: "tool-chat" }
-    const repository = new TodoRepository(path.join(directory, "twinny-state.sqlite"))
+    const repository = new TodoRepository(path.join(directory, "moriarty-state.sqlite"))
     let changed = 0
     const tools = (await import("../../extension/tools/todos")).todoWorkspaceTools(repository, scope, () => 
 {
@@ -323,10 +323,10 @@ test("native TODO toolset is namespaced, scoped, and sends authoritative snapsho
 
 test("concurrent and stale plan revisions are resolved transactionally without losing progress or accepted children", async () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-revision-todos-"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-revision-todos-"))
   try 
 {
-    const databasePath = path.join(directory, "twinny-state.sqlite")
+    const databasePath = path.join(directory, "moriarty-state.sqlite")
     const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///project-revision"]), conversationId: "chat-revision", writer: "chat-revision" }
     const repository = new TodoRepository(databasePath)
     const makePlan = (revision: number, title = "Inspect parser") => ({
@@ -376,10 +376,10 @@ test("concurrent and stale plan revisions are resolved transactionally without l
 
 test("intent plans reconcile atomically, preserve progress, evidence, and chat isolation", async () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-intent-todos-"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-intent-todos-"))
   try 
 {
-    const databasePath = path.join(directory, "twinny-state.sqlite")
+    const databasePath = path.join(directory, "moriarty-state.sqlite")
     const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///project-a"]), conversationId: "chat-plan-a", writer: "chat-plan-a" }
     const repository = new TodoRepository(databasePath)
     const makePlan = (revision: number, title = "Inspect parser") => ({
@@ -480,10 +480,10 @@ test("intent plans reconcile atomically, preserve progress, evidence, and chat i
 
 test("a replacement for a completed plan relinks reused task IDs to new items and leaves the completed items intact", async () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-replacement-todos-"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-replacement-todos-"))
   try 
 {
-    const databasePath = path.join(directory, "twinny-state.sqlite")
+    const databasePath = path.join(directory, "moriarty-state.sqlite")
     const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///project-replace"]), conversationId: "chat-replace", writer: "chat-replace" }
     const repository = new TodoRepository(databasePath)
     const planWith = (planId: string, revision: number, tasks: { id: string; title: string }[]) => ({
@@ -523,10 +523,10 @@ test("a replacement for a completed plan relinks reused task IDs to new items an
 
 test("failed tool operations report only the active plan's tasks across revisions and replacements, and keep superseded history", async () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-failure-scope-"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-failure-scope-"))
   try 
 {
-    const databasePath = path.join(directory, "twinny-state.sqlite")
+    const databasePath = path.join(directory, "moriarty-state.sqlite")
     const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///project-failure-scope"]), conversationId: "chat-failure-scope", writer: "chat-failure-scope" }
     const repository = new TodoRepository(databasePath)
     const planWith = (planId: string, revision: number, tasks: { id: string; title: string }[]) => ({
@@ -578,7 +578,7 @@ test("failed tool operations report only the active plan's tasks across revision
 
 test("recordToolObservation inserts one v21 read_file observation with 13 matching columns and values", async () => 
 {
-  await withDirectory("twinny-tool-observation-", async (directory) => 
+  await withDirectory("moriarty-tool-observation-", async (directory) => 
 {
     const databasePath = path.join(directory, "project.sqlite")
     const scope = { projectFingerprint: "project", conversationId: "chat-observation", writer: "chat-observation" }
@@ -634,14 +634,14 @@ test("recordToolObservation inserts one v21 read_file observation with 13 matchi
 
 test("evidence records log successes at DEBUG and failures at INFO, so routine evidence stays out of INFO", async () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-evidence-log-"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-evidence-log-"))
   const lines: { level: "info" | "debug"; message: string }[] = []
   const { info, debug } = logger
   logger.info = (message) => lines.push({ level: "info", message })
   logger.debug = (message) => lines.push({ level: "debug", message })
   try 
 {
-    const databasePath = path.join(directory, "twinny-state.sqlite")
+    const databasePath = path.join(directory, "moriarty-state.sqlite")
     const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///project-evidence-log"]), conversationId: "chat-evidence-log", writer: "chat-evidence-log" }
     const repository = new TodoRepository(databasePath)
     const plan = {
@@ -669,11 +669,11 @@ test("evidence records log successes at DEBUG and failures at INFO, so routine e
 
 test("native TODO transitions reject placeholder blocks and allow autonomous completion and reopen", async () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-transition-todos-"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-transition-todos-"))
   try 
 {
     const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///project-transitions"]), conversationId: "chat-transitions", writer: "chat-transitions" }
-    const repository = new TodoRepository(path.join(directory, "twinny-state.sqlite"))
+    const repository = new TodoRepository(path.join(directory, "moriarty-state.sqlite"))
     const item = await repository.createItem(scope, { title: "Locate the parser" }, "request-create-transition")
 
     await assert.rejects(
@@ -708,11 +708,11 @@ test("native TODO transitions reject placeholder blocks and allow autonomous com
 
 test("model-created TODO reconciliation ignores articles but keeps distinct tasks separate", async () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-dedupe-todos-"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-dedupe-todos-"))
   try 
 {
     const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///project-dedupe"]), conversationId: "chat-dedupe", writer: "chat-dedupe" }
-    const repository = new TodoRepository(path.join(directory, "twinny-state.sqlite"))
+    const repository = new TodoRepository(path.join(directory, "moriarty-state.sqlite"))
     const planned = await repository.createItem(scope, { title: "Locate and verify the native read_file definition" }, "plan-item", "user")
     const recreated = await repository.createItem(scope, { title: "Locate and verify native read_file definition" }, "model-recreate")
     assert.equal(recreated.id, planned.id)
@@ -728,11 +728,11 @@ test("model-created TODO reconciliation ignores articles but keeps distinct task
 
 test("the first autonomous completion is immediate and idempotent", async () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-claim-todos-"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-claim-todos-"))
   try 
 {
     const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///project-claims"]), conversationId: "chat-claims", writer: "chat-claims" }
-    const repository = new TodoRepository(path.join(directory, "twinny-state.sqlite"))
+    const repository = new TodoRepository(path.join(directory, "moriarty-state.sqlite"))
     const item = await repository.createItem(scope, { title: "Locate the read_file definition" }, "create-claim")
 
     const first = await repository.claimCompletion(scope, { itemId: item.id, expectedVersion: item.version, requestId: "claim-first" })
@@ -755,11 +755,11 @@ test("the first autonomous completion is immediate and idempotent", async () =>
 
 test("eleven repeated completion requests replay one autonomous completion without version churn", async () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-repeat-claims-"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-repeat-claims-"))
   try 
 {
     const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///project-repeat-claims"]), conversationId: "chat-repeat-claims", writer: "chat-repeat-claims" }
-    const repository = new TodoRepository(path.join(directory, "twinny-state.sqlite"))
+    const repository = new TodoRepository(path.join(directory, "moriarty-state.sqlite"))
     const item = await repository.createItem(scope, { title: "Locate the native read_file definition" }, "create-repeat")
 
     const claims: TodoCompletionClaim[] = []
@@ -781,7 +781,7 @@ test("eleven repeated completion requests replay one autonomous completion witho
   }
 })
 
-const TMP_SIDECAR = "twinny-state.sqlite.4242.0f8fad5b-d9cb-469f-a165-8c45a5d2c123.tmp"
+const TMP_SIDECAR = "moriarty-state.sqlite.4242.0f8fad5b-d9cb-469f-a165-8c45a5d2c123.tmp"
 
 const projectLocation = (folders: { scheme: string; fsPath: string }[]) => async () => prepareProjectTodoStorage(resolveProjectTodoStorage(folders))
 const projectRepository = (root: string) => new TodoRepository(projectLocation([{ scheme: "file", fsPath: root }]))
@@ -810,7 +810,7 @@ const makeProject = (directory: string, name = "project") =>
 }
 const legacyDatabaseIn = async (globalStorageDir: string, root: string) => 
 {
-  const legacyPath = path.join(globalStorageDir, "twinny-state.sqlite")
+  const legacyPath = path.join(globalStorageDir, "moriarty-state.sqlite")
   const repository = new TodoRepository(legacyPath)
   try 
 {
@@ -830,7 +830,7 @@ const blockedReason = (outcome: LegacyTodoRetirement): string =>
 
 test("populated databases migrate retired review state and storage without losing TODOs or evidence", async () => 
 {
-  await withDirectory("twinny-feedback-migration-", async (directory) => 
+  await withDirectory("moriarty-feedback-migration-", async (directory) => 
 {
     const databasePath = path.join(directory, "project.sqlite")
     const scope = { projectFingerprint: "project-migration", conversationId: "chat-migration", writer: "chat-migration" }
@@ -894,14 +894,14 @@ test("populated databases migrate retired review state and storage without losin
   })
 })
 
-test("a project creates .twinny/project.sqlite with the v21 schema and git-ignores it on first initialization", async () => 
+test("a project creates .moriarty/project.sqlite with the v21 schema and git-ignores it on first initialization", async () => 
 {
-  await withDirectory("twinny-project-init-", async (directory) => 
+  await withDirectory("moriarty-project-init-", async (directory) => 
 {
     const root = makeProject(directory)
     await projectRepository(root).initialize()
 
-    const databasePath = path.join(root, ".twinny", "project.sqlite")
+    const databasePath = path.join(root, ".moriarty", "project.sqlite")
     assert.equal(fs.existsSync(databasePath), true)
     const database = new BetterSqlite(databasePath, { readonly: true, fileMustExist: true })
     try 
@@ -946,7 +946,7 @@ test("a project creates .twinny/project.sqlite with the v21 schema and git-ignor
 {
       database.close()
     }
-    assert.equal(fs.readFileSync(path.join(root, ".gitignore"), "utf8"), ".twinny/\n")
+    assert.equal(fs.readFileSync(path.join(root, ".gitignore"), "utf8"), ".moriarty/\n")
   })
 })
 
@@ -991,7 +991,7 @@ test("Stage 11 derived tables upgrade an existing v22 database without rewriting
 
 test("restarting with an unchanged project database preserves its TODO records", async () => 
 {
-  await withDirectory("twinny-project-restart-", async (directory) => 
+  await withDirectory("moriarty-project-restart-", async (directory) => 
 {
     const root = makeProject(directory)
     const scope = projectScope(root)
@@ -1004,7 +1004,7 @@ test("restarting with an unchanged project database preserves its TODO records",
 
 test("separate projects receive independent project-local databases", async () => 
 {
-  await withDirectory("twinny-project-separate-", async (directory) => 
+  await withDirectory("moriarty-project-separate-", async (directory) => 
 {
     const first = makeProject(directory, "first")
     const second = makeProject(directory, "second")
@@ -1012,8 +1012,8 @@ test("separate projects receive independent project-local databases", async () =
 
     assert.equal((await projectRepository(second).getList(projectScope(second))).items.length, 0)
     assert.equal((await projectRepository(first).getList(projectScope(first))).items.length, 1)
-    const firstDatabase = path.join(first, ".twinny", "project.sqlite")
-    const secondDatabase = path.join(second, ".twinny", "project.sqlite")
+    const firstDatabase = path.join(first, ".moriarty", "project.sqlite")
+    const secondDatabase = path.join(second, ".moriarty", "project.sqlite")
     assert.notEqual(firstDatabase, secondDatabase)
     assert.equal(fs.existsSync(firstDatabase) && fs.existsSync(secondDatabase), true)
   })
@@ -1021,13 +1021,13 @@ test("separate projects receive independent project-local databases", async () =
 
 test("a fresh project database contains no legacy TODOs even when the legacy database holds data for the same project", async () => 
 {
-  await withDirectory("twinny-project-fresh-", async (directory) => 
+  await withDirectory("moriarty-project-fresh-", async (directory) => 
 {
     const globalStorageDir = path.join(directory, "global")
     fs.mkdirSync(globalStorageDir)
     const root = makeProject(directory)
     await legacyDatabaseIn(globalStorageDir, root)
-    assert.equal((await new TodoRepository(path.join(globalStorageDir, "twinny-state.sqlite")).getList(projectScope(root))).items.length, 1)
+    assert.equal((await new TodoRepository(path.join(globalStorageDir, "moriarty-state.sqlite")).getList(projectScope(root))).items.length, 1)
 
     const fresh = projectRepository(root)
     assert.equal((await fresh.getList(projectScope(root))).items.length, 0)
@@ -1037,7 +1037,7 @@ test("a fresh project database contains no legacy TODOs even when the legacy dat
 
 test("legacy removal deletes only the verified legacy database and its exact sidecars", async () => 
 {
-  await withDirectory("twinny-legacy-remove-", async (directory) => 
+  await withDirectory("moriarty-legacy-remove-", async (directory) => 
 {
     const globalStorageDir = path.join(directory, "global")
     fs.mkdirSync(path.join(globalStorageDir, "intent-compiler-traces"), { recursive: true })
@@ -1046,11 +1046,11 @@ test("legacy removal deletes only the verified legacy database and its exact sid
     const sidecars = ["-wal", "-shm", "-journal", ".v8.bak", ".v12.bak"]
     for (const suffix of sidecars) fs.writeFileSync(`${legacyPath}${suffix}`, "stale")
     fs.writeFileSync(path.join(globalStorageDir, TMP_SIDECAR), "stale")
-    const unrelated = ["workspace-index.sqlite", "workspace-index.sqlite-wal", "workspace-index.sqlite-shm", "active-execution-edit-checkpoint.json", "twinny-state.sqlite.notes.txt"]
+    const unrelated = ["workspace-index.sqlite", "workspace-index.sqlite-wal", "workspace-index.sqlite-shm", "active-execution-edit-checkpoint.json", "moriarty-state.sqlite.notes.txt"]
     for (const name of unrelated) fs.writeFileSync(path.join(globalStorageDir, name), "keep")
     fs.writeFileSync(path.join(globalStorageDir, "intent-compiler-traces", "trace.json"), "{}")
 
-    const outcome = await retireLegacyTodoDatabase(globalStorageDir, path.join(root, ".twinny", "project.sqlite"))
+    const outcome = await retireLegacyTodoDatabase(globalStorageDir, path.join(root, ".moriarty", "project.sqlite"))
     assert.equal(outcome.status, "removed")
     assert.equal(outcome.legacyPath, legacyPath)
     assert.deepEqual(fs.readdirSync(globalStorageDir).filter((name) => !name.startsWith(".git-migration-backup-")).sort(), [...unrelated, "intent-compiler-traces"].sort())
@@ -1060,23 +1060,23 @@ test("legacy removal deletes only the verified legacy database and its exact sid
 
 test("legacy removal is refused for unverified or live legacy storage and deletes nothing", async () => 
 {
-  await withDirectory("twinny-legacy-refuse-", async (directory) => 
+  await withDirectory("moriarty-legacy-refuse-", async (directory) => 
 {
     const root = makeProject(directory)
-    const activePath = path.join(root, ".twinny", "project.sqlite")
+    const activePath = path.join(root, ".moriarty", "project.sqlite")
 
     const textDir = path.join(directory, "text")
     fs.mkdirSync(textDir)
-    fs.writeFileSync(path.join(textDir, "twinny-state.sqlite"), "not a database")
+    fs.writeFileSync(path.join(textDir, "moriarty-state.sqlite"), "not a database")
     const textOutcome = await retireLegacyTodoDatabase(textDir, activePath)
     assert.equal(textOutcome.status, "blocked")
     assert.match(blockedReason(textOutcome), /not a SQLite database/)
-    assert.equal(fs.readFileSync(path.join(textDir, "twinny-state.sqlite"), "utf8"), "not a database")
+    assert.equal(fs.readFileSync(path.join(textDir, "moriarty-state.sqlite"), "utf8"), "not a database")
 
     const linkDir = path.join(directory, "link")
     fs.mkdirSync(linkDir)
     const realPath = await legacyDatabaseIn(path.join(directory, "real"), root)
-    fs.symlinkSync(realPath, path.join(linkDir, "twinny-state.sqlite"))
+    fs.symlinkSync(realPath, path.join(linkDir, "moriarty-state.sqlite"))
     const linkOutcome = await retireLegacyTodoDatabase(linkDir, activePath)
     assert.equal(linkOutcome.status, "blocked")
     assert.match(blockedReason(linkOutcome), /not a regular file/)
@@ -1113,10 +1113,10 @@ test("legacy removal is refused for unverified or live legacy storage and delete
 
 test("a stale legacy lock is taken over and an absent legacy database is reported without deletion", async () => 
 {
-  await withDirectory("twinny-legacy-stale-", async (directory) => 
+  await withDirectory("moriarty-legacy-stale-", async (directory) => 
 {
     const root = makeProject(directory)
-    const activePath = path.join(root, ".twinny", "project.sqlite")
+    const activePath = path.join(root, ".moriarty", "project.sqlite")
     const staleDir = path.join(directory, "stale")
     fs.mkdirSync(staleDir)
     const legacyPath = await legacyDatabaseIn(staleDir, root)
@@ -1136,7 +1136,7 @@ test("a stale legacy lock is taken over and an absent legacy database is reporte
 
 test("multi-root project home is stable, overridable, saved-workspace-aware, and rejects unsupported roots", async () => 
 {
-  await withDirectory("twinny-project-resolve-", async (directory) => 
+  await withDirectory("moriarty-project-resolve-", async (directory) => 
 {
     const first = makeProject(directory, "first")
     const second = makeProject(directory, "second")
@@ -1147,7 +1147,7 @@ test("multi-root project home is stable, overridable, saved-workspace-aware, and
     const forward = resolveProjectTodoStorage(folders)
     const reverse = resolveProjectTodoStorage([...folders].reverse())
     assert.equal(forward.databasePath, reverse.databasePath)
-    assert.equal(forward.databasePath, path.join(first, ".twinny", "project.sqlite"))
+    assert.equal(forward.databasePath, path.join(first, ".moriarty", "project.sqlite"))
     assert.equal(resolveProjectHome({ folders, workspaceFile: path.join(directory, "saved.code-workspace") }), directory)
     assert.equal(resolveProjectHome({ folders, projectHome: path.join(directory, "override") }), path.join(directory, "override"))
 
@@ -1156,20 +1156,20 @@ test("multi-root project home is stable, overridable, saved-workspace-aware, and
   })
 })
 
-test("a symlinked .twinny directory or database is refused rather than followed outside the project", async () => 
+test("a symlinked .moriarty directory or database is refused rather than followed outside the project", async () => 
 {
-  await withDirectory("twinny-project-symlink-", async (directory) => 
+  await withDirectory("moriarty-project-symlink-", async (directory) => 
 {
     const outside = path.join(directory, "outside")
     fs.mkdirSync(outside)
     const linkedDirectoryRoot = makeProject(directory, "linked-directory")
-    fs.symlinkSync(outside, path.join(linkedDirectoryRoot, ".twinny"), "dir")
+    fs.symlinkSync(outside, path.join(linkedDirectoryRoot, ".moriarty"), "dir")
     await assert.rejects(projectRepository(linkedDirectoryRoot).initialize(), /symbolic link/)
     assert.equal(fs.existsSync(path.join(outside, "project.sqlite")), false)
 
     const linkedFileRoot = makeProject(directory, "linked-file")
-    fs.mkdirSync(path.join(linkedFileRoot, ".twinny"))
-    fs.symlinkSync(path.join(outside, "elsewhere.sqlite"), path.join(linkedFileRoot, ".twinny", "project.sqlite"))
+    fs.mkdirSync(path.join(linkedFileRoot, ".moriarty"))
+    fs.symlinkSync(path.join(outside, "elsewhere.sqlite"), path.join(linkedFileRoot, ".moriarty", "project.sqlite"))
     await assert.rejects(projectRepository(linkedFileRoot).initialize(), /symbolic link/)
     assert.equal(fs.existsSync(path.join(outside, "elsewhere.sqlite")), false)
   })
@@ -1177,27 +1177,27 @@ test("a symlinked .twinny directory or database is refused rather than followed 
 
 test("the project ignore rule preserves existing .gitignore content and is not duplicated", async () => 
 {
-  await withDirectory("twinny-project-gitignore-", async (directory) => 
+  await withDirectory("moriarty-project-gitignore-", async (directory) => 
 {
     const root = makeProject(directory)
     const gitignore = path.join(root, ".gitignore")
     fs.writeFileSync(gitignore, "node_modules/\r\ndist")
     await projectRepository(root).initialize()
-    assert.equal(fs.readFileSync(gitignore, "utf8"), "node_modules/\r\ndist\r\n.twinny/\r\n")
+    assert.equal(fs.readFileSync(gitignore, "utf8"), "node_modules/\r\ndist\r\n.moriarty/\r\n")
 
     await projectRepository(root).initialize()
-    assert.equal(fs.readFileSync(gitignore, "utf8"), "node_modules/\r\ndist\r\n.twinny/\r\n", "an equivalent rule is not added twice")
+    assert.equal(fs.readFileSync(gitignore, "utf8"), "node_modules/\r\ndist\r\n.moriarty/\r\n", "an equivalent rule is not added twice")
 
     const rooted = makeProject(directory, "rooted")
-    fs.writeFileSync(path.join(rooted, ".gitignore"), "/.twinny/\n")
+    fs.writeFileSync(path.join(rooted, ".gitignore"), "/.moriarty/\n")
     await projectRepository(rooted).initialize()
-    assert.equal(fs.readFileSync(path.join(rooted, ".gitignore"), "utf8"), "/.twinny/\n")
+    assert.equal(fs.readFileSync(path.join(rooted, ".gitignore"), "utf8"), "/.moriarty/\n")
   })
 })
 
 test("deleting a TODO list retains observations, retained output, source references, and accepted facts", async () => 
 {
-  await withDirectory("twinny-evidence-retention-", async (directory) => 
+  await withDirectory("moriarty-evidence-retention-", async (directory) => 
 {
     const databasePath = path.join(directory, "project.sqlite")
     const scope = { projectFingerprint: "project", conversationId: "chat-retention", writer: "chat-retention" }
@@ -1267,7 +1267,7 @@ test("deleting a TODO list retains observations, retained output, source referen
 
 test("deleting a task and its conversation leaves the project observation, its retained output and its source reference searchable", async () => 
 {
-  await withDirectory("twinny-task-retention-", async (directory) => 
+  await withDirectory("moriarty-task-retention-", async (directory) => 
 {
     const databasePath = path.join(directory, "project.sqlite")
     const scope = { projectFingerprint: "project", conversationId: "chat-task-retention", writer: "chat-task-retention" }
@@ -1338,7 +1338,7 @@ test("deleting a task and its conversation leaves the project observation, its r
 
 test("deleting the project database and its sidecars then reopening creates a clean database", async () => 
 {
-  await withDirectory("twinny-project-reset-", async (directory) => 
+  await withDirectory("moriarty-project-reset-", async (directory) => 
 {
     const root = makeProject(directory)
     const scope = projectScope(root)
@@ -1346,7 +1346,7 @@ test("deleting the project database and its sidecars then reopening creates a cl
     await before.createItem(scope, { title: "Before reset" }, "before-reset")
     before.close()
 
-    const databasePath = path.join(root, ".twinny", "project.sqlite")
+    const databasePath = path.join(root, ".moriarty", "project.sqlite")
     for (const suffix of ["", "-wal", "-shm", "-journal", ".lock"]) fs.rmSync(`${databasePath}${suffix}`, { force: true })
 
     const reopened = projectRepository(root)
@@ -1359,42 +1359,42 @@ test("deleting the project database and its sidecars then reopening creates a cl
 
 test("a project database from an older unsupported schema is refused and left untouched", async () => 
 {
-  await withDirectory("twinny-project-old-", async (directory) => 
+  await withDirectory("moriarty-project-old-", async (directory) => 
 {
     const root = makeProject(directory)
     await projectRepository(root).initialize()
-    const databasePath = path.join(root, ".twinny", "project.sqlite")
+    const databasePath = path.join(root, ".moriarty", "project.sqlite")
     const database = new BetterSqlite(databasePath)
     database.pragma("user_version = 19")
     database.close()
     const before = fs.readFileSync(databasePath)
 
-    await assert.rejects(projectRepository(root).initialize(), /older than this Twinny version/)
+    await assert.rejects(projectRepository(root).initialize(), /older than this Moriarty version/)
     assert.deepEqual(fs.readFileSync(databasePath), before, "no automatic migration or deletion occurs")
   })
 })
 
-test("a project database from a newer Twinny schema is refused and left untouched", async () => 
+test("a project database from a newer Moriarty schema is refused and left untouched", async () => 
 {
-  await withDirectory("twinny-project-future-", async (directory) => 
+  await withDirectory("moriarty-project-future-", async (directory) => 
 {
     const root = makeProject(directory)
     await projectRepository(root).initialize()
-    const databasePath = path.join(root, ".twinny", "project.sqlite")
+    const databasePath = path.join(root, ".moriarty", "project.sqlite")
     const database = new BetterSqlite(databasePath)
     database.pragma("user_version = 23")
     database.close()
     const before = fs.readFileSync(databasePath)
 
-    await assert.rejects(projectRepository(root).initialize(), /newer than this Twinny version/)
+    await assert.rejects(projectRepository(root).initialize(), /newer than this Moriarty version/)
     assert.deepEqual(fs.readFileSync(databasePath), before, "no automatic reset or deletion occurs")
   })
 })
 
 test("a failed intent plan transaction rolls back every item, dependency, task, plan, and event write", async () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-rollback-todos-"))
-  const databasePath = path.join(directory, "twinny-state.sqlite")
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-rollback-todos-"))
+  const databasePath = path.join(directory, "moriarty-state.sqlite")
   const scope = { projectFingerprint: workspaceProjectFingerprint(["file:///project-rollback"]), conversationId: "chat-rollback", writer: "chat-rollback" }
   const repository = new TodoRepository(databasePath)
   try 
@@ -1465,7 +1465,7 @@ test("a failed intent plan transaction rolls back every item, dependency, task, 
 
 test("the index tables and the TODO tables coexist in one database and two connections can read and write both", async () => 
 {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-index-and-todo-tables-"))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-index-and-todo-tables-"))
   try 
 {
     const databasePath = path.join(directory, "project.sqlite")
@@ -1562,7 +1562,7 @@ const recordRead = async (repository: TodoRepository, scope: ReturnType<typeof p
 }
 test("the boundary checks each reference as it is stored and again on every later retrieval, and matching content restored makes the same record valid again", async () => 
 {
-  await withDirectory("twinny-validity-boundary-", async (directory) => 
+  await withDirectory("moriarty-validity-boundary-", async (directory) => 
 {
     const root = makeProject(directory)
     const file = "src/parser.ts"
@@ -1599,7 +1599,7 @@ test("the boundary checks each reference as it is stored and again on every late
 
 test("every public evidence path reports the same state for the same record, decided by the repository's own boundary with no reader supplied by the caller", async () => 
 {
-  await withDirectory("twinny-validity-paths-", async (directory) => 
+  await withDirectory("moriarty-validity-paths-", async (directory) => 
 {
     const root = makeProject(directory)
     const file = "src/parser.ts"
@@ -1635,7 +1635,7 @@ test("every public evidence path reports the same state for the same record, dec
 
 test("several references of one result get their own states and one aggregate, invalid over stale over valid", async () => 
 {
-  await withDirectory("twinny-validity-aggregate-", async (directory) => 
+  await withDirectory("moriarty-validity-aggregate-", async (directory) => 
 {
     const root = makeProject(directory)
     const from = "src/a.ts"
@@ -1690,7 +1690,7 @@ test("several references of one result get their own states and one aggregate, i
 
 test("a reference recorded under an authorized external root is checked at that root, not the project home", async () => 
 {
-  await withDirectory("twinny-validity-external-", async (directory) => 
+  await withDirectory("moriarty-validity-external-", async (directory) => 
 {
     const root = makeProject(directory)
     const target = path.join(directory, "authorized", "nginx.conf")
@@ -1705,7 +1705,7 @@ test("a reference recorded under an authorized external root is checked at that 
       const stored = await recordRead(repository, scope, target, text, "external-store")
       assert.equal(stored.validity?.validity, "valid", "the file is judged at the root it belongs to")
       assert.equal(stored.validity?.references[0].path, target, "the reference keeps its absolute canonical path")
-      const rows = new BetterSqlite(path.join(root, ".twinny", "project.sqlite"), { readonly: true, fileMustExist: true })
+      const rows = new BetterSqlite(path.join(root, ".moriarty", "project.sqlite"), { readonly: true, fileMustExist: true })
       try 
 {
         assert.ok(rows.prepare("SELECT root_id FROM source_root WHERE kind = 'external'").get(), "the reference was stored under its own external root")
@@ -1727,7 +1727,7 @@ test("a reference recorded under an authorized external root is checked at that 
 
 test("a buffer reference is judged against the document the editor has open, and against the saved file after that document closes", async () => 
 {
-  await withDirectory("twinny-validity-buffer-", async (directory) => 
+  await withDirectory("moriarty-validity-buffer-", async (directory) => 
 {
     const root = makeProject(directory)
     const file = "src/parser.ts"
@@ -1754,7 +1754,7 @@ test("a buffer reference is judged against the document the editor has open, and
       assert.equal(stored.validity?.validity, "valid", "the open buffer still matches the fingerprint it was read at")
       assert.equal(stored.validity?.references[0].checkedAgainst, "buffer", "the open document decided the state")
       assert.equal(stored.validity?.references[0].persistedSource, false, "a buffer check says nothing about the saved file, so a buffer read cannot certify a persisted write")
-      const rows = new BetterSqlite(path.join(root, ".twinny", "project.sqlite"), { readonly: true, fileMustExist: true })
+      const rows = new BetterSqlite(path.join(root, ".moriarty", "project.sqlite"), { readonly: true, fileMustExist: true })
       try 
 {
         assert.deepEqual(rows.prepare("SELECT observed_version, editor_version FROM observation_source").raw().get(), ["buffer", 7], "the stored reference names the version it was read from")
@@ -1785,7 +1785,7 @@ test("a buffer reference is judged against the document the editor has open, and
 
 test("a file that is gone is invalid while a file that cannot be read stays on the existing error path", async () => 
 {
-  await withDirectory("twinny-validity-unreadable-", async (directory) => 
+  await withDirectory("moriarty-validity-unreadable-", async (directory) => 
 {
     const root = makeProject(directory)
     const file = "src/parser.ts"
@@ -1814,7 +1814,7 @@ test("a file that is gone is invalid while a file that cannot be read stays on t
 
 test("a result that recorded no fingerprint gets no invented hash and no file validity", async () => 
 {
-  await withDirectory("twinny-validity-command-", async (directory) => 
+  await withDirectory("moriarty-validity-command-", async (directory) => 
 {
     const root = makeProject(directory)
     const repository = boundaryRepository(root, {})
@@ -1833,7 +1833,7 @@ test("a result that recorded no fingerprint gets no invented hash and no file va
       })
       assert.equal(stored.validity?.validity, undefined, "a result with no recorded reference has no file state")
       assert.deepEqual(stored.validity?.references ?? [], [])
-      const rows = new BetterSqlite(path.join(root, ".twinny", "project.sqlite"), { readonly: true, fileMustExist: true })
+      const rows = new BetterSqlite(path.join(root, ".moriarty", "project.sqlite"), { readonly: true, fileMustExist: true })
       try 
 {
         assert.equal((rows.prepare("SELECT COUNT(*) AS n FROM observation_source").get() as { n: number }).n, 0, "no file reference was invented for the command")
@@ -1854,7 +1854,7 @@ test("a result that recorded no fingerprint gets no invented hash and no file va
 
 test("project evidence survives the deletion of the task and the list that recorded it, and its source state is read again on every later retrieval", async () => 
 {
-  await withDirectory("twinny-validity-deletion-", async (directory) => 
+  await withDirectory("moriarty-validity-deletion-", async (directory) => 
 {
     const root = makeProject(directory)
     const file = "src/parser.ts"
@@ -1872,7 +1872,7 @@ test("project evidence survives the deletion of the task and the list that recor
       const stored = await recordRead(repository, scope, file, text, "deletion-store", item.id)
       assert.equal(stored.validity?.validity, "valid")
       fs.rmSync(path.join(root, file))
-      const rows = new BetterSqlite(path.join(root, ".twinny", "project.sqlite"), { fileMustExist: true })
+      const rows = new BetterSqlite(path.join(root, ".moriarty", "project.sqlite"), { fileMustExist: true })
       try 
 {
         rows.prepare("PRAGMA foreign_keys = ON").run()
@@ -1900,7 +1900,7 @@ test("project evidence survives the deletion of the task and the list that recor
 
 test("the repository exposes the read-only access service through its own project and validity boundary", async () => 
 {
-  await withDirectory("twinny-access-boundary-", async (directory) => 
+  await withDirectory("moriarty-access-boundary-", async (directory) => 
 {
     const root = makeProject(directory)
     const repository = projectRepository(root)
@@ -1952,7 +1952,7 @@ test("Stage 4 records into Stage 1's v21 objects and adds no schema of its own",
     assert.ok(index.recordEdge({ derivedObservationId: claim.id, sourceObservationId: read.id, kind: "source_read" }, new Date().toISOString()), "the relationship an operation established is recorded")
     assert.deepEqual(index.edgesFor(claim.id).map((edge) => [edge.kind, edge.sourceObservationId]), [["source_read", read.id]], "and it is read back from Stage 1's table")
 
-    const database = new BetterSqlite(path.join(root, ".twinny", "project.sqlite"), { readonly: true, fileMustExist: true })
+    const database = new BetterSqlite(path.join(root, ".moriarty", "project.sqlite"), { readonly: true, fileMustExist: true })
     try 
 {
       assert.equal(database.pragma("user_version", { simple: true }), 22, "Stage 4 bumped no schema; Stage 6's v22 is additive on top of the v21 inventory")

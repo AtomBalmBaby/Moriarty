@@ -9,7 +9,7 @@ import {
   LiveOperationTimer} from "../../common/inference-progress"
 import { replyParts } from "../../common/reply-parts"
 import { getThinkingMessage } from "../../common/text"
-import type { TwinnyProvider } from "../../common/types"
+import type { MoriartyProvider } from "../../common/types"
 import { ChatGeneration } from "../../extension/chat/generation"
 import { GenerationTracker } from "../../extension/generations"
 import { buildStreamingRequest, firstSerializedDifference, fluencyChat } from "../../extension/inference/adapters/fluency"
@@ -28,7 +28,7 @@ test("direct chat generation forwards prompt progress to the chat bridge", async
   const bridge = {
     emit: (type: string, data?: unknown) => 
 {
-      if (type === "twinny-on-completion" && data && typeof data === "object" && "content" in data) 
+      if (type === "moriarty-on-completion" && data && typeof data === "object" && "content" in data) 
 {
         const content = (data as { content?: unknown }).content
         if (typeof content === "string") completions.push(content)
@@ -36,7 +36,7 @@ test("direct chat generation forwards prompt progress to the chat bridge", async
     }
   } as unknown as ExtensionBridge
   const generation = new ChatGeneration(bridge, new GenerationTracker())
-  const provider: TwinnyProvider = {
+  const provider: MoriartyProvider = {
     id: "strata-test",
     label: "Strata",
     provider: API_PROVIDERS.OpenAICompatible,
@@ -143,7 +143,7 @@ test("derived elapsed timestamps do not change the unchanged-snapshot signature"
 
 test("Strata-compatible streaming asks for structured prompt progress", () => 
 {
-  const provider: TwinnyProvider = {
+  const provider: MoriartyProvider = {
     id: "strata-test",
     label: "Strata",
     provider: API_PROVIDERS.OpenAICompatible,
@@ -159,7 +159,7 @@ test("Strata-compatible streaming asks for structured prompt progress", () =>
 
 test("OpenAI-compatible SDK chunks preserve prompt_progress", async () => 
 {
-  const provider: TwinnyProvider = {
+  const provider: MoriartyProvider = {
     id: "strata-test",
     label: "Compatible server",
     provider: API_PROVIDERS.OpenAICompatible,

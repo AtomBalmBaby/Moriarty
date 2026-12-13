@@ -9,7 +9,7 @@ import { TokenJS } from "fluency.js"
 import { API_PROVIDERS } from "../../../common/constants"
 import { deadline } from "../../../common/deadline"
 import { getProviderOrigin } from "../../../common/provider-validation"
-import { TwinnyProvider } from "../../../common/types"
+import { MoriartyProvider } from "../../../common/types"
 import { p2pListingBase } from "../../p2p/endpoint"
 import { createInferenceTrace, startInferenceAttempt } from "../trace"
 import {
@@ -71,7 +71,7 @@ const listRoutesFor = (provider: string): ListRoute[] =>
   switch (provider) 
 {
     case API_PROVIDERS.Ollama:
-    case API_PROVIDERS.TwinnyP2P:
+    case API_PROVIDERS.MoriartyP2P:
       return [OLLAMA_TAGS, OPENAI_MODELS]
     case API_PROVIDERS.OpenWebUI:
       return [OPENWEBUI_MODELS, OPENWEBUI_OLLAMA_TAGS, OPENAI_MODELS]
@@ -84,7 +84,7 @@ export class HttpInferenceProvider implements InferenceProvider
 {
   public readonly id: string
 
-  constructor(private readonly _config: TwinnyProvider) 
+  constructor(private readonly _config: MoriartyProvider) 
 {
     this.id = _config.provider
   }

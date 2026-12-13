@@ -49,7 +49,7 @@ const makeHarness = (overrides: Partial<ConstructorParameters<typeof BootstrapSe
   let reloads = 0
   const service = new BootstrapService({
     extensionPath,
-    extensionId: "rjmacarthy.twinny",
+    extensionId: "vandebelt.moriarty",
     state,
     installVsix: async (pathname) => {
       installs.push(pathname)
@@ -100,7 +100,7 @@ test("the tool is offered only when the host supplies it, and absent otherwise",
   assert.ok(!offered!.readOnlyFor!({ operation: "reload" }), "reload is a mutation")
 })
 
-test("availability is read from the root configuration, never from the extension's own section", () => {
+test("availability is read from the root configuration; the extension section aligns with the moriarty namespace", () => {
   // Mirrors the editor: getConfiguration(section).get(key) resolves to "<section>.<key>".
   const settings: Record<string, unknown> = { "moriarty.bootstrap.enabled": true }
   const reader = (section: string, key: string, fallback: boolean): boolean => {
@@ -108,7 +108,7 @@ test("availability is read from the root configuration, never from the extension
     return typeof value === "boolean" ? value : fallback
   }
   assert.strictEqual(bootstrapEnabled({ get: reader }), true, "the setting is on when read against the root configuration")
-  assert.strictEqual(reader("twinny", "bootstrap.enabled", false), false, "the extension's own twinny section never holds the availability setting")
+  assert.strictEqual(reader("moriarty", "bootstrap.enabled", false), true, "the extension's own section resolves the availability setting now that the section is the moriarty namespace")
   assert.ok(BOOTSTRAP_ENABLED_SETTING.startsWith("moriarty."), "the availability setting belongs to the moriarty section")
   // The manifest declares the availability setting under exactly the key the code reads.
   const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8")) as {
@@ -197,7 +197,7 @@ test("arming persists, survives a new host over the same store, and disable canc
   const state = new MemoryState()
   const make = () => new BootstrapService({
     extensionPath: scratch("moriarty-bootstrap-ext-"),
-    extensionId: "rjmacarthy.twinny",
+    extensionId: "vandebelt.moriarty",
     state,
     installVsix: async () => undefined,
     reloadWindow: async () => undefined
@@ -215,7 +215,7 @@ test("arming persists, survives a new host over the same store, and disable canc
   // Independent instance stores keep independent pending state.
   const other = new BootstrapService({
     extensionPath: scratch("moriarty-bootstrap-ext-"),
-    extensionId: "rjmacarthy.twinny",
+    extensionId: "vandebelt.moriarty",
     state: new MemoryState(),
     installVsix: async () => undefined,
     reloadWindow: async () => undefined
@@ -347,13 +347,13 @@ test("installed-extension hashing is deterministic and independent of directory 
 
 test("the installed directory is the highest-version installation, falling back to the running directory", () => {
   const root = scratch("moriarty-bootstrap-installroot-")
-  fs.mkdirSync(path.join(root, "rjmacarthy.twinny-1.0.0"))
-  fs.mkdirSync(path.join(root, "rjmacarthy.twinny-1.1.0"))
+  fs.mkdirSync(path.join(root, "vandebelt.moriarty-1.0.0"))
+  fs.mkdirSync(path.join(root, "vandebelt.moriarty-1.1.0"))
   fs.mkdirSync(path.join(root, "other-extension-2.0.0"))
-  const running = path.join(root, "rjmacarthy.twinny-1.0.0")
-  const installed = installedExtensionDirectory({ extensionPath: running, extensionId: "rjmacarthy.twinny", extensionsRoot: root })
-  assert.strictEqual(installed, path.join(root, "rjmacarthy.twinny-1.1.0"), "a replacement in a different directory is the current installation")
-  const alone = installedExtensionDirectory({ extensionPath: running, extensionId: "rjmacarthy.twinny", extensionsRoot: scratch("moriarty-bootstrap-empty-") })
+  const running = path.join(root, "vandebelt.moriarty-1.0.0")
+  const installed = installedExtensionDirectory({ extensionPath: running, extensionId: "vandebelt.moriarty", extensionsRoot: root })
+  assert.strictEqual(installed, path.join(root, "vandebelt.moriarty-1.1.0"), "a replacement in a different directory is the current installation")
+  const alone = installedExtensionDirectory({ extensionPath: running, extensionId: "vandebelt.moriarty", extensionsRoot: scratch("moriarty-bootstrap-empty-") })
   assert.strictEqual(alone, running, "with no matching installation the running directory is the installation")
 })
 
@@ -364,7 +364,7 @@ test("the running hash stays unchanged when installed contents change, and match
   const state = new MemoryState()
   const make = () => new BootstrapService({
     extensionPath,
-    extensionId: "rjmacarthy.twinny",
+    extensionId: "vandebelt.moriarty",
     state,
     installVsix: async () => undefined,
     reloadWindow: async () => undefined

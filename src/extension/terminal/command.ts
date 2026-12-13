@@ -61,8 +61,8 @@ export const runDescribedCommand = async (
 ) => 
 {
   const request = await window.showInputBox({
-    title: "Twinny: describe the command",
-    prompt: "What do you want to run? Twinny writes the command and shows it before running anything.",
+    title: "Moriarty: describe the command",
+    prompt: "What do you want to run? Moriarty writes the command and shows it before running anything.",
     placeHolder: "e.g. list the ten largest files under src",
     ignoreFocusOut: true
   })
@@ -80,20 +80,20 @@ export const runDescribedCommand = async (
   })
 
   const reply = await window.withProgress(
-    { location: ProgressLocation.Notification, title: "Twinny is writing the command…" },
+    { location: ProgressLocation.Notification, title: "Moriarty is writing the command…" },
     () => chat.generateSimpleCompletion(prompt)
   )
   const command = reply ? extractShellCommand(reply) : ""
   if (!command) 
 {
-    window.showErrorMessage("Twinny could not come up with a command for that.")
+    window.showErrorMessage("Moriarty could not come up with a command for that.")
     return
   }
 
   const confirmed = await window.showInputBox({
-    title: "Twinny: run this command?",
+    title: "Moriarty: run this command?",
     value: command,
-    prompt: "Check it, edit if needed, then press Enter to run it in the Twinny terminal. Escape cancels.",
+    prompt: "Check it, edit if needed, then press Enter to run it in the Moriarty terminal. Escape cancels.",
     ignoreFocusOut: true
   })
   if (!confirmed?.trim()) return

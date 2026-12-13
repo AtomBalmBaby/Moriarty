@@ -12,7 +12,7 @@ suite("Gateway configuration persistence", () =>
 {
   test("a failed atomic write preserves the old file, revision and routing table", () => 
 {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-config-store-"))
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-config-store-"))
     const file = path.join(dir, "config.json")
     const raw = { auth: { tokenEnv: null }, providers: { local: { provider: "ollama" } }, models: [{ alias: "chat", provider: "local", model: "old-model", capabilities: ["chat"] }] }
     const text = JSON.stringify(raw)

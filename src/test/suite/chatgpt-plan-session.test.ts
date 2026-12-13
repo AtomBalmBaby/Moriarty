@@ -8,8 +8,8 @@ import {
   ChatGPTPlanSessionDependencies,
   ChatGPTPlanSessionError} from "../../extension/chatgpt-plan/session"
 
-const CREDENTIALS_KEY = "twinny.chatgpt-plan.credentials"
-const PROFILE_KEY = "twinny.chatgpt-plan.profile"
+const CREDENTIALS_KEY = "moriarty.chatgpt-plan.credentials"
+const PROFILE_KEY = "moriarty.chatgpt-plan.profile"
 const REQUIRED_SCOPE = "chatgpt.tokens.use.direct"
 const NOW = 1_800_000_000_000
 

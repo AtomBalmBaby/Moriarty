@@ -32,8 +32,8 @@ test("the native todo update tool is located by its exact registered name, and n
   const nameLine = text.split("\n").findIndex((line) => line.includes("lookupRequired(\"twinny_todo_update\")")) + 1
   assert.equal(tool.nameLine, nameLine)
   assert.ok(tool.startLine <= nameLine && tool.endLine > nameLine, JSON.stringify(tool))
-  assert.equal(declarationsNamed(analysis, "twinnyTodoUpdate").length, 0)
-  assert.ok(analysis.registrations.every((registration) => registration.toolName !== "twinnyTodoUpdate"))
+  assert.equal(declarationsNamed(analysis, "moriartyTodoUpdate").length, 0)
+  assert.ok(analysis.registrations.every((registration) => registration.toolName !== "moriartyTodoUpdate"))
 })
 
 test("the registry producing todo tools is never the implementation of its entries", () => 

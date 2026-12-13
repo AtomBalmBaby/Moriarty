@@ -173,7 +173,7 @@ export class FileHandler
 
   public registerHandlers() 
 {
-    this._bridge.handle(EVENT_NAME.twinnyOpenFile, (filePath) =>
+    this._bridge.handle(EVENT_NAME.moriartyOpenFile, (filePath) =>
       this.handleOpenFile(filePath)
     )
   }

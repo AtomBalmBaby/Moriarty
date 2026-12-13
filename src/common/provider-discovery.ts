@@ -17,7 +17,7 @@ import {
   PROVIDER_TYPES,
   ProviderType
 } from "./provider-validation"
-import { TwinnyProvider } from "./types"
+import { MoriartyProvider } from "./types"
 
 /** An address to try, and which server is expected to answer there. */
 export interface LocalServerCandidate {
@@ -34,7 +34,7 @@ export interface DiscoveredServer extends LocalServerCandidate {
 }
 
 /**
- * The servers people run locally, in the order twinny prefers them when
+ * The servers people run locally, in the order moriarty prefers them when
  * more than one answers. Ollama first because it is by far the most
  * common; the OpenAI-compatible catch-all last because its port (8080) is
  * shared with llama.cpp and is claimed by that entry first.
@@ -100,16 +100,16 @@ export const describeServer = (server: DiscoveredServer) =>
 
 /**
  * The providers a found server can back, one per job it has a suitable
- * model for. A job without one is left out on purpose: twinny then shows
+ * model for. A job without one is left out on purpose: moriarty then shows
  * it as unset rather than pointing autocomplete at a chat model that will
  * babble, or embeddings at a model that has no vectors.
  */
 export const providersForServer = (
   server: DiscoveredServer,
   makeId: () => string
-): TwinnyProvider[] => 
+): MoriartyProvider[] => 
 {
-  const providers: TwinnyProvider[] = []
+  const providers: MoriartyProvider[] = []
   for (const type of PROVIDER_TYPES) 
 {
     const modelName = pickModelStrict(server.models, type)

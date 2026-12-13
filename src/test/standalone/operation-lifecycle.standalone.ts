@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { EVENT_NAME } from "../../common/constants"
-import type { ReplyMeta, TwinnyProvider } from "../../common/types"
+import type { ReplyMeta, MoriartyProvider } from "../../common/types"
 import { ChatGeneration } from "../../extension/chat/generation"
 import { OperationLifecycle } from "../../extension/chat/operation-lifecycle"
 import { GenerationTracker } from "../../extension/generations"
@@ -108,7 +108,7 @@ const streamingClient = () =>
 }
 
 const chatRequest = { model: "test", messages: [] } as unknown as ChatRequest
-const provider = { provider: "llamacpp", modelName: "test", label: "test", apiHostname: "" } as unknown as TwinnyProvider
+const provider = { provider: "llamacpp", modelName: "test", label: "test", apiHostname: "" } as unknown as MoriartyProvider
 const bridge = { emit: () => undefined } as unknown as ExtensionBridge
 
 test("stopping mid-stream aborts the request, and no later request starts", async () => 
@@ -140,7 +140,7 @@ test("a late provider completion is suppressed after cancellation", async () =>
   generation.abort("user")
   await generation.generate(inference, chatRequest, provider)
   assert.equal(generation.cancelled, true)
-  assert.equal(emitted.filter((type) => type === EVENT_NAME.twinnyOnCompletion).length, 0)
+  assert.equal(emitted.filter((type) => type === EVENT_NAME.moriartyOnCompletion).length, 0)
   generation.dispose()
 })
 
@@ -158,8 +158,8 @@ test("a held answer still streams its reasoning, and only its text waits for the
     }
   } as unknown as InferenceClient
   await generation.generate(inference, chatRequest, provider, "", { hold: () => true })
-  assert.equal(emitted.filter((type) => type === EVENT_NAME.twinnyOnReasoning).length, 1)
-  assert.equal(emitted.filter((type) => type === EVENT_NAME.twinnyOnCompletion).length, 0)
+  assert.equal(emitted.filter((type) => type === EVENT_NAME.moriartyOnReasoning).length, 1)
+  assert.equal(emitted.filter((type) => type === EVENT_NAME.moriartyOnCompletion).length, 0)
   generation.dispose()
 })
 
@@ -169,7 +169,7 @@ test("a held answer released as unverified keeps the reason, with its detail bou
   const recording = {
     emit: (type: string, data?: unknown) => 
 {
-      if (type === EVENT_NAME.twinnyAddMessage) shown.push(data as (typeof shown)[number])
+      if (type === EVENT_NAME.moriartyAddMessage) shown.push(data as (typeof shown)[number])
     }
   } as unknown as ExtensionBridge
   const generation = new ChatGeneration(recording, new GenerationTracker())
@@ -195,7 +195,7 @@ test("a held answer released without a verdict carries no unverified marker", as
   const recording = {
     emit: (type: string, data?: unknown) => 
 {
-      if (type === EVENT_NAME.twinnyAddMessage) shown.push(data as (typeof shown)[number])
+      if (type === EVENT_NAME.moriartyAddMessage) shown.push(data as (typeof shown)[number])
     }
   } as unknown as ExtensionBridge
   const generation = new ChatGeneration(recording, new GenerationTracker())
@@ -349,7 +349,7 @@ test("an engine that stops mid-stream records the failure on what it wrote, not 
   const recording = {
     emit: (type: string, data?: unknown) => 
 {
-      if (type === EVENT_NAME.twinnyAddMessage) shown.push(data as (typeof shown)[number])
+      if (type === EVENT_NAME.moriartyAddMessage) shown.push(data as (typeof shown)[number])
     }
   } as unknown as ExtensionBridge
   const generation = new ChatGeneration(recording, new GenerationTracker())

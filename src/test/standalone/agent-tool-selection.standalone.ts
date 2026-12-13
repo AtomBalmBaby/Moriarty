@@ -33,7 +33,7 @@ test("the Edit category offers edit_lines and create_file, never the retired edi
   assert.deepEqual(resolved.native.map((tool) => tool.name).sort(), ["create_file", "edit_lines"])
 })
 
-test("Copilot categories and built-in aliases resolve to Twinny native tools", () => 
+test("Copilot categories and built-in aliases resolve to Moriarty native tools", () => 
 {
   const resolved = resolveAgentToolSelection(["Read", "vscode/readFile"], native, mcp)
   assert.deepEqual(resolved.native.map((tool) => tool.name), ["read_file", "list_dir", "grep"])

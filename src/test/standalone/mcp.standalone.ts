@@ -119,7 +119,7 @@ test("a server that does not answer, or dies, fails the call and not the reply",
 
 test("stopping while an MCP tool runs cancels that call and starts no further request or tool", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-mcp-stop-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-mcp-stop-"))
   const host = new McpHost(() => ({ fake: fakeServer }), () => root)
   const stop = new AbortController()
   let markStarted!: () => void
@@ -151,7 +151,7 @@ test("stopping while an MCP tool runs cancels that call and starts no further re
 
 test("a declined MCP call reaches the loop as a failed result, so it can never prove a success", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-mcp-declined-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-mcp-declined-"))
   const host = new McpHost(() => ({ fake: fakeServer }), () => root)
   try 
 {
@@ -264,7 +264,7 @@ test("a decoded ABE value keeps the type the schema allows, and is read as JSON 
 
 test("an MCP call is validated against the schema its server declared, and a repaired call against it again", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-mcp-union-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-mcp-union-"))
   const host = new McpHost(() => ({ fake: { ...fakeServer, enabled: true } }), () => root)
   try 
 {
@@ -324,7 +324,7 @@ const scripted = (replies: Array<string | { calls: { id: string; name: string; a
 
 test("an MCP tool goes through the agent loop in both calling modes, asked first, with typed arguments", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-mcp-loop-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-mcp-loop-"))
   const host = new McpHost(() => ({ fake: fakeServer, broken: { args: ["no command"] } }), () => root)
   const asked: string[] = []
   let allow = true
@@ -372,7 +372,7 @@ test("an MCP tool goes through the agent loop in both calling modes, asked first
 
 test("global MCP approval persists across recreated hosts, skips prompts, and can be turned off", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-mcp-global-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-mcp-global-"))
   const persistedSetting = { enabled: true }
   const servers = { fake: { ...fakeServer, enabled: true } }
   const asked: string[] = []
@@ -411,7 +411,7 @@ test("global MCP approval persists across recreated hosts, skips prompts, and ca
 
 test("disabled MCP servers stay unavailable and newly enabled tools are auto-approved", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-mcp-enabled-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-mcp-enabled-"))
   let servers: Record<string, unknown> = { fake: { ...fakeServer, enabled: false } }
   let approvals = 0
   const host = new McpHost(() => servers, () => root)
@@ -449,7 +449,7 @@ test("disabled MCP servers stay unavailable and newly enabled tools are auto-app
 test("HTTP MCP calls use global auto-approval at the execution boundary", async () => 
 {
   const endpoint = await startHttpTestServer()
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-mcp-http-auto-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-mcp-http-auto-"))
   let approvals = 0
   const host = new McpHost(() => ({ http: { type: "http", enabled: true, url: endpoint.url } }), () => root)
   try 

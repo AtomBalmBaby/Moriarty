@@ -18,7 +18,7 @@ import { parseTeam, parseTeamAgentPolicy } from "../../protocol/wire"
 
 const workspace = (files: Record<string, string>) => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-team-agent-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-team-agent-"))
   for (const [file, content] of Object.entries(files)) 
 {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
@@ -116,7 +116,7 @@ test("blocked paths are kept from every tool, and the agent is told why", async 
   assert.doesNotMatch((await run("find_files", { pattern: "**/*.ts" })).output, /infra/)
   const refused = await run("create_file", { path: "infra/new.ts", content: "x" })
   assert.ok(refused.failed)
-  assert.match(refused.output, /kept from the agent by the team's rules; twinny does not write there/)
+  assert.match(refused.output, /kept from the agent by the team's rules; moriarty does not write there/)
   assert.match((await run("edit_lines", { path: "infra/deploy.ts", expected_hash: `xxh64:${"0".repeat(16)}`, edits: "[]" })).output, /kept from the agent/)
   assert.deepStrictEqual(created, [], "nothing reached the editor")
   assert.ok(view.blocked("infra/deploy.ts") && !view.blocked("src/app.ts"))

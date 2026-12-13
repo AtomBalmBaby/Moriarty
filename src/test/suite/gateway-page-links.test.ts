@@ -20,7 +20,7 @@ import { GatewayServer } from "../../gateway/server"
 import { RemoteInferenceProvider } from "../../protocol/client"
 import { signedInPageLink } from "../../protocol/types"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-page-links-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-page-links-test-"))
 
 suite("Page links", () => 
 {
@@ -150,10 +150,10 @@ suite("Gateway page links (in process)", function ()
 {
     const link = await new RemoteInferenceProvider({ baseUrl: url, token: developer }).pageLink()
     assert.match(link.code, /^[0-9a-f]{64}$/)
-    const opened = await request(`${url}/twinny/v1/page-link/open`, "POST", undefined, { code: link.code })
+    const opened = await request(`${url}/moriarty/v1/page-link/open`, "POST", undefined, { code: link.code })
     assert.strictEqual(opened.status, 200, message(opened))
     assert.deepStrictEqual(opened.body, { key: developer, name: "dev" })
-    const again = await request(`${url}/twinny/v1/page-link/open`, "POST", undefined, { code: link.code })
+    const again = await request(`${url}/moriarty/v1/page-link/open`, "POST", undefined, { code: link.code })
     assert.strictEqual(again.status, 410)
     assert.match(message(again), /used already or has expired/)
     const joined = lines.join("\n")
@@ -166,25 +166,25 @@ suite("Gateway page links (in process)", function ()
   test("an admin's key gets a link too", async () => 
 {
     const link = await new RemoteInferenceProvider({ baseUrl: url, token: admin }).pageLink()
-    const opened = await request(`${url}/twinny/v1/page-link/open`, "POST", undefined, { code: link.code })
+    const opened = await request(`${url}/moriarty/v1/page-link/open`, "POST", undefined, { code: link.code })
     assert.deepStrictEqual(opened.body, { key: admin, name: "operator" })
   })
 
   test("no key, a wrong key or the shared token gets no link", async () => 
 {
-    assert.strictEqual((await request(`${url}/twinny/v1/page-link`, "POST", undefined, {})).status, 401)
-    assert.strictEqual((await request(`${url}/twinny/v1/page-link`, "POST", "tsk_00000000_" + "0".repeat(64), {})).status, 401)
-    const shared = await request(`${url}/twinny/v1/page-link`, "POST", token, {})
+    assert.strictEqual((await request(`${url}/moriarty/v1/page-link`, "POST", undefined, {})).status, 401)
+    assert.strictEqual((await request(`${url}/moriarty/v1/page-link`, "POST", "tsk_00000000_" + "0".repeat(64), {})).status, 401)
+    const shared = await request(`${url}/moriarty/v1/page-link`, "POST", token, {})
     assert.strictEqual(shared.status, 403)
     assert.match(message(shared), /shared token does not open the gateway's page/)
   })
 
   test("both routes are POST only, and a garbage code opens nothing", async () => 
 {
-    assert.strictEqual((await request(`${url}/twinny/v1/page-link`, "GET", developer)).status, 405)
-    assert.strictEqual((await request(`${url}/twinny/v1/page-link/open`, "GET", undefined)).status, 405)
-    assert.strictEqual((await request(`${url}/twinny/v1/page-link/open`, "POST", undefined, { code: "nope" })).status, 410)
-    assert.strictEqual((await request(`${url}/twinny/v1/page-link/open`, "POST", undefined, {})).status, 410)
+    assert.strictEqual((await request(`${url}/moriarty/v1/page-link`, "GET", developer)).status, 405)
+    assert.strictEqual((await request(`${url}/moriarty/v1/page-link/open`, "GET", undefined)).status, 405)
+    assert.strictEqual((await request(`${url}/moriarty/v1/page-link/open`, "POST", undefined, { code: "nope" })).status, 410)
+    assert.strictEqual((await request(`${url}/moriarty/v1/page-link/open`, "POST", undefined, {})).status, 410)
   })
 
   test("a key revoked between asking and opening is refused with the reason", async () => 
@@ -192,7 +192,7 @@ suite("Gateway page links (in process)", function ()
     const made = keys.create("leaver")
     const link = await new RemoteInferenceProvider({ baseUrl: url, token: made.key }).pageLink()
     keys.revoke(made.record.id)
-    const opened = await request(`${url}/twinny/v1/page-link/open`, "POST", undefined, { code: link.code })
+    const opened = await request(`${url}/moriarty/v1/page-link/open`, "POST", undefined, { code: link.code })
     assert.strictEqual(opened.status, 401)
     assert.match(message(opened), /revoked/)
   })

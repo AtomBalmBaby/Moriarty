@@ -1077,7 +1077,7 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
   /** Where one operation's private index copy and its patch files live. */
   const scratchRoot = (): string => 
 {
-    const wanted = options.scratch ?? path.join(os.tmpdir(), "twinny-git-scratch")
+    const wanted = options.scratch ?? path.join(os.tmpdir(), "moriarty-git-scratch")
     fs.mkdirSync(wanted, { recursive: true })
     return wanted
   }
@@ -1113,7 +1113,7 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
     if (digest !== preparedDigest)
       return { reconciled: false, digest, reason: "concurrent_index_change" }
     const indexPath = path.join(gitDir, "index")
-    const tempIndex = path.join(gitDir, `index.twinny-reconcile-${process.pid}-${Date.now()}`)
+    const tempIndex = path.join(gitDir, `index.moriarty-reconcile-${process.pid}-${Date.now()}`)
     const lockPath = `${indexPath}.lock`
     let lockOwned = false
     try 
@@ -1194,10 +1194,10 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
             ["commit-tree", snapshotTreeSha, "-p", baseTree],
             signal,
             {
-              GIT_AUTHOR_NAME: "Twinny reconciliation",
-              GIT_AUTHOR_EMAIL: "reconciliation@twinny.invalid",
-              GIT_COMMITTER_NAME: "Twinny reconciliation",
-              GIT_COMMITTER_EMAIL: "reconciliation@twinny.invalid"
+              GIT_AUTHOR_NAME: "Moriarty reconciliation",
+              GIT_AUTHOR_EMAIL: "reconciliation@moriarty.invalid",
+              GIT_COMMITTER_NAME: "Moriarty reconciliation",
+              GIT_COMMITTER_EMAIL: "reconciliation@moriarty.invalid"
             }
           )
           if (!snapshotCommit.ok) return { reconciled: false, digest, reason: "reconciliation_failed" }

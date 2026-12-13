@@ -1,6 +1,6 @@
 import * as vscode from "vscode"
 
-import { TWINNY_COMMAND_NAME } from "../../common/constants"
+import { MORIARTY_COMMAND_NAME } from "../../common/constants"
 
 import { InlineEditService } from "./service"
 
@@ -33,10 +33,10 @@ export class InlineEditCodeLensProvider implements vscode.CodeLensProvider
     if (pending.streaming) 
 {
       return [
-        lens("$(loading~spin) Twinny is editing…", ""),
+        lens("$(loading~spin) Moriarty is editing…", ""),
         lens(
           `$(debug-stop) Stop (${STOP_KEY})`,
-          TWINNY_COMMAND_NAME.stopGeneration,
+          MORIARTY_COMMAND_NAME.stopGeneration,
           "Stop and put the original code back"
         )
       ]
@@ -46,12 +46,12 @@ export class InlineEditCodeLensProvider implements vscode.CodeLensProvider
       return [
         lens(
           `$(check) Accept (${ACCEPT_KEY})`,
-          TWINNY_COMMAND_NAME.acceptEdit,
+          MORIARTY_COMMAND_NAME.acceptEdit,
           "Keep the new lines and delete the old ones"
         ),
         lens(
           `$(close) Reject (${REJECT_KEY})`,
-          TWINNY_COMMAND_NAME.rejectEdit,
+          MORIARTY_COMMAND_NAME.rejectEdit,
           "Delete the new lines and keep the old ones"
         )
       ]
@@ -60,12 +60,12 @@ export class InlineEditCodeLensProvider implements vscode.CodeLensProvider
     const lenses = [
       lens(
         `$(check-all) Accept all (${ACCEPT_KEY})`,
-        TWINNY_COMMAND_NAME.acceptEdit,
+        MORIARTY_COMMAND_NAME.acceptEdit,
         "Keep every new line and delete every old one"
       ),
       lens(
         `$(close-all) Reject all (${REJECT_KEY})`,
-        TWINNY_COMMAND_NAME.rejectEdit,
+        MORIARTY_COMMAND_NAME.rejectEdit,
         "Delete every new line and keep every old one"
       )
     ]
@@ -75,13 +75,13 @@ export class InlineEditCodeLensProvider implements vscode.CodeLensProvider
       lenses.push(
         new vscode.CodeLens(at, {
           title: "$(check) Accept",
-          command: TWINNY_COMMAND_NAME.acceptEdit,
+          command: MORIARTY_COMMAND_NAME.acceptEdit,
           arguments: [index],
           tooltip: "Keep this hunk's new lines and delete its old ones"
         }),
         new vscode.CodeLens(at, {
           title: "$(close) Reject",
-          command: TWINNY_COMMAND_NAME.rejectEdit,
+          command: MORIARTY_COMMAND_NAME.rejectEdit,
           arguments: [index],
           tooltip: "Delete this hunk's new lines and keep its old ones"
         })

@@ -35,7 +35,7 @@ const stepChoices = (current: number) =>
     : STEP_PRESETS
 
 /**
- * A `twinny.*` setting, read once and written back to the user's
+ * A `moriarty.*` setting, read once and written back to the user's
  * settings; the panel shows a change at once rather than waiting for the
  * round trip.
  */
@@ -45,7 +45,7 @@ const useSetting = <T,>(key: string, fallback: T): [T, (value: T) => void] =>
   useEffect(() => 
 {
     bridge
-      .request(EVENT_NAME.twinnyGetConfigValue, { key })
+      .request(EVENT_NAME.moriartyGetConfigValue, { key })
       .then((answer) => answer?.value !== undefined && setValue(answer.value as T))
       .catch(() => undefined)
   }, [key])
@@ -53,7 +53,7 @@ const useSetting = <T,>(key: string, fallback: T): [T, (value: T) => void] =>
     (next: T) => 
 {
       setValue(next)
-      emit(EVENT_NAME.twinnySetConfigValue, { key, value: next })
+      emit(EVENT_NAME.moriartySetConfigValue, { key, value: next })
     },
     [key]
   )
@@ -190,7 +190,7 @@ const AgentRegistryPanel = () =>
     setExcludedPathsDraft(excludedPaths.join("\n"))
   }, [])
 
-  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => 
+  useServerEvent(EVENT_NAME.moriartyConfigValueChanged, ({ key, value }) => 
 {
     if (key === AGENT_STARTUP_SELECTION_SETTING) 
 {
@@ -208,7 +208,7 @@ const AgentRegistryPanel = () =>
     setError("")
     try 
 {
-      setAgents(await bridge.request(EVENT_NAME.twinnyAgentRegistry, request))
+      setAgents(await bridge.request(EVENT_NAME.moriartyAgentRegistry, request))
     }
  catch (reason) 
 {
@@ -228,7 +228,7 @@ const AgentRegistryPanel = () =>
   useEffect(() => 
 {
     let cancelled = false
-    bridge.request(EVENT_NAME.twinnyGetConfigValue, { key: "agents" })
+    bridge.request(EVENT_NAME.moriartyGetConfigValue, { key: "agents" })
       .then(({ value }) => 
 {
         if (cancelled || configUpdateObserved.current) return
@@ -247,7 +247,7 @@ const AgentRegistryPanel = () =>
   useEffect(() => 
 {
     let cancelled = false
-    bridge.request(EVENT_NAME.twinnyGetConfigValue, { key: AGENT_STARTUP_SELECTION_SETTING })
+    bridge.request(EVENT_NAME.moriartyGetConfigValue, { key: AGENT_STARTUP_SELECTION_SETTING })
       .then(({ value }) => 
 {
         if (!cancelled) setStartupSelection(normalizeAgentStartupSelection(value))
@@ -268,7 +268,7 @@ const AgentRegistryPanel = () =>
     setError("")
     try 
 {
-      await bridge.request(EVENT_NAME.twinnySetConfigValue, { key: AGENT_STARTUP_SELECTION_SETTING, value: next })
+      await bridge.request(EVENT_NAME.moriartySetConfigValue, { key: AGENT_STARTUP_SELECTION_SETTING, value: next })
       setStartupSelection(next)
     }
  catch (reason) 
@@ -287,14 +287,14 @@ const AgentRegistryPanel = () =>
     setError("")
     try 
 {
-      const { value } = await bridge.request(EVENT_NAME.twinnyGetConfigValue, { key: "agents" })
+      const { value } = await bridge.request(EVENT_NAME.moriartyGetConfigValue, { key: "agents" })
       const settings = isSettingsRecord(value) ? value : {}
       const next = { ...settings, ...patch }
-      await bridge.request(EVENT_NAME.twinnySetConfigValue, { key: "agents", value: next })
+      await bridge.request(EVENT_NAME.moriartySetConfigValue, { key: "agents", value: next })
       setOptions((current) => ({ ...current, ...patch }))
       try 
 {
-        setAgents(await bridge.request(EVENT_NAME.twinnyAgentRegistry, { action: "refresh" }))
+        setAgents(await bridge.request(EVENT_NAME.moriartyAgentRegistry, { action: "refresh" }))
       }
  catch (reason) 
 {
@@ -431,7 +431,7 @@ const PromptInstructionsPanel = ({ agentSelection }: { agentSelection: AgentSele
     setError("")
     try 
 {
-      const result = await bridge.request(EVENT_NAME.twinnyPromptInstructions, { action: "inspect", agentSelection })
+      const result = await bridge.request(EVENT_NAME.moriartyPromptInstructions, { action: "inspect", agentSelection })
       if (sequence === reloadSequence.current) setInspection(result)
     }
  catch (reason) 
@@ -448,7 +448,7 @@ const PromptInstructionsPanel = ({ agentSelection }: { agentSelection: AgentSele
 {
  void reload() 
 }, [reload])
-  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key }) => 
+  useServerEvent(EVENT_NAME.moriartyConfigValueChanged, ({ key }) => 
 {
     if (Object.values(promptConfigKeys).some((route) => key === route.mode || key === route.file)) void reload()
   })
@@ -459,7 +459,7 @@ const PromptInstructionsPanel = ({ agentSelection }: { agentSelection: AgentSele
     setError("")
     try 
 {
-      await bridge.request(EVENT_NAME.twinnySetConfigValue, { key, value })
+      await bridge.request(EVENT_NAME.moriartySetConfigValue, { key, value })
       await reload()
     }
  catch (reason) 
@@ -475,11 +475,11 @@ const PromptInstructionsPanel = ({ agentSelection }: { agentSelection: AgentSele
     setError("")
     try 
 {
-      const result = await bridge.request(EVENT_NAME.twinnyPromptInstructions, { action: "pick", route })
+      const result = await bridge.request(EVENT_NAME.moriartyPromptInstructions, { action: "pick", route })
       if (result.selectedFile) 
 {
-        await bridge.request(EVENT_NAME.twinnySetConfigValue, { key: promptConfigKeys[route].file, value: result.selectedFile })
-        await bridge.request(EVENT_NAME.twinnySetConfigValue, { key: promptConfigKeys[route].mode, value: "custom" })
+        await bridge.request(EVENT_NAME.moriartySetConfigValue, { key: promptConfigKeys[route].file, value: result.selectedFile })
+        await bridge.request(EVENT_NAME.moriartySetConfigValue, { key: promptConfigKeys[route].mode, value: "custom" })
       }
       await reload()
     }
@@ -496,7 +496,7 @@ const PromptInstructionsPanel = ({ agentSelection }: { agentSelection: AgentSele
     setError("")
     try 
 {
-      await bridge.request(EVENT_NAME.twinnyPromptInstructions, { action: "open", route })
+      await bridge.request(EVENT_NAME.moriartyPromptInstructions, { action: "open", route })
     }
  catch (reason) 
 {
@@ -557,7 +557,7 @@ const PromptInstructionsPanel = ({ agentSelection }: { agentSelection: AgentSele
           {route === "chat" && inspection.agentId && <div className={styles.promptSource}>Selected agent profile: {inspection.agentId}</div>}
           <textarea readOnly rows={8} value={route === "chat" ? inspection.chatEffective ?? "" : inspection.intentEffective ?? ""} aria-label={title + " effective prompt preview"} />
           <strong>Dynamically generated runtime content (not editable Markdown)</strong>
-          <pre>{route === "chat" ? [inspection.chatRuntimeContext, inspection.toolGuidance].filter(Boolean).join("\n\n") : "Compiler input contains the current user request and bounded conversation history. The required JSON protocol is enforced by Twinny."}</pre>
+          <pre>{route === "chat" ? [inspection.chatRuntimeContext, inspection.toolGuidance].filter(Boolean).join("\n\n") : "Compiler input contains the current user request and bounded conversation history. The required JSON protocol is enforced by Moriarty."}</pre>
           <button type="button" className={styles.choice} onClick={() => setPreviewRoute(undefined)}>Close Preview</button>
         </div>
       )}
@@ -587,7 +587,7 @@ interface AgentSettingsProps {
 /**
  * What agent mode may do, from the composer: how changes land, whether
  * commands ask, run or are off, where they run, and how many steps a reply
- * may take. Each is a setting the user has (`twinny.chatTools…`), written
+ * may take. Each is a setting the user has (`moriarty.chatTools…`), written
  * back to their settings; a rule the team sets shows, and cannot be
  * loosened here.
  */
@@ -621,7 +621,7 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
   const servers = Object.keys(mcpServers ?? {}).length
 
   // Escape or a click elsewhere puts it away.
-  useServerEvent(EVENT_NAME.twinnyConfigValueChanged, ({ key, value }) => 
+  useServerEvent(EVENT_NAME.moriartyConfigValueChanged, ({ key, value }) => 
 {
     if (key === PROMPT_COMPILER_ENABLED_KEY && typeof value === "boolean") setPromptCompilerEnabled(value)
     if (key === PROMPT_COMPILER_TRACE_KEY && typeof value === "boolean") setPromptCompilerTrace(value)
@@ -831,7 +831,7 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
           <span className={styles.label} title={t("agent-settings-mcp-title")}>
             {t("agent-settings-mcp", { count: servers })}
           </span>
-          <button type="button" className={styles.link} onClick={() => emit(EVENT_NAME.twinnyOpenAgentSettings)}>
+          <button type="button" className={styles.link} onClick={() => emit(EVENT_NAME.moriartyOpenAgentSettings)}>
             {t(servers ? "agent-settings-mcp-configure" : "agent-settings-mcp-add")}
           </button>
         </div>
@@ -858,7 +858,7 @@ export const AgentSettings = ({ team, autoRun, autoRunAvailable, setAutoRun, onC
           </button>
         </div>
       )}
-      <button type="button" className={styles.more} onClick={() => emit(EVENT_NAME.twinnyOpenAgentSettings)}>
+      <button type="button" className={styles.more} onClick={() => emit(EVENT_NAME.moriartyOpenAgentSettings)}>
         {t("agent-settings-more")}
       </button>
     </div>

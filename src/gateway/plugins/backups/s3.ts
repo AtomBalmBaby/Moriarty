@@ -11,7 +11,7 @@ export interface S3Settings {
   endpoint: string
   region: string
   bucket: string
-  /** Key prefix inside the bucket, e.g. `twinny/`; empty for the bucket root. */
+  /** Key prefix inside the bucket, e.g. `moriarty/`; empty for the bucket root. */
   prefix: string
   accessKeyId: string
   secretAccessKey: string

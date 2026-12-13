@@ -76,7 +76,7 @@ export const formatCountedTokens = (request: number, breakdown: RequestBreakdown
   return `[Context] tool-loop request ${request} · server counted ${groupDigits(counted)} prompt tokens; breakdown estimated ${groupDigits(breakdown.tokens)} (${off >= 0 ? "+" : ""}${off.toFixed(1)}%)`
 }
 
-/** A request as Twinny built it, before any provider adapter serializes or transforms it. */
+/** A request as Moriarty built it, before any provider adapter serializes or transforms it. */
 export interface FullRequestPayload {
   mode: string
   messages: unknown[]
@@ -86,13 +86,13 @@ export interface FullRequestPayload {
 
 /**
  * The whole request for the trace log. Capped at `limit` characters so one
- * large request cannot flood the log. The output is what Twinny sent to the
+ * large request cannot flood the log. The output is what Moriarty sent to the
  * adapter, not the bytes a provider receives.
  */
 export const formatFullRequestTrace = (step: number, payload: FullRequestPayload, limit = 200_000): string => 
 {
   const body = JSON.stringify({ messages: payload.messages, tools: payload.tools }, null, 2)
-  const header = `[Context] tool-loop request ${step + 1} full payload (${payload.mode}; Twinny-side, not provider-serialized; ${groupDigits(body.length)} chars)`
+  const header = `[Context] tool-loop request ${step + 1} full payload (${payload.mode}; Moriarty-side, not provider-serialized; ${groupDigits(body.length)} chars)`
   if (body.length <= limit) return `${header}\n${body}`
   return `${header}\n${body.slice(0, limit)}\n… truncated at ${groupDigits(limit)} of ${groupDigits(body.length)} chars`
 }
@@ -125,7 +125,7 @@ export const formatContextLog = (model: string, entry: ContextDiagnostics): stri
  * are different figures and must not be read as interchangeable percentages. */
 export const formatContextStats = (model: string, usage: ContextUsage): string =>
 {
-  const counted = usage.counted ? "server counted" : "Twinny estimate"
+  const counted = usage.counted ? "server counted" : "Moriarty estimate"
   const capacity = usage.capacity ?? 0
   const budget = usage.planningBudget ?? 0
   const physical = capacity > 0 ? Math.round((usage.tokens / capacity) * 1000) / 10 : 0

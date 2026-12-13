@@ -22,7 +22,7 @@ test("both bundled instruction profiles are available and preserve default guida
 
 test("chat and compiler custom files resolve independently and changes apply on each read", async () => 
 {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-prompt-instructions-"))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "moriarty-prompt-instructions-"))
   const chatFile = path.join(root, "chat.md")
   const intentFile = path.join(root, "intent.md")
   const chatDefault = bundled("chat-base.default.md")
@@ -48,7 +48,7 @@ test("chat and compiler custom files resolve independently and changes apply on 
 
 test("missing and unreadable custom files report fallback while empty files remain empty", async () => 
 {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "twinny-prompt-fallback-"))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "moriarty-prompt-fallback-"))
   const fallback = bundled("chat-base.default.md")
   const emptyFile = path.join(root, "empty.md")
   await fs.writeFile(emptyFile, "")

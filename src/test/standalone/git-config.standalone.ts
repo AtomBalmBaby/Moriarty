@@ -18,7 +18,7 @@ import { createPolicySource, describeEffectivePolicy, readEvidenceStoragePolicy 
 const HOME = "/home/testuser"
 const SECRET = "s3cret-askpass-value-that-must-never-be-printed"
 
-const configOf = (root: string): string => path.join(root, ".twinny", "config.json")
+const configOf = (root: string): string => path.join(root, ".moriarty", "config.json")
 
 /** Writes the file the reader will read, and hands back exactly what was written. */
 const writeConfig = (root: string, document: Record<string, unknown>): string => 
@@ -32,11 +32,11 @@ const writeConfig = (root: string, document: Record<string, unknown>): string =>
 const withProject = async (prefix: string, run: (root: string) => Promise<void>): Promise<void> => 
 {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
-  fs.mkdirSync(path.join(root, ".twinny"), { recursive: true })
+  fs.mkdirSync(path.join(root, ".moriarty"), { recursive: true })
   try 
 {
     await run(root)
-    assert.deepEqual(fs.readdirSync(path.join(root, ".twinny")).filter((name) => name !== "config.json"), [], "reading the config created no project database")
+    assert.deepEqual(fs.readdirSync(path.join(root, ".moriarty")).filter((name) => name !== "config.json"), [], "reading the config created no project database")
   }
  finally 
 {
@@ -283,7 +283,7 @@ test("git config never exposes credential value", async () =>
     assert.equal(credentials.environment.GIT_HTTP_EXTRA_HEADER, SECRET, "the value exists only for the Git process it is about to create")
     assert.equal(credentials.environment.GIT_TERMINAL_PROMPT, "0", "nothing is ever typed at a Git process")
     assert.equal(describeGitCredentials(credentials.report).includes(SECRET), false, "what may be reported is the name")
-    assert.ok(/\[credential withheld\]/.test(sanitizeRemoteForDisplay("https://user:s3cret@github.com/twinny/twinny")), "a remote that carries credentials is shown without them")
+    assert.ok(/\[credential withheld\]/.test(sanitizeRemoteForDisplay("https://user:s3cret@github.com/moriarty/moriarty")), "a remote that carries credentials is shown without them")
   })
 })
 

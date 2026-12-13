@@ -51,8 +51,8 @@ export const chatAccessApprover: AccessApprover = async (prompt, signal) =>
     const verb = prompt.access === "write" ? "change" : "read"
     const reached = prompt.real ? ` It really leads to ${prompt.real}.` : ""
     const picked = await vscode.window.showQuickPick(choiceItems(prompt), {
-      title: `Twinny: ${prompt.tool} wants ${prompt.access} access to ${prompt.path}`,
-      placeHolder: `Allow Twinny to ${verb} this path?${reached} Read access never allows changes.`,
+      title: `Moriarty: ${prompt.tool} wants ${prompt.access} access to ${prompt.path}`,
+      placeHolder: `Allow Moriarty to ${verb} this path?${reached} Read access never allows changes.`,
       ignoreFocusOut: true
     }, source.token)
     return picked?.choice
@@ -69,7 +69,7 @@ export const pickAlwaysGrantsToRevoke = async (grants: AccessGrant[]): Promise<A
 {
   if (!grants.length) 
 {
-    await vscode.window.showInformationMessage("Twinny has no always-allowed file access to revoke.")
+    await vscode.window.showInformationMessage("Moriarty has no always-allowed file access to revoke.")
     return undefined
   }
   const items = grants.map((grant) => ({
@@ -78,7 +78,7 @@ export const pickAlwaysGrantsToRevoke = async (grants: AccessGrant[]): Promise<A
     grant
   }))
   const picked = await vscode.window.showQuickPick(items, {
-    title: "Twinny: revoke always-allowed file access",
+    title: "Moriarty: revoke always-allowed file access",
     placeHolder: "Select the access to revoke",
     canPickMany: true,
     ignoreFocusOut: true

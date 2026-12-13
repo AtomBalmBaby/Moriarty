@@ -21,7 +21,7 @@ import { BUNDLED_PLUGINS, PluginHost, pluginsFileFor, PluginStore } from "../../
 import { buildRouteTable } from "../../gateway/routes"
 import { GatewayServer } from "../../gateway/server"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-oidc-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-oidc-test-"))
 
 const request = (target: string, method: string, token?: string, body?: unknown): Promise<{ status: number; body: Record<string, unknown>; text: string; headers: http.IncomingHttpHeaders }> =>
   new Promise((resolve, reject) => 
@@ -86,7 +86,7 @@ const fakeProvider = async () =>
       state.tokenRequests.push(form)
       if (form.get("code") !== "good-code") return json(400, { error: "invalid_grant", error_description: "bad code" })
       const now = Math.floor(Date.now() / 1000)
-      return json(200, { id_token: sign({ iss: state.issuer, aud: "twinny-client", exp: now + 300, iat: now, nonce: state.nextClaims.nonce ?? "?", ...state.nextClaims }), access_token: "at", token_type: "Bearer" })
+      return json(200, { id_token: sign({ iss: state.issuer, aud: "moriarty-client", exp: now + 300, iat: now, nonce: state.nextClaims.nonce ?? "?", ...state.nextClaims }), access_token: "at", token_type: "Bearer" })
     }
     json(404, {})
     return undefined
@@ -105,7 +105,7 @@ suite("OIDC plugin", function ()
   let admin: string
   let idp: Awaited<ReturnType<typeof fakeProvider>>
   let invites: InviteStore
-  const api = "/twinny/v1/admin/plugins/oidc/api"
+  const api = "/moriarty/v1/admin/plugins/oidc/api"
 
   suiteSetup(async () => 
 {
@@ -146,14 +146,14 @@ suite("OIDC plugin", function ()
 
   test("public routes exist only while the plugin is on; settings hold the secret and discovery is checked", async () => 
 {
-    const off = await request(`${url}/twinny/v1/plugins/oidc/start`, "GET")
+    const off = await request(`${url}/moriarty/v1/plugins/oidc/start`, "GET")
     assert.strictEqual(off.status, 409)
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/plugins/oidc/enable`, "POST", admin)).status, 200)
-    const notSetUp = await request(`${url}/twinny/v1/plugins/oidc/start`, "GET")
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/plugins/oidc/enable`, "POST", admin)).status, 200)
+    const notSetUp = await request(`${url}/moriarty/v1/plugins/oidc/start`, "GET")
     assert.strictEqual(notSetUp.status, 503)
     assert.match(notSetUp.text, /not set up SSO/)
 
-    const saved = await request(`${url}${api}/settings`, "PUT", admin, { issuer: idp.url, clientId: "twinny-client", clientSecret: "shh", allowedDomains: "example.com", adminEmails: "boss@example.com" })
+    const saved = await request(`${url}${api}/settings`, "PUT", admin, { issuer: idp.url, clientId: "moriarty-client", clientSecret: "shh", allowedDomains: "example.com", adminEmails: "boss@example.com" })
     assert.strictEqual(saved.status, 200, saved.text)
     assert.ok(!saved.text.includes("shh"))
     const settings = saved.body.settings as { clientSecretSet: boolean; allowedDomains: string[]; scopes: string }
@@ -166,19 +166,19 @@ suite("OIDC plugin", function ()
 
   test("start redirects with PKCE and a nonce; the callback verifies the id_token and mints a key through an invite", async () => 
 {
-    const started = await request(`${url}/twinny/v1/plugins/oidc/start`, "GET")
+    const started = await request(`${url}/moriarty/v1/plugins/oidc/start`, "GET")
     assert.strictEqual(started.status, 302)
     const location = new URL(String(started.headers.location))
     assert.strictEqual(location.origin + location.pathname, `${idp.url}/authorize`)
-    assert.strictEqual(location.searchParams.get("client_id"), "twinny-client")
-    assert.strictEqual(location.searchParams.get("redirect_uri"), "https://gateway.test:8765/twinny/v1/plugins/oidc/callback")
+    assert.strictEqual(location.searchParams.get("client_id"), "moriarty-client")
+    assert.strictEqual(location.searchParams.get("redirect_uri"), "https://gateway.test:8765/moriarty/v1/plugins/oidc/callback")
     assert.strictEqual(location.searchParams.get("code_challenge_method"), "S256")
     const state = location.searchParams.get("state") as string
     const nonce = location.searchParams.get("nonce") as string
     assert.ok(state && nonce)
 
     idp.state.nextClaims = { email: "Alice@Example.com", email_verified: true, nonce }
-    const back = await request(`${url}/twinny/v1/plugins/oidc/callback?code=good-code&state=${state}`, "GET")
+    const back = await request(`${url}/moriarty/v1/plugins/oidc/callback?code=good-code&state=${state}`, "GET")
     assert.strictEqual(back.status, 200, back.text)
     assert.match(back.headers["content-type"] ?? "", /text\/html/)
     assert.match(back.text, /Welcome, <b>alice@example.com<\/b>/)
@@ -197,7 +197,7 @@ suite("OIDC plugin", function ()
     assert.strictEqual(pending?.admin, undefined)
 
     // Opening the invite (what VS Code does) yields the key.
-    const joined = await request(`${url}/twinny/v1/join`, "POST", undefined, { code, machine: "laptop" })
+    const joined = await request(`${url}/moriarty/v1/join`, "POST", undefined, { code, machine: "laptop" })
     assert.strictEqual(joined.status, 201, joined.text)
     assert.strictEqual(joined.body.name, "alice@example.com")
     const overview = await request(`${url}${api}/`, "GET", admin)
@@ -209,10 +209,10 @@ suite("OIDC plugin", function ()
 {
     const go = async (claims: Record<string, unknown>, code = "good-code", useState?: string) => 
 {
-      const started = await request(`${url}/twinny/v1/plugins/oidc/start`, "GET")
+      const started = await request(`${url}/moriarty/v1/plugins/oidc/start`, "GET")
       const location = new URL(String(started.headers.location))
       idp.state.nextClaims = { ...claims, nonce: location.searchParams.get("nonce") }
-      return request(`${url}/twinny/v1/plugins/oidc/callback?code=${code}&state=${useState ?? location.searchParams.get("state")}`, "GET")
+      return request(`${url}/moriarty/v1/plugins/oidc/callback?code=${code}&state=${useState ?? location.searchParams.get("state")}`, "GET")
     }
     const boss = await go({ email: "boss@example.com", email_verified: true })
     assert.strictEqual(boss.status, 200)
@@ -230,10 +230,10 @@ suite("OIDC plugin", function ()
     assert.match(stale.text, /unknown or took longer/)
 
     // A token signed for another client is refused even with a good code and state.
-    const started = await request(`${url}/twinny/v1/plugins/oidc/start`, "GET")
+    const started = await request(`${url}/moriarty/v1/plugins/oidc/start`, "GET")
     const location = new URL(String(started.headers.location))
     idp.state.nextClaims = { email: "dan@example.com", email_verified: true, nonce: location.searchParams.get("nonce"), aud: "someone-else" }
-    const wrongAud = await request(`${url}/twinny/v1/plugins/oidc/callback?code=good-code&state=${location.searchParams.get("state")}`, "GET")
+    const wrongAud = await request(`${url}/moriarty/v1/plugins/oidc/callback?code=good-code&state=${location.searchParams.get("state")}`, "GET")
     assert.match(wrongAud.text, /for another client/)
     const overview = await request(`${url}${api}/`, "GET", admin)
     assert.ok((overview.body.signIns as Array<{ ok: boolean }>).filter((s) => !s.ok).length >= 5)

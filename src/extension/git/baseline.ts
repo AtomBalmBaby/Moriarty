@@ -107,7 +107,7 @@ export interface GitSessionCapture {
 }
 
 /** The digest of a repository with no index file yet, told apart from an index that holds nothing. */
-export const ABSENT_INDEX_DIGEST = createHash("sha256").update("twinny:git-index-absent").digest("hex")
+export const ABSENT_INDEX_DIGEST = createHash("sha256").update("moriarty:git-index-absent").digest("hex")
 
 /**
  * Content as the host measures it: sha256 over the text with line endings normalised. It is the same

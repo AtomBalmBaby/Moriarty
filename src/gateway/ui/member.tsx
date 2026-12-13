@@ -51,7 +51,7 @@ export const MemberApp = ({ apiKey, who, onSignOut }: MemberAppProps) =>
 {
     try 
 {
-      const answer = await api<{ plugins: PluginSummary[] }>("/twinny/v1/admin/plugins", apiKey)
+      const answer = await api<{ plugins: PluginSummary[] }>("/moriarty/v1/admin/plugins", apiKey)
       setPlugins(answer.plugins)
       setError(undefined)
     }
@@ -83,7 +83,7 @@ export const MemberApp = ({ apiKey, who, onSignOut }: MemberAppProps) =>
     <div className="app">
       <header className="top">
         <h1>
-          twinny<span>-server</span>
+          moriarty<span>-server</span>
         </h1>
         <span className="spacer" />
         <span className="who" title="Signed in with this developer key">

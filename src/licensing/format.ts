@@ -1,12 +1,12 @@
 /**
- * The Twinny licence token: what a paying team pastes into its gateway.
+ * The Moriarty licence token: what a paying team pastes into its gateway.
  *
  *   twl1.<base64url(claims JSON)>.<base64url(ed25519 signature)>
  *
  * The claims are public (org, seats, dates); the signature is what makes
  * them a licence. Verification needs only a trusted public key and
  * `node:crypto`, so this file ships inside the MIT gateway. Nothing here
- * can issue a token; the issuer lives in the private twinny-licence
+ * can issue a token; the issuer lives in the private moriarty-licence
  * repository.
  *
  * This module is deliberately free of imports from the rest of the
@@ -208,7 +208,7 @@ export const verifyLicenseToken = (token: string, trustedKeys: ReadonlyArray<str
       return { claims: decoded.claims, token: token.trim() }
     }
   }
-  throw new LicenseError("bad-signature", "The licence signature does not match; the token was altered or was not issued by Twinny.")
+  throw new LicenseError("bad-signature", "The licence signature does not match; the token was altered or was not issued by Moriarty.")
 }
 
 /** A token as it should be shown in logs: the id and org only, never the signature. */

@@ -43,7 +43,7 @@ export const api = async <T,>(path: string, key: string, init: { method?: string
 /** Trades a page link's code for the key that asked for it. The code is the credential, once. */
 export const openPageLink = async (code: string): Promise<{ key: string; name: string }> => 
 {
-  const response = await fetch("/twinny/v1/page-link/open", {
+  const response = await fetch("/moriarty/v1/page-link/open", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code })

@@ -32,7 +32,7 @@ export const useReasoningRounds = (replyText: () => string = () => "") =>
     setRounds(next)
   }, [])
 
-  useServerEvent(EVENT_NAME.twinnyOnReasoning, ({ round, text }) => 
+  useServerEvent(EVENT_NAME.moriartyOnReasoning, ({ round, text }) => 
 {
     const next = appendReasoning(roundsRef.current, round, text, Date.now(), () => ({
       at: replyText().length,

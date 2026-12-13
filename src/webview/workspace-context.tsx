@@ -15,7 +15,7 @@ import { emit } from "./messaging"
 import styles from "./styles/workspace-context.module.css"
 
 /** Whether the list is open is a preference, not per message. */
-const OPEN_KEY = "twinny.contextPanelOpen"
+const OPEN_KEY = "moriarty.contextPanelOpen"
 /** Lines of a chunk shown before "show all". */
 const PREVIEW_LINES = 4
 
@@ -71,7 +71,7 @@ const dedent = (lines: string[]): string[] =>
 }
 
 const openAt = (hit: WorkspaceNearMiss) =>
-  emit(EVENT_NAME.twinnyOpenFile, {
+  emit(EVENT_NAME.moriartyOpenFile, {
     path: hit.path,
     startLine: hit.startLine,
     endLine: hit.endLine
@@ -200,7 +200,7 @@ interface WorkspaceContextProps {
 }
 
 /**
- * The workspace search behind a reply, shown under the "twinny" label:
+ * The workspace search behind a reply, shown under the "moriarty" label:
  * a one-line summary that narrates the search while it runs, and behind
  * it the chunks the model was given, with the reranker's score for each,
  * a few lines of the code, and a click to open the file at that spot.

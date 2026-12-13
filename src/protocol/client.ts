@@ -7,7 +7,7 @@
 import { API_PROVIDERS } from "../common/constants"
 import { deadline } from "../common/deadline"
 import { getProviderOrigin } from "../common/provider-validation"
-import { TwinnyProvider } from "../common/types"
+import { MoriartyProvider } from "../common/types"
 import { InferenceError, toInferenceError } from "../extension/inference/errors"
 import {
   ChatChunk,
@@ -57,7 +57,7 @@ const CONNECT_TIMEOUT_MS = 60_000
 const MAX_ERROR_BODY = 400
 
 export interface RemoteEndpoint {
-  /** Origin plus any base path, e.g. `http://gpu-box:8765` or `https://ai.example/twinny`. */
+  /** Origin plus any base path, e.g. `http://gpu-box:8765` or `https://ai.example/moriarty`. */
   baseUrl: string
   token?: string
 }
@@ -65,7 +65,7 @@ export interface RemoteEndpoint {
 type Fetch = typeof fetch
 
 /** The endpoint a stored provider names; the token is whatever it carries. */
-export const endpointFromProvider = (config: TwinnyProvider): RemoteEndpoint => 
+export const endpointFromProvider = (config: MoriartyProvider): RemoteEndpoint => 
 {
   const origin = getProviderOrigin({
     ...config,
@@ -77,17 +77,17 @@ export const endpointFromProvider = (config: TwinnyProvider): RemoteEndpoint =>
 
 export class RemoteInferenceProvider implements InferenceProvider 
 {
-  public readonly id = API_PROVIDERS.TwinnyRemote
+  public readonly id = API_PROVIDERS.MoriartyRemote
 
   constructor(
     private readonly _endpoint: RemoteEndpoint,
     private readonly _fetch: Fetch = fetch,
-    /** The workspace the request is for, sent as `X-Twinny-Workspace` so routing rules can apply. */
+    /** The workspace the request is for, sent as `X-Moriarty-Workspace` so routing rules can apply. */
     private readonly _workspace: () => string | undefined = () => undefined
   ) 
 {}
 
-  public static fromProvider(config: TwinnyProvider, fetchImpl?: Fetch, workspace?: () => string | undefined) 
+  public static fromProvider(config: MoriartyProvider, fetchImpl?: Fetch, workspace?: () => string | undefined) 
 {
     return new RemoteInferenceProvider(endpointFromProvider(config), fetchImpl, workspace)
   }
@@ -275,7 +275,7 @@ export class RemoteInferenceProvider implements InferenceProvider
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       // This client holds its agent to the team's rules.
       [AGENT_RULES_HEADER]: "1",
-      ...(this._workspace() ? { "X-Twinny-Workspace": String(this._workspace()).slice(0, 200) } : {})
+      ...(this._workspace() ? { "X-Moriarty-Workspace": String(this._workspace()).slice(0, 200) } : {})
     }
   }
 
@@ -453,6 +453,6 @@ export class RemoteInferenceProvider implements InferenceProvider
  * come back as `InferenceError`s like everything else the client throws.
  */
 export const fetchRemoteIdentity = (
-  config: TwinnyProvider,
+  config: MoriartyProvider,
   options?: InferenceOptions
 ): Promise<RemoteIdentity> => RemoteInferenceProvider.fromProvider(config).whoami(options)

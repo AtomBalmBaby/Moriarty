@@ -26,7 +26,7 @@ export const Suggestions = ({ isDisabled }: { isDisabled?: boolean }) =>
 {
     if (isDisabled) return
 
-    emit(EVENT_NAME.twinnyClickSuggestion, message)
+    emit(EVENT_NAME.moriartyClickSuggestion, message)
   }
 
   const fixDeletedTemplates = (savedTemplates: string[]) => 

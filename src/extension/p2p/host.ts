@@ -2,7 +2,7 @@
  * This machine as a node: sharing its own Ollama with paired devices,
  * without leaving VS Code.
  *
- * Runs the same `TwinnyNode` the CLI does, with its identity in secret
+ * Runs the same `MoriartyNode` the CLI does, with its identity in secret
  * storage and its trusted peers in global state. Sharing is remembered per
  * machine (global state is not synced), so a workstation that was sharing
  * starts sharing again after a restart.
@@ -33,7 +33,7 @@ import { logger } from "../../common/logger"
 import { P2pHostStatus } from "../../common/messaging/protocol"
 import { DEFAULT_NODE_PORT } from "../../node/config"
 import { TrustStorage, TrustStore } from "../../node/peers"
-import { NODE_EVENT, TwinnyNode } from "../../node/server"
+import { NODE_EVENT, MoriartyNode } from "../../node/server"
 import { createSeed, keyPairFromSeed, toHex } from "../../p2p"
 import { WindowLock } from "../utils/window-lock"
 
@@ -49,7 +49,7 @@ const mementoTrustStorage = (state: Memento): TrustStorage => ({
 /** The Ollama this machine would share, from the same settings chat uses. */
 const localOllamaUrl = (): string => 
 {
-  const config = workspace.getConfiguration("twinny")
+  const config = workspace.getConfiguration("moriarty")
   const protocol = config.get<boolean>("ollamaUseTls") ? "https" : "http"
   const hostname = config.get<string>("ollamaHostname") || "localhost"
   const port = config.get<number>("ollamaApiPort") || 11434
@@ -61,7 +61,7 @@ const localOllamaUrl = (): string =>
 /** The UDP port to share on. Fixed so a firewall rule for it stays valid. */
 const configuredPort = (): number => 
 {
-  const port = workspace.getConfiguration("twinny").get<number>("p2pPort")
+  const port = workspace.getConfiguration("moriarty").get<number>("p2pPort")
   return Number.isInteger(port) && port! > 0 && port! < 65536 ? port! : DEFAULT_NODE_PORT
 }
 
@@ -70,7 +70,7 @@ export class P2pHost implements Disposable
   private readonly _trust: TrustStore
   private readonly _onDidChange = new EventEmitter<P2pHostStatus>()
   public readonly onDidChange: Event<P2pHostStatus> = this._onDidChange.event
-  private _node?: TwinnyNode
+  private _node?: MoriartyNode
   private _starting?: Promise<P2pHostStatus>
   private _peerId?: string
   private _pairingCode?: string
@@ -187,7 +187,7 @@ export class P2pHost implements Disposable
     try 
 {
       const seed = await this.loadSeed()
-      const node = new TwinnyNode({
+      const node = new MoriartyNode({
         seed,
         name: this.name,
         ollamaUrl: localOllamaUrl(),
@@ -341,7 +341,7 @@ export class P2pHost implements Disposable
     this.releaseLock()
   }
 
-  private listen(node: TwinnyNode) 
+  private listen(node: MoriartyNode) 
 {
     const log = (message: string) => logger.info(`p2p host: ${message}`)
     const refresh = () => this.changed()

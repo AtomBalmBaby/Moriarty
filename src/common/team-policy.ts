@@ -5,7 +5,7 @@
 import { API_PROVIDERS } from "./constants"
 import type { ProviderType } from "./provider-validation"
 import type { TeamAgentPolicy, TeamPolicy, TeamPolicyState } from "./team"
-import type { TwinnyProvider } from "./types"
+import type { MoriartyProvider } from "./types"
 
 const JOB_LABEL: Record<ProviderType, string> = {
   chat: "chat",
@@ -101,8 +101,8 @@ export const currentTeamState = (): TeamPolicyState | undefined => currentState
 const leaveHint = "To use your own settings, leave the team from the Providers tab."
 
 /** A provider entry made by Connect to team: the gateway kind under the `team-<group>-<type>` id. */
-export const isTeamProvider = (provider: TwinnyProvider): boolean =>
-  provider.provider === API_PROVIDERS.TwinnyRemote && /^team-[0-9a-f]+-(chat|intent|fim|embedding)$/.test(provider.id)
+export const isTeamProvider = (provider: MoriartyProvider): boolean =>
+  provider.provider === API_PROVIDERS.MoriartyRemote && /^team-[0-9a-f]+-(chat|intent|fim|embedding)$/.test(provider.id)
 
 /** The team's own entry for a job, by the id convention `team-<group>-<type>`. */
 export const teamProviderIdFor = (state: TeamPolicyState, type: ProviderType): string | undefined =>
@@ -115,7 +115,7 @@ export const teamProviderIdFor = (state: TeamPolicyState, type: ProviderType): s
 export const policyRefusal = (
   state: TeamPolicyState | undefined,
   action: "add" | "activate",
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   type?: ProviderType
 ): string | undefined => 
 {
@@ -123,7 +123,7 @@ export const policyRefusal = (
   if (provider.id && state.providerIds.includes(provider.id)) return undefined
   const { policy } = state
   const kind = provider.provider
-  if (policy.teamOnly && kind !== API_PROVIDERS.TwinnyRemote) 
+  if (policy.teamOnly && kind !== API_PROVIDERS.MoriartyRemote) 
 {
     return `Your team (${state.url}) does not allow ${kind} providers. Only the team gateway may be used. ${leaveHint}`
   }

@@ -1,15 +1,15 @@
 /**
- * `twinny-server backup …`: the Backups plugin from the shell, for a
+ * `moriarty-server backup …`: the Backups plugin from the shell, for a
  * restore (done with the server stopped) and for cron-driven copies.
  *
- *   twinny-server backup now                  [--config <file>]
- *   twinny-server backup list                 [--config <file>]
- *   twinny-server backup restore <archive>    [--config <file>] [--yes] [--passphrase-env NAME]
+ *   moriarty-server backup now                  [--config <file>]
+ *   moriarty-server backup list                 [--config <file>]
+ *   moriarty-server backup restore <archive>    [--config <file>] [--yes] [--passphrase-env NAME]
  *
  * <archive> is a file, or the name of an archive at the configured
  * destination (a directory or an S3 bucket, as set on the admin page).
  * The passphrase for an encrypted archive comes from the environment
- * variable named by --passphrase-env (default TWINNY_BACKUP_PASSPHRASE),
+ * variable named by --passphrase-env (default MORIARTY_BACKUP_PASSPHRASE),
  * else from the plugin's own settings when restoring on the same machine.
  */
 import fs from "node:fs"
@@ -36,12 +36,12 @@ import {
 } from "./config"
 import { EXIT_CODE } from "./serve"
 
-export const BACKUP_HELP = `Usage: twinny-server backup <command> [--config <file>]
+export const BACKUP_HELP = `Usage: moriarty-server backup <command> [--config <file>]
 
   now                        Make a backup at the configured destination, as the nightly run would.
   list                       Show the archives at the destination.
   restore <archive> --yes    Put an archive's files back. Stop the gateway first.
-    --passphrase-env NAME    Where the passphrase of an encrypted archive is (default TWINNY_BACKUP_PASSPHRASE).
+    --passphrase-env NAME    Where the passphrase of an encrypted archive is (default MORIARTY_BACKUP_PASSPHRASE).
 
 <archive> is a path to a file, or the name of one at the destination. The
 destination, retention and encryption are set on the admin page under
@@ -61,7 +61,7 @@ const takeOptions = (argv: string[]) =>
   const rest: string[] = []
   let configFile: string | undefined
   let yes = false
-  let passphraseEnv = "TWINNY_BACKUP_PASSPHRASE"
+  let passphraseEnv = "MORIARTY_BACKUP_PASSPHRASE"
   for (let i = 0; i < argv.length; i++) 
 {
     const arg = argv[i]
@@ -184,7 +184,7 @@ export const runBackup = async (argv: string[], io: BackupIo): Promise<number> =
         const passphrase = io.env[options.passphraseEnv] || settings.passphrase
         const opened = openArchive(data, passphrase)
         const plan = planRestore(opened, paths)
-        io.out(`Backup made ${opened.manifest.createdAt} on ${opened.manifest.host} by twinny-server ${opened.manifest.server}: ${plan.writes.length} files.`)
+        io.out(`Backup made ${opened.manifest.createdAt} on ${opened.manifest.host} by moriarty-server ${opened.manifest.server}: ${plan.writes.length} files.`)
         for (const write of plan.writes) io.out(`  ${write.exists ? "overwrite" : "create   "}  ${write.to}  (${size(write.size)})`)
         for (const skipped of plan.skipped) io.out(`  skip       ${skipped}${skipped.startsWith("config/") ? "  (pass --config to put the configuration back)" : ""}`)
         if (!options.yes) 
@@ -198,7 +198,7 @@ export const runBackup = async (argv: string[], io: BackupIo): Promise<number> =
         return EXIT_CODE.ok
       }
       default:
-        io.err(`Unknown backup command "${command}". Try: twinny-server backup --help`)
+        io.err(`Unknown backup command "${command}". Try: moriarty-server backup --help`)
         return EXIT_CODE.config
     }
   }

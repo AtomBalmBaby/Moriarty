@@ -9,7 +9,7 @@ import { logger } from "../../common/logger"
 import { editorEdits } from "../../extension/chat/tool-sinks"
 import { applyDocumentLineEdits } from "../../extension/edit/line-edit"
 import { GenerationTracker } from "../../extension/generations"
-import { TwinnyStatusBar } from "../../extension/status-bar"
+import { MoriartyStatusBar } from "../../extension/status-bar"
 import type { SourceEvent } from "../../extension/todos/dependency-index"
 import { projectTodoStorageOf } from "../../extension/todos/project-home"
 import { currentProjectTodoStorage } from "../../extension/todos/project-storage"
@@ -60,10 +60,10 @@ suite("Persistent workspace intelligence index", () =>
   setup(async function () 
 {
     this.timeout(30000)
-    root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-index-main-"))
-    secondRoot = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-index-secondary-"))
-    storage = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-index-storage-"))
-    const projectConfig = vscode.workspace.getConfiguration("twinny")
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-index-main-"))
+    secondRoot = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-index-secondary-"))
+    storage = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-index-storage-"))
+    const projectConfig = vscode.workspace.getConfiguration("moriarty")
     const inspectedProjectHome = projectConfig.inspect<string>("projectHome")
     originalProjectHome = inspectedProjectHome?.globalValue
     await projectConfig.update("projectHome", storage, vscode.ConfigurationTarget.Global)
@@ -77,7 +77,7 @@ suite("Persistent workspace intelligence index", () =>
     fs.writeFileSync(path.join(root, ".gitignore"), "private.ts\n")
     fs.writeFileSync(path.join(root, "private.ts"), "export const privateCredential = true\n")
     fs.writeFileSync(path.join(root, "large.txt"), "x".repeat(1_100_000))
-    fs.writeFileSync(path.join(storage, "twinny-state.sqlite"), "durable TODO database sentinel")
+    fs.writeFileSync(path.join(storage, "moriarty-state.sqlite"), "durable TODO database sentinel")
     originalFolders = (vscode.workspace.workspaceFolders ?? []).map((folder) => ({ uri: folder.uri, name: folder.name }))
     const repositoryRoot = vscode.Uri.file(path.resolve(__dirname, "../../.."))
     const changed = await updateWorkspaceFolders(
@@ -85,7 +85,7 @@ suite("Persistent workspace intelligence index", () =>
       originalFolders.length,
       { uri: vscode.Uri.file(root), name: "index-main" },
       { uri: vscode.Uri.file(secondRoot), name: "index-secondary" },
-      { uri: repositoryRoot, name: "twinny-repository" }
+      { uri: repositoryRoot, name: "moriarty-repository" }
     )
     assert.equal(changed, true)
   })
@@ -102,7 +102,7 @@ suite("Persistent workspace intelligence index", () =>
       await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor")
     }
     for (const folder of [root, secondRoot, storage]) fs.rmSync(folder, { recursive: true, force: true })
-    await vscode.workspace.getConfiguration("twinny").update("projectHome", originalProjectHome, vscode.ConfigurationTarget.Global)
+    await vscode.workspace.getConfiguration("moriarty").update("projectHome", originalProjectHome, vscode.ConfigurationTarget.Global)
   })
 
   // Disabled: VS Code test-host readiness and rename-hit timing are intermittent in this harness; repeated runs can miss a readiness or renamed-path result.
@@ -237,7 +237,7 @@ suite("Persistent workspace intelligence index", () =>
     await index.clearAndRebuild()
     assert.ok((await index.search({ query: "read_file_dirty", mode: "literal" }, root)).total > 0)
     assert.ok((await index.search({ query: "workspaceSearchAcceptanceMarker = 'after'", mode: "literal" }, root)).total > 0)
-    assert.equal(fs.readFileSync(path.join(storage, "twinny-state.sqlite"), "utf8"), "durable TODO database sentinel", "the index leaves unrelated files in its storage directory alone")
+    assert.equal(fs.readFileSync(path.join(storage, "moriarty-state.sqlite"), "utf8"), "durable TODO database sentinel", "the index leaves unrelated files in its storage directory alone")
 
     fs.mkdirSync(path.join(root, "test"), { recursive: true })
     fs.writeFileSync(path.join(root, "src", "extension", "tools", "registry.ts"), "export function read_file(path: string) { return path }\nexport const tools = [{ name: \"read_file\" }]\n")
@@ -271,7 +271,7 @@ suite("Persistent workspace intelligence index", () =>
 {}
     }
     const generations = new GenerationTracker()
-    const statusBar = new TwinnyStatusBar(item, { globalState }, generations, index)
+    const statusBar = new MoriartyStatusBar(item, { globalState }, generations, index)
     const tooltip = () => typeof item.tooltip === "string" ? item.tooltip : item.tooltip?.value ?? ""
     try 
 {
@@ -343,17 +343,17 @@ suite("Persistent workspace intelligence index", () =>
     assert.equal(refused.ok, false, "the storage folder is outside every one of the three")
     assert.match(refused.message, /outside the workspace/)
 
-    const previous = vscode.workspace.getConfiguration("twinny").get<string[]>("chatToolsAllowedPaths", [])
+    const previous = vscode.workspace.getConfiguration("moriarty").get<string[]>("chatToolsAllowedPaths", [])
     try 
 {
-      await vscode.workspace.getConfiguration("twinny").update("chatToolsAllowedPaths", [storage], vscode.ConfigurationTarget.Global)
+      await vscode.workspace.getConfiguration("moriarty").update("chatToolsAllowedPaths", [storage], vscode.ConfigurationTarget.Global)
       const created = await apply.create(target, "export const x = 1\n")
       assert.ok(created.ok, created.message)
       assert.equal(fs.readFileSync(target, "utf8"), "export const x = 1\n")
     }
  finally 
 {
-      await vscode.workspace.getConfiguration("twinny").update("chatToolsAllowedPaths", previous, vscode.ConfigurationTarget.Global)
+      await vscode.workspace.getConfiguration("moriarty").update("chatToolsAllowedPaths", previous, vscode.ConfigurationTarget.Global)
     }
   })
 
@@ -407,11 +407,11 @@ suite("Persistent workspace intelligence index", () =>
       repository.close()
     }
   })
-  test("WorkspaceIndex routine diagnostics require twinny.debug.workspaceindex", async function () 
+  test("WorkspaceIndex routine diagnostics require moriarty.debug.workspaceindex", async function () 
 {
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
-    const config = vscode.workspace.getConfiguration("twinny")
+    const config = vscode.workspace.getConfiguration("moriarty")
     const previous = config.get<boolean>("debug.workspaceindex", false)
     const debug = logger.debug
     const messages: string[] = []
@@ -577,7 +577,7 @@ suite("Persistent workspace intelligence index", () =>
 {
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
-    const config = vscode.workspace.getConfiguration("twinny")
+    const config = vscode.workspace.getConfiguration("moriarty")
     const previousAuto = config.get<boolean>("indexing.auto", true)
     // The watchers are turned off for this test so the only row for the extra file is the one refresh writes.
     try 
@@ -611,7 +611,7 @@ suite("Persistent workspace intelligence index", () =>
     this.timeout(120000)
     index = new WorkspaceIntelligenceIndex(path.join(storage, "project.sqlite"))
     assert.deepEqual(await index.refresh([{ path: path.join(storage, "outside.ts"), kind: "write" }]), { status: "skipped", reason: "outside the indexed workspace folders" })
-    const config = vscode.workspace.getConfiguration("twinny")
+    const config = vscode.workspace.getConfiguration("moriarty")
     const previous = config.get<boolean>("indexing.enabled", true)
     try 
 {
@@ -854,7 +854,7 @@ suite("Persistent workspace intelligence index", () =>
   test("a move through the real index offers the new path as a relocation candidate while the recorded reference keeps its own", async function () 
 {
     this.timeout(120000)
-    const databasePath = path.join(root, ".twinny", "project.sqlite")
+    const databasePath = path.join(root, ".moriarty", "project.sqlite")
     index = new WorkspaceIntelligenceIndex(databasePath)
     const content = "export const stageTenMovedMarker = 1\n"
     const from = "src/stage-ten-move.ts"
@@ -878,7 +878,7 @@ suite("Persistent workspace intelligence index", () =>
   test("a rename reaches the dependency index with its link, and the index reports the new path through onDidRenameFiles", async function () 
 {
     this.timeout(120000)
-    const databasePath = path.join(root, ".twinny", "project.sqlite")
+    const databasePath = path.join(root, ".moriarty", "project.sqlite")
     const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
     const scope = { projectFingerprint: PROJECT_FINGERPRINT, conversationId: "stage-four-rename", writer: "stage-four-rename" }
     const events: SourceEvent[] = []
@@ -955,7 +955,7 @@ suite("Persistent workspace intelligence index", () =>
     assert.notEqual(home, toPosixPath(secondRoot), "so the second root is another root")
     const before = (await index.search({ query: "other.ts", mode: "path" }, secondRoot)).results[0]
     assert.ok(before && before.path.startsWith("/"), JSON.stringify(before))
-    const config = vscode.workspace.getConfiguration("twinny")
+    const config = vscode.workspace.getConfiguration("moriarty")
     const previousAuto = config.get<boolean>("indexing.auto", true)
     try 
 {

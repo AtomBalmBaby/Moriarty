@@ -25,7 +25,7 @@ import {
 } from "../../gateway/signin"
 import { RemoteInferenceProvider } from "../../protocol/client"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-signin-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-signin-test-"))
 
 suite("Sign-in requests", () => 
 {
@@ -213,9 +213,9 @@ suite("Gateway sign-in (in process)", function ()
     assert.deepStrictEqual(await client.pollSignIn(started.deviceCode), { status: "slow-down" })
 
     // Only admins see or act on requests.
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/signin`, "GET", developer)).status, 403)
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/signin`, "GET", undefined)).status, 401)
-    const listed = await request(`${url}/twinny/v1/admin/signin`, "GET", admin)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/signin`, "GET", developer)).status, 403)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/signin`, "GET", undefined)).status, 401)
+    const listed = await request(`${url}/moriarty/v1/admin/signin`, "GET", admin)
     assert.strictEqual(listed.status, 200)
     const rows = listed.body.requests as Array<Record<string, unknown>>
     assert.strictEqual(rows.length, 1)
@@ -224,10 +224,10 @@ suite("Gateway sign-in (in process)", function ()
     assert.strictEqual(rows[0].machine, "alice-laptop")
     assert.ok(!JSON.stringify(listed.body).includes(started.deviceCode))
 
-    const noName = await request(`${url}/twinny/v1/admin/signin/${started.userCode}/approve`, "POST", admin, { name: "" })
+    const noName = await request(`${url}/moriarty/v1/admin/signin/${started.userCode}/approve`, "POST", admin, { name: "" })
     assert.strictEqual(noName.status, 400)
     assert.match(message(noName), /Give the key a name/)
-    const approved = await request(`${url}/twinny/v1/admin/signin/${started.userCode.toLowerCase()}/approve`, "POST", admin, { name: "alice" })
+    const approved = await request(`${url}/moriarty/v1/admin/signin/${started.userCode.toLowerCase()}/approve`, "POST", admin, { name: "alice" })
     assert.strictEqual(approved.status, 201, JSON.stringify(approved.body))
     assert.strictEqual(approved.body.name, "alice")
     assert.ok(keys.active().some((k) => k.name === "alice"))
@@ -240,7 +240,7 @@ suite("Gateway sign-in (in process)", function ()
     assert.match(collected.key, /^tsk_[0-9a-f]{8}_[0-9a-f]{64}$/)
     assert.deepStrictEqual(await client.pollSignIn(started.deviceCode), { status: "expired" })
 
-    const whoami = await request(`${url}/twinny/v1/whoami`, "GET", collected.key)
+    const whoami = await request(`${url}/moriarty/v1/whoami`, "GET", collected.key)
     assert.strictEqual(whoami.status, 200)
     assert.strictEqual(whoami.body.key, "alice")
     assert.strictEqual(whoami.body.admin, undefined)
@@ -253,12 +253,12 @@ suite("Gateway sign-in (in process)", function ()
     assert.ok(before, "alice was made by the previous test")
 
     const again = await client.startSignIn({ name: "alice", machine: "alice-new-laptop" })
-    const clash = await request(`${url}/twinny/v1/admin/signin/${again.userCode}/approve`, "POST", admin, { name: "alice" })
+    const clash = await request(`${url}/moriarty/v1/admin/signin/${again.userCode}/approve`, "POST", admin, { name: "alice" })
     assert.strictEqual(clash.status, 400)
     assert.match(message(clash), /already exists.*replace/)
     assert.strictEqual(keys.active().filter((k) => k.name === "alice").length, 1, "nothing changed")
 
-    const self = await request(`${url}/twinny/v1/admin/signin/${again.userCode}/approve`, "POST", admin, { name: "operator", replace: true })
+    const self = await request(`${url}/moriarty/v1/admin/signin/${again.userCode}/approve`, "POST", admin, { name: "operator", replace: true })
     assert.strictEqual(self.status, 400)
     assert.match(message(self), /signed in with/)
     assert.ok(keys.active().some((k) => k.name === "operator"), "an admin cannot replace their own key by accident")
@@ -269,7 +269,7 @@ suite("Gateway sign-in (in process)", function ()
     try 
 {
       assert.strictEqual(keys.active().length, 5)
-      const replaced = await request(`${url}/twinny/v1/admin/signin/${again.userCode}/approve`, "POST", admin, { name: "alice", replace: true })
+      const replaced = await request(`${url}/moriarty/v1/admin/signin/${again.userCode}/approve`, "POST", admin, { name: "alice", replace: true })
       assert.strictEqual(replaced.status, 201, JSON.stringify(replaced.body))
       assert.strictEqual(replaced.body.replaced, before.id)
       const after = keys.active().filter((k) => k.name === "alice")
@@ -282,7 +282,7 @@ suite("Gateway sign-in (in process)", function ()
       const collected = await client.pollSignIn(again.deviceCode)
       assert.strictEqual(collected.status, "approved")
       if (collected.status !== "approved") return
-      assert.strictEqual((await request(`${url}/twinny/v1/whoami`, "GET", collected.key)).status, 200)
+      assert.strictEqual((await request(`${url}/moriarty/v1/whoami`, "GET", collected.key)).status, 200)
     }
  finally 
 {
@@ -295,22 +295,22 @@ suite("Gateway sign-in (in process)", function ()
 {
     const client = new RemoteInferenceProvider({ baseUrl: url })
     const started = await client.startSignIn({})
-    const denied = await request(`${url}/twinny/v1/admin/signin/${started.userCode}/deny`, "POST", admin)
+    const denied = await request(`${url}/moriarty/v1/admin/signin/${started.userCode}/deny`, "POST", admin)
     assert.strictEqual(denied.status, 200)
     assert.deepStrictEqual(await client.pollSignIn(started.deviceCode), { status: "denied" })
 
-    const unknown = await request(`${url}/twinny/v1/admin/signin/BCDF-2345/approve`, "POST", admin, { name: "x" })
+    const unknown = await request(`${url}/moriarty/v1/admin/signin/BCDF-2345/approve`, "POST", admin, { name: "x" })
     assert.strictEqual(unknown.status, 400)
     assert.match(message(unknown), /No sign-in request is waiting/)
-    assert.strictEqual((await request(`${url}/twinny/v1/admin/signin/1234-ABCD/approve`, "POST", admin, { name: "x" })).status, 400)
-    assert.strictEqual((await request(`${url}/twinny/v1/signin`, "GET", undefined)).status, 405)
-    assert.strictEqual((await request(`${url}/twinny/v1/signin/poll`, "POST", undefined, { deviceCode: "zzz" })).status, 200)
+    assert.strictEqual((await request(`${url}/moriarty/v1/admin/signin/1234-ABCD/approve`, "POST", admin, { name: "x" })).status, 400)
+    assert.strictEqual((await request(`${url}/moriarty/v1/signin`, "GET", undefined)).status, 405)
+    assert.strictEqual((await request(`${url}/moriarty/v1/signin/poll`, "POST", undefined, { deviceCode: "zzz" })).status, 200)
 
     // Fill the free plan: 2 keys exist plus alice = 3; two more, then approval has no seat.
     keys.create("d4")
     keys.create("d5")
     const waiting = await client.startSignIn({ name: "frank" })
-    const full = await request(`${url}/twinny/v1/admin/signin/${waiting.userCode}/approve`, "POST", admin, { name: "frank" })
+    const full = await request(`${url}/moriarty/v1/admin/signin/${waiting.userCode}/approve`, "POST", admin, { name: "frank" })
     assert.strictEqual(full.status, 409)
     assert.match(message(full), /free plan allows 5/)
     clock += SIGNIN_POLL_INTERVAL_S * 1000
@@ -323,7 +323,7 @@ suite("Gateway sign-in (in process)", function ()
     // The in-process server is reached over loopback, exactly like a gateway
     // behind nginx or Caddy on the same machine: X-Forwarded-For is believed.
     const from = (address: string) =>
-      request(`${url}/twinny/v1/signin`, "POST", undefined, { name: "proxied" }, { "X-Forwarded-For": address })
+      request(`${url}/moriarty/v1/signin`, "POST", undefined, { name: "proxied" }, { "X-Forwarded-For": address })
     for (let i = 0; i < MAX_PENDING_PER_ADDRESS; i++) 
 {
       assert.strictEqual((await from("10.9.0.1")).status, 201)

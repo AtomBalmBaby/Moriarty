@@ -4,7 +4,7 @@ import * as vscode from "vscode"
 
 import { EXTENSION_CONTEXT_NAME } from "../../common/constants"
 import { logger } from "../../common/logger"
-import { ChatCompletionMessage, TwinnyProvider } from "../../common/types"
+import { ChatCompletionMessage, MoriartyProvider } from "../../common/types"
 import { GenerationRun, GenerationTracker } from "../generations"
 import { isCancelled, resolveInferenceProvider } from "../inference"
 import { Base } from "../providers/base"
@@ -110,11 +110,11 @@ const removedLines = (document: vscode.TextDocument, lines: vscode.Range): vscod
   return lines
 }
 
-/** The folders `twinny.chatToolsAllowedPaths` grants. The setting is machine scope, so only the user's own settings can hold it; nothing reads it per folder. */
+/** The folders `moriarty.chatToolsAllowedPaths` grants. The setting is machine scope, so only the user's own settings can hold it; nothing reads it per folder. */
 const allowedChatPaths = (): string[] =>
-  normalizeAuthorizedRoots(vscode.workspace.getConfiguration("twinny").get<string[]>("chatToolsAllowedPaths", []))
+  normalizeAuthorizedRoots(vscode.workspace.getConfiguration("moriarty").get<string[]>("chatToolsAllowedPaths", []))
 
-/** Whether `twinny.chatToolsAllowedPaths` grants this path right now; read on each use, as the edit service does. */
+/** Whether `moriarty.chatToolsAllowedPaths` grants this path right now; read on each use, as the edit service does. */
 export const preauthorizedNow = (absolute: string): boolean =>
   authorizedRootOf(path.resolve(absolute), allowedChatPaths()) !== undefined
 
@@ -158,8 +158,8 @@ interface Generation {
 
 const mac = process.platform === "darwin"
 const REVIEW_HINT = mac
-  ? "Twinny: review the edit — ⌘⇧↩ accepts, ⌘⇧⌫ rejects"
-  : "Twinny: review the edit — Ctrl+Shift+Enter accepts, Ctrl+Shift+Backspace rejects"
+  ? "Moriarty: review the edit — ⌘⇧↩ accepts, ⌘⇧⌫ rejects"
+  : "Moriarty: review the edit — Ctrl+Shift+Enter accepts, Ctrl+Shift+Backspace rejects"
 
 /**
  * Rewrites a region of the active editor to an instruction, as a diff the
@@ -233,7 +233,7 @@ export class InlineEditService extends Base
     if (this.running) 
 {
       vscode.window.showInformationMessage(
-        "Twinny is already editing; stop it first (Ctrl+Shift+/)."
+        "Moriarty is already editing; stop it first (Ctrl+Shift+/)."
       )
       return
     }
@@ -256,7 +256,7 @@ export class InlineEditService extends Base
     const editor = await this.resolveEditor(args?.uri)
     if (!editor) 
 {
-      vscode.window.showInformationMessage("Open a file to edit with Twinny.")
+      vscode.window.showInformationMessage("Open a file to edit with Moriarty.")
       return
     }
 
@@ -285,7 +285,7 @@ export class InlineEditService extends Base
     if (this.running || this._pending) 
 {
       vscode.window.showInformationMessage(
-        "Twinny has an edit in progress. Accept or reject it first."
+        "Moriarty has an edit in progress. Accept or reject it first."
       )
       return
     }
@@ -338,7 +338,7 @@ export class InlineEditService extends Base
     const layout = layoutDiff(document.getText(range), text)
     if (!layout.removed.length && !layout.added.length) 
 {
-      vscode.window.setStatusBarMessage("Twinny: the file already has that code", 4000)
+      vscode.window.setStatusBarMessage("Moriarty: the file already has that code", 4000)
       return
     }
     this._pending = region
@@ -382,16 +382,16 @@ export class InlineEditService extends Base
     if ("lineEdits" in proposal) 
 {
       if (mode !== "apply") return { ok: false, message: "Line edits require approval before application.", error: lineEditFailure("permission_denied", "Line edits require approval before application.") }
-      const visibility = proposal.visibility ?? vscode.workspace.getConfiguration("twinny").get<EditorVisibility>("chatToolsEditorVisibility", "background")
+      const visibility = proposal.visibility ?? vscode.workspace.getConfiguration("moriarty").get<EditorVisibility>("chatToolsEditorVisibility", "background")
       return applyDocumentLineEdits(proposal.file, proposal.lineEdits, { save: proposal.save !== false, visibility })
     }
-    if (mode === "review" && vscode.workspace.getConfiguration("twinny").get<EditorVisibility>("chatToolsEditorVisibility", "background") === "background") 
+    if (mode === "review" && vscode.workspace.getConfiguration("moriarty").get<EditorVisibility>("chatToolsEditorVisibility", "background") === "background") 
 {
       return {
         ok: false,
         pending: false,
         message: "Review mode is incompatible with background editor visibility. No file was opened or changed.",
-        error: lineEditFailure("permission_denied", "Review mode requires twinny.chatToolsEditorVisibility to be visible.")
+        error: lineEditFailure("permission_denied", "Review mode requires moriarty.chatToolsEditorVisibility to be visible.")
       }
     }
     const document = await vscode.workspace.openTextDocument(uri)
@@ -413,8 +413,8 @@ export class InlineEditService extends Base
     if (mode === "apply") 
 {
       const editVisibility = "visibility" in proposal
-        ? proposal.visibility ?? vscode.workspace.getConfiguration("twinny").get<EditorVisibility>("chatToolsEditorVisibility", "background")
-        : vscode.workspace.getConfiguration("twinny").get<EditorVisibility>("chatToolsEditorVisibility", "background")
+        ? proposal.visibility ?? vscode.workspace.getConfiguration("moriarty").get<EditorVisibility>("chatToolsEditorVisibility", "background")
+        : vscode.workspace.getConfiguration("moriarty").get<EditorVisibility>("chatToolsEditorVisibility", "background")
       const edit = new vscode.WorkspaceEdit()
       edit.replace(uri, proposal.text === "" ? removedLines(document, range) : range, proposal.text)
       if (!(await vscode.workspace.applyEdit(edit))) 
@@ -442,7 +442,7 @@ export class InlineEditService extends Base
       }
     }
 
-    const reviewVisibility = vscode.workspace.getConfiguration("twinny").get<EditorVisibility>("chatToolsEditorVisibility", "background")
+    const reviewVisibility = vscode.workspace.getConfiguration("moriarty").get<EditorVisibility>("chatToolsEditorVisibility", "background")
     const editor = await revealEditor(document, reviewVisibility)
     const region = new DiffRegion(editor, range)
     this._pending = region
@@ -473,7 +473,7 @@ export class InlineEditService extends Base
     invocationId?: string
   ): Promise<ChatEditOutcome> 
 {
-    const visibility = vscode.workspace.getConfiguration("twinny").get<EditorVisibility>("chatToolsEditorVisibility", "background")
+    const visibility = vscode.workspace.getConfiguration("moriarty").get<EditorVisibility>("chatToolsEditorVisibility", "background")
     nativeEditDebugSnapshot("native_create_enter", file, { mode, existing: fs.existsSync(file), length: content.length }, visibility)
     if (mode === "review" && visibility === "background") 
 {
@@ -481,7 +481,7 @@ export class InlineEditService extends Base
         ok: false,
         pending: false,
         message: "Review mode is incompatible with background editor visibility. No file was opened or changed. Use visible visibility for review operations.",
-        error: lineEditFailure("permission_denied", "Review mode requires twinny.chatToolsEditorVisibility to be visible.")
+        error: lineEditFailure("permission_denied", "Review mode requires moriarty.chatToolsEditorVisibility to be visible.")
       }
     }
     if (invocationId) 
@@ -867,7 +867,7 @@ export class InlineEditService extends Base
     if (this.running || this._pending) 
 {
       vscode.window.showInformationMessage(
-        "Twinny has an edit in progress. Accept or reject it first."
+        "Moriarty has an edit in progress. Accept or reject it first."
       )
       return
     }
@@ -970,7 +970,7 @@ export class InlineEditService extends Base
 {
       this.clearPending()
       vscode.window.showWarningMessage(
-        "Twinny could not tidy up the edit; use Undo (Ctrl+Z) to revert it."
+        "Moriarty could not tidy up the edit; use Undo (Ctrl+Z) to revert it."
       )
       return
     }
@@ -986,23 +986,23 @@ export class InlineEditService extends Base
       this._emitter.fire()
     }
     vscode.window.setStatusBarMessage(
-      `Twinny: ${what} ${verdict === "accept" ? "accepted" : "rejected"}`,
+      `Moriarty: ${what} ${verdict === "accept" ? "accepted" : "rejected"}`,
       3000
     )
   }
 
-  private async requireProvider(): Promise<TwinnyProvider | undefined> 
+  private async requireProvider(): Promise<MoriartyProvider | undefined> 
 {
     const provider = this.getProvider()
     if (provider) return provider
     const choice = await vscode.window.showWarningMessage(
-      "Twinny has no chat provider configured.",
+      "Moriarty has no chat provider configured.",
       "Manage providers"
     )
     if (choice) 
 {
-      await vscode.commands.executeCommand("twinny.sidebar.focus")
-      await vscode.commands.executeCommand("twinny.manageProviders")
+      await vscode.commands.executeCommand("moriarty.sidebar.focus")
+      await vscode.commands.executeCommand("moriarty.manageProviders")
     }
     return undefined
   }
@@ -1137,14 +1137,14 @@ export class InlineEditService extends Base
     const value = await vscode.window.showInputBox(
       refine
         ? {
-            title: `Twinny: refine the edit in ${file}`,
+            title: `Moriarty: refine the edit in ${file}`,
             prompt:
               "Describe how to change the proposed code. Enter to preview, Escape to keep it as is.",
             placeHolder: "e.g. shorter, keep the original names, add a comment",
             ignoreFocusOut: true
           }
         : {
-            title: `Twinny: edit ${what} of ${file}`,
+            title: `Moriarty: edit ${what} of ${file}`,
             prompt: "Describe the change. Enter to preview it, Escape to cancel.",
             placeHolder:
               "e.g. add error handling, convert to async/await, rename x to count",
@@ -1163,7 +1163,7 @@ export class InlineEditService extends Base
     editor: vscode.TextEditor,
     region: DiffRegion,
     instruction: string,
-    provider: TwinnyProvider
+    provider: MoriartyProvider
   ) 
 {
     const document = editor.document
@@ -1217,7 +1217,7 @@ export class InlineEditService extends Base
    * a diff against what the region shows now, then hand it over for a
    * verdict. Nothing changes if the model has nothing to add.
    */
-  private async generate(provider: TwinnyProvider, generation: Generation) 
+  private async generate(provider: MoriartyProvider, generation: Generation) 
 {
     const { region, messages, what } = generation
     const { baseline, proposed } = region.sides()
@@ -1261,7 +1261,7 @@ export class InlineEditService extends Base
 {
         this.clearPending()
         vscode.window.showWarningMessage(
-          `Twinny stopped: the file changed under the ${what}. Undo (Ctrl+Z) reverts it.`
+          `Moriarty stopped: the file changed under the ${what}. Undo (Ctrl+Z) reverts it.`
         )
         return
       }
@@ -1269,7 +1269,7 @@ export class InlineEditService extends Base
       if (run.signal.aborted) 
 {
         await this.rewind(region, snapshot)
-        vscode.window.setStatusBarMessage(`Twinny: ${what} cancelled`, 3000)
+        vscode.window.setStatusBarMessage(`Moriarty: ${what} cancelled`, 3000)
         return
       }
 
@@ -1280,7 +1280,7 @@ export class InlineEditService extends Base
       if (final === proposed) 
 {
         await this.rewind(region, snapshot)
-        vscode.window.setStatusBarMessage(`Twinny: ${nothing}`, 4000)
+        vscode.window.setStatusBarMessage(`Moriarty: ${nothing}`, 4000)
         return
       }
       const layout = layoutDiff(baseline, final)
@@ -1288,7 +1288,7 @@ export class InlineEditService extends Base
       if (region.done) 
 {
         this.clearPending()
-        vscode.window.setStatusBarMessage(`Twinny: ${nothing}`, 4000)
+        vscode.window.setStatusBarMessage(`Moriarty: ${nothing}`, 4000)
         return
       }
       this.end()
@@ -1302,7 +1302,7 @@ export class InlineEditService extends Base
 {
         logger.error(error instanceof Error ? error : String(error))
         vscode.window.showErrorMessage(
-          `Twinny could not write the ${what}: ${describeProviderErrorPlain(error, provider)}`
+          `Moriarty could not write the ${what}: ${describeProviderErrorPlain(error, provider)}`
         )
       }
     }
@@ -1318,7 +1318,7 @@ export class InlineEditService extends Base
     this.decorate()
     void vscode.commands.executeCommand(
       "setContext",
-      EXTENSION_CONTEXT_NAME.twinnyInlineEditPending,
+      EXTENSION_CONTEXT_NAME.moriartyInlineEditPending,
       true
     )
     this._emitter.fire()
@@ -1385,7 +1385,7 @@ export class InlineEditService extends Base
     if (!undo) 
 {
       vscode.window.setStatusBarMessage(
-        "Twinny: the file changed under the pending edit; Undo (Ctrl+Z) reverts it.",
+        "Moriarty: the file changed under the pending edit; Undo (Ctrl+Z) reverts it.",
         6000
       )
     }
@@ -1397,7 +1397,7 @@ export class InlineEditService extends Base
     this.decorate()
     void vscode.commands.executeCommand(
       "setContext",
-      EXTENSION_CONTEXT_NAME.twinnyInlineEditPending,
+      EXTENSION_CONTEXT_NAME.moriartyInlineEditPending,
       false
     )
     this._emitter.fire()

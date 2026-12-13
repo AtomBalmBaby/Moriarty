@@ -1,5 +1,5 @@
 /**
- * The project's own evidence storage policy, read from `<projectHome>/.twinny/config.json` next to
+ * The project's own evidence storage policy, read from `<projectHome>/.moriarty/config.json` next to
  * `project.sqlite`. This file is the single source of truth for quotas and eviction: the
  * `storage_policy` table row is only an audit snapshot of what was in force for a write, never a
  * setting of its own, and nothing here writes or resets a user's configuration.

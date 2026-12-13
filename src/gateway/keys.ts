@@ -60,7 +60,7 @@ const parseKeysFile = (text: string, file: string): KeysFile =>
   }
   if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.keys)) 
 {
-    throw new Error(`${file} is not a twinny-server keys file.`)
+    throw new Error(`${file} is not a moriarty-server keys file.`)
   }
   const keys: KeyRecord[] = []
   for (const entry of parsed.keys) 

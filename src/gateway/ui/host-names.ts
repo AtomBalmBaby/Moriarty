@@ -5,7 +5,7 @@
  */
 import { GITHUB_LOGIN_PATTERN } from "../../protocol/types"
 
-const KEY = "twinny-server.host-names"
+const KEY = "moriarty-server.host-names"
 
 type Hosts = { github?: string }
 

@@ -1,5 +1,5 @@
 /**
- * `twinny-server quickstart`: a gateway with an admin in one command.
+ * `moriarty-server quickstart`: a gateway with an admin in one command.
  *
  *   quickstart [--fresh] [--admin <name>] [--config <file>]
  *
@@ -37,7 +37,7 @@ import { codeForConfigError, EXIT_CODE, runServe, ServeIo } from "./serve"
 import { Choice, Tui, TuiCancelled } from "./tui"
 import { SERVER_VERSION } from "./version"
 
-export const QUICKSTART_HELP = `Usage: twinny-server quickstart [options]
+export const QUICKSTART_HELP = `Usage: moriarty-server quickstart [options]
 
 Starts a gateway with an admin key in one go:
 
@@ -64,7 +64,7 @@ The key is shown once. Open the admin page with it, then approve sign-in
 requests from VS Code (Providers → Connect to team) or make keys under People.
 `
 
-export const RESET_HELP = `Usage: twinny-server reset --yes [--config <file>] [--all]
+export const RESET_HELP = `Usage: moriarty-server reset --yes [--config <file>] [--all]
 
 Removes what the gateway keeps on disk: the keys file, the licence, usage
 records and recordings. Without --yes it only lists what would go.
@@ -76,7 +76,7 @@ records and recordings. Without --yes it only lists what would go.
   -h, --help            Show this help
 
 Stop a running gateway first. Every key stops working; developers need a
-new one. For a new gateway in one command, see: twinny-server quickstart --fresh
+new one. For a new gateway in one command, see: moriarty-server quickstart --fresh
 `
 
 interface GatewayFiles {
@@ -190,7 +190,7 @@ export const runReset = (argv: string[], io: AdminIo, cwd = process.cwd()): numb
  else if (arg.startsWith("--config=")) configFile = arg.slice("--config=".length)
     else 
 {
-      io.err(`Unknown option ${arg}. Try: twinny-server reset --help`)
+      io.err(`Unknown option ${arg}. Try: moriarty-server reset --help`)
       return EXIT_CODE.config
     }
   }
@@ -286,7 +286,7 @@ const parseQuickstartArgs = (argv: string[], cwd: string): QuickstartArgs | "hel
           configFile = arg.slice("--config=".length)
           break
         }
-        throw new Error(`Unknown option ${arg}. Try: twinny-server quickstart --help`)
+        throw new Error(`Unknown option ${arg}. Try: moriarty-server quickstart --help`)
     }
   }
   if (admin !== undefined && !KEY_NAME_PATTERN.test(admin)) 
@@ -410,7 +410,7 @@ export const runQuickstart = async (argv: string[], io: ServeIo, cwd = process.c
 
   try 
 {
-    tui.title(`twinny-server ${SERVER_VERSION}`, "quickstart")
+    tui.title(`moriarty-server ${SERVER_VERSION}`, "quickstart")
     if (args.fresh) wipe(filesFor(args.configFile), true, io)
 
     if (fs.existsSync(args.configFile)) 

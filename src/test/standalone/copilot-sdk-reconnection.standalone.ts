@@ -12,7 +12,7 @@ import * as assert from "node:assert"
 import { test } from "node:test"
 
 import { formatInferenceProgressStatus, liveOperationStatusFromInference } from "../../common/inference-progress"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import {
   CopilotSdkInferenceProvider
 } from "../../extension/inference/adapters/copilot-sdk"
@@ -35,8 +35,8 @@ import { describeProviderError } from "../../extension/providers/errors"
 const TRANSPORT =
   "WebSocket receive failed: WebSocket protocol error: Connection reset without closing handshake [ECONNRESET]"
 
-const provider = (kind: string, extra: Partial<TwinnyProvider> = {}): TwinnyProvider =>
-  ({ id: kind, label: kind, provider: kind, type: "chat", modelName: "m", ...extra }) as TwinnyProvider
+const provider = (kind: string, extra: Partial<MoriartyProvider> = {}): MoriartyProvider =>
+  ({ id: kind, label: kind, provider: kind, type: "chat", modelName: "m", ...extra }) as MoriartyProvider
 
 const tool = { name: "create_file", description: "write", parameters: { type: "object" } }
 

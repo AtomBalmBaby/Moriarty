@@ -21,7 +21,7 @@ import {
   EXTENSION_NAME,
   GLOBAL_STORAGE_KEY,
   TEAM_NUDGE_STORAGE_KEY,
-  TWINNY_COMMAND_NAME,
+  MORIARTY_COMMAND_NAME,
   URL_TEAMS,
   WEBUI_TABS
 } from "./common/constants"
@@ -55,7 +55,7 @@ import {
   isDevelopmentHost
 } from "./extension/providers/dev-bootstrap"
 import { providerUrl } from "./extension/providers/errors"
-import { TwinnyProvider } from "./extension/providers/manager"
+import { MoriartyProvider } from "./extension/providers/manager"
 import { TeamPolicyStore } from "./extension/providers/policy"
 import { setUpProvidersOnFirstRun } from "./extension/providers/setup"
 import { ProviderStore } from "./extension/providers/store"
@@ -63,7 +63,7 @@ import { teamSession } from "./extension/providers/team"
 import { generateCommitMessage } from "./extension/review/commit-message"
 import { SessionManager } from "./extension/session-manager"
 import { migrateIntentSettings } from "./extension/settings-migration"
-import { TwinnyStatusBar } from "./extension/status-bar"
+import { MoriartyStatusBar } from "./extension/status-bar"
 import { TeamPlugins } from "./extension/team/plugins-page"
 import { TeamShare } from "./extension/team/share"
 import { TemplateProvider } from "./extension/templates/provider"
@@ -85,23 +85,23 @@ import { WorkspaceIntelligenceIndex } from "./extension/workspace-index"
  * to the chat.
  */
 const TEMPLATE_COMMANDS: Record<string, string> = {
-  [TWINNY_COMMAND_NAME.explain]: "explain"
+  [MORIARTY_COMMAND_NAME.explain]: "explain"
 }
 
 /** The editor commands that rewrite the selection in place, via inline edit. */
 const EDIT_COMMANDS: Record<string, string> = {
-  [TWINNY_COMMAND_NAME.refactor]:
+  [MORIARTY_COMMAND_NAME.refactor]:
     "Refactor this code to improve readability and efficiency without changing its behaviour.",
-  [TWINNY_COMMAND_NAME.addTypes]:
+  [MORIARTY_COMMAND_NAME.addTypes]:
     "Add precise type annotations, keeping the logic unchanged.",
-  [TWINNY_COMMAND_NAME.generateDocs]:
+  [MORIARTY_COMMAND_NAME.generateDocs]:
     "Add documentation comments in the standard format for this language (JSDoc, docstrings, etc.). Keep the code itself unchanged."
 }
 
 /** Clicking the idle status bar item: the most-used toggles, one click away. */
-async function showStatusBarMenu(statusBar: TwinnyStatusBar, index: WorkspaceIntelligenceIndex) 
+async function showStatusBarMenu(statusBar: MoriartyStatusBar, index: WorkspaceIntelligenceIndex) 
 {
-  const config = workspace.getConfiguration("twinny")
+  const config = workspace.getConfiguration("moriarty")
   const autoSuggest = config.get<boolean>("autoSuggestEnabled", true)
   const state = index.snapshot
   const items = [
@@ -139,7 +139,7 @@ async function showStatusBarMenu(statusBar: TwinnyStatusBar, index: WorkspaceInt
     { label: "$(gear) Settings", action: "settings" },
     { label: "$(output) Show logs", description: "Requests, timings and errors in the Output panel", action: "logs" }
   ]
-  const picked = await window.showQuickPick(items, { title: "Twinny", placeHolder: "Index status, search, or Twinny options" })
+  const picked = await window.showQuickPick(items, { title: "Moriarty", placeHolder: "Index status, search, or Moriarty options" })
   switch (picked?.action) 
 {
     case "indexDetails": {
@@ -188,15 +188,15 @@ async function showStatusBarMenu(statusBar: TwinnyStatusBar, index: WorkspaceInt
       statusBar.refresh()
       break
     case "chat":
-      await commands.executeCommand(TWINNY_COMMAND_NAME.focusSidebar)
-      await commands.executeCommand(TWINNY_COMMAND_NAME.openChat)
+      await commands.executeCommand(MORIARTY_COMMAND_NAME.focusSidebar)
+      await commands.executeCommand(MORIARTY_COMMAND_NAME.openChat)
       break
     case "providers":
-      await commands.executeCommand(TWINNY_COMMAND_NAME.focusSidebar)
-      await commands.executeCommand(TWINNY_COMMAND_NAME.manageProviders)
+      await commands.executeCommand(MORIARTY_COMMAND_NAME.focusSidebar)
+      await commands.executeCommand(MORIARTY_COMMAND_NAME.manageProviders)
       break
     case "settings":
-      await commands.executeCommand(TWINNY_COMMAND_NAME.settings)
+      await commands.executeCommand(MORIARTY_COMMAND_NAME.settings)
       break
     case "logs":
       logger.show()
@@ -205,21 +205,21 @@ async function showStatusBarMenu(statusBar: TwinnyStatusBar, index: WorkspaceInt
 }
 
 /** `codellama:7b-code via Ollama at http://localhost:11434/api/generate`. */
-const describeProvider = (provider: TwinnyProvider | undefined) =>
+const describeProvider = (provider: MoriartyProvider | undefined) =>
   provider
     ? `${provider.modelName} via ${provider.label} at ${providerUrl(provider) || "(no address)"}`
     : "none"
 
 /** What a bug report needs first: version, editor, and which models are wired up. */
-declare const __TWINNY_BUILD_REVISION__: string | undefined
+declare const __MORIARTY_BUILD_REVISION__: string | undefined
 
 const logStartup = (context: ExtensionContext, startedAt: number) => 
 {
   const version = context.extension.packageJSON.version
-  const read = (key: string) => context.globalState.get<TwinnyProvider>(key)
+  const read = (key: string) => context.globalState.get<MoriartyProvider>(key)
   logger.info(
-    `Twinny ${version} ready in ${formatMs(Date.now() - startedAt)} · ` +
-      `VS Code ${vscode.version} · ${os.platform()} ${os.release()} · build=${typeof __TWINNY_BUILD_REVISION__ === "string" ? __TWINNY_BUILD_REVISION__.slice(0, 12) : "unknown"}`
+    `Moriarty ${version} ready in ${formatMs(Date.now() - startedAt)} · ` +
+      `VS Code ${vscode.version} · ${os.platform()} ${os.release()} · build=${typeof __MORIARTY_BUILD_REVISION__ === "string" ? __MORIARTY_BUILD_REVISION__.slice(0, 12) : "unknown"}`
   )
   logger.info(`  extension:   ${context.extensionPath} · mode=${context.extensionMode} · entry=${context.extension.packageJSON.main}`)
   logger.info(`  completions: ${describeProvider(read(ACTIVE_FIM_PROVIDER_STORAGE_KEY))}`)
@@ -229,15 +229,15 @@ const logStartup = (context: ExtensionContext, startedAt: number) =>
 
 export async function activate(context: ExtensionContext) 
 {
-  logger.info(`Twinny activation entered · entry=${context.extension.packageJSON.main ?? "unknown"} · mode=${context.extensionMode}`)
+  logger.info(`Moriarty activation entered · entry=${context.extension.packageJSON.main ?? "unknown"} · mode=${context.extensionMode}`)
   try 
 {
     await activateInner(context)
-    logger.info("Twinny activation completed")
+    logger.info("Moriarty activation completed")
   }
  catch (error) 
 {
-    logger.error("Twinny activation failed: " + messageOf(error))
+    logger.error("Moriarty activation failed: " + messageOf(error))
     throw error
   }
 }
@@ -246,10 +246,10 @@ async function activateInner(context: ExtensionContext)
 {
   setContentHashAlgorithmProvider(() => 
 {
-    const algorithm = workspace.getConfiguration("twinny").get<ContentHashAlgorithm>("contentHash.algorithm", "xxh64")
+    const algorithm = workspace.getConfiguration("moriarty").get<ContentHashAlgorithm>("contentHash.algorithm", "xxh64")
     if (!isContentHashAlgorithm(algorithm)) 
 {
-      throw new Error(`Unsupported twinny.contentHash.algorithm setting: ${algorithm}`)
+      throw new Error(`Unsupported moriarty.contentHash.algorithm setting: ${algorithm}`)
     }
     return algorithm
   })
@@ -283,7 +283,7 @@ async function activateInner(context: ExtensionContext)
       if (!activeChat) 
 {
         const message =
-          "Twinny development bootstrap did not select a chat provider. Check TWINNY_DEV_PROVIDERS_FILE and the provider JSON."
+          "Moriarty development bootstrap did not select a chat provider. Check MORIARTY_DEV_PROVIDERS_FILE and the provider JSON."
         logger.error(message)
       }
  else 
@@ -297,7 +297,7 @@ async function activateInner(context: ExtensionContext)
  catch (error) 
 {
     logger.error(
-      `Twinny development provider bootstrap failed: ${messageOf(error)}`
+      `Moriarty development provider bootstrap failed: ${messageOf(error)}`
     )
   }
   const chatGPTPlan = ChatGPTPlanSession.shared(context)
@@ -319,12 +319,12 @@ async function activateInner(context: ExtensionContext)
 {
       void commands.executeCommand(
         "setContext",
-        EXTENSION_CONTEXT_NAME.twinnyGeneratingText,
+        EXTENSION_CONTEXT_NAME.moriartyGeneratingText,
         stoppable
       )
     })
   )
-  const statusBar = new TwinnyStatusBar(
+  const statusBar = new MoriartyStatusBar(
     window.createStatusBarItem(StatusBarAlignment.Right),
     context,
     generations,
@@ -333,7 +333,7 @@ async function activateInner(context: ExtensionContext)
   context.subscriptions.push(statusBar)
 
   const startedAt = Date.now()
-  const templateDir = path.join(os.homedir(), ".twinny/templates") as string
+  const templateDir = path.join(os.homedir(), ".moriarty/templates") as string
   const templateProvider = new TemplateProvider(templateDir)
   const fileInteractionCache = new FileInteractionCache()
   const sessionManager = new SessionManager()
@@ -406,7 +406,7 @@ async function activateInner(context: ExtensionContext)
 
   const runTemplate = async (template: string) => 
 {
-    await commands.executeCommand(TWINNY_COMMAND_NAME.focusSidebar)
+    await commands.executeCommand(MORIARTY_COMMAND_NAME.focusSidebar)
     await sidebarProvider.waitForSidebarReady()
     sidebarProvider.streamTemplateCompletion(template)
   }
@@ -416,7 +416,7 @@ async function activateInner(context: ExtensionContext)
 {
     if (!sidebarProvider.chat) 
 {
-      await commands.executeCommand(TWINNY_COMMAND_NAME.focusSidebar)
+      await commands.executeCommand(MORIARTY_COMMAND_NAME.focusSidebar)
       await sidebarProvider.waitForSidebarReady()
     }
     return sidebarProvider.chat
@@ -424,11 +424,11 @@ async function activateInner(context: ExtensionContext)
 
   const setEnabled = (enabled: boolean) =>
     workspace
-      .getConfiguration("twinny")
+      .getConfiguration("moriarty")
       .update("enabled", enabled, vscode.ConfigurationTarget.Global)
 
-  // vscode://rjmacarthy.twinny/join?url=…&code=…  (an admin's invite link)
-  // vscode://rjmacarthy.twinny/team?url=…          (the gateway address alone)
+  // vscode://vandebelt.moriarty/join?url=…&code=…  (an admin's invite link)
+  // vscode://vandebelt.moriarty/team?url=…          (the gateway address alone)
   // Either opens the Providers tab on Connect to team; an invite is opened
   // by the extension first, so the key never passes through the browser.
   const openTeamLink = async (uri: vscode.Uri) => 
@@ -438,10 +438,10 @@ async function activateInner(context: ExtensionContext)
     const code = params.get("code")?.trim() || undefined
     if (!url) 
 {
-      void window.showWarningMessage("That Twinny link names no gateway. Ask your admin for a new invite.")
+      void window.showWarningMessage("That Moriarty link names no gateway. Ask your admin for a new invite.")
       return
     }
-    await commands.executeCommand(TWINNY_COMMAND_NAME.focusSidebar)
+    await commands.executeCommand(MORIARTY_COMMAND_NAME.focusSidebar)
     await sidebarProvider.waitForSidebarReady()
     const providers = sidebarProvider.providers
     if (!providers) 
@@ -452,20 +452,20 @@ async function activateInner(context: ExtensionContext)
     const open = await providers.openTeam({ url, code })
     if (open.invite) 
 {
-      void window.showInformationMessage(`Welcome, ${open.invite.name}. Confirm the team's models in the Twinny sidebar to finish connecting.`)
+      void window.showInformationMessage(`Welcome, ${open.invite.name}. Confirm the team's models in the Moriarty sidebar to finish connecting.`)
     }
  else if (open.error) 
 {
-      void window.showWarningMessage(`Twinny could not open the invite: ${open.error}`)
+      void window.showWarningMessage(`Moriarty could not open the invite: ${open.error}`)
     }
   }
 
   const exportEntireChat = async (action: EntireChatAction) => 
 {
-    await commands.executeCommand(TWINNY_COMMAND_NAME.focusSidebar)
+    await commands.executeCommand(MORIARTY_COMMAND_NAME.focusSidebar)
     await sidebarProvider.waitForSidebarReady()
-    sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.chat)
-    sidebarProvider.bridge?.emit(EVENT_NAME.twinnyExportEntireChat, action)
+    sidebarProvider.bridge?.emit(EVENT_NAME.moriartySetTab, WEBUI_TABS.chat)
+    sidebarProvider.bridge?.emit(EVENT_NAME.moriartyExportEntireChat, action)
   }
 
   context.subscriptions.push(
@@ -485,17 +485,17 @@ async function activateInner(context: ExtensionContext)
         }
       }
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.showLogs, () => logger.show()),
-    commands.registerCommand(TWINNY_COMMAND_NAME.setUpTeam, () =>
+    commands.registerCommand(MORIARTY_COMMAND_NAME.showLogs, () => logger.show()),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.setUpTeam, () =>
       vscode.env.openExternal(vscode.Uri.parse(URL_TEAMS))
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.openTeamPlugins, () => teamPlugins.open()),
-    commands.registerCommand(TWINNY_COMMAND_NAME.terminalCommand, async () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.openTeamPlugins, () => teamPlugins.open()),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.terminalCommand, async () => 
 {
       const chat = await requireChat()
       if (chat) await runDescribedCommand(chat, terminalHistory)
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.fixTerminalError, async () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.fixTerminalError, async () => 
 {
       const chat = await requireChat()
       if (chat) await fixTerminalError(chat, terminalHistory)
@@ -516,27 +516,27 @@ async function activateInner(context: ExtensionContext)
       { pattern: "**" },
       new InlineEditCodeLensProvider(inlineEdit)
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.edit, (args?: InlineEditArgs) =>
+    commands.registerCommand(MORIARTY_COMMAND_NAME.edit, (args?: InlineEditArgs) =>
       inlineEdit.run(args)
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.acceptEdit, (hunk?: number) =>
+    commands.registerCommand(MORIARTY_COMMAND_NAME.acceptEdit, (hunk?: number) =>
       inlineEdit.accept(typeof hunk === "number" ? hunk : undefined)
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.rejectEdit, (hunk?: number) =>
+    commands.registerCommand(MORIARTY_COMMAND_NAME.rejectEdit, (hunk?: number) =>
       inlineEdit.reject(typeof hunk === "number" ? hunk : undefined)
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.applyCode, (code: string) =>
+    commands.registerCommand(MORIARTY_COMMAND_NAME.applyCode, (code: string) =>
       inlineEdit.propose(String(code ?? ""))
     ),
     commands.registerCommand(
-      TWINNY_COMMAND_NAME.chatFileEdit,
+      MORIARTY_COMMAND_NAME.chatFileEdit,
       (proposal: FileEditProposal, mode?: ChatEditMode, write?: unknown) => inlineEdit.chatEdit(proposal, mode, write)
     ),
     commands.registerCommand(
-      TWINNY_COMMAND_NAME.chatFileCreate,
+      MORIARTY_COMMAND_NAME.chatFileCreate,
       (file: string, content: string, mode?: ChatEditMode, write?: unknown) => inlineEdit.chatCreate(file, content, mode, write)
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.addTests, () =>
+    commands.registerCommand(MORIARTY_COMMAND_NAME.addTests, () =>
       inlineEdit.writeTests()
     ),
     ...Object.entries(TEMPLATE_COMMANDS).map(([command, template]) =>
@@ -547,100 +547,100 @@ async function activateInner(context: ExtensionContext)
         inlineEdit.run({ instruction, requireSelection: true })
       )
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.enable, () => setEnabled(true)),
-    commands.registerCommand(TWINNY_COMMAND_NAME.disable, () =>
+    commands.registerCommand(MORIARTY_COMMAND_NAME.enable, () => setEnabled(true)),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.disable, () =>
       setEnabled(false)
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.statusBarMenu, () =>
+    commands.registerCommand(MORIARTY_COMMAND_NAME.statusBarMenu, () =>
       showStatusBarMenu(statusBar, workspaceSearchIndex)
     ),
     commands.registerCommand(
-      TWINNY_COMMAND_NAME.templateCompletion,
+      MORIARTY_COMMAND_NAME.templateCompletion,
       (template: string) => runTemplate(template)
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.stopGeneration, () =>
+    commands.registerCommand(MORIARTY_COMMAND_NAME.stopGeneration, () =>
       generations.stopAll()
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.manageProviders, async () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.manageProviders, async () => 
 {
       commands.executeCommand(
         "setContext",
-        EXTENSION_CONTEXT_NAME.twinnyManageProviders,
+        EXTENSION_CONTEXT_NAME.moriartyManageProviders,
         true
       )
-      sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.providers)
+      sidebarProvider.bridge?.emit(EVENT_NAME.moriartySetTab, WEBUI_TABS.providers)
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.embeddings, async () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.embeddings, async () => 
 {
       commands.executeCommand(
         "setContext",
-        EXTENSION_CONTEXT_NAME.twinnyEmbeddingsTab,
+        EXTENSION_CONTEXT_NAME.moriartyEmbeddingsTab,
         true
       )
-      sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.embeddings)
+      sidebarProvider.bridge?.emit(EVENT_NAME.moriartySetTab, WEBUI_TABS.embeddings)
     }),
     commands.registerCommand(
-      TWINNY_COMMAND_NAME.conversationHistory,
+      MORIARTY_COMMAND_NAME.conversationHistory,
       async () => 
 {
         commands.executeCommand(
           "setContext",
-          EXTENSION_CONTEXT_NAME.twinnyConversationHistory,
+          EXTENSION_CONTEXT_NAME.moriartyConversationHistory,
           true
         )
-        sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.history)
+        sidebarProvider.bridge?.emit(EVENT_NAME.moriartySetTab, WEBUI_TABS.history)
       }
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.review, async () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.review, async () => 
 {
       commands.executeCommand(
         "setContext",
-        EXTENSION_CONTEXT_NAME.twinnyReviewTab,
+        EXTENSION_CONTEXT_NAME.moriartyReviewTab,
         true
       )
-      sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.review)
+      sidebarProvider.bridge?.emit(EVENT_NAME.moriartySetTab, WEBUI_TABS.review)
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.templates, () =>
+    commands.registerCommand(MORIARTY_COMMAND_NAME.templates, () =>
       sidebarProvider.editDefaultTemplates()
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.manageTemplates, async () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.manageTemplates, async () => 
 {
       commands.executeCommand(
         "setContext",
-        EXTENSION_CONTEXT_NAME.twinnyManageTemplates,
+        EXTENSION_CONTEXT_NAME.moriartyManageTemplates,
         true
       )
-      sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.settings)
+      sidebarProvider.bridge?.emit(EVENT_NAME.moriartySetTab, WEBUI_TABS.settings)
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.hideBackButton, () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.hideBackButton, () => 
 {
       commands.executeCommand(
         "setContext",
-        EXTENSION_CONTEXT_NAME.twinnyManageTemplates,
+        EXTENSION_CONTEXT_NAME.moriartyManageTemplates,
         false
       )
       commands.executeCommand(
         "setContext",
-        EXTENSION_CONTEXT_NAME.twinnyConversationHistory,
+        EXTENSION_CONTEXT_NAME.moriartyConversationHistory,
         false
       )
       commands.executeCommand(
         "setContext",
-        EXTENSION_CONTEXT_NAME.twinnyManageProviders,
+        EXTENSION_CONTEXT_NAME.moriartyManageProviders,
         false
       )
       commands.executeCommand(
         "setContext",
-        EXTENSION_CONTEXT_NAME.twinnyReviewTab,
+        EXTENSION_CONTEXT_NAME.moriartyReviewTab,
         false
       )
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.openChat, () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.openChat, () => 
 {
-      commands.executeCommand(TWINNY_COMMAND_NAME.hideBackButton)
-      sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.chat)
+      commands.executeCommand(MORIARTY_COMMAND_NAME.hideBackButton)
+      sidebarProvider.bridge?.emit(EVENT_NAME.moriartySetTab, WEBUI_TABS.chat)
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.settings, () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.settings, () => 
 {
       vscode.commands.executeCommand(
         "workbench.action.openSettings",
@@ -648,7 +648,7 @@ async function activateInner(context: ExtensionContext)
       )
     }),
     commands.registerCommand(
-      TWINNY_COMMAND_NAME.generateCommitMessage,
+      MORIARTY_COMMAND_NAME.generateCommitMessage,
       async () => 
 {
         const chat = await requireChat()
@@ -656,7 +656,7 @@ async function activateInner(context: ExtensionContext)
       }
     ),
     // Turn this machine into a node and put a pairing code on the clipboard.
-    commands.registerCommand(TWINNY_COMMAND_NAME.shareOllama, async () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.shareOllama, async () => 
 {
       try 
 {
@@ -666,66 +666,66 @@ async function activateInner(context: ExtensionContext)
           await vscode.env.clipboard.writeText(status.pairingCode)
         }
         const choice = await window.showInformationMessage(
-          `Twinny is sharing this computer's Ollama as "${status.name}". ` +
-            "A pairing code is on the clipboard; paste it into Twinny on your other device within ten minutes.",
+          `Moriarty is sharing this computer's Ollama as "${status.name}". ` +
+            "A pairing code is on the clipboard; paste it into Moriarty on your other device within ten minutes.",
           "Open providers"
         )
         if (choice) 
 {
-          await commands.executeCommand(TWINNY_COMMAND_NAME.focusSidebar)
-          await commands.executeCommand(TWINNY_COMMAND_NAME.manageProviders)
+          await commands.executeCommand(MORIARTY_COMMAND_NAME.focusSidebar)
+          await commands.executeCommand(MORIARTY_COMMAND_NAME.manageProviders)
         }
       }
  catch (error) 
 {
         window.showErrorMessage(
-          `Twinny could not start sharing: ${
+          `Moriarty could not start sharing: ${
             messageOf(error)
           }`
         )
       }
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.newConversation, () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.newConversation, () => 
 {
       sidebarProvider.newConversation()
-      sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.chat)
+      sidebarProvider.bridge?.emit(EVENT_NAME.moriartySetTab, WEBUI_TABS.chat)
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.exportConversation, () =>
-      sidebarProvider.bridge?.emit(EVENT_NAME.twinnyExportConversation)
+    commands.registerCommand(MORIARTY_COMMAND_NAME.exportConversation, () =>
+      sidebarProvider.bridge?.emit(EVENT_NAME.moriartyExportConversation)
     ),
-    commands.registerCommand(TWINNY_COMMAND_NAME.copyEntireChat, () => exportEntireChat("copy")),
-    commands.registerCommand(TWINNY_COMMAND_NAME.saveEntireChat, () => exportEntireChat("save")),
-    commands.registerCommand(TWINNY_COMMAND_NAME.showShortcuts, async () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.copyEntireChat, () => exportEntireChat("copy")),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.saveEntireChat, () => exportEntireChat("save")),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.showShortcuts, async () => 
 {
-      await commands.executeCommand("twinny.sidebar.focus")
-      sidebarProvider.bridge?.emit(EVENT_NAME.twinnySetTab, WEBUI_TABS.chat)
-      sidebarProvider.bridge?.emit(EVENT_NAME.twinnyShowShortcuts)
+      await commands.executeCommand("moriarty.sidebar.focus")
+      sidebarProvider.bridge?.emit(EVENT_NAME.moriartySetTab, WEBUI_TABS.chat)
+      sidebarProvider.bridge?.emit(EVENT_NAME.moriartyShowShortcuts)
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.forgetAlwaysRunCommands, async () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.forgetAlwaysRunCommands, async () => 
 {
-      const key = `${EVENT_NAME.twinnyGlobalContext}-${GLOBAL_STORAGE_KEY.alwaysRunCommands}`
+      const key = `${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.alwaysRunCommands}`
       const kept = context.globalState.get<string[]>(key) ?? []
       await context.globalState.update(key, undefined)
       window.showInformationMessage(
         kept.length
-          ? `Twinny will ask again before running ${kept.length === 1 ? "the command" : `the ${kept.length} commands`} you chose Always run for.`
+          ? `Moriarty will ask again before running ${kept.length === 1 ? "the command" : `the ${kept.length} commands`} you chose Always run for.`
           : "No commands were set to always run."
       )
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.revokeFileAccess, async () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.revokeFileAccess, async () => 
 {
       const chat = await requireChat()
       const revoked = (await chat?.revokeAlwaysAccess()) ?? 0
       const destructive = (await chat?.revokeDestructiveProjectApprovals()) ?? 0
-      if (destructive) window.showInformationMessage(`Twinny revoked ${destructive === 1 ? "one project destructive approval" : `${destructive} project destructive approvals`}.`)
-      if (revoked) window.showInformationMessage(`Twinny revoked ${revoked === 1 ? "one always-allowed grant" : `${revoked} always-allowed grants`}.`)
+      if (destructive) window.showInformationMessage(`Moriarty revoked ${destructive === 1 ? "one project destructive approval" : `${destructive} project destructive approvals`}.`)
+      if (revoked) window.showInformationMessage(`Moriarty revoked ${revoked === 1 ? "one always-allowed grant" : `${revoked} always-allowed grants`}.`)
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.recoverEditOperations, async () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.recoverEditOperations, async () => 
 {
       const root = workspace.workspaceFolders?.[0]?.uri.fsPath
       if (!root) 
 {
-        window.showWarningMessage("Twinny cannot recover edit operations without an open workspace.")
+        window.showWarningMessage("Moriarty cannot recover edit operations without an open workspace.")
         return
       }
       const repository = new TodoRepository(
@@ -744,19 +744,19 @@ async function activateInner(context: ExtensionContext)
         repository.close()
       }
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.openPanelChat, () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.openPanelChat, () => 
 {
       commands.executeCommand("workbench.action.closeSidebar")
       fullScreenProvider.createOrShowPanel()
     }),
-    commands.registerCommand(TWINNY_COMMAND_NAME.openUiLab, () => 
+    commands.registerCommand(MORIARTY_COMMAND_NAME.openUiLab, () => 
 {
       uiLabProvider.createOrShow()
     }),
     // From the editor (no arguments), or the explorer (clicked uri plus the
     // whole multi-selection as the second argument).
     commands.registerCommand(
-      TWINNY_COMMAND_NAME.addFileToContext,
+      MORIARTY_COMMAND_NAME.addFileToContext,
       async (clicked?: vscode.Uri, selected?: vscode.Uri[]) => 
 {
         const uris = selected?.length
@@ -794,14 +794,14 @@ async function activateInner(context: ExtensionContext)
  else if (uris.length > 1) 
 {
           window.setStatusBarMessage(
-            `Twinny: added ${added} files to the chat context`,
+            `Moriarty: added ${added} files to the chat context`,
             4000
           )
         }
       }
     ),
     commands.registerCommand(
-      TWINNY_COMMAND_NAME.addSelectionToContext,
+      MORIARTY_COMMAND_NAME.addSelectionToContext,
       async () => 
 {
         const editor = window.activeTextEditor
@@ -868,7 +868,7 @@ async function activateInner(context: ExtensionContext)
     }),
     // Kept alive while hidden, so a draft, a reply still streaming and the
     // scroll position survive switching to another view.
-    window.registerWebviewViewProvider("twinny.sidebar", sidebarProvider, {
+    window.registerWebviewViewProvider("moriarty.sidebar", sidebarProvider, {
       webviewOptions: { retainContextWhenHidden: true }
     }),
     window.onDidChangeTextEditorSelection(() => 
@@ -881,7 +881,7 @@ async function activateInner(context: ExtensionContext)
     }),
     workspace.onDidChangeConfiguration((event) => 
 {
-      if (event.affectsConfiguration("twinny")) statusBar.refresh()
+      if (event.affectsConfiguration("moriarty")) statusBar.refresh()
     })
   )
 
@@ -913,7 +913,7 @@ const teamNudge = async (context: ExtensionContext) =>
   if (new TeamPolicyStore(store).get()) return
   await store.update(TEAM_NUDGE_STORAGE_KEY, { ...state, shown: true })
   const choice = await window.showInformationMessage(
-    "Twinny has been on this machine for a couple of weeks. Using it with a team? One command sets up a gateway with a key per developer, usage and policy; free for five.",
+    "Moriarty has been on this machine for a couple of weeks. Using it with a team? One command sets up a gateway with a key per developer, usage and policy; free for five.",
     "See how",
     "No thanks"
   )
@@ -923,5 +923,5 @@ const teamNudge = async (context: ExtensionContext) =>
 export function deactivate() 
 {
   closeTodoDatabases()
-  logger.info("Twinny deactivated")
+  logger.info("Moriarty deactivated")
 }

@@ -1,5 +1,5 @@
 /**
- * The project's own config file, `<projectHome>/.twinny/config.json`, read once and shared by every
+ * The project's own config file, `<projectHome>/.moriarty/config.json`, read once and shared by every
  * section that owns keys in it: `evidence` for the byte store, `git` for Moriarty's Git integration.
  *
  * Nothing here writes or resets a user's configuration. A missing file means the caller's documented

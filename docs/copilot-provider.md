@@ -219,7 +219,7 @@ timeout eviction, duplicate-delivery prevention and exactly-once stream
 completion. Live VS Code model discovery and bounded subscription smoke tests
 remain separate maintainer-operated verification steps.
 
-A live smoke test is included behind `TWINNY_LIVE=1`. It performs one harmless
+A live smoke test is included behind `MORIARTY_LIVE=1`. It performs one harmless
 native `add_one` tool-call round trip and reports 42. The isolated harness run
 found no `vendor: "copilot"` models, so it could not consume subscription usage;
 a real VS Code host with the Copilot model provider must run this test.

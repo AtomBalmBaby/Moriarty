@@ -17,7 +17,7 @@ import { API_PROVIDERS } from "../../common/constants"
 import { deadline } from "../../common/deadline"
 import { logger } from "../../common/logger"
 import { getProviderOrigin, isOpenAICompatibleProvider } from "../../common/provider-validation"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { ConfirmedCapacity, ContextCapacity, FALLBACK_CONTEXT_TOKENS, SUPPORTED_CONTEXT_TOKENS } from "../tools/budget"
 
 import { providerRegistry } from "./registry"
@@ -64,7 +64,7 @@ let clock = () => Date.now()
 
 const known = new Map<string, Known>()
 
-const keyOf = (provider: TwinnyProvider) =>
+const keyOf = (provider: MoriartyProvider) =>
   [
     provider.apiProtocol ?? "",
     provider.apiHostname ?? "",
@@ -76,11 +76,11 @@ const keyOf = (provider: TwinnyProvider) =>
       : ""
   ].join("|")
 
-const originOf = (provider: TwinnyProvider) =>
+const originOf = (provider: MoriartyProvider) =>
   getProviderOrigin({ ...provider, apiHostname: provider.apiHostname || "localhost" })
 
 /** Every failed probe is logged with its URL and reason; the API key is never logged. */
-const ask = async (provider: TwinnyProvider, url: string, body?: unknown): Promise<unknown> => 
+const ask = async (provider: MoriartyProvider, url: string, body?: unknown): Promise<unknown> => 
 {
   const { signal, done } = deadline(ASK_TIMEOUT_MS)
   try 
@@ -220,7 +220,7 @@ const sameOllamaModel = (a: string, b: string) =>
  * it with unless a request says otherwise. The model's own maximum is
  * advertised only, since Ollama may load it with less.
  */
-const fromOllama = async (provider: TwinnyProvider): Promise<ServerProbe> => 
+const fromOllama = async (provider: MoriartyProvider): Promise<ServerProbe> => 
 {
   const origin = originOf(provider)
   const loaded = (await ask(provider, `${origin}/api/ps`)) as
@@ -253,7 +253,7 @@ const fromOllama = async (provider: TwinnyProvider): Promise<ServerProbe> =>
  * again naming the model, with `autoload=false` so that asking never loads
  * anything.
  */
-const fromLlamaCpp = async (provider: TwinnyProvider): Promise<ServerProbe> => 
+const fromLlamaCpp = async (provider: MoriartyProvider): Promise<ServerProbe> => 
 {
   const origin = originOf(provider)
   type Props = { default_generation_settings?: { n_ctx?: unknown }; total_slots?: unknown }
@@ -270,7 +270,7 @@ const fromLlamaCpp = async (provider: TwinnyProvider): Promise<ServerProbe> =>
 }
 
 /** LM Studio: the loaded context is confirmed; the model's own maximum is advertised only. */
-const fromLmStudio = async (provider: TwinnyProvider): Promise<ServerProbe> => 
+const fromLmStudio = async (provider: MoriartyProvider): Promise<ServerProbe> => 
 {
   const listing = (await ask(provider, `${originOf(provider)}/api/v0/models`)) as
     | { data?: { id?: string; loaded_context_length?: unknown; max_context_length?: unknown }[] }
@@ -283,7 +283,7 @@ const fromLmStudio = async (provider: TwinnyProvider): Promise<ServerProbe> =>
 }
 
 /** A gateway lists each model's context when its admin set one. */
-const fromListing = async (provider: TwinnyProvider): Promise<ServerProbe> => 
+const fromListing = async (provider: MoriartyProvider): Promise<ServerProbe> => 
 {
   try 
 {
@@ -298,7 +298,7 @@ const fromListing = async (provider: TwinnyProvider): Promise<ServerProbe> =>
 }
 
 /** Copilot exposes model limits through the SDK/LM model catalogue, without inference. */
-async function fromCopilotListing(provider: TwinnyProvider): Promise<ServerProbe> 
+async function fromCopilotListing(provider: MoriartyProvider): Promise<ServerProbe> 
 {
   try 
 {
@@ -329,7 +329,7 @@ async function fromCopilotListing(provider: TwinnyProvider): Promise<ServerProbe
  * server loaded or serves are confirmed; fields that state a model's maximum
  * are advertised only. The standard list carries neither, and that is fine.
  */
-const fromModelList = async (provider: TwinnyProvider): Promise<ServerProbe> => 
+const fromModelList = async (provider: MoriartyProvider): Promise<ServerProbe> => 
 {
   const origin = originOf(provider)
   let props = (await ask(provider, `${origin}/props`)) as unknown
@@ -364,7 +364,7 @@ const fromModelList = async (provider: TwinnyProvider): Promise<ServerProbe> =>
 }
 
 /** `undefined` for providers that are not asked at all (hosted APIs and anything unlisted). */
-const probeOf = (provider: TwinnyProvider): Promise<ServerProbe | undefined> => 
+const probeOf = (provider: MoriartyProvider): Promise<ServerProbe | undefined> => 
 {
   switch (provider.provider) 
 {
@@ -374,7 +374,7 @@ const probeOf = (provider: TwinnyProvider): Promise<ServerProbe | undefined> =>
       return fromOllama(provider)
     case API_PROVIDERS.LMStudio:
       return fromLmStudio(provider)
-    case API_PROVIDERS.TwinnyRemote:
+    case API_PROVIDERS.MoriartyRemote:
       return fromListing(provider)
     default:
       if (provider.provider === API_PROVIDERS.LlamaCpp) 
@@ -390,7 +390,7 @@ const probeOf = (provider: TwinnyProvider): Promise<ServerProbe | undefined> =>
 }
 
 /** What the server says, asked again only once the cached answer is stale. */
-export const serverProbeOf = async (provider: TwinnyProvider): Promise<ServerProbe> => 
+export const serverProbeOf = async (provider: MoriartyProvider): Promise<ServerProbe> => 
 {
   const key = keyOf(provider)
   const cached = known.get(key)
@@ -410,7 +410,7 @@ export const serverProbeOf = async (provider: TwinnyProvider): Promise<ServerPro
 }
 
 /**
- * The `twinny.chatContextWindow` setting: "Auto" (or unset) asks the server;
+ * The `moriarty.chatContextWindow` setting: "Auto" (or unset) asks the server;
  * a positive whole number is the user's own figure. Anything else is invalid
  * and is treated as Auto by the caller, which reports it.
  */
@@ -431,7 +431,7 @@ export const parseContextSetting = (value: unknown): ContextSetting =>
   return { mode: "invalid", value: String(value) }
 }
 
-/** The `twinny.chatContextFallback` setting, or the default when it is not a positive whole number. */
+/** The `moriarty.chatContextFallback` setting, or the default when it is not a positive whole number. */
 export const resolveFallback = (value: unknown): number => positive(value) ?? FALLBACK_CONTEXT_TOKENS
 
 /**
@@ -460,7 +460,7 @@ export const resolveCapacity = (
 {
     // A user's figure is planning on an assumption, not a server confirmation, so it is named as the user's own.
     const above = smallest && setting.tokens > smallest.tokens
-      ? `twinny.chatContextWindow is ${setting.tokens}, but the server confirmed ${smallest.tokens}; the server may cut requests above that.`
+      ? `moriarty.chatContextWindow is ${setting.tokens}, but the server confirmed ${smallest.tokens}; the server may cut requests above that.`
       : undefined
     const below = setting.tokens < SUPPORTED_CONTEXT_TOKENS
       ? `${setting.tokens} tokens is below the ${SUPPORTED_CONTEXT_TOKENS}-token minimum for agent work; results will be trimmed to fit.`
@@ -490,7 +490,7 @@ export const resolveCapacity = (
           : undefined
     }
   }
-  const invalid = setting.mode === "invalid" ? ` twinny.chatContextWindow "${setting.value}" is not a token count.` : ""
+  const invalid = setting.mode === "invalid" ? ` moriarty.chatContextWindow "${setting.value}" is not a token count.` : ""
   return {
     ...detail,
     tokens: fallback,
@@ -498,16 +498,16 @@ export const resolveCapacity = (
     confirmed: false,
     assumed: true,
     basis: "assumed-default",
-    warning: `No server confirmed this model's context; planning for ${fallback} tokens.${invalid} Set twinny.chatContextWindow to the model's context to be exact.`
+    warning: `No server confirmed this model's context; planning for ${fallback} tokens.${invalid} Set moriarty.chatContextWindow to the model's context to be exact.`
   }
 }
 
 /** The capacity for `provider`, asking its server if the answer is not cached. */
-export const contextCapacityOf = async (provider: TwinnyProvider, options: ContextOptions): Promise<ContextCapacity> =>
+export const contextCapacityOf = async (provider: MoriartyProvider, options: ContextOptions): Promise<ContextCapacity> =>
   resolveCapacity(await serverProbeOf(provider), parseContextSetting(options.setting), resolveFallback(options.fallback))
 
 /** The capacity from the last answer for `provider`, without asking: for showing next to a reply. */
-export const knownContextCapacity = (provider: TwinnyProvider, options: ContextOptions): ContextCapacity | undefined => 
+export const knownContextCapacity = (provider: MoriartyProvider, options: ContextOptions): ContextCapacity | undefined => 
 {
   const cached = known.get(keyOf(provider))
   return cached
@@ -515,12 +515,12 @@ export const knownContextCapacity = (provider: TwinnyProvider, options: ContextO
     : undefined
 }
 
-export const knownServerProbeOf = (provider: TwinnyProvider): ServerProbe | undefined =>
+export const knownServerProbeOf = (provider: MoriartyProvider): ServerProbe | undefined =>
   known.get(keyOf(provider))?.probe
 
 /** Records provider-reported SDK usage limits without issuing an inference request. */
 export const rememberContextProbe = (
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   probe: ServerProbe
 ): void => 
 {
@@ -528,7 +528,7 @@ export const rememberContextProbe = (
 }
 
 /** Forget one provider's cached probe so recovery can redetect its live context capacity. */
-export const forgetContextWindow = (provider: TwinnyProvider): void => 
+export const forgetContextWindow = (provider: MoriartyProvider): void => 
 {
   known.delete(keyOf(provider))
 }

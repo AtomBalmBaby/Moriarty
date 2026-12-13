@@ -7,6 +7,6 @@ import { useServerEvent } from "../messaging"
 export const useLoading = () => 
 {
   const [loader, setLoader] = useState<string | undefined>()
-  useServerEvent(EVENT_NAME.twinnySendLoader, setLoader)
+  useServerEvent(EVENT_NAME.moriartySendLoader, setLoader)
   return loader
 }

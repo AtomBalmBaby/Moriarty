@@ -16,7 +16,7 @@ import type { PluginContext, PluginError } from "../../gateway/plugins/host"
 import { PullsPlugin, summaryOf, verdictOf } from "../../gateway/plugins/pulls"
 import { slackHost, slackPayload, SlackPlugin, WebhookStore } from "../../gateway/plugins/slack"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-slack-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-slack-test-"))
 
 const fakeSlack = async (): Promise<{ url: string; posts: Array<{ path: string; body: { text: string } }>; failNext: { status: number } | null; close: () => void }> => 
 {

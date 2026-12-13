@@ -270,8 +270,8 @@ test("a repeated equivalent request reuses the same immutable record; a changed 
     assert.match(contributorDeleted, /immutable/, "derived provenance cannot be deleted after it is made")
 
     // Evicting a component makes the stored coverage unusable.
-    const config = path.join(project.root, ".twinny", "config.json")
-    fs.mkdirSync(path.join(project.root, ".twinny"), { recursive: true })
+    const config = path.join(project.root, ".moriarty", "config.json")
+    fs.mkdirSync(path.join(project.root, ".moriarty"), { recursive: true })
     fs.writeFileSync(config, JSON.stringify({ evidence: { storage: { maxProjectBytes: 300, maxBlobBytes: 10_000 } } }))
     await project.store.record(capturedOf("s11-idem-evict", [{ stream: "payload", bytes: Buffer.from("x".repeat(500), "utf8") }]), { projectId: project.projectId })
     const refusal = await project.access.consolidate({ observationIds: [first, second] })
@@ -340,8 +340,8 @@ test("evicted content stays unavailable through a derived record and is never re
     const first = await readOf(project, { name: "read_file", args: { path: "src/h.ts", start_line: 1, end_line: 2 } }, "s11-evict-1")
     const second = await readOf(project, { name: "read_file", args: { path: "src/h.ts", start_line: 3, end_line: 4 } }, "s11-evict-2")
     const record = asRecord(await project.access.consolidate({ observationIds: [first, second] }))
-    fs.mkdirSync(path.join(project.root, ".twinny"), { recursive: true })
-    fs.writeFileSync(path.join(project.root, ".twinny", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 200, maxBlobBytes: 10_000 } } }))
+    fs.mkdirSync(path.join(project.root, ".moriarty"), { recursive: true })
+    fs.writeFileSync(path.join(project.root, ".moriarty", "config.json"), JSON.stringify({ evidence: { storage: { maxProjectBytes: 200, maxBlobBytes: 10_000 } } }))
     await project.store.record(capturedOf("s11-evict-3", [{ stream: "payload", bytes: Buffer.from("y".repeat(400), "utf8") }]), { projectId: project.projectId })
 
     const span = await project.access.readDerived(record.derivedRecordId, { startLine: 1, endLine: 4 })

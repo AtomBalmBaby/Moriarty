@@ -12,7 +12,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { test } from "node:test"
 
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { recordToolResult } from "../../extension/chat/tool-evidence"
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
 import { mapJsonStrings, shieldClient } from "../../extension/inference/shield"
@@ -32,7 +32,7 @@ const write = (root: string, file: string, content: string | Buffer) =>
 
 const monorepo = () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-safety-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-safety-"))
   write(root, ".gitignore", "*.log\n")
   write(root, "app.log", "TOPSECRET in a log\n")
   write(root, "packages/api/.gitignore", ".env\nsecrets/\n")
@@ -75,7 +75,7 @@ test("explicit ignored reads work while broad discovery stays hidden", async () 
   )
 
   const view = new WorkspaceView(root)
-  assert.throws(() => view.resolveNew("packages/api/secrets/new.txt"), /ignored by \.gitignore; twinny does not write there/)
+  assert.throws(() => view.resolveNew("packages/api/secrets/new.txt"), /ignored by \.gitignore; moriarty does not write there/)
   assert.strictEqual(view.resolveNew("packages/api/src/new.ts"), path.join(root, "packages/api/src/new.ts"))
   assert.deepStrictEqual(
     ["packages/api/.env", "packages/web/.env", "packages/api/src/index.ts", "../outside.ts"].map((file) =>
@@ -99,9 +99,9 @@ test("paths resolve inside the workspace only, with a root-relative /path read a
 
 test("a folder granted outside the workspace can be read, listed and written into, but not escaped from", () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-granted-"))
-  const allowed = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-allowed-"))
-  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-elsewhere-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-granted-"))
+  const allowed = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-allowed-"))
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-elsewhere-"))
   write(root, "src/main.ts", "export const main = 1\n")
   write(allowed, "notes.md", "notes\n")
   write(allowed, "secret.txt", "TOPSECRET\n")
@@ -143,7 +143,7 @@ test("a folder granted outside the workspace can be read, listed and written int
 
 test("read_file counts lines as an editor does and never shows a byte-order mark", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-read-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-read-"))
   write(root, "three.ts", "a\nb\nc\n")
   write(root, "crlf.ts", "a\r\nb\r\n")
   write(root, "bom.ts", Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("const a = 1\n")]))
@@ -178,7 +178,7 @@ test("read_file counts lines as an editor does and never shows a byte-order mark
 
 test("find_files finds folders too, and a miss points at folders with the word in their name", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-find-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-find-"))
   write(root, "src/extension/inference/adapters/http.ts", "x\n")
   write(root, "src/gateway/plugins/inference.ts", "x\n")
   const tools = workspaceTools(root)
@@ -193,15 +193,15 @@ test("find_files finds folders too, and a miss points at folders with the word i
 
 test("grep tries a pattern the way the model meant it: as text, or with its backslashes un-doubled", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-grepfix-"))
-  write(root, "package.json", "{ \"key\": \"ctrl+i\", \"command\": \"twinny.edit\" }\n")
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-grepfix-"))
+  write(root, "package.json", "{ \"key\": \"ctrl+i\", \"command\": \"moriarty.edit\" }\n")
   const tools = workspaceTools(root)
   const grep = (pattern: string) => tools.run({ name: "grep", args: { pattern } })
   // `\+` written for the regex, then escaped once more for the JSON it travelled in.
   const doubled = await grep("ctrl\\\\+i")
   assert.strictEqual(
     doubled.output,
-    "(Nothing matched as written; these match with each doubled backslash read as one.)\npackage.json\n1: { \"key\": \"ctrl+i\", \"command\": \"twinny.edit\" }"
+    "(Nothing matched as written; these match with each doubled backslash read as one.)\npackage.json\n1: { \"key\": \"ctrl+i\", \"command\": \"moriarty.edit\" }"
   )
   assert.match((await grep("ctrl+i")).output, /^\(Nothing matched as a regular expression; these match the text as written\.\)\npackage\.json\n1: /)
   assert.match((await grep("ctrl\\+i")).output, /^package\.json\n1: /, "a pattern that works as written has no note")
@@ -210,7 +210,7 @@ test("grep tries a pattern the way the model meant it: as text, or with its back
 
 test("grep shows a few matches per file so one noisy file does not hide the rest", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-grep-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-grep-"))
   write(root, "a/noisy.ts", Array.from({ length: 30 }, (_, i) => `const hit${i} = 1`).join("\n"))
   write(root, "b/quiet.ts", "const hit = 2\n")
   write(root, "c/min.js", `${"x".repeat(3000)} hit at the far end of a minified line\n`)
@@ -222,7 +222,7 @@ test("grep shows a few matches per file so one noisy file does not hide the rest
   assert.strictEqual(grep.summary, "searched for `hit` · 31 matches in 2 files", "a match past a line's first 2000 characters is not looked for")
 
   // More files match than there is room to show: the rest are named with their counts, busiest first.
-  const wide = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-grepwide-"))
+  const wide = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-grepwide-"))
   for (let i = 0; i < 8; i++) write(wide, `f${i}.ts`, Array.from({ length: i === 7 ? 3 : 9 }, () => "needle").join("\n"))
   const many = (await workspaceTools(wide).run({ name: "grep", args: { pattern: "needle" } })).output.split("\n")
   // 40 lines go to the first files in order; the fifth is cut short and the rest only named.
@@ -236,9 +236,9 @@ test("grep shows a few matches per file so one noisy file does not hide the rest
 /** A workspace with a granted folder outside it: the same files, in both. */
 const outsideGrep = () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-grepoutside-"))
-  const allowed = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-allowed-"))
-  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-elsewhere-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-grepoutside-"))
+  const allowed = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-allowed-"))
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-elsewhere-"))
   write(root, "src/main.ts", "needle in the workspace\n")
   write(allowed, "notes/deeper/other.md", "needle in a file below it\nsecond line\n")
   write(allowed, "notes/plan.md", "heading\nneedle in the plan\n")
@@ -345,7 +345,7 @@ test("filesUnder(dir, 3) stops at the limit and never follows a symlink", async 
 
 const repoWithHistory = () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-githist-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-githist-"))
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" })
   git("init", "-q")
   git("config", "user.email", "t@example.com")
@@ -390,8 +390,8 @@ test("git does not hand over what .gitignore hides: not from history, not by nam
 
 test("git cannot be talked into reading outside the workspace or around .gitignore", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-gitbypass-"))
-  const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "twinny-outside-")), "creds.txt")
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-gitbypass-"))
+  const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-outside-")), "creds.txt")
   fs.writeFileSync(outside, "aws_secret=OUTSIDE-SECRET\n")
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" }).toString().trim()
   git("init", "-q")
@@ -458,7 +458,7 @@ test("git cannot be talked into reading outside the workspace or around .gitigno
 
 test("create_file path resolution allows existing tracked and untracked regular files", () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-create-existing-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-create-existing-"))
   execFileSync("git", ["init", "-q"], { cwd: root })
   execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: root })
   execFileSync("git", ["config", "user.name", "Test"], { cwd: root })
@@ -489,7 +489,7 @@ test("a link is judged by where it leads, and protected files in any case", () =
     assert.ok(isProtectedPath(file), file)
   }
   // A link at a new file's path, even one that leads nowhere, would be written through.
-  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-dangle-"))
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-dangle-"))
   fs.symlinkSync(path.join(outside, "target.txt"), path.join(root, "dangling.txt"))
   assert.throws(() => view.resolveNew("dangling.txt"), /already exists/)
   fs.symlinkSync(path.join(outside, "missing-dir"), path.join(root, "gone"))
@@ -499,7 +499,7 @@ test("a link is judged by where it leads, and protected files in any case", () =
 
 test("with one package of a repository open, git keeps to that package", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-gitsub-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-gitsub-"))
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" })
   git("init", "-q")
   git("config", "user.email", "t@example.com")
@@ -540,7 +540,7 @@ test("the pieces git's filter is made of", () =>
 
 test("git is offered only inside a repository", () => 
 {
-  const plain = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-nogit-"))
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-nogit-"))
   assert.ok(!workspaceTools(plain).tools.some((tool) => tool.name === "git"))
   assert.ok(workspaceTools(repoWithHistory()).tools.some((tool) => tool.name === "git"))
 })
@@ -612,7 +612,7 @@ test("the shield gives a tool the real value and sends the model's own calls bac
       })()
     }
   } as unknown as InferenceClient
-  const shielded = shieldClient(inner, { provider: "anthropic", label: "A" } as TwinnyProvider)
+  const shielded = shieldClient(inner, { provider: "anthropic", label: "A" } as MoriartyProvider)
   const messages = [
     { role: "user", content: "Move the token to the environment." },
     { role: "tool", tool_call_id: "c0", content: `1: const token = "${TOKEN}"\n2: const key = \`${PRIVATE_KEY}\`` }
@@ -649,7 +649,7 @@ test("JSON strings are changed one by one; text that is not JSON is changed whol
 
 test("full_line with a range says how to ask for it instead of failing silently", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-retry-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-retry-"))
   write(root, "workspace.ts", "const a = 1\nconst b = 2\nconst c = 3\nconst d = 4\nconst e = 5\n")
   const tools = workspaceTools(root)
   const read = (args: Record<string, string>) => tools.run({ name: "read_file", args: { path: "workspace.ts", ...args } })
@@ -665,7 +665,7 @@ test("full_line with a range says how to ask for it instead of failing silently"
 
 test("a bare TODO or internal identifier is refused by search and grep, while a longer query containing one still runs", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-uuid-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-uuid-"))
   write(root, "src/a.ts", "const note = \"3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b\"\n")
   const tools = workspaceTools(root, [], { workspaceSearch: { search: async () => ({ results: [], total: 0 }) } })
   const id = "3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b"
@@ -702,7 +702,7 @@ test("a git command through run_command is not intercepted, and the native tool'
 
 test("Stage 11: an observation id conveys no permission, and a stale fingerprint refuses a write before anything is applied", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-safety-permissions-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-safety-permissions-"))
   fs.mkdirSync(path.join(root, "src"), { recursive: true })
   fs.writeFileSync(path.join(root, "src", "one.ts"), "export const one = 1\n")
   const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))

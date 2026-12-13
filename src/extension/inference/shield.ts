@@ -15,7 +15,7 @@ import {
   ShieldReport,
   withheldCount
 } from "../../common/secret-shield"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 
 import { ChatMessage, InferenceClient, InferenceOptions } from "./types"
 
@@ -29,11 +29,11 @@ export const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|::1|\[::1\])
 
 /**
  * Whether a request to this provider leaves the machine. Hosted APIs, a
- * teammate's device over P2P and a Twinny gateway always do (a gateway on
+ * teammate's device over P2P and a Moriarty gateway always do (a gateway on
  * localhost may still forward to a hosted API); an HTTP server does unless
  * it listens on loopback.
  */
-export const leavesMachine = (provider: TwinnyProvider): boolean => 
+export const leavesMachine = (provider: MoriartyProvider): boolean => 
 {
   if (
     HOSTED_PROVIDERS.includes(provider.provider) ||
@@ -44,8 +44,8 @@ export const leavesMachine = (provider: TwinnyProvider): boolean =>
     return true
   }
   if (
-    provider.provider === API_PROVIDERS.TwinnyP2P ||
-    provider.provider === API_PROVIDERS.TwinnyRemote
+    provider.provider === API_PROVIDERS.MoriartyP2P ||
+    provider.provider === API_PROVIDERS.MoriartyRemote
   ) 
 {
     return true
@@ -54,7 +54,7 @@ export const leavesMachine = (provider: TwinnyProvider): boolean =>
   return !LOOPBACK.test(host)
 }
 
-export const shouldShield = (provider: TwinnyProvider, mode: SecretShieldMode) =>
+export const shouldShield = (provider: MoriartyProvider, mode: SecretShieldMode) =>
   mode === "always" || (mode === "offMachine" && leavesMachine(provider))
 
 /**
@@ -145,7 +145,7 @@ const redactFimContext = (
 const tell = (
   shield: SecretShield,
   what: string,
-  provider: TwinnyProvider,
+  provider: MoriartyProvider,
   options?: InferenceOptions
 ) => 
 {
@@ -160,7 +160,7 @@ const tell = (
 /** The client with every outgoing prompt redacted and every reply restored. */
 export const shieldClient = (
   client: InferenceClient,
-  provider: TwinnyProvider
+  provider: MoriartyProvider
 ): InferenceClient => ({
   ...client,
   fim: (request, options) => 

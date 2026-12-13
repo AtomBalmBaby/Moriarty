@@ -1,22 +1,22 @@
-# Twinny gateway (`twinny-server`)
+# Moriarty gateway (`moriarty-server`)
 
-A standalone process that serves configured models to Twinny extensions over
+A standalone process that serves configured models to Moriarty extensions over
 HTTP. Inference runs on the machine with the models; VS Code runs anywhere
 that can reach the gateway with its access token.
 
 ```
-Twinny extension → "Twinny gateway" provider → Twinny remote protocol v1
-                 → twinny-server → inference adapter → your backend (Ollama, LM Studio, …)
+Moriarty extension → "Moriarty gateway" provider → Moriarty remote protocol v1
+                 → moriarty-server → inference adapter → your backend (Ollama, LM Studio, …)
 ```
 
-The gateway is the `twinny-server` npm package, built from `packages/twinny-server`
+The gateway is the `moriarty-server` npm package, built from `packages/moriarty-server`
 in this repository as a single file with no runtime dependencies. It needs
 Node 18 or newer and nothing else.
 
-> The package is on npm as [`twinny-server`](https://www.npmjs.com/package/twinny-server);
+> The package is on npm as [`moriarty-server`](https://www.npmjs.com/package/moriarty-server);
 > its version tracks the extension's. From a checkout,
-> `node packages/twinny-server/cli.js` after `npm run build` is the same
-> program, so every `npx twinny-server …` below can also be run that way.
+> `node packages/moriarty-server/cli.js` after `npm run build` is the same
+> program, so every `npx moriarty-server …` below can also be run that way.
 
 **Contents**
 
@@ -51,14 +51,14 @@ Everything below runs on the machine with the models unless it says otherwise.
 The short version is one command:
 
 ```sh
-npx twinny-server quickstart
+npx moriarty-server quickstart
 ```
 
 It does steps 2 to 4 for you: finds the model server on this machine
 (Ollama, LM Studio, llama.cpp, QVAC, Open WebUI, LiteLLM, any
 OpenAI-compatible server on its usual port; `--backend [kind=]host[:port]`
 names one instead), asks it which models it has and writes
-`./twinny.gateway.json` with them (on a terminal you pick a chat, an
+`./moriarty.gateway.json` with them (on a terminal you pick a chat, an
 autocomplete and an embedding model from the list; `--yes` takes the
 recommendations), makes an admin key named after your OS user
 (`--admin <name>` to choose; printed once, keep it), and serves. The banner
@@ -79,42 +79,42 @@ to change there. To wipe a gateway and start again, stop it and run
 2. Write a starter configuration and edit the model names to what you pulled:
 
    ```sh
-   npx twinny-server init          # writes ./twinny.gateway.json
+   npx moriarty-server init          # writes ./moriarty.gateway.json
    ```
 
 3. Make an access key for yourself. Each developer gets their own; the key
    is printed once and only its hash is kept.
 
    ```sh
-   npx twinny-server keys create alice
+   npx moriarty-server keys create alice
    ```
 
-   (The shared-token route still works: set `TWINNY_GATEWAY_TOKEN` instead.
+   (The shared-token route still works: set `MORIARTY_GATEWAY_TOKEN` instead.
    See "Access keys" below for the transition.)
 
 4. Start the gateway:
 
    ```sh
-   npx twinny-server serve --config ./twinny.gateway.json
+   npx moriarty-server serve --config ./moriarty.gateway.json
    ```
 
    It prints where it listens, the protocol version, how many aliases it
    serves and how clients may get in, then logs one line per request:
 
    ```
-   Twinny gateway 4.0.18 listening on http://127.0.0.1:8765
-     protocol: twinny/v1 at /twinny/v1
+   Moriarty gateway 4.0.18 listening on http://127.0.0.1:8765
+     protocol: moriarty/v1 at /moriarty/v1
      models:   2 aliases (coder: fim/chat, embed: embeddings)
      limits:   2 active, 8 waiting (fim 500ms, chat 15s), 120s deadline, 5s grace
      health:   http://127.0.0.1:8765/healthz
      admin:    http://127.0.0.1:8765/admin (admin keys; a developer's key opens the plugins shared with them)
      access:   1 active key
-     data:     /home/you/.twinny/server (format 1)
-     usage:    /home/you/.twinny/server/usage (kept 30 days)
+     data:     /home/you/.moriarty/server (format 1)
+     usage:    /home/you/.moriarty/server/usage (kept 30 days)
    ```
 
-5. Connect the extension. In the Twinny sidebar, open **Providers → Add**
-   and pick the **Twinny gateway** card (under "Another machine"):
+5. Connect the extension. In the Moriarty sidebar, open **Providers → Add**
+   and pick the **Moriarty gateway** card (under "Another machine"):
 
    - **Hostname / port / protocol**: where the gateway listens (for a remote
      machine, the address you exposed in step 6).
@@ -143,8 +143,8 @@ to change there. To wipe a gateway and start again, stop it and run
    (Caddy, nginx, Traefik) forwarding to `127.0.0.1:8765`, or an encrypted
    tunnel (SSH port forwarding, Tailscale, WireGuard). The gateway does not
    manage certificates. With a proxy under a prefix such as
-   `https://ai.example.com/twinny`, set the provider's protocol to `https`,
-   the port to `443` and the API path to `/twinny`.
+   `https://ai.example.com/moriarty`, set the provider's protocol to `https`,
+   the port to `443` and the API path to `/moriarty`.
 
 ## Choosing models
 
@@ -185,14 +185,14 @@ pass it whenever your configuration sets `auth.keysFile` or `usage.dir`.
 
 | What | Where (default) | Contains | Secret? |
 | --- | --- | --- | --- |
-| Configuration | wherever you put `twinny.gateway.json` | listen address, backends, aliases, limits, the *names* of secret env vars | no |
-| Keys | `~/.twinny/server/keys.json` | key ids, names, SHA-256 hashes, created/revoked dates, admin flag | hashes only; still treat as private (mode 600) |
-| Usage | `~/.twinny/server/usage/YYYY-MM-DD.jsonl` | one line per inference request: key, alias, outcome, duration, token counts | no content, but it is per-person activity |
-| Licence | `~/.twinny/server/license` | the signed licence token, when the team has one | no, but it names your organisation |
-| Recordings | `~/.twinny/server/recordings/` | the content of requests, only for routes switched on under `recording` with a licence that allows it | yes: prompts, code and replies |
-| Audit log | `~/.twinny/server/audit/YYYY-MM.jsonl` | who changed what, hash-chained | no, but it names people |
-| Plugins | `~/.twinny/server/plugins.json` | which bundled plugins are switched on, and which developers each is shared with | no, but it names people |
-| Plugin data | `~/.twinny/server/plugins/<id>/` | each plugin's own files; the GitHub and GitLab plugins keep `repos.json` and `reviews.json` there | yes: repository tokens and the GitHub App key (mode 600); reviews quote the code |
+| Configuration | wherever you put `moriarty.gateway.json` | listen address, backends, aliases, limits, the *names* of secret env vars | no |
+| Keys | `~/.moriarty/server/keys.json` | key ids, names, SHA-256 hashes, created/revoked dates, admin flag | hashes only; still treat as private (mode 600) |
+| Usage | `~/.moriarty/server/usage/YYYY-MM-DD.jsonl` | one line per inference request: key, alias, outcome, duration, token counts | no content, but it is per-person activity |
+| Licence | `~/.moriarty/server/license` | the signed licence token, when the team has one | no, but it names your organisation |
+| Recordings | `~/.moriarty/server/recordings/` | the content of requests, only for routes switched on under `recording` with a licence that allows it | yes: prompts, code and replies |
+| Audit log | `~/.moriarty/server/audit/YYYY-MM.jsonl` | who changed what, hash-chained | no, but it names people |
+| Plugins | `~/.moriarty/server/plugins.json` | which bundled plugins are switched on, and which developers each is shared with | no, but it names people |
+| Plugin data | `~/.moriarty/server/plugins/<id>/` | each plugin's own files; the GitHub and GitLab plugins keep `repos.json` and `reviews.json` there | yes: repository tokens and the GitHub App key (mode 600); reviews quote the code |
 | Shared token | the environment variable named by `auth.tokenEnv` | the token itself | yes |
 | Backend API keys | the environment variables named by `providers.*.apiKeyEnv` | the keys themselves | yes |
 
@@ -201,10 +201,10 @@ not; retention deletes them by age. Nothing else is written anywhere.
 
 ### First start
 
-`twinny-server quickstart` does all of this in one go. By hand:
+`moriarty-server quickstart` does all of this in one go. By hand:
 
-1. `twinny-server init`, edit the model names, start it.
-2. Make yourself an admin key: `twinny-server keys create <you> --admin`.
+1. `moriarty-server init`, edit the model names, start it.
+2. Make yourself an admin key: `moriarty-server keys create <you> --admin`.
    Keep it somewhere safe; it opens the admin page and makes other keys.
 3. Open `http://<gateway>/admin`, sign in with that key, check the
    Backends panel says "answering".
@@ -214,13 +214,13 @@ not; retention deletes them by age. Nothing else is written anywhere.
 Stop the gateway, then:
 
 ```sh
-twinny-server reset --config twinny.gateway.json          # lists what would go
-twinny-server reset --config twinny.gateway.json --yes    # removes it
+moriarty-server reset --config moriarty.gateway.json          # lists what would go
+moriarty-server reset --config moriarty.gateway.json --yes    # removes it
 ```
 
 That removes the keys file, the licence, the usage records and the
 recordings at the paths the configuration names (the defaults under
-`~/.twinny/server` without `--config`). Add `--all` to remove the
+`~/.moriarty/server` without `--config`). Add `--all` to remove the
 configuration file too. Every key stops working, so each developer will
 need a new one; sign-in requests are only ever in memory and are gone with
 the process. `quickstart --fresh` is `reset --yes --all` followed by
@@ -238,14 +238,14 @@ Invite**, type Alice's name, tick **admin** if she is an operator, and
 carries: it is filled from the address you opened the page at, so if that
 is `localhost` or a tunnel, put the address developers reach the gateway at
 there (the page remembers it). Copy the link, or the ready-made message,
-and send it to her. Opening it in VS Code (a `vscode://rjmacarthy.twinny/join?…` link)
+and send it to her. Opening it in VS Code (a `vscode://vandebelt.moriarty/join?…` link)
 makes her key under that name, stores it in secret storage, and shows her
 the team's models to confirm. Nothing is read out or pasted. The link opens
 once and expires after seven days; an unopened invite holds no seat. The
 same from a terminal:
 
 ```sh
-twinny-server invites create alice --url https://ai.example.com
+moriarty-server invites create alice --url https://ai.example.com
 ```
 
 `invites list` shows what is open and `invites withdraw <id>` cancels one
@@ -253,7 +253,7 @@ that went to the wrong person. On Cursor or VSCodium the link's scheme is
 `cursor://` or `vscodium://` instead.
 
 When you are both at a keyboard, sign-in works without a link. Alice opens
-the twinny sidebar, **Providers → Connect to team**, enters the gateway URL
+the moriarty sidebar, **Providers → Connect to team**, enters the gateway URL
 and chooses **Request a key**. VS Code shows her a code such as `WXYZ-2345`.
 She reads it to you; it appears under **Sign-in requests** on the admin
 page with her suggested name and machine. You type the key name, tick
@@ -275,11 +275,11 @@ The long way, when you would rather hand out keys yourself, is the admin
 page (Keys → name → **create key**) or:
 
 ```sh
-twinny-server keys create alice
+moriarty-server keys create alice
 ```
 
 Send the printed `tsk_…` key to Alice over a channel you trust (it is a
-password). She pastes it into **Connect to team** or into a **Twinny
+password). She pastes it into **Connect to team** or into a **Moriarty
 gateway** provider. Either way the key is active immediately; no restart.
 
 One key per person. Keys are how usage is attributed, so a shared key
@@ -290,7 +290,7 @@ defeats the point.
 On the admin page (**revoke** next to the key, then confirm), or:
 
 ```sh
-twinny-server keys revoke alice
+moriarty-server keys revoke alice
 ```
 
 Their next request fails with "This gateway key was revoked on <date>",
@@ -315,14 +315,14 @@ key you are signed in with, so you cannot lock yourself out by accident).
 | --- | --- |
 | Creating or revoking a key (CLI or page) | immediately, while running |
 | Providers and models saved from the admin page | immediately for new requests |
-| Direct edits to `twinny.gateway.json` (including limits and listen address) | on restart |
+| Direct edits to `moriarty.gateway.json` (including limits and listen address) | on restart |
 | A new value in the token or API-key environment variables | on restart, in the shell that starts the server |
 
 Restart = Ctrl+C (or SIGTERM), then start again. Active requests get
 `limits.shutdownGraceMs` to finish and are then cancelled; VS Code sees a
 `cancelled` error and simply retries on the next keystroke or message.
 
-Upgrading twinny-server is the same restart. A newer version that changes
+Upgrading moriarty-server is the same restart. A newer version that changes
 the layout of the [data directory](#data-directory) migrates it once at
 startup and says so in the log; going back to an older version afterwards
 is refused (exit `6`) rather than risked, so take a backup before a
@@ -340,16 +340,16 @@ A minimal systemd unit, with the token in an environment file the unit can
 read and nobody else can:
 
 ```ini
-# /etc/systemd/system/twinny-server.service
+# /etc/systemd/system/moriarty-server.service
 [Unit]
-Description=Twinny inference gateway
+Description=Moriarty inference gateway
 After=network.target
 
 [Service]
-User=twinny
-WorkingDirectory=/home/twinny
-EnvironmentFile=/home/twinny/twinny-server.env      # TWINNY_GATEWAY_TOKEN=… (optional once keys exist)
-ExecStart=/usr/bin/node /home/twinny/twinny-server/cli.js serve --config /home/twinny/twinny.gateway.json
+User=moriarty
+WorkingDirectory=/home/moriarty
+EnvironmentFile=/home/moriarty/moriarty-server.env      # MORIARTY_GATEWAY_TOKEN=… (optional once keys exist)
+ExecStart=/usr/bin/node /home/moriarty/moriarty-server/cli.js serve --config /home/moriarty/moriarty.gateway.json
 Restart=on-failure
 KillSignal=SIGTERM
 TimeoutStopSec=15
@@ -358,17 +358,17 @@ TimeoutStopSec=15
 WantedBy=multi-user.target
 ```
 
-`journalctl -u twinny-server` then shows the request log. Keys and usage
-live under that user's `~/.twinny/server/` unless the configuration says
-otherwise. Run `twinny-server keys …` as the same user, or pass `--config`
+`journalctl -u moriarty-server` then shows the request log. Keys and usage
+live under that user's `~/.moriarty/server/` unless the configuration says
+otherwise. Run `moriarty-server keys …` as the same user, or pass `--config`
 with paths that user can read.
 
 ### Choosing the port when it starts
 
 `listen` in the configuration says where the gateway listens. The process
 can say otherwise, so one configuration serves several instances behind a
-reverse proxy: `serve --port 8801 --host 127.0.0.1`, or the `TWINNY_PORT`
-and `TWINNY_HOST` environment variables (the flags win). Neither is written
+reverse proxy: `serve --port 8801 --host 127.0.0.1`, or the `MORIARTY_PORT`
+and `MORIARTY_HOST` environment variables (the flags win). Neither is written
 back to the file.
 
 ### A public demo
@@ -377,7 +377,7 @@ back to the file.
 The admin page opens with no key, as a visitor who can read everything
 except recorded content and change nothing: every write answers 403, and the
 visitor cannot run a model. "Try it in VS Code" on the page makes a guest
-invite (`POST /twinny/v1/demo/invite`, no credential; five an hour per
+invite (`POST /moriarty/v1/demo/invite`, no credential; five an hour per
 address, 25 guests at once). The key it opens into lasts an hour, holds no
 seat, and leaves the key file a day after it stops. Admin keys work as usual.
 
@@ -390,9 +390,9 @@ only from a loopback peer.
 
 - `curl http://127.0.0.1:8765/healthz` → `{"status":"ok"}` means the process
   is up. It says nothing about backends.
-- The admin page header, or `GET /twinny/v1/status` with any key, says
+- The admin page header, or `GET /moriarty/v1/status` with any key, says
   which backends answer right now.
-- `twinny-server usage --since 24h` shows whether anyone is getting
+- `moriarty-server usage --since 24h` shows whether anyone is getting
   failures, and from which model.
 
 ## For developers
@@ -400,7 +400,7 @@ only from a loopback peer.
 You need two things from whoever runs the gateway: its address and your
 key (`tsk_…`).
 
-1. In VS Code: Twinny sidebar → **Providers → Add** → the **Twinny
+1. In VS Code: Moriarty sidebar → **Providers → Add** → the **Moriarty
    gateway** card (under "Another machine").
 2. Hostname, port and protocol as given; API path empty unless told
    otherwise.
@@ -430,7 +430,7 @@ GitHub pull requests with the gateway's reviews, say), VS Code tells you
 once, with an **Open** button, and lists it at the top of the Providers tab
 under **Your team's plugins**. Click the plugin, or **Open**, and the
 gateway's page opens in your browser already signed in: you never see,
-copy or paste your key. **Twinny - Open your team's plugins** in the
+copy or paste your key. **Moriarty - Open your team's plugins** in the
 command palette does the same. You see only the plugins shared with you,
 without their settings; see [Sharing a plugin
 with developers](#sharing-a-plugin-with-developers). An admin gets the same
@@ -442,12 +442,12 @@ page: ask for an invite, which gives you a key of your own.
 
 ## Building and publishing the package
 
-The package lives in `packages/twinny-server/` and is built by the root
+The package lives in `packages/moriarty-server/` and is built by the root
 build alongside the extension:
 
 ```sh
-npm run build                 # writes packages/twinny-server/cli.js, syncs its version to the root
-cd packages/twinny-server
+npm run build                 # writes packages/moriarty-server/cli.js, syncs its version to the root
+cd packages/moriarty-server
 npm pack --dry-run            # three files: cli.js, package.json, README.md
 npm publish                   # when ready; needs npm login
 ```
@@ -465,12 +465,12 @@ One JSON file, passed with `--config`. Every field except `providers` and
 | --- | --- | --- |
 | `listen.host` | Interface to bind. `127.0.0.1` is loopback only. | `127.0.0.1` |
 | `listen.port` | TCP port. `0` picks a free port and prints it. | `8765` |
-| `auth.tokenEnv` | Environment variable holding the shared access token, or `null` to retire the shared token. | `TWINNY_GATEWAY_TOKEN` |
-| `auth.keysFile` | Where named access keys are kept (hashes only). `~/` is expanded. | `~/.twinny/server/keys.json` |
-| `auth.licenseFile` | Where the licence token is kept. A missing file means the free plan. | `~/.twinny/server/license` |
-| `usage.dir` | Where per-day usage files go. | `~/.twinny/server/usage` |
+| `auth.tokenEnv` | Environment variable holding the shared access token, or `null` to retire the shared token. | `MORIARTY_GATEWAY_TOKEN` |
+| `auth.keysFile` | Where named access keys are kept (hashes only). `~/` is expanded. | `~/.moriarty/server/keys.json` |
+| `auth.licenseFile` | Where the licence token is kept. A missing file means the free plan. | `~/.moriarty/server/license` |
+| `usage.dir` | Where per-day usage files go. | `~/.moriarty/server/usage` |
 | `usage.retentionDays` | Usage files older than this are deleted. | `30` |
-| `providers.<name>.provider` | Adapter kind: `ollama`, `lmstudio`, `llamacpp`, `oobabooga`, `litellm`, `openwebui`, `openai-compatible`, `deepseek`, `openai`, `anthropic`, `mistral`, `groq`, `openrouter`, `cohere`, `perplexity`, `gemini`, another `twinny-remote` gateway, or `team` (teammates' computers; see [Pooling teammates' computers](#pooling-teammates-computers)). | required |
+| `providers.<name>.provider` | Adapter kind: `ollama`, `lmstudio`, `llamacpp`, `oobabooga`, `litellm`, `openwebui`, `openai-compatible`, `deepseek`, `openai`, `anthropic`, `mistral`, `groq`, `openrouter`, `cohere`, `perplexity`, `gemini`, another `moriarty-remote` gateway, or `team` (teammates' computers; see [Pooling teammates' computers](#pooling-teammates-computers)). | required |
 | `providers.<name>` with `provider: "team"` | Takes no endpoint fields: teammates' extensions dial the gateway. At most one per configuration. | |
 | `providers.<name>.apiHostname` / `apiPort` / `apiProtocol` | Where the backend listens. | the adapter's usual address |
 | `providers.<name>.apiKeyEnv` | Environment variable holding the backend's API key. | none |
@@ -491,7 +491,7 @@ One JSON file, passed with `--config`. Every field except `providers` and
 | `policy.secretShield` | Which backends get prompts with credentials swapped for placeholders: `offMachine` (hosted APIs, other hosts, paired devices, other gateways, the team pool), `always` (every backend) or `off`. Applies on every plan. | `offMachine` |
 | `recording.chat`, `recording.fim`, `recording.embeddings` | Keep the content of these requests. Needs the `recording` licence feature; disclosed to developers. | `false` |
 | `recording.retentionDays` | Records older than this are deleted. | `90` |
-| `recording.dir` | Where records live. | `~/.twinny/server/recordings` |
+| `recording.dir` | Where records live. | `~/.moriarty/server/recordings` |
 | `recording.store` | `auto` (sqlite on Node 22+, else jsonl), `sqlite`, or `jsonl`. | `auto` |
 | `limits.maxActiveRequests` | Chat and autocomplete requests running at once. Extra requests wait in the queue below, then are refused with `rate-limited`. Embedding requests are not counted. | `4` |
 | `limits.queue.maxWaiting` | Requests that may wait for a free slot at once; beyond it a request is refused at once. `0` switches waiting off. | `8` |
@@ -532,36 +532,36 @@ balancing, no fallback chain and no automatic download.
 | Route | Method | Token | Purpose |
 | --- | --- | --- | --- |
 | `/healthz` | GET | no | `{"status":"ok"}` while the listener is up, `503 {"status":"stopping"}` while draining. Nothing else. |
-| `/twinny/v1/models` | GET | yes | The configured aliases, their capabilities, and the backend model behind each (the extension picks its fill-in-the-middle prompt format from that, so an alias can be called anything). |
-| `/twinny/v1/team` | GET | yes | The team's default chat, FIM and embedding aliases, plus the model catalogue. No backend addresses or credentials. |
-| `/twinny/v1/whoami` | GET | yes | Which key the credential belongs to (`key`, `shared`, `admin`). The provider test in VS Code shows it as "as alice". |
-| `/twinny/v1/status` | GET | yes | Asks every backend whether it answers (5 s each) and which aliases that affects. A `team` provider reports `peers`, how many computers are sharing. |
-| `/twinny/v1/peers` | GET + `Upgrade: websocket` | personal key | A developer's extension sharing its computer with the team. The shared token is refused. See [Pooling teammates' computers](#pooling-teammates-computers). |
-| `/twinny/v1/admin/peers` | GET | admin key | The computers sharing right now: key, machine, models, jobs in flight, served and failed counts. |
-| `/twinny/v1/admin/peers/<id>/disconnect` | POST | admin key | Closes that sharing connection (code 4003). The extension reconnects unless its owner switches sharing off. |
+| `/moriarty/v1/models` | GET | yes | The configured aliases, their capabilities, and the backend model behind each (the extension picks its fill-in-the-middle prompt format from that, so an alias can be called anything). |
+| `/moriarty/v1/team` | GET | yes | The team's default chat, FIM and embedding aliases, plus the model catalogue. No backend addresses or credentials. |
+| `/moriarty/v1/whoami` | GET | yes | Which key the credential belongs to (`key`, `shared`, `admin`). The provider test in VS Code shows it as "as alice". |
+| `/moriarty/v1/status` | GET | yes | Asks every backend whether it answers (5 s each) and which aliases that affects. A `team` provider reports `peers`, how many computers are sharing. |
+| `/moriarty/v1/peers` | GET + `Upgrade: websocket` | personal key | A developer's extension sharing its computer with the team. The shared token is refused. See [Pooling teammates' computers](#pooling-teammates-computers). |
+| `/moriarty/v1/admin/peers` | GET | admin key | The computers sharing right now: key, machine, models, jobs in flight, served and failed counts. |
+| `/moriarty/v1/admin/peers/<id>/disconnect` | POST | admin key | Closes that sharing connection (code 4003). The extension reconnects unless its owner switches sharing off. |
 | `/admin` | GET | no | The admin page (see below). The page itself signs in: an admin key opens everything, a developer's key the plugins shared with them. |
-| `/twinny/v1/admin/usage`, `/twinny/v1/admin/keys` | GET | admin key | The page's data: usage for everyone and the key list. |
-| `/twinny/v1/admin/keys` | POST | admin key | `{"name","admin"}` → a new key, returned once. |
-| `/twinny/v1/admin/keys/<id>/revoke` | POST | admin key | Revokes a key; not the one making the call. |
-| `/twinny/v1/admin/config` | GET / PUT | admin key | Reads or saves providers and models with a revision check. Saves persist to the config file and apply live. |
-| `/twinny/v1/admin/license` | GET / PUT / DELETE | admin key | The plan and seats; `{"token"}` installs a licence after verifying it; DELETE removes it. Applies live. |
-| `/twinny/v1/admin/recordings` | GET | admin key | A page of recorded requests: `route`, `key`, `since`, `q`, `before`, `limit`. With the store and settings summary. |
-| `/twinny/v1/admin/recordings/<id>` | GET | admin key | One record in full. |
-| `/twinny/v1/admin/recordings/export` | GET | admin key | JSON lines: `format=training` (default) or `raw`; same filters. |
-| `/twinny/v1/signin` | POST | no | Starts a sign-in: `{"name","machine"}` (both optional suggestions) → `{"deviceCode","userCode","expiresAt","interval"}`. Bounded to 5 waiting per client address (the `X-Forwarded-For` address behind a loopback reverse proxy, as for the demo) and 100 in total; ten-minute expiry. |
-| `/twinny/v1/signin/poll` | POST | no | `{"deviceCode"}` → `{"status"}`: `pending`, `slow-down` (polled faster than `interval`), `denied`, `expired`, or `approved` with `key` and `name`, returned once. |
-| `/twinny/v1/page-link` | POST | personal key | A one-time code that signs this key in to the page: `{}` → `{"code","expiresAt"}`. Valid for one minute; at most 5 outstanding per key name. Refused for the shared token and a demo's guests. |
-| `/twinny/v1/page-link/open` | POST | no | `{"code"}` → `{"key","name"}`, once: the page trades the code for the key that asked for it. 410 for a code that is used, expired or unknown; the key's own refusal if it was revoked meanwhile. Audited as `page.signed-in`. |
-| `/twinny/v1/admin/signin` | GET | admin key | Waiting sign-in requests: code, suggested name and machine, timestamps. Never the device code. |
-| `/twinny/v1/admin/signin/<code>/approve` | POST | admin key | `{"name","admin","replace"}` mints the key under that name (seat rules apply) and releases it to the poller. A name that already holds an active key is refused unless `replace` is true, which revokes that key in the same step and needs no free seat. |
-| `/twinny/v1/admin/signin/<code>/deny` | POST | admin key | Refuses the request; the poller sees `denied`. |
-| `/twinny/v1/admin/provider-models` | POST | admin key | Lists models using the supplied provider configuration, including an unsaved draft. |
-| `/twinny/v1/admin/plugins` | GET | personal key | For an admin, every bundled plugin with `shareable` and, when shareable, `access`. For a developer, only the running plugins shared with them, without `access`. See [Plugins](#plugins). |
-| `/twinny/v1/admin/plugins/<id>/access` | GET / PUT | admin key | Who besides the admins may use the plugin: `{"everyone","people"}`. |
-| `/twinny/v1/admin/plugins/<id>/api/<route>` | any | admin key, or a developer's key the plugin is shared with | The plugin's own routes. A developer reaches only the routes the plugin names as theirs. |
-| `/twinny/v1/fim` | POST | yes | Streams completion chunks as JSON lines. |
-| `/twinny/v1/chat` | POST | yes | Streams chat chunks as JSON lines. |
-| `/twinny/v1/embeddings` | POST | yes | Returns vectors. |
+| `/moriarty/v1/admin/usage`, `/moriarty/v1/admin/keys` | GET | admin key | The page's data: usage for everyone and the key list. |
+| `/moriarty/v1/admin/keys` | POST | admin key | `{"name","admin"}` → a new key, returned once. |
+| `/moriarty/v1/admin/keys/<id>/revoke` | POST | admin key | Revokes a key; not the one making the call. |
+| `/moriarty/v1/admin/config` | GET / PUT | admin key | Reads or saves providers and models with a revision check. Saves persist to the config file and apply live. |
+| `/moriarty/v1/admin/license` | GET / PUT / DELETE | admin key | The plan and seats; `{"token"}` installs a licence after verifying it; DELETE removes it. Applies live. |
+| `/moriarty/v1/admin/recordings` | GET | admin key | A page of recorded requests: `route`, `key`, `since`, `q`, `before`, `limit`. With the store and settings summary. |
+| `/moriarty/v1/admin/recordings/<id>` | GET | admin key | One record in full. |
+| `/moriarty/v1/admin/recordings/export` | GET | admin key | JSON lines: `format=training` (default) or `raw`; same filters. |
+| `/moriarty/v1/signin` | POST | no | Starts a sign-in: `{"name","machine"}` (both optional suggestions) → `{"deviceCode","userCode","expiresAt","interval"}`. Bounded to 5 waiting per client address (the `X-Forwarded-For` address behind a loopback reverse proxy, as for the demo) and 100 in total; ten-minute expiry. |
+| `/moriarty/v1/signin/poll` | POST | no | `{"deviceCode"}` → `{"status"}`: `pending`, `slow-down` (polled faster than `interval`), `denied`, `expired`, or `approved` with `key` and `name`, returned once. |
+| `/moriarty/v1/page-link` | POST | personal key | A one-time code that signs this key in to the page: `{}` → `{"code","expiresAt"}`. Valid for one minute; at most 5 outstanding per key name. Refused for the shared token and a demo's guests. |
+| `/moriarty/v1/page-link/open` | POST | no | `{"code"}` → `{"key","name"}`, once: the page trades the code for the key that asked for it. 410 for a code that is used, expired or unknown; the key's own refusal if it was revoked meanwhile. Audited as `page.signed-in`. |
+| `/moriarty/v1/admin/signin` | GET | admin key | Waiting sign-in requests: code, suggested name and machine, timestamps. Never the device code. |
+| `/moriarty/v1/admin/signin/<code>/approve` | POST | admin key | `{"name","admin","replace"}` mints the key under that name (seat rules apply) and releases it to the poller. A name that already holds an active key is refused unless `replace` is true, which revokes that key in the same step and needs no free seat. |
+| `/moriarty/v1/admin/signin/<code>/deny` | POST | admin key | Refuses the request; the poller sees `denied`. |
+| `/moriarty/v1/admin/provider-models` | POST | admin key | Lists models using the supplied provider configuration, including an unsaved draft. |
+| `/moriarty/v1/admin/plugins` | GET | personal key | For an admin, every bundled plugin with `shareable` and, when shareable, `access`. For a developer, only the running plugins shared with them, without `access`. See [Plugins](#plugins). |
+| `/moriarty/v1/admin/plugins/<id>/access` | GET / PUT | admin key | Who besides the admins may use the plugin: `{"everyone","people"}`. |
+| `/moriarty/v1/admin/plugins/<id>/api/<route>` | any | admin key, or a developer's key the plugin is shared with | The plugin's own routes. A developer reaches only the routes the plugin names as theirs. |
+| `/moriarty/v1/fim` | POST | yes | Streams completion chunks as JSON lines. |
+| `/moriarty/v1/chat` | POST | yes | Streams chat chunks as JSON lines. |
+| `/moriarty/v1/embeddings` | POST | yes | Returns vectors. |
 
 A request names an alias and a capability and nothing about the backend.
 Fields the protocol does not define are refused with `400`, so a client
@@ -586,9 +586,9 @@ needs neither.
 ### Named access keys
 
 ```sh
-twinny-server keys create alice          # prints tsk_…; shown once, only the hash is stored
-twinny-server keys list                  # id, name, created, active / revoked
-twinny-server keys revoke alice          # by name or id; effective without a restart
+moriarty-server keys create alice          # prints tsk_…; shown once, only the hash is stored
+moriarty-server keys list                  # id, name, created, active / revoked
+moriarty-server keys revoke alice          # by name or id; effective without a restart
 ```
 
 A key looks like `tsk_<id>_<secret>`. The server finds the record by id and
@@ -629,7 +629,7 @@ Across untrusted networks put HTTPS in front of the gateway; see the
 quickstart.
 
 A reverse proxy in front of the gateway must pass WebSocket upgrades on
-`/twinny/v1/peers` for sharing to work; see
+`/moriarty/v1/peers` for sharing to work; see
 [Pooling teammates' computers](#pooling-teammates-computers). Everything
 else is plain HTTP.
 
@@ -710,7 +710,7 @@ theirs in force.
 - `edits: "review"` makes every change wait as a diff in the editor, and
   the agent stops until it is answered.
 - `mcp: "off"` keeps the MCP servers developers set up
-  (`twinny.chatToolsMcpServers`) out of agent mode; with commands asked
+  (`moriarty.chatToolsMcpServers`) out of agent mode; with commands asked
   for, every MCP call is asked for too.
 - `blockedPaths` hides paths from every tool the agent has, git included,
   on top of each repository's `.gitignore`. A command the agent runs is
@@ -724,7 +724,7 @@ The rules are enforced by the extension. An extension older than the
 rules would ignore them, so while a team sets any, the gateway refuses
 agent requests (a chat that offers or answers tools, or carries the
 agent's prompt) from a client that does not send
-`X-Twinny-Agent-Rules: 1`, and tells the developer to update twinny or
+`X-Moriarty-Agent-Rules: 1`, and tells the developer to update moriarty or
 switch agent mode off. Plain chat, completions and embeddings are served
 as before. A newer extension connected to an older gateway gets no rules.
 
@@ -732,7 +732,7 @@ as before. A newer extension connected to an older gateway gets no rules.
 
 `policy.routing` decides which aliases may serve a workspace. The
 extension sends the open workspace's folder name as
-`X-Twinny-Workspace`; the first rule whose glob matches applies:
+`X-Moriarty-Workspace`; the first rule whose glob matches applies:
 
 ```json
 "policy": {
@@ -781,7 +781,7 @@ Unlike the rules above it needs no licence feature. Set it under
 ## Pooling teammates' computers
 
 A developer who is connected to the team can click **Share this computer
-with the team** in the Twinny sidebar. Their extension opens one outbound
+with the team** in the Moriarty sidebar. Their extension opens one outbound
 WebSocket to the gateway with the key they already have and announces the
 models on their local server (Ollama, LM Studio, llama.cpp, whatever they
 share). The gateway then treats that machine as a backend: aliases pointed
@@ -829,7 +829,7 @@ when the developer does not have it.
   server to share, and a status line ("Online · sharing qwen2.5-coder:7b ·
   14 requests served"). Switching on shows one sentence of consent:
   teammates' prompts run on this computer through the chosen server and
-  are not stored there. The setting `twinny.teamShareSlots` (default 2)
+  are not stored there. The setting `moriarty.teamShareSlots` (default 2)
   is how many requests the computer runs at once. Sharing resumes when
   VS Code restarts, and only one window per machine shares.
 - **Admins** see who is sharing what on the admin page, can disconnect a
@@ -850,10 +850,10 @@ when the developer does not have it.
 
 ### Reverse proxies
 
-The sharing connection is a WebSocket on `/twinny/v1/peers`. nginx:
+The sharing connection is a WebSocket on `/moriarty/v1/peers`. nginx:
 
 ```nginx
-location /twinny/v1/peers {
+location /moriarty/v1/peers {
     proxy_pass http://127.0.0.1:8765;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
@@ -911,9 +911,9 @@ record:
 ### Export for training
 
 ```sh
-twinny-server recordings export --route chat --since 30d > chat.jsonl
-twinny-server recordings export --route fim --format training > fim.jsonl
-twinny-server recordings stats
+moriarty-server recordings export --route chat --since 30d > chat.jsonl
+moriarty-server recordings export --route fim --format training > fim.jsonl
+moriarty-server recordings stats
 ```
 
 An autocomplete normally ends with the editor stopping the stream once it
@@ -929,49 +929,49 @@ stored. The admin page's Export button produces the same file.
 
 ## Running on Kubernetes
 
-`deploy/helm/twinny-server` is a Helm chart: one pod, one volume, the
+`deploy/helm/moriarty-server` is a Helm chart: one pod, one volume, the
 configuration from `values.yaml` copied onto the volume so the admin page
 can edit it, an optional Ingress with TLS, and a ServiceMonitor for the
 Prometheus operator scraping `/metrics` with a read-only admin key.
 
 ```sh
-helm install twinny ./deploy/helm/twinny-server \
+helm install moriarty ./deploy/helm/moriarty-server \
   --set config.providers.local.apiHostname=ollama.models.svc.cluster.local \
-  --set ingress.enabled=true --set ingress.host=twinny.example.com --set ingress.tls.enabled=true
-kubectl exec deploy/twinny-twinny-server -- node /app/cli.js keys create you --admin --config /data/twinny.gateway.json
+  --set ingress.enabled=true --set ingress.host=moriarty.example.com --set ingress.tls.enabled=true
+kubectl exec deploy/moriarty-moriarty-server -- node /app/cli.js keys create you --admin --config /data/moriarty.gateway.json
 ```
 
-The image is `ghcr.io/twinnydotdev/twinny-server`, built on every `v*`
+The image is `ghcr.io/atombalbbaby/moriarty-server`, built on every `v*`
 tag by `.github/workflows/docker.yml`. Keep `replicaCount` at 1: keys,
 usage and plugin files live on the one volume.
 
 ## Running in Docker
 
-`packages/twinny-server/` has a `Dockerfile` and a `docker-compose.yml`
+`packages/moriarty-server/` has a `Dockerfile` and a `docker-compose.yml`
 that runs Ollama and the gateway together. The image is one Node runtime
 plus `cli.js`; everything the gateway writes lives under `/data`.
 
 ```sh
-cd packages/twinny-server
+cd packages/moriarty-server
 docker compose up -d ollama
 docker compose exec ollama ollama pull qwen2.5-coder:7b
 docker compose exec ollama ollama pull codellama:7b-code
 docker compose exec ollama ollama pull nomic-embed-text
-docker compose run --rm twinny-server init /data/twinny.gateway.json --host 0.0.0.0 --ollama ollama
-docker compose run --rm twinny-server keys create you --admin --config /data/twinny.gateway.json
+docker compose run --rm moriarty-server init /data/moriarty.gateway.json --host 0.0.0.0 --ollama ollama
+docker compose run --rm moriarty-server keys create you --admin --config /data/moriarty.gateway.json
 docker compose up -d
 ```
 
 `--host 0.0.0.0` makes the gateway listen inside the container; Compose
 publishes it to `127.0.0.1:8765` on the host only, so TLS goes in front as
 usual. `--ollama ollama` points the starter at the Compose service. Every
-`docker compose run --rm twinny-server …` command (keys, usage, license)
+`docker compose run --rm moriarty-server …` command (keys, usage, license)
 shares the data volume with the running gateway and takes effect live.
 
-Images are published to `ghcr.io/twinnydotdev/twinny-server` by
+Images are published to `ghcr.io/atombalbbaby/moriarty-server` by
 `.github/workflows/docker.yml` on pushes to `main` and on version tags,
 for amd64 and arm64. To build locally: `npm run build` at the root, then
-`docker build -t twinny-server packages/twinny-server`.
+`docker build -t moriarty-server packages/moriarty-server`.
 
 ## Plans, seats and the licence
 
@@ -981,11 +981,11 @@ gateway has a plan:
 | Plan | Seats | How |
 | --- | --- | --- |
 | Free | 5 | Nothing to do. Permanent. |
-| Team | as bought | A licence token from Twinny, installed once. See [Teams and licensing](https://docs.twinny.dev/teams/licensing/). |
+| Team | as bought | A licence token from Moriarty, installed once. See [Teams and licensing](https://docs.twinny.dev/teams/licensing/). |
 
-The gateway never contacts Twinny. A licence is a signed token
+The gateway never contacts Moriarty. A licence is a signed token
 (`twl1.…`) whose signature is checked against a public key built into
-`twinny-server`; the claims inside it are the organisation name, the seat
+`moriarty-server`; the claims inside it are the organisation name, the seat
 count and the dates. Nothing else is gated today, and no usage is
 reported anywhere.
 
@@ -1008,10 +1008,10 @@ reported anywhere.
 ### Installing a licence
 
 ```sh
-twinny-server license                       # the plan, seats in use, expiry
-twinny-server license set twl1.…            # install (verified first; a bad token changes nothing)
-twinny-server license set --file token.txt
-twinny-server license remove
+moriarty-server license                       # the plan, seats in use, expiry
+moriarty-server license set twl1.…            # install (verified first; a bad token changes nothing)
+moriarty-server license set --file token.txt
+moriarty-server license remove
 ```
 
 Or paste the token on the admin page (**Plan and licence**). Either way it
@@ -1021,7 +1021,7 @@ configuration moves the licence file away from the default.
 ## Data directory
 
 Everything the gateway keeps lives in one directory, the one holding
-`auth.keysFile` (`~/.twinny/server` by default): `keys.json`, `license`,
+`auth.keysFile` (`~/.moriarty/server` by default): `keys.json`, `license`,
 `invites.json`, `plugins.json`, `audit/`, `plugins/<id>/` and, unless the
 configuration moves them, `usage/` and `recordings/`. Back up the
 directory and the configuration file together; the [backups
@@ -1044,7 +1044,7 @@ opened, the gateway reads the marker and:
   it stopped;
 - refuses to start (exit `6`) when the marker names a newer format than it
   reads, since an older server writing into a newer layout would corrupt
-  it. Upgrade twinny-server, or restore a backup taken by the version you
+  it. Upgrade moriarty-server, or restore a backup taken by the version you
   are running;
 - refuses to start when the file is present but not a marker; the message
   says to delete it if the directory was written by this version.
@@ -1072,20 +1072,20 @@ estimated, and no prompt, completion, header or backend body is ever written.
 Files older than `usage.retentionDays` are deleted at startup and daily.
 
 Embedding calls are grouped when summarised, on the admin page and in
-`twinny-server usage`: indexing a workspace is hundreds of small calls in a
+`moriarty-server usage`: indexing a workspace is hundreds of small calls in a
 row, so a developer's calls to one alias with no gap longer than two
 minutes are one *indexing run*, which counts as one request (failed if any
 call failed, with the calls' durations added up). The calls and texts are
 reported alongside. The records themselves stay one line per call.
 
 ```sh
-twinny-server usage                       # last 7 days, by key and model
-twinny-server usage --since 24h --by key
-twinny-server usage --since 2026-09-01 --by model
+moriarty-server usage                       # last 7 days, by key and model
+moriarty-server usage --since 24h --by key
+moriarty-server usage --since 2026-09-01 --by model
 ```
 
 ```
-Usage since 2026-09-07 10:00 UTC (7d) from /home/you/.twinny/server/usage:
+Usage since 2026-09-07 10:00 UTC (7d) from /home/you/.moriarty/server/usage:
   318 requests: 301 ok, 12 failed, 5 cancelled; 91204 prompt and 6120 output tokens reported on 296
 
 KEY    MODEL  REQUESTS   OK  FAILED  CANCELLED  PROMPT TOK  OUTPUT TOK  AVG MS     INDEX RUNS
@@ -1123,7 +1123,7 @@ gateway probes each one after the banner and prints, for example:
 
 Requests to an alias on a dead backend fail with `provider-unavailable` and
 release their slot at once; other aliases are unaffected. `GET
-/twinny/v1/status` runs the same probe on demand, and the admin page shows
+/moriarty/v1/status` runs the same probe on demand, and the admin page shows
 it in its header and its Backends table. The health route never changes:
 `/healthz` says the listener is up, nothing more.
 
@@ -1134,7 +1134,7 @@ It is served to anyone but shows nothing until signed in with an **admin
 key**:
 
 ```sh
-twinny-server keys create you --admin
+moriarty-server keys create you --admin
 ```
 
 The key stays in that browser tab (session storage); nothing is set as a
@@ -1194,12 +1194,12 @@ count; configuration contents and credentials are not logged.
    autocomplete and embeddings, then **Save changes**. Each selector only
    offers aliases with the matching capability. Leave unused features unset.
 2. Give each developer the gateway base URL and their own access key, created
-   from **Keys** or `twinny-server keys create <name>`. Use a reachable HTTPS
+   from **Keys** or `moriarty-server keys create <name>`. Use a reachable HTTPS
    address or tunnel when connecting from another machine.
 3. Under **People → Invite**, make an invite link per developer and send
    it. Opening it in VS Code makes their key and lands them on the team's
    defaults. Or they open **Providers → Connect to team** themselves, enter
-   the URL and a key, and select **Check connection**. Either way Twinny
+   the URL and a key, and select **Check connection**. Either way Moriarty
    verifies the key and reads the team defaults; nothing is sent to the
    models, so connecting is one round trip and never waits on a cold model
    or a rate limit.
@@ -1210,7 +1210,7 @@ count; configuration contents and credentials are not logged.
    card in the Providers tab.
 
 The key is saved in VS Code secret storage, never in exported provider files.
-A preview expires after five minutes. Before applying, Twinny rechecks access,
+A preview expires after five minutes. Before applying, Moriarty rechecks access,
 the advertised defaults and the local active selections. A revoked key or
 changed configuration requires a fresh check. Failed persistence restores the
 previous selections and credentials where storage remains available.
@@ -1283,7 +1283,7 @@ the gateway.
 One line per event on stderr, fields from a fixed allow-list:
 
 ```
-2026-09-13T20:10:31.412Z info event=gateway.started host=127.0.0.1 port=8765 protocol=twinny/v1 models=2
+2026-09-13T20:10:31.412Z info event=gateway.started host=127.0.0.1 port=8765 protocol=moriarty/v1 models=2
 2026-09-13T20:10:40.007Z info event=request id=3 key=alice route=fim alias=coder outcome=ok status=200 ms=812 chunks=24
 2026-09-13T20:10:41.200Z warn event=auth.rejected route=models
 2026-09-13T20:10:55.913Z info event=request id=4 key=bob route=chat alias=coder outcome=error kind=timeout status=200 ms=120004
@@ -1348,10 +1348,10 @@ telemetry, conversation storage or analytics.
 | `0` | Stopped cleanly after a signal. | `event=gateway.stopped` |
 | `1` | Unexpected failure, or shutdown had to be forced. | |
 | `2` | Bad arguments or an invalid configuration. | `models[1].alias "coder" is already used by models[0].` |
-| `3` | No way in (no keys and no shared token), or a named environment variable is not set. | `No way in: set the TWINNY_GATEWAY_TOKEN environment variable …, or create a named key with \`twinny-server keys create <name>\`.` |
-| `4` | A provider kind the gateway cannot serve. | `providers.x.provider "twinny-p2p" is not a provider kind this gateway can serve.` |
+| `3` | No way in (no keys and no shared token), or a named environment variable is not set. | `No way in: set the MORIARTY_GATEWAY_TOKEN environment variable …, or create a named key with \`moriarty-server keys create <name>\`.` |
+| `4` | A provider kind the gateway cannot serve. | `providers.x.provider "moriarty-p2p" is not a provider kind this gateway can serve.` |
 | `5` | The port is taken or the host cannot be bound. | `Port 8765 on 127.0.0.1 is already in use.` |
-| `6` | The data directory was written by a newer twinny-server, or its `format.json` is unreadable. | `… was written by a newer twinny-server (data format 2, version 4.3.0; this version reads format 1).` |
+| `6` | The data directory was written by a newer moriarty-server, or its `format.json` is unreadable. | `… was written by a newer moriarty-server (data format 2, version 4.3.0; this version reads format 1).` |
 
 In VS Code:
 
@@ -1376,20 +1376,20 @@ In VS Code:
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `twinny-server keys create` succeeds but VS Code says the key is "not known to the gateway" | The command wrote to a different keys file than the server reads. | Pass the same `--config` to `keys` commands as to `serve`, or check `auth.keysFile`. |
-| The admin page says "The admin page was not bundled into this build" | You ran the tsc output instead of the package bundle. | `npm run build`, then use `packages/twinny-server/cli.js`. |
+| `moriarty-server keys create` succeeds but VS Code says the key is "not known to the gateway" | The command wrote to a different keys file than the server reads. | Pass the same `--config` to `keys` commands as to `serve`, or check `auth.keysFile`. |
+| The admin page says "The admin page was not bundled into this build" | You ran the tsc output instead of the package bundle. | `npm run build`, then use `packages/moriarty-server/cli.js`. |
 | Sign-in on `/admin` says "is not an admin key" | The key was made without `--admin`. | Create one with `--admin` (CLI), or tick "admin" on the page while signed in as an admin. |
-| "1 of N backends down" in the header, aliases failing with `provider-unavailable` | The backend process (Ollama, LM Studio…) is not running or not at the configured address/port. | Start it; the gateway needs no restart. `GET /twinny/v1/status` shows the detail. |
+| "1 of N backends down" in the header, aliases failing with `provider-unavailable` | The backend process (Ollama, LM Studio…) is not running or not at the configured address/port. | Start it; the gateway needs no restart. `GET /moriarty/v1/status` shows the detail. |
 | `model 'x' not found` from the backend | The alias maps to a model the backend has not pulled. | Pull it, or change `models[].model` and restart. |
 | Exit 5, "already in use" | Another process (often an older gateway) holds the port. | Stop it, or change `listen.port`. `lsof -i :8765` finds it. |
-| Exit 3, "No way in" | No shared token in the environment and no keys yet. | `twinny-server keys create <you> --admin`, or export the token. |
+| Exit 3, "No way in" | No shared token in the environment and no keys yet. | `moriarty-server keys create <you> --admin`, or export the token. |
 | Requests refused with `rate-limited` for one person only | That key hit `limits.perKey`. | Wait a minute, or raise the limit and restart. Refusals are logged with `reason=key`. |
-| The share card says "did not accept the sharing connection (HTTP 400)" | A reverse proxy in front of the gateway does not pass WebSocket upgrades. | Enable upgrades for `/twinny/v1/peers` at the proxy; see [Reverse proxies](#reverse-proxies). |
+| The share card says "did not accept the sharing connection (HTTP 400)" | A reverse proxy in front of the gateway does not pass WebSocket upgrades. | Enable upgrades for `/moriarty/v1/peers` at the proxy; see [Reverse proxies](#reverse-proxies). |
 | "No teammate is sharing …" although someone is | Their local server does not have that exact model name, or their VS Code is closed. | The admin page's People tab shows who is online and which models; `ollama pull <model>` on the sharer's machine. |
 | Every request with a key answers 500 "The gateway failed." | The keys file was edited by hand or damaged and can no longer be read; the log says `event=request.crashed` with the reason. | Repair `keys.json` or restore it from a backup. The gateway rereads it on the next request; no restart is needed. |
 | Usage report is empty | Wrong `--config` (different `usage.dir`), or the period is too short. | Pass `--config`, try `--since 30d`. |
 | VS Code shows "cancelled" after a restart of the gateway | Requests in flight were aborted at shutdown. | Nothing to do; the next request goes through. |
-| Most `route=fim` lines say `outcome=cancelled status=499` after a few ms | VS Code cancelled the completion request: the next keystroke arrived, or IntelliSense opened and VS Code re-asked with the suggest widget open (twinny declines that re-ask mid-word). The gateway is the first place this became visible; direct providers behave the same. | Normal while typing. Completions arrive when you pause outside a word (after a space, bracket or new line). `status=200 chunks=N` with `cancelled` means the client had enough and stopped reading, also normal. Set the Twinny log to Debug (`Developer: Set Log Level…`) to see the client side. |
+| Most `route=fim` lines say `outcome=cancelled status=499` after a few ms | VS Code cancelled the completion request: the next keystroke arrived, or IntelliSense opened and VS Code re-asked with the suggest widget open (moriarty declines that re-ask mid-word). The gateway is the first place this became visible; direct providers behave the same. | Normal while typing. Completions arrive when you pause outside a word (after a space, bracket or new line). `status=200 chunks=N` with `cancelled` means the client had enough and stopped reading, also normal. Set the Moriarty log to Debug (`Developer: Set Log Level…`) to see the client side. |
 
 ## Supported runtime
 
@@ -1419,13 +1419,13 @@ period, actor and kind; **export** downloads the whole log as JSON
 lines. Nothing secret is written: names, actions, targets, a few short
 details and the caller's address.
 
-Routes: `GET /twinny/v1/admin/audit?since=30d&actor=&action=key.&limit=`
+Routes: `GET /moriarty/v1/admin/audit?since=30d&actor=&action=key.&limit=`
 returns entries newest first with the verification; `GET
-/twinny/v1/admin/audit/export` returns every line.
+/moriarty/v1/admin/audit/export` returns every line.
 
 ### Read-only admins
 
-`twinny-server keys create auditor --admin --read-only` (or the
+`moriarty-server keys create auditor --admin --read-only` (or the
 *read-only* box next to *admin* on People) makes a key that opens the
 admin page and every admin route with `GET`, and is refused with 403 on
 anything that changes state, plugins included. For the person who needs
@@ -1436,13 +1436,13 @@ to see usage, people and the audit log without being able to act.
 `GET /metrics` with an admin key (read-only will do) answers in the
 Prometheus text format: requests by route, alias and outcome; a latency
 histogram; tokens and chunks; requests in flight and waiting for a slot
-(`twinny_queued_requests`); each backend's last check (`twinny_backend_up`);
+(`moriarty_queued_requests`); each backend's last check (`moriarty_backend_up`);
 refused authentications; active keys and seats; plugin
 events. Point a scrape job at it with a bearer token:
 
 ```yaml
 scrape_configs:
-  - job_name: twinny
+  - job_name: moriarty
     metrics_path: /metrics
     authorization:
       credentials: tsk_…      # a read-only admin key
@@ -1470,12 +1470,12 @@ The API behind the page, admin keys only except where a plugin is shared
 
 | Route | Does |
 | --- | --- |
-| `GET /twinny/v1/admin/plugins` | what is bundled and what is on; for a developer, what is shared with them |
-| `POST /twinny/v1/admin/plugins/<id>/enable` | switch on |
-| `POST /twinny/v1/admin/plugins/<id>/disable` | switch off |
-| `GET /twinny/v1/admin/plugins/<id>/access` | who the plugin is shared with |
-| `PUT /twinny/v1/admin/plugins/<id>/access` `{ everyone, people }` | share it, or stop sharing it |
-| `… /twinny/v1/admin/plugins/<id>/api/<route>` | the plugin's own routes, answered by the plugin |
+| `GET /moriarty/v1/admin/plugins` | what is bundled and what is on; for a developer, what is shared with them |
+| `POST /moriarty/v1/admin/plugins/<id>/enable` | switch on |
+| `POST /moriarty/v1/admin/plugins/<id>/disable` | switch off |
+| `GET /moriarty/v1/admin/plugins/<id>/access` | who the plugin is shared with |
+| `PUT /moriarty/v1/admin/plugins/<id>/access` `{ everyone, people }` | share it, or stop sharing it |
+| `… /moriarty/v1/admin/plugins/<id>/api/<route>` | the plugin's own routes, answered by the plugin |
 
 ### Sharing a plugin with developers
 
@@ -1667,7 +1667,7 @@ than "answered nothing", and one the budget cut off is kept but marked
 **cut short**, with the reason above it, instead of ending mid-sentence
 without a word.
 
-**Plugin routes** under `/twinny/v1/admin/plugins/<github|gitlab>/api/`:
+**Plugin routes** under `/moriarty/v1/admin/plugins/<github|gitlab>/api/`:
 
 | Route | Does |
 | --- | --- |
@@ -1719,7 +1719,7 @@ webhook (*Server settings → Integrations → Webhooks*); Teams gets an
 Adaptive Card, which both a Workflows "post to a channel when a webhook
 request is received" flow and the older Incoming Webhook connector
 accept. Routes, event catalogue, delivery log and secrecy of the URLs are
-as for Slack, under `/twinny/v1/admin/plugins/<discord|teams>/api/`.
+as for Slack, under `/moriarty/v1/admin/plugins/<discord|teams>/api/`.
 
 ### SSO sign-in (OIDC)
 
@@ -1727,12 +1727,12 @@ The OIDC plugin lets developers sign in with the company's identity
 provider (Okta, Entra ID, Google Workspace, Keycloak, Authentik, any
 OpenID Connect provider) instead of an invite or a code. Register a
 confidential web application at the provider with the redirect URI
-`https://<gateway>/twinny/v1/plugins/oidc/callback` and the `openid`,
+`https://<gateway>/moriarty/v1/plugins/oidc/callback` and the `openid`,
 `email` and `profile` scopes, then paste the issuer URL, client id and
 secret on the plugin's page. **Test provider** reads the discovery
 document and the signing keys.
 
-Developers open `https://<gateway>/twinny/v1/plugins/oidc/start` (the
+Developers open `https://<gateway>/moriarty/v1/plugins/oidc/start` (the
 page shows the link to copy). The gateway sends them to the provider
 with PKCE, a state and a nonce; on the way back it exchanges the code,
 verifies the RS256 id_token against the provider's published keys
@@ -1762,7 +1762,7 @@ unless set) while no developer request is running, embedding only the
 files whose content changed. **Try a search** on the page shows what a
 chat would pull in.
 
-Connected extensions ask `POST /twinny/v1/plugins/context/search`
+Connected extensions ask `POST /moriarty/v1/plugins/context/search`
 `{ query, k? }` with their gateway key and merge the hits into the
 "relevant code" their chat already gathers from the local workspace, so
 nothing changes for the developer except better answers. The route needs
@@ -1797,19 +1797,19 @@ the kept count are deleted, oldest first.
 Restoring is a CLI job done with the gateway stopped:
 
 ```sh
-twinny-server backup list --config twinny.gateway.json
-twinny-server backup restore twinny-backup-20260920-030000.tar.gz.enc --config twinny.gateway.json
-twinny-server backup restore twinny-backup-20260920-030000.tar.gz.enc --config twinny.gateway.json --yes
+moriarty-server backup list --config moriarty.gateway.json
+moriarty-server backup restore moriarty-backup-20260920-030000.tar.gz.enc --config moriarty.gateway.json
+moriarty-server backup restore moriarty-backup-20260920-030000.tar.gz.enc --config moriarty.gateway.json --yes
 ```
 
 Without `--yes` it only prints what would be written where. The archive
 is a file path, or a name at the configured destination. On another
-machine the passphrase comes from `TWINNY_BACKUP_PASSPHRASE` (or the
+machine the passphrase comes from `MORIARTY_BACKUP_PASSPHRASE` (or the
 variable named by `--passphrase-env`). Files not in the backup are left
-as they are. `twinny-server backup now` makes a copy from cron or a
+as they are. `moriarty-server backup now` makes a copy from cron or a
 shell as the schedule would.
 
-| Route under `/twinny/v1/admin/plugins/backups/api/` | Does |
+| Route under `/moriarty/v1/admin/plugins/backups/api/` | Does |
 | --- | --- |
 | `GET /` | settings without secrets, the last and next run, the archives at the destination |
 | `PUT /settings` | destination (`path` or `s3`), time, `keep`, `includeRecordings`, `schedule`, `passphrase` |
@@ -1843,7 +1843,7 @@ route: the page shows only the host they point at.
 Under the hood every plugin shares one event bus (`PluginContext.events`);
 a new plugin can emit its own events and any listener sees them.
 
-| Route under `/twinny/v1/admin/plugins/slack/api/` | Does |
+| Route under `/moriarty/v1/admin/plugins/slack/api/` | Does |
 | --- | --- |
 | `GET /` | webhooks (no URLs), the event catalogue, recent deliveries, watched backends |
 | `POST /webhooks` `{ name, url, events? }` | add a channel; every event unless `events` narrows it |

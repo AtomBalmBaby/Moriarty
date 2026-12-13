@@ -12,7 +12,7 @@ import {
   TITLE_GENERATION_PROMPT_MESAGE
 } from "../../common/constants"
 import { logger } from "../../common/logger"
-import { Conversation, TwinnyProvider } from "../../common/types"
+import { Conversation, MoriartyProvider } from "../../common/types"
 import { ExtensionBridge } from "../messaging/bridge"
 import { Base } from "../providers/base"
 
@@ -104,8 +104,8 @@ export class ConversationHistory extends Base
 
   private payloadDiagnostics(label: string, conversations: Record<string, Conversation>) 
 {
-    if (!workspace.getConfiguration("twinny").get<boolean>("debug.webview", false)) return
-    if (!workspace.getConfiguration("twinny").get<boolean>("debug.memoryPayloads", false)) return
+    if (!workspace.getConfiguration("moriarty").get<boolean>("debug.webview", false)) return
+    if (!workspace.getConfiguration("moriarty").get<boolean>("debug.memoryPayloads", false)) return
     let bytes = 0
     try 
 {
@@ -151,7 +151,7 @@ export class ConversationHistory extends Base
 
   public getProvider = () => 
 {
-    return this.context?.globalState.get<TwinnyProvider>(
+    return this.context?.globalState.get<MoriartyProvider>(
       ACTIVE_CHAT_PROVIDER_STORAGE_KEY
     )
   }

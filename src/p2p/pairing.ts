@@ -47,7 +47,7 @@ export const decodePairingCode = (code: string): PairingCode =>
   if (!cleaned) throw new Error("Enter the pairing code shown by the node.")
   if (!/^[A-Za-z0-9_+/-]+$/.test(cleaned)) 
 {
-    throw new Error("That does not look like a Twinny pairing code.")
+    throw new Error("That does not look like a Moriarty pairing code.")
   }
   const bytes = Buffer.from(cleaned, "base64url")
   if (bytes.length !== CODE_BYTES) 

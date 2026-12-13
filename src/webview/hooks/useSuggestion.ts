@@ -51,7 +51,7 @@ export const useSuggestion = () =>
 {
     try 
 {
-      const items = await bridge.request(EVENT_NAME.twinnySymbolSearch, { query })
+      const items = await bridge.request(EVENT_NAME.moriartySymbolSearch, { query })
       return Array.isArray(items) ? items : []
     }
  catch 

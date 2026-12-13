@@ -44,7 +44,7 @@ import {
   validateProvider
 } from "../../common/provider-validation"
 import { REASONING_BUDGET_OPTIONS } from "../../common/reasoning-budget"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import type { CopilotModelBilling } from "../../extension/inference/types"
 import { useDevices } from "../hooks/useDevices"
 import { useProviders } from "../hooks/useProviders"
@@ -60,9 +60,9 @@ const valueOf = (e: InputEvent) =>
 
 interface ProviderFormProps {
   /** The draft to open with; `id` empty means "new". */
-  initial: TwinnyProvider
+  initial: MoriartyProvider
   onClose: () => void
-  onSaved?: (provider: TwinnyProvider) => void
+  onSaved?: (provider: MoriartyProvider) => void
 }
 
 export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) => 
@@ -88,7 +88,7 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
   const { devices } = useDevices()
   const isEditing = !!initial.id
 
-  const [draft, setDraft] = useState<TwinnyProvider>({
+  const [draft, setDraft] = useState<MoriartyProvider>({
     ...DEFAULT_PROVIDER_FORM_VALUES,
     ...initial
   })
@@ -179,7 +179,7 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     serverErrors[field] ||
     (submitted || touched.has(field) ? validation.errors[field] : undefined)
 
-  const update = (patch: Partial<TwinnyProvider>) => 
+  const update = (patch: Partial<MoriartyProvider>) => 
 {
     setServerErrors({})
     setTestResult(null)
@@ -199,7 +199,7 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
   const previousDefaults = useRef(
     getEndpointDefaults(draft.provider, draft.type)
   )
-  const changeProviderOrType = (patch: Partial<TwinnyProvider>) => 
+  const changeProviderOrType = (patch: Partial<MoriartyProvider>) => 
 {
     const next = { ...draft, ...patch }
     const defaults = getEndpointDefaults(next.provider, next.type)
@@ -207,7 +207,7 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
     const untouched = (field: ProviderField) =>
       !draft[field] || draft[field] === before?.[field as keyof typeof before]
 
-    const endpointPatch: Partial<TwinnyProvider> = {}
+    const endpointPatch: Partial<MoriartyProvider> = {}
     if (defaults) 
 {
       if (untouched("apiHostname")) endpointPatch.apiHostname = defaults.apiHostname
@@ -871,7 +871,7 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
           </div>
           {planStatus?.connected && !planStatus.sharing && (
             <span className={styles.fieldHint}>
-              ChatGPT is connected, but plan usage is not enabled for Twinny.
+              ChatGPT is connected, but plan usage is not enabled for Moriarty.
             </span>
           )}
           {planAuthError && (
@@ -1112,7 +1112,7 @@ export const ProviderForm = ({ initial, onClose, onSaved }: ProviderFormProps) =
                   value={draft.reasoningEffort || ""}
                   onChange={(e) =>
                     update({
-                      reasoningEffort: (valueOf(e) || undefined) as TwinnyProvider["reasoningEffort"],
+                      reasoningEffort: (valueOf(e) || undefined) as MoriartyProvider["reasoningEffort"],
                       reasoningEffortAuto: valueOf(e) ? undefined : true
                     })
                   }

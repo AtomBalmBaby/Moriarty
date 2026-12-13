@@ -24,7 +24,7 @@ import { parseTeam } from "../../protocol/wire"
 
 import { generateSigningKeys, issueLicense } from "./support/sign-license"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-policy-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-policy-test-"))
 
 const request = (target: string, method: string, token: string | undefined, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: Record<string, unknown>; text: string }> =>
   new Promise((resolve, reject) => 
@@ -238,7 +238,7 @@ suite("Policy enforced by the gateway (in process)", function ()
   test("with agent rules set, an agent request from an extension that does not follow them is refused, and others pass", async () => 
 {
     const chat = (body: Record<string, unknown>, headers: Record<string, string> = {}) =>
-      request(`${url}/twinny/v1/chat`, "POST", alice, { model: "coder", messages: [{ role: "user", content: "x" }], ...body }, headers)
+      request(`${url}/moriarty/v1/chat`, "POST", alice, { model: "coder", messages: [{ role: "user", content: "x" }], ...body }, headers)
     const tools = [{ name: "read_file", description: "Reads.", parameters: { type: "object", properties: {} } }]
 
     const native = await chat({ tools })
@@ -247,7 +247,7 @@ suite("Policy enforced by the gateway (in process)", function ()
     assert.doesNotMatch(OUTDATED_AGENT_CLIENT, /\btools?\b|function.?call/i, "an old agent reading it does not fall back to text calls")
     const textMode = await chat({
       messages: [
-        { role: "system", content: `You are twinny.\n\n${AGENT_PROMPT_MARKER} tools. To use one, write…` },
+        { role: "system", content: `You are moriarty.\n\n${AGENT_PROMPT_MARKER} tools. To use one, write…` },
         { role: "user", content: "x" }
       ]
     })
@@ -267,7 +267,7 @@ suite("Policy enforced by the gateway (in process)", function ()
 
   test("routing rules keep a workspace off hosted models; the team payload carries the prompt but not the rules", async () => 
 {
-    const team = await request(`${url}/twinny/v1/team`, "GET", alice)
+    const team = await request(`${url}/moriarty/v1/team`, "GET", alice)
     assert.strictEqual(team.status, 200)
     const policy = team.body.policy as Record<string, unknown>
     assert.strictEqual(policy.systemPrompt, "Team says hi.")
@@ -275,13 +275,13 @@ suite("Policy enforced by the gateway (in process)", function ()
     assert.deepStrictEqual(policy.agent, { commands: "off", blockedPaths: ["secrets/"] })
     assert.deepStrictEqual(parseTeam(team.body).policy?.agent, { commands: "off", blockedPaths: ["secrets/"] }, "and the extension reads them back")
 
-    const refused = await request(`${url}/twinny/v1/chat`, "POST", alice, { model: "gpt", messages: [{ role: "user", content: "x" }] }, { "X-Twinny-Workspace": "secret-sauce" })
+    const refused = await request(`${url}/moriarty/v1/chat`, "POST", alice, { model: "gpt", messages: [{ role: "user", content: "x" }] }, { "X-Moriarty-Workspace": "secret-sauce" })
     assert.strictEqual(refused.status, 401)
     assert.match(refused.text, /own machines/)
-    const local = await request(`${url}/twinny/v1/chat`, "POST", alice, { model: "coder", messages: [{ role: "user", content: "x" }] }, { "X-Twinny-Workspace": "secret-sauce" })
+    const local = await request(`${url}/moriarty/v1/chat`, "POST", alice, { model: "coder", messages: [{ role: "user", content: "x" }] }, { "X-Moriarty-Workspace": "secret-sauce" })
     assert.strictEqual(local.status, 200, local.text)
     // Another workspace matches no rule and may use any alias; the local one answers here.
-    const other = await request(`${url}/twinny/v1/chat`, "POST", alice, { model: "coder", messages: [{ role: "user", content: "x" }] }, { "X-Twinny-Workspace": "blog" })
+    const other = await request(`${url}/moriarty/v1/chat`, "POST", alice, { model: "coder", messages: [{ role: "user", content: "x" }] }, { "X-Moriarty-Workspace": "blog" })
     assert.strictEqual(other.status, 200, other.text)
   })
 })

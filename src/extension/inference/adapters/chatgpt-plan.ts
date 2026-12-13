@@ -1,5 +1,5 @@
 import { logger } from "../../../common/logger"
-import { TwinnyProvider } from "../../../common/types"
+import { MoriartyProvider } from "../../../common/types"
 import { diagnosticEvent } from "../../diagnostics"
 import { InferenceError } from "../errors"
 import { createInferenceTrace, inferenceEvent, startInferenceAttempt } from "../trace"
@@ -78,7 +78,7 @@ const defaultAccess = (): ChatGPTPlanAccess =>
 {
     throw new InferenceError(
       "authentication",
-      "Twinny has no ChatGPT Plan authentication session."
+      "Moriarty has no ChatGPT Plan authentication session."
     )
   }
   return accessFactory()
@@ -161,7 +161,7 @@ export class ChatGPTPlanInferenceProvider implements InferenceProvider
   public readonly id: string
 
   constructor(
-    private readonly _config: TwinnyProvider,
+    private readonly _config: MoriartyProvider,
     private readonly _access?: ChatGPTPlanAccess,
     private readonly _endpoints: ChatGPTPlanEndpoints = {}
   ) 

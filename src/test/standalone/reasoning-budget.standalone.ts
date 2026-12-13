@@ -26,7 +26,7 @@ import {
   reasoningBudgetLevelOf,
   resolveOutputAllowance
 } from "../../common/reasoning-budget"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 import { ChatChunk, ChatMessage, ChatRequest, InferenceClient } from "../../extension/inference"
 import { buildStreamingRequest } from "../../extension/inference/adapters/fluency"
 import { ContextDiagnostics, DEFAULT_CHARS_PER_TOKEN, planContext } from "../../extension/tools/budget"
@@ -42,7 +42,7 @@ type WireParameters = {
 /** What a test asks the adapter for, on top of the request it is already given. */
 type WireRequest = Partial<Omit<ChatRequest, "model" | "messages">>
 
-const strata: TwinnyProvider = {
+const strata: MoriartyProvider = {
   id: "strata-test",
   label: "Strata",
   modelName: "qwen3-coder",
@@ -54,7 +54,7 @@ const strata: TwinnyProvider = {
   apiPath: "/v1"
 }
 
-const localServer: TwinnyProvider = {
+const localServer: MoriartyProvider = {
   ...strata,
   id: "local-test",
   label: "Local",
@@ -62,7 +62,7 @@ const localServer: TwinnyProvider = {
   apiPort: 11434
 }
 
-const ollama: TwinnyProvider = {
+const ollama: MoriartyProvider = {
   ...strata,
   id: "ollama-test",
   label: "Ollama",
@@ -72,7 +72,7 @@ const ollama: TwinnyProvider = {
 
 const conversation: ChatMessage[] = [{ role: "user", content: "Read this." }]
 
-const wire = (provider: TwinnyProvider, parameters: WireRequest = {}): WireParameters =>
+const wire = (provider: MoriartyProvider, parameters: WireRequest = {}): WireParameters =>
   buildStreamingRequest(provider, conversation, parameters) as unknown as WireParameters
 
 const collect = async (stream: AsyncIterable<ChatChunk>) => 
@@ -312,7 +312,7 @@ test("the setting resolves against the budget, and the server's own limit stays 
 
 test("the loop sends the budget beside the answer's allowance and reserves both", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-reasoning-budget-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-reasoning-budget-"))
   const seen: ChatRequest[] = []
   const entries: ContextDiagnostics[] = []
   const client = {
@@ -353,7 +353,7 @@ test("the loop sends the budget beside the answer's allowance and reserves both"
 
 test("with no budget the loop plans and asks exactly as it did before", async () => 
 {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-no-budget-"))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-no-budget-"))
   const seen: ChatRequest[] = []
   const entries: ContextDiagnostics[] = []
   const client = {

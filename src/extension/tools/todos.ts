@@ -462,7 +462,7 @@ export const todoWorkspaceTools = (
   const tools = todoTools(repository, scope, onChanged, options)
   return {
     tools,
-    orientation: "Twinny's canonical TODO list for the current conversation is available through native TODO tools, including ordinary chats with Agent mode off. These tools write only to the current conversation's list. Another conversation's list is read-only through twinny_todo_list. Create tasks as top-level items or beneath an existing plan TODO. Mark status completed immediately when the implementing agent considers the task done, reopen with pending or in_progress if needed, and proceed to dependent tasks. Report every native TODO tool error; a retry does not erase an earlier failure.",
+    orientation: "Moriarty's canonical TODO list for the current conversation is available through native TODO tools, including ordinary chats with Agent mode off. These tools write only to the current conversation's list. Another conversation's list is read-only through twinny_todo_list. Create tasks as top-level items or beneath an existing plan TODO. Mark status completed immediately when the implementing agent considers the task done, reopen with pending or in_progress if needed, and proceed to dependent tasks. Report every native TODO tool error; a retry does not erase an earlier failure.",
     instructionFiles: () => [],
     async run(call, context) 
 {

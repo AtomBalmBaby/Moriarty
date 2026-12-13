@@ -28,10 +28,10 @@ const repeatedOption = (name) => args.flatMap((arg, index) =>
 
 const mode = optionValue("mode") || (hasOption("live") ? "live" : "all")
 const providerFileOption = optionValue("provider-file")
-const workers = Number(optionValue("workers") || process.env.TWINNY_TEST_WORKERS || "8")
-const timeoutMs = Number(optionValue("timeout") || process.env.TWINNY_TEST_TIMEOUT_MS || "0")
-const scratchRoot = path.resolve(optionValue("scratch-root") || process.env.TWINNY_TEST_SCRATCH_ROOT || path.join(os.tmpdir(), "moriarty-tests"))
-const reportRoot = path.resolve(optionValue("report-root") || process.env.TWINNY_TEST_REPORT_ROOT || path.join(repositoryRoot, "test-results"))
+const workers = Number(optionValue("workers") || process.env.MORIARTY_TEST_WORKERS || "8")
+const timeoutMs = Number(optionValue("timeout") || process.env.MORIARTY_TEST_TIMEOUT_MS || "0")
+const scratchRoot = path.resolve(optionValue("scratch-root") || process.env.MORIARTY_TEST_SCRATCH_ROOT || path.join(os.tmpdir(), "moriarty-tests"))
+const reportRoot = path.resolve(optionValue("report-root") || process.env.MORIARTY_TEST_REPORT_ROOT || path.join(repositoryRoot, "test-results"))
 const retainFailed = hasOption("retain-failed")
 const statusRunId = optionValue("status")
 const cancelRunId = optionValue("cancel")
@@ -40,7 +40,7 @@ const now = () => new Date().toISOString()
 const randomSuffix = () => Math.random().toString(16).slice(2, 10)
 const worktreeKey = crypto.createHash("sha256").update(path.resolve(repositoryRoot)).digest("hex").slice(0, 12)
 
-const runId = optionValue("run-id") || process.env.TWINNY_TEST_RUN_ID || `moriarty-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomSuffix()}`
+const runId = optionValue("run-id") || process.env.MORIARTY_TEST_RUN_ID || `moriarty-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomSuffix()}`
 const runScratch = path.join(scratchRoot, worktreeKey, runId)
 const runReport = path.join(reportRoot, worktreeKey, runId)
 const scratchManifestPath = path.join(runScratch, "manifest.json")
@@ -194,7 +194,7 @@ if (resolvedReport === resolvedScratch || resolvedReport.startsWith(resolvedScra
 }
 
 let debugLock
-if (process.env.TWINNY_TEST_LOCKED !== "1") {
+if (process.env.MORIARTY_TEST_LOCKED !== "1") {
   debugLock = new MoriartyDebugLock({
     repositoryRoot,
     operation: `${mode} test harness${repeatedOption("file").length ? `: ${repeatedOption("file").join(", ")}` : ""}${optionValue("grep") ? ` (${optionValue("grep")})` : ""}`
@@ -269,7 +269,7 @@ const manifest = {
     reportRoot: resolvedReport,
     runScratch,
     runReport,
-    live: mode === "live" || process.env.TWINNY_LIVE === "1",
+    live: mode === "live" || process.env.MORIARTY_LIVE === "1",
     worktreeKey
   },
   requestedSelection: {
@@ -277,7 +277,7 @@ const manifest = {
     files: repeatedOption("file"),
     suite: optionValue("suite"),
     title: optionValue("title"),
-    grep: optionValue("grep") || process.env.TWINNY_TEST_GREP,
+    grep: optionValue("grep") || process.env.MORIARTY_TEST_GREP,
     live: mode === "live"
   },
   inventory: {
@@ -335,7 +335,7 @@ const runProcess = (label, command, commandArgs, env = {}) => new Promise((resol
   appendLog(`phase=${label}\ncommand=${command} ${commandArgs.join(" ")}\n`)
   const child = spawn(command, commandArgs, {
     cwd: repositoryRoot,
-    env: { ...process.env, ...env, TWINNY_TEST_RUN_ID: runId, TWINNY_TEST_SCRATCH_ROOT: runScratch, TWINNY_TEST_REPORT_ROOT: runReport, TWINNY_TEST_LOCKED: "1" },
+    env: { ...process.env, ...env, MORIARTY_TEST_RUN_ID: runId, MORIARTY_TEST_SCRATCH_ROOT: runScratch, MORIARTY_TEST_REPORT_ROOT: runReport, MORIARTY_TEST_LOCKED: "1" },
     stdio: ["ignore", "pipe", "pipe"],
     detached: process.platform !== "win32"
   })
@@ -446,8 +446,8 @@ const runStandalone = async () => {
     ...files
   ]
   const result = await runProcess("standalone", process.execPath, commandArgs, {
-    TWINNY_TEST_RUN_ID: runId,
-    TWINNY_TEST_RESULTS_FILE: path.join(runReport, "standalone-results.jsonl"),
+    MORIARTY_TEST_RUN_ID: runId,
+    MORIARTY_TEST_RESULTS_FILE: path.join(runReport, "standalone-results.jsonl"),
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: path.join(runScratch, "gitconfig"),
     GIT_TERMINAL_PROMPT: "0",
@@ -530,25 +530,25 @@ const runVscode = async () => {
   await buildIfNeeded()
   const grep = optionValue("grep") || optionValue("suite") || optionValue("title")
   const files = repeatedOption("file")
-  const live = mode === "live" || process.env.TWINNY_LIVE === "1"
-  const designatedProviderFile = path.join(repositoryRoot, ".vscode-test/twinny-providers.json")
-  const legacyProviderFile = path.join(os.homedir(), ".twinny/twinny-providers.json")
+  const live = mode === "live" || process.env.MORIARTY_LIVE === "1"
+  const designatedProviderFile = path.join(repositoryRoot, ".vscode-test/moriarty-providers.json")
+  const legacyProviderFile = path.join(os.homedir(), ".moriarty/moriarty-providers.json")
   const liveProviderFile = providerFileOption ||
-    process.env.TWINNY_DEV_PROVIDERS_FILE ||
+    process.env.MORIARTY_DEV_PROVIDERS_FILE ||
     (fs.existsSync(designatedProviderFile) ? designatedProviderFile : legacyProviderFile)
   const deterministicProviderFile = providerFileOption ||
-    path.join(repositoryRoot, "src/test/twinny-providers.json")
+    path.join(repositoryRoot, "src/test/moriarty-providers.json")
   const result = await runProcess("vscode-integration", process.execPath, [path.join(repositoryRoot, "out/test/runTest.js")], {
-    TWINNY_TEST_RUN_ID: runId,
-    TWINNY_TEST_PARENT_RUN: "1",
-    TWINNY_TEST_MODE: mode,
-    TWINNY_TEST_GREP: grep || process.env.TWINNY_TEST_GREP || "",
-    TWINNY_TEST_FILES: files.join(","),
-    TWINNY_LIVE: live ? "1" : "0",
-    TWINNY_TEST_DETERMINISTIC: live ? "0" : "1",
-    TWINNY_DEV_PROVIDERS_FILE: live ? liveProviderFile : deterministicProviderFile,
-    TWINNY_DEV_PROVIDERS_OVERRIDE: live
-      ? (process.env.TWINNY_DEV_PROVIDERS_OVERRIDE || "1")
+    MORIARTY_TEST_RUN_ID: runId,
+    MORIARTY_TEST_PARENT_RUN: "1",
+    MORIARTY_TEST_MODE: mode,
+    MORIARTY_TEST_GREP: grep || process.env.MORIARTY_TEST_GREP || "",
+    MORIARTY_TEST_FILES: files.join(","),
+    MORIARTY_LIVE: live ? "1" : "0",
+    MORIARTY_TEST_DETERMINISTIC: live ? "0" : "1",
+    MORIARTY_DEV_PROVIDERS_FILE: live ? liveProviderFile : deterministicProviderFile,
+    MORIARTY_DEV_PROVIDERS_OVERRIDE: live
+      ? (process.env.MORIARTY_DEV_PROVIDERS_OVERRIDE || "1")
       : "1"
   })
   const hostManifest = readJson(manifestPath)

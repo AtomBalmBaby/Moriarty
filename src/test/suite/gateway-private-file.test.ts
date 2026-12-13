@@ -11,7 +11,7 @@ import * as path from "path"
 import { isRecord } from "../../common/guards"
 import { writePrivateFile, writePrivateJson } from "../../gateway/private-file"
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "twinny-private-file-test-"))
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-private-file-test-"))
 
 suite("Private files", () => 
 {

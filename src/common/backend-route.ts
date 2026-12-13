@@ -1,11 +1,11 @@
 /**
  * A backend address plus a model and a job, as the inference layer wants
- * it: one `TwinnyProvider`. The gateway builds these from its
+ * it: one `MoriartyProvider`. The gateway builds these from its
  * configuration; a sharing extension builds them for the local server it
  * shares. Pure: no vscode.
  */
 import { getEndpointDefaults, ProviderType } from "./provider-validation"
-import { TwinnyProvider } from "./types"
+import { MoriartyProvider } from "./types"
 
 export type BackendCapability = "fim" | "chat" | "embeddings"
 
@@ -42,7 +42,7 @@ export const providerForBackend = (
   model: string,
   capability: BackendCapability,
   options: BackendRouteOptions
-): TwinnyProvider => 
+): MoriartyProvider => 
 {
   const type = TYPE_FOR_CAPABILITY[capability]
   const defaults = getEndpointDefaults(backend.provider, type) || {}

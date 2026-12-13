@@ -3,12 +3,12 @@
  * the files directly, so the server need not be running, and pick up the
  * paths from the same configuration `serve` uses.
  *
- *   twinny-server keys create <name> [--config <file>]
- *   twinny-server keys list           [--config <file>]
- *   twinny-server keys revoke <name|id> [--config <file>]
- *   twinny-server invites create <name> --url <gateway> [--config <file>]
- *   twinny-server usage [--since 7d] [--by key|model|key-model] [--config <file>]
- *   twinny-server license [set <token>|remove] [--config <file>]
+ *   moriarty-server keys create <name> [--config <file>]
+ *   moriarty-server keys list           [--config <file>]
+ *   moriarty-server keys revoke <name|id> [--config <file>]
+ *   moriarty-server invites create <name> --url <gateway> [--config <file>]
+ *   moriarty-server usage [--since 7d] [--by key|model|key-model] [--config <file>]
+ *   moriarty-server license [set <token>|remove] [--config <file>]
  */
 import fs from "node:fs"
 
@@ -33,7 +33,7 @@ import { describePlan, LicenseStore } from "./license"
 import { EXIT_CODE } from "./serve"
 import { parseSince, summarizeUsage, UsageTotals } from "./usage"
 
-export const KEYS_HELP = `Usage: twinny-server keys <command> [--config <file>]
+export const KEYS_HELP = `Usage: moriarty-server keys <command> [--config <file>]
 
   create <name>      Make a key for a developer. The key is printed once and never stored.
     --admin          The key may also open the admin page (usage for everyone, keys, status).
@@ -45,7 +45,7 @@ Pass --config when the configuration moves keys away from the default
 (${DEFAULT_KEYS_FILE}).
 `
 
-export const INVITES_HELP = `Usage: twinny-server invites <command> [--config <file>]
+export const INVITES_HELP = `Usage: moriarty-server invites <command> [--config <file>]
 
   create <name>      Make an invite link for a developer. Opening it in VS Code connects them:
                      the key is made then, under this name, so an unopened invite holds no seat.
@@ -60,7 +60,7 @@ An invite lasts ${INVITE_TTL_MS / 86_400_000} days and opens once. The code is p
 its hash is kept, in invites.json next to the keys file.
 `
 
-export const USAGE_HELP = `Usage: twinny-server usage [options] [--config <file>]
+export const USAGE_HELP = `Usage: moriarty-server usage [options] [--config <file>]
 
   --since <period>   How far back: 7d (default), 24h, 30m, or a date such as 2026-09-01.
   --by <grouping>    key-model (default), key, or model.
@@ -69,7 +69,7 @@ Reads the per-day usage files (default ${DEFAULT_USAGE.dir}); the server
 need not be running. Token counts are whatever the backends reported.
 `
 
-export const LICENSE_HELP = `Usage: twinny-server license [command] [--config <file>]
+export const LICENSE_HELP = `Usage: moriarty-server license [command] [--config <file>]
 
   (no command)       Show the plan, the seats in use, and the licence if one is installed.
   set <token>        Install a licence token (twl1.…). Takes effect without a restart.
@@ -215,7 +215,7 @@ export const runKeys = (argv: string[], io: AdminIo): number =>
         io.out(`  ${key}`)
         io.out("")
         io.out("This is the only time it is shown; only its hash is kept. Give it to")
-        io.out(`${record.name} to paste into the "Gateway token" field of a Twinny gateway provider.`)
+        io.out(`${record.name} to paste into the "Gateway token" field of a Moriarty gateway provider.`)
         return EXIT_CODE.ok
       }
       case "list": {
@@ -223,7 +223,7 @@ export const runKeys = (argv: string[], io: AdminIo): number =>
         const keys = store.list()
         if (!keys.length) 
 {
-          io.out(`No keys in ${store.file}. Create one with: twinny-server keys create <name>`)
+          io.out(`No keys in ${store.file}. Create one with: moriarty-server keys create <name>`)
           return EXIT_CODE.ok
         }
         const rows = keys.map((key) => [
@@ -240,12 +240,12 @@ export const runKeys = (argv: string[], io: AdminIo): number =>
         const target = args[0]
         if (!target || args.length > 1) throw new Error("keys revoke takes exactly one name or id.")
         const record = store.revoke(target)
-        if (!record) throw new Error(`No active key named or numbered "${target}". See: twinny-server keys list`)
+        if (!record) throw new Error(`No active key named or numbered "${target}". See: moriarty-server keys list`)
         io.out(`Revoked key "${record.name}" (id ${record.id}). Requests with it are refused from now on.`)
         return EXIT_CODE.ok
       }
       default:
-        throw new Error(`Unknown keys command "${command}". Try: twinny-server keys --help`)
+        throw new Error(`Unknown keys command "${command}". Try: moriarty-server keys --help`)
     }
   }
  catch (error) 
@@ -316,7 +316,7 @@ export const runInvites = (argv: string[], io: AdminIo): number =>
           io.out("")
           io.out("Pass --url <gateway address> to print the link to send instead of the bare code.")
         }
-        io.out("Shown once; only its hash is kept. Withdraw it with: twinny-server invites withdraw " + record.id)
+        io.out("Shown once; only its hash is kept. Withdraw it with: moriarty-server invites withdraw " + record.id)
         return EXIT_CODE.ok
       }
       case "list": {
@@ -324,7 +324,7 @@ export const runInvites = (argv: string[], io: AdminIo): number =>
         const open = invites.pending()
         if (!open.length) 
 {
-          io.out(`No open invites in ${invites.file}. Make one with: twinny-server invites create <name> --url <gateway>`)
+          io.out(`No open invites in ${invites.file}. Make one with: moriarty-server invites create <name> --url <gateway>`)
           return EXIT_CODE.ok
         }
         const rows = open.map((invite) => [
@@ -340,12 +340,12 @@ export const runInvites = (argv: string[], io: AdminIo): number =>
       case "withdraw": {
         const id = args[0]
         if (!id || args.length > 1) throw new Error("invites withdraw takes exactly one id.")
-        if (!invites.revoke(id)) throw new Error(`No open invite with id "${id}". See: twinny-server invites list`)
+        if (!invites.revoke(id)) throw new Error(`No open invite with id "${id}". See: moriarty-server invites list`)
         io.out(`Withdrew invite ${id}. Opening its link now does nothing.`)
         return EXIT_CODE.ok
       }
       default:
-        throw new Error(`Unknown invites command "${command}". Try: twinny-server invites --help`)
+        throw new Error(`Unknown invites command "${command}". Try: moriarty-server invites --help`)
     }
   }
  catch (error) 
@@ -423,7 +423,7 @@ export const runLicense = (argv: string[], io: AdminIo, now = new Date()): numbe
         return EXIT_CODE.ok
       }
       default:
-        throw new Error(`Unknown license command "${command}". Try: twinny-server license --help`)
+        throw new Error(`Unknown license command "${command}". Try: moriarty-server license --help`)
     }
   }
  catch (error) 
@@ -437,7 +437,7 @@ export const runLicense = (argv: string[], io: AdminIo, now = new Date()): numbe
 /*  recordings                                                                */
 /* -------------------------------------------------------------------------- */
 
-export const RECORDINGS_HELP = `Usage: twinny-server recordings <command> [options] [--config <file>]
+export const RECORDINGS_HELP = `Usage: moriarty-server recordings <command> [options] [--config <file>]
 
   export             Write recorded requests as JSON lines to stdout.
     --route <r>      chat, fim or embeddings (default: all)
@@ -497,7 +497,7 @@ export const runRecordings = (argv: string[], io: AdminIo, now = new Date()): nu
         if (f !== "training" && f !== "raw") throw new Error("--format must be training or raw.")
         format = f
       }
- else throw new Error(`Unknown option ${arg}. Try: twinny-server recordings --help`)
+ else throw new Error(`Unknown option ${arg}. Try: moriarty-server recordings --help`)
     }
     const store = openRecordingStore(paths.recording.store, paths.recording.dir)
     try 
@@ -521,7 +521,7 @@ export const runRecordings = (argv: string[], io: AdminIo, now = new Date()): nu
           return EXIT_CODE.ok
         }
         default:
-          throw new Error(`Unknown recordings command "${command}". Try: twinny-server recordings --help`)
+          throw new Error(`Unknown recordings command "${command}". Try: moriarty-server recordings --help`)
       }
     }
  finally 
@@ -600,7 +600,7 @@ export const runUsage = (argv: string[], io: AdminIo, now = new Date()): number 
       }
  else 
 {
-        throw new Error(`Unknown option ${arg}. Try: twinny-server usage --help`)
+        throw new Error(`Unknown option ${arg}. Try: moriarty-server usage --help`)
       }
     }
     if (!["key", "model", "key-model"].includes(by)) 

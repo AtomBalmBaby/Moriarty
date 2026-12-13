@@ -4,14 +4,14 @@ import { VSCodeButton } from "@vscode/webview-ui-toolkit/react"
 
 import { ProviderTestResult } from "../../common/messaging/protocol"
 import { summarizeProvider } from "../../common/provider-validation"
-import { TwinnyProvider } from "../../common/types"
+import { MoriartyProvider } from "../../common/types"
 
 import { ProviderTestBadge } from "./provider-test-badge"
 
 import styles from "../styles/providers.module.css"
 
 interface Props {
-  provider: TwinnyProvider
+  provider: MoriartyProvider
   active: boolean
   testResult?: ProviderTestResult | null
   testing?: boolean

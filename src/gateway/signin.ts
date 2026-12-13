@@ -2,11 +2,11 @@
  * Sign-in requests: how a developer gets a key without anyone pasting one
  * into a chat.
  *
- *   VS Code  → POST /twinny/v1/signin        → { deviceCode, userCode }   (no credential)
+ *   VS Code  → POST /moriarty/v1/signin        → { deviceCode, userCode }   (no credential)
  *   VS Code  shows "give your admin the code WXYZ-2345" and polls
  *   admin    approves the code on the admin page, with the developer's name
  *   gateway  mints a key for that name
- *   VS Code  → POST /twinny/v1/signin/poll    → { status: "approved", key } (once)
+ *   VS Code  → POST /moriarty/v1/signin/poll    → { status: "approved", key } (once)
  *
  * Everything lives in memory: a request that is not approved within ten
  * minutes is gone. The device code (32 random bytes) is the only thing that

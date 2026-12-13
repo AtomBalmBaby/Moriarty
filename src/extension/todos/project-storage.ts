@@ -15,5 +15,5 @@ const savedWorkspaceFile = (): string | undefined =>
 /** The folder that owns the project database, chosen without workspace folder order. */
 export const currentProjectTodoStorage = (): ProjectTodoStorage => resolveProjectTodoStorage(
   (vscode.workspace.workspaceFolders ?? []).map((folder) => ({ scheme: folder.uri.scheme, fsPath: folder.uri.fsPath })),
-  { workspaceFile: savedWorkspaceFile(), projectHome: vscode.workspace.getConfiguration("twinny").get<string>("projectHome") }
+  { workspaceFile: savedWorkspaceFile(), projectHome: vscode.workspace.getConfiguration("moriarty").get<string>("projectHome") }
 )

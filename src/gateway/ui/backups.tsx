@@ -32,7 +32,7 @@ const pad = (n: number) => String(n).padStart(2, "0")
 
 export const BackupsPanel = ({ apiKey }: { apiKey: string }) => 
 {
-  const base = "/twinny/v1/admin/plugins/backups/api"
+  const base = "/moriarty/v1/admin/plugins/backups/api"
   const [overview, setOverview] = useState<Overview | null>(null)
   const [error, setError] = useState<string | undefined>()
   const [notice, setNotice] = useState<string | undefined>()
@@ -272,7 +272,7 @@ export const BackupsPanel = ({ apiKey }: { apiKey: string }) =>
           </div>
         )}
         <div className="hint">
-          Restore with the gateway stopped: <code>twinny-server backup restore &lt;archive&gt; --config &lt;file&gt; --yes</code>. An encrypted archive needs the passphrase in <code>TWINNY_BACKUP_PASSPHRASE</code> on another machine.
+          Restore with the gateway stopped: <code>moriarty-server backup restore &lt;archive&gt; --config &lt;file&gt; --yes</code>. An encrypted archive needs the passphrase in <code>MORIARTY_BACKUP_PASSPHRASE</code> on another machine.
         </div>
       </section>
 
@@ -292,7 +292,7 @@ export const BackupsPanel = ({ apiKey }: { apiKey: string }) =>
           <div className="config-fields">
             <label className="config-field">
               <span>directory on this server (absolute)</span>
-              <input value={dir} onChange={(e) => setDir(e.target.value)} placeholder="/var/backups/twinny" spellCheck={false} />
+              <input value={dir} onChange={(e) => setDir(e.target.value)} placeholder="/var/backups/moriarty" spellCheck={false} />
             </label>
           </div>
         ) : (
@@ -311,7 +311,7 @@ export const BackupsPanel = ({ apiKey }: { apiKey: string }) =>
             </label>
             <label className="config-field">
               <span>prefix (folder in the bucket)</span>
-              <input value={s3.prefix} onChange={(e) => setS3({ ...s3, prefix: e.target.value })} placeholder="twinny/" spellCheck={false} />
+              <input value={s3.prefix} onChange={(e) => setS3({ ...s3, prefix: e.target.value })} placeholder="moriarty/" spellCheck={false} />
             </label>
             <label className="config-field">
               <span>access key id</span>

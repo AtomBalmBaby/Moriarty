@@ -14,7 +14,7 @@ import type { UsageSummary } from "../usage"
 import { api } from "./api"
 import { duration, fmt, plural } from "./format"
 
-const CONFIG_URL = "/twinny/v1/admin/config"
+const CONFIG_URL = "/moriarty/v1/admin/config"
 const CAPABILITIES: InferenceCapability[] = ["chat", "fim", "embeddings"]
 const CAPABILITY_LABELS = {
   chat: "Chat",
@@ -200,7 +200,7 @@ const ProviderEditor = ({
       </div>
       {pooled && (
         <p className="config-hint">
-          Aliases on this provider are served by whichever connected teammate has the model. Developers switch sharing on from the Twinny sidebar (Share this computer with the team); nothing to configure here. Only one such provider is allowed.
+          Aliases on this provider are served by whichever connected teammate has the model. Developers switch sharing on from the Moriarty sidebar (Share this computer with the team); nothing to configure here. Only one such provider is allowed.
         </p>
       )}
       {!pooled && (
@@ -276,7 +276,7 @@ const ModelEditor = ({
     setListing(true)
     setListError("")
     setModels([])
-    api<{ models: Array<{ id: string; name: string }> }>("/twinny/v1/admin/provider-models", apiKey, {
+    api<{ models: Array<{ id: string; name: string }> }>("/moriarty/v1/admin/provider-models", apiKey, {
       method: "POST", body: { provider: selectedProvider }
     }).then((result) => 
 {
@@ -417,7 +417,7 @@ const ModelEditor = ({
       </fieldset>
       <p className="config-hint">
         Select only the jobs this model supports. Developers select the public
-        alias in Twinny.
+        alias in Moriarty.
       </p>
       {error && (
         <div className="error" role="alert">
@@ -712,7 +712,7 @@ export const ConfigurationPanel = ({
             )
           })}
         </div>
-        <p className="config-hint">Share the gateway URL and a personal access key. Developers open Twinny → Providers → Connect to team. Existing connections keep their aliases until they reconnect.</p>
+        <p className="config-hint">Share the gateway URL and a personal access key. Developers open Moriarty → Providers → Connect to team. Existing connections keep their aliases until they reconnect.</p>
       </section>
       <div hidden={section !== "policy"}>
         <section className="panel">

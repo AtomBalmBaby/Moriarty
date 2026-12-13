@@ -1,7 +1,7 @@
 /**
  * Stage 1's effective Git configuration (§4 of the design), read through the shared project config parser
  * and merged lowest to highest: built-in defaults, then the machine-scoped user preferences a caller
- * supplies, then the project's own `<projectHome>/.twinny/config.json`. Explicit task restrictions sit
+ * supplies, then the project's own `<projectHome>/.moriarty/config.json`. Explicit task restrictions sit
  * above all three; they are host-derived policy, so nothing here reads them.
  *
  * Only the keys Moriarty owns are read: `git.workflow`, `git.destination`, `git.identity` and `git.auth`.

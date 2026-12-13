@@ -1,7 +1,7 @@
-# Project evidence storage policy (`<projectHome>/.twinny/config.json`)
+# Project evidence storage policy (`<projectHome>/.moriarty/config.json`)
 
 The quotas, eviction order and retention settings for captured evidence belong to the project, in
-`<projectHome>/.twinny/config.json`, next to `project.sqlite`. This file is the single source of truth.
+`<projectHome>/.moriarty/config.json`, next to `project.sqlite`. This file is the single source of truth.
 It is **not** the gateway config file; nothing here reads or writes that one, and no quota value is
 mirrored as an independently mutable `package.json`/VS Code setting.
 
@@ -19,8 +19,8 @@ mirrored as an independently mutable `package.json`/VS Code setting.
 }
 ```
 
-An example with the documented defaults is `docs/twinny.config.example.json`. A copy of it placed at
-`<projectHome>/.twinny/config.json` changes nothing, because the same values are already the defaults.
+An example with the documented defaults is `docs/moriarty.config.example.json`. A copy of it placed at
+`<projectHome>/.moriarty/config.json` changes nothing, because the same values are already the defaults.
 
 ## What each key means
 
@@ -69,7 +69,7 @@ The store reports what it measured, never what was claimed:
 ## Accounting
 
 - Inline payloads are real SQLite BLOB bytes; anything past `INLINE_BLOB_LIMIT` (`64000`) goes to an
-  external byte object under `.twinny/blobs/`, written by stage, verified against its content digest and
+  external byte object under `.moriarty/blobs/`, written by stage, verified against its content digest and
   renamed atomically — a SQLite transaction by itself cannot make a filesystem write atomic.
 - Byte objects are content-addressed by `UNIQUE(project_id, content_digest)`, so two observations of the
   same bytes share one blob while each keeps its own outcome row and its own chunk history. Sharing bytes
