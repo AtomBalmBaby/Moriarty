@@ -964,9 +964,57 @@ proposal and guidance — never raw scale numbers — asserted on the serialized
 - `npm run test:sqlite -- --file=src/test/standalone/browser-bench.standalone.ts` — 11 passing, 0 failing, 0 skipped, exit 0.
 - `TWINNY_TEST_WORKERS=4 npm run test:sqlite` (full standalone suite) — 1787 passing, 0 failing, 9 skipped, exit 0.
 - Version numbers unchanged.
+### 15. Post-install runtime verification on the packaged build
 
+The operator installed `~/source/moriarty-browser.vsix` and reloaded the window. This session exercised the new contracts against the installed native browser on the bundled bench fixture, in a freshly opened tab (`bt-3`), through genuine native input dispatch throughout, with the window reporting `visibility: hidden` (background operation).
 
-**Stopped for maintainer acceptance before merging.**
+#### 15.1 The coordinate divergence is stale host surface state, not a code defect
 
+The ×1.2 dispatch divergence of 14.5 persists on the older tabs (`bt-1`, `bt-2`) across an extension reload and an explicit `Emulation.clearDeviceMetricsOverride` reset. A freshly opened tab dispatches CSS coordinates exactly — dispatch (300,300) observed (300.00, 300.00) — and diagnostics confirm the adapter dispatched CSS as supplied on both. The divergence is stale host-surface state on specific tabs, not a defect in the adapter or the mapping. Element-reference targeting works on a clean surface.
+
+#### 15.2 Element-reference targeting (runtime-verified)
+
+- click by reference: the toggle went OFF → ON (class `on`), handler invoked through the native mouseMoved/mousePressed/mouseReleased sequence — the structural-path replay fix of 14.2, now runtime-verified.
+- move/hover by reference: the pointer landed exactly at the target's measured centre.
+- a transformed, rounded, clipped control inside an open shadow root: clicked by reference, scrolled into view, handler invoked (ON, hits=1) — transform-aware geometry and open-shadow reachability.
+
+#### 15.3 Refusals (runtime-verified)
+
+- disabled element: refused ("reports a disabled state"), executed:false.
+- obscured element: refused ("no point of the element is exposed to hit-testing; something overlaps or clips it"), executed:false — no click-through of an overlay.
+- stale reference after reload: refused ("no longer carries the inspected reference stamp ... it is unmarked"), executed:false — the stamped-identity guarantee of §A holds; a replacement node is not authorized by path+fingerprint alone.
+- foreign-tab reference: refused ("belongs to tab bt-3, not bt-2 ... never resolve across tabs").
+- stale capture: citing an older capture hash when a newer capture exists refused ("coordinates derived from an older capture are not resolved against a newer mapping"), executed:false — §2's guarantee.
+
+#### 15.4 Input operations (runtime-verified)
+
+- text entry (`Input.insertText`): the field echoed VALUE: MOR.
+- keyboard (`Input.dispatchKeyEvent`): the key appended (VALUE: MORa).
+- drag: press at start, interpolated moves, release at end; the pointer ended exactly at the endpoint.
+- wheel scroll: scrolled to the top; a top element re-entered the viewport.
+- screenshot-relative targeting: an image-space click with the capture hash landed on the console-log button and its handler fired through the measured mapping.
+
+#### 15.5 Calibration (runtime-verified measurement; gating safe)
+
+On the clean tab, class A (dispatch fidelity) measured a sub-pixel residual (0.5px x, 0.67px y, rms 0.79px) and class B (image-to-CSS transformation) measured residual 0 with proposed factor 1.5003. Validation correctly refused mappings — fewer-than-minimum samples, and class-A residual beyond tolerance when out-of-viewport targets were sampled. The factor is proposed; `moriarty.browser.coordinateScaleFactor` is never written.
+
+#### 15.6 Console (runtime-verified exception; message limitation unchanged)
+
+The deliberate fixture exception was captured (kind exception, level error, source location). Emitted console messages remain uncaptured — `Log.entryAdded` undelivered on this host's stream (14.4).
+
+#### 15.7 Host capability observations recorded
+
+- viewport emulation is applied but clamped to the host surface (requested 1000×700, page reported 800×561); reset returns the tab to the host-controlled viewport.
+- `Page.getLayoutMetrics` under a device-metrics override does not report the emulated size the way `innerWidth` does, so the staleness geometry-change trigger does not catch emulation-induced changes; the capture-hash trigger covers the principal risk.
+- no navigation operation exists on the current tool surface, so URL-change invalidation is not exercisable; reload invalidation is verified and references are URL-bound.
+- calibration class A samples out-of-viewport targets whose dispatches yield garbage residuals; validation rejects them, so behaviour is safe. Recorded as an outstanding measurement refinement (sample only in-viewport targets, or scroll each into view).
+
+#### 15.8 Classification update
+
+| Capability | Classification |
+|---|---|
+| Element-reference click/move, stamped identity, stale/foreign/disabled/obscured refusal, screenshot-relative targeting, text/keyboard/drag/scroll, transformed+open-shadow targeting, calibration measurement, console exception | Implemented and runtime-verified |
+| Console messages (`Log.entryAdded`) | Unsupported by the current host, with evidence |
+| Emulation-induced geometry staleness via `getLayoutMetrics`; calibration out-of-viewport sampling; navigation invalidation (no navigate operation) | Outstanding |
 
 **Stopped for maintainer acceptance before merging.**
