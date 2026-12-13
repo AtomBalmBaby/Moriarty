@@ -115,8 +115,8 @@ const registerBootstrapHierarchy = (service: BootstrapService, options: Bootstra
       return { ok: true, resultType: "bootstrap_continuation", result: { armed: true, conversationId, message: armed.message ?? DEFAULT_CONTINUATION_MESSAGE } }
     },
     disable: async () => {
-      const { pending } = await service.cancel()
-      return { ok: true, resultType: "bootstrap_continuation", result: { armed: false, pending } }
+      const { cleared } = await service.cancel()
+      return { ok: true, resultType: "bootstrap_continuation", result: { armed: false, pending: false, cleared } }
     },
     reload: async () => {
       const refusal = await refusalFor("reload", options.approve)

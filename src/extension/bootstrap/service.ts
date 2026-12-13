@@ -199,11 +199,12 @@ export class BootstrapService {
     return armed
   }
 
-  /** Clears the pending one-shot continuation, independently of the availability setting. */
-  async cancel(): Promise<{ pending: boolean }> {
+  /** Clears the pending one-shot continuation, independently of the availability setting.
+   * Reports whether a record was there to clear; nothing is pending afterwards. */
+  async cancel(): Promise<{ cleared: boolean }> {
     const had = this.pending() !== undefined
     await this.options.state.update(BOOTSTRAP_PENDING_STORAGE_KEY, undefined)
-    return { pending: had }
+    return { cleared: had }
   }
 
   /** Reads the pending record and persistently clears it, before any inference starts. */

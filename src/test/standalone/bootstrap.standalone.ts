@@ -182,6 +182,19 @@ test("bootstrap.enable arms the pending continuation with the optional or defaul
   assert.strictEqual(orphan.error!.code, "NO_CONVERSATION")
 })
 
+test("bootstrap.disable clears the pending continuation and reports the state after the call", async () => {
+  const harness = withTool(makeHarness(), { conversationId: () => "conversation-1" })
+  await run(harness, { operation: "enable", message: "Keep going." })
+  assert.ok(harness.service.pending(), "the continuation is armed")
+  const cancelled = await run(harness, { operation: "disable" })
+  assert.strictEqual(cancelled.ok, true)
+  assert.strictEqual(cancelled.resultType, "bootstrap_continuation")
+  assert.strictEqual(cancelled.result!.armed, false)
+  assert.strictEqual(cancelled.result!.pending, false, "nothing is pending after disable")
+  assert.strictEqual(cancelled.result!.cleared, true, "a pending record was there to clear")
+  assert.strictEqual(harness.service.pending(), undefined, "the pending record is gone from persistent storage")
+})
+
 test("arming persists, survives a new host over the same store, and disable cancels it", async () => {
   const state = new MemoryState()
   const make = () => new BootstrapService({
@@ -199,7 +212,7 @@ test("arming persists, survives a new host over the same store, and disable canc
   assert.strictEqual(second.pending()?.conversationId, "conversation-1", "the pending record survives reload and extension replacement")
   assert.strictEqual(second.pending()?.message, "Keep going.")
   const cancelled = await second.cancel()
-  assert.strictEqual(cancelled.pending, true)
+  assert.strictEqual(cancelled.cleared, true)
   assert.strictEqual(second.pending(), undefined)
   // Independent instance stores keep independent pending state.
   const other = new BootstrapService({
