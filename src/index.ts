@@ -262,7 +262,9 @@ async function activateInner(context: ExtensionContext)
       get: <T>(key: string): T | undefined => context.globalState.get<T>(key),
       update: async (key: string, value: unknown): Promise<void> => { await context.globalState.update(key, value) }
     },
-    installVsix: async (pathname) => { await commands.executeCommand("extensions.installVSIX", pathname) },
+    // The editor registers `workbench.extensions.installExtension`, which accepts an
+    // extension id or a VSIX Uri; `extensions.installVSIX` is not a command in this host.
+    installVsix: async (pathname) => { await commands.executeCommand("workbench.extensions.installExtension", vscode.Uri.file(pathname)) },
     reloadWindow: async () => { await commands.executeCommand("workbench.action.reloadWindow") }
   }))
   void getBootstrapRuntime()?.runningHash.catch((error) => logger.warn(`Bootstrap running hash failed: ${messageOf(error)}`))
