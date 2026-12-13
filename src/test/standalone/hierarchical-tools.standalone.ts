@@ -11,7 +11,7 @@ import type { InferenceClient } from "../../extension/inference"
 import { withTools } from "../../extension/tools/loop"
 import { toolDefinition, toolInstructions } from "../../extension/tools/protocol"
 import { toolInstructionCatalog } from "../../extension/tools/tool-instructions"
-import { workspaceTools } from "../../extension/tools/workspace"
+import { hierarchicalToolsEnabled, HIERARCHICAL_TOOLS_SETTING, type RootSettingsReader, workspaceTools } from "../../extension/tools/workspace"
 
 const scratch = (prefix: string) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 
@@ -46,6 +46,27 @@ test("hierarchical setting selects Git V2 without changing public tool identity"
   assert.ok(hierarchical)
   assert.strictEqual(legacy!.name, "git")
   assert.strictEqual(hierarchical!.name, "git")
+})
+
+test("hierarchical availability is read from the root configuration, never from the extension's own section", () => {
+  // Mirrors the editor: getConfiguration(section).get(key) resolves to "<section>.<key>".
+  const settings: Record<string, unknown> = { "moriarty.hierarchicalToolsEnabled": true }
+  const inSection = (section: string, key: string, fallback: boolean): boolean => {
+    const value = settings[section ? `${section}.${key}` : key]
+    return typeof value === "boolean" ? value : fallback
+  }
+  const root: RootSettingsReader = { get: (key, fallback) => inSection("", key, fallback) }
+  assert.strictEqual(hierarchicalToolsEnabled(root), true, "the setting is on when read against the root configuration")
+  assert.strictEqual(inSection("twinny", "hierarchicalToolsEnabled", false), false, "the extension's own twinny section never holds this setting")
+  assert.ok(HIERARCHICAL_TOOLS_SETTING.startsWith("moriarty."), "the setting belongs to the moriarty section")
+  // The manifest declares it under exactly the key the code reads.
+  const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8")) as {
+    contributes: { configuration: { properties: Record<string, { type?: string; default?: unknown }> } }
+  }
+  const declared = manifest.contributes.configuration.properties[HIERARCHICAL_TOOLS_SETTING]
+  assert.ok(declared, "package.json declares the setting under the key the code reads")
+  assert.strictEqual(declared.type, "boolean")
+  assert.strictEqual(declared.default, false, "hierarchical tools are off by default")
 })
 
 test("Git V2 accepts structured JSON arrays and rejects unauthorized subcommands", async () => {
@@ -242,4 +263,38 @@ test("the tool loop delivers the hierarchical git contract in the provider reque
   const disabled = await deliveredGit(false)
   assert.match(disabled.description, /Run useful repository-inspection commands/, "the loop delivers the legacy description while disabled")
   assert.ok(!disabled.description.includes("hierarchical expressions"), "the hierarchical description does not reach the provider while disabled")
+})
+
+test("the resolved setting value selects the hierarchical Git implementation", () => {
+  const root = scratch("moriarty-hierarchy-selection-")
+  fs.writeFileSync(path.join(root, "a.txt"), "hello\n")
+  git(root, ["init", "-q"])
+
+  // Mirrors the editor: getConfiguration(section).get(key) resolves to "<section>.<key>".
+  const reader = (enabled: boolean): RootSettingsReader => ({
+    get: (key, fallback) => (key === HIERARCHICAL_TOOLS_SETTING ? enabled : fallback)
+  })
+
+  /* The host hands the setting's resolved value straight to the tool builder, exactly as
+   * chat/index.ts does at each tool-list site, so this covers both ends of that chain. */
+  const delivered = (enabled: boolean): { description: string; ownContract: boolean; expression: boolean } => {
+    const tool = workspaceTools(root, [], { git: true, hierarchicalToolsEnabled: hierarchicalToolsEnabled(reader(enabled)) })
+      .tools.find((entry) => entry.name === "git")!
+    const schema = toolDefinition(tool).parameters as { properties: Record<string, unknown> }
+    return {
+      description: tool.description ?? "",
+      ownContract: tool.ownContract === true,
+      expression: Boolean(schema.properties.expression)
+    }
+  }
+
+  const on = delivered(true)
+  assert.match(on.description, /hierarchical expressions/, "the resolved setting selects the hierarchical implementation")
+  assert.strictEqual(on.ownContract, true, "the selected tool is the one carrying its own contract")
+  assert.ok(on.expression, "the hierarchical parameter set is delivered when the setting is on")
+
+  const off = delivered(false)
+  assert.match(off.description, /Run useful repository-inspection commands/, "the resolved setting leaves the legacy implementation when the setting is off")
+  assert.strictEqual(off.ownContract, false, "the legacy tool does not carry its own contract")
+  assert.ok(!off.expression, "the hierarchical parameter set is not delivered when the setting is off")
 })

@@ -27,6 +27,8 @@ import {
   TwinnyProvider
 } from "../../common/types"
 import { AgentRegistry, writeAgentsSetting } from "../agents/registry"
+import { consumeBootstrapContinuation, continuationMessages } from "../bootstrap/continuation"
+import { getBootstrapRuntime } from "../bootstrap/service"
 import { Chat } from "../chat"
 import { ConversationHistory } from "../chat/conversation-history"
 import { deliverEntireChat, type EntireChatExportDeps } from "../chat/entire-chat-export"
@@ -493,10 +495,11 @@ export class BaseProvider
         await (key === "agents" ? writeAgentsSetting(value, target) : configuration.update(key, value, target))
         this.bridge?.emit(EVENT_NAME.twinnyConfigValueChanged, { key, value })
       },
-      [EVENT_NAME.twinnySidebarReady]: () => 
-{
+      [EVENT_NAME.twinnySidebarReady]: () => {
         this._sidebarReadyHandler?.()
         this.chat?.announceOperation()
+        // Bootstrap: consume the pending one-shot continuation once the sidebar is ready.
+        void this.consumeBootstrapContinuation()
       },
       [EVENT_NAME.twinnyStopGeneration]: () => this.destroyStream(),
       [EVENT_NAME.twinnyPauseGeneration]: ({ operationId }) => this.chat?.pause(operationId),
@@ -617,9 +620,54 @@ export class BaseProvider
     if (!this.chat) this.bridge?.emit(EVENT_NAME.twinnyStopGeneration, { cancelled: true })
   }
 
-  public async streamTemplateCompletion(template: string) 
-{
+  public async streamTemplateCompletion(template: string)
+  {
     this.chat?.templateCompletion(template)
+  }
+
+  /**
+   * Consumes the pending Bootstrap continuation once the sidebar is ready: the pending
+   * flag is read and persistently cleared before any inference starts, the originating
+   * conversation is restored, and the continuation message is delivered through the
+   * established conversation machinery. The availability setting stays enabled; only
+   * the one-shot flag is cleared.
+   */
+  private async consumeBootstrapContinuation(): Promise<void>
+  {
+    const runtime = getBootstrapRuntime()
+    if (!runtime || !this.chat || !this.conversationHistory) return
+    try
+    {
+      await consumeBootstrapContinuation({
+        take: () => runtime.takePending(),
+        restore: (record) =>
+        {
+          const conversation = this.conversationHistory?.getConversations()?.[record.conversationId]
+          if (!conversation) return undefined
+          if (this.context.globalState.get<Conversation>(ACTIVE_CONVERSATION_STORAGE_KEY)?.id !== record.conversationId)
+            this.conversationHistory?.setActiveConversation(conversation)
+          return conversation
+        },
+        resume: (_record, conversation, message) =>
+        {
+          const history = this.conversationHistory
+          const chat = this.chat
+          if (!history || !chat) return
+          const updated: Conversation = {
+            ...conversation,
+            messages: continuationMessages(conversation, message)
+          }
+          history.updateConversation(updated)
+          void chat.completion(updated.messages, undefined, conversation.agentSelection, conversation.id, { kind: "continue" }).catch((error: unknown) =>
+            logger.error(`[Bootstrap] continuation failed conversation=${conversation.id ?? "-"}: ${error instanceof Error ? error.message : String(error)}`)
+          )
+        }
+      })
+    }
+    catch (error)
+    {
+      logger.error(`[Bootstrap] continuation consumption failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   /* ---------------------------------------------------------------------- */

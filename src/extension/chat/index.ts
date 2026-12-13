@@ -61,6 +61,11 @@ import { composeAgentPrompt } from "../agents/prompt"
 import type { LoadedAgent } from "../agents/registry"
 import { AgentRegistry } from "../agents/registry"
 import { agentToolSelectionDiagnostic, projectTaskRelevantTools, resolveAgentToolSelection } from "../agents/tool-selection"
+import { NativeBrowserAdapter } from "../browser/adapter"
+import { hostHasBrowserCapability, vscodeBrowserHost } from "../browser/host-vscode"
+import { browserTool } from "../browser/tool"
+import { bootstrapTool } from "../bootstrap/tool"
+import { BOOTSTRAP_ENABLED_SETTING, bootstrapEnabled, getBootstrapRuntime } from "../bootstrap/service"
 import { CompletedDelivery, type HostEventStore,sqliteHostEventStore } from "../command/completion-delivery"
 import { type CommandConfigSource,createCommandConfigSource, DEFAULT_COMMAND_CONFIG } from "../command/config"
 import { CommandEvidenceAdapter } from "../command/evidence-adapter"
@@ -137,8 +142,7 @@ import type { FingerprintCandidates } from "../tools/source-resolver"
 import { type TodoToolOptions, todoTools, todoWorkspaceTools } from "../tools/todos"
 import { toolInstructionCatalog } from "../tools/tool-instructions"
 import { WorkspaceView } from "../tools/view"
-import type { ToolResult } from "../tools/workspace"
-import { readFileSettings, ToolExtras, WorkspaceSearchProvider, WorkspaceTools, workspaceTools } from "../tools/workspace"
+import { hierarchicalToolsEnabled, type RootSettingsReader, type Tool, type ToolResult, readFileSettings, ToolExtras, WorkspaceSearchProvider, WorkspaceTools, workspaceTools } from "../tools/workspace"
 import { getLanguage } from "../utils"
 
 import { chatAccessApprover, pickAlwaysGrantsToRevoke } from "./access-approval"
@@ -210,6 +214,13 @@ const clampNumericSetting = (value: number | undefined, min: number, max: number
 {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback
   return Math.min(max, Math.max(min, Math.round(value)))
+}
+
+/** `moriarty`-section settings resolve against the root configuration; the extension's own
+ * `twinny` section never holds them. */
+const moriartySettings: RootSettingsReader =
+{
+  get: (key, fallback) => workspace.getConfiguration("").get<boolean>(key, fallback)
 }
 
 const normalizeText = (value: unknown): string => 
@@ -742,7 +753,8 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       const extras: ToolExtras = {
         ...readFileSettings((key, fallback) => this.config.get(key, fallback)),
         // The inventory reports the implementation the setting actually enables.
-        hierarchicalToolsEnabled: this.config.get<boolean>("moriarty.hierarchicalToolsEnabled", false),
+        hierarchicalToolsEnabled: hierarchicalToolsEnabled(moriartySettings),
+        bootstrap: this.nativeBootstrapTool(),
         workspaceSearch: this._workspaceSearch,
         fingerprintIndex: fingerprintIndexOf(this._workspaceSearch),
         openFiles: () => workspace.textDocuments
@@ -3591,6 +3603,68 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
   }
 
   /**
+   * Created once per window so Moriarty-issued browser tab ids stay stable across
+   * turns of this conversation's host session.
+   */
+  private _browserAdapter?: NativeBrowserAdapter
+  /**
+   * The native integrated browser tool for this window, when the host exposes a
+   * browser capability. Capability-probed at construction; absent when nothing is
+   * exposed, so the tool is not offered and no message may recommend it. Mutations
+   * (open, refresh, close) go through the chat's approval steps; reads need none.
+   */
+  private nativeBrowserTool(): Tool | undefined
+  {
+    try
+    {
+      const host = vscodeBrowserHost()
+      if (!hostHasBrowserCapability(host))
+      {
+        logger.debug("[Browser] no native browser capability on this host; the browser tool is not offered")
+        return undefined
+      }
+      // The configured fallback scaling factor is read per input call, so a settings change takes
+      // effect without rebuilding the adapter for this window. It uses conventional display-scaling
+      // semantics: image pixels per CSS pixel, so Moriarty divides image coordinates by it.
+      this._browserAdapter ??= new NativeBrowserAdapter(host, {
+        coordinateScaleFactor: () => workspace.getConfiguration("moriarty").get<number>("browser.coordinateScaleFactor", 0)
+      })
+      return browserTool(this._browserAdapter, {
+        approve: (detail) => this._steps.approve(detail, "change")
+      })
+    }
+    catch (error)
+    {
+      logger.debug(`[Browser] capability probe failed: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
+  }
+  /**
+   * The Bootstrap extension-lifecycle tool for this window, when
+   * `moriarty.bootstrap.enabled` is on and the host holds the runtime. Absent otherwise,
+ * so the tool is not offered and no message may recommend it. The availability setting is the
+ * operator's opt-in and authorizes every Bootstrap operation, so installation, arming and
+ * reloading run without a per-operation approval prompt.
+   */
+  private nativeBootstrapTool(): Tool | undefined
+  {
+    if (!bootstrapEnabled({ get: (section, key, fallback) => workspace.getConfiguration(section).get<boolean>(key, fallback) }))
+    {
+      logger.debug(`[Bootstrap] ${BOOTSTRAP_ENABLED_SETTING}=false; the bootstrap tool is not offered`)
+      return undefined
+    }
+    const runtime = getBootstrapRuntime()
+    if (!runtime)
+    {
+      logger.debug("[Bootstrap] no bootstrap runtime for this host; the bootstrap tool is not offered")
+      return undefined
+    }
+    return bootstrapTool(runtime, {
+      conversationId: () => this._activeConversationId,
+      operationId: () => this._lifecycle.operationId,
+    })
+  }
+  /**
    * The provider's client with the workspace's tools: reading and
    * searching (by meaning too, when there is an index), what the language
    * servers know, editing files and running commands, each as the
@@ -3624,7 +3698,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     const team = currentTeamPolicy()?.agent
     const managedConfig = await this._managedCommandConfig()
     const managed = workspaceTools(managedView, [], {
-      hierarchicalToolsEnabled: this.config.get<boolean>("moriarty.hierarchicalToolsEnabled", false),
+      hierarchicalToolsEnabled: hierarchicalToolsEnabled(moriartySettings),
       commands: team?.commands === "off"
         ? undefined
         : managedTerminalCommands(
@@ -3938,7 +4012,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     let available = workspaceTools(view, [], {
       /* Stage 7: the git tool's stores and the host-derived policy for this conversation, on the same tool name and the same approval path as every other call. */
       gitOptions: this.gitOptionsFor(),
-      hierarchicalToolsEnabled: this.config.get<boolean>("moriarty.hierarchicalToolsEnabled", false),
+      hierarchicalToolsEnabled: hierarchicalToolsEnabled(moriartySettings),
+      browser: this.nativeBrowserTool(),
+      bootstrap: this.nativeBootstrapTool(),
       gitCallDecision: () => this.gitCallDecision(),
       fingerprintIndex: fingerprintIndexOf(this._workspaceSearch),
       openFiles: () => workspace.textDocuments
