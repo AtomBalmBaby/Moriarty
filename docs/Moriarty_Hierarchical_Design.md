@@ -27,7 +27,6 @@ The public language is the architectural boundary. Internal representations, alg
 | H8 | Accept unambiguous representational variations; enforce semantics, authorization and mutation safety strictly. |
 | H9 | One logical public identity per tool. Implementation selection and version designations are invisible to the model. |
 | H10 | New internal names and settings use Moriarty, not Twinny. |
-| H10 | New internal names and settings use Moriarty, not Twinny. |
 | H11 | An unambiguous single-argument shorthand names the method's primary parameter directly. Shorthand and the named form reach identical validation, authorization and execution. |
 
 ## 3. Model-facing language
