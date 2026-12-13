@@ -616,3 +616,112 @@ before any pass was claimed.
 
 
 **Stopped for maintainer acceptance before merging.**
+## 12. Custom element interaction investigation and the test bench
+
+Live use reported that the Home Assistant sidebar hamburger responds reliably to browser clicks while
+LCARS custom controls (TEST LIGHT, POWER ON, POWER OFF, selectors) repeatedly did not, even though
+manual operator interaction worked, live entity-state repainting worked, and an earlier browser-driven
+ARM interaction through a development console that also used Shadow DOM succeeded.
+
+### 12.1 What static analysis of the dispatch path establishes
+
+The click sequence in the adapter is `Input.dispatchMouseEvent` `mouseMoved` → `mousePressed` →
+`mouseReleased`, with the press/release pair carrying the resolved CSS coordinate, `buttons` from the
+button bit table, its own `clickCount`, and the modifier bitmask. Coordinates are dispatched **unrounded**
+(`coordinate()` validates finiteness and returns the value unchanged), and `pointerType` is left to
+Chromium's default of `mouse`. So the transport reproduces an ordinary user's mouse interaction;
+nothing in the sequencing distinguishes a custom element from a plain button.
+
+**No browser-subsystem defect was established by this investigation, and none was invented.** Shadow DOM
+was not treated as the cause. The hypothesis that fits all reported evidence is *model visual targeting*:
+the hamburger is a large, tolerant target, while closely packed LCARS controls give a small estimation
+error no room to land. That is a targeting and screenshot-geometry question, not an event-delivery one —
+and the bench below is what separates the two.
+
+### 12.2 The bench fixture (`assets/moriarty-browser-test.html`)
+
+The operator-authored fixture is included deliberately and extended, preserving every pre-existing
+identifier, element and behaviour (telemetry outputs, the A–E calibration arena, toggle/counter/reset,
+pointer and click markers, the event log). Added control variants, each with the **same toggle and
+counter behaviour** and the same geometry, differing only in DOM construction:
+
+| Variant | Construction |
+|---|---|
+| `plain-button` | ordinary `<button>` |
+| `css-div` | CSS-styled `div` with a click listener |
+| `css-span` | CSS-styled `span` with a click listener |
+| `custom-no-shadow` | custom element, no shadow root at all |
+| `custom-open-shadow` | custom element with an open shadow root |
+| `custom-nested-shadow` | nested custom elements across two shadow boundaries |
+| `custom-closed-shadow` | custom element with a closed shadow root |
+| `nested-scroll` | control inside nested scrolling containers |
+| `transformed-round-clipped` | CSS transform, rounded geometry, overflow clipping |
+
+The page exposes `window.__bench` with `targets()` reporting each variant's **live CSS viewport centre**
+at two decimal places with its width, height and whether it lies in the viewport — deterministic
+coordinates independent of any model visual estimation — plus `report()`, `reset()` and `scrollTo()`.
+Every variant records pointerdown, pointerup and click with coordinate, event target, composed path,
+`isTrusted` and actual handler invocation counts.
+
+Nothing on the page calls a DOM handler directly: every state change comes from a real dispatched
+event, so a passing run is genuine interaction rather than a simulated success.
+
+### 12.3 What was actually verified, and how
+
+The fixture was executed in a real DOM (jsdom, a declared devDependency — no new dependency added):
+both script blocks parse, the bench reports all nine variants, a real dispatched click toggles **all
+nine** and increments their invocation counts, the trace carries two-decimal coordinates, targets,
+composed paths and `isTrusted`, the nested variant genuinely has two shadow boundaries, the no-shadow
+variant creates no root at all, reset clears state and the trace, and the nested scroll container moves
+by the requested amount. **Zero page script errors**, exit 0.
+
+`src/test/standalone/browser-bench.standalone.ts` carries this as regression coverage: 9 tests,
+asserting script parsing, preservation of every pre-existing identifier, uniqueness, no network calls,
+variant presence, toggling, event recording, shadow-boundary structure, reset and scrolling.
+
+**These are fixture-level DOM verification, not browser runtime verification.** Nothing here exercises a
+live browser, a live VSCodium runtime, CDP hit-testing, or any application state outside the page.
+Foreground and background operation, CDP hit-testing of each variant, composed-path retargeting across
+real boundaries, nested scroll offsets under dispatched wheel events, and transformed geometry against
+screenshot pixels all **remain to be verified against a live browser** using the bench's reported
+coordinates. That verification is not claimed here.
+
+### 12.4 Exposure policy preserved
+
+No diagnostic measurement or event trace enters ordinary model-facing browser payloads. The bench's
+measurement surface is a page-side API used by tests and by an operator, not a public `browser` method;
+no unrestricted JavaScript execution was introduced as a browser method. The reduction boundary in
+`src/extension/browser/exposure.ts` is unchanged, so retained evidence, automatic retrieval,
+compaction and operational-state reconstruction still cannot reintroduce conversion detail.
+
+### 12.5 Real defects found and fixed during this work
+
+Found from actual output rather than hypothesised, and fixed:
+
+- `TRACE` was declared `const` but reassigned in `record()`, throwing on **every** recorded event.
+- A `replace_text` used a whole-line replacement against a substring match, duplicating the
+  `record(...)` prefix and producing `SyntaxError: Unexpected token '{'`.
+- An original css-span continuation line survived a range replacement, leaving an orphan duplicate.
+- `centerOf(probe)` referenced a variable removed by the same edit, throwing `ReferenceError`.
+- Output element ids derived from the kind name did not match the markup's ids.
+- `querySelector` cannot cross a shadow boundary, so shadow-root controls were unreachable.
+- **The `custom-no-shadow` variant silently had an open root**: `createElement` upgrades a defined
+  custom element immediately, so `dataset.shadow` assigned afterwards was invisible to the
+  constructor. The variant now parses markup so the constructor sees its mode — found by a failing
+  assertion, not by inspection.
+
+A zero-test compile failure (`Cannot find name 'Script'`, from an import inserted inside the block
+comment) is a failure, not a pass, and was fixed before any pass was claimed.
+
+### 12.6 Remaining limits
+
+- Root cause of the LCARS failures is **not established**. The bench is the instrument that separates
+  coordinate targeting from event delivery; the live run using it has not been performed here.
+- jsdom does not implement `shadowRoot === null` for closed roots, so closure is asserted from the
+  requested mode rather than from the DOM's reported property.
+- Geometry measurements are zero under jsdom, so coordinate values are verified for **format** only;
+  real coordinates require a live browser.
+- `--enable-proposed-api rjmacarthy.twinny` remains required at launch.
+
+
+**Stopped for maintainer acceptance before merging.**

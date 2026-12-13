@@ -1,11 +1,41 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Moriarty Browser Test Bench</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#10151c;color:#e8edf3;font:16px system-ui,sans-serif}main{padding:20px;max-width:1100px;margin:auto}h1{font-size:24px;margin:0 0 12px}p{color:#a8b6c5}section{background:#1c2530;border:1px solid #405064;border-radius:8px;padding:14px;margin:12px 0} .telemetry{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}small{display:block;color:#a8b6c5}output{display:block;font: bold 19px ui-monospace,monospace;overflow-wrap:anywhere} .buttons{display:flex;gap:12px;flex-wrap:wrap}button{font: bold 22px system-ui;cursor:pointer;border:2px solid #8495a8;border-radius:6px;background:#34465b;color:white;min-height:70px;padding:12px 24px}#toggle.on{background:#176a43}#toggle:not(.on){background:#843b3b}#arena{position:relative;height:260px;min-height:200px;background-color:#111923;background-image:linear-gradient(#29394a 1px,transparent 1px),linear-gradient(90deg,#29394a 1px,transparent 1px);background-size:50px 50px;overflow:hidden}.target{position:absolute;transform:translate(-50%,-50%);min-height:44px;padding:4px 12px;font-size:16px;background:#34465b}.target.hit{background:#176a43}.marker{position:fixed;width:22px;height:22px;transform:translate(-50%,-50%);border:2px solid #7ee9ff;border-radius:50%;pointer-events:none;z-index:9999;display:none}.marker:before,.marker:after{content:'';position:absolute;background:currentColor;left:50%;top:50%;transform:translate(-50%,-50%)}.marker:before{width:30px;height:1px}.marker:after{width:1px;height:30px}#lastMarker{color:#ffcc55;border-color:#ffcc55}#pointerMarker{color:#7ee9ff}pre{white-space:pre-wrap;font:12px ui-monospace,monospace;max-height:150px;overflow:auto} 
+*{box-sizing:border-box}body{margin:0;background:#10151c;color:#e8edf3;font:16px system-ui,sans-serif}main{padding:20px;max-width:1100px;margin:auto}h1{font-size:24px;margin:0 0 12px}p{color:#a8b6c5}section{background:#1c2530;border:1px solid #405064;border-radius:8px;padding:14px;margin:12px 0} .telemetry{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}small{display:block;color:#a8b6c5}output{display:block;font: bold 19px ui-monospace,monospace;overflow-wrap:anywhere} .buttons{display:flex;gap:12px;flex-wrap:wrap}button{font: bold 22px system-ui;cursor:pointer;border:2px solid #8495a8;border-radius:6px;background:#34465b;color:white;min-height:70px;padding:12px 24px}#toggle.on{background:#176a43}#toggle:not(.on){background:#843b3b}#arena{position:relative;height:260px;min-height:200px;background-color:#111923;background-image:linear-gradient(#29394a 1px,transparent 1px),linear-gradient(90deg,#29394a 1px,transparent 1px);background-size:50px 50px;overflow:hidden}.target{position:absolute;transform:translate(-50%,-50%);min-height:44px;padding:4px 12px;font-size:16px;background:#34465b}.target.hit{background:#176a43}.marker{position:fixed;width:22px;height:22px;transform:translate(-50%,-50%);border:2px solid #7ee9ff;border-radius:50%;pointer-events:none;z-index:9999;display:none}.marker:before,.marker:after{content:'';position:absolute;background:currentColor;left:50%;top:50%;transform:translate(-50%,-50%)}.marker:before{width:30px;height:1px}.marker:after{width:1px;height:30px}#lastMarker{color:#ffcc55;border-color:#ffcc55}#pointerMarker{color:#7ee9ff}pre{white-space:pre-wrap;font:12px ui-monospace,monospace;max-height:150px;overflow:auto}
+/* Variant controls: identical toggle + counter behaviour, identical geometry, different DOM
+   construction. Fixed pixel sizes so a deterministic coordinate lands inside every variant. */
+#variants{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.variant{border:1px solid #405064;border-radius:8px;padding:10px;background:#16202b}
+.variant h2{font:600 13px ui-monospace,monospace;margin:0 0 8px;color:#a8b6c5}
+.ctl{display:inline-block;min-width:120px;min-height:44px;padding:8px 14px;font:600 15px system-ui;cursor:pointer;text-align:center;border:2px solid #8495a8;border-radius:6px;background:#34465b;color:#fff;user-select:none}
+.ctl.on{background:#176a43}
+.ctl.rounded{border-radius:999px}
+.ctl.transformed{transform:scale(1.15) rotate(-4deg)}
+.clipped{height:56px;overflow:hidden;display:flex;align-items:flex-start}
+.scroller{height:120px;overflow:auto;border:1px dashed #405064;padding:8px}
+.scroller-inner{height:260px;width:340px}
+.offset-pad{height:90px;width:200px}
+.variant-out{font:11px ui-monospace,monospace;color:#a8b6c5;margin-top:8px;overflow-wrap:anywhere}
 </style></head><body><main><h1>Moriarty Browser Test Bench</h1><p>All coordinates are CSS viewport pixels. Cyan = last pointer position; yellow = last click.</p>
 <section class="telemetry"><div><small>Viewport (CSS)</small><output id="viewport">—</output></div><div><small>Device pixel ratio</small><output id="dpr">—</output></div><div><small>Visibility</small><output id="visibility">—</output></div><div><small>Document focus</small><output id="focus">—</output></div><div><small>Pointer position</small><output id="pointer">—</output></div><div><small>Last click</small><output id="last">—</output></div><div><small>Page clicks</small><output id="clicks">0</output></div><div><small>Pointer down / up</small><output id="presses">0 / 0</output></div><div><small>Last clicked element</small><output id="element">—</output></div><div><small>Visual viewport</small><output id="visual">—</output></div></section>
 <section class="buttons"><button id="toggle" aria-pressed="false">TOGGLE: OFF</button><button id="counter">COUNTER: 0</button><button id="reset">RESET</button></section>
-<section><small>Calibration targets: labels report live CSS viewport center coordinates.</small><div id="arena"><button class="target" id="A" style="left:15%;top:20%">A</button><button class="target" id="B" style="left:85%;top:20%">B</button><button class="target" id="C" style="left:50%;top:50%">C</button><button class="target" id="D" style="left:15%;top:80%">D</button><button class="target" id="E" style="left:85%;top:80%">E</button></div><output id="hits">Target hits: 0</output></section><section><small>Recent event log (newest first)</small><pre id="log"></pre></section></main><div class="marker" id="pointerMarker"></div><div class="marker" id="lastMarker"></div>
+<section><small>Calibration targets: labels report live CSS viewport center coordinates.</small><div id="arena"><button class="target" id="A" style="left:15%;top:20%">A</button><button class="target" id="B" style="left:85%;top:20%">B</button><button class="target" id="C" style="left:50%;top:50%">C</button><button class="target" id="D" style="left:15%;top:80%">D</button><button class="target" id="E" style="left:85%;top:80%">E</button></div><output id="hits">Target hits: 0</output></section><section><small>Recent event log (newest first)</small><pre id="log"></pre></section>
+
+<section><small>Control variants: each toggles state and counts hits. Labels report live CSS viewport center coordinates for deterministic targeting, independent of any visual estimation.</small>
+<div id="variants">
+  <div class="variant"><h2>plain-button</h2><div id="v-plain-slot"></div><output class="variant-out" id="v-plain-out">—</output></div>
+  <div class="variant"><h2>css-div</h2><div id="v-div-slot"></div><output class="variant-out" id="v-div-out">—</output></div>
+  <div class="variant"><h2>css-span</h2><div id="v-span-slot"></div><output class="variant-out" id="v-span-out">—</output></div>
+  <div class="variant"><h2>custom-no-shadow</h2><div id="v-noshadow-slot"></div><output class="variant-out" id="v-noshadow-out">—</output></div>
+  <div class="variant"><h2>custom-open-shadow</h2><div id="v-open-slot"></div><output class="variant-out" id="v-open-out">—</output></div>
+  <div class="variant"><h2>custom-nested-shadow</h2><div id="v-nested-slot"></div><output class="variant-out" id="v-nested-out">—</output></div>
+  <div class="variant"><h2>custom-closed-shadow</h2><div id="v-closed-slot"></div><output class="variant-out" id="v-closed-out">—</output></div>
+  <div class="variant"><h2>nested-scroll</h2><div class="scroller" id="v-scroll-outer"><div class="scroller-inner" id="v-scroll-inner"><div class="offset-pad"></div><div id="v-scroll-slot"></div></div></div><output class="variant-out" id="v-scroll-out">—</output></div>
+  <div class="variant"><h2>transformed-round-clipped</h2><div class="clipped"><div id="v-transform-slot"></div></div><output class="variant-out" id="v-transform-out">—</output></div>
+</div></section>
+
+<section><small>Per-variant event trace (pointerdown / pointerup / click, coordinates, targets, composed paths, isTrusted, handler counts)</small><pre id="trace">—</pre></section>
+</main><div class="marker" id="pointerMarker"></div><div class="marker" id="lastMarker"></div>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);let count=0,toggled=false,clicks=0,downs=0,ups=0,hits=0,events=[];
@@ -22,4 +52,127 @@ window.addEventListener('click',e=>{clicks++;$('clicks').textContent=clicks;$('l
 $('toggle').onclick=()=>{toggled=!toggled;buttons()};$('counter').onclick=()=>{count++;buttons()};targets.forEach(t=>t.onclick=()=>{hits++;t.classList.add('hit');buttons()});
 $('reset').onclick=()=>{count=clicks=downs=ups=hits=0;toggled=false;events=[];targets.forEach(t=>t.classList.remove('hit'));['pointer','last','element'].forEach(k=>$(k).textContent='—');$('clicks').textContent='0';$('presses').textContent='0 / 0';$('pointerMarker').style.display=$('lastMarker').style.display='none';buttons();log('reset')};
 ['resize','scroll','focus','blur'].forEach(e=>window.addEventListener(e,()=>{geometry();if(e==='focus'||e==='blur')log(e)}));document.addEventListener('visibilitychange',()=>{geometry();log('visibility '+document.visibilityState)});window.visualViewport?.addEventListener('resize',geometry);geometry();buttons();setInterval(geometry,500);
+</script>
+
+<script>
+'use strict';
+/* Variant controls. Every variant has the SAME behaviour — one toggle and one hit counter — and
+   the SAME geometry, so a deterministic coordinate should reach every one of them. Differences are
+   only in DOM construction: light DOM, open shadow, nested shadow, closed shadow, scroll offsets and
+   transformed/clipped geometry. Nothing here calls a handler directly; every state change comes from
+   a real dispatched event. */
+const VARIANTS=[];const TRACE=[];
+const two=n=>Number(n).toFixed(2);
+const centerOf=el=>{const r=el.getBoundingClientRect();return{x:Number((r.x+r.width/2).toFixed(2)),y:Number((r.y+r.height/2).toFixed(2)),w:Number(r.width.toFixed(2)),h:Number(r.height.toFixed(2)),inViewport:r.x>=0&&r.y>=0&&r.right<=innerWidth&&r.bottom<=innerHeight}};
+const nodeDesc=n=>{if(!n)return 'null';if(n===document)return '#document';if(n===window)return '#window';const el=n;if(el.tagName)return el.tagName.toLowerCase()+(el.id?'#'+el.id:'');return String(n.nodeName||n)};
+const composedDesc=e=>e.composedPath?e.composedPath().map(nodeDesc):['unavailable'];
+
+class BenchControl extends HTMLElement{
+  static get observedAttributes(){return ['data-kind']}
+  constructor(){super();this.state=false;this.invocations=0;
+    // `none` must create no shadow root at all: attachShadow rejects any other mode, so the
+    // light-DOM variant builds its control in the host document instead of trapping it.
+    const mode=this.dataset.shadow||'open';
+    const btn=document.createElement('button');btn.className='ctl';btn.type='button';
+    btn.setAttribute('aria-pressed','false');btn.textContent='OFF';
+    if(mode==='open'||mode==='closed'){this.shadow=this.attachShadow({mode});this.shadow.appendChild(btn)}
+    else{this.appendChild(btn)}
+    this.btn=btn;
+    // Listeners live on the control itself, so events crossing shadow boundaries are recorded
+    // with their composed paths intact.
+    this.addEventListener('pointerdown',e=>this.record('pointerdown',e));
+    this.addEventListener('pointerup',e=>this.record('pointerup',e));
+    this.addEventListener('click',e=>this.record('click',e));
+    btn.addEventListener('click',()=>{this.state=!this.state;this.invocations++;this.btn.textContent=this.state?'ON':'OFF';this.btn.classList.toggle('on',this.state);this.btn.setAttribute('aria-pressed',String(this.state));paint()});
+  }
+  record(kind,e){TRACE.unshift({kind,id:this.id,coordinate:`${two(e.clientX)}, ${two(e.clientY)}`,target:nodeDesc(e.target),composed:composedDesc(e),isTrusted:e.isTrusted});TRACE.splice(40);paint()}
+  reset(){this.state=false;this.invocations=0;this.btn.textContent='OFF';this.btn.classList.remove('on');this.btn.setAttribute('aria-pressed','false');paint()}
+}
+customElements.define('bench-control',BenchControl);
+class BenchOuter extends HTMLElement{
+  constructor(){super();const inner=document.createElement('bench-control');inner.id='v-nested';inner.dataset.shadow='open';
+    const btn=document.createElement('button');btn.className='ctl';btn.type='button';btn.textContent='OFF';
+    const root=this.attachShadow({mode:'open'});const slot=document.createElement('slot');root.appendChild(inner);root.appendChild(slot);
+    this.btn=btn;this.inner=inner;
+    // The outer boundary is crossed too: a click on the inner control must traverse two roots.
+    inner.addEventListener('click',()=>{btn.textContent=inner.state?'ON':'OFF'});
+  }
+  reset(){this.inner.reset();this.btn.textContent='OFF'}
+}
+customElements.define('bench-outer',BenchOuter);
+
+/** Record pointerdown/pointerup/click for a control that is not a BenchControl, so every variant
+ * contributes to the same trace shape: kind, two-decimal coordinate, target, composed path and
+ * isTrusted. Custom elements already record from their own listeners. */
+function traceOn(el,kind){
+  const push=(name,e)=>{TRACE.unshift({kind,id:el.id,coordinate:`${two(e.clientX)}, ${two(e.clientY)}`,target:nodeDesc(e.target),composed:composedDesc(e),isTrusted:e.isTrusted});TRACE.splice(40)};
+  el.addEventListener('pointerdown',e=>{push('pointerdown',e);paint()});
+  el.addEventListener('pointerup',e=>{push('pointerup',e);paint()});
+  el.addEventListener('click',e=>{push('click',e);paint()});
+}
+function addVariant(kind,slotId,build){
+  const slot=document.getElementById(slotId);if(!slot)return;
+  const el=build(kind);slot.appendChild(el);VARIANTS.push({kind,el,id:el.id});
+  // Light-DOM variants have no shadow boundary, so their composed path is a single root; they
+  // still record so the trace covers every implementation uniformly.
+  if(!(el instanceof BenchControl))traceOn(el,kind);
+}
+addVariant('plain-button','v-plain-slot',k=>{const b=document.createElement('button');b.id=k;b.className='ctl';b.type='button';b.textContent='OFF';b.invocations=0;
+  b.addEventListener('click',()=>{b.invocations++;b.classList.toggle('on');b.textContent=b.classList.contains('on')?'ON':'OFF';paint()});return b});
+addVariant('css-div','v-div-slot',k=>{const d=document.createElement('div');d.id=k;d.className='ctl';d.textContent='OFF';d.invocations=0;
+  d.addEventListener('click',()=>{d.invocations++;d.classList.toggle('on');d.textContent=d.classList.contains('on')?'ON':'OFF';paint()});return d});
+addVariant('css-span','v-span-slot',k=>{const s=document.createElement('span');s.id=k;s.className='ctl';s.textContent='OFF';s.invocations=0;
+  s.addEventListener('click',()=>{s.invocations++;s.classList.toggle('on');s.textContent=s.classList.contains('on')?'ON':'OFF';paint()});return s});
+// No shadow root: the control's light-DOM child is the hit-test target, and composedPath is
+// therefore a single root with no boundary crossings to retarget across. Markup is parsed rather
+// than created, because `createElement` upgrades a defined custom element immediately, so an
+// attribute assigned afterwards is already invisible to the constructor.
+addVariant('custom-no-shadow','v-noshadow-slot',k=>{
+  const slot=document.getElementById('v-noshadow-slot');
+  slot.innerHTML=`<bench-control id="${k}" data-shadow="none" style="display:inline-block"></bench-control>`;
+  return slot.firstElementChild;
+});
+addVariant('custom-open-shadow','v-open-slot',k=>{const c=document.createElement('bench-control');c.id=k;c.dataset.shadow='open';return c});
+addVariant('custom-nested-shadow','v-nested-slot',k=>{const o=document.createElement('bench-outer');o.id=k;return o});
+addVariant('custom-closed-shadow','v-closed-slot',k=>{const c=document.createElement('bench-control');c.id=k;c.dataset.shadow='closed';return c});
+addVariant('nested-scroll','v-scroll-slot',k=>{const c=document.createElement('bench-control');c.id=k;c.dataset.shadow='open';return c});
+addVariant('transformed-round-clipped','v-transform-slot',k=>{const c=document.createElement('bench-control');c.id=k;c.dataset.shadow='open';
+  c.btn.classList.add('rounded','transformed');return c});
+
+
+// Output element ids per variant. Deriving them from the kind name does not match the markup.
+const OUT_IDS={'plain-button':'v-plain-out','css-div':'v-div-out','css-span':'v-span-out','custom-no-shadow':'v-noshadow-out','custom-open-shadow':'v-open-out','custom-nested-shadow':'v-nested-out','custom-closed-shadow':'v-closed-out','nested-scroll':'v-scroll-out','transformed-round-clipped':'v-transform-out'};
+/** The hit-test target of a variant: its light-DOM control, else the control inside its own
+ * shadow root. `querySelector` cannot cross a shadow boundary, so the root is consulted directly. */
+const ctlIn=el=>(el&&el.querySelector&&el.querySelector('.ctl'))||(el&&el.shadowRoot?el.shadowRoot.querySelector('.ctl'):null)||el;
+/** Resolve a variant to the element that actually receives the pointer. */
+const probeOf=v=>(v.kind==='custom-nested-shadow'?v.el.querySelector(':scope > bench-control'):v.el)||v.el;
+function paint(){
+  VARIANTS.forEach(v=>{
+    const el=probeOf(v);
+    const btn=ctlIn(el);
+    const out=document.getElementById(OUT_IDS[v.kind]||'');
+    const c=centerOf(btn);
+    const invocations=typeof v.el.invocations==='number'?v.el.invocations:(typeof btn.invocations==='number'?btn.invocations:0);
+    const label=btn&&btn.textContent?btn.textContent:'—';
+    if(out)out.textContent=`center (${two(c.x)}, ${two(c.y)}) ${two(c.w)}×${two(c.h)} ${c.inViewport?'in-viewport':'OUT-OF-VIEWPORT'} ${label} hits=${invocations}`;
+    v.el.dataset.center=`${two(c.x)},${two(c.y)}`;
+  });
+  $('trace').textContent=TRACE.length?TRACE.map(t=>`${t.kind} ${t.coordinate} target=${t.target} isTrusted=${t.isTrusted} path=[${t.composed.join(' > ')}]`).join('\n'):'—';
+}
+function benchTargets(){return VARIANTS.map(v=>{
+  const el=probeOf(v);
+  const c=centerOf(ctlIn(el));
+  return{id:v.id,kind:v.kind,shadow:v.el.dataset.shadow||'open',x:c.x,y:c.y,width:c.w,height:c.h,inViewport:c.inViewport};
+})}
+
+window.__bench={
+  ready:true,
+  version:2,
+  targets:benchTargets,
+  report:()=>({viewport:{width:innerWidth,height:innerHeight,dpr:Number(devicePixelRatio.toFixed(4))},visibility:document.visibilityState,focus:document.hasFocus(),variants:benchTargets(),trace:TRACE.slice(0,40)}),
+  reset:()=>{TRACE.length=0;VARIANTS.forEach(v=>{if(v.el.reset)v.el.reset();else{v.el.classList.remove('on');v.el.textContent='OFF'}});$('trace').textContent='—';paint()},
+  scrollTo:(outer,inner,dx,dy)=>{const a=document.getElementById(outer),b=document.getElementById(inner);if(a)a.scrollTop+=dy;if(b)b.scrollTop+=dx;paint();return{outerScrollTop:a?a.scrollTop:null,innerScrollTop:b?b.scrollTop:null}}
+};
+paint();
 </script></body></html>
