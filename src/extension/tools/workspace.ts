@@ -1683,6 +1683,20 @@ const mcpTool = (spec: McpToolSpec, sink: McpSink): Tool => ({
 /** Arguments that name a place in the workspace, whose folders' instructions apply. */
 const PLACE_ARGUMENTS = ["path", "from", "to"]
 
+/** The declared key for hierarchical tool discovery. It belongs to the `moriarty` section, so it is
+ * read against the root configuration; the extension's own `twinny` section never holds it. */
+export const HIERARCHICAL_TOOLS_SETTING = "moriarty.hierarchicalToolsEnabled"
+
+/** A reader for boolean settings resolved against the root configuration. */
+export interface RootSettingsReader
+{
+  get(key: string, fallback: boolean): boolean
+}
+
+/** Whether hierarchical tool discovery is enabled. */
+export const hierarchicalToolsEnabled = (reader: RootSettingsReader): boolean =>
+  reader.get(HIERARCHICAL_TOOLS_SETTING, false)
+
 /**
  * The repository inspection tool under the public name `git`: the
  * hierarchical implementation when the opt-in setting is on, the original

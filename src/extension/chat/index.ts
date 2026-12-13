@@ -142,8 +142,7 @@ import type { FingerprintCandidates } from "../tools/source-resolver"
 import { type TodoToolOptions, todoTools, todoWorkspaceTools } from "../tools/todos"
 import { toolInstructionCatalog } from "../tools/tool-instructions"
 import { WorkspaceView } from "../tools/view"
-import type { Tool, ToolResult } from "../tools/workspace"
-import { readFileSettings, ToolExtras, WorkspaceSearchProvider, WorkspaceTools, workspaceTools } from "../tools/workspace"
+import { hierarchicalToolsEnabled, type RootSettingsReader, type Tool, type ToolResult, readFileSettings, ToolExtras, WorkspaceSearchProvider, WorkspaceTools, workspaceTools } from "../tools/workspace"
 import { getLanguage } from "../utils"
 
 import { chatAccessApprover, pickAlwaysGrantsToRevoke } from "./access-approval"
@@ -215,6 +214,13 @@ const clampNumericSetting = (value: number | undefined, min: number, max: number
 {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback
   return Math.min(max, Math.max(min, Math.round(value)))
+}
+
+/** `moriarty`-section settings resolve against the root configuration; the extension's own
+ * `twinny` section never holds them. */
+const moriartySettings: RootSettingsReader =
+{
+  get: (key, fallback) => workspace.getConfiguration("").get<boolean>(key, fallback)
 }
 
 const normalizeText = (value: unknown): string => 
@@ -747,7 +753,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       const extras: ToolExtras = {
         ...readFileSettings((key, fallback) => this.config.get(key, fallback)),
         // The inventory reports the implementation the setting actually enables.
-        hierarchicalToolsEnabled: this.config.get<boolean>("moriarty.hierarchicalToolsEnabled", false),
+        hierarchicalToolsEnabled: hierarchicalToolsEnabled(moriartySettings),
         bootstrap: this.nativeBootstrapTool(),
         workspaceSearch: this._workspaceSearch,
         fingerprintIndex: fingerprintIndexOf(this._workspaceSearch),
@@ -3692,7 +3698,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     const team = currentTeamPolicy()?.agent
     const managedConfig = await this._managedCommandConfig()
     const managed = workspaceTools(managedView, [], {
-      hierarchicalToolsEnabled: this.config.get<boolean>("moriarty.hierarchicalToolsEnabled", false),
+      hierarchicalToolsEnabled: hierarchicalToolsEnabled(moriartySettings),
       commands: team?.commands === "off"
         ? undefined
         : managedTerminalCommands(
@@ -4006,7 +4012,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     let available = workspaceTools(view, [], {
       /* Stage 7: the git tool's stores and the host-derived policy for this conversation, on the same tool name and the same approval path as every other call. */
       gitOptions: this.gitOptionsFor(),
-      hierarchicalToolsEnabled: this.config.get<boolean>("moriarty.hierarchicalToolsEnabled", false),
+      hierarchicalToolsEnabled: hierarchicalToolsEnabled(moriartySettings),
       browser: this.nativeBrowserTool(),
       bootstrap: this.nativeBootstrapTool(),
       gitCallDecision: () => this.gitCallDecision(),

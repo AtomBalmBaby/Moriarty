@@ -11,7 +11,7 @@ import type { InferenceClient } from "../../extension/inference"
 import { withTools } from "../../extension/tools/loop"
 import { toolDefinition, toolInstructions } from "../../extension/tools/protocol"
 import { toolInstructionCatalog } from "../../extension/tools/tool-instructions"
-import { workspaceTools } from "../../extension/tools/workspace"
+import { hierarchicalToolsEnabled, HIERARCHICAL_TOOLS_SETTING, type RootSettingsReader, workspaceTools } from "../../extension/tools/workspace"
 
 const scratch = (prefix: string) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 
@@ -46,6 +46,27 @@ test("hierarchical setting selects Git V2 without changing public tool identity"
   assert.ok(hierarchical)
   assert.strictEqual(legacy!.name, "git")
   assert.strictEqual(hierarchical!.name, "git")
+})
+
+test("hierarchical availability is read from the root configuration, never from the extension's own section", () => {
+  // Mirrors the editor: getConfiguration(section).get(key) resolves to "<section>.<key>".
+  const settings: Record<string, unknown> = { "moriarty.hierarchicalToolsEnabled": true }
+  const inSection = (section: string, key: string, fallback: boolean): boolean => {
+    const value = settings[section ? `${section}.${key}` : key]
+    return typeof value === "boolean" ? value : fallback
+  }
+  const root: RootSettingsReader = { get: (key, fallback) => inSection("", key, fallback) }
+  assert.strictEqual(hierarchicalToolsEnabled(root), true, "the setting is on when read against the root configuration")
+  assert.strictEqual(inSection("twinny", "hierarchicalToolsEnabled", false), false, "the extension's own twinny section never holds this setting")
+  assert.ok(HIERARCHICAL_TOOLS_SETTING.startsWith("moriarty."), "the setting belongs to the moriarty section")
+  // The manifest declares it under exactly the key the code reads.
+  const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8")) as {
+    contributes: { configuration: { properties: Record<string, { type?: string; default?: unknown }> } }
+  }
+  const declared = manifest.contributes.configuration.properties[HIERARCHICAL_TOOLS_SETTING]
+  assert.ok(declared, "package.json declares the setting under the key the code reads")
+  assert.strictEqual(declared.type, "boolean")
+  assert.strictEqual(declared.default, false, "hierarchical tools are off by default")
 })
 
 test("Git V2 accepts structured JSON arrays and rejects unauthorized subcommands", async () => {
