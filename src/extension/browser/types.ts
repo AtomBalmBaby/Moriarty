@@ -191,6 +191,14 @@ export interface BrowserCalibrationResult {
   proposedSetting?: { factor: number; semantics: string }
   stale?: boolean
   staleNote?: string
+  /** True when calibration detected persistent coordinate divergence and invalidated the tab's
+   *  stored mapping instead of compensating for an unstable host input surface. */
+  invalidated?: boolean
+  /** True when the tab's host input surface must be reopened before its coordinates can be
+   *  trusted again; calibration never silently compensates for it. */
+  reopenRequired?: boolean
+  /** What the divergence was and what invalidation did, when divergence was detected. */
+  divergenceNote?: string
   guidance: string
   /** True when this call only dropped the tab's calibration mapping. */
   reset?: boolean

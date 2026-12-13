@@ -145,6 +145,34 @@ const MAX_CALIBRATION_ATTEMPTS = 6
 const CALIBRATION_TOLERANCE_PX = 1.5
 /** Relative tolerance the two axes must agree within, or the mapping is reported anisotropic. */
 const ANISOTROPY_TOLERANCE = 0.02
+/** Persistent coordinate divergence is a systematic transformation of the dispatched coordinate
+ *  that the host input surface applies and the adapter never supplied: a stable scaling factor or a
+ *  near-constant offset across every sample. It is a host fault, not mapping noise, so it is
+ *  detected deterministically and the affected mapping is invalidated rather than compensated. */
+const DIVERGENCE_RATIO_SPREAD = 0.02
+function persistentDivergence(samples: Array<{ dx: number; dy: number; dispatchX: number; dispatchY: number }>): { detected: boolean; form: "scaling" | "offset" | ""; reason: string } {
+  if (samples.length < 2) return { detected: false, form: "", reason: "" }
+  // A single noisy sample is not persistent: every sample must exceed the residual tolerance.
+  if (!samples.every((s) => Math.abs(s.dx) > CALIBRATION_TOLERANCE_PX || Math.abs(s.dy) > CALIBRATION_TOLERANCE_PX))
+    return { detected: false, form: "", reason: "" }
+  const spread = (values: number[]): number | undefined => {
+    if (values.length < 2) return undefined
+    const sign = Math.sign(values[0])
+    if (!values.every((v) => Math.sign(v) === sign)) return undefined
+    return Math.max(...values) - Math.min(...values)
+  }
+  const ratioX = samples.filter((s) => s.dispatchX !== 0).map((s) => s.dx / s.dispatchX)
+  const ratioY = samples.filter((s) => s.dispatchY !== 0).map((s) => s.dy / s.dispatchY)
+  const spreadX = spread(ratioX)
+  const spreadY = spread(ratioY)
+  if ((spreadX !== undefined && spreadX <= DIVERGENCE_RATIO_SPREAD) || (spreadY !== undefined && spreadY <= DIVERGENCE_RATIO_SPREAD))
+    return { detected: true, form: "scaling", reason: "the residual is proportionally consistent with the dispatched coordinate on an axis, a stable scaling factor the adapter never supplied" }
+  const dxs = samples.map((s) => s.dx)
+  const dys = samples.map((s) => s.dy)
+  if (Math.max(...dxs) - Math.min(...dxs) <= CALIBRATION_TOLERANCE_PX || Math.max(...dys) - Math.min(...dys) <= CALIBRATION_TOLERANCE_PX)
+    return { detected: true, form: "offset", reason: "the residual is a near-constant offset across samples on an axis" }
+  return { detected: false, form: "", reason: "" }
+}
 /** Accepted spellings of the coordinate space: a call saying `pixels` or `screenshot` means the
  * image space rather than being guessed into something unintended. */
 const COORDINATE_SPACE_ALIASES: Record<string, BrowserCoordinateSpace> = {
@@ -1352,10 +1380,13 @@ return [...new Set(ids)]
         samples: 0,
         note: "the page exposes no deterministic pointer telemetry (window.__bench); dispatch fidelity is unmeasurable on this surface, and a residual found elsewhere would not be attributable to transport"
       }
-      const residuals: Array<{ dx: number; dy: number }> = []
       const probe = await this.evaluateScript(context, benchProbeScript(), "calibrate")
-      if (probe.ready === true && Array.isArray(probe.targets)) {
-        for (const raw of (probe.targets as Array<Record<string, unknown>>).slice(0, targets)) {
+      // Eligible sampling targets: only those the deterministic geometry reports inside the current
+      // viewport, so a below-the-fold centre never contributes a garbage residual to fidelity.
+      const eligible = probe.ready === true && Array.isArray(probe.targets) ? (probe.targets as Array<Record<string, unknown>>).filter((raw) => raw.inViewport === true) : []
+      const samples: Array<{ dx: number; dy: number; dispatchX: number; dispatchY: number }> = []
+      if (probe.ready === true && eligible.length > 0) {
+        for (const raw of eligible.slice(0, targets)) {
           const tx = typeof raw.x === "number" && Number.isFinite(raw.x) ? raw.x : undefined
           const ty = typeof raw.y === "number" && Number.isFinite(raw.y) ? raw.y : undefined
           if (tx === undefined || ty === undefined) continue
@@ -1368,15 +1399,36 @@ return [...new Set(ids)]
           const click = trace.lastClick && typeof trace.lastClick === "object" ? (trace.lastClick as { coordinate?: unknown }) : undefined
           const parsed = typeof click?.coordinate === "string" ? click.coordinate.split(",").map((part) => Number(part.trim())) : []
           if (parsed.length !== 2 || !parsed.every((n) => Number.isFinite(n))) continue
-          residuals.push({ dx: parsed[0] - tx, dy: parsed[1] - ty })
+          samples.push({ dx: parsed[0] - tx, dy: parsed[1] - ty, dispatchX: tx, dispatchY: ty })
         }
       }
+      const residuals: Array<{ dx: number; dy: number }> = samples.map((s) => ({ dx: s.dx, dy: s.dy }))
       if (residuals.length > 0) {
         cdpInput.measured = true
         cdpInput.samples = residuals.length
         cdpInput.residualX = Math.max(...residuals.map((r) => Math.abs(r.dx)))
         cdpInput.residualY = Math.max(...residuals.map((r) => Math.abs(r.dy)))
         cdpInput.note = "dispatched CSS coordinates versus the coordinates the page's telemetry observed; a residual here is a transport problem, not a mapping problem"
+      }
+      // Persistent coordinate divergence: a systematic transformation the host input surface applies
+      // that the adapter never supplied. Detected deterministically from the samples; when found, the
+      // tab's stored mapping is invalidated and the tab is reported as requiring reopening rather
+      // than the divergence being silently compensated for.
+      const divergence = persistentDivergence(samples)
+      let invalidated = false
+      let reopenRequired = false
+      let divergenceNote: string | undefined
+      if (divergence.detected) {
+        if (this.calibrations.has(tabId)) {
+          this.calibrations.delete(tabId)
+          invalidated = true
+        }
+        reopenRequired = true
+        divergenceNote =
+          "persistent coordinate divergence detected (" + divergence.form + "): " + divergence.reason + ". " +
+            (invalidated ? "The stored calibration mapping was invalidated. " : "") +
+            "The host input surface is applying a transformation the adapter did not supply, so it is not compensated for silently; reopen the tab (browser.close() then browser.open()) to get a clean input surface."
+        diagnosticEvent("toolcalls", "browser.calibration.divergence", {}, { tabId, form: divergence.form, invalidated })
       }
 
       // Class C: model-assisted visual targeting, only on the isolated surface and only requested.
@@ -1395,7 +1447,7 @@ return [...new Set(ids)]
         const attempts = boundedInteger(this.calibrationMaxAttempts, "calibrationMaxAttempts", 1, MAX_CALIBRATION_ATTEMPTS)
         const imageData = `data:image/png;base64,${capture.bytes.toString("base64")}`
         let used = 0
-        for (const raw of (probe.targets as Array<Record<string, unknown>>).slice(0, Math.min(attempts, targets))) {
+        for (const raw of eligible.slice(0, Math.min(attempts, targets))) {
           const candidate = await this.calibrationInference({
             targetDescription: `the target reported at CSS (${String(raw.x)}, ${String(raw.y)}) with size ${String(raw.width)}x${String(raw.height)}`,
             imageData,
@@ -1466,7 +1518,9 @@ return [...new Set(ids)]
       let applied = false
       let applyNote: string | undefined
       if (options.apply === true) {
-        if (mapping === undefined)
+        if (divergence.detected)
+          applyNote = "persistent coordinate divergence was detected; nothing is applied and the tab must be reopened before its coordinates can be trusted"
+        else if (mapping === undefined)
           applyNote = "this run measured no mapping; nothing can be applied"
         else if (!mapping.validated)
           applyNote = `the mapping is unvalidated (${mapping.validationReason ?? "see validationReason"}); an unvalidated mapping cannot be applied`
@@ -1490,13 +1544,15 @@ return [...new Set(ids)]
           ? { factor: Number((geometry.imageWidth / geometry.cssWidth).toFixed(4)), semantics: "image pixels per CSS pixel; 1 is 100% scaling, 2 is 200%. This is a proposal only: moriarty.browser.coordinateScaleFactor is never written by calibration." }
           : undefined
       const guidance =
-        mapping === undefined
-          ? "No mapping could be measured: the capture reported no usable geometry. Re-capture over a page session that reports geometry, or target elements structurally with browser.inspect."
-          : !mapping.validated
-            ? `Measured but not validated (${mapping.validationReason ?? ""}); it cannot be applied. Run against the bundled test bench for deterministic class-A measurement, or fix the dispatch residual first.`
-            : options.apply !== true
-              ? "The mapping is validated. Apply it with browser.calibrate({tabId, apply:true}) to make it this tab's authoritative image-space mapping."
-              : "The validated mapping is applied for this tab; image-space targeting prefers it while its geometry signature matches."
+        divergence.detected
+          ? "Persistent coordinate divergence was detected and the tab's mapping is invalidated. Reopen the tab (browser.close() then browser.open()) before calibrating or targeting; the divergence is not compensated for silently."
+          : mapping === undefined
+            ? "No mapping could be measured: the capture reported no usable geometry. Re-capture over a page session that reports geometry, or target elements structurally with browser.inspect."
+            : !mapping.validated
+              ? `Measured but not validated (${mapping.validationReason ?? ""}); it cannot be applied. Run against the bundled test bench for deterministic class-A measurement, or fix the dispatch residual first.`
+              : options.apply !== true
+                ? "The mapping is validated. Apply it with browser.calibrate({tabId, apply:true}) to make it this tab's authoritative image-space mapping."
+                : "The validated mapping is applied for this tab; image-space targeting prefers it while its geometry signature matches."
 
       diagnosticEvent("toolcalls", "browser.calibration.run", {}, { tabId, samples: residuals.length, validated: mapping?.validated === true, applied, mode: options.apply === true ? "apply" : "diagnostic" })
       return {
@@ -1510,6 +1566,9 @@ return [...new Set(ids)]
         applied,
         ...(applyNote !== undefined ? { applyNote } : {}),
         ...(proposedSetting !== undefined ? { proposedSetting } : {}),
+        ...(invalidated ? { invalidated: true } : {}),
+        ...(reopenRequired ? { reopenRequired: true } : {}),
+        ...(divergenceNote !== undefined ? { divergenceNote } : {}),
         guidance
       }
     })

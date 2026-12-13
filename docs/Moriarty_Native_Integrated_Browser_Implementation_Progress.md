@@ -1015,6 +1015,21 @@ The deliberate fixture exception was captured (kind exception, level error, sour
 |---|---|
 | Element-reference click/move, stamped identity, stale/foreign/disabled/obscured refusal, screenshot-relative targeting, text/keyboard/drag/scroll, transformed+open-shadow targeting, calibration measurement, console exception | Implemented and runtime-verified |
 | Console messages (`Log.entryAdded`) | Unsupported by the current host, with evidence |
-| Emulation-induced geometry staleness via `getLayoutMetrics`; calibration out-of-viewport sampling; navigation invalidation (no navigate operation) | Outstanding |
+| Emulation-induced geometry staleness via `getLayoutMetrics`; navigation invalidation (no navigate operation) | Outstanding |
+| Calibration out-of-viewport sampling exclusion; persistent coordinate divergence invalidation | Implemented and simulation-verified (runtime verification pending rebuild) |
+
+## 16. Pre-merge calibration fixes (implemented, simulation-verified)
+
+Two maintainer-requested fixes, both in `browser.calibrate`, resolved before merging.
+
+### 16.1 Out-of-viewport targets excluded from sampling
+
+Calibration sampling now filters the bench's deterministic `inViewport` geometry before collecting class-A (and class-C) samples, so a below-the-fold centre never contributes a garbage residual to dispatch fidelity. The measured class-A residual is now the true transport residual, not contaminated by out-of-viewport targets. Regression test: `calibrate samples only in-viewport targets; out-of-viewport centres are excluded`.
+
+### 16.2 Persistent coordinate divergence invalidates the mapping
+
+When class-A samples show a persistent, systematic coordinate divergence — a stable scaling factor or near-constant offset across every sample, detected deterministically from the residual-to-dispatched-coordinate relationship — the tab's stored calibration mapping is invalidated and the result reports `reopenRequired: true` with guidance to reopen the tab (`browser.close()` then `browser.open()`). The divergence is never compensated for silently, and nothing is applied on a diverged surface. This addresses the x1.2 stale host-surface state observed at runtime: calibration refuses an unstable host input surface and asks for a fresh tab rather than working around it. Regression test: `persistent coordinate divergence invalidates the mapping and reports the tab needs reopening` (simulates the x1.2 host state via the fake host's coordinate scaling).
+
+Both fixes pass the focused browser suite (70 passing) and the bench suite (11 passing); TypeScript and lint are clean. Runtime verification against the installed build is outstanding until the candidate is rebuilt and reinstalled.
 
 **Stopped for maintainer acceptance before merging.**

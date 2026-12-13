@@ -320,6 +320,12 @@ export interface ModelFacingCalibration {
   samples: number
   applied: boolean
   applyNote?: string
+  /** True when persistent coordinate divergence was detected and the tab's mapping invalidated. */
+  invalidated?: boolean
+  /** True when the tab's host input surface must be reopened before its coordinates are trusted. */
+  reopenRequired?: boolean
+  /** What the divergence was and what invalidation did, when detected. */
+  divergenceNote?: string
   /** The measured factor as a proposal in conventional display-scaling semantics; never written. */
   proposedSetting?: { factor: number; semantics: string }
   /** The retained mapping's summary: validation, confidence and geometry — never its scale numbers. */
@@ -355,6 +361,9 @@ export const modelFacingCalibrate = (result: BrowserCalibrationResult): ModelFac
   samples: result.samples,
   applied: result.applied,
   ...(result.applyNote !== undefined ? { applyNote: result.applyNote } : {}),
+  ...(result.invalidated === true ? { invalidated: true } : {}),
+  ...(result.reopenRequired === true ? { reopenRequired: true } : {}),
+  ...(result.divergenceNote !== undefined ? { divergenceNote: result.divergenceNote } : {}),
   ...(result.proposedSetting !== undefined ? { proposedSetting: result.proposedSetting } : {}),
   ...(result.mapping !== undefined
     ? {

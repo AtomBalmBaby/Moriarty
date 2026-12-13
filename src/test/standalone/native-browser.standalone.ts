@@ -65,6 +65,9 @@ interface FakeCdpOptions {
   evaluate?: (expression: string) => unknown
   /** The fake's CDP DOM pierce surface, when a test provides one. */
   domSurface?: FakeDomSurface
+  /** The host applies this scaling factor to dispatched mouse coordinates, simulating an unstable
+   *  host input surface. */
+  coordinateScale?: number
 }
 
 /** The fake's CDP DOM pierce surface: the tree DOM.getDocument answers, and the nodes
@@ -217,7 +220,7 @@ class FakeCdpSession implements BrowserCDPSessionLike {
           return this.reject(record.id, -32000, "transport error while moving the pointer")
         return this.resolve(record.id, {})
       }
-      if (type === "mousePressed") { this.tab.heldButton = String(params.button ?? ""); this.tab.lastPointer = { x: Number(params.x), y: Number(params.y) }; return this.resolve(record.id, {}) }
+      if (type === "mousePressed") { this.tab.heldButton = String(params.button ?? ""); const scale = this.options.coordinateScale ?? 1; this.tab.lastPointer = { x: Number(params.x) * scale, y: Number(params.y) * scale }; return this.resolve(record.id, {}) }
       if (type === "mouseReleased") { this.tab.heldButton = undefined; return this.resolve(record.id, {}) }
       if (type === "mouseWheel") { this.tab.scrollY += Number(params.deltaY ?? 0); return this.resolve(record.id, {}) }
       return this.resolve(record.id, {})
@@ -274,7 +277,7 @@ class FakeTab implements BrowserTabLike {
   }
   async startCDPSession(): Promise<BrowserCDPSessionLike | undefined> {
     if (!this.host.cdpAvailable) return undefined
-    const session = new FakeCdpSession(this, { unsupportedCapture: this.host.cdpScreenshotUnsupported, handshakeUnsupported: this.host.cdpHandshakeUnsupported, unsupportedInput: this.host.cdpInputUnsupported, failMouseMoveAt: this.host.failMouseMoveAt, unusableLayoutMetrics: this.host.unusableLayoutMetrics, evaluate: this.host.evaluate, domSurface: this.host.domSurface })
+    const session = new FakeCdpSession(this, { unsupportedCapture: this.host.cdpScreenshotUnsupported, handshakeUnsupported: this.host.cdpHandshakeUnsupported, unsupportedInput: this.host.cdpInputUnsupported, failMouseMoveAt: this.host.failMouseMoveAt, unusableLayoutMetrics: this.host.unusableLayoutMetrics, evaluate: this.host.evaluate, domSurface: this.host.domSurface, coordinateScale: this.host.coordinateScale })
     this.sessions.push(session)
     return session
   }
@@ -299,6 +302,9 @@ class FakeHost {
   evaluate?: (expression: string) => unknown
   /** The fake's CDP DOM pierce surface, when a test provides one. */
   domSurface?: FakeDomSurface
+  /** The scaling factor this host applies to dispatched mouse coordinates, simulating an unstable
+   *  host input surface (e.g. the x1.2 state that survived reload and reset). */
+  coordinateScale = 1
   openOptions: Array<BrowserTabShowOptions | undefined> = []
 
   /** The tabs this window would list right now, including any opened after construction. */
@@ -1896,6 +1902,53 @@ test("model-assisted visual targeting runs only on the isolated surface with bou
   const without = await plain.calibrate(listed.tabs[0].id, { classC: true })
   assert.strictEqual(without.accuracy.visualTargeting.measured, false)
   assert.match(without.accuracy.visualTargeting.note!, /no isolated inference surface/)
+})
+
+test("calibrate samples only in-viewport targets; out-of-viewport centres are excluded", async () => {
+  const host = new FakeHost()
+  const tab = new FakeTab(host, "https://bench.example.test/")
+  host.tabs.push(tab)
+  benchEvaluate(host, tab, [
+    { id: "A", kind: "plain-button", x: 100.5, y: 200.25, width: 40, height: 30, inViewport: true },
+    { id: "B", kind: "css-div", x: 500.75, y: 400.5, width: 60, height: 40, inViewport: true },
+    { id: "C", kind: "css-span", x: 300.25, y: 150.75, width: 50, height: 35, inViewport: true },
+    { id: "D", kind: "disabled-control", x: 300, y: 1412, width: 40, height: 30, inViewport: false }
+  ])
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const result = await adapter.calibrate(listed.tabs[0].id, { targets: 4 })
+  assert.strictEqual(result.samples, 3, "the out-of-viewport target is excluded from sampling")
+  assert.strictEqual(result.accuracy.cdpInput.samples, 3)
+  assert.strictEqual(result.accuracy.cdpInput.residualX, 0, "clean transport gives exact residuals on the sampled targets")
+  assert.strictEqual(result.mapping?.validated, true)
+})
+
+test("persistent coordinate divergence invalidates the mapping and reports the tab needs reopening", async () => {
+  const host = new FakeHost()
+  const tab = new FakeTab(host, "https://bench.example.test/")
+  host.tabs.push(tab)
+  benchEvaluate(host, tab, [
+    { id: "A", kind: "plain-button", x: 100, y: 200, width: 40, height: 30, inViewport: true },
+    { id: "B", kind: "css-div", x: 500, y: 400, width: 60, height: 40, inViewport: true },
+    { id: "C", kind: "css-span", x: 900, y: 300, width: 50, height: 35, inViewport: true }
+  ])
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const tabId = listed.tabs[0].id
+  // A clean surface stores a validated mapping first.
+  const clean = await adapter.calibrate(tabId, { targets: 3, apply: true })
+  assert.strictEqual(clean.applied, true, "a clean surface stores a validated mapping")
+  // The host input surface now diverges: dispatched coordinates are observed scaled by 1.2.
+  host.coordinateScale = 1.2
+  const diverged = await adapter.calibrate(tabId, { targets: 3, apply: true })
+  assert.strictEqual(diverged.reopenRequired, true, "persistent divergence reports the tab needs reopening")
+  assert.strictEqual(diverged.invalidated, true, "the stored mapping was invalidated by the divergence")
+  assert.strictEqual(diverged.applied, false, "a diverged surface applies nothing")
+  assert.match(diverged.guidance!, /reopen/i)
+  assert.match(diverged.divergenceNote!, /persistent coordinate divergence/)
+  assert.match(diverged.applyNote!, /divergence/)
+  const stored = await adapter.calibrate(tabId, { inspect: true })
+  assert.strictEqual(stored.mapping, undefined, "the invalidated mapping is gone from the store")
 })
 
 test("an applied calibration mapping is preferred for image-space targeting while its signature matches", async () => {
