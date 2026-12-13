@@ -1,6 +1,6 @@
 # Moriarty Bootstrap: Extension Lifecycle and One-Shot Continuation
 
-**Revision:** 1.1 — implementation record, 2026-12-13
+**Revision:** 1.2 — implementation record, 2026-12-13 (live acceptance on the approval-free build)
 **Scope:** The `bootstrap` hierarchical tool namespace, its configuration gate, startup continuation consumption, and installed-extension hashing
 **Audience:** Moriarty implementers and maintainers
 
