@@ -7,11 +7,13 @@ import { test } from "node:test"
 import type { Conversation } from "../../common/types"
 import { consumeBootstrapContinuation, continuationMessages } from "../../extension/bootstrap/continuation"
 import {
+  BOOTSTRAP_ENABLED_SETTING,
   BOOTSTRAP_PENDING_STORAGE_KEY,
   BootstrapService,
   DEFAULT_CONTINUATION_MESSAGE,
   hashExtensionDirectory,
   installedExtensionDirectory,
+  bootstrapEnabled,
   type BootstrapStateStore
 } from "../../extension/bootstrap/service"
 import { bootstrapTool } from "../../extension/bootstrap/tool"
@@ -96,6 +98,26 @@ test("the tool is offered only when the host supplies it, and absent otherwise",
   assert.ok(offered!.readOnlyFor!({ operation: "query" }), "query is a read")
   assert.ok(!offered!.readOnlyFor!({ operation: "install" }), "install is a mutation")
   assert.ok(!offered!.readOnlyFor!({ operation: "reload" }), "reload is a mutation")
+})
+
+test("availability is read from the root configuration, never from the extension's own section", () => {
+  // Mirrors the editor: getConfiguration(section).get(key) resolves to "<section>.<key>".
+  const settings: Record<string, unknown> = { "moriarty.bootstrap.enabled": true }
+  const reader = (section: string, key: string, fallback: boolean): boolean => {
+    const value = settings[section ? `${section}.${key}` : key]
+    return typeof value === "boolean" ? value : fallback
+  }
+  assert.strictEqual(bootstrapEnabled({ get: reader }), true, "the setting is on when read against the root configuration")
+  assert.strictEqual(reader("twinny", "bootstrap.enabled", false), false, "the extension's own twinny section never holds the availability setting")
+  assert.ok(BOOTSTRAP_ENABLED_SETTING.startsWith("moriarty."), "the availability setting belongs to the moriarty section")
+  // The manifest declares the availability setting under exactly the key the code reads.
+  const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8")) as {
+    contributes: { configuration: { properties: Record<string, { type?: string; default?: unknown }> } }
+  }
+  const declared = manifest.contributes.configuration.properties[BOOTSTRAP_ENABLED_SETTING]
+  assert.ok(declared, "package.json declares the availability setting under the key the code reads")
+  assert.strictEqual(declared.type, "boolean")
+  assert.strictEqual(declared.default, false, "Bootstrap is off by default")
 })
 
 test("bootstrap.install dispatches through the native installer and reports the actual outcome", async () => {

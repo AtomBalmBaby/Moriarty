@@ -29,6 +29,14 @@ The gate lives in `Chat.nativeBootstrapTool()` (`src/extension/chat/index.ts`), 
 nothing when the setting is off or no runtime exists for the host; `ToolExtras.bootstrap`
 (`src/extension/tools/workspace.ts`) carries the tool into the inventory only when supplied.
 
+The availability setting belongs to the `moriarty` section, so it is read against the **root**
+configuration through `bootstrapEnabled` (`src/extension/bootstrap/service.ts`) with its full
+dotted key `BOOTSTRAP_ENABLED_SETTING`. It is deliberately *not* read from the extension's own
+`twinny` configuration section, which `Chat`'s inherited `config` covers: resolving
+`moriarty.bootstrap.enabled` there would look for `twinny.moriarty.bootstrap.enabled`, a key
+that does not exist, and the tool would never be offered. A focused test pins the key against
+the manifest declaration so this cannot regress.
+
 ## 3. Public contract
 
 One public tool namespace, `bootstrap`, registered on the existing `moriartyHierarchy`

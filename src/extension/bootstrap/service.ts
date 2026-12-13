@@ -29,6 +29,19 @@ export const BOOTSTRAP_PENDING_STORAGE_KEY = "moriarty.bootstrap.pending"
 
 /** The continuation message used when none was armed. */
 export const DEFAULT_CONTINUATION_MESSAGE = "We're back."
+/** The availability setting's declared key. It belongs to the `moriarty` section, so it is
+ * read against the root configuration; the extension's own `twinny` section never holds it. */
+export const BOOTSTRAP_ENABLED_SETTING = "moriarty.bootstrap.enabled"
+
+/** A configuration reader mirroring the editor's `getConfiguration(section).get(key, fallback)`. */
+export interface BootstrapSettingsReader
+{
+  get(section: string, key: string, fallback: boolean): boolean
+}
+
+/** Whether Bootstrap is available: the setting is read from the root configuration. */
+export const bootstrapEnabled = (reader: BootstrapSettingsReader): boolean =>
+  reader.get("", BOOTSTRAP_ENABLED_SETTING, false)
 
 export interface BootstrapPendingRecord {
   /** The conversation the continuation resumes. */

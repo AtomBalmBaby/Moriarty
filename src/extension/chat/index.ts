@@ -65,7 +65,7 @@ import { NativeBrowserAdapter } from "../browser/adapter"
 import { hostHasBrowserCapability, vscodeBrowserHost } from "../browser/host-vscode"
 import { browserTool } from "../browser/tool"
 import { bootstrapTool } from "../bootstrap/tool"
-import { getBootstrapRuntime } from "../bootstrap/service"
+import { BOOTSTRAP_ENABLED_SETTING, bootstrapEnabled, getBootstrapRuntime } from "../bootstrap/service"
 import { CompletedDelivery, type HostEventStore,sqliteHostEventStore } from "../command/completion-delivery"
 import { type CommandConfigSource,createCommandConfigSource, DEFAULT_COMMAND_CONFIG } from "../command/config"
 import { CommandEvidenceAdapter } from "../command/evidence-adapter"
@@ -3641,9 +3641,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
    */
   private nativeBootstrapTool(): Tool | undefined
   {
-    if (!this.config.get<boolean>("moriarty.bootstrap.enabled", false))
+    if (!bootstrapEnabled({ get: (section, key, fallback) => workspace.getConfiguration(section).get<boolean>(key, fallback) }))
     {
-      logger.debug("[Bootstrap] moriarty.bootstrap.enabled=false; the bootstrap tool is not offered")
+      logger.debug(`[Bootstrap] ${BOOTSTRAP_ENABLED_SETTING}=false; the bootstrap tool is not offered`)
       return undefined
     }
     const runtime = getBootstrapRuntime()
