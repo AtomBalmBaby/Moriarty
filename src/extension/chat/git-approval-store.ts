@@ -1,7 +1,10 @@
 import fs from "fs"
 import path from "path"
 
-export type GitApprovalKind = "push" | "commit" | "prepare_commit" | "create_branch" | "switch_branch"
+/** The typed requests a persistent approval can be recorded for. One authoritative list, so the whitelist and
+ *  the store cannot drift apart as operations are added. */
+export const GIT_APPROVAL_KINDS = ["push", "commit", "prepare_commit", "create_branch", "switch_branch", "merge", "merge_continue", "merge_abort"] as const
+export type GitApprovalKind = (typeof GIT_APPROVAL_KINDS)[number]
 export type GitApprovalLifetime = "session" | "project"
 
 export interface GitApprovalGrant {

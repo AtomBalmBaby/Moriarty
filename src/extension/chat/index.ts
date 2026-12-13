@@ -151,7 +151,7 @@ import { ContextEntry, formatContextEntries } from "./context-files"
 import { type DeletionAuthorizationContext,DestructiveApprovalStore } from "./destructive-approvals"
 import { allIntentTasksComplete, classifyUnresolvedPlan, continuationContext, ExecutionReconciliationController, observationReference, unresolvedPlanMessage } from "./execution-reconciliation"
 import { ChatGeneration } from "./generation"
-import { GitApprovalStore } from "./git-approval-store"
+import { GIT_APPROVAL_KINDS, GitApprovalStore } from "./git-approval-store"
 import { McpHost } from "./mcp-host"
 import { OperationLifecycle } from "./operation-lifecycle"
 import { notifyApprovalRequired, notifyOperationTerminal, operationNotificationConfig,OperationNotifier } from "./operation-notifications"
@@ -2775,8 +2775,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
   private approveGitRequest(request: GitOperationRequest): Promise<boolean> 
 {
     const kind = request.kind
-    if ((kind === "push" || kind === "commit" || kind === "prepare_commit" || kind === "create_branch" || kind === "switch_branch") &&
-      this._gitApprovals.allows(kind, request.absolute)) 
+    if (GIT_APPROVAL_KINDS.includes(kind) && this._gitApprovals.allows(kind, request.absolute))
 {
       return Promise.resolve(true)
     }
