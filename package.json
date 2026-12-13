@@ -747,7 +747,7 @@
           "default": 0.75,
           "markdownDescription": "Direct Jaccard or multiset similarity threshold for recent reasoning units."
         },
-        "twinny.repetition.minFuzzyOccurrences": {
+        "moriarty.repetition.minFuzzyOccurrences": {
           "type": "integer",
           "minimum": 2,
           "maximum": 4096,

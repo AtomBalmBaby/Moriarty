@@ -73,7 +73,7 @@ export const DEFAULT_REPETITION_CONFIG: RepetitionConfig = {
   automaticRecoveryEnabled: true
 }
 
-/** `twinny.repetition*` settings, clamped to usable values. */
+/** Repetition settings, clamped to usable values. */
 export const repetitionConfigFrom = (settings: {
   enabled?: boolean
   maxWindowChars?: number
