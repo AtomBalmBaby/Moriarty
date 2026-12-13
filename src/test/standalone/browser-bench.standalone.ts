@@ -247,3 +247,52 @@ test("the nested scrolling container scrolls and reports its offsets", () => {
     window.close()
   }
 })
+
+test("the console-variant buttons emit their deliberate messages", async () => {
+  const errors: string[] = []
+  const consoleMessages: Array<{ level: string; text: string }> = []
+  const virtualConsole = new VirtualConsole()
+  virtualConsole.on("jsdomError", (error) => errors.push(String(error.message ?? error).split("\n")[0]))
+  virtualConsole.on("log", (text: unknown) => consoleMessages.push({ level: "log", text: String(text) }))
+  virtualConsole.on("warn", (text: unknown) => consoleMessages.push({ level: "warn", text: String(text) }))
+  virtualConsole.on("error", (text: unknown) => consoleMessages.push({ level: "error", text: String(text) }))
+  const dom = new JSDOM(fs.readFileSync(fixturePath, "utf8"), {
+    runScripts: "dangerously",
+    pretendToBeVisual: true,
+    virtualConsole
+  })
+  const window = dom.window
+  try {
+    for (const id of ["console-log", "console-warn", "console-error", "console-exception"])
+      assert.ok(window.document.getElementById(id), `the console-variant button ${id} is present`)
+    window.document.getElementById("console-log")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }))
+    window.document.getElementById("console-warn")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }))
+    window.document.getElementById("console-error")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }))
+    assert.strictEqual(consoleMessages.length, 3, "the three console buttons emitted one message each")
+    assert.match(consoleMessages[0].text, /moriarty-bench console fixture: info message/)
+    assert.strictEqual(consoleMessages[1].level, "warn")
+    assert.strictEqual(consoleMessages[2].level, "error")
+    window.document.getElementById("console-exception")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }))
+    // The exception is scheduled; after a tick it surfaces as an uncaught error.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.ok(errors.some((error) => /deliberate exception/.test(error)), "the exception button produced an uncaught exception")
+  } finally {
+    window.close()
+  }
+})
+
+test("the text-input variant echoes its value to its output label", () => {
+  const { window, errors } = load()
+  try {
+    assert.deepStrictEqual(errors, [], `the fixture raised no script error: ${errors.join(" | ")}`)
+    const input = window.document.getElementById("bench-text") as HTMLInputElement | null
+    const out = window.document.getElementById("bench-text-out")
+    assert.ok(input, "the text-input variant exists")
+    assert.ok(out, "its output label exists")
+    input.value = "MOR"
+    input.dispatchEvent(new window.Event("input", { bubbles: true }))
+    assert.strictEqual(out!.textContent, "VALUE: MOR", "the value is echoed to the output label")
+  } finally {
+    window.close()
+  }
+})

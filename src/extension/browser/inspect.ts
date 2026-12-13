@@ -18,14 +18,16 @@
  * - Same-origin frames: an `<iframe>` whose `contentDocument` is readable is walked into its
  *   documentElement; a cross-origin frame is skipped, never guessed.
  * - **Closed** Shadow DOM is not reachable from `Runtime.evaluate` (`shadowRoot` is null on a
- *   closed root) and is not reachable from the CDP DOM surface either; it is reported as a
- *   host capability limitation, never faked.
+ *   closed root). The adapter additionally runs a CDP DOM pierce surface (`DOM.getDocument` with
+ *   `pierce: true`) as a secondary inspection route where the page-script walker cannot reach:
+ *   whether this host's DOM agent exposes closed-root children is measured at runtime, never assumed.
  *
- * Element references: every inspected element carries a structural path — a list of descent
- * steps from the document root (`child`, `shadow`, `slot`, `frame`) — and a fingerprint of its
- * tag, id and text excerpt. The adapter issues an opaque `el-N` reference per element and
- * resolves it by replaying the path and comparing the fingerprint, so a reference can never
- * silently resolve to a different element after navigation, reload or DOM replacement.
+ * Element references: every inspected element is stamped with its issued `data-moriarty-ref`
+ *   attribute at inspection time and carries a structural path — a list of descent steps from the
+ *   document root (`child`, `shadow`, `slot`, `frame`) — and a fingerprint of its tag, id and text
+ *   excerpt. Resolution checks the stamp first, then replays the path and compares the fingerprint,
+ *   so a replacement node carrying the same tag and fingerprint is refused instead of silently
+ *   authorized. The adapter issues an opaque `el-N` reference per element.
  */
 
 /** One descent step of a structural path: how to reach the next node from the current one. */
@@ -47,10 +49,17 @@ export interface InspectFilters {
   visible?: boolean
 }
 
-/** The bounded configuration one inspection script is built from. */
+/** The bounded configuration one inspection script is built from. Traversal depth, the traversal
+ *  work budget and the returned result limit are three separate bounds: a targeted search can
+ *  reach deeply nested application controls (depth and budget) while the returned set stays
+ *  bounded (limit) and the inference context is never flooded. */
 export interface InspectConfig {
   limit: number
   depth: number
+  /** Maximum nodes the walker visits: the work budget, separate from depth and from the result limit. */
+  budget: number
+  /** The el-N number the first element recorded by this inspection will receive. */
+  refBase: number
   maxText: number
   /** Bounding rectangles, content dimensions, padding, margins, font metrics and clipping. */
   geometry: boolean
@@ -62,7 +71,12 @@ export interface InspectConfig {
 export const DEFAULT_INSPECT_LIMIT = 150
 export const MAX_INSPECT_LIMIT = 500
 export const DEFAULT_INSPECT_DEPTH = 10
-export const MAX_INSPECT_DEPTH = 24
+/** A targeted search (any filter present) defaults deeper: deeply nested application controls
+ *  are reachable without raising the limit, so the returned set stays bounded. */
+export const TARGETED_DEFAULT_DEPTH = 24
+export const MAX_INSPECT_DEPTH = 48
+export const DEFAULT_INSPECT_BUDGET = 8000
+export const MAX_INSPECT_BUDGET = 50000
 export const MAX_INSPECT_TEXT_CHARS = 160
 /** The computed styles the explicit styles option reports; bounded, never the full list. */
 export const INSPECT_STYLE_KEYS = [
@@ -75,7 +89,7 @@ export const inspectScript = (config: InspectConfig): string => {
   const cfg = JSON.stringify(config)
   return `(function(){
   var cfg=${cfg};
-  var out=[];var truncated=false;var seen=new Set();var selectorError=null;
+  var out=[];var truncated=false;var seen=new Set();var selectorError=null;var visited=0;var budgetExhausted=false;
   function kids(el){return Array.prototype.filter.call(el.childNodes,function(n){return n.nodeType===1});}
   function textOf(el){var t=(el.innerText||el.textContent||"").replace(/\\s+/g," ").trim();return t.length>cfg.maxText?t.slice(0,cfg.maxText):t;}
   function rectOf(el){var r=el.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height};}
@@ -109,7 +123,10 @@ export const inspectScript = (config: InspectConfig): string => {
     var text=textOf(el);
     if(!include(el,text))return;
     var r=rectOf(el);
-    var entry={tag:el.tagName.toLowerCase(),interactive:interactiveOf(el),disabled:disabledOf(el),visible:visibleOf(el),inViewport:inViewport(r),depth:ctx.depth,inShadow:ctx.inShadow,slotted:ctx.slotted===true,path:path,fingerprint:fingerprintOf(el)};
+    var entry={tag:el.tagName.toLowerCase(),interactive:interactiveOf(el),disabled:disabledOf(el),visible:visibleOf(el),inViewport:inViewport(r),depth:ctx.depth,inShadow:ctx.inShadow,slotted:ctx.slotted===true,path:path,fingerprint:fingerprintOf(el),ref:"el-"+(cfg.refBase+out.length)};
+    // The stamped reference is the element's identity at inspection time: a replacement node
+    // carrying the same tag and fingerprint is refused at resolution instead of silently authorized.
+    try{el.setAttribute("data-moriarty-ref",entry.ref);}catch(e){/* a frozen or read-only node keeps path+fingerprint identity only */}
     if(el.id)entry.id=el.id;
     var classes=(typeof el.className==="string"?el.className:"").split(/\\s+/).filter(Boolean).slice(0,3);
     if(classes.length)entry.classes=classes;
@@ -129,7 +146,10 @@ export const inspectScript = (config: InspectConfig): string => {
     out.push(entry);
   }
   function walk(el,depth,path,ctx){
-    if(out.length>=cfg.limit){truncated=true;return;}
+    // The work budget bounds traversal independently of the returned limit: reaching the limit
+    // truncates the answer, never the walk; the walk ends only at depth or budget.
+    if(visited>=cfg.budget){budgetExhausted=true;return;}
+    visited++;
     if(seen.has(el))return;
     seen.add(el);
     record(el,path,ctx);
@@ -150,7 +170,7 @@ export const inspectScript = (config: InspectConfig): string => {
     }
   }
   if(document.documentElement)walk(document.documentElement,0,[],{depth:0,inShadow:false,slotted:false});
-  return JSON.stringify({url:location.href,title:document.title,viewport:{width:window.innerWidth,height:window.innerHeight,devicePixelRatio:window.devicePixelRatio},elements:out,truncated:truncated,selectorError:selectorError});
+  return JSON.stringify({url:location.href,title:document.title,viewport:{width:window.innerWidth,height:window.innerHeight,devicePixelRatio:window.devicePixelRatio},elements:out,truncated:truncated,selectorError:selectorError,visited:visited,budgetExhausted:budgetExhausted});
 })()`
 }
 
@@ -158,8 +178,10 @@ export const inspectScript = (config: InspectConfig): string => {
 export const viewportMetricsScript = (): string =>
   `(function(){var vv=window.visualViewport;return JSON.stringify({width:window.innerWidth,height:window.innerHeight,devicePixelRatio:window.devicePixelRatio,scrollX:window.scrollX||0,scrollY:window.scrollY||0,visualViewport:vv?{width:vv.width,height:vv.height,x:vv.x,y:vv.y,scale:vv.scale}:null});})()`
 
-/** The target one element reference resolves to: the structural path and its fingerprint. */
+/** The target one element reference resolves to: the stamped reference, the structural path and
+ *  its fingerprint. The stamp is the primary identity check; the path and fingerprint corroborate. */
 export interface ResolveTarget {
+  ref: string
   path: ElementPathStep[]
   fingerprint: string
   /** The document URL the reference was inspected at; a different URL means navigation. */
@@ -167,6 +189,21 @@ export interface ResolveTarget {
   tag: string
 }
 
+/** The narrowly scoped bench telemetry probe: the deterministic measurement channel calibration
+ *  reads on the bundled test bench. Never a public evaluation surface: a fixed script only. */
+export const benchProbeScript = (): string =>
+  `(function(){if(typeof window.__bench==="undefined"||!window.__bench||typeof window.__bench.targets!=="function")return JSON.stringify({ready:false});var t=window.__bench.targets();return JSON.stringify({ready:true,targets:t.slice(0,12),viewport:{width:window.innerWidth,height:window.innerHeight,dpr:window.devicePixelRatio}});})()`
+
+/** The narrowly scoped bench telemetry read-back: the most recent recorded click and its coordinate. */
+export const benchTraceScript = (): string =>
+  `(function(){if(typeof window.__bench==="undefined"||!window.__bench||typeof window.__bench.report!=="function")return JSON.stringify({ready:false});var r=window.__bench.report();var tr=r.trace||[];var last=null;for(var i=0;i<tr.length;i++){if(tr[i].kind==="click"){last=tr[i];break;}}return JSON.stringify({ready:true,lastClick:last,viewport:r.viewport});})()`
+
+
+/** The narrowly scoped hit-test at one validated point: what the page actually reports there.
+ *  The coordinates are embedded only after the adapter has validated them as finite numbers; this
+ *  is a fixed script shape, never a caller-supplied expression. */
+export const hitTestScript = (x: number, y: number): string =>
+  `(function(){var el=document.elementFromPoint(${x},${y});return JSON.stringify({found:el!==null,tag:el&&el.tagName?el.tagName.toLowerCase():null});})()`
 /** The element-resolution script: replays the structural path, validates the fingerprint,
  * recomputes current geometry, scrolls into view explicitly when needed, selects a valid
  * exposed point and hit-tests it. Returns bounded JSON; never invokes application handlers. */
@@ -176,7 +213,10 @@ export const elementResolveScript = (target: ResolveTarget): string => {
   var t=${t};
   function fail(reason,detail){return JSON.stringify({ok:false,reason:reason,detail:detail||""});}
   if(location.href!==t.url)return fail("navigation","the document is now "+location.href+"; the element was inspected at "+t.url);
-  var node=document;
+  // The replay starts where the walker starts: the walker records documentElement with an empty
+  // path, so child steps are relative to documentElement's children. Starting at document would
+  // be off by the documentElement step and refuse every element below the document root.
+  var node=document.documentElement;
   for(var s=0;s<t.path.length;s++){
     var step=t.path[s];var next=null;
     if(step.op==="child"){var children=Array.prototype.filter.call(node.childNodes,function(n){return n.nodeType===1});next=children[step.i]||null;}
@@ -187,6 +227,10 @@ export const elementResolveScript = (target: ResolveTarget): string => {
     node=next;
   }
   var el=node;
+  // The stamped reference is checked before anything else: a node that was replaced, re-created
+  // or re-stamped carries a different stamp, and the reference refuses instead of resolving to it.
+  var stamped=el.getAttribute?el.getAttribute("data-moriarty-ref"):null;
+  if(stamped!==t.ref)return fail("replaced","the element at that position no longer carries the inspected reference stamp (it is "+(stamped||"unmarked")+"); the inspected element was replaced or the document was rebuilt");
   var text=(el.innerText||el.textContent||"").replace(/\\s+/g," ").trim().slice(0,40);
   var fp=el.tagName+"|"+(el.id||"")+"|"+text;
   if(fp!==t.fingerprint)return fail("replaced","the element at that position is no longer the inspected one");

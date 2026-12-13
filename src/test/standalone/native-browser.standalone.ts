@@ -19,6 +19,7 @@ import { browserTool } from "../../extension/browser/tool"
 import type { BrowserCDPSessionLike, BrowserModifier, BrowserTabLike, BrowserTabShowOptions, NativeBrowserHost } from "../../extension/browser/types"
 import { imageSizeOf } from "../../extension/browser/types"
 import { HIDDEN_DETAIL_KEYS, redactImplementationDetails } from "../../extension/browser/exposure"
+import { elementResolveScript, inspectScript, type ElementPathStep } from "../../extension/browser/inspect"
 import { workspaceTools } from "../../extension/tools/workspace"
 
 /** A real PNG of the given pixel size, so a capture's dimensions are decoded from real
@@ -62,6 +63,15 @@ interface FakeCdpOptions {
   unusableLayoutMetrics?: boolean
   /** The internal Runtime.evaluate handler: expression → the JSON payload the page answers. */
   evaluate?: (expression: string) => unknown
+  /** The fake's CDP DOM pierce surface, when a test provides one. */
+  domSurface?: FakeDomSurface
+}
+
+/** The fake's CDP DOM pierce surface: the tree DOM.getDocument answers, and the nodes
+ *  DOM.describeNode and DOM.getBoxModel answer for. */
+interface FakeDomSurface {
+  root: Record<string, unknown>
+  nodes: Record<number, { localName: string; box: number[] }>
 }
 
 /**
@@ -174,6 +184,25 @@ class FakeCdpSession implements BrowserCDPSessionLike {
       }
       return this.reject(record.id, -32601, `Method not found: ${method}`)
     }
+    if (method.startsWith("DOM.")) {
+      if (atRoot && !this.options.handshakeUnsupported)
+        return this.reject(record.id, -32601, `Method not found: ${method} at the browser/root session; it requires an attached page session`)
+      if (!atRoot && record.sessionId !== this.pageSessionId) return this.reject(record.id, -32602, "Session not found")
+      const surface = this.options.domSurface
+      if (!surface) return this.reject(record.id, -32601, `Method not found: ${method}`)
+      if (method === "DOM.getDocument") return this.resolve(record.id, { root: surface.root })
+      if (method === "DOM.getBoxModel") {
+        const node = surface.nodes[Number(record.params?.backendNodeId)]
+        if (!node) return this.reject(record.id, -32000, "No node with id")
+        return this.resolve(record.id, { model: { content: node.box } })
+      }
+      if (method === "DOM.describeNode") {
+        const node = surface.nodes[Number(record.params?.backendNodeId)]
+        if (!node) return this.reject(record.id, -32000, "Node not found")
+        return this.resolve(record.id, { node: { nodeType: 1, localName: node.localName } })
+      }
+      return this.reject(record.id, -32601, `Method not found: ${method}`)
+    }
     return this.reject(record.id, -32601, `Method not found: ${method}`)
   }
   /** Serve one input or emulation verb and update the page's observable state. */
@@ -188,7 +217,7 @@ class FakeCdpSession implements BrowserCDPSessionLike {
           return this.reject(record.id, -32000, "transport error while moving the pointer")
         return this.resolve(record.id, {})
       }
-      if (type === "mousePressed") { this.tab.heldButton = String(params.button ?? ""); return this.resolve(record.id, {}) }
+      if (type === "mousePressed") { this.tab.heldButton = String(params.button ?? ""); this.tab.lastPointer = { x: Number(params.x), y: Number(params.y) }; return this.resolve(record.id, {}) }
       if (type === "mouseReleased") { this.tab.heldButton = undefined; return this.resolve(record.id, {}) }
       if (type === "mouseWheel") { this.tab.scrollY += Number(params.deltaY ?? 0); return this.resolve(record.id, {}) }
       return this.resolve(record.id, {})
@@ -234,6 +263,8 @@ class FakeTab implements BrowserTabLike {
   heldKey: string | undefined
   readonly typed: string[] = []
   scrollY = 0
+  /** The last pointer position this page received, so a telemetry read-back can echo it. */
+  lastPointer?: { x: number; y: number }
   /** Every session this tab has handed out, so tests can inspect routing and cleanup. */
   readonly sessions: FakeCdpSession[] = []
   constructor(private readonly host: FakeHost, public url: string, public title = "fake tab") {}
@@ -243,7 +274,7 @@ class FakeTab implements BrowserTabLike {
   }
   async startCDPSession(): Promise<BrowserCDPSessionLike | undefined> {
     if (!this.host.cdpAvailable) return undefined
-    const session = new FakeCdpSession(this, { unsupportedCapture: this.host.cdpScreenshotUnsupported, handshakeUnsupported: this.host.cdpHandshakeUnsupported, unsupportedInput: this.host.cdpInputUnsupported, failMouseMoveAt: this.host.failMouseMoveAt, unusableLayoutMetrics: this.host.unusableLayoutMetrics, evaluate: this.host.evaluate })
+    const session = new FakeCdpSession(this, { unsupportedCapture: this.host.cdpScreenshotUnsupported, handshakeUnsupported: this.host.cdpHandshakeUnsupported, unsupportedInput: this.host.cdpInputUnsupported, failMouseMoveAt: this.host.failMouseMoveAt, unusableLayoutMetrics: this.host.unusableLayoutMetrics, evaluate: this.host.evaluate, domSurface: this.host.domSurface })
     this.sessions.push(session)
     return session
   }
@@ -266,6 +297,8 @@ class FakeHost {
   unusableLayoutMetrics = false
   /** The internal Runtime.evaluate handler the fake page answers with. */
   evaluate?: (expression: string) => unknown
+  /** The fake's CDP DOM pierce surface, when a test provides one. */
+  domSurface?: FakeDomSurface
   openOptions: Array<BrowserTabShowOptions | undefined> = []
 
   /** The tabs this window would list right now, including any opened after construction. */
@@ -296,14 +329,13 @@ return this.tabs.filter((tab) => !tab.closed)
   }
 
   /** The host surface with the proposed API. */
-  asHost(): NativeBrowserHost
-{
-const host = this
-return {
-product: "fake",
-version: "0.0.0",
-// A live getter, as the real host exposes it: tabs added after construction are seen.
-get browserTabs(): readonly BrowserTabLike[] { return host.liveTabs() },
+  asHost(): NativeBrowserHost {
+    const liveTabs = (): readonly BrowserTabLike[] => this.liveTabs()
+    return {
+      product: "fake",
+      version: "0.0.0",
+      // A live getter, as the real host exposes it: tabs added after construction are seen.
+      get browserTabs(): readonly BrowserTabLike[] { return liveTabs() },
       openBrowserTab: (url, options) => this.openBrowserTab(url, options),
       onDidCloseBrowserTab: (listener) => { this.closeListeners.push(listener as (tab: FakeTab) => void); return { dispose: () => undefined } },
       lmToolIds: ["list_browser_pages", "open_browser_page", "screenshot_page"],
@@ -1666,4 +1698,274 @@ test("inspect and console payloads carry no conversion detail, and both are read
   assert.match(manual.output, /found/, "inspect is discoverable")
   const consoleManual = await tool.run({ operation: "man", address: "browser.console" })
   assert.match(consoleManual.output, /found/, "console is discoverable")
+})
+
+/** The fake bench telemetry: probe targets, a trace read-back that echoes the last dispatched
+ *  pointer position, and the live viewport. The deterministic measurement channel calibration uses. */
+const benchEvaluate = (host: FakeHost, tab: FakeTab, targets: Array<Record<string, unknown>>): void => {
+  host.evaluate = (expression) => {
+    if (expression.includes("__bench.targets")) return { ready: true, targets, viewport: { width: 1280, height: 720, dpr: 1 } }
+    if (expression.includes("__bench.report"))
+      return { ready: true, lastClick: tab.lastPointer ? { kind: "click", coordinate: `${tab.lastPointer.x.toFixed(2)}, ${tab.lastPointer.y.toFixed(2)}` } : null, viewport: { width: 1280, height: 720 } }
+    if (expression.includes("visualViewport")) return { width: 1280, height: 720, devicePixelRatio: 1, scrollX: 0, scrollY: 0, visualViewport: null }
+    return {}
+  }
+}
+
+test("inspect separates traversal depth, the work budget and the returned limit", async () => {
+  const host = new FakeHost()
+  host.tabs.push(new FakeTab(host, "https://bench.example.test/"))
+  let lastExpression = ""
+  host.evaluate = (expression) => {
+    lastExpression = expression
+    return {
+      url: "https://bench.example.test/", title: "bench",
+      viewport: { width: 1280, height: 720, devicePixelRatio: 1 },
+      elements: [{ tag: "button", ref: "el-7", text: "GO", interactive: true, disabled: false, visible: true, inViewport: true, path: [], fingerprint: "button||GO" }],
+      truncated: false, visited: 12, budgetExhausted: false
+    }
+  }
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const tabId = listed.tabs[0].id
+  await adapter.inspect(tabId, { limit: 5 })
+  assert.match(lastExpression, /"depth":10/, "an unfiltered inspection keeps the shallow default depth")
+  assert.match(lastExpression, /"budget":8000/, "the work budget is its own bound")
+  const targeted = await adapter.inspect(tabId, { text: "GO", limit: 5 })
+  assert.match(lastExpression, /"depth":24/, "a targeted search defaults deeper so nested controls are reachable")
+  assert.match(lastExpression, /"budget":16000/, "a targeted search gets a larger work budget")
+  assert.strictEqual(targeted.matched, 1)
+  assert.strictEqual(targeted.elements[0].ref, "el-7", "the walker-issued reference is adopted unchanged")
+  // Budget exhaustion is reported, not absorbed, and suppresses the pierce route.
+  host.evaluate = () => ({
+    url: "https://bench.example.test/", title: "bench",
+    viewport: { width: 1280, height: 720 },
+    elements: [], truncated: false, visited: 16000, budgetExhausted: true
+  })
+  const exhausted = await adapter.inspect(tabId, { text: "GO" })
+  assert.strictEqual(exhausted.budgetExhausted, true)
+  assert.strictEqual(exhausted.matched, 0)
+  const session = host.tabs[0].sessions.at(-1)!
+  assert.ok(!session.sent.some((entry) => entry.method?.startsWith("DOM.")), "an exhausted walk does not trigger the pierce route")
+})
+
+test("the CDP DOM pierce surface is tried when the page-script walker matches nothing", async () => {
+  const host = new FakeHost()
+  host.tabs.push(new FakeTab(host, "https://bench.example.test/"))
+  host.domSurface = {
+    root: {
+      nodeType: 1, localName: "html", backendNodeId: 1,
+      childNodes: [
+        { nodeType: 1, localName: "button", backendNodeId: 2, attributes: ["id", "go"], childNodes: [{ nodeType: 3, nodeValue: "GO" }], childNodeCount: 1 }
+      ]
+    },
+    nodes: { 2: { localName: "button", box: [100, 100, 200, 200, 200, 200, 100, 200] } }
+  }
+  host.evaluate = (expression) => {
+    if (expression.includes("elementFromPoint")) return { found: true, tag: "button" }
+    if (expression.includes("visualViewport")) return { width: 1280, height: 720, devicePixelRatio: 1, scrollX: 0, scrollY: 0, visualViewport: null }
+    return { url: "https://bench.example.test/", title: "bench", viewport: { width: 1280, height: 720 }, elements: [], truncated: false, visited: 5, budgetExhausted: false }
+  }
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const tabId = listed.tabs[0].id
+  const inspected = await adapter.inspect(tabId, { text: "GO" })
+  assert.ok(inspected.matched >= 1, "the pierce surface found what the page-script walker could not")
+  assert.match(inspected.note, /pierce/)
+  const button = inspected.elements.find((element) => element.tag === "button")
+  assert.ok(button, "the pierce surface reported the button itself")
+  const clicked = await adapter.click(tabId, { elementId: button.ref })
+  assert.deepStrictEqual(clicked.events, ["mouseMoved", "mousePressed", "mouseReleased"], "the interaction used the same native dispatcher")
+  const session = host.tabs[0].sessions.at(-1)!
+  assert.ok(session.sent.some((entry) => entry.method === "DOM.describeNode"), "the reference resolved through the DOM agent")
+  assert.ok(session.sent.some((entry) => entry.method === "DOM.getBoxModel"), "current geometry was recomputed before interaction")
+  const moved = session.sent.find((entry) => entry.method === "Input.dispatchMouseEvent" && entry.params?.type === "mouseMoved")
+  assert.strictEqual(moved?.params?.x, 150, "the box centre of the measured quad is the interaction point")
+  assert.strictEqual(moved?.params?.y, 150)
+})
+
+test("a replaced pierce reference refuses through the DOM agent instead of resolving to the replacement", async () => {
+  const host = new FakeHost()
+  host.tabs.push(new FakeTab(host, "https://bench.example.test/"))
+  host.domSurface = {
+    root: { nodeType: 1, localName: "html", backendNodeId: 1, childNodes: [{ nodeType: 1, localName: "button", backendNodeId: 2, attributes: ["id", "go"], childNodes: [{ nodeType: 3, nodeValue: "GO" }] }] },
+    nodes: { 2: { localName: "div", box: [100, 100, 200, 200, 200, 200, 100, 200] } }
+  }
+  host.evaluate = (expression) => {
+    if (expression.includes("elementFromPoint")) return { found: true, tag: "div" }
+    if (expression.includes("visualViewport")) return { width: 1280, height: 720, devicePixelRatio: 1, scrollX: 0, scrollY: 0, visualViewport: null }
+    return { url: "https://bench.example.test/", title: "bench", viewport: { width: 1280, height: 720 }, elements: [], truncated: false, visited: 5, budgetExhausted: false }
+  }
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const inspected = await adapter.inspect(listed.tabs[0].id, { text: "GO" })
+  const button = inspected.elements.find((element) => element.tag === "button")
+  assert.ok(button, "the pierce surface reported the button itself")
+  await assert.rejects(adapter.click(listed.tabs[0].id, { elementId: button.ref }), /replaced/,
+    "a tag mismatch through the DOM agent refuses instead of silently authorizing the replacement")
+})
+
+test("browser.calibrate measures dispatch fidelity and the transformation deterministically on bench telemetry", async () => {
+  const host = new FakeHost()
+  const tab = new FakeTab(host, "https://bench.example.test/")
+  host.tabs.push(tab)
+  benchEvaluate(host, tab, [
+    { id: "A", kind: "plain-button", x: 100.5, y: 200.25, width: 40, height: 30, inViewport: true },
+    { id: "B", kind: "css-div", x: 500.75, y: 400.5, width: 60, height: 40, inViewport: true }
+  ])
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const result = await adapter.calibrate(listed.tabs[0].id, { targets: 2 })
+  assert.strictEqual(result.accuracy.cdpInput.measured, true)
+  assert.strictEqual(result.accuracy.cdpInput.samples, 2)
+  assert.strictEqual(result.accuracy.cdpInput.residualX, 0, "dispatch fidelity is exact on a clean transport")
+  assert.strictEqual(result.accuracy.cdpInput.residualY, 0)
+  assert.strictEqual(result.accuracy.transform.measured, true)
+  assert.strictEqual(result.mapping?.validated, true)
+  assert.strictEqual(result.mapping?.confidence, "high")
+  assert.strictEqual(result.mapping?.provenance, "measured_telemetry")
+  assert.strictEqual(result.samples, 2)
+  assert.strictEqual(result.applied, false, "a diagnostic run promotes nothing")
+  assert.ok(result.proposedSetting && result.proposedSetting.factor > 0, "the measured factor is proposed, never written")
+  assert.match(result.guidance, /validated/i)
+})
+
+test("calibrate apply promotes only a validated mapping; inspect and reset manage the store", async () => {
+  const host = new FakeHost()
+  const tab = new FakeTab(host, "https://bench.example.test/")
+  host.tabs.push(tab)
+  benchEvaluate(host, tab, [
+    { id: "A", kind: "plain-button", x: 100.5, y: 200.25, width: 40, height: 30, inViewport: true },
+    { id: "B", kind: "css-div", x: 500.75, y: 400.5, width: 60, height: 40, inViewport: true }
+  ])
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const tabId = listed.tabs[0].id
+  const result = await adapter.calibrate(tabId, { targets: 2, apply: true })
+  assert.strictEqual(result.applied, true)
+  assert.match(result.applyNote!, /coordinateScaleFactor was not written/)
+  const stored = await adapter.calibrate(tabId, { inspect: true })
+  assert.ok(stored.mapping && stored.mapping.validated, "the stored mapping is reported with its validity")
+  const dropped = await adapter.calibrate(tabId, { reset: true })
+  assert.strictEqual(dropped.reset, true)
+  const after = await adapter.calibrate(tabId, { inspect: true })
+  assert.strictEqual(after.mapping, undefined)
+  assert.match(after.guidance, /No calibration mapping/)
+})
+
+test("an unvalidated mapping cannot be applied when dispatch fidelity is unmeasured", async () => {
+  const host = new FakeHost()
+  host.tabs.push(new FakeTab(host, "https://dashboard.example.test/"))
+  host.evaluate = (expression) => {
+    if (expression.includes("__bench.targets")) return { ready: false }
+    if (expression.includes("visualViewport")) return { width: 1280, height: 720, devicePixelRatio: 1, scrollX: 0, scrollY: 0, visualViewport: null }
+    return {}
+  }
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const result = await adapter.calibrate(listed.tabs[0].id, { apply: true })
+  assert.strictEqual(result.applied, false)
+  assert.match(result.applyNote!, /unvalidated/)
+  assert.strictEqual(result.mapping?.validated, false)
+  assert.match(result.mapping!.validationReason!, /dispatch fidelity is unmeasured/)
+  assert.strictEqual(result.accuracy.transform.measured, true, "the transformation is still measurable without bench telemetry")
+})
+
+test("model-assisted visual targeting runs only on the isolated surface with bounded attempts", async () => {
+  const host = new FakeHost()
+  const tab = new FakeTab(host, "https://bench.example.test/")
+  host.tabs.push(tab)
+  benchEvaluate(host, tab, [
+    { id: "A", kind: "plain-button", x: 100.5, y: 200.25, width: 40, height: 30, inViewport: true },
+    { id: "B", kind: "css-div", x: 500.75, y: 400.5, width: 60, height: 40, inViewport: true }
+  ])
+  let calls = 0
+  const adapter = new NativeBrowserAdapter(host.asHost(), {
+    calibrationInference: async (request) => {
+      calls++
+      assert.deepStrictEqual(Object.keys(request).sort(), ["imageData", "question", "targetDescription"], "the isolated surface receives only the bounded request shape")
+      return { x: 100, y: 200 }
+    }
+  })
+  const listed = await adapter.list()
+  const result = await adapter.calibrate(listed.tabs[0].id, { targets: 2, classC: true })
+  assert.strictEqual(result.accuracy.visualTargeting.measured, true)
+  assert.ok(calls <= 3, "attempts are bounded by the adapter, not by the surface")
+  assert.ok((result.accuracy.visualTargeting.hits ?? 0) >= 1, "a candidate that maps onto its target scores as a hit")
+  const plain = new NativeBrowserAdapter(host.asHost())
+  const without = await plain.calibrate(listed.tabs[0].id, { classC: true })
+  assert.strictEqual(without.accuracy.visualTargeting.measured, false)
+  assert.match(without.accuracy.visualTargeting.note!, /no isolated inference surface/)
+})
+
+test("an applied calibration mapping is preferred for image-space targeting while its signature matches", async () => {
+  const host = new FakeHost()
+  const tab = new FakeTab(host, "https://bench.example.test/")
+  host.tabs.push(tab)
+  benchEvaluate(host, tab, [
+    { id: "A", kind: "plain-button", x: 100.5, y: 200.25, width: 40, height: 30, inViewport: true },
+    { id: "B", kind: "css-div", x: 500.75, y: 400.5, width: 60, height: 40, inViewport: true }
+  ])
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const tabId = listed.tabs[0].id
+  await adapter.calibrate(tabId, { targets: 2, apply: true })
+  const captured = await adapter.screenshot(tabId)
+  await adapter.click(tabId, { x: 300, y: 400, coordinateSpace: "image", captureHash: captured.image.contentHash })
+  assert.strictEqual(adapter.coordinateDiagnostics(tabId).at(-1)?.resolution.source, "calibrated", "the applied mapping is the authoritative per-tab source while valid")
+  // Emulation changes the geometry: the signature no longer matches and the measured
+  // capture mapping takes over instead of the stale calibration mapping.
+  await adapter.viewport(tabId, { width: 1000, height: 800 })
+  const again = await adapter.screenshot(tabId)
+  await adapter.click(tabId, { x: 250, y: 300, coordinateSpace: "image", captureHash: again.image.contentHash })
+  assert.strictEqual(adapter.coordinateDiagnostics(tabId).at(-1)?.resolution.source, "measured_capture")
+})
+
+test("the serialized calibration payload carries no mapping numbers; diagnostic needs no approval, apply does", async () => {
+  const host = new FakeHost()
+  const tab = new FakeTab(host, "https://bench.example.test/")
+  host.tabs.push(tab)
+  benchEvaluate(host, tab, [{ id: "A", kind: "plain-button", x: 100.5, y: 200.25, width: 40, height: 30, inViewport: true }])
+  const adapter = new NativeBrowserAdapter(host.asHost())
+  const listed = await adapter.list()
+  const tabId = listed.tabs[0].id
+  const tool = browserTool(adapter)
+  assert.strictEqual(tool.readOnlyFor?.({ operation: "calibrate" }), true, "a diagnostic calibration is a read")
+  assert.strictEqual(tool.readOnlyFor?.({ operation: "calibrate", apply: true }), false, "applying a mapping is a mutation")
+  const diagnostic = await tool.run({ operation: "calibrate", tabId, targets: 1 })
+  assert.notStrictEqual(diagnostic.failed, true)
+  const text = JSON.stringify(diagnostic.output)
+  for (const hidden of ["scaleX", "scaleY", "scale", "scaleFactor", "pixelsPerCssX", "devicePixelRatio"])
+    assert.ok(!text.includes(`"${hidden}"`), `the serialized payload carries no ${hidden}`)
+  const parsed = JSON.parse(diagnostic.output)
+  assert.strictEqual(parsed.resultType, "browser_calibration")
+  assert.ok(typeof parsed.result.guidance === "string", "the guidance travels with the result")
+  const unapproved = await tool.run({ operation: "calibrate", tabId, apply: true })
+  assert.strictEqual(unapproved.failed, true)
+  assert.match(unapproved.output, /APPROVAL_REQUIRED/)
+  const approved = browserTool(adapter, { approve: async () => true })
+  const applied = await approved.run({ operation: "calibrate", tabId, apply: true, targets: 1 })
+  assert.notStrictEqual(applied.failed, true)
+  const appliedParsed = JSON.parse(applied.output)
+  assert.strictEqual(appliedParsed.resultType, "browser_calibration")
+  assert.strictEqual(appliedParsed.result.applied, true)
+})
+
+test("the structural path replay resolves an element at any depth, not only under the document root", async () => {
+  // The live defect this corrects: the walker records documentElement with an empty path, so
+  // replay must start there; starting at the document was off by one step and refused every
+  // element below the document root.
+  const { JSDOM } = await import("jsdom")
+  const dom = new JSDOM("<!doctype html><html><head><title>t</title></head><body><main><button id=\"go\">GO</button></main></body></html>", { runScripts: "dangerously" })
+  const window = dom.window
+  const inspected = JSON.parse(window.eval(inspectScript({ limit: 50, depth: 10, budget: 8000, refBase: 1, maxText: 160, geometry: false, styles: false, filters: { text: "GO" } })) as string)
+  const button = (inspected.elements as Array<Record<string, unknown>>).find((entry) => entry.tag === "button")
+  assert.ok(button, "the walker found the button")
+  assert.ok(Array.isArray(button.path) && (button.path as unknown[]).length >= 3, "the button's path carries its descent steps")
+  const element = window.document.getElementById("go")!
+  element.getBoundingClientRect = () => ({ x: 10, y: 10, width: 100, height: 40, top: 10, left: 10, right: 110, bottom: 50, toJSON: () => ({}) }) as DOMRect
+  ;(window.document as unknown as { elementFromPoint: (x: number, y: number) => Element | null }).elementFromPoint = () => element
+  const resolved = JSON.parse(window.eval(elementResolveScript({ ref: String(button.ref), path: button.path as ElementPathStep[], fingerprint: String(button.fingerprint), url: window.location.href, tag: "button" })) as string) as { ok?: boolean; reason?: string }
+  assert.strictEqual(resolved.ok, true, `the reference resolves at its depth (got ${resolved.reason ?? "ok"})`)
+  dom.window.close()
 })

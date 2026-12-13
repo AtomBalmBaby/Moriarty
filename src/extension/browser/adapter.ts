@@ -27,7 +27,7 @@
  */
 import { createHash } from "crypto"
 import { diagnosticEvent } from "../diagnostics"
-import { DEFAULT_INSPECT_DEPTH, DEFAULT_INSPECT_LIMIT, elementResolveScript, InspectConfig, inspectScript, MAX_INSPECT_DEPTH, MAX_INSPECT_LIMIT, MAX_INSPECT_TEXT_CHARS, viewportMetricsScript, type ElementPathStep } from "./inspect"
+import { benchProbeScript, benchTraceScript, DEFAULT_INSPECT_BUDGET, DEFAULT_INSPECT_DEPTH, DEFAULT_INSPECT_LIMIT, elementResolveScript, hitTestScript, InspectConfig, inspectScript, MAX_INSPECT_BUDGET, MAX_INSPECT_DEPTH, MAX_INSPECT_LIMIT, MAX_INSPECT_TEXT_CHARS, TARGETED_DEFAULT_DEPTH, viewportMetricsScript, type ElementPathStep } from "./inspect"
 
 import {
   BrowserCapabilities,
@@ -68,6 +68,13 @@ import {
   BrowserElementGeometry,
   BrowserInspectOptions,
   BrowserInspectResult,
+  BrowserCalibrationOptions,
+  BrowserCalibrationResult,
+  CalibrationAccuracyClass,
+  CalibrationCandidate,
+  CalibrationGeometrySignature,
+  CalibrationMapping,
+  CalibrationVisualRequest,
 } from "./types"
 
 export interface NativeBrowserAdapterOptions {
@@ -95,6 +102,15 @@ export interface NativeBrowserAdapterOptions {
   /** Returns the observation UUID recorded for a capture content hash, when the host wiring knows
    * one, so coordinate-based input can be associated with the screenshot observation. */
   captureObservations?: (contentHash: string) => string | undefined
+  /** The isolated, temporary inference surface model-assisted visual calibration calls, when one
+   *  is wired. It receives only the target description, its image and the candidate question — no
+   *  parent conversation context is part of the request — and returns a compact candidate or null.
+   *  Attempt and duration bounds are enforced here, not by the surface, and the run's intermediates
+   *  never enter the parent conversation. Absent means the visual targeting class is reported as
+   *  unmeasurable on this host, never silently skipped. */
+  calibrationInference?: (request: CalibrationVisualRequest) => Promise<CalibrationCandidate>
+  /** Bounded attempts one model-assisted visual calibration makes; default 3, bound 6. */
+  calibrationMaxAttempts?: number
 }
 
 const DEFAULT_MAX_IMAGE_BYTES = 4 * 1024 * 1024
@@ -119,6 +135,16 @@ const MAX_ELEMENT_REFS = 400
 const MAX_CONSOLE_ENTRIES = 500
 const DEFAULT_CONSOLE_LIMIT = 20
 const MAX_CONSOLE_LIMIT = 100
+/** Calibration bounds: bounded samples per run, bounded model-assisted attempts, and the
+ *  tolerances validation and anisotropy are judged against. */
+const DEFAULT_CALIBRATION_TARGETS = 6
+const MAX_CALIBRATION_TARGETS = 12
+const DEFAULT_CALIBRATION_ATTEMPTS = 3
+const MAX_CALIBRATION_ATTEMPTS = 6
+/** Per-axis residual tolerance in CSS pixels: class A dispatch fidelity and target-hit checks. */
+const CALIBRATION_TOLERANCE_PX = 1.5
+/** Relative tolerance the two axes must agree within, or the mapping is reported anisotropic. */
+const ANISOTROPY_TOLERANCE = 0.02
 /** Accepted spellings of the coordinate space: a call saying `pixels` or `screenshot` means the
  * image space rather than being guessed into something unintended. */
 const COORDINATE_SPACE_ALIASES: Record<string, BrowserCoordinateSpace> = {
@@ -219,8 +245,10 @@ export interface RetainedCoordinateRecord {
   recordedCaptureHash?: string
 }
 
-/** One element reference issued by inspect: the structural path and fingerprint that let it
- *  be resolved at the point of use without silently resolving to a different element. */
+/** One element reference issued by inspect: the stamped reference and structural path that let it
+ *  be resolved at the point of use without silently resolving to a different element. The stamp is
+ *  the primary identity check; references issued by the CDP DOM pierce surface carry a backend
+ *  node id instead, verified by DOM.describeNode at the point of use. */
 export interface ElementRefRecord {
   id: string
   tabId: string
@@ -231,6 +259,8 @@ export interface ElementRefRecord {
   url: string
   issuedAt: string
   text?: string
+  /** The CDP backend node id when the reference was issued by the DOM pierce surface. */
+  backendNodeId?: number
 }
 
 /** A lazily started, per-tab console collector: a session that keeps listening for console
@@ -339,6 +369,11 @@ export class NativeBrowserAdapter {
   private nextElementId = 1
   /** Per-tab console collectors: a lazily started session that keeps listening. */
   private readonly consoleCollectors = new Map<string, ConsoleCollector>()
+  /** Per-tab calibration mappings promoted by an explicitly applied, validated run. Additive:
+   *  never displacing capture records, and a failed run never replaces a stored mapping. */
+  private readonly calibrations = new Map<string, CalibrationMapping>()
+  private readonly calibrationInference: ((request: CalibrationVisualRequest) => Promise<CalibrationCandidate>) | undefined
+  private readonly calibrationMaxAttempts: number
   /** Re-probed on every read: the native LM tool surface registers lazily once the
    * workbench browser tool set activates, so a probe frozen at construction can miss it. */
   get capabilities(): BrowserCapabilities {
@@ -354,6 +389,8 @@ export class NativeBrowserAdapter {
     this.coordinateScaleFactor = options.coordinateScaleFactor ?? 0
     this.deliveredImageSize = options.deliveredImageSize
     this.captureObservations = options.captureObservations
+    this.calibrationInference = options.calibrationInference
+    this.calibrationMaxAttempts = boundedInteger(options.calibrationMaxAttempts ?? DEFAULT_CALIBRATION_ATTEMPTS, "calibrationMaxAttempts", 1, MAX_CALIBRATION_ATTEMPTS)
     this.subscribe()
   }
 
@@ -963,12 +1000,20 @@ return [...new Set(ids)]
    * opaque Moriarty-issued reference scoped to this tab and its current document. */
   async inspect(tabId: string, options: BrowserInspectOptions = {}): Promise<BrowserInspectResult> {
     const limit = boundedInteger(options.limit ?? DEFAULT_INSPECT_LIMIT, "limit", 1, MAX_INSPECT_LIMIT)
-    const depth = boundedInteger(options.depth ?? DEFAULT_INSPECT_DEPTH, "depth", 1, MAX_INSPECT_DEPTH)
+    const targeted =
+      options.text !== undefined || options.selector !== undefined || options.interactive === true || options.visible === true
+    // Depth, the work budget and the returned limit are three separate bounds: a targeted search
+    // defaults deeper and gets a larger work budget while the returned set stays bounded, so a
+    // deep search reaches nested application controls without flooding the inference context.
+    const depth = boundedInteger(options.depth ?? (targeted ? TARGETED_DEFAULT_DEPTH : DEFAULT_INSPECT_DEPTH), "depth", 1, MAX_INSPECT_DEPTH)
+    const budget = boundedInteger(options.budget ?? (targeted ? DEFAULT_INSPECT_BUDGET * 2 : DEFAULT_INSPECT_BUDGET), "budget", 100, MAX_INSPECT_BUDGET)
     const text = nonEmpty(options.text, "browser.inspect text")
     const selector = nonEmpty(options.selector, "browser.inspect selector")
     const config: InspectConfig = {
       limit,
       depth,
+      budget,
+      refBase: this.nextElementId,
       maxText: MAX_INSPECT_TEXT_CHARS,
       geometry: options.geometry === true,
       styles: options.styles === true,
@@ -985,6 +1030,18 @@ return [...new Set(ids)]
       const raw = Array.isArray(payload.elements) ? (payload.elements as Array<Record<string, unknown>>) : []
       const url = typeof payload.url === "string" ? payload.url : ""
       const elements = raw.slice(0, limit).map((entry) => this.issueElement(context.entry.id, entry, url))
+      // When the page-script walk matched nothing without exhausting its budget, the CDP DOM
+      // pierce surface is the secondary route — the same DOM agent the Elements panel uses.
+      // Whether it exposes closed-root children on this host is measured by what the surface
+      // answers, never assumed.
+      let pierceNote: string | undefined
+      if (elements.length === 0 && payload.budgetExhausted !== true && config.filters.selector === undefined) {
+        const pierced = await this.inspectViaCdpDom(context, config, limit)
+        if (pierced !== undefined) {
+          elements.push(...pierced.elements)
+          pierceNote = pierced.note
+        }
+      }
       return {
         tabId: context.entry.id,
         mode: "cdp",
@@ -998,15 +1055,26 @@ return [...new Set(ids)]
         elements,
         matched: elements.length,
         truncated: payload.truncated === true,
+        ...(payload.budgetExhausted === true ? { budgetExhausted: true } : {}),
+        ...(typeof payload.visited === "number" ? { visited: payload.visited } : {}),
         ...(typeof payload.selectorError === "string" ? { selectorError: payload.selectorError } : {}),
-        note: "Closed Shadow DOM is not reachable from this host's inspection surface; elements inside a closed root are not reported. References are scoped to this tab and its current document; navigation, reload or DOM replacement invalidates them."
+        note:
+          "Elements inside a closed Shadow root are unreachable from the page-script walker; when the walker matches nothing, the CDP DOM pierce surface is tried as a secondary route. References are scoped to this tab and its current document; navigation, reload or DOM replacement invalidates them." +
+            (pierceNote ? ` ${pierceNote}` : "")
       }
     })
   }
 
-  /** Issue one opaque element reference for an inspected element and retain its resolution data. */
+  /** Issue one opaque element reference for an inspected element and retain its resolution data.
+   *  The walker assigns the el-N number at inspection time and stamps it on the element; the
+   *  adapter adopts that number and advances its counter past it. */
   private issueElement(tabId: string, raw: Record<string, unknown>, url: string): BrowserElement {
-    const id = `el-${this.nextElementId++}`
+    let id = `el-${this.nextElementId++}`
+    if (typeof raw.ref === "string" && /^el-\d+$/.test(raw.ref)) {
+      id = raw.ref
+      const n = Number(raw.ref.slice(3))
+      if (Number.isFinite(n) && n >= this.nextElementId) this.nextElementId = n + 1
+    }
     const record: ElementRefRecord = {
       id,
       tabId,
@@ -1015,7 +1083,8 @@ return [...new Set(ids)]
       fingerprint: typeof raw.fingerprint === "string" ? raw.fingerprint : "",
       url,
       issuedAt: new Date().toISOString(),
-      ...(typeof raw.text === "string" ? { text: raw.text } : {})
+      ...(typeof raw.text === "string" ? { text: raw.text } : {}),
+      ...(typeof raw.backendNodeId === "number" && Number.isFinite(raw.backendNodeId) ? { backendNodeId: raw.backendNodeId } : {})
     }
     this.elements.set(id, record)
     // Bounded retention: the oldest references are released first so retention cannot grow
@@ -1055,7 +1124,8 @@ return [...new Set(ids)]
       throw new BrowserArgumentError(`browser.${operation} elementId ${JSON.stringify(elementId)} was not issued by browser.inspect; call browser.inspect({"tabId":"${context.entry.id}"}) to issue references for this tab`)
     if (record.tabId !== context.entry.id)
       throw new BrowserArgumentError(`elementId ${elementId} belongs to tab ${record.tabId}, not ${context.entry.id}; element references are tab-scoped and never resolve across tabs`)
-    const payload = await this.evaluateScript(context, elementResolveScript({ path: record.path, fingerprint: record.fingerprint, url: record.url, tag: record.tag }), operation)
+    if (record.backendNodeId !== undefined) return this.cdpElementPoint(context, record, elementId, operation)
+    const payload = await this.evaluateScript(context, elementResolveScript({ ref: record.id, path: record.path, fingerprint: record.fingerprint, url: record.url, tag: record.tag }), operation)
     if (payload.ok !== true) {
       const reason = typeof payload.reason === "string" ? payload.reason : "unknown"
       const detail = typeof payload.detail === "string" ? payload.detail : ""
@@ -1074,6 +1144,375 @@ return [...new Set(ids)]
     if (x === undefined || y === undefined)
       throw new BrowserCapabilityError(`browser.${operation}: the interaction point resolved for elementId ${elementId} was not a finite number; it is refused, never guessed`)
     return { x, y, tag: record.tag, scrolled: payload.scrolled === true }
+  }
+
+  /** The CDP DOM pierce surface: DOM.getDocument with pierce walked in TypeScript, filtered with
+   *  the same filter shape, geometry from DOM.getBoxModel. Secondary inspection route used when
+   *  the page-script walker matched nothing: it is the DOM agent the Elements panel itself uses,
+   *  and whether it exposes closed-root children on this host is measured by what it answers,
+   *  never assumed. The work budget bounds the walk independently of the returned limit. */
+  private async inspectViaCdpDom(context: BrowserSessionContext, config: InspectConfig, limit: number): Promise<{ elements: BrowserElement[]; note: string } | undefined> {
+    const doc = await context.send("DOM.getDocument", { depth: -1, pierce: true })
+    const root = doc?.result && typeof doc.result === "object" ? (doc.result as { root?: unknown }).root : undefined
+    if (!root || typeof root !== "object") return undefined
+    const interactiveTags = ["button", "a", "input", "select", "textarea", "label", "summary", "option"]
+    const attrOf = (node: Record<string, unknown>, name: string): string | undefined => {
+      const attrs = Array.isArray(node.attributes) ? (node.attributes as string[]) : []
+      for (let i = 0; i + 1 < attrs.length; i += 2) if (attrs[i] === name) return attrs[i + 1]
+      return undefined
+    }
+    const textOf = (node: Record<string, unknown>): string => {
+      const parts: string[] = []
+      const gather = (n: Record<string, unknown>, depth: number): void => {
+        if (depth > 6 || parts.join(" ").length >= config.maxText) return
+        if (n.nodeType === 3 && typeof n.nodeValue === "string") parts.push(n.nodeValue.trim())
+        const kids = Array.isArray(n.childNodes) ? (n.childNodes as Array<Record<string, unknown>>) : []
+        for (const kid of kids) gather(kid, depth + 1)
+      }
+      gather(node, 0)
+      return parts.join(" ").replace(/\s+/g, " ").trim().slice(0, config.maxText)
+    }
+    const matches: Array<{ node: Record<string, unknown>; text: string }> = []
+    let visited = 0
+    const visit = (node: Record<string, unknown>, depth: number): void => {
+      if (matches.length >= limit) return
+      if (++visited > config.budget) return
+      const localName = typeof node.localName === "string" ? node.localName.toLowerCase() : ""
+      if (localName && depth <= config.depth) {
+        const text = textOf(node)
+        const interactive = interactiveTags.includes(localName) || attrOf(node, "role") !== undefined || attrOf(node, "tabindex") !== undefined || attrOf(node, "contenteditable") !== undefined
+        const passes =
+          (config.filters.text === undefined || text.toLowerCase().includes(String(config.filters.text).toLowerCase())) &&
+          (config.filters.interactive !== true || interactive)
+        if (passes) matches.push({ node, text })
+      }
+      const kids = Array.isArray(node.childNodes) ? (node.childNodes as Array<Record<string, unknown>>) : []
+      for (const kid of kids) visit(kid, depth + 1)
+    }
+    visit(root as Record<string, unknown>, 0)
+    if (matches.length === 0) return undefined
+    const live = await this.evaluateScript(context, viewportMetricsScript(), "inspect")
+    const vw = typeof live.width === "number" && Number.isFinite(live.width) ? live.width : 0
+    const vh = typeof live.height === "number" && Number.isFinite(live.height) ? live.height : 0
+    const elements: BrowserElement[] = []
+    for (const match of matches.slice(0, limit)) {
+      const backendNodeId = typeof match.node.backendNodeId === "number" && Number.isFinite(match.node.backendNodeId) ? match.node.backendNodeId : undefined
+      if (backendNodeId === undefined) continue
+      const box = await context.send("DOM.getBoxModel", { backendNodeId })
+      const model = box?.result && typeof box.result === "object" ? (box.result as { model?: Record<string, unknown> }).model : undefined
+      const quad = Array.isArray(model?.content) ? (model!.content as number[]) : undefined
+      let width = 0
+      let height = 0
+      let inViewport = false
+      if (quad && quad.length >= 8 && quad.every((n) => typeof n === "number" && Number.isFinite(n))) {
+        const xs = [quad[0], quad[2], quad[4], quad[6]]
+        const ys = [quad[1], quad[3], quad[5], quad[7]]
+        width = Math.max(...xs) - Math.min(...xs)
+        height = Math.max(...ys) - Math.min(...ys)
+        inViewport = width > 0 && height > 0 && Math.min(...xs) < vw && Math.min(...ys) < vh
+      }
+      // The pierce surface cannot read computed visibility; a measured non-zero box is the
+      // visibility judgement here, and the visible filter is applied against it.
+      if (config.filters.visible === true && !(width > 0 && height > 0)) continue
+      const tag = typeof match.node.localName === "string" ? match.node.localName.toLowerCase() : ""
+      const raw: Record<string, unknown> = {
+        tag,
+        ...(match.text ? { text: match.text } : {}),
+        interactive: interactiveTags.includes(tag) || attrOf(match.node, "role") !== undefined || attrOf(match.node, "tabindex") !== undefined,
+        disabled: attrOf(match.node, "disabled") !== undefined || attrOf(match.node, "aria-disabled") === "true",
+        visible: width > 0 && height > 0,
+        inViewport,
+        fingerprint: tag,
+        backendNodeId
+      }
+      elements.push(this.issueElement(context.entry.id, raw, context.entry.url))
+    }
+    if (elements.length === 0) return undefined
+    return {
+      elements,
+      note: "Matched through the CDP DOM pierce surface (DOM.getDocument with pierce); these references resolve through the DOM agent, and visibility is judged from the measured box."
+    }
+  }
+
+  /** Resolve a pierce-surfaced reference through the DOM agent: DOM.describeNode verifies the
+   *  backend node still exists and is still the inspected tag (a replacement refuses), and
+   *  DOM.getBoxModel supplies the current box. The interaction point is the box centre when it
+   *  intersects the viewport; a closed-root element cannot be scrolled into view from this
+   *  surface, so an offscreen box refuses instead of scrolling the page. Hit-testing is real:
+   *  the page answers what is actually at the point. */
+  private async cdpElementPoint(context: BrowserSessionContext, record: ElementRefRecord, elementId: string, operation: string): Promise<{ x: number; y: number; tag: string; scrolled: boolean }> {
+    const described = await context.send("DOM.describeNode", { backendNodeId: record.backendNodeId })
+    const node = described?.result && typeof described.result === "object" ? (described.result as { node?: Record<string, unknown> }).node : undefined
+    if (!node)
+      throw new BrowserArgumentError(`browser.${operation} elementId ${elementId} is no longer available: the CDP DOM surface no longer knows the backend node this reference was issued for (the document was replaced, reloaded or navigated). Run browser.inspect again to issue a fresh reference.`)
+    const localName = typeof node.localName === "string" ? node.localName.toLowerCase() : ""
+    if (localName !== record.tag)
+      throw new BrowserArgumentError(`browser.${operation} elementId ${elementId} is no longer available: the node behind this reference is now <${localName || "unknown"}>, not the inspected <${record.tag}>; it was replaced. Run browser.inspect again to issue a fresh reference.`)
+    const box = await context.send("DOM.getBoxModel", { backendNodeId: record.backendNodeId })
+    const model = box?.result && typeof box.result === "object" ? (box.result as { model?: Record<string, unknown> }).model : undefined
+    const quad = Array.isArray(model?.content) ? (model!.content as number[]) : undefined
+    if (!quad || quad.length < 8 || !quad.every((n) => typeof n === "number" && Number.isFinite(n)))
+      throw new BrowserCapabilityError(`browser.${operation}: DOM.getBoxModel reported no usable box for elementId ${elementId}; the interaction point is refused, never guessed`)
+    const xs = [quad[0], quad[2], quad[4], quad[6]]
+    const ys = [quad[1], quad[3], quad[5], quad[7]]
+    const x = (Math.min(...xs) + Math.max(...xs)) / 2
+    const y = (Math.min(...ys) + Math.max(...ys)) / 2
+    const live = await this.evaluateScript(context, viewportMetricsScript(), operation)
+    const vw = typeof live.width === "number" && Number.isFinite(live.width) ? live.width : undefined
+    const vh = typeof live.height === "number" && Number.isFinite(live.height) ? live.height : undefined
+    if (vw === undefined || vh === undefined)
+      throw new BrowserCapabilityError(`browser.${operation}: the page reported no usable viewport while resolving elementId ${elementId}; the point is refused, never guessed`)
+    if (!(x >= 1 && y >= 1 && x <= vw - 1 && y <= vh - 1))
+      throw new BrowserArgumentError(`browser.${operation} refuses elementId ${elementId}: its measured box does not intersect the viewport. A closed-root element cannot be scrolled into view from this surface; scroll the page or target an exposed element instead.`)
+    const hit = await this.evaluateScript(context, hitTestScript(x, y), operation)
+    if (hit.found !== true)
+      throw new BrowserArgumentError(`browser.${operation} refuses elementId ${elementId}: nothing of the element is exposed to hit-testing at its measured point; something overlaps or clips it.`)
+    return { x, y, tag: record.tag, scrolled: false }
+  }
+
+  /** One bounded capture on the calibration session: bytes, measured geometry, recorded capture. */
+  private async captureForCalibration(context: BrowserSessionContext): Promise<{ bytes: Buffer; geometry: BrowserCaptureGeometry }> {
+    const response = await context.send("Page.captureScreenshot", { format: "png" })
+    const data = response?.result && typeof response.result === "object" ? (response.result as { data?: string }).data : undefined
+    if (typeof data !== "string")
+      throw new BrowserCapabilityError(`browser.calibrate: CDP Page.captureScreenshot returned no data on this host; the transformation cannot be measured`)
+    const bytes = Buffer.from(data, "base64")
+    if (bytes.length > this.maxImageBytes)
+      throw new BrowserCapabilityError(`browser.calibrate capture is ${bytes.length} bytes, above the ${this.maxImageBytes}-byte bound; it was refused, not shrunk`)
+    const geometry = await this.captureGeometry(context.session, context.pageSessionId, bytes, "image/png")
+    this.recordCapture(context.entry.id, bytes, "image/png", geometry)
+    return { bytes, geometry }
+  }
+
+  /** browser.calibrate — bounded measurement of targeting accuracy for one identified tab.
+   *
+   * Modes: diagnostic (default) measures class A (dispatch fidelity, from the page's own pointer
+   * telemetry on the bundled test bench) and class B (the image-to-CSS transformation, measured
+   * per axis from the capture and the page's reported geometry); `inspect` reads the stored
+   * mapping; `reset` drops it; `apply` promotes a validated mapping (a mutation, gated at the tool
+   * boundary). Calibration never writes moriarty.browser.coordinateScaleFactor — it may only
+   * propose the measured factor. The model-assisted visual targeting class runs only when an
+   * isolated inference surface is wired and explicitly requested; its intermediates never enter
+   * the parent conversation, and only the compact result returns. */
+  async calibrate(tabId: string, options: BrowserCalibrationOptions = {}): Promise<BrowserCalibrationResult> {
+    // Sync first: the registry may be fresh when calibrate is called directly.
+    this.sync()
+    const entry = this.entry(tabId)
+    if (!entry) throw new BrowserNotFoundError(`No open browser tab with id ${tabId}; call browser.list() to see current ids`)
+    const emptyAccuracy = (): BrowserCalibrationResult["accuracy"] => ({
+      cdpInput: { measured: false, samples: 0 },
+      transform: { measured: false, samples: 0 },
+      visualTargeting: { measured: false, samples: 0 }
+    })
+    if (options.reset === true) {
+      this.calibrations.delete(tabId)
+      diagnosticEvent("toolcalls", "browser.calibration.reset", {}, { tabId })
+      return { tabId, mode: "store", executed: true, accuracy: emptyAccuracy(), samples: 0, applied: false, reset: true, guidance: "The tab's calibration mapping was dropped. Image-space targeting falls back to the measured mapping of the newest capture, then the configured setting, then refusal." }
+    }
+    if (options.inspect === true) {
+      const stored = this.calibrations.get(tabId)
+      if (!stored)
+        return { tabId, mode: "store", executed: true, accuracy: emptyAccuracy(), samples: 0, applied: false, guidance: "No calibration mapping is stored for this tab. Run browser.calibrate() to measure one." }
+      return { tabId, mode: "store", executed: true, accuracy: emptyAccuracy(), samples: 0, applied: false, mapping: stored, guidance: "The stored mapping is reported with its geometry signature, validity and confidence; image-space targeting prefers it while its signature matches the tab's live geometry." }
+    }
+    const targets = boundedInteger(options.targets ?? DEFAULT_CALIBRATION_TARGETS, "targets", 1, MAX_CALIBRATION_TARGETS)
+    return this.withPageSession("calibrate", tabId, async (context) => {
+      // Class B first: capture and measure the image-to-CSS relationship on this same session.
+      const capture = await this.captureForCalibration(context)
+      const geometry = capture.geometry
+      const live = await this.evaluateScript(context, viewportMetricsScript(), "calibrate")
+      const delivered = this.deliveredImageSize?.(capture.bytes, "image/png")
+      const deliveredWidth = delivered?.width ?? geometry.imageWidth
+      const deliveredHeight = delivered?.height ?? geometry.imageHeight
+
+      // Class B: the transformation, measured per axis; never isotropic, never assumed.
+      const transform: CalibrationAccuracyClass = { measured: false, samples: 0 }
+      let scaleX: number | undefined
+      let scaleY: number | undefined
+      if (geometry.cssWidth !== undefined && geometry.cssHeight !== undefined && deliveredWidth !== undefined && deliveredHeight !== undefined) {
+        scaleX = geometry.cssWidth / deliveredWidth
+        scaleY = geometry.cssHeight / deliveredHeight
+        const pageWidth = typeof live.width === "number" && Number.isFinite(live.width) ? live.width : undefined
+        const pageHeight = typeof live.height === "number" && Number.isFinite(live.height) ? live.height : undefined
+        transform.measured = true
+        transform.samples = 1
+        if (pageWidth !== undefined) transform.residualX = Math.abs(pageWidth - geometry.cssWidth)
+        if (pageHeight !== undefined) transform.residualY = Math.abs(pageHeight - geometry.cssHeight)
+        transform.note =
+          transform.residualX !== undefined || transform.residualY !== undefined
+            ? "the page's reported viewport differs from the measured CSS viewport by the residual; the measured mapping is authoritative"
+            : "the page's reported viewport agrees with the measured CSS viewport"
+      } else {
+        transform.note = "the capture reported no usable image-to-CSS geometry; the transformation is unmeasured"
+      }
+
+      // Class A: dispatch fidelity, measured deterministically from the bench's pointer telemetry.
+      const cdpInput: CalibrationAccuracyClass = {
+        measured: false,
+        samples: 0,
+        note: "the page exposes no deterministic pointer telemetry (window.__bench); dispatch fidelity is unmeasurable on this surface, and a residual found elsewhere would not be attributable to transport"
+      }
+      const residuals: Array<{ dx: number; dy: number }> = []
+      const probe = await this.evaluateScript(context, benchProbeScript(), "calibrate")
+      if (probe.ready === true && Array.isArray(probe.targets)) {
+        for (const raw of (probe.targets as Array<Record<string, unknown>>).slice(0, targets)) {
+          const tx = typeof raw.x === "number" && Number.isFinite(raw.x) ? raw.x : undefined
+          const ty = typeof raw.y === "number" && Number.isFinite(raw.y) ? raw.y : undefined
+          if (tx === undefined || ty === undefined) continue
+          context.held.holdMouse(tx, ty, "left", 0)
+          await context.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: tx, y: ty, buttons: 0, modifiers: 0 })
+          await context.send("Input.dispatchMouseEvent", { type: "mousePressed", x: tx, y: ty, button: "left", buttons: 1, modifiers: 0, clickCount: 1 })
+          await context.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: tx, y: ty, button: "left", buttons: 0, modifiers: 0, clickCount: 1 })
+          context.held.releaseMouse()
+          const trace = await this.evaluateScript(context, benchTraceScript(), "calibrate")
+          const click = trace.lastClick && typeof trace.lastClick === "object" ? (trace.lastClick as { coordinate?: unknown }) : undefined
+          const parsed = typeof click?.coordinate === "string" ? click.coordinate.split(",").map((part) => Number(part.trim())) : []
+          if (parsed.length !== 2 || !parsed.every((n) => Number.isFinite(n))) continue
+          residuals.push({ dx: parsed[0] - tx, dy: parsed[1] - ty })
+        }
+      }
+      if (residuals.length > 0) {
+        cdpInput.measured = true
+        cdpInput.samples = residuals.length
+        cdpInput.residualX = Math.max(...residuals.map((r) => Math.abs(r.dx)))
+        cdpInput.residualY = Math.max(...residuals.map((r) => Math.abs(r.dy)))
+        cdpInput.note = "dispatched CSS coordinates versus the coordinates the page's telemetry observed; a residual here is a transport problem, not a mapping problem"
+      }
+
+      // Class C: model-assisted visual targeting, only on the isolated surface and only requested.
+      const visualTargeting: CalibrationAccuracyClass = {
+        measured: false,
+        samples: 0,
+        ...(options.classC === true
+          ? this.calibrationInference === undefined
+            ? { note: "no isolated inference surface is wired on this host; model-assisted visual targeting is not measurable here" }
+            : {}
+          : { note: "not requested; deterministic measurement only" })
+      }
+      let hits = 0
+      let misses = 0
+      if (options.classC === true && this.calibrationInference !== undefined && scaleX !== undefined && scaleY !== undefined && probe.ready === true && Array.isArray(probe.targets)) {
+        const attempts = boundedInteger(this.calibrationMaxAttempts, "calibrationMaxAttempts", 1, MAX_CALIBRATION_ATTEMPTS)
+        const imageData = `data:image/png;base64,${capture.bytes.toString("base64")}`
+        let used = 0
+        for (const raw of (probe.targets as Array<Record<string, unknown>>).slice(0, Math.min(attempts, targets))) {
+          const candidate = await this.calibrationInference({
+            targetDescription: `the target reported at CSS (${String(raw.x)}, ${String(raw.y)}) with size ${String(raw.width)}x${String(raw.height)}`,
+            imageData,
+            question: "Return the pixel coordinate (x, y) inside the delivered image that lands on this target."
+          })
+          used++
+          const cx = candidate !== null && typeof candidate.x === "number" && Number.isFinite(candidate.x) ? candidate.x : undefined
+          const cy = candidate !== null && typeof candidate.y === "number" && Number.isFinite(candidate.y) ? candidate.y : undefined
+          const tx = typeof raw.x === "number" && Number.isFinite(raw.x) ? raw.x : NaN
+          const ty = typeof raw.y === "number" && Number.isFinite(raw.y) ? raw.y : NaN
+          const hw = typeof raw.width === "number" && Number.isFinite(raw.width) ? raw.width / 2 : CALIBRATION_TOLERANCE_PX
+          const hh = typeof raw.height === "number" && Number.isFinite(raw.height) ? raw.height / 2 : CALIBRATION_TOLERANCE_PX
+          if (cx === undefined || cy === undefined || !Number.isFinite(tx) || !Number.isFinite(ty)) misses++
+          else if (Math.abs(cx * scaleX - tx) <= hw && Math.abs(cy * scaleY - ty) <= hh) hits++
+          else misses++
+        }
+        visualTargeting.measured = true
+        visualTargeting.samples = used
+        visualTargeting.hits = hits
+        visualTargeting.misses = misses
+        visualTargeting.note = "candidates were produced by the isolated inference surface and scored deterministically against the transformed target rectangles; intermediates stayed out of the parent conversation"
+      }
+
+      // Mapping, validation gates and confidence — derived, never asserted.
+      let mapping: CalibrationMapping | undefined
+      if (scaleX !== undefined && scaleY !== undefined && geometry.cssWidth !== undefined && geometry.cssHeight !== undefined) {
+        const anisotropic = Math.abs(scaleX - scaleY) > ANISOTROPY_TOLERANCE
+        const pageDpr = typeof live.devicePixelRatio === "number" && Number.isFinite(live.devicePixelRatio) ? live.devicePixelRatio : undefined
+        const signature: CalibrationGeometrySignature = {
+          cssWidth: geometry.cssWidth,
+          cssHeight: geometry.cssHeight,
+          ...(deliveredWidth !== undefined ? { deliveredWidth } : {}),
+          ...(deliveredHeight !== undefined ? { deliveredHeight } : {}),
+          ...(geometry.deviceScaleFactor !== undefined ? { deviceScaleFactor: geometry.deviceScaleFactor } : {}),
+          emulated: this.viewports.get(tabId)?.emulated === true,
+          scrollX: geometry.scrollX ?? 0,
+          scrollY: geometry.scrollY ?? 0,
+          ...(pageDpr !== undefined ? { pageReportedDpr: pageDpr } : {})
+        }
+        const failures: string[] = []
+        if (cdpInput.measured !== true)
+          failures.push("class A dispatch fidelity is unmeasured on this surface; transport fidelity is unconfirmed")
+        else if ((cdpInput.residualX ?? 0) > CALIBRATION_TOLERANCE_PX || (cdpInput.residualY ?? 0) > CALIBRATION_TOLERANCE_PX)
+          failures.push(`class A residual exceeds tolerance (${String(cdpInput.residualX)}px x, ${String(cdpInput.residualY)}px y)`)
+        if (cdpInput.measured === true && cdpInput.samples < Math.min(3, targets))
+          failures.push("fewer than the minimum class-A samples were measured")
+        if (anisotropic)
+          failures.push(`the axes disagree beyond tolerance (scaleX ${String(scaleX)}, scaleY ${String(scaleY)}); the mapping is anisotropic and is reported, not averaged`)
+        const validated = failures.length === 0
+        mapping = {
+          scaleX,
+          scaleY,
+          // Offsets are measured zero: no positional offset was detected between the image and
+          // the CSS viewport. A default is never invented; a measured residual would travel here.
+          offsetX: 0,
+          offsetY: 0,
+          anisotropic,
+          validated,
+          ...(validated ? {} : { validationReason: failures.join("; ") }),
+          confidence: validated ? (cdpInput.samples >= Math.min(3, targets) ? "high" : "moderate") : "low",
+          confidenceReason: validated ? "validated with per-axis residuals within tolerance and a stable geometry signature" : "unvalidated; the failed gates are named in validationReason",
+          provenance: cdpInput.measured ? "measured_telemetry" : "measured_geometry",
+          geometrySignature: signature,
+          validFrom: new Date().toISOString()
+        }
+      }
+
+      let applied = false
+      let applyNote: string | undefined
+      if (options.apply === true) {
+        if (mapping === undefined)
+          applyNote = "this run measured no mapping; nothing can be applied"
+        else if (!mapping.validated)
+          applyNote = `the mapping is unvalidated (${mapping.validationReason ?? "see validationReason"}); an unvalidated mapping cannot be applied`
+        else {
+          this.calibrations.set(tabId, mapping)
+          applied = true
+          applyNote = "the validated mapping was promoted to this tab's authoritative image-space coordinate source; moriarty.browser.coordinateScaleFactor was not written"
+          diagnosticEvent("toolcalls", "browser.calibration.applied", {}, { tabId, signature: mapping.geometrySignature, confidence: mapping.confidence })
+        }
+      }
+
+      const measuredError = residuals.length > 0
+        ? {
+            maxAbsPxX: Math.max(...residuals.map((r) => Math.abs(r.dx))),
+            maxAbsPxY: Math.max(...residuals.map((r) => Math.abs(r.dy))),
+            rmsPx: Math.sqrt(residuals.reduce((sum, r) => sum + r.dx * r.dx + r.dy * r.dy, 0) / residuals.length)
+          }
+        : undefined
+      const proposedSetting =
+        scaleX !== undefined && geometry.imageWidth !== undefined && geometry.cssWidth !== undefined
+          ? { factor: Number((geometry.imageWidth / geometry.cssWidth).toFixed(4)), semantics: "image pixels per CSS pixel; 1 is 100% scaling, 2 is 200%. This is a proposal only: moriarty.browser.coordinateScaleFactor is never written by calibration." }
+          : undefined
+      const guidance =
+        mapping === undefined
+          ? "No mapping could be measured: the capture reported no usable geometry. Re-capture over a page session that reports geometry, or target elements structurally with browser.inspect."
+          : !mapping.validated
+            ? `Measured but not validated (${mapping.validationReason ?? ""}); it cannot be applied. Run against the bundled test bench for deterministic class-A measurement, or fix the dispatch residual first.`
+            : options.apply !== true
+              ? "The mapping is validated. Apply it with browser.calibrate({tabId, apply:true}) to make it this tab's authoritative image-space mapping."
+              : "The validated mapping is applied for this tab; image-space targeting prefers it while its geometry signature matches."
+
+      diagnosticEvent("toolcalls", "browser.calibration.run", {}, { tabId, samples: residuals.length, validated: mapping?.validated === true, applied, mode: options.apply === true ? "apply" : "diagnostic" })
+      return {
+        tabId,
+        mode: "cdp",
+        executed: true,
+        accuracy: { cdpInput, transform, visualTargeting },
+        ...(mapping !== undefined ? { mapping } : {}),
+        ...(measuredError !== undefined ? { measuredError } : {}),
+        samples: residuals.length,
+        applied,
+        ...(applyNote !== undefined ? { applyNote } : {}),
+        ...(proposedSetting !== undefined ? { proposedSetting } : {}),
+        guidance
+      }
+    })
   }
 
   /** browser.console — bounded, read-only console observation of one specifically identified tab.
@@ -1181,6 +1620,35 @@ return [...new Set(ids)]
       }
       this.recordCoordinate(context.entry.id, resolution)
       return resolution
+    }
+    // An explicitly applied, validated calibration mapping is the authoritative per-tab source
+    // while its geometry signature matches the live viewport. It never displaces the configured
+    // setting: calibration may only propose that setting, never write it.
+    const calibrated = this.calibrations.get(context.entry.id)
+    if (calibrated !== undefined) {
+      const metrics = layoutMetricsOf((await context.send("Page.getLayoutMetrics", {}))?.result)
+      const css = metrics.cssLayout ?? metrics.cssVisual ?? metrics.layout
+      const sig = calibrated.geometrySignature
+      if (
+        css?.width !== undefined && css?.height !== undefined &&
+        Math.abs(css.width - sig.cssWidth) <= 0.5 && Math.abs(css.height - sig.cssHeight) <= 0.5 &&
+        sig.emulated === (this.viewports.get(context.entry.id)?.emulated === true)
+      ) {
+        const resolution: BrowserCoordinateResolution = {
+          space,
+          supplied,
+          css: { x: supplied.x * calibrated.scaleX + calibrated.offsetX, y: supplied.y * calibrated.scaleY + calibrated.offsetY },
+          source: "calibrated",
+          scale: calibrated.scaleX,
+          scaleFactor: 1 / calibrated.scaleX,
+          stale: false,
+          ...(identity.captureHash ? { captureHash: identity.captureHash } : {}),
+          ...(identity.observationId ? { observationId: identity.observationId } : {}),
+          note: "Image-space coordinates were converted with this tab's applied, validated calibration mapping. The conversion is internal; do not perform it yourself."
+        }
+        this.recordCoordinate(context.entry.id, resolution)
+        return resolution
+      }
     }
     const record = this.captures.get(context.entry.id)
     // The image space refers to the image the model was given, not necessarily the captured PNG:

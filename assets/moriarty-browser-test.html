@@ -38,6 +38,20 @@
   <div class="variant"><h2>obscured-control</h2><div id="v-obscured-slot"></div><output class="variant-out" id="v-obscured-out">—</output></div>
 </div></section>
 
+<section><small>Console variants: deliberate messages for console-observation verification. Each button emits one message of its kind; nothing else changes.</small>
+<div id="console-variants">
+  <button id="console-log">CONSOLE LOG</button>
+  <button id="console-warn">CONSOLE WARN</button>
+  <button id="console-error">CONSOLE ERROR</button>
+  <button id="console-exception">THROW EXCEPTION</button>
+</div></section>
+
+<section><small>Text-input variant: a real text field for text-entry verification. Its value is echoed to the output label.</small>
+<div id="text-variants">
+  <input id="bench-text" type="text" aria-label="Bench text input">
+  <output id="bench-text-out">—</output>
+</div></section>
+
 <section><small>Per-variant event trace (pointerdown / pointerup / click, coordinates, targets, composed paths, isTrusted, handler counts)</small><pre id="trace">—</pre></section>
 </main><div class="marker" id="pointerMarker"></div><div class="marker" id="lastMarker"></div>
 <script>
@@ -56,6 +70,11 @@ window.addEventListener('click',e=>{clicks++;$('clicks').textContent=clicks;$('l
 $('toggle').onclick=()=>{toggled=!toggled;buttons()};$('counter').onclick=()=>{count++;buttons()};targets.forEach(t=>t.onclick=()=>{hits++;t.classList.add('hit');buttons()});
 $('reset').onclick=()=>{count=clicks=downs=ups=hits=0;toggled=false;events=[];targets.forEach(t=>t.classList.remove('hit'));['pointer','last','element'].forEach(k=>$(k).textContent='—');$('clicks').textContent='0';$('presses').textContent='0 / 0';$('pointerMarker').style.display=$('lastMarker').style.display='none';buttons();log('reset')};
 ['resize','scroll','focus','blur'].forEach(e=>window.addEventListener(e,()=>{geometry();if(e==='focus'||e==='blur')log(e)}));document.addEventListener('visibilitychange',()=>{geometry();log('visibility '+document.visibilityState)});window.visualViewport?.addEventListener('resize',geometry);geometry();buttons();setInterval(geometry,500);
+$('console-log').onclick=()=>{console.log('moriarty-bench console fixture: info message');log('console.log emitted')};
+$('console-warn').onclick=()=>{console.warn('moriarty-bench console fixture: warning message');log('console.warn emitted')};
+$('console-error').onclick=()=>{console.error('moriarty-bench console fixture: error message');log('console.error emitted')};
+$('console-exception').onclick=()=>{setTimeout(()=>{throw new Error('moriarty-bench console fixture: deliberate exception')},0);log('exception scheduled')};
+$('bench-text').addEventListener('input',()=>{$('bench-text-out').textContent='VALUE: '+$('bench-text').value});
 </script>
 
 <script>

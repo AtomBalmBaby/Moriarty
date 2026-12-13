@@ -66,8 +66,9 @@ export const BUTTON_BITS: Record<BrowserMouseButton, number> = { left: 1, right:
  * mapping it measured or was configured with; the model never performs the arithmetic. */
 export type BrowserCoordinateSpace = "css" | "image"
 
-/** Which source supplied a coordinate mapping. Reported, never assumed. */
-export type BrowserCoordinateMappingSource = "css" | "measured_point" | "measured_capture" | "configured_fallback"
+/** Which source supplied a coordinate mapping. Reported, never assumed. `calibrated` is a mapping
+ *  promoted by an explicitly applied, validated `browser.calibrate()` run for that tab. */
+export type BrowserCoordinateMappingSource = "css" | "measured_point" | "measured_capture" | "configured_fallback" | "calibrated"
 
 /** What one input coordinate resolved to: the value supplied, the CSS value dispatched to the
  * page, and the source and staleness of the mapping that produced the conversion. */
@@ -127,7 +128,85 @@ export interface BrowserCaptureRecord {
   sequence: number
 }
 
+/** The geometry components a calibration mapping was measured against. Any change invalidates it. */
+export interface CalibrationGeometrySignature {
+  cssWidth: number
+  cssHeight: number
+  deliveredWidth?: number
+  deliveredHeight?: number
+  deviceScaleFactor?: number
+  emulated: boolean
+  scrollX: number
+  scrollY: number
+  pageReportedDpr?: number
+}
 
+/** A measured image-to-CSS mapping, affine and per axis; never isotropic, never averaged. */
+export interface CalibrationMapping {
+  /** CSS pixels per image pixel, per axis: css = image * scale + offset. */
+  scaleX: number
+  scaleY: number
+  offsetX: number
+  offsetY: number
+  /** True when the two axes disagree beyond tolerance; reported, never averaged into one number. */
+  anisotropic: boolean
+  /** A mapping is validated only when every validation condition holds; unvalidated mappings cannot be applied. */
+  validated: boolean
+  validationReason?: string
+  confidence: "high" | "moderate" | "low"
+  confidenceReason: string
+  provenance: "measured_geometry" | "measured_telemetry" | "configured_fallback" | "unvalidated"
+  geometrySignature: CalibrationGeometrySignature
+  validFrom: string
+}
+
+/** One accuracy class measurement: measured flag, per-axis residual, sample count and its note. */
+export interface CalibrationAccuracyClass {
+  measured: boolean
+  samples: number
+  residualX?: number
+  residualY?: number
+  hits?: number
+  misses?: number
+  note?: string
+}
+
+/** The compact result one calibration run returns; intermediates never travel in it. */
+export interface BrowserCalibrationResult {
+  tabId: string
+  mode: string
+  executed: boolean
+  accuracy: {
+    cdpInput: CalibrationAccuracyClass
+    transform: CalibrationAccuracyClass
+    visualTargeting: CalibrationAccuracyClass
+  }
+  mapping?: CalibrationMapping
+  measuredError?: { maxAbsPxX: number; maxAbsPxY: number; rmsPx: number }
+  /** Sample count only; per-sample detail stays in retained evidence, never in this result. */
+  samples: number
+  applied: boolean
+  applyNote?: string
+  /** The measured factor stated as a proposal in conventional display-scaling semantics; never written. */
+  proposedSetting?: { factor: number; semantics: string }
+  stale?: boolean
+  staleNote?: string
+  guidance: string
+  /** True when this call only dropped the tab's calibration mapping. */
+  reset?: boolean
+  note?: string
+}
+
+/** One bounded visual-targeting request the isolated inference surface receives: only the target
+ *  description, its image and the candidate question. No parent conversation context is part of it. */
+export interface CalibrationVisualRequest {
+  targetDescription: string
+  imageData: string
+  question: string
+}
+
+/** A candidate coordinate the isolated surface returned, in delivered image pixels; null refuses. */
+export type CalibrationCandidate = { x: number; y: number } | null
 /** Every coordinate an input operation takes is a CSS viewport coordinate, never an image
  * pixel; `BrowserCaptureGeometry` carries the measured mapping between the two. */
 export interface BrowserClickOptions {
@@ -308,8 +387,11 @@ export interface BrowserInspectOptions {
   visible?: boolean
   /** Bound on returned elements; default 150, bounded by the adapter. */
   limit?: number
-  /** Bound on traversal depth; default 10, bounded by the adapter. */
+  /** Bound on traversal depth; a targeted search defaults deeper (24), bounded by the adapter.
+   *  Depth, the work budget and the returned limit are three separate bounds. */
   depth?: number
+  /** Bound on nodes the walker visits: the work budget, independent of depth and of the limit. */
+  budget?: number
   /** Explicit geometry option: bounding rectangles, content dimensions, padding, margins, font metrics, clipping. */
   geometry?: boolean
   /** Explicit styles option: a bounded subset of relevant computed styles. */
@@ -326,11 +408,33 @@ export interface BrowserInspectResult {
   viewport: { width?: number; height?: number; devicePixelRatio?: number }
   elements: BrowserElement[]
   matched: number
-  /** True when the bound stopped the traversal before the whole document was walked. */
+  /** True when the returned bound stopped the answer before every match was collected; the walk
+   *  itself ended only at depth or work budget. */
   truncated: boolean
+  /** True when the work budget stopped the walk before the whole document was visited. */
+  budgetExhausted?: boolean
+  /** Nodes the walk actually visited, so a bounded search is reportable without internals. */
+  visited?: number
   /** Named when a selector could not be matched, instead of guessing. */
   selectorError?: string
   note: string
+}
+
+/** The bounded options one calibration run takes. Diagnostic, inspect and reset are reads of
+ *  Moriarty's own measurement state; `apply` promotes a validated mapping and is a mutation. */
+export interface BrowserCalibrationOptions {
+  /** Promote the validated mapping of this run to the tab's authoritative coordinate source. */
+  apply?: boolean
+  /** Read the stored mapping, its geometry signature, validity and age. */
+  inspect?: boolean
+  /** Drop this tab's calibration mapping. */
+  reset?: boolean
+  /** Bounded sample count; default 6, bound 12. */
+  targets?: number
+  /** Request the model-assisted visual targeting class, which runs only on an isolated surface. */
+  classC?: boolean
+  /** Keep the run's own tab open instead of closing it (calibration tabs are closed by default). */
+  keepTab?: boolean
 }
 
 /** The bounded options one console observation takes. */

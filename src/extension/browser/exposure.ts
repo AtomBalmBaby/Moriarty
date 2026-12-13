@@ -26,6 +26,7 @@
  * unresolvable coordinate mapping are all reported precisely; what changes is that the recovery
  * points at a fresh observation or calibration instead of at arithmetic the model would perform.
  */
+import type { BrowserCalibrationResult } from "./types"
 
 /** Field names whose value is an implementation detail of the coordinate pipeline and must never
  * reach the model's textual context. Matching is by key name, at any nesting depth. */
@@ -300,6 +301,79 @@ export const modelFacingConsole = (result: {
     ...(entry.url !== undefined ? { url: entry.url } : {})
   })),
   collection: `Captured since ${result.collectingSince}; messages emitted before that were never captured and are not claimed.`
+})
+
+/** What a calibration run tells the model: the three accuracy classes as measured flags and
+ *  residuals, validation, confidence, the proposal and the guidance — never the raw per-axis
+ *  mapping numbers or any conversion mathematics. The complete mapping stays retained and is
+ *  served only by an explicit diagnostic request, under this same policy. */
+export interface ModelFacingCalibration {
+  tabId: string
+  executed: boolean
+  accuracy: {
+    cdpInput: { measured: boolean; samples: number; residualX?: number; residualY?: number }
+    transform: { measured: boolean; samples: number; residualX?: number; residualY?: number }
+    visualTargeting: { measured: boolean; samples: number; hits?: number; misses?: number }
+  }
+  measuredError?: { maxAbsPxX: number; maxAbsPxY: number; rmsPx: number }
+  /** Sample count only; per-sample detail stays in retained evidence. */
+  samples: number
+  applied: boolean
+  applyNote?: string
+  /** The measured factor as a proposal in conventional display-scaling semantics; never written. */
+  proposedSetting?: { factor: number; semantics: string }
+  /** The retained mapping's summary: validation, confidence and geometry — never its scale numbers. */
+  mapping?: { validated: boolean; confidence: string; anisotropic: boolean; validFrom: string; geometry: { cssWidth: number; cssHeight: number; deliveredWidth?: number; deliveredHeight?: number } }
+  guidance: string
+  reset?: boolean
+}
+
+export const modelFacingCalibrate = (result: BrowserCalibrationResult): ModelFacingCalibration => ({
+  tabId: result.tabId,
+  executed: result.executed,
+  accuracy: {
+    cdpInput: {
+      measured: result.accuracy.cdpInput.measured,
+      samples: result.accuracy.cdpInput.samples,
+      ...(result.accuracy.cdpInput.residualX !== undefined ? { residualX: result.accuracy.cdpInput.residualX } : {}),
+      ...(result.accuracy.cdpInput.residualY !== undefined ? { residualY: result.accuracy.cdpInput.residualY } : {})
+    },
+    transform: {
+      measured: result.accuracy.transform.measured,
+      samples: result.accuracy.transform.measured ? 1 : 0,
+      ...(result.accuracy.transform.residualX !== undefined ? { residualX: result.accuracy.transform.residualX } : {}),
+      ...(result.accuracy.transform.residualY !== undefined ? { residualY: result.accuracy.transform.residualY } : {})
+    },
+    visualTargeting: {
+      measured: result.accuracy.visualTargeting.measured,
+      samples: result.accuracy.visualTargeting.samples,
+      ...(result.accuracy.visualTargeting.hits !== undefined ? { hits: result.accuracy.visualTargeting.hits } : {}),
+      ...(result.accuracy.visualTargeting.misses !== undefined ? { misses: result.accuracy.visualTargeting.misses } : {})
+    }
+  },
+  ...(result.measuredError !== undefined ? { measuredError: result.measuredError } : {}),
+  samples: result.samples,
+  applied: result.applied,
+  ...(result.applyNote !== undefined ? { applyNote: result.applyNote } : {}),
+  ...(result.proposedSetting !== undefined ? { proposedSetting: result.proposedSetting } : {}),
+  ...(result.mapping !== undefined
+    ? {
+        mapping: {
+          validated: result.mapping.validated,
+          confidence: result.mapping.confidence,
+          anisotropic: result.mapping.anisotropic,
+          validFrom: result.mapping.validFrom,
+          geometry: {
+            cssWidth: result.mapping.geometrySignature.cssWidth,
+            cssHeight: result.mapping.geometrySignature.cssHeight,
+            ...(result.mapping.geometrySignature.deliveredWidth !== undefined ? { deliveredWidth: result.mapping.geometrySignature.deliveredWidth } : {}),
+            ...(result.mapping.geometrySignature.deliveredHeight !== undefined ? { deliveredHeight: result.mapping.geometrySignature.deliveredHeight } : {})
+          }
+        }
+      }
+    : {}),
+  guidance: result.guidance,
+  ...(result.reset === true ? { reset: true } : {})
 })
 
 /** The recovery an image-space targeting refusal carries: a fresh observation, never arithmetic. */

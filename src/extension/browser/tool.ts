@@ -35,7 +35,7 @@ import type { Tool, ToolContext, ToolResult } from "../tools/workspace"
 import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
 import type { BrowserCoordinateSpace, BrowserImage, BrowserMouseButton, BrowserModifier } from "./types"
 import { BrowserArgumentError, BrowserCapabilityError, BrowserNotFoundError, NativeBrowserAdapter, coordinateIdentity, coordinateSpaceOf, type BrowserInputResult } from "./adapter"
-import { modelFacingConsole, modelFacingInspect, modelFacingInput, modelFacingScreenshot, redactImplementationDetails, STALE_TARGETING_RECOVERY, UNRESOLVABLE_MAPPING_RECOVERY } from "./exposure"
+import { modelFacingCalibrate, modelFacingConsole, modelFacingInspect, modelFacingInput, modelFacingScreenshot, redactImplementationDetails, STALE_TARGETING_RECOVERY, UNRESOLVABLE_MAPPING_RECOVERY } from "./exposure"
 
 const READ_METHODS = new Set(["list", "screenshot", "query", "grep", "man", "viewport", "diagnostics", "inspect", "console"])
 const INPUT_METHODS = new Set(["click", "move", "scroll", "drag", "type", "key"])
@@ -142,6 +142,16 @@ const consoleArgs = (args: ToolArguments): { level?: string; limit?: number } =>
   level: firstText(args, ["level"]),
   limit: firstInteger(args, "limit")
 })
+/** One calibrate call translated from tool arguments into validated adapter options. apply is a
+ *  mutation; diagnostic, inspect and reset are reads of Moriarty's own measurement state. */
+const calibrateArgs = (args: ToolArguments): { apply?: boolean; inspect?: boolean; reset?: boolean; targets?: number; classC?: boolean; keepTab?: boolean } => ({
+  apply: args.apply === true || args.apply === "true",
+  inspect: args.inspect === true || args.inspect === "true",
+  reset: args.reset === true || args.reset === "true",
+  targets: firstInteger(args, "targets"),
+  classC: args.classC === true || args.classC === "true",
+  keepTab: args.keepTab === true || args.keepTab === "true"
+})
 
 /** One input call translated from tool arguments into the adapter's validated options.
  * Values are passed through rather than defaulted: a missing or wrong-typed coordinate is
@@ -218,7 +228,7 @@ const registerBrowserHierarchy = (adapter: NativeBrowserAdapter, approve?: (deta
   vocabulary.registerParameter({ name: "key", type: "string", description: "One key a browser key operation presses.", constraints: "A single character or a named key such as Enter, Tab, Escape, ArrowDown, F5." })
   vocabulary.registerParameter({ name: "width", type: "integer", description: "The emulated viewport width in CSS pixels.", constraints: "A positive integer bounded by the adapter." })
   vocabulary.registerParameter({ name: "height", type: "integer", description: "The emulated viewport height in CSS pixels.", constraints: "A positive integer bounded by the adapter." })
-  vocabulary.registerParameter({ name: "reset", type: "boolean", description: "Return the tab to the host-controlled viewport instead of emulating one.", constraints: "True clears the device-metrics override; the other dimensions are then ignored." })
+  vocabulary.registerParameter({ name: "reset", type: "boolean", description: "Return the tab to its baseline: the host-controlled viewport for browser.viewport, or drop the tab's calibration mapping for browser.calibrate.", constraints: "True clears the device-metrics override; the other dimensions are then ignored. For calibration it drops the stored mapping only." })
   vocabulary.registerParameter({ name: "steps", type: "integer", description: "Interpolated pointer moves between a drag's endpoints.", constraints: "A positive integer bounded by the adapter; absent means 5." })
   // Coordinate space: Moriarty converts internally, so a model never performs the arithmetic.
   vocabulary.registerParameter({ name: "coordinateSpace", type: "string", description: "The coordinate space x/y, or a drag's endpoints, are expressed in.", constraints: "image is the pixel position you see in the screenshot; css (the default) is CSS viewport pixels. Moriarty converts internally; the model performs no arithmetic." })
@@ -234,10 +244,14 @@ const registerBrowserHierarchy = (adapter: NativeBrowserAdapter, approve?: (deta
   vocabulary.registerParameter({ name: "level", type: "string", description: "Console level filter for browser.console.", constraints: "error, warning, info or all; exceptions always count as errors." })
   vocabulary.registerParameter({ name: "geometry", type: "boolean", description: "Report bounding rectangles, content dimensions, padding, margins, font metrics and clipping for inspected elements.", constraints: "An explicit request only; never part of an ordinary inspection." })
   vocabulary.registerParameter({ name: "styles", type: "boolean", description: "Report a bounded subset of relevant computed styles for inspected elements.", constraints: "An explicit request only; never the complete computed style list." })
+  vocabulary.registerParameter({ name: "apply", type: "boolean", description: "Promote the validated calibration mapping to this tab's authoritative coordinate source (browser.calibrate).", constraints: "A mutation: it requires the host's approval wiring. An unvalidated mapping is never applied." })
+  vocabulary.registerParameter({ name: "targets", type: "integer", description: "Bounded sample count for one calibration run.", constraints: "A positive integer bounded by the adapter; absent means 6, bound 12." })
+  vocabulary.registerParameter({ name: "classC", type: "boolean", description: "Request the model-assisted visual targeting class of browser.calibrate.", constraints: "Runs only on an isolated inference surface; its intermediates never enter the parent conversation." })
+  vocabulary.registerParameter({ name: "keepTab", type: "boolean", description: "Keep a calibration run's own tab open instead of closing it.", constraints: "Calibration tabs are closed by default; keeping one never affects any other tab." })
   vocabulary.registerNamespace({
     name: "browser",
     purpose: "Operate the native integrated browser tabs of the current editor window, including tabs the user opened and authenticated manually.",
-    manual: "Use browser.list(), browser.open(), browser.refresh(), browser.screenshot(), browser.close(), browser.click(), browser.move(), browser.scroll(), browser.drag(), browser.type(), browser.key(), browser.viewport(), browser.inspect(), browser.console(), browser.diagnostics() and the discovery methods query, grep and man. Ordinary workflow: inspect or observe the page, identify an element or visual location, interact, observe the result. Targeting: reference an inspected element by its el-N ref in browser.click or browser.move, or send a screenshot's pixel position as x and y with coordinateSpace image; Moriarty converts it internally and resolves the point itself. Conversion mathematics is not taught here; browser.diagnostics() reports retained mappings only when asked explicitly.",
+    manual: "Use browser.list(), browser.open(), browser.refresh(), browser.screenshot(), browser.close(), browser.click(), browser.move(), browser.scroll(), browser.drag(), browser.type(), browser.key(), browser.viewport(), browser.inspect(), browser.console(), browser.diagnostics(), browser.calibrate() and the discovery methods query, grep and man. Ordinary workflow: inspect or observe the page, identify an element or visual location, interact, observe the result. Targeting: reference an inspected element by its el-N ref in browser.click or browser.move, or send a screenshot's pixel position as x and y with coordinateSpace image; Moriarty converts it internally and resolves the point itself. Conversion mathematics is not taught here; browser.diagnostics() reports retained mappings only when asked explicitly. When targeting is suspect, browser.calibrate({\"tabId\":\"bt-1\"}) measures dispatch fidelity and the image-to-CSS transformation and reports validation, confidence and guidance; applying a validated mapping requires approval and never writes the coordinate-scale setting.",
     methods: [
       { name: "list", purpose: "Discover the native browser tabs of this window, including manually opened ones.", parameters: [], resultType: "browser_tabs", manual: "browser.list() returns Moriarty-issued tab ids stable across navigation and refresh." },
       { name: "open", purpose: "Open a URL in a new native browser tab without replacing an existing one.", parameters: [{ name: "url", optional: false }], resultType: "browser_tab", manual: "browser.open({\"url\":\"https://…\"}) opens a new tab; it never displaces a user-owned tab." },
@@ -254,6 +268,7 @@ const registerBrowserHierarchy = (adapter: NativeBrowserAdapter, approve?: (deta
       { name: "inspect", purpose: "Bounded structural inspection of one identified tab's rendered document, issuing opaque element references for later interaction.", parameters: [{ name: "tabId", optional: false }, { name: "text", optional: true, type: "string" }, { name: "selector", optional: true, type: "string" }, { name: "interactive", optional: true, type: "boolean" }, { name: "visible", optional: true, type: "boolean" }, { name: "limit", optional: true, type: "integer" }, { name: "geometry", optional: true, type: "boolean" }, { name: "styles", optional: true, type: "boolean" }], resultType: "browser_elements", manual: "browser.inspect({\"tabId\":\"bt-1\"}) walks the document — ordinary elements, custom elements, open and nested Shadow DOM, slotted content and same-origin frames — bounded, and issues an opaque el-N reference per element. browser.inspect({\"tabId\":\"bt-1\",\"text\":\"TEST LIGHT\"}) or {\"selector\":\"lcars-selector\"} targets a match; {\"interactive\":true,\"visible\":true} lists actionable controls. Geometry and computed styles are reported only when geometry or styles is explicitly requested. Closed Shadow DOM is not reachable from this host's inspection surface and is said so. This is a read and needs no approval." },
       { name: "console", purpose: "Bounded, read-only observation of one identified tab's console messages and JavaScript exceptions.", parameters: [{ name: "tabId", optional: false }, { name: "level", optional: true, type: "string" }, { name: "limit", optional: true, type: "integer" }], resultType: "browser_console", manual: "browser.console({\"tabId\":\"bt-1\",\"level\":\"error\",\"limit\":20}) reports captured JavaScript exceptions, console messages and browser-reported errors, distinguished by kind. Collection begins when the collector first starts for the tab; messages emitted before that were never captured and are not claimed. This is a read and needs no approval; console information never enters ordinary operation results." },
       { name: "diagnostics", purpose: "Report the coordinate mappings retained for one browser tab when targeting is inaccurate or a mapping is unavailable.", parameters: [{ name: "tabId", optional: true, type: "string" }], resultType: "browser_diagnostics", manual: "browser.diagnostics({\"tabId\":\"bt-1\"}) is a read reporting the coordinate mappings retained for that tab, newest last. Ordinary operations do not report them; ask explicitly when targeting is inaccurate or a mapping is unavailable. browser.diagnostics() reports every tab." },
+      { name: "calibrate", purpose: "Bounded measurement of targeting accuracy for one identified tab: dispatch fidelity, the image-to-CSS transformation and, when requested, model visual targeting — measured separately and never conflated.", parameters: [{ name: "tabId", optional: false }, { name: "apply", optional: true, type: "boolean" }, { name: "inspect", optional: true, type: "boolean" }, { name: "reset", optional: true, type: "boolean" }, { name: "targets", optional: true, type: "integer" }, { name: "classC", optional: true, type: "boolean" }, { name: "keepTab", optional: true, type: "boolean" }], resultType: "browser_calibration", manual: "browser.calibrate({\"tabId\":\"bt-1\"}) is a read: it measures dispatch fidelity and the image-to-CSS transformation deterministically and reports validation, confidence and guidance. browser.calibrate({\"tabId\":\"bt-1\",\"inspect\":true}) reads the stored mapping; {\"reset\":true} drops it; {\"apply\":true} promotes a validated mapping and requires approval. Calibration never writes moriarty.browser.coordinateScaleFactor; it may only propose the measured factor. Raw mapping numbers are retained and served only by an explicit diagnostic request." },
       { name: "query", purpose: "Discover browser contracts.", parameters: [{ name: "pattern", optional: true, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "browser.query()" },
       { name: "grep", purpose: "Search browser contracts.", parameters: [{ name: "pattern", optional: false, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "browser.grep(\"screenshot\")" },
       { name: "man", purpose: "Retrieve a browser contract manual.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_manual", manual: "browser.man() or browser.screenshot.man()" }
@@ -337,6 +352,17 @@ const registerBrowserHierarchy = (adapter: NativeBrowserAdapter, approve?: (deta
       const mappings = adapter.coordinateDiagnostics(tabId)
       return { ok: true, resultType: "browser_diagnostics", result: { tabId: tabId ?? null, retained: mappings.length, mappings } }
     },
+    // Calibration: diagnostic, inspect and reset are reads; apply is a mutation behind approval.
+    // The model-facing shape carries measurement classes, validation and guidance, never the raw
+    // mapping numbers.
+    calibrate: async (args) => {
+      if (args.apply === true || args.apply === "true") {
+        const refusal = await refuseMutation("calibrate", args, approve)
+        if (refusal) return refusal
+      }
+      const result = await adapter.calibrate(String(args.tabId ?? ""), calibrateArgs(args))
+      return { ok: true, resultType: "browser_calibration", result: modelFacingCalibrate(result) }
+    },
     query: async (args) => moriartyHierarchy.query("browser", typeof args.pattern === "string" ? args.pattern : undefined),
     grep: async (args) => moriartyHierarchy.grep("browser", typeof args.pattern === "string" ? args.pattern : ""),
     man: async (args) => moriartyHierarchy.man(typeof args.address === "string" ? args.address : "browser")
@@ -350,6 +376,7 @@ const registerBrowserHierarchy = (adapter: NativeBrowserAdapter, approve?: (deta
   vocabulary.registerResult({ type: "browser_elements", fields: ["tabId", "url", "matched", "elements"], operations: ["query", "grep", "man"], manual: "Bounded structural elements of one tab with opaque el-N references: tag, text, role, interactive/disabled/visible state and viewport intersection. Geometry and styles appear only when explicitly requested; traversal internals and conversion detail never appear." })
   vocabulary.registerResult({ type: "browser_console", fields: ["tabId", "collectingSince", "retained", "entries"], operations: ["query", "grep", "man"], manual: "Captured console messages, JavaScript exceptions and browser-reported errors for one tab, bounded by level and limit, with the collection window stated. Earlier messages were never captured and are not claimed." })
   vocabulary.registerResult({ type: "browser_diagnostics", fields: ["tabId", "retained", "mappings"], operations: ["query", "grep", "man"], manual: "The coordinate mappings retained for browser tabs, newest last, with the complete conversion metadata each applied. Reported only on an explicit request, so ordinary operations stay free of implementation detail." })
+  vocabulary.registerResult({ type: "browser_calibration", fields: ["tabId", "executed", "accuracy", "samples", "applied", "guidance"], operations: ["query", "grep", "man"], manual: "One bounded calibration measurement for a tab: the three accuracy classes as measured flags and residuals, validation, confidence, the setting proposal and actionable guidance. Raw mapping numbers are retained internally and served only by an explicit diagnostic request." })
   vocabulary.registerResult({ type: "browser_close", fields: ["id", "closed", "mode"], operations: ["query", "grep", "man"], manual: "One closed browser tab." })
 }
 
@@ -435,6 +462,8 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
           return envelope(modelFacingInspect(result.result as Parameters<typeof modelFacingInspect>[0]), "browser_elements", "browser · hierarchical invocation")
         if (result && typeof result === "object" && result.resultType === "browser_console")
           return envelope(modelFacingConsole(result.result as Parameters<typeof modelFacingConsole>[0]), "browser_console", "browser · hierarchical invocation")
+        if (result && typeof result === "object" && result.resultType === "browser_calibration")
+          return envelope(modelFacingCalibrate(result.result as Parameters<typeof modelFacingCalibrate>[0]), "browser_calibration", "browser · hierarchical invocation")
         return envelope(result?.result ?? result, result?.resultType ?? "browser_result", "browser · hierarchical invocation")
       } catch (error) {
         return failureOf(error)
@@ -515,6 +544,16 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
         const result = await adapter.console(tabId, consoleArgs(raw))
         return envelope(modelFacingConsole(result), "browser_console", `browser · console ${tabId} · ${result.entries.length} entr${result.entries.length === 1 ? "y" : "ies"} retained`)
       }
+      if (operation === "calibrate") {
+        const tabId = firstText(raw, ["tabId"])
+        if (!tabId) return jsonError("MISSING_ARGUMENT", "browser.calibrate needs a tabId", "Send tabId as a Moriarty-issued id from browser.list().", "missing_argument")
+        if (raw.apply === true || raw.apply === "true") {
+          const refusal = await refuseMutation("calibrate", raw, options.approve)
+          if (refusal) return jsonError(refusal.error.code, refusal.error.message, "Applying a calibration mapping changes the tab's coordinate authority and requires the host's approval wiring.", "permission_denied")
+        }
+        const result = await adapter.calibrate(tabId, calibrateArgs(raw))
+        return envelope(modelFacingCalibrate(result), "browser_calibration", `browser · calibrate ${tabId} · ${result.applied ? "applied" : "measured"} · ${result.samples} sample(s)`)
+      }
       if (operation === "diagnostics") {
         const tabId = firstText(raw, ["tabId"])
         // The only route to complete conversion metadata: retained mappings, newest last. It is a
@@ -528,7 +567,7 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
             : moriartyHierarchy.man(firstText(raw, ["address"]) ?? "browser")
         return envelope(result.result, "hierarchical_discovery", `browser · ${operation}`)
       }
-      return jsonError("UNKNOWN_METHOD", `Unknown browser operation ${operation}`, "Use browser.list(), browser.open(), browser.refresh(), browser.screenshot(), browser.close(), browser.click(), browser.move(), browser.scroll(), browser.drag(), browser.type(), browser.key(), browser.viewport(), browser.inspect(), browser.console(), browser.diagnostics(), browser.query(), browser.grep() or browser.man().", "malformed_arguments")
+      return jsonError("UNKNOWN_METHOD", `Unknown browser operation ${operation}`, "Use browser.list(), browser.open(), browser.refresh(), browser.screenshot(), browser.close(), browser.click(), browser.move(), browser.scroll(), browser.drag(), browser.type(), browser.key(), browser.viewport(), browser.inspect(), browser.console(), browser.calibrate(), browser.diagnostics(), browser.query(), browser.grep() or browser.man().", "malformed_arguments")
     } catch (error) {
       return failureOf(error)
     }
@@ -536,10 +575,10 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
 
   return {
     name: "browser",
-    description: "Operate the native integrated browser tabs of this editor window: discover tabs the user opened and authenticated, open, refresh, screenshot and close specifically identified tabs, structurally inspect them, dispatch mouse, keyboard, scroll, drag, text and viewport control to them, observe their console, and reference inspected elements by opaque ids. Use browser.list(), browser.inspect({tabId}), browser.click({tabId, elementId}), browser.screenshot({tabId}), browser.type({tabId, text}), browser.console({tabId}) or dotted hierarchical expressions.",
-    guidance: "Use browser.list() first to discover tab ids. Inspect with browser.inspect({tabId}) to identify elements; reference them by their el-N ref in browser.click or browser.move. Screenshots return image evidence as an image part, never as base64 text; to act on what you see, send that image's pixel position as x and y with coordinateSpace image — Moriarty converts internally, so perform no coordinate arithmetic. Console observation is retrieved explicitly with browser.console({tabId}) and never enters ordinary results. Input operations (click, move, scroll, drag, type, key) and viewport configuration are mutations and require approval; list, screenshot, inspect, console, a viewport query and diagnostics are reads.",
+    description: "Operate the native integrated browser tabs of this editor window: discover tabs the user opened and authenticated, open, refresh, screenshot and close specifically identified tabs, structurally inspect them, dispatch mouse, keyboard, scroll, drag, text and viewport control to them, observe their console, calibrate targeting accuracy, and reference inspected elements by opaque ids. Use browser.list(), browser.inspect({tabId}), browser.click({tabId, elementId}), browser.screenshot({tabId}), browser.type({tabId, text}), browser.console({tabId}) or dotted hierarchical expressions.",
+    guidance: "Use browser.list() first to discover tab ids. Inspect with browser.inspect({tabId}) to identify elements; reference them by their el-N ref in browser.click or browser.move. Screenshots return image evidence as an image part, never as base64 text; to act on what you see, send that image's pixel position as x and y with coordinateSpace image — Moriarty converts internally, so perform no coordinate arithmetic. Console observation is retrieved explicitly with browser.console({tabId}) and never enters ordinary results. Input operations (click, move, scroll, drag, type, key) and viewport configuration are mutations and require approval; list, screenshot, inspect, console, a viewport query, diagnostics and a diagnostic calibration are reads; applying a calibration mapping is a mutation.",
     parameters: [
-      { name: "operation", description: "One of list, open, refresh, screenshot, close, click, move, scroll, drag, type, key, viewport, inspect, console, diagnostics, query, grep, man.", type: "string", optional: true },
+      { name: "operation", description: "One of list, open, refresh, screenshot, close, click, move, scroll, drag, type, key, viewport, inspect, console, calibrate, diagnostics, query, grep, man.", type: "string", optional: true },
       { name: "url", description: "The URL browser.open opens in a new native tab.", type: "string", optional: true },
       { name: "tabId", description: "A Moriarty-issued tab id from browser.list().", type: "string", optional: true },
       { name: "pageId", description: "An explicit native LM-tool page id for screenshot when handle identity is unavailable.", type: "string", optional: true },
@@ -575,12 +614,16 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
       { name: "level", description: "Console level filter: error, warning, info or all.", type: "string", optional: true },
       { name: "geometry", description: "Report element geometry measurements when inspecting.", type: "boolean", optional: true },
       { name: "styles", description: "Report relevant computed styles when inspecting.", type: "boolean", optional: true },
+      { name: "apply", description: "Promote the validated calibration mapping to this tab's authoritative coordinate source; a mutation requiring approval.", type: "boolean", optional: true },
+      { name: "targets", description: "Bounded sample count for a calibration run (default 6, bound 12).", type: "integer", optional: true },
+      { name: "classC", description: "Request the model-assisted visual targeting class, which runs only on an isolated inference surface.", type: "boolean", optional: true },
+      { name: "keepTab", description: "Keep a calibration run's own tab open instead of closing it.", type: "boolean", optional: true },
       { name: "expression", description: "A safe dotted hierarchical invocation, for example browser.list() or browser.screenshot({\"tabId\":\"bt-1\"}).", type: "string", optional: true }
     ],
     schema: {
       type: "object",
       properties: {
-        operation: { type: "string", description: "list | open | refresh | screenshot | close | click | move | scroll | drag | type | key | viewport | inspect | console | diagnostics | query | grep | man" },
+        operation: { type: "string", description: "list | open | refresh | screenshot | close | click | move | scroll | drag | type | key | viewport | inspect | console | calibrate | diagnostics | query | grep | man" },
         url: { type: "string", description: "Absolute URL for browser.open." },
         tabId: { type: "string", description: "Moriarty-issued browser tab id from browser.list()." },
         pageId: { type: "string", description: "Explicit LM-tool page id for screenshot." },
@@ -616,6 +659,10 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
         level: { type: "string", description: "error | warning | info | all." },
         geometry: { type: "boolean", description: "Explicit geometry measurements for inspected elements." },
         styles: { type: "boolean", description: "Explicit computed-style subset for inspected elements." },
+        apply: { type: "boolean", description: "Promote a validated calibration mapping; requires approval." },
+        targets: { type: "integer", description: "Bounded calibration sample count." },
+        classC: { type: "boolean", description: "Request model-assisted visual targeting calibration." },
+        keepTab: { type: "boolean", description: "Keep a calibration tab open." },
         expression: { type: "string", description: "A registered dotted invocation expression." }
       }
     },
@@ -624,6 +671,8 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
       const operation = typeof args.operation === "string" ? args.operation : undefined
       // A viewport query reads; configuring or resetting emulation changes the tab.
       if (operation === "viewport") return !viewportConfigures(args)
+      // Calibration measures and reads by default; applying a validated mapping changes the tab's coordinate authority.
+      if (operation === "calibrate") return !(args.apply === true || args.apply === "true")
       return operation !== undefined ? READ_METHODS.has(operation) : false
     },
     ownContract: true,

@@ -15,10 +15,13 @@ Deferred-surface investigation: `docs/Moriarty_Native_Integrated_Browser_Backgro
  subsequent capture, and browser-driven interaction: a calibration page reported DPR 1.80, all four
  CSS pointer-movement tests produced exact coordinates with zero offset, ARM → EXECUTE completed through
  browser clicks and screenshot inspection alone, and the LCARS Shadow DOM selector was operated at
- DOM-measured coordinates (NORMAL → ECO → INTENSIVE → QUICK → INTENSIVE). The new Stage 3 contracts are
- simulated-protocol verified; their runtime verification against the installed native browser awaits the
- packaged build's installation/reload by the operator. Stage 4 remains investigation only.
- Not merged; stopped for maintainer acceptance.**
+  DOM-measured coordinates (NORMAL → ECO → INTENSIVE → QUICK → INTENSIVE). The final implementation and
+  acceptance closeout (§14) separates traversal depth, work budget and result limit, adds the CDP DOM
+  pierce surface and stamped element identity, implements the deterministic calibration method, and
+  runtime-verifies coordinate, text, keyboard, drag, hover, viewport and console-exception operation on
+  the installed build. The new contracts (pierce, calibration, stamped references) remain simulated-
+  protocol verified until the packaged build's installation/reload by the operator. Stage 4 remains
+  investigation only. Not merged; stopped for maintainer acceptance.**
 
 ---
 
@@ -837,6 +840,133 @@ evaluation surface, no application-handler invocation, no backend service calls.
   image-space targeting on this surface remains calibration work rather than demonstrated reliability.
 - Element-reference targeting against closed-shadow children is not runtime-exercisable on this surface;
   structural targeting therefore remains simulated-protocol verified until the bench is exercised live.
+
+---
+
+## 14. Final implementation and acceptance closeout
+
+### 14.1 The Shadow DOM contradiction, resolved by runtime evidence
+
+The earlier claim that the LCARS selector's arrows sit in a **closed** Shadow root and the claim that
+DevTools reached and instrumented them are both true on different surfaces, and the inspection failures
+were partly conflation defects, not shadow limitations:
+
+- A full depth-24 text search for the mode-display text matched nothing anywhere in the reachable DOM,
+  while an interactive search **truncated at its returned limit and stopped the traversal** before the
+  panel. Depth, the work budget and the returned limit were entangled: the limit ended the walk.
+- The content is therefore unreachable from page-script traversal at any depth tried — consistent with a
+  closed root — while DevTools' flattened-tree surface reaches it. Both statements stand on their surface.
+
+Implemented separation of the three bounds: traversal depth (targeted searches default 24, max 48), the
+work budget (nodes visited; targeted searches 16000, max 50000) and the returned limit (max 500). A
+targeted search now reaches deeply nested controls without flooding the inference context, and
+`budgetExhausted` and `visited` are reported instead of absorbed.
+
+A secondary inspection surface was added: the CDP DOM pierce route (`DOM.getDocument` with `pierce: true`,
+`DOM.describeNode`, `DOM.getBoxModel`) tried when the page-script walker matches nothing. Whether this
+host's DOM agent exposes closed-root children is measured by what the surface answers, never assumed.
+
+### 14.2 Element identity, and a live defect found and fixed
+
+Every inspected element is stamped with its issued `data-moriarty-ref` attribute; resolution checks the
+stamp first, then replays the path and compares the fingerprint, so a replacement node carrying the same
+tag and fingerprint is refused instead of silently authorized. Pierce-surfaced references carry a CDP
+backend node id verified by `DOM.describeNode` at the point of use.
+
+**Live defect found from runtime evidence and fixed:** the structural-path replay started at `document`
+while the walker records `documentElement` with an empty path — every step was off by one and every
+reference below the document root refused with "the structural path no longer resolves at step 0".
+Observed on the installed build when first exercising element-relative clicks. The replay now starts at
+`documentElement`, and a jsdom regression test resolves an element at depth, which fails against the
+pre-fix replay. This is why structural targeting remains simulated-verified until the rebuild is loaded.
+
+### 14.3 Calibration (implemented per the calibration plan)
+
+`browser.calibrate` is registered additively on the existing namespace with the `browser_calibration`
+contract:
+
+- diagnostic (read): measures class A (dispatch fidelity, from the bench's own pointer telemetry) and
+  class B (the image-to-CSS transformation, per axis, cross-checked against the page's reported
+  geometry); class C (model visual targeting) runs only on an isolated inference surface and only when
+  requested — the surface receives only the target description, its image and the question, attempts are
+  bounded by the adapter, and intermediates never enter the parent conversation.
+- `inspect` (read) reports the stored mapping with its geometry signature, validity and confidence.
+- `reset` (read) drops the tab's mapping.
+- `apply` (mutation, behind approval) promotes a **validated** mapping only; an unvalidated mapping is
+  never applied; the last validated mapping is never replaced by a failed run.
+
+Validation gates: class-A residual within tolerance, sample minimum, axis agreement (anisotropy reported,
+never averaged) and a stable geometry signature. Confidence is derived, not asserted. Calibration never
+writes `moriarty.browser.coordinateScaleFactor`; it proposes the measured factor in conventional
+display-scaling semantics. An applied mapping is preferred for image-space targeting while its
+geometry signature matches the live viewport, and falls back to the measured capture mapping when it
+does not.
+
+### 14.4 Console observation: runtime-verified exception, host limitation for messages
+
+On the installed build, a deliberately thrown fixture exception was captured with kind `exception`,
+level `error` and its source location — collection begins when the collector starts and earlier messages
+are honestly unclaimed. However, emitted `console.log`/`warn`/`error` messages were **not** captured:
+on this host's multiplexed stream `Runtime.exceptionThrown` is delivered to the collector while
+`Log.entryAdded` is not. Recorded as a host capability limitation, not papered over: console-message
+capture remains simulation-verified, exception capture is runtime-verified.
+
+### 14.5 Runtime acceptance on the installed build (observed)
+
+Verified through genuine native input dispatch on `bt-2` (the bundled bench fixture), with the page
+reporting `Document focus NO` throughout — background operation:
+
+- screenshot: measured geometry on a `file://` CDP capture (the unmeasured defect corrected).
+- inspect: text/selector/interactive/visible filters, explicit geometry option, opaque references.
+- CSS clicks at freshly measured centres: COUNTER incremented, plain-button handler invoked (ON, hits=1).
+- image-space click with the capture hash: landed on target A (Target hits: 1) through the measured mapping.
+- hover and drag: pointer reported the dispatched position exactly; drag endpoint exact; press counts 6/6 → 7/7.
+- text entry (`Input.insertText`) and keyboard (`Input.dispatchKeyEvent`): the field echoed both.
+- viewport configure and reset: the page's reported dimensions changed under emulation and returned.
+- console: exception captured (see 14.4).
+
+Defects and limits found by this exercise, recorded rather than absorbed:
+
+- the structural-path replay defect (14.2) — fixed in source, runtime re-verification pending the rebuild.
+- `Log.entryAdded` undelivered on this host's stream (14.4) — host limitation.
+- **post-emulation coordinate divergence:** after configure+reset, dispatched CSS coordinates were
+  observed by the page at exactly ×1.2 on both axes (dispatch 300,300 observed 360,360; diagnostics show
+  the adapter dispatched CSS as supplied — the divergence is between the dispatched space and the page's
+  observed space). Before emulation every dispatch matched exactly. Recorded as outstanding calibration
+  work: the mapping must be re-measured after emulation changes; the calibration method measures exactly
+  this class-A residual.
+- the bench's own pointer/click marker overlays intercept hits at the last pointer position — a fixture
+  characteristic, documented so a miss is attributable.
+
+### 14.6 Evidence and exposure reconciliation
+
+Coordinate and calibration diagnostics stay retained where they already are: the adapter's bounded
+in-memory record set (served only by `browser.diagnostics()`) and the existing persistent diagnostic
+trace (`diagnosticEvent` "toolcalls" records, rotated JSONL, mode 0600, redacted per category). No
+independent persistent browser database was created. The exposure policy holds through serialized
+model-facing payloads: the calibration payload carries measurement classes, validation, confidence, the
+proposal and guidance — never raw scale numbers — asserted on the serialized output in the suite.
+
+### 14.7 Capability classification
+
+| Capability | Classification |
+|---|---|
+| Screenshot geometry acquisition, coordinate conversion, CSS/image/hover/drag/text/keyboard/viewport operation, inspect filters and geometry, console exceptions | Implemented and runtime-verified |
+| CDP DOM pierce, stamped element identity, separated traversal bounds, calibration, console messages | Implemented and simulation-verified only (runtime pending the packaged build's install/reload) |
+| Closed-root children unreachable from page-script traversal; `Log.entryAdded` undelivered on this stream | Unsupported by the current host, with evidence |
+| Post-emulation coordinate divergence; image-space calibration on divergent surfaces; operator reload for the new contracts | Outstanding |
+
+### 14.8 Gates
+
+- `npx tsc -p . --noEmit` — exit 0.
+- `npx eslint src --quiet` — exit 0.
+- `npm run test:sqlite -- --file=src/test/standalone/native-browser.standalone.ts` — 68 passing, 0 failing, 0 skipped, exit 0.
+- `npm run test:sqlite -- --file=src/test/standalone/browser-bench.standalone.ts` — 11 passing, 0 failing, 0 skipped, exit 0.
+- `TWINNY_TEST_WORKERS=4 npm run test:sqlite` (full standalone suite) — 1787 passing, 0 failing, 9 skipped, exit 0.
+- Version numbers unchanged.
+
+
+**Stopped for maintainer acceptance before merging.**
 
 
 **Stopped for maintainer acceptance before merging.**
