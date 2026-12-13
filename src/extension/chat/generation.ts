@@ -117,6 +117,8 @@ toolTranscript?(): ChatCompletionMessage[] | undefined
 export class ChatGeneration 
 {
   private _run?: GenerationRun
+  /** The reply text streamed so far in the request now running; cleared when it ends. */
+  private _streaming = ""
   private _cancelled = false
   private _cancellationReason?: StopInitiator
   private _trace?: InferenceTraceContext
@@ -181,6 +183,12 @@ export class ChatGeneration
   public get running(): boolean 
 {
     return !!this._run
+  }
+
+  /** The reply text streamed so far in the request now running; empty when none is running. */
+  public get streaming(): string
+  {
+    return this._streaming
   }
 
   /**
@@ -448,6 +456,7 @@ export class ChatGeneration
             meta.promptTokens = chunk.usage.promptTokens
           }
           text += chunk.content
+          this._streaming = text
           emitCompletion()
         }
       }
@@ -592,6 +601,7 @@ export class ChatGeneration
       })
       if (this._trace === trace) this._trace = undefined
       if (this._run === run) this._run = undefined
+      this._streaming = ""
     }
   }
 

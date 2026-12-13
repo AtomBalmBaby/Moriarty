@@ -61,12 +61,17 @@ import { composeAgentPrompt } from "../agents/prompt"
 import type { LoadedAgent } from "../agents/registry"
 import { AgentRegistry } from "../agents/registry"
 import { agentToolSelectionDiagnostic, projectTaskRelevantTools, resolveAgentToolSelection } from "../agents/tool-selection"
+import { NativeBrowserAdapter } from "../browser/adapter"
+import { hostHasBrowserCapability, vscodeBrowserHost } from "../browser/host-vscode"
+import { browserTool } from "../browser/tool"
+import { bootstrapTool } from "../bootstrap/tool"
+import { BOOTSTRAP_ENABLED_SETTING, bootstrapEnabled, getBootstrapRuntime } from "../bootstrap/service"
 import { CompletedDelivery, type HostEventStore,sqliteHostEventStore } from "../command/completion-delivery"
 import { type CommandConfigSource,createCommandConfigSource, DEFAULT_COMMAND_CONFIG } from "../command/config"
 import { CommandEvidenceAdapter } from "../command/evidence-adapter"
 import { storeEvidenceWriter } from "../command/evidence-writer"
 import { ManagedExecutionEngine } from "../command/managed-execution"
-import { OperationContextDiagnostics, type ContextDiagnosticsSink } from "../context/diagnostics"
+import { type ContextDiagnosticsSink,OperationContextDiagnostics } from "../context/diagnostics"
 import { project } from "../context/projector"
 import { readProjectorSettings } from "../context/settings"
 import { diagnosticCategoryEnabled, diagnosticEvent, setDiagnosticStorageDirectory } from "../diagnostics"
@@ -125,7 +130,7 @@ import { abeEncodingInstructions, AbePolicy, AbeProfile, AbeProviderModelConfig,
 import { AccessStore } from "../tools/access-grants"
 import { currentAccessHostKey } from "../tools/access-host"
 import { createAccessPreflight } from "../tools/access-preflight"
-import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, FALLBACK_CONTEXT_TOKENS, TokenEstimator, usageForDisplay } from "../tools/budget"
+import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, DEFAULT_ESTIMATION_MARGIN_PERCENT, FALLBACK_CONTEXT_TOKENS, resolveEstimationMarginPercent, TokenEstimator, usageForDisplay } from "../tools/budget"
 import { formatCompactionDecision, formatContextLog, formatContextStats, formatCountedTokens, formatFullRequestTrace, formatInferencePerformance, formatOperationStatistics, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
 import { evidenceTools, storedResultAnswerer, withEvidenceTools } from "../tools/evidence"
 import { DEFAULT_MAX_STEPS, describeResultBudget, flattenToolHistory, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
@@ -137,8 +142,7 @@ import type { FingerprintCandidates } from "../tools/source-resolver"
 import { type TodoToolOptions, todoTools, todoWorkspaceTools } from "../tools/todos"
 import { toolInstructionCatalog } from "../tools/tool-instructions"
 import { WorkspaceView } from "../tools/view"
-import type { ToolResult } from "../tools/workspace"
-import { readFileSettings, ToolExtras, WorkspaceSearchProvider, WorkspaceTools, workspaceTools } from "../tools/workspace"
+import { hierarchicalToolsEnabled, type RootSettingsReader, type Tool, type ToolResult, readFileSettings, ToolExtras, WorkspaceSearchProvider, WorkspaceTools, workspaceTools } from "../tools/workspace"
 import { getLanguage } from "../utils"
 
 import { chatAccessApprover, pickAlwaysGrantsToRevoke } from "./access-approval"
@@ -147,7 +151,7 @@ import { ContextEntry, formatContextEntries } from "./context-files"
 import { type DeletionAuthorizationContext,DestructiveApprovalStore } from "./destructive-approvals"
 import { allIntentTasksComplete, classifyUnresolvedPlan, continuationContext, ExecutionReconciliationController, observationReference, unresolvedPlanMessage } from "./execution-reconciliation"
 import { ChatGeneration } from "./generation"
-import { GitApprovalStore } from "./git-approval-store"
+import { GIT_APPROVAL_KINDS, GitApprovalStore } from "./git-approval-store"
 import { McpHost } from "./mcp-host"
 import { OperationLifecycle } from "./operation-lifecycle"
 import { notifyApprovalRequired, notifyOperationTerminal, operationNotificationConfig,OperationNotifier } from "./operation-notifications"
@@ -211,6 +215,13 @@ const clampNumericSetting = (value: number | undefined, min: number, max: number
 {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback
   return Math.min(max, Math.max(min, Math.round(value)))
+}
+
+/** `moriarty`-section settings resolve against the root configuration; the extension's own
+ * `twinny` section never holds them. */
+const moriartySettings: RootSettingsReader =
+{
+  get: (key, fallback) => workspace.getConfiguration("").get<boolean>(key, fallback)
 }
 
 const normalizeText = (value: unknown): string => 
@@ -684,7 +695,8 @@ export class Chat extends Base
         })
         // The cumulative context report for this operation, however it ends: completed, failed, cancelled or paused.
         const diagnostics = this._contextDiagnostics
-        if (diagnostics !== undefined && diagnostics.operationId === operationId) {
+        if (diagnostics !== undefined && diagnostics.operationId === operationId)
+{
           diagnostics.finish(paused ? "paused" : outcome)
           if (this.contextStatsEnabled()) logger.info(formatOperationStatistics(diagnostics.statistics()))
         }
@@ -741,6 +753,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       // Build a minimal extras object that enables all native tools
       const extras: ToolExtras = {
         ...readFileSettings((key, fallback) => this.config.get(key, fallback)),
+        // The inventory reports the implementation the setting actually enables.
+        hierarchicalToolsEnabled: hierarchicalToolsEnabled(moriartySettings),
+        bootstrap: this.nativeBootstrapTool(),
         workspaceSearch: this._workspaceSearch,
         fingerprintIndex: fingerprintIndexOf(this._workspaceSearch),
         openFiles: () => workspace.textDocuments
@@ -909,6 +924,16 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
   public get replying(): boolean 
 {
     return this._generation.running || this._preparing
+  }
+
+  /**
+   * What the reply being written has accumulated so far: its streamed text and the tool
+   * steps it has taken. A reload persists this through the established save routine, so the
+   * activity gathered since the last user message survives the reload.
+   */
+  public replyActivity()
+  {
+    return { text: this._generation.streaming, steps: this._steps.steps }
   }
 
   /**
@@ -2274,6 +2299,15 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     return capacity
   }
 
+  /** The configured estimation safety margin as a whole percent, warned when the value is not structurally valid. */
+  private estimationMarginPercent(): number
+  {
+    const read = resolveEstimationMarginPercent(this.config.get<unknown>("chatContextEstimationMarginPercent", DEFAULT_ESTIMATION_MARGIN_PERCENT))
+    if (read.problem !== undefined) logger.warn(`[Context] ${read.problem}`)
+    return read.percent
+  }
+
+  /** Each model request's estimate becomes the live usage until the server reports its own count. */
   private observeContext(provider: TwinnyProvider, conversationId: string | undefined, entry: ContextDiagnostics)
   {
     this.logContext(provider, entry)
@@ -2385,10 +2419,35 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
         minToolArgumentRepeatedUnits: this.config.get<number>("repetition.minToolArgumentRepeatedUnits", 10),
         minWordRepetitions: this.config.get<number>("repetition.minWordRepetitions", 12),
         minRepeatedChars: this.config.get<number>("repetition.minRepeatedChars", 40),
-        maxRecoveryAttempts: this.config.get<number>("repetition.maxRecoveryAttempts", 2)
-      }),
-      onRepetition: (report) => 
+        maxRecoveryAttempts: this.config.get<number>("repetition.maxRecoveryAttempts", 2),
+        fuzzyEnabled: this.config.get<boolean>("repetition.fuzzyEnabled", true),
+        discourseEnabled: this.config.get<boolean>("repetition.discourseEnabled", true),
+        compressionEnabled: this.config.get<boolean>("repetition.compressionEnabled", false),
+        sensitivity: this.config.get<"low" | "medium" | "high">("repetition.sensitivity", "medium"),
+        fuzzySimilarityThreshold: this.config.get<number>("repetition.fuzzySimilarityThreshold", 0.75),
+        minFuzzyOccurrences: workspace.getConfiguration("moriarty").get<number>("repetition.minFuzzyOccurrences", 10),
+        minDiscourseOccurrences: this.config.get<number>("repetition.minDiscourseOccurrences", 3),
+        recoveryInstruction: this.config.get<string>("repetition.recoveryInstruction", "Stop thinking about it and just do it already!"),
+        automaticRecoveryEnabled: this.config.get<boolean>("repetition.automaticRecoveryEnabled", true),
+        recoveryReasoningBudgetTokens: this.config.get<number>("repetition.recoveryReasoningBudgetTokens", 0) || undefined,
+        recoveryTemperature: (() =>
 {
+          const value = this.config.get<number>("repetition.recoveryTemperature", -1)
+          return value >= 0 ? value : undefined
+        })(),
+        recoveryPresencePenalty: (() =>
+{
+          const value = this.config.get<number>("repetition.recoveryPresencePenalty", -999)
+          return value >= -2 && value <= 2 ? value : undefined
+        })()
+      }),
+      onRepetition: (report) =>
+      {
+        if (!report.recovered)
+        {
+          const operationId = this._lifecycle.contextOperationId ?? this._lifecycle.operationId
+          if (operationId) this._interrupted = operationId
+        }
         logger.warn(
           `Repetition ${report.recovered ? "recovered" : "reported"} · attempt ${report.attempt} of ${report.maxAttempts} · ${report.detection?.channel ?? "generated output"} ${report.detection?.pattern ?? "pattern"} ×${report.detection?.repetitions ?? 0} · ${report.metrics?.unitsCompared ?? 0} incremental comparisons over a ${report.metrics?.windowChars ?? 0}-character window`
         )
@@ -2744,8 +2803,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
   private approveGitRequest(request: GitOperationRequest): Promise<boolean> 
 {
     const kind = request.kind
-    if ((kind === "push" || kind === "commit" || kind === "prepare_commit" || kind === "create_branch" || kind === "switch_branch") &&
-      this._gitApprovals.allows(kind, request.absolute)) 
+    if (GIT_APPROVAL_KINDS.includes(kind) && this._gitApprovals.allows(kind, request.absolute))
 {
       return Promise.resolve(true)
     }
@@ -3572,6 +3630,68 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
   }
 
   /**
+   * Created once per window so Moriarty-issued browser tab ids stay stable across
+   * turns of this conversation's host session.
+   */
+  private _browserAdapter?: NativeBrowserAdapter
+  /**
+   * The native integrated browser tool for this window, when the host exposes a
+   * browser capability. Capability-probed at construction; absent when nothing is
+   * exposed, so the tool is not offered and no message may recommend it. Mutations
+   * (open, refresh, close) go through the chat's approval steps; reads need none.
+   */
+  private nativeBrowserTool(): Tool | undefined
+  {
+    try
+    {
+      const host = vscodeBrowserHost()
+      if (!hostHasBrowserCapability(host))
+      {
+        logger.debug("[Browser] no native browser capability on this host; the browser tool is not offered")
+        return undefined
+      }
+      // The configured fallback scaling factor is read per input call, so a settings change takes
+      // effect without rebuilding the adapter for this window. It uses conventional display-scaling
+      // semantics: image pixels per CSS pixel, so Moriarty divides image coordinates by it.
+      this._browserAdapter ??= new NativeBrowserAdapter(host, {
+        coordinateScaleFactor: () => workspace.getConfiguration("moriarty").get<number>("browser.coordinateScaleFactor", 0)
+      })
+      return browserTool(this._browserAdapter, {
+        approve: (detail) => this._steps.approve(detail, "change")
+      })
+    }
+    catch (error)
+    {
+      logger.debug(`[Browser] capability probe failed: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
+  }
+  /**
+   * The Bootstrap extension-lifecycle tool for this window, when
+   * `moriarty.bootstrap.enabled` is on and the host holds the runtime. Absent otherwise,
+ * so the tool is not offered and no message may recommend it. The availability setting is the
+ * operator's opt-in and authorizes every Bootstrap operation, so installation, arming and
+ * reloading run without a per-operation approval prompt.
+   */
+  private nativeBootstrapTool(): Tool | undefined
+  {
+    if (!bootstrapEnabled({ get: (section, key, fallback) => workspace.getConfiguration(section).get<boolean>(key, fallback) }))
+    {
+      logger.debug(`[Bootstrap] ${BOOTSTRAP_ENABLED_SETTING}=false; the bootstrap tool is not offered`)
+      return undefined
+    }
+    const runtime = getBootstrapRuntime()
+    if (!runtime)
+    {
+      logger.debug("[Bootstrap] no bootstrap runtime for this host; the bootstrap tool is not offered")
+      return undefined
+    }
+    return bootstrapTool(runtime, {
+      conversationId: () => this._activeConversationId,
+      operationId: () => this._lifecycle.operationId,
+    })
+  }
+  /**
    * The provider's client with the workspace's tools: reading and
    * searching (by meaning too, when there is an index), what the language
    * servers know, editing files and running commands, each as the
@@ -3605,7 +3725,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     const team = currentTeamPolicy()?.agent
     const managedConfig = await this._managedCommandConfig()
     const managed = workspaceTools(managedView, [], {
-      hierarchicalToolsEnabled: this.config.get<boolean>("moriarty.hierarchicalToolsEnabled", false),
+      hierarchicalToolsEnabled: hierarchicalToolsEnabled(moriartySettings),
       commands: team?.commands === "off"
         ? undefined
         : managedTerminalCommands(
@@ -3734,6 +3854,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       },
       contextDiagnostics: contextDiagnosticsSink,
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
+      estimationMarginPercent: this.estimationMarginPercent(),
       project: projectorFunction,
       projectionFacts,
       steering: () => this.takeSteering(),
@@ -3918,7 +4039,9 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
     let available = workspaceTools(view, [], {
       /* Stage 7: the git tool's stores and the host-derived policy for this conversation, on the same tool name and the same approval path as every other call. */
       gitOptions: this.gitOptionsFor(),
-      hierarchicalToolsEnabled: this.config.get<boolean>("moriarty.hierarchicalToolsEnabled", false),
+      hierarchicalToolsEnabled: hierarchicalToolsEnabled(moriartySettings),
+      browser: this.nativeBrowserTool(),
+      bootstrap: this.nativeBootstrapTool(),
       gitCallDecision: () => this.gitCallDecision(),
       fingerprintIndex: fingerprintIndexOf(this._workspaceSearch),
       openFiles: () => workspace.textDocuments
@@ -4127,6 +4250,7 @@ this._bridge.handle(EVENT_NAME.twinnyToolInventory, async () =>
       },
       contextDiagnostics: contextDiagnosticsSinkTools,
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
+      estimationMarginPercent: this.estimationMarginPercent(),
       project: projectorFunctionTools,
       projectionFacts: reader ? (ids: readonly string[]) => reader.projectionFacts(ids) : undefined,
       model: provider.modelName,

@@ -30,6 +30,8 @@ import { formatMs, logger } from "./common/logger"
 import type { EntireChatAction } from "./common/messaging/protocol"
 import { getLineBreakCount } from "./common/text"
 import { ContextItem, SelectionContextItem } from "./common/types"
+import { BootstrapService, getBootstrapRuntime, setBootstrapRuntime } from "./extension/bootstrap/service"
+import { getActiveConversationHistory } from "./extension/chat/conversation-history"
 import { ChatGPTPlanSession } from "./extension/chatgpt-plan/session"
 import { FileInteractionCache } from "./extension/completion/file-interaction"
 import { CompletionProvider } from "./extension/completion/provider"
@@ -283,6 +285,25 @@ async function activateInner(context: ExtensionContext)
     }
   })
   context.subscriptions.push(widgetZeroJournal)
+
+  // Bootstrap: the extension-lifecycle runtime for this host. The running hash is
+  // computed once here, at activation, and retained for the lifetime of the host.
+  setBootstrapRuntime(new BootstrapService({
+    extensionPath: context.extensionPath,
+    extensionId: context.extension.id,
+    state: {
+      get: <T>(key: string): T | undefined => context.globalState.get<T>(key),
+      update: async (key: string, value: unknown): Promise<void> => { await context.globalState.update(key, value) }
+    },
+    // The editor registers `workbench.extensions.installExtension`, which accepts an
+    // extension id or a VSIX Uri; `extensions.installVSIX` is not a command in this host.
+    installVsix: async (pathname) => { await commands.executeCommand("workbench.extensions.installExtension", vscode.Uri.file(pathname)) },
+    reloadWindow: async () => { await commands.executeCommand("workbench.action.reloadWindow") },
+    // The accumulated conversation is persisted through the established save routine before
+    // the reload command runs, so activity gathered since the last user message survives the reload.
+    persistBeforeReload: async () => { await getActiveConversationHistory()?.persistBeforeReload() }
+  }))
+  void getBootstrapRuntime()?.runningHash.catch((error) => logger.warn(`Bootstrap running hash failed: ${messageOf(error)}`))
   void migrateIntentSettings().catch((error) => logger.warn("Intent settings migration failed: " + messageOf(error)))
   const store = new ProviderStore(context)
   try 

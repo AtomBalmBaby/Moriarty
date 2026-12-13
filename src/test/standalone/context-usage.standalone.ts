@@ -2538,7 +2538,6 @@ test("projection diagnostics reach the log and the display counters with actual 
     remainingTokens: 0,
     utilizationPercent: 66.4,
     threshold: 2668,
-    thresholdUtilizationPercent: 102.1,
     projection: {
       enabled: true,
       thresholdPercent: 80,
@@ -2561,7 +2560,7 @@ test("projection diagnostics reach the log and the display counters with actual 
   }
   const line = formatContextLog("test-model", entry)
   assert.ok(line.includes("stale=2 valid=1 favourites_compacted=0"), line)
-  assert.ok(line.includes("projected threshold at 80% of the planning budget (2,134 tokens, stopping at 1,997)"), line)
+  assert.ok(line.includes("projected threshold at 80% of the context capacity (2,134 tokens, stopping at 1,997)"), line)
   assert.ok(line.includes("0 left"), "the room left is reported as zero when the request is over the threshold, never negative")
   assert.match(line, /exhausted=true/, "and the overflow itself is still reported alongside utilization")
   const shown = usageForDisplay(entry)

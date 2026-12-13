@@ -35,6 +35,7 @@ import {
 } from "../chat/reasoning-interruption"
 import type { CompactionTrigger, ContextDiagnosticsSink } from "../context/diagnostics"
 import type { ProjectedSegment, ProjectionResult, ProjectorSettings } from "../context/projector"
+import { resolveCompactionStrategy, targetPercentFor } from "../context/strategies"
 import { diagnosticEvent } from "../diagnostics"
 import {
   ChatChunk,
@@ -54,6 +55,7 @@ import {
   isStrataRecoveryError,
   type RepetitionConfig,
   type RepetitionDetected,
+  RepetitionRecoverySuspended,
   type RepetitionReport,
 } from "../inference"
 import { hostedTakesTools } from "../inference/adapters/fluency"
@@ -92,6 +94,8 @@ import { ToolResult, WorkspaceTools } from "./workspace"
 export const DEFAULT_MAX_STEPS = DEFAULT_AGENT_STEPS
 /** Calls run from one native reply; a model that fans out wider is told which were left. */
 const MAX_CALLS_PER_REPLY = 8
+/** Image parts one tool result may carry into the conversation; overflow is named, never sent. */
+const MAX_TOOL_IMAGES_PER_RESULT = 4
 /** A result keeps at least this much of its output, whatever comes ahead of it. */
 const MIN_RESULT_CHARS = 1000
 /** The least of a fresh result kept when the context is tight; less is left out, with a notice saying so. */
@@ -133,9 +137,17 @@ export interface GenerationLimits {
    * from the reasoning budget; 0 keeps the server's own limit.
    */
   maxOutputTokens: number
+  /**
+   * True when the answer allowance is the operator's own explicit figure — a positive
+   * whole number the setting asked for — rather than Auto or a default. An explicit
+   * reservation is respected up to the room beside the smallest usable prompt and the
+   * provider's stated output allowance; only an automatic reservation is held to the
+   * sensible share of the window.
+   */
+  outputAllowanceExplicit?: boolean
 }
 
-export const NO_GENERATION_LIMITS: GenerationLimits = { maxDurationSeconds: 0, noProgressSeconds: 0, maxOutputTokens: 0 }
+export const NO_GENERATION_LIMITS: GenerationLimits = { maxDurationSeconds: 0, noProgressSeconds: 0, maxOutputTokens: 0, outputAllowanceExplicit: false }
 
 /** Defaults for the `twinny.chatInference*` settings, in whole seconds and tokens. */
 export const GENERATION_LIMIT_DEFAULTS = { durationSeconds: 900, noProgressSeconds: 300, outputTokens: DEFAULT_OUTPUT_ALLOWANCE_TOKENS }
@@ -155,14 +167,19 @@ const wholeSetting = (value: number, fallback: number) =>
 export const generationLimitsFrom = (
   settings: { durationSeconds: number; noProgressSeconds: number; outputTokens: unknown },
   reasoningBudgetTokens?: number
-): GenerationLimits => ({
-  maxDurationSeconds: wholeSetting(settings.durationSeconds, GENERATION_LIMIT_DEFAULTS.durationSeconds),
-  noProgressSeconds: wholeSetting(settings.noProgressSeconds, GENERATION_LIMIT_DEFAULTS.noProgressSeconds),
-  maxOutputTokens: resolveOutputAllowance(
-    parseOutputAllowance(settings.outputTokens),
-    positiveTokens(reasoningBudgetTokens)
-  )
-})
+): GenerationLimits => 
+{
+  const parsed = parseOutputAllowance(settings.outputTokens)
+  return {
+    maxDurationSeconds: wholeSetting(settings.durationSeconds, GENERATION_LIMIT_DEFAULTS.durationSeconds),
+    noProgressSeconds: wholeSetting(settings.noProgressSeconds, GENERATION_LIMIT_DEFAULTS.noProgressSeconds),
+    maxOutputTokens: resolveOutputAllowance(parsed, positiveTokens(reasoningBudgetTokens)),
+    // The setting's own answer travels beside the figure: a positive whole number is the
+    // operator's explicit reservation; Auto and `0` are automatic calculations. The planner
+    // holds an explicit figure only to genuine limitations, an automatic one to its share.
+    outputAllowanceExplicit: typeof parsed === "number" && parsed > 0
+  }
+}
 
 /** Tracks one request against its limits. The clock is injected, so the limits test without waiting. */
 export class GenerationMonitor 
@@ -438,12 +455,21 @@ export interface ToolLoopOptions {
      project?(segments: ProjectedSegment[], settings: ProjectorSettings, context: { plan: ContextPlan; estimator: TokenEstimator; overheadChars: number; registeredTools?: readonly string[] }): ProjectionResult
   /** The settings `project` is called with. The host reads them; nothing here decides them. */
   projectorSettings?: ProjectorSettings | (() => ProjectorSettings)
+  /** The configured estimation safety margin, as a whole percent of the context capacity; the documented default when absent. */
+  estimationMarginPercent?: number
   /** Typed context diagnostics sink for this operation. Records are counts and durations only; they never carry prompt content and never feed the model's context. */
   contextDiagnostics?: ContextDiagnosticsSink
   /** The boundary's measured facts for a result this request carries, read at planning time; never assumed when absent. */
   projectionFacts?(observationIds: readonly string[]): Promise<Map<string, EvidenceProjectionFacts>> | Map<string, EvidenceProjectionFacts>
   /** The tools actually registered for this reply, so a message can name only one of them. */
   registeredTools?: readonly string[]
+  /**
+   * Stage 3: whether tool-produced image evidence is delivered to the model as image
+   * parts beside its result. Default true; a host that knows the configured model has
+   * no vision capability sets false, and the result text then says the image was
+   * captured but not delivered. Images never enter the textual context as base64 either way.
+   */
+  deliverToolImages?: boolean
   /** Wait before re-sending a provider call that failed; tests shorten it. */
   providerRetryDelayMs?: number
   /** Forces an existing context projection to compact immediately, for `/compact` or exhaustion recovery. */
@@ -1000,6 +1026,9 @@ class ToolLoop
     this._turn = []
 
     let repetitionRecoveryAttempts = 0
+    let repetitionInstructionAdded = false
+    let recoveryTemperature: number | undefined
+    const normalReasoningBudget = this._reasoningBudget
     // Set once a tool's result says to answer now (an edit waits for review).
     let settled = false
     let requestSequence = 0
@@ -1226,6 +1255,7 @@ class ToolLoop
             messages: sent,
             ...(this._effort ? { reasoningEffort: this._effort } : {}),
             ...(this._reasoningBudget ? { reasoningBudgetTokens: this._reasoningBudget } : {}),
+            ...(recoveryTemperature !== undefined ? { temperature: recoveryTemperature } : {}),
             ...(maxOutputTokens ? { maxTokens: maxOutputTokens } : {}),
             ...(tools ? { tools } : {}),
             ...(interruptionContinuation && preservedPrefixMessages
@@ -1523,20 +1553,24 @@ class ToolLoop
             continue
           }
         }
-        if (isRepetition(error)) 
+        if (isRepetition(error))
 {
           repetitionRecoveryAttempts++
           const config = this._options.repetition?.() ?? DEFAULT_REPETITION_CONFIG
           const detected = (error as InferenceError).cause as RepetitionDetected | undefined
-          const recovered = repetitionRecoveryAttempts <= config.maxRecoveryAttempts && !outer?.aborted
+          const recovered = config.automaticRecoveryEnabled !== false && repetitionRecoveryAttempts <= config.maxRecoveryAttempts && !outer?.aborted
           const report: RepetitionReport = {
             detection: detected?.detection,
             metrics: detected?.metrics,
+            quarantine: detected?.quarantine,
+            recoveryInstruction: config.recoveryInstruction,
+            temporaryAdjustments: {
+              ...(config.recoveryReasoningBudgetTokens !== undefined ? { reasoningBudgetTokens: config.recoveryReasoningBudgetTokens } : {}),
+              ...(config.recoveryTemperature !== undefined ? { temperature: config.recoveryTemperature } : {})
+            },
             attempt: repetitionRecoveryAttempts,
             maxAttempts: config.maxRecoveryAttempts,
             recovered,
-            // What had already been shown, reasoned or called before the
-            // stream turned pathological: the call that triggered it is never run.
             dispatchedBeforeDetection: reply.toolCalls?.length ?? 0,
             incompleteCallSkipped: detected?.detection.channel === "tool-arguments"
           }
@@ -1546,8 +1580,12 @@ class ToolLoop
             requestId,
             step: step + 1,
             provider: this._options.provider
-          }, report)
-          if (recovered) 
+          }, {
+            ...report,
+            quarantineChars: detected?.quarantine?.originalChars ?? 0,
+            estimatedQuarantineTokens: detected?.quarantine?.estimatedTokens ?? 0
+          })
+          if (recovered)
           {
             inferenceEvent("tool_loop.retry_decision", {
               operation_id: operationId,
@@ -1556,16 +1594,26 @@ class ToolLoop
               reason: "repetition-detected",
               attempt: repetitionRecoveryAttempts,
               max_attempts: config.maxRecoveryAttempts,
-              next_action: "bounded-recovery-without-dispatching-incomplete-call"
+              next_action: "sanitized-recovery-without-dispatching-incomplete-call"
             }, "warn")
-            this._options.onFallback?.("Inference repetition detected; retrying without the pathological output", "repetition")
-            this.keep({ role: "user", content: "Recovery instruction: the previous model continuation was cancelled because it became pathologically repetitive. Produce a concise, original continuation. Do not repeat or reproduce any repeated phrase or tool argument from the cancelled continuation." })
+            this._options.onFallback?.("Inference repetition detected; retrying the same operation with quarantined reasoning excluded", "repetition")
+            const prefix = detected?.quarantine?.validPrefix?.trim()
+            if (prefix) this.keep({ role: "assistant", content: "", reasoning: prefix, reasoning_content: prefix } as ChatMessage)
+            if (!repetitionInstructionAdded)
+            {
+              this.keep({ role: "user", content: config.recoveryInstruction })
+              repetitionInstructionAdded = true
+            }
+            if (config.recoveryReasoningBudgetTokens !== undefined) this._reasoningBudget = config.recoveryReasoningBudgetTokens
+            if (config.recoveryTemperature !== undefined) recoveryTemperature = config.recoveryTemperature
             step--
             continue
           }
-          tracker.providerError(error instanceof Error ? error.message : String(error))
-          emitProgress()
-          throw error
+          const prefix = detected?.quarantine?.validPrefix?.trim()
+          if (prefix) this.keep({ role: "assistant", content: "", reasoning: prefix, reasoning_content: prefix } as ChatMessage)
+          this._reasoningBudget = normalReasoningBudget
+          recoveryTemperature = undefined
+          throw new RepetitionRecoverySuspended(operationId)
         }
         if (isContextExhaustionError(error) && contextExhaustionAttempts < 2 && !outer?.aborted)
         {
@@ -1691,10 +1739,10 @@ class ToolLoop
         ...(completionTokens === undefined ? {} : { outputTokens: completionTokens }),
         totalMs,
         ...(prefillMs === undefined ? {} : { generationMs: Math.max(0, totalMs - prefillMs) }),
-        ...(this._plan && this._plan.limit > 0
+        ...(this._plan && this._plan.window > 0
           ? {
-              budgetUtilizationPercent: Math.round((this._estimator.tokens(promptChars) / this._plan.limit) * 1000) / 10,
-              planningBudget: this._plan.limit
+              capacityUtilizationPercent: Math.round((this._estimator.tokens(promptChars) / this._plan.window) * 1000) / 10,
+              capacityTokens: this._plan.window
             }
           : {})
       })
@@ -1891,8 +1939,14 @@ class ToolLoop
           }
           this._answered.set(failureKey, { summary: ran.summary })
         }
- else if (!ran.failed) 
+        else if (!ran.failed)
 {
+          if (!repeated && !stored)
+{
+            repetitionRecoveryAttempts = 0
+            this._reasoningBudget = normalReasoningBudget
+            recoveryTemperature = undefined
+          }
           this._lastFailedCall = undefined
           this._repeats = 0
         }
@@ -2210,13 +2264,28 @@ class ToolLoop
         : capacity?.outputTokens && capacity.outputTokens > 0
           ? capacity.outputTokens
           : 0
+    const projectorSettings = typeof this._options.projectorSettings === "function" ? this._options.projectorSettings() : this._options.projectorSettings
+    // The selected strategy resolves its trigger and target as percents of the capacity itself, so the
+    // planner computes them against `window` and a configured percent never means a reduced budget's percent.
+    const strategy = projectorSettings !== undefined ? resolveCompactionStrategy(projectorSettings.strategy) : undefined
+    const marginPercent = this._options.estimationMarginPercent
     this._plan = capacity
       ? planContext(
           capacity.tokens,
           this._options.maxResultChars,
           outputCap,
           this._estimator.charsPerToken,
-          this._reasoningBudget ?? 0
+          this._reasoningBudget ?? 0,
+          {
+            marginShare: marginPercent === undefined ? undefined : marginPercent / 100,
+            thresholdPercent: projectorSettings?.thresholdPercent,
+            targetPercent: projectorSettings !== undefined && strategy !== undefined ? targetPercentFor(strategy, projectorSettings) : undefined,
+            // The setting's own answer travels to the planner: an explicit reservation is held
+            // only to the room beside the smallest usable prompt and the provider's stated
+            // allowance; an automatic one to its sensible share of the window.
+            outputAllowanceExplicit: limits.outputAllowanceExplicit === true && limits.maxOutputTokens > 0,
+            providerOutputTokens: capacity.outputTokens !== undefined && capacity.outputTokens > 0 ? capacity.outputTokens : undefined
+          }
         )
       : undefined
     const plan = this._plan
@@ -2227,7 +2296,6 @@ class ToolLoop
     const newest = this._results.length ? this._results[this._results.length - 1].step : 0
     const before = new Map<ResultSlot, number>(this._results.map((slot) => [slot, sizeOf(slot)]))
     const changed = new Map<ResultSlot, ResultBudget["reason"]>()
-    const projectorSettings = typeof this._options.projectorSettings === "function" ? this._options.projectorSettings() : this._options.projectorSettings
     // What the boundary and the store decided for each result this request carries, read at planning time.
     const facts = projectorSettings !== undefined && this._options.projectionFacts !== undefined
       ? await this.projectionFacts()
@@ -2312,6 +2380,14 @@ class ToolLoop
       plan.reservation.cannotFit
         ? `${OUTPUT_TOKENS_SETTING} asks ${plan.configuredOutputTokens} tokens for the reply, and ${plan.effectiveOutputTokens} is what fits beside a ${plan.admissionLimit}-token prompt budget${plan.reasoningTokens ? ` that a ${plan.reasoningTokens}-token reasoning budget leaves` : ""}. That is a reservation, not context in use.`
         : undefined,
+      plan.reservation.explicit === true
+        && capacity.outputTokens !== undefined && capacity.outputTokens > 0
+        && plan.configuredOutputTokens > capacity.outputTokens
+        ? `${OUTPUT_TOKENS_SETTING} asks ${plan.configuredOutputTokens} tokens for the reply, but the provider states a ${capacity.outputTokens}-token maximum output allowance; the reservation is held to that verified limit`
+        : undefined,
+      plan.threshold > plan.admissionLimit && !plan.refused
+        ? `the configured trigger of ${plan.threshold} tokens sits above the ${plan.admissionLimit}-token admission boundary the configured margin and reservations leave; requests above the boundary are trimmed or held before the trigger acts`
+        : undefined,
       exhausted ? "still over budget after trimming" : undefined
     ].filter((reason): reason is string => reason !== undefined)
     // One normal context record per inference request. Forced compactions (provider exhaustion, context-driven
@@ -2326,7 +2402,10 @@ class ToolLoop
         assumed: capacity.assumed,
         basis: capacity.basis,
         advertised: capacity.advertised,
-        slots: capacity.slots
+        slots: capacity.slots,
+        ...(capacity.totalTokens === undefined ? {} : { totalTokens: capacity.totalTokens }),
+        ...(capacity.promptTokens === undefined ? {} : { promptTokens: capacity.promptTokens }),
+        ...(capacity.outputTokens === undefined ? {} : { outputTokens: capacity.outputTokens })
       },
       reserved: plan.reserved,
       reasoningTokens: plan.reasoningTokens,
@@ -2336,10 +2415,8 @@ class ToolLoop
       remainingTokens: plan.refused ? 0 : Math.max(0, plan.admissionLimit - used),
       utilizationPercent: Math.round((used / capacity.tokens) * 1000) / 10,
       threshold: plan.threshold,
-      thresholdUtilizationPercent: plan.threshold ? Math.round((used / plan.threshold) * 1000) / 10 : 0,
       // The admission boundary is a capacity figure, reported apart from the planning budget and the policy trigger.
       admissionLimitTokens: plan.admissionLimit,
-      admissionUtilizationPercent: plan.admissionLimit ? Math.round((used / plan.admissionLimit) * 1000) / 10 : 0,
       projection: projection === undefined ? undefined : {
         enabled: projectorSettings?.enabled ?? false,
         thresholdPercent: projectorSettings?.thresholdPercent ?? 0,
@@ -2352,6 +2429,8 @@ class ToolLoop
         reason: projection.reason,
         strategy: projection.strategy,
         targetPercent: projection.targetPercent,
+        targetAchieved: projection.targetAchieved,
+        ...(projection.shortfallReason === undefined ? {} : { shortfallReason: projection.shortfallReason })
       },
       fresh: { total: freshSlots.length, retained: freshSlots.length - omitted, cut, omitted },
       removed: { olderResults, freshResults },
@@ -2359,7 +2438,8 @@ class ToolLoop
       exhausted,
       configuredOutputTokens: plan.configuredOutputTokens,
       effectiveOutputTokens: plan.effectiveOutputTokens,
-      outputCapped: plan.outputCapped
+      outputCapped: plan.outputCapped,
+      outputAllowanceExplicit: plan.reservation.explicit === true
     })
     // A compaction actually happened when the projection replaced bodies or the hard-capacity path removed some.
     const projectionCounts = projection === undefined ? 0 : projection.removedStale + projection.removedValid + projection.compactedFavourites
@@ -2389,9 +2469,11 @@ class ToolLoop
     {
       return `Context admission refused: ${plan.refused}`
     }
-    if (used > plan.limit)
+    if (used > plan.admissionLimit)
     {
-      return `Context admission refused: the rebuilt request is estimated at ${used} prompt tokens, above the effective ${plan.limit}-token prompt capacity. Existing evidence remains retrievable with the evidence lookup mechanism.`
+      // The actual capacity limitation, with every configured reservation named: what the capacity
+      // holds, what the operator reserved, and what is left for the prompt.
+      return `Context admission refused: the rebuilt request is estimated at ${used} prompt tokens. The ${capacity.tokens}-token context capacity holds back ${plan.reserved} reserved tokens${plan.margin > 0 ? ` and a ${plan.margin}-token estimation margin` : ""}, leaving ${plan.admissionLimit} for the prompt. Existing evidence remains retrievable with the evidence lookup mechanism.`
     }
     return undefined
   }
@@ -2636,6 +2718,30 @@ class ToolLoop
   }
 
 
+  /**
+   * Tool-produced image evidence beside the result it came from: image parts in the
+   * model's request, labelled as tool-produced so they are never misattributed to the
+   * user, and never base64 text in the textual context. Bounded per result; overflow
+   * is named in the note rather than sent.
+   */
+  private deliverToolImages(result: ToolResult, toolName: string, invocationId: string): void
+  {
+    const images = result.images ?? []
+    if (!images.length) return
+    const carried = images.slice(0, MAX_TOOL_IMAGES_PER_RESULT)
+    const overflow = images.length - carried.length
+    const note = `Image evidence from ${toolName} (${invocationId}): ${carried.map((image) => `${image.description ?? image.mimeType} · ${image.byteLength} bytes`).join("; ")}${overflow > 0 ? `; ${overflow} further image(s) not delivered` : ""}. Tool-produced, not user-attached.`
+    if (this._options.deliverToolImages === false)
+    {
+      this.keep({ role: USER, content: `${note} Captured but not delivered: this request is configured without image delivery to the model.` })
+      return
+    }
+    const parts: Array<Record<string, unknown>> = [
+      { type: "text", text: note },
+      ...carried.map((image) => ({ type: "image_url", image_url: { url: image.data } }))
+    ]
+    this.keep({ role: USER, content: parts } as unknown as ChatMessage)
+  }
   /** The calls made and what they returned, cut to a size worth carrying into the next turn. */
   private notes(): string | undefined 
 {
@@ -2749,10 +2855,11 @@ class ToolLoop
       }
       if (reasoning) assistant.reasoning = reasoning
       this.keep(assistant)
-      calls.forEach(({ raw }, i) => 
-{
+      calls.forEach(({ raw }, i) =>
+      {
         slots.push(slot(raw!.name, results[i].preface, `${step}.${i}`, results[i]))
         this.keep({ role: "tool", tool_call_id: raw!.id, content: results[i].output } as ChatMessage)
+        this.deliverToolImages(results[i], raw!.name, `${step}.${i}`)
       })
       this._results.push(...slots)
       return slots
@@ -2763,6 +2870,7 @@ class ToolLoop
     slots.push(slot(name, results[0].preface, `${step}.0`, results[0]))
     this._results.push(...slots)
     this.keep({ role: USER, content: toolResultMessage(name, results[0].output) })
+    this.deliverToolImages(results[0], name, `${step}.0`)
     return slots
   }
 }

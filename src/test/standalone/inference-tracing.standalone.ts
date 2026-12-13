@@ -82,34 +82,34 @@ test("guard records a successful logical request without logging private prompt 
   assert.equal(records.join("\n").includes("private prompt"), false)
 })
 
-test("guard cancels chat repetition as repetition-detected and emits a failed terminal state", async () => 
+test("guard interrupts chat repetition internally and emits interrupted instead of failed", async () =>
 {
   let aborted = false
   const provider: InferenceProvider = {
     id: "repetition-provider",
     capabilities: () => ["chat"],
     chat: (_request, options) =>
-      (async function* () 
-{
-        options?.signal?.addEventListener("abort", () => 
-{
- aborted = true 
-}, { once: true })
+      (async function* ()
+      {
+        options?.signal?.addEventListener("abort", () =>
+        {
+          aborted = true
+        }, { once: true })
         for (let i = 0; i < 20; i++) yield { content: "b1" }
       })()
   }
   const client = guard(provider)
-  const { result, records } = await captureInferenceLogs(async () => 
-{
-    try 
-{
+  const { result, records } = await captureInferenceLogs(async () =>
+  {
+    try
+    {
       await collect(client.chat(ask(), {
         trace: { operationId: "operation-repetition", requestId: "request-repetition", operationKind: "tool_loop", toolLoopStep: 1 }
       }))
       return undefined
     }
- catch (error) 
-{
+    catch (error)
+    {
       return error
     }
   })
@@ -118,7 +118,8 @@ test("guard cancels chat repetition as repetition-detected and emits a failed te
   assert.equal(aborted, true)
   const lifecycle = events(records)
   assert.ok(lifecycle.some((event) => event.event === "request.repetition_detected"))
-  assert.ok(lifecycle.some((event) => event.event === "request.terminal" && event.state === "failed"))
+  assert.ok(lifecycle.some((event) => event.event === "request.terminal" && event.state === "interrupted"))
+  assert.equal(lifecycle.some((event) => event.event === "request.terminal" && event.state === "failed"), false)
 })
 
 test("tool loop requests share one operation and preserve parent, step, and maximum", async () => 

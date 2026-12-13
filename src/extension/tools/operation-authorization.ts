@@ -15,6 +15,7 @@
  */
 import path from "path"
 
+import { moriartyHierarchy } from "../hierarchical/registry"
 import { canonicalPath } from "./access-grants"
 import { tidyGitPath } from "./helpers"
 
@@ -32,7 +33,12 @@ export interface GitCommitRequest { kind: "commit"; absolute: string; operationI
 export interface GitPushRequest { kind: "push"; absolute: string; operationId?: string; remote: string; branch: string; force: false }
 export interface GitCreateBranchRequest { kind: "create_branch"; absolute: string; branch: string }
 export interface GitSwitchBranchRequest { kind: "switch_branch"; absolute: string; branch: string }
-export type GitOperationRequest = GitPrepareRequest | GitCommitRequest | GitPushRequest | GitCreateBranchRequest | GitSwitchBranchRequest
+/** The merge requests, in the same lifecycle. A merge is keyed by the branch it names; a continuation and an
+ *  abort act on the repository they act on and name no branch of their own, so none is guessed here. */
+export interface GitMergeRequest { kind: "merge"; absolute: string; branch: string }
+export interface GitMergeContinueRequest { kind: "merge_continue"; absolute: string }
+export interface GitMergeAbortRequest { kind: "merge_abort"; absolute: string }
+export type GitOperationRequest = GitPrepareRequest | GitCommitRequest | GitPushRequest | GitCreateBranchRequest | GitSwitchBranchRequest | GitMergeRequest | GitMergeContinueRequest | GitMergeAbortRequest
 
 /** What the host decided for one call before it runs - from the settings and the task restriction, never from what a model wrote. `publishes` is what an ordinary commit request does; `git/policy.ts` derives it. */
 export interface GitHostCallDecision {
@@ -59,25 +65,50 @@ export const requestsFromTargets = (targets: readonly RequestedTarget[]): Author
   return requests
 }
 
+/** The typed operation and the arguments one `git` call names, whether it was sent as a typed operation or as a
+ *  hierarchical expression. Both spellings are one call, so both name the same requests. */
+export const gitCallShape = (args: Record<string, unknown>): { operation: string; arguments: Record<string, unknown> } | undefined => 
+{
+  const operation = typeof args.operation === "string" ? args.operation.trim() : ""
+  if (operation) return { operation, arguments: args }
+  const expression = typeof args.expression === "string" ? args.expression.trim() : ""
+  if (!expression) return undefined
+  const invocation = moriartyHierarchy.parseExpression(expression)
+  return invocation && invocation.namespace === "git" ? { operation: invocation.method, arguments: invocation.arguments } : undefined
+}
+
 /** The requests one `git` call names for itself, from the arguments as they were sent. A read names none. When the host decided that an ordinary commit request also publishes, the send is approved as its own request of the same call, so a grant taken for the commit alone never carries it. */
 export const gitRequestsForCall = (args: Record<string, unknown>, absolute: string, decision?: GitHostCallDecision): GitOperationRequest[] => 
 {
-  const operation = typeof args.operation === "string" ? args.operation.trim() : ""
+  const shape = gitCallShape(args)
+  if (!shape) return []
+  const operation = shape.operation
+  const named = shape.arguments
   if (operation === "prepare_commit") 
 {
-    const paths = (Array.isArray(args.paths) ? args.paths : []).filter((given): given is string => typeof given === "string").map(tidyGitPath).filter((path) => path !== "")
+    const paths = (Array.isArray(named.paths) ? named.paths : []).filter((given): given is string => typeof given === "string").map(tidyGitPath).filter((path) => path !== "")
     return paths.length > 0 ? [{ kind: "prepare_commit", absolute, paths }] : []
   }
   if (operation === "commit") 
 {
-    const operationId = typeof args.operationId === "string" ? args.operationId.trim() : ""
+    const operationId = typeof named.operationId === "string" ? named.operationId.trim() : ""
     if (operationId === "") return []
-    return decision?.publishes === true ? [{ kind: "commit", absolute, operationId }, pushRequestFromCall(args, absolute)] : [{ kind: "commit", absolute, operationId }]
+    return decision?.publishes === true ? [{ kind: "commit", absolute, operationId }, pushRequestFromCall(named, absolute)] : [{ kind: "commit", absolute, operationId }]
   }
-  if (operation === "push") return [pushRequestFromCall(args, absolute)]
+  if (operation === "push") return [pushRequestFromCall(named, absolute)]
+  if (operation === "merge")
+  {
+    // Exactly one of the two is named; the request carries the ref the call named, either spelling.
+    const branch = (typeof named.branch === "string" ? named.branch.trim() : "") || (typeof named.remoteBranch === "string" ? named.remoteBranch.trim() : "")
+    return branch === "" ? [] : [{ kind: "merge", absolute, branch }]
+  }
+  // A continuation and an abort complete or end the merge this repository holds in progress; neither names a
+  // branch of its own, so the request names the repository it acts on and nothing else.
+  if (operation === "merge_continue") return [{ kind: "merge_continue", absolute }]
+  if (operation === "merge_abort") return [{ kind: "merge_abort", absolute }]
   if (operation === "create_branch" || operation === "switch_branch") 
 {
-    const branch = typeof args.branch === "string" ? args.branch.trim() : ""
+    const branch = typeof named.branch === "string" ? named.branch.trim() : ""
     if (branch === "") return []
     return [operation === "create_branch"
       ? { kind: "create_branch", absolute, branch }
@@ -85,6 +116,7 @@ export const gitRequestsForCall = (args: Record<string, unknown>, absolute: stri
   }
   return []
 }
+
 /** A push request as the call named it. The destination is what the effective config decides at execution time, so a part the call did not name stays empty here instead of being guessed. */
 export const pushRequestFromCall = (args: Record<string, unknown>, absolute: string): GitPushRequest => 
 {
@@ -92,6 +124,7 @@ export const pushRequestFromCall = (args: Record<string, unknown>, absolute: str
   const operationId = named(args.operationId)
   return { kind: "push", absolute, ...(operationId === "" ? {} : { operationId }), remote: named(args.remote), branch: named(args.branch), force: false }
 }
+
 
 
 interface Approved {
@@ -147,6 +180,10 @@ const matches = (approved: Approved, given: AuthorizedRequest): boolean =>
     }
     if (approvedRequest.kind === "create_branch" || approvedRequest.kind === "switch_branch")
       return (approvedRequest as GitCreateBranchRequest | GitSwitchBranchRequest).branch === (givenRequest as GitCreateBranchRequest | GitSwitchBranchRequest).branch
+    // A merge is matched on the branch it names. A continuation and an abort carry no operation id, so they are
+    // matched on the repository alone, and a merge is never matched against a commit request.
+    if (approvedRequest.kind === "merge")
+      return (approvedRequest as GitMergeRequest).branch === (givenRequest as GitMergeRequest).branch
     return (approvedRequest as GitCommitRequest).operationId === (givenRequest as GitCommitRequest).operationId
   }
   return (approved.request as WriteRequest).operation === (given as WriteRequest).operation

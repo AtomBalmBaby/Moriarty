@@ -67,10 +67,10 @@ export interface InferencePerformanceRecord {
   totalMs?: number
   /** Host-measured generation time: total minus provider-reported prefill. */
   generationMs?: number
-  /** The host estimate against the planning budget, so utilization denominators stay explicit. */
-  budgetUtilizationPercent?: number
-  /** The planning budget the utilization was measured against. */
-  planningBudget?: number
+  /** The host estimate against the authoritative context capacity, so utilization denominators stay explicit. */
+  capacityUtilizationPercent?: number
+  /** The context capacity the utilization was measured against. */
+  capacityTokens?: number
 }
 
 /** The terminal state an operation's cumulative statistics are reported with. */
@@ -93,7 +93,7 @@ export interface OperationStatistics {
   requests: number
   compactions: CompactionCounts
   tokensReclaimed: number
-  /** Peak and average prompt utilization against the planning budget; both are host estimates. */
+  /** Peak and average prompt utilization against the context capacity; both are host estimates. */
   peakPromptUtilizationPercent: number
   averagePromptUtilizationPercent: number
   totalPrefillMs: number
@@ -174,11 +174,11 @@ export class OperationContextDiagnostics implements ContextDiagnosticsSink
     }
     if (record.outputTokens !== undefined) this.totalOutputTokens += record.outputTokens
     if (record.generationMs !== undefined) this.totalGenerationMs += record.generationMs
-    if (record.budgetUtilizationPercent !== undefined) 
+    if (record.capacityUtilizationPercent !== undefined)
     {
-      this.utilizationSum += record.budgetUtilizationPercent
+      this.utilizationSum += record.capacityUtilizationPercent
       this.utilizationSamples += 1
-      if (record.budgetUtilizationPercent > this.peakUtilization) this.peakUtilization = record.budgetUtilizationPercent
+      if (record.capacityUtilizationPercent > this.peakUtilization) this.peakUtilization = record.capacityUtilizationPercent
     }
   }
 

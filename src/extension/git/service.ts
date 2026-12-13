@@ -40,7 +40,7 @@ import type { AccessPreflight } from "../tools/access-preflight"
 import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
 import { fingerprintContent } from "../tools/fingerprint"
 import { tidyGitPath, withoutHiddenDiffs } from "../tools/helpers"
-import { AuthorizedRequest, claimGitRequests, claimGitRequestsForCall, GitCommitRequest, GitHostCallDecision, GitOperationRequest, GitPrepareRequest, pushRequestFromCall } from "../tools/operation-authorization"
+import { AuthorizedRequest, claimGitRequests, claimGitRequestsForCall, gitCallShape, GitCommitRequest, GitHostCallDecision, GitOperationRequest, GitPrepareRequest, pushRequestFromCall } from "../tools/operation-authorization"
 import type { WorkspaceView } from "../tools/view"
 
 import { resolveGitCredentials } from "./auth"
@@ -227,9 +227,10 @@ export type GitSourceEventSink = (event: SourceEvent) => void
  */
 export const gitCallIsReadOnly = (args: ToolArguments): boolean => 
 {
-  const operation = args.operation
-  if (typeof operation !== "string" || operation.trim() === "") return true
-  return READ_ONLY_GIT_OPERATIONS.includes(operation.trim() as GitOperation)
+  /** Both spellings are one call, so a mutating hierarchical expression is not a read. */
+  const shape = gitCallShape(args)
+  if (!shape) return true
+  return READ_ONLY_GIT_OPERATIONS.includes(shape.operation as GitOperation)
 }
 
 /** Where the call ran, and what git says about it. */

@@ -656,8 +656,8 @@ test("boundary facts feed projector decisions", async () =>
         protected: false,
         favourite: facts?.favourite ?? false,
         ageOrder: 1,
-        chars: 250_000,
-        tokens: Math.ceil(250_000 / DEFAULT_CHARS_PER_TOKEN),
+        chars: 280_000,
+        tokens: Math.ceil(280_000 / DEFAULT_CHARS_PER_TOKEN),
         relevance: 0
       }
       if (facts === undefined) return base

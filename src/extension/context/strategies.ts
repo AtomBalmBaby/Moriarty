@@ -23,11 +23,11 @@ export type CompactionParameter = "thresholdPercent" | "hysteresisPoints" | "tar
 export interface CompactionPhaseInput {
   /** The unprotected, prunable segments of the working copy. */
   prunable: ProjectedSegment[]
-  /** Current estimated usage inside the planning budget, as the projection tracks it. */
+  /** Current estimated usage, as the projection tracks it. */
   used: number
   /** Whether the request crossed the strategy's trigger. */
   crossing: boolean
-  /** The trigger in tokens, inside the planning budget. */
+  /** The trigger in tokens: a configured percent of the context capacity. */
   thresholdTokens: number
   /** Where this strategy stops reclaiming after crossing. */
   targetTokens: number
@@ -56,13 +56,13 @@ export interface CompactionStrategy {
   parameters: readonly CompactionParameter[]
   /** Whether this strategy reads `targetPercent` as its post-compaction target. */
   usesTargetPercent: boolean
-  /** Where the strategy stops reclaiming once its trigger is crossed, in tokens of the planning budget. */
-  targetTokens(budget: number, settings: ProjectorSettings): number
+  /** Where the strategy stops reclaiming once its trigger is crossed, in tokens of the context capacity. */
+  targetTokens(capacity: number, settings: ProjectorSettings): number
   /** The ordered phases, run by the shared projector machinery. */
   phases(): CompactionPhase[]
 }
 
-/** The aggressive strategy's default post-compaction target, in percent of the planning budget. */
+/** The aggressive strategy's default post-compaction target, in percent of the context capacity. */
 export const AGGRESSIVE_DEFAULT_TARGET_PERCENT = 40
 
 /** Oldest first within a tier, with the caller's relevance as the tie-breaker (§4.6). */
@@ -78,11 +78,11 @@ const validTier = (input: CompactionPhaseInput): ProjectedSegment[] =>
 const favouriteTier = (input: CompactionPhaseInput): ProjectedSegment[] =>
   input.prunable.filter((segment) => segment.favourite).sort(byRank)
 
-/** The trigger and the hysteresis stop: the pre-existing two-tier procedure, unchanged. */
-const hysteresisTarget = (budget: number, settings: ProjectorSettings): number =>
-  Math.max(0, Math.floor((budget * (settings.thresholdPercent - settings.hysteresisPoints)) / 100))
+/** The trigger and the hysteresis stop: the pre-existing two-tier procedure, as percents of the context capacity. */
+const hysteresisTarget = (capacity: number, settings: ProjectorSettings): number =>
+  Math.max(0, Math.floor((capacity * (settings.thresholdPercent - settings.hysteresisPoints)) / 100))
 
-/** The configured target utilization, as its own percent of the planning budget. */
+/** The configured target utilization, as its own percent of the context capacity. */
 const targetPercentOf = (settings: ProjectorSettings): number =>
   settings.targetPercent ?? AGGRESSIVE_DEFAULT_TARGET_PERCENT
 
@@ -132,8 +132,8 @@ export const AGGRESSIVE: CompactionStrategy = {
     "down to the configured target utilization; favourites are compacted only as far as the target requires.",
   parameters: ["thresholdPercent", "targetPercent"],
   usesTargetPercent: true,
-  targetTokens: (budget, settings) =>
-    Math.max(0, Math.floor((budget * targetPercentOf(settings)) / 100)),
+  targetTokens: (capacity, settings) =>
+    Math.max(0, Math.floor((capacity * targetPercentOf(settings)) / 100)),
   phases: () => [
     { select: staleTier, reason: "oldest_stale_pruned", onlyWhenCrossing: true, stopAt: "target", countedAs: "stale" },
     { select: validTier, reason: "current_body_pruned", onlyWhenCrossing: true, stopAt: "target", countedAs: "valid" },

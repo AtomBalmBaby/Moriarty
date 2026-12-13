@@ -9,6 +9,7 @@
  * (see `view.ts`). Every result is capped, and says so, because a small
  * model's context fills after a couple of whole files.
  */
+import { logger } from "../../common/logger"
 import type { AuthorizationSnapshot, BatchId,EngineExecutionRecord, ExecutionId, InvocationId, ManagedCommandConfig, ManagedCommandScope, SessionId } from "../../common/managed-command-contract"
 import type { CaptureMode, ToolResultIntegrity, ToolResultSeverity } from "../../common/types"
 import { BatchCoordinator } from "../command/batch-coordinator"
@@ -54,6 +55,21 @@ import { ToolCallRepairOptions, ToolCallRepairRegistry } from "./tool-call-repai
 import { toolInstructionCatalog } from "./tool-instructions"
 import { clip, linesOf, MAX_SEARCH_FILES, plural, ToolInputError, WorkspaceView } from "./view"
 
+/**
+ * An image a tool produced, as ordinary image evidence in the shape the existing
+ * transport carries: a data URL, its MIME type, and its raw byte length.
+ * The bytes never enter the model's textual context as base64; the loop delivers
+ * them as image parts beside the tool result.
+ */
+export interface ToolResultImage {
+  /** A data URL (`data:<mime>;base64,…`). */
+  data: string
+  mimeType: string
+  /** Raw byte length before base64 encoding. */
+  byteLength: number
+  /** What the image is and where it came from, for the model and the step summary. */
+  description?: string
+}
 export interface ToolResult {
   /** What the model is sent. */
   output: string
@@ -99,6 +115,12 @@ export interface ToolResult {
   observation?: { arguments: Record<string, string> }
   /** Why the call was refused, when the tool can name the condition precisely. */
   error?: ToolErrorDetail
+  /**
+   * Images this result produced, delivered as image parts beside the result text.
+   * Reusable capability: any tool may carry image evidence; the browser adapter is
+   * its first producer. Observation identity and evidence metadata stay on the result.
+   */
+  images?: ToolResultImage[]
 }
 
 /** What a running tool is told: when the user has stopped the reply, the write its approval allows, and the file the shared resolver settled on. */
@@ -1625,6 +1647,19 @@ export interface ToolExtras {
   gitOptions?: Omit<GitServiceOptions, "view">
   /** Opt-in hierarchical Moriarty tool implementation. When enabled, public tool identity remains git and the legacy implementation is hidden. */
   hierarchicalToolsEnabled?: boolean
+  /**
+   * The native integrated browser tool, when the host exposes a browser capability.
+   * Built by the host from its own editor surface; absent when no capability exists,
+   * so the tool is not offered and no message may recommend it.
+   */
+  browser?: Tool
+  /**
+   * The Bootstrap extension-lifecycle tool, when the host exposes it under
+   * `moriarty.bootstrap.enabled`. Built by the host from its own instance state;
+   * absent when the setting is off, so the tool is not offered and no message
+   * may recommend it.
+   */
+  bootstrap?: Tool
   /** Stage 7: what the settings and this conversation's recorded restriction decide for one git call. The host supplies it; nothing a model writes can add to it. */
   gitCallDecision?: (args: Record<string, unknown>) => Promise<GitHostCallDecision>
   /** In-memory bounds and lifetime for validation-failed calls that can be repaired. */
@@ -1647,6 +1682,37 @@ const mcpTool = (spec: McpToolSpec, sink: McpSink): Tool => ({
 
 /** Arguments that name a place in the workspace, whose folders' instructions apply. */
 const PLACE_ARGUMENTS = ["path", "from", "to"]
+
+/** The declared key for hierarchical tool discovery. It belongs to the `moriarty` section, so it is
+ * read against the root configuration; the extension's own `twinny` section never holds it. */
+export const HIERARCHICAL_TOOLS_SETTING = "moriarty.hierarchicalToolsEnabled"
+
+/** A reader for boolean settings resolved against the root configuration. */
+export interface RootSettingsReader
+{
+  get(key: string, fallback: boolean): boolean
+}
+
+/** Whether hierarchical tool discovery is enabled. */
+export const hierarchicalToolsEnabled = (reader: RootSettingsReader): boolean =>
+  reader.get(HIERARCHICAL_TOOLS_SETTING, false)
+
+/**
+ * The repository inspection tool under the public name `git`: the
+ * hierarchical implementation when the opt-in setting is on, the original
+ * otherwise. Recorded at debug level, so the effective setting, the chosen
+ * implementation and the advertised contract are visible at registration.
+ */
+const resolveGitTool = (view: WorkspaceView, extras: ToolExtras): Tool | undefined =>
+{
+  if (extras.git === false || !insideGitRepository(view.root)) return undefined
+  const hierarchical = extras.hierarchicalToolsEnabled === true
+  const tool = hierarchical
+    ? gitV2(view, { ...(extras.gitOptions ?? {}), access: extras.access })
+    : git(view, { ...(extras.gitOptions ?? {}), access: extras.access })
+  logger.debug(`[HierarchicalTools] moriarty.hierarchicalToolsEnabled=${hierarchical} implementation=${hierarchical ? "hierarchical" : "legacy"} git contract=${tool.name}(${tool.parameters.map((parameter) => parameter.name).join(", ")})`)
+  return tool
+}
 
 /**
  * The reading tools, plus `search_code`, the editor's tools, `create_file`,
@@ -1688,6 +1754,7 @@ export const workspaceTools = (
   const resolveFor = (tool: string, kind: "read" | "write", operation?: WriteOperation) =>
     (args: ToolArguments, context?: ToolContext): Promise<ResolvedTarget> =>
       resolveSourceTarget(resolverOptions, { tool, args, kind, operation, signal: context?.signal })
+  const gitTool = resolveGitTool(view, extras)
   const tools = [
     ...(codeSearch ? [searchCode(view, codeSearch)] : []),
     ...(editor ? [editorContext(view, editor)] : []),
@@ -1698,7 +1765,9 @@ export const workspaceTools = (
     grep(view),
     findSymbol(view),
     ...(editor ? [goToDefinition(view, editor), findReferences(view, editor), diagnostics(view, editor)] : []),
-    ...(extras.git !== false && insideGitRepository(view.root) ? [extras.hierarchicalToolsEnabled ? gitV2(view, { ...(extras.gitOptions ?? {}), access: extras.access }) : git(view, { ...(extras.gitOptions ?? {}), access: extras.access })] : [])
+    ...(gitTool ? [gitTool] : []),
+    ...(extras.browser ? [extras.browser] : []),
+    ...(extras.bootstrap ? [extras.bootstrap] : [])
   ]
   if (edits && extras.legacyEditFile) tools.push(editFile(view, edits))
   if (edits) tools.push(createFile(view, edits))

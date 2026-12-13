@@ -1,3 +1,5 @@
+import { logger } from "../../common/logger"
+
 import bundled from "./bundled-tool-instructions.json"
 import type { ToolSpec } from "./protocol"
 
@@ -161,6 +163,14 @@ export class ToolInstructionCatalog
 
   applyToTool(tool: ToolSpec, provider = "", model = "", variables: Record<string, unknown> = {}): ToolSpec 
 {
+    if (tool.ownContract) 
+    {
+      // The maker's contract is authoritative for this name: the catalog
+      // entry describes a different implementation and must not steer the
+      // provider away from it.
+      logger.debug(`[ToolInstructions] ${tool.name} carries its own authoritative contract; the catalog entry for the name was not applied`)
+      return tool
+    }
     const resolved = this.resolve(tool.name, provider, model, variables).entry
     const parameterMap = new Map(resolved.parameters.map((parameter) => [parameter.name, parameter]))
     const parameters = tool.parameters.map((parameter) => 

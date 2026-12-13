@@ -149,7 +149,7 @@ test("a context is shared out by its size", () =>
   const small = planContext(4096)
   const local = planContext(32_768)
   const hosted = planContext(200_000)
-  assert.deepStrictEqual([small.limit, small.target, small.resultChars, small.notesChars], [2663, 1730, 2703, 1200])
+  assert.deepStrictEqual([small.limit, small.target, small.resultChars, small.notesChars], [2663, 2662, 2703, 1200])
   assert.deepStrictEqual([local.limit, local.resultChars, local.notesChars], [27_444, 21_626, 6000])
   for (const plan of [small, local, hosted]) 
 {
@@ -157,9 +157,9 @@ test("a context is shared out by its size", () =>
   }
   assert.deepStrictEqual([hosted.resultChars, hosted.notesChars], [100_000, 6000], "the default cap is large enough to keep a whole result in context")
   const boundedOutput = planContext(65_536, 100_000, 65_536)
-  assert.equal(boundedOutput.effectiveOutputTokens, 16_384)
+  assert.equal(boundedOutput.effectiveOutputTokens, 16_384, "the reply reservation is held to its sensible share of the window")
   assert.equal(boundedOutput.outputCapped, true)
-  assert.ok(boundedOutput.limit >= 40_000)
+  assert.ok(boundedOutput.limit >= 40_000, "the prompt keeps a sensible budget beside the capped reply reservation")
   const windows = [65_536, 131_072, 262_144].map((window) => planContext(window, 100_000, 65_536))
   assert.deepEqual(windows.map((plan) => plan.effectiveOutputTokens), [16_384, 32_768, 65_536])
   assert.ok(windows[1].limit > windows[0].limit)
@@ -411,7 +411,7 @@ test("each context capacity splits into a prompt budget, reply reserve and margi
 {
     assert.strictEqual(plan.limit + plan.reserved + plan.margin, plan.window, `${plan.window}: nothing is over-committed`)
     assert.ok(plan.reserved > 0 && plan.reserved <= 2048, `${plan.window}: the reply keeps room within its cap`)
-    assert.ok(plan.target > 0 && plan.target <= plan.limit, `${plan.window}: the target sits inside the prompt budget`)
+    assert.ok(plan.target > 0 && plan.target <= plan.window, `${plan.window}: the target sits inside the context capacity it is a percent of`)
     assert.ok(plan.resultChars >= 2000 && plan.resultChars <= 100_000, `${plan.window}: a result's share stays within its bounds`)
   }
   assert.ok(plans.every((plan, i) => i === 0 || plan.limit > plans[i - 1].limit), "more capacity means more prompt budget")
@@ -587,7 +587,8 @@ test("no limits never stop a request, and invalid values fall back without clamp
   assert.strictEqual(free.exceeded(), undefined)
   assert.deepStrictEqual(
     generationLimitsFrom({ durationSeconds: Number.NaN, noProgressSeconds: 99_999, outputTokens: -5 }),
-    { maxDurationSeconds: 900, noProgressSeconds: 99_999, maxOutputTokens: 6144 }
+    { maxDurationSeconds: 900, noProgressSeconds: 99_999, maxOutputTokens: 6144, outputAllowanceExplicit: false },
+    "a mistyped figure falls back to Auto, and Auto is an automatic calculation, not an explicit reservation"
   )
 })
 
@@ -601,6 +602,11 @@ test("each inference request is capped at 6144 output tokens by default, and a u
   assert.strictEqual(
     generationLimitsFrom({ durationSeconds: 900, noProgressSeconds: 300, outputTokens: 4096 }).maxOutputTokens,
     4096
+  )
+  assert.strictEqual(
+    generationLimitsFrom({ durationSeconds: 900, noProgressSeconds: 300, outputTokens: 4096 }).outputAllowanceExplicit,
+    true,
+    "the user's own cap is the operator's explicit reservation"
   )
   assert.strictEqual(
     generationLimitsFrom({ durationSeconds: 900, noProgressSeconds: 300, outputTokens: 0 }).maxOutputTokens,
@@ -2249,7 +2255,7 @@ test("a projector hook replaces a compacted body inside its own message and keep
     "33333333-3333-4333-8333-333333333333"
   ]
   const plan = planContext(4096)
-  const projectorSettings: ProjectorSettings = { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5 }
+  const projectorSettings: ProjectorSettings = { enabled: true, thresholdPercent: 40, strategy: "two-tier", hysteresisPoints: 5 }
   const decisions: string[] = []
   const projectWithFacts = (segments: ProjectedSegment[], settings: ProjectorSettings) => 
 {
@@ -2358,7 +2364,7 @@ test("the inline setting changes the threshold the projector uses and the change
   const root = workspace({ "a.ts": "x".repeat(20_000) })
   try 
 {
-    const seen: { percent: number; threshold: number; planned: number }[] = []
+    const seen: { percent: number; threshold: number; capacity: number }[] = []
     let percent = 80
     const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, "Done."])
     await collect(withTools(client, workspaceTools(root), {
@@ -2368,7 +2374,7 @@ test("the inline setting changes the threshold the projector uses and the change
       project: (segments, settings, context) => 
 {
         const result = project(segments, settings, context)
-        seen.push({ percent: settings.thresholdPercent, threshold: result.threshold, planned: context.plan.limit })
+        seen.push({ percent: settings.thresholdPercent, threshold: result.threshold, capacity: context.plan.window })
         return result
       },
       onContext: (entry) => 
@@ -2380,7 +2386,7 @@ test("the inline setting changes the threshold the projector uses and the change
     assert.equal(seen[0]?.percent, 80, "the first request projected with the setting as it was")
     const after = seen.find((entry) => entry.percent === 40)
     assert.ok(after !== undefined, `the change is seen on the next fit, not applied to the one already sent: ${seen.map((entry) => entry.percent).join(", ")}`)
-    assert.equal(after?.threshold, Math.floor((after?.planned ?? 0) * 0.4), "and its threshold is that percent of the planning budget, not of raw capacity")
+    assert.equal(after?.threshold, Math.floor((after?.capacity ?? 0) * 0.4), "and its threshold is that percent of the context capacity, never of a reduced planning budget")
     assert.ok(requests.length >= 2, "the second request was the one that carried the projection")
   }
  finally 
@@ -2449,9 +2455,9 @@ test("production path verification: a real recorded read, the real access servic
 {
     const access = await repository.evidenceAccess(scope)
     const tools = workspaceTools(root, [], { evidence: { access } })
-    const registered: Record<string, unknown> = { chatContextAutoPruning: true, chatContextMaxUtilization: 80, chatContextPruneStrategy: "two-tier", chatContextHysteresisPoints: 5 }
+    const registered: Record<string, unknown> = { chatContextAutoPruning: true, chatContextMaxUtilization: 40, chatContextPruneStrategy: "two-tier", chatContextHysteresisPoints: 5 }
     const settingsRead = readProjectorSettings((key, fallback) => (registered[key] as typeof fallback) ?? fallback)
-        assert.deepEqual(settingsRead.settings, { enabled: true, thresholdPercent: 80, strategy: "two-tier", hysteresisPoints: 5, targetPercent: TARGET_RANGE.default }, "the registered keys map to the fields the projector decides with, and the absent target carries its documented default")
+        assert.deepEqual(settingsRead.settings, { enabled: true, thresholdPercent: 40, strategy: "two-tier", hysteresisPoints: 5, targetPercent: TARGET_RANGE.default }, "the registered keys map to the fields the projector decides with, and the absent target carries its documented default")
     assert.equal(settingsRead.problems.length, 0, settingsRead.problems.join("; "))
     const decisions: { id: string; validity?: string; observationId?: string }[] = []
     const diagnostics: ContextDiagnostics[] = []
@@ -2489,8 +2495,8 @@ test("production path verification: a real recorded read, the real access servic
     assert.ok(String(sent?.content).includes("query_evidence"), "and names only the call the store can answer")
     const last = diagnostics[diagnostics.length - 1]
     assert.ok(last !== undefined, "the request was reported with its projection")
-    assert.equal(last?.projection?.thresholdPercent, 80, "the configured percent is reported as itself")
-    assert.equal(last?.projection?.projectedThreshold, Math.floor((last?.promptBudget ?? 0) * 0.8), "against the planning budget, not raw capacity")
+    assert.equal(last?.projection?.thresholdPercent, 40, "the configured percent is reported as itself")
+    assert.equal(last?.projection?.projectedThreshold, Math.floor((last?.capacity?.tokens ?? 0) * 0.4), "against the context capacity, never a reduced planning budget")
     assert.ok((last?.projection?.removedStale ?? 0) > 0, `the counters say what was pruned: ${JSON.stringify(last?.projection)}`)
   }
  finally 

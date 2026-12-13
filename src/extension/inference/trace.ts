@@ -299,11 +299,21 @@ export const startInferenceRequest = (
   })
 
   let terminal = false
-  const onAbort = () => 
-{
+  const onAbort = () =>
+  {
     const reason = signal?.reason instanceof Error ? signal.reason.message : ""
-    if (reason === "Twinny tool call detected") 
-{
+    if (signal?.reason instanceof Error && signal.reason.name === "RepetitionDetected")
+    {
+      inferenceEvent("request.stream_stopped", {
+        operation_id: trace.operationId,
+        request_id: trace.requestId,
+        reason: "repetition-detected",
+        active_requests: activeInferenceRequestSnapshot(trace.operationId)
+      })
+      return
+    }
+    if (reason === "Twinny tool call detected")
+    {
       inferenceEvent("request.stream_stopped", {
         operation_id: trace.operationId,
         request_id: trace.requestId,

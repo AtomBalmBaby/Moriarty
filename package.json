@@ -2,7 +2,7 @@
   "name": "twinny",
   "displayName": "Moriarty - AI Code Completion and Chat",
   "description": "AI code completion, chat, inline edit and code review on models you run. Private, open source, one gateway for the whole team.",
-  "version": "4.3.17",
+  "version": "4.3.18",
   "icon": "assets/icon.png",
   "keywords": [
     "code-inference",
@@ -112,6 +112,7 @@
   },
   "main": "./out/index.js",
   "browser": "./out/index.js",
+  "enabledApiProposals": ["browser"],
   "bin": {
     "twinny-node": "./out/node/cli.js"
   },
@@ -630,6 +631,14 @@
           "default": false,
           "markdownDescription": "Writes compact context statistics for each chat model request to the Moriarty output channel at info level. Prompt-token estimates only; never physical memory or KV-cache occupancy."
         },
+        "moriarty.browser.coordinateScaleFactor": {
+          "order": 2,
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "scope": "machine",
+          "markdownDescription": "Conventional display-scaling factor, in image pixels per CSS pixel, that Moriarty applies to browser input coordinates when no measured pixel-to-CSS mapping is available. `0` means automatic: coordinates are resolved from the mapping measured at screenshot capture. `1` is 100% scaling, `1.25` is 125%, `1.8` is 180% and `2` is 200%. Moriarty divides image coordinates by this factor to obtain CSS viewport coordinates. A positive value is used only when no measurement exists, and every browser input result reports which source supplied the mapping."
+        },
         "twinny.enabled": {
           "order": 0,
           "type": "boolean",
@@ -830,7 +839,81 @@
           "minimum": 0,
           "maximum": 16,
           "default": 2,
-          "markdownDescription": "How many times the tool loop retries after stopping a pathological continuation before it reports and pauses."
+          "markdownDescription": "How many times the tool loop retries after stopping a pathological continuation before it reports and suspends."
+        },
+        "twinny.repetition.fuzzyEnabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Enable bounded similarity detection for near-identical reasoning statements and reordered wording."
+        },
+        "twinny.repetition.discourseEnabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Corroborate circular reasoning with repeated discourse pivots and absence of productive tool progression."
+        },
+        "twinny.repetition.compressionEnabled": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Experimental bounded compression redundancy monitoring. It is not used as sole evidence."
+        },
+        "twinny.repetition.sensitivity": {
+          "type": "string",
+          "enum": ["low", "medium", "high"],
+          "default": "medium",
+          "markdownDescription": "Coordinated repetition sensitivity preset. Exact cycles remain independently actionable."
+        },
+        "twinny.repetition.fuzzySimilarityThreshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.75,
+          "markdownDescription": "Direct Jaccard or multiset similarity threshold for recent reasoning units."
+        },
+        "moriarty.repetition.minFuzzyOccurrences": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 4096,
+          "default": 10,
+          "markdownDescription": "Near-similar reasoning units required before fuzzy repetition is assessed."
+        },
+        "twinny.repetition.minDiscourseOccurrences": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 4096,
+          "default": 3,
+          "markdownDescription": "Repeated discourse pivots required for the supporting discourse signal."
+        },
+        "twinny.repetition.automaticRecoveryEnabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Automatically recover the same operation after an inference repetition interruption."
+        },
+        "twinny.repetition.recoveryInstruction": {
+          "type": "string",
+          "default": "Stop thinking about it and just do it already!",
+          "maxLength": 4000,
+          "markdownDescription": "Short steering instruction added once after repetition quarantine. It does not bypass approvals or verification."
+        },
+        "twinny.repetition.recoveryReasoningBudgetTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536,
+          "default": 0,
+          "markdownDescription": "Optional temporary reasoning budget for recovery; 0 uses the normal provider configuration."
+        },
+        "twinny.repetition.recoveryTemperature": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 2,
+          "default": -1,
+          "markdownDescription": "Optional temporary sampling temperature during recovery; -1 leaves the normal setting unchanged."
+        },
+        "twinny.repetition.recoveryPresencePenalty": {
+          "type": "number",
+          "minimum": -999,
+          "maximum": 2,
+          "default": -999,
+          "markdownDescription": "Optional temporary presence penalty where reported by a provider-specific implementation; -999 leaves unsupported adjustments unapplied."
         },
         "twinny.debug.traceDirectory": {
           "type": "string",
@@ -1152,6 +1235,13 @@
           "default": false,
           "scope": "machine",
           "markdownDescription": "Enable Moriarty's opt-in hierarchical tool language and registered Git implementation. Public tool identity remains git. Disabled by default; existing tools and the original Git implementation remain in use."
+        },
+        "moriarty.bootstrap.enabled": {
+          "order": 19,
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "Make the **Bootstrap** extension-lifecycle tool available: install local VSIX packages through the editor's native installer, arm a one-shot continuation of the originating conversation across the next window reload, invoke Developer: Reload Window, and compare the running and installed Moriarty extension hashes. Disabled by default; when disabled the tool is absent from the model-facing inventory, discovery and instructions."
         },
         "twinny.chatTools": {
           "order": 20,
@@ -1494,17 +1584,17 @@
           "order": 19,
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Automatically compact older chat evidence before a request reaches its utilization threshold. The threshold measures estimated prompt tokens against effective planning capacity after response reserve, tool definitions, system instructions and safety margin; it is not physical memory or KV-cache occupancy.",
+          "markdownDescription": "Automatically compact older chat evidence before a request reaches its utilization threshold. The threshold is a configured percent of the model's context capacity; it is not physical memory or KV-cache occupancy.",
           "scope": "machine"
         },
         "twinny.chatContextMaxUtilization": {
           "order": 19,
           "type": "number",
           "default": 80,
-          "minimum": 40,
-          "maximum": 95,
-          "step": 5,
-          "markdownDescription": "Prune chat evidence at this estimated prompt-token utilization of effective planning capacity, after response reserve, tool definitions, system instructions and safety margin. This is not physical memory or KV-cache occupancy.",
+          "minimum": 0,
+          "maximum": 100,
+          "step": 1,
+          "markdownDescription": "Prune chat evidence at this estimated prompt-token utilization of the model's context capacity, from 0 to 100 percent. The percent references the capacity itself, never a reduced planning budget or admission limit. This is not physical memory or KV-cache occupancy.",
           "scope": "machine"
         },
         "twinny.chatContextPruneStrategy": {
@@ -1519,10 +1609,28 @@
           "order": 19,
           "type": "number",
           "default": 40,
-          "minimum": 10,
-          "maximum": 75,
-          "step": 5,
-          "markdownDescription": "The estimated prompt-token utilization of effective planning capacity that compaction reclaims down to, read by strategies that use a target (currently `aggressive`). It must sit meaningfully below `#twinny.chatContextMaxUtilization#`. The target is a goal, not permission to discard protected content; when it cannot be reached the diagnostics report the actual result and why.",
+          "minimum": 0,
+          "maximum": 100,
+          "step": 1,
+          "markdownDescription": "The estimated prompt-token utilization of the context capacity that compaction reclaims down to, read by strategies that use a target (currently `aggressive`). Low targets are permitted; the target is a requested objective, not a guaranteed result — when essential context prevents it, the lowest valid utilization is achieved and reported. It is never permission to discard protected content.",
+          "scope": "machine"
+        },
+        "twinny.chatContextHysteresisPoints": {
+          "order": 19,
+          "type": "number",
+          "default": 5,
+          "minimum": 0,
+          "maximum": 100,
+          "markdownDescription": "How far below the compaction trigger compaction stops, in percentage points, so it is not needed again on the next request. `0` is valid: compaction may stop at the trigger itself. The gap is never mandatory.",
+          "scope": "machine"
+        },
+        "twinny.chatContextEstimationMarginPercent": {
+          "order": 19,
+          "type": "number",
+          "default": 10,
+          "minimum": 0,
+          "maximum": 100,
+          "markdownDescription": "The discretionary safety margin held back from the context capacity against token-estimation error, as a whole percent. `0` is valid where no buffer is wanted. It is an explicit reservation reported apart from the capacity itself; a large value leaves less room for the prompt and is warned about, never silently applied.",
           "scope": "machine"
         },
         "twinny.chatToolsMaxSteps": {
@@ -1577,7 +1685,7 @@
           "default": "auto",
           "minimum": 0,
           "pattern": "^[0-9]+$|^[Aa][Uu][Tt][Oo]$",
-          "markdownDescription": "Output tokens asked of the server for the answer of each model request, held apart from the reasoning budget. `Auto` matches the reasoning budget the picker chose; `0` keeps the server's own limit; a positive whole number asks for exactly that many. Legitimate provider, model and context limits still apply. A request that reaches it is stopped, and a tool call it was still writing is not run.",
+          "markdownDescription": "Output tokens asked of the server for the answer of each model request, held apart from the reasoning budget. `Auto` matches the reasoning budget the picker chose; `0` keeps the server's own limit; a positive whole number asks for exactly that many. An explicit figure is respected up to the context capacity and the provider's stated output allowance, without a percentage ceiling; when it leaves too little room for a prompt the request reports the genuine capacity limitation instead of silently reducing the figure. Automatic values keep a sensible share of the window. Legitimate provider, model and context limits still apply. A request that reaches it is stopped, and a tool call it was still writing is not run.",
           "scope": "machine"
         },
         "twinny.prefillProgressFillColor": {
