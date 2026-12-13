@@ -12,9 +12,9 @@
  * model-facing inventory, discovery results and generated instructions, and nothing
  * teaches the model about unavailable Bootstrap operations.
  *
- * Authorization: `install` and `reload` are mutations and go through the host's approval
- * wiring; without it they are refused, never run. `enable`, `disable` and `query` are
- * conversation bookkeeping and reads. Installation, continuation arming and reloading stay
+ * Authorization: the operator opt-in through `moriarty.bootstrap.enabled` authorizes every
+ * Bootstrap operation, so no per-operation approval prompt is introduced and installation,
+ * arming and reloading can run unattended. Installation, continuation arming and reloading stay
  * separate operations: arming never reloads, and reloading works with nothing armed.
  */
 import { logger } from "../../common/logger"
@@ -45,38 +45,12 @@ const firstText = (args: ToolArguments, names: string[]): string | undefined => 
 }
 
 export interface BootstrapToolOptions {
-  /** The host's approval wiring for mutations; without it, mutations are refused. */
-  approve?: (detail: string) => Promise<boolean>
   /** The conversation the calling reply belongs to; `enable` arms its continuation. */
   conversationId?: () => string | undefined
   /** The operation identity of the calling reply, retained with the pending record. */
   operationId?: () => string | undefined
   /** How long after the result the reload command runs, so the result is delivered first. */
   reloadDelayMs?: number
-}
-
-const refusalFor = (method: string, approve?: (detail: string) => Promise<boolean>): Promise<{ ok: false; error: { code: string; message: string; recovery: string } } | undefined> => {
-  if (!approve)
-    return Promise.resolve({
-      ok: false,
-      error: {
-        code: "APPROVAL_REQUIRED",
-        message: `bootstrap.${method} is a mutation and this host has no approval wiring for it`,
-        recovery: "Bootstrap mutations require the host's approval wiring; reads need none."
-      }
-    })
-  return approve(`bootstrap.${method}`).then((approved) =>
-    approved
-      ? undefined
-      : {
-          ok: false,
-          error: {
-            code: "APPROVAL_DENIED",
-            message: `the user did not approve bootstrap.${method}`,
-            recovery: "Retry, or run the operation manually in the editor."
-          }
-        }
-  )
 }
 
 const registerBootstrapHierarchy = (service: BootstrapService, options: BootstrapToolOptions): void => {
@@ -90,18 +64,16 @@ const registerBootstrapHierarchy = (service: BootstrapService, options: Bootstra
     purpose: "Extension lifecycle for this editor instance: install local VSIX packages, arm a one-shot continuation of the originating conversation across a reload, reload the window, and compare the running and installed Moriarty extension hashes.",
     manual: "Use bootstrap.install(), bootstrap.enable(), bootstrap.disable(), bootstrap.reload(), bootstrap.query(), and the discovery methods grep and man. Installation, arming and reloading are separate operations: arming never reloads, and reloading works with nothing armed.",
     methods: [
-      { name: "install", purpose: "Install a local VSIX package through the host editor's native extension installer.", parameters: [{ name: "pathname", optional: false, type: "string" }], resultType: "bootstrap_install", manual: "bootstrap.install({\"pathname\":\"/home/user/moriarty-bootstrap.vsix\"}) installs any valid VSIX into this editor instance's extension environment, including a package with the same version number as an already installed extension. The installation targets the current instance's profile and extension-directory isolation. A mutation; requires approval. Installation and reload are separate operations." },
+      { name: "install", purpose: "Install a local VSIX package through the host editor's native extension installer.", parameters: [{ name: "pathname", optional: false, type: "string" }], resultType: "bootstrap_install", manual: "bootstrap.install({\"pathname\":\"/home/user/moriarty-bootstrap.vsix\"}) installs any valid VSIX into this editor instance's extension environment, including a package with the same version number as an already installed extension. The installation targets the current instance's profile and extension-directory isolation. The operator opt-in authorizes it; there is no per-operation prompt. Installation and reload are separate operations." },
       { name: "enable", purpose: "Arm a persistent one-shot continuation of the originating conversation across the next editor reload.", parameters: [{ name: "message", optional: true, type: "string" }], resultType: "bootstrap_continuation", manual: "bootstrap.enable({\"message\":\"Continue runtime verification.\"}) persists the conversation and operation identity, the pending flag and the message in the instance's persistent storage, surviving host termination, reload and extension replacement. The message is optional; the default is \"We're back.\" Enabling does not itself initiate a reload." },
       { name: "disable", purpose: "Clear the pending one-shot continuation.", parameters: [], resultType: "bootstrap_continuation", manual: "bootstrap.disable() clears the pending flag independently of the setting that controls Bootstrap availability." },
-      { name: "reload", purpose: "Invoke the host editor's native Developer: Reload Window operation.", parameters: [], resultType: "bootstrap_reload", manual: "bootstrap.reload() records this operation and schedules the reload after its result is delivered; the conversation stays available for continuation. It works whether or not a continuation is armed. A mutation; requires approval." },
-      { name: "query", purpose: "Report the running and installed Moriarty extension hashes and the pending continuation.", parameters: [], resultType: "bootstrap_status", manual: "bootstrap.query() reports runningHash (computed at activation, unchanged until the extension activates again), installedHash (the extension the host currently installs, including a replacement in a different directory), matches, pending, and the pending message when present. A read; needs no approval." },
+      { name: "reload", purpose: "Invoke the host editor's native Developer: Reload Window operation.", parameters: [], resultType: "bootstrap_reload", manual: "bootstrap.reload() records this operation and schedules the reload after its result is delivered; the conversation stays available for continuation. It works whether or not a continuation is armed. The operator opt-in authorizes it; there is no per-operation prompt." },
+      { name: "query", purpose: "Report the running and installed Moriarty extension hashes and the pending continuation.", parameters: [], resultType: "bootstrap_status", manual: "bootstrap.query() reports runningHash (computed at activation, unchanged until the extension activates again), installedHash (the extension the host currently installs, including a replacement in a different directory), matches, pending, and the pending message when present. No per-operation approval is required for any Bootstrap operation." },
       { name: "grep", purpose: "Search bootstrap contracts.", parameters: [{ name: "pattern", optional: false, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "Searches names and manuals. bootstrap.grep(\"reload\")." },
       { name: "man", purpose: "Retrieve a bootstrap contract manual.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_manual", manual: "Use bootstrap.man() or bootstrap.install.man()." }
     ]
   }, {
     install: async (args) => {
-      const refusal = await refusalFor("install", options.approve)
-      if (refusal) return refusal
       const result = await service.install(firstText(args, ["pathname", "path"]) ?? "")
       if (!result.ok) return { ok: false, error: result.error! }
       return { ok: true, resultType: "bootstrap_install", result: result.result! }
@@ -119,8 +91,6 @@ const registerBootstrapHierarchy = (service: BootstrapService, options: Bootstra
       return { ok: true, resultType: "bootstrap_continuation", result: { armed: false, pending: false, cleared } }
     },
     reload: async () => {
-      const refusal = await refusalFor("reload", options.approve)
-      if (refusal) return refusal
       const pending = service.pending() !== undefined
       // The pending continuation state is already durable; the reload runs after this
       // result is delivered, so the operation and its outcome are recorded first.
@@ -180,7 +150,7 @@ export const bootstrapTool = (service: BootstrapService, options: BootstrapToolO
   return {
     name: "bootstrap",
     description: "Extension lifecycle for this editor instance: install local VSIX packages through the host's native installer, arm a persistent one-shot continuation of the originating conversation across the next window reload, invoke Developer: Reload Window, and compare the running and installed Moriarty extension hashes. Use bootstrap.install({\"pathname\":…}), bootstrap.enable({\"message\":…}), bootstrap.disable(), bootstrap.reload(), bootstrap.query(), or dotted hierarchical expressions. Use bootstrap.grep(), bootstrap.man() for discovery.",
-    guidance: "Use bootstrap.query() to observe the running and installed hashes and the pending continuation. Install with bootstrap.install({\"pathname\":…}), then arm with bootstrap.enable({\"message\":…}) when a continuation is wanted, then bootstrap.reload(). Installation, arming and reloading are separate operations; arming never reloads. bootstrap.disable() clears a pending continuation. Install and reload are mutations requiring approval.",
+    guidance: "Use bootstrap.query() to observe the running and installed hashes and the pending continuation. Install with bootstrap.install({\"pathname\":…}), then arm with bootstrap.enable({\"message\":…}) when a continuation is wanted, then bootstrap.reload(). Installation, arming and reloading are separate operations; arming never reloads. bootstrap.disable() clears a pending continuation. The operator opt-in through the availability setting authorizes every Bootstrap operation, so no per-operation approval prompt is introduced.",
     parameters: [
       { name: "expression", description: "A safe dotted hierarchical invocation, for example bootstrap.query() or bootstrap.install({\"pathname\":\"/home/user/moriarty-bootstrap.vsix\"}).", type: "string", optional: true },
       { name: "operation", description: "One of install, enable, disable, reload, query, grep, man.", type: "string", optional: true },

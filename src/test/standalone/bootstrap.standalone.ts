@@ -121,7 +121,7 @@ test("availability is read from the root configuration, never from the extension
 })
 
 test("bootstrap.install dispatches through the native installer and reports the actual outcome", async () => {
-  const harness = withTool(makeHarness(), { approve: async () => true })
+  const harness = withTool(makeHarness())
   const vsix = path.join(scratch("moriarty-bootstrap-vsix-"), "moriarty-bootstrap.vsix")
   fs.writeFileSync(vsix, "fake vsix contents")
   const installed = await run(harness, { operation: "install", pathname: vsix })
@@ -137,21 +137,19 @@ test("bootstrap.install dispatches through the native installer and reports the 
   assert.strictEqual(harness.installs.length, 2, "a same-version installation is dispatched, not refused as a duplicate")
 })
 
-test("bootstrap.install refuses without approval wiring and on user refusal, and validates the pathname", async () => {
+test("bootstrap.install runs with no approval wiring and validates the pathname", async () => {
+  // The operator opt-in is the authorization, so the tool carries no approval callback and
+  // install never asks the operator.
   const harness = withTool(makeHarness())
-  const refused = await run(harness, { operation: "install", pathname: "/tmp/missing.vsix" })
-  assert.strictEqual(refused.ok, false)
-  assert.strictEqual(refused.error!.code, "APPROVAL_REQUIRED")
-
-  const denied = await run(withTool(makeHarness(), { approve: async () => false }), { operation: "install", pathname: "/tmp/missing.vsix" })
-  assert.strictEqual(denied.ok, false)
-  assert.strictEqual(denied.error!.code, "APPROVAL_DENIED")
-
-  const approved = withTool(makeHarness(), { approve: async () => true })
-  const missing = await run(approved, { operation: "install", pathname: "/tmp/definitely-absent.vsix" })
+  const vsix = path.join(scratch("moriarty-bootstrap-noapproval-"), "candidate.vsix")
+  fs.writeFileSync(vsix, "fake vsix contents")
+  const installed = await run(harness, { operation: "install", pathname: vsix })
+  assert.strictEqual(installed.ok, true, "install runs without an approval prompt")
+  assert.deepStrictEqual(harness.installs, [vsix])
+  const missing = await run(harness, { operation: "install", pathname: "/tmp/definitely-absent.vsix" })
   assert.strictEqual(missing.ok, false)
   assert.strictEqual(missing.error!.code, "MISSING_FILE")
-  const wrongKind = await run(approved, { operation: "install", pathname: "/tmp/not-a-vsix.txt" })
+  const wrongKind = await run(harness, { operation: "install", pathname: "/tmp/not-a-vsix.txt" })
   assert.strictEqual(wrongKind.ok, false)
   assert.strictEqual(wrongKind.error!.code, "INVALID_ARGUMENT")
 })
@@ -271,7 +269,7 @@ test("bootstrap.reload schedules the native reload after the result, armed or no
     schedule: (fn) => {
       scheduledRelays.push(fn)
     }
-  }), { approve: async () => true, reloadDelayMs: 500 })
+  }), { reloadDelayMs: 500 })
   const plain = await run(scheduledHarness, { operation: "reload" })
   assert.strictEqual(plain.ok, true)
   assert.strictEqual(plain.resultType, "bootstrap_reload")
@@ -283,7 +281,7 @@ test("bootstrap.reload schedules the native reload after the result, armed or no
   assert.strictEqual(scheduledHarness.reloads, 1, "the native reload command runs after the result is delivered")
 
   // Armed reload: the pending state is durable when the reload command runs, and stays armed.
-  const harness = withTool(makeHarness(), { approve: async () => true, reloadDelayMs: 0 })
+  const harness = withTool(makeHarness(), { reloadDelayMs: 0 })
   await harness.service.arm({ conversationId: "conversation-1", message: "Resume after reload." })
   const armed = await run(harness, { operation: "reload" })
   assert.strictEqual(armed.ok, true)
@@ -292,10 +290,9 @@ test("bootstrap.reload schedules the native reload after the result, armed or no
   assert.strictEqual(harness.reloads, 1, "the scheduled reload command runs")
   assert.strictEqual(harness.service.pending()?.message, "Resume after reload.", "reloading does not clear the pending continuation; startup consumption does")
 
-  // Reload without approval wiring is refused.
+  // Reload needs no approval prompt either: the setting is the authorization.
   const unapproved = await run(withTool(makeHarness()), { operation: "reload" })
-  assert.strictEqual(unapproved.ok, false)
-  assert.strictEqual(unapproved.error!.code, "APPROVAL_REQUIRED")
+  assert.strictEqual(unapproved.ok, true, "reload runs without an approval prompt")
 })
 
 test("bootstrap.query reports running and installed hashes and the pending state", async () => {
@@ -370,7 +367,7 @@ test("the running hash stays unchanged when installed contents change, and match
 
 test("installation and reload remain independent operations", async () => {
   const scheduledRelays: Array<() => void> = []
-  const harness = withTool(makeHarness({ schedule: (fn) => { scheduledRelays.push(fn) } }), { approve: async () => true, conversationId: () => "conversation-1" })
+  const harness = withTool(makeHarness({ schedule: (fn) => { scheduledRelays.push(fn) } }), { conversationId: () => "conversation-1" })
   const vsix = path.join(scratch("moriarty-bootstrap-independent-"), "candidate.vsix")
   fs.writeFileSync(vsix, "candidate")
   const installed = await run(harness, { operation: "install", pathname: vsix })

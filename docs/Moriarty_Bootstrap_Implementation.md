@@ -1,6 +1,6 @@
 # Moriarty Bootstrap: Extension Lifecycle and One-Shot Continuation
 
-**Revision:** 1.0 — implementation record, 2026-12-13
+**Revision:** 1.1 — implementation record, 2026-12-13
 **Scope:** The `bootstrap` hierarchical tool namespace, its configuration gate, startup continuation consumption, and installed-extension hashing
 **Audience:** Moriarty implementers and maintainers
 
@@ -46,10 +46,10 @@ and `browser`. Model-facing invocations are JSON-value dotted calls or the typed
 
 | Method | Parameters | Result type | Side effects | Authorization |
 |---|---|---|---|---|
-| `bootstrap.install` | `pathname` (required, string): the pathname of a local `.vsix` package | `bootstrap_install` | Installs through the host's native `workbench.extensions.installExtension` command, passing the VSIX as a `Uri`; that command accepts an extension id or a VSIX Uri, and `extensions.installVSIX` is not registered in the editor into the current instance's extension environment, respecting its profile and extension-directory isolation. Any valid VSIX, including one with the same version number as an installed extension. | Mutation; host approval wiring; refused without it. |
-| `bootstrap.enable` | `message` (optional, string): the continuation instruction; default `"We're back."` | `bootstrap_continuation` | Arms the persistent one-shot continuation of the originating conversation: conversation identity, operation identity, pending flag and message, persisted in the instance's state store. Survives host termination, reload and extension replacement. Does not initiate a reload. | Bookkeeping; no approval. |
-| `bootstrap.disable` | none | `bootstrap_continuation` | Clears the pending one-shot continuation, independently of the availability setting. | Bookkeeping; no approval. |
-| `bootstrap.reload` | none | `bootstrap_reload` | Invokes the host's native `workbench.action.reloadWindow` (Developer: Reload Window), scheduled after this tool's result is delivered, so the operation and its outcome are recorded first. Works whether or not a continuation is armed; the reload is an intentional interruption with the conversation available for continuation. | Mutation; host approval wiring. |
+| `bootstrap.install` | `pathname` (required, string): the pathname of a local `.vsix` package | `bootstrap_install` | Installs through the host's native `workbench.extensions.installExtension` command, passing the VSIX as a `Uri`; that command accepts an extension id or a VSIX Uri, and `extensions.installVSIX` is not registered in the editor into the current instance's extension environment, respecting its profile and extension-directory isolation. Any valid VSIX, including one with the same version number as an installed extension. | Authorized by the availability setting; no per-operation prompt. |
+| `bootstrap.enable` | `message` (optional, string): the continuation instruction; default `"We're back."` | `bootstrap_continuation` | Arms the persistent one-shot continuation of the originating conversation: conversation identity, operation identity, pending flag and message, persisted in the instance's state store. Survives host termination, reload and extension replacement. Does not initiate a reload. | Authorized by the availability setting; no per-operation prompt. |
+| `bootstrap.disable` | none | `bootstrap_continuation` | Clears the pending one-shot continuation, independently of the availability setting. | Authorized by the availability setting; no per-operation prompt. |
+| `bootstrap.reload` | none | `bootstrap_reload` | Invokes the host's native `workbench.action.reloadWindow` (Developer: Reload Window), scheduled after this tool's result is delivered, so the operation and its outcome are recorded first. Works whether or not a continuation is armed; the reload is an intentional interruption with the conversation available for continuation. | Authorized by the availability setting; no per-operation prompt. |
 | `bootstrap.query` | none | `bootstrap_status` | Read: reports `runningHash`, `installedHash`, `matches`, `pending`, and `message` when a continuation is pending. | None. |
 | `bootstrap.grep` / `bootstrap.man` | `pattern` / `address` | `hierarchical_discovery` / `hierarchical_manual` | Read discovery over the registered contracts. | None. |
 
@@ -63,6 +63,12 @@ the continuation instruction text.
 arming never reloads, installing never arms or reloads, and reloading never clears the
 pending continuation — startup consumption does.
 
+**Authorization.** The operator opt-in through `moriarty.bootstrap.enabled` is the
+authorization for every Bootstrap operation. No per-operation approval prompt is introduced, so
+installation, arming and reloading run unattended once the setting is on — which is what makes
+self-bootstrap possible without operator intervention between the steps. The tool still
+classifies `install` and `reload` as non-read-only (`readOnlyFor`): that governs answer caching
+and source resolution, not operator consent.
 ## 4. Installation and running hashes
 
 `src/extension/bootstrap/service.ts` implements a simple deterministic installation
@@ -107,10 +113,10 @@ state.
 | Module | Role |
 |---|---|
 | `src/extension/bootstrap/service.ts` | Pure-Node lifecycle service: hashing, pending state, install/reload through injected host functions; the per-host runtime holder. |
-| `src/extension/bootstrap/tool.ts` | The public `bootstrap` tool: hierarchical registration, envelopes, approval wiring, typed compatibility form. |
+| `src/extension/bootstrap/tool.ts` | The public `bootstrap` tool: hierarchical registration, envelopes, typed compatibility form. |
 | `src/extension/bootstrap/continuation.ts` | One-shot startup consumption ordering and message composition. |
 | `src/index.ts` | Activation: constructs the runtime with the host's `workbench.extensions.installExtension` and `workbench.action.reloadWindow`, computes the running hash. |
-| `src/extension/chat/index.ts` | Availability gate, tool construction with conversation/operation identity and approval wiring, inventory exposure. |
+| `src/extension/chat/index.ts` | Availability gate, tool construction with conversation/operation identity, inventory exposure. |
 | `src/extension/webview/base.ts` | Sidebar-ready consumption hook. |
 | `src/extension/tools/workspace.ts` | `ToolExtras.bootstrap` inventory entry. |
 
@@ -118,7 +124,7 @@ state.
 
 `src/test/standalone/bootstrap.standalone.ts` covers registration according to the setting,
 absence when the host supplies no tool, install dispatch and result reporting, same-version
-installation, approval refusal, optional and default continuation messages, arming,
+install dispatch with no approval prompt, optional and default continuation messages, arming,
 persistence across a replacement host, cancellation, one-shot consumption with the flag
 cleared before inference, originating-conversation selection, reload scheduling after the
 result, deterministic hashing, running-hash retention across content changes, reactivation
