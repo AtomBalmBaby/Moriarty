@@ -379,3 +379,126 @@ test("a persistent approval is reused instead of asked for again", async () => {
   fs.rmSync(outside, { recursive: true, force: true })
   fs.rmSync(root, { recursive: true, force: true })
 })
+
+// ---------------------------------------------------------------------------
+// An existing capability must be reachable through either supported spelling
+// ---------------------------------------------------------------------------
+
+test("a stated authorship choice reaches the same execution semantics under either spelling", async () => {
+  const home = projectHome("hier-runtime-choice-")
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-only" }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
+  await withRepository({ "a.ts": "original" }, async ({ root, write }) => {
+    const source = createGitConfigSource(home)
+    const baselines = createGitBaselineStore(source, { hostKey: HOST })
+    // The path is already changed when the baseline is captured, so the index holds a part it cannot own.
+    write("a.ts", "a change the baseline already saw")
+    const captured = await baselines.capture("conversation-choice", root)
+    assert.ok(!("code" in captured), JSON.stringify(captured))
+    const ownership = createGitOwnershipStore(baselines)
+    const index = ownership.for("conversation-choice") as GitOwnershipIndex
+    write("a.ts", "the agent change")
+    const noted = index.note({ conversationId: "conversation-choice", file: path.join(root, "a.ts"), provenance: "native_edit", preDigest: contentDigest("a change the baseline already saw"), postDigest: contentDigest("the agent change") })
+    assert.ok(!("code" in noted), JSON.stringify(noted))
+    assert.strictEqual(index.change("a.ts")?.ownership, "mixed", "the path holds the baseline part and the agent part")
+
+    const decide = async () => {
+      const read = await source.effective()
+      assert.ok(read.state === "effective", JSON.stringify(read))
+      return decideGitCall(read.reading, {}, readTaskRestrictions({}))
+    }
+    const view = new WorkspaceView(root)
+    const store = new AccessStore(undefined, HOST)
+    const preflight = createAccessPreflight({ store, view, approve: async () => ({ target: "exact", lifetime: "once" }) })
+    const tools = hierarchicalTools(root, {
+      configSource: source, baselines, ownership, conversationId: "conversation-choice", hostKey: HOST,
+      access: preflight, decision: decide, policy: { approve: async () => true }
+    }, { gitCallDecision: decide })
+
+    const unnamed = await tools.run({ name: "git", args: { expression: 'git.prepare_commit({"paths":["a.ts"],"message":"an unowned scope"})' } })
+    assert.ok(unnamed.failed, "a scope the index cannot own is refused rather than committed")
+    assert.match(unnamed.output, /git_mixed_ownership/, `the refusal names ownership, not a syntax fault: ${unnamed.output}`)
+
+    const chosen = await tools.run({ name: "git", args: { expression: 'git.prepare_commit({"paths":["a.ts"],"message":"the stated scope","explicitChoice":true})' } })
+    assert.ok(!chosen.failed, `the stated choice must stage the named scope: ${chosen.output}`)
+    const chosenVisible = (JSON.parse(chosen.output) as { result: { operationId: string; selectedFiles: string[] } }).result
+    assert.deepStrictEqual(chosenVisible.selectedFiles, ["a.ts"], "the chosen scope is exactly the named path")
+
+    const typed = await tools.run({ name: "git", args: { operation: "prepare_commit", paths: ["a.ts"], message: "the typed stated scope", explicitChoice: true } })
+    assert.ok(!typed.failed, `the typed spelling must reach the same semantics: ${typed.output}`)
+    const typedVisible = (JSON.parse(typed.output) as { result: { operationId: string; selectedFiles: string[] } }).result
+    assert.deepStrictEqual(typedVisible.selectedFiles, chosenVisible.selectedFiles, "both spellings stage the same paths")
+
+    const committed = await tools.run({ name: "git", args: { expression: `git.commit({"operationId":"${chosenVisible.operationId}"})` } })
+    assert.ok(!committed.failed, `the stated scope must commit through the hierarchical interface: ${committed.output}`)
+    const reading = JSON.parse(committed.output) as { result: { state?: string; commit?: { sha?: string } } }
+    assert.strictEqual(reading.result.state, "succeeded", "the prepared scope ran")
+    assert.strictEqual(gitRunIn(root, ["rev-parse", "--verify", "HEAD"]).trim(), reading.result.commit?.sha, "the repository holds what the tool reported")
+
+    const manual = await tools.run({ name: "git", args: { operation: "man", address: "git.prepare_commit" } })
+    assert.match(manual.output, /explicitChoice/, "the manual advertises a parameter the method accepts")
+    noDatabase(home)
+  })
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
+// ---------------------------------------------------------------------------
+// A send reports the ref it actually observed
+// ---------------------------------------------------------------------------
+
+test("a publishing send reports the remote ref it actually observed", async () => {
+  const home = projectHome("hier-runtime-send-")
+  fs.writeFileSync(path.join(home, ".twinny", "config.json"), JSON.stringify({ git: { workflow: { mode: "commit-and-push", plainCommit: "commit-and-push" }, destination: { remote: "origin", branch: "current", setUpstream: false }, identity: { email: "moriarty@example.org", human: { name: "Ada Human", email: "ada@example.com" } } } }))
+  const root = scratch("hier-runtime-send-repo-")
+  const remote = scratch("hier-runtime-send-remote-")
+  gitRunIn(root, ["init", "-q"])
+  gitRunIn(root, ["config", "user.email", "t@example.com"])
+  gitRunIn(root, ["config", "user.name", "T"])
+  fs.writeFileSync(path.join(root, "a.ts"), "original")
+  gitRunIn(root, ["add", "."])
+  gitRunIn(root, ["commit", "-qm", "first"])
+  gitRunIn(remote, ["init", "-q", "--bare"])
+  gitRunIn(root, ["remote", "add", "origin", remote])
+  const branch = gitRunIn(root, ["symbolic-ref", "--short", "HEAD"]).trim()
+  gitRunIn(root, ["push", "-q", "--", "origin", `HEAD:refs/heads/${branch}`])
+
+  const source = createGitConfigSource(home)
+  const baselines = createGitBaselineStore(source, { hostKey: HOST })
+  const captured = await baselines.capture("conversation-send", root)
+  assert.ok(!("code" in captured), JSON.stringify(captured))
+  const ownership = createGitOwnershipStore(baselines)
+  const index = ownership.for("conversation-send") as GitOwnershipIndex
+  fs.writeFileSync(path.join(root, "a.ts"), "the agent change")
+  const noted = index.note({ conversationId: "conversation-send", file: path.join(root, "a.ts"), provenance: "native_edit", preDigest: contentDigest("original"), postDigest: contentDigest("the agent change") })
+  assert.ok(!("code" in noted), JSON.stringify(noted))
+
+  const decide = async () => {
+    const read = await source.effective()
+    assert.ok(read.state === "effective", JSON.stringify(read))
+    return decideGitCall(read.reading, {}, readTaskRestrictions({}))
+  }
+  const view = new WorkspaceView(root)
+  const store = new AccessStore(undefined, HOST)
+  const preflight = createAccessPreflight({ store, view, approve: async () => ({ target: "exact", lifetime: "once" }) })
+  const tools = hierarchicalTools(root, {
+    configSource: source, baselines, ownership, conversationId: "conversation-send", hostKey: HOST,
+    access: preflight, decision: decide, policy: { approve: async () => true }
+  }, { gitCallDecision: decide })
+
+  const prepared = await tools.run({ name: "git", args: { expression: 'git.prepare_commit({"paths":["a.ts"],"message":"the agent change"})' } })
+  assert.ok(!prepared.failed, `staging was refused: ${prepared.output}`)
+  const operationId = (JSON.parse(prepared.output) as { result: { operationId: string } }).result.operationId
+  const committed = await tools.run({ name: "git", args: { expression: `git.commit({"operationId":"${operationId}"})` } })
+  assert.ok(!committed.failed, `the commit was refused: ${committed.output}`)
+  const commitSha = (JSON.parse(committed.output) as { result: { commit?: { sha?: string } } }).result.commit?.sha
+  assert.ok(commitSha, "the prepared commit ran and reported its own identity")
+  const sent = await tools.run({ name: "git", args: { expression: `git.push({"remote":"origin","branch":"${branch}"})` } })
+  assert.ok(!sent.failed, `the send was refused: ${sent.output}`)
+  const reading = JSON.parse(sent.output) as { result: { state?: string; actualRemoteSha?: string | null; commitSha?: string } }
+  assert.strictEqual(reading.result.state, "succeeded", "the send reached the remote")
+  const held = gitRunIn(remote, ["rev-parse", `refs/heads/${branch}`]).trim()
+  assert.strictEqual(reading.result.actualRemoteSha, held, "the reading reports the ref it actually observed, not an unset field")
+  assert.strictEqual(reading.result.actualRemoteSha, commitSha, "what the remote holds is the commit this operation published")
+  noDatabase(home)
+  fs.rmSync(root, { recursive: true, force: true })
+  fs.rmSync(remote, { recursive: true, force: true })
+})

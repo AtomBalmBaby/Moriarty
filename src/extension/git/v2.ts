@@ -64,6 +64,7 @@ const registerGitHierarchy = (service: ReturnType<typeof createHierarchicalGitEx
   vocabulary.registerParameter({ name: "remote", type: "string", description: "A configured Git remote name." })
   vocabulary.registerParameter({ name: "commitSha", type: "string", description: "A commit object identity." })
   vocabulary.registerParameter({ name: "expression", type: "string", description: "A safe JavaScript-like hierarchical invocation expression." })
+  vocabulary.registerParameter({ name: "explicitChoice", type: "boolean", description: "An explicit authorship choice for the exact named paths: the named scope is committed as the operator stated it, and the recorded ownership is retained for inspection rather than used to override that stated scope." })
   vocabulary.registerNamespace({
     name: "git",
     purpose: "Repository inspection and Moriarty-authorized Git mutations.",
@@ -71,7 +72,7 @@ const registerGitHierarchy = (service: ReturnType<typeof createHierarchicalGitEx
     methods: [
       { name: "status", purpose: "Read repository status.", parameters: [{ name: "repository", optional: true }], resultType: "git_status", manual: "Returns staged, unstaged, untracked paths and repository state." },
       { name: "inspect", purpose: "Inspect selected repository paths.", parameters: [{ name: "paths", optional: true, type: "array" }], resultType: "git_inspect", manual: "Inspect only the named paths; omit paths for a concise repository summary." },
-      { name: "prepare_commit", purpose: "Prepare an isolated commit transaction.", parameters: [{ name: "paths", optional: false, type: "array" }, { name: "message", optional: true, type: "string" }], resultType: "git_commit_prepared", manual: "Names exact paths. Returns operationId and no unrelated index inventory." },
+      { name: "prepare_commit", purpose: "Prepare an isolated commit transaction.", parameters: [{ name: "paths", optional: false, type: "array" }, { name: "message", optional: true, type: "string" }, { name: "explicitChoice", optional: true, type: "boolean" }], resultType: "git_commit_prepared", manual: "Names exact paths. Returns operationId and no unrelated index inventory. explicitChoice states an explicit authorship choice for exactly those paths." },
       { name: "commit", purpose: "Execute an authorized prepared commit.", parameters: [{ name: "operationId", optional: false, type: "string" }], resultType: "git_commit", manual: "Uses the operationId from git.prepare_commit(). Authorization is revalidated at execution." },
       { name: "push", purpose: "Publish a prepared or existing commit.", parameters: [{ name: "operationId", optional: true, type: "string" }, { name: "remote", optional: true, type: "string" }, { name: "branch", optional: true, type: "string" }], resultType: "git_push", manual: "A push never creates or substitutes a commit." },
       { name: "create_branch", purpose: "Create a local branch.", parameters: [{ name: "branch", optional: false, type: "string" }], resultType: "git_branch_created", manual: "Creates a local branch from the current HEAD." },

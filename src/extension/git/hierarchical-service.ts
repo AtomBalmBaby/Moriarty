@@ -1943,6 +1943,9 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
     await recordSourceEvents(record, false)
     const settled = await move(record.id, outcome.state, record.invocationId, `${proofOf(outcome)}; ${said}`, { actualRemoteSha: now.sha })
     if ("code" in settled) return settled
+    // The ref this send actually observed is recorded on the operation itself, so this answer and any
+    // later reading of it report the ref as it was read rather than an unset field.
+    if (now.sha !== undefined) transactions.setRemoteSha(record.id, now.sha, record.invocationId)
     return pushReadingOf(settled, permission, `the commit sent is ${record.commitSha} (${refspec}); ${upstream}; ${now.read}; ${said}`, { sent: answer.ok && !answer.lost })
   }
 

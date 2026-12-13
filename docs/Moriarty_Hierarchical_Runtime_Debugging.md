@@ -230,3 +230,48 @@ observations.
   stopped, `.grep` did not execute, and the cause was not replaced by `UNSUPPORTED_COMPOSITION`.
 - `git.status().grep("head")` returned `{matches:["head"]}`, so composition consumed the actual preceding
   result rather than asking the model to reproduce it as an argument.
+
+### 6.6 D7 — an existing capability reachable through either spelling
+
+- Passing `explicitChoice` to `git.prepare_commit` through the hierarchical form was refused as
+  `UNKNOWN_ARGUMENT`, while the typed compatibility form accepted the same argument. One supported capability
+  therefore had two different execution semantics depending on which form the model used.
+- The registry validates arguments against the method's published parameter list, and `prepare_commit`
+  published only `paths` and `message` although its handler already read the argument. It was reachable in code
+  but unreachable through the hierarchical form.
+- Correction: `explicitChoice` is registered as a parameter concept and published on `prepare_commit`, so both
+  spellings reach the same execution semantics, and the manual advertises a parameter the method accepts.
+
+### 6.7 D8 — a send reports the ref it actually observed
+
+- `move()` passed its extra values only to the durable operation table; the transaction record the reading is
+  built from was never patched. `pushReadingOf` re-reads that record, so a fresh send reported its observed ref
+  as unset while its own inspected text named the ref it had just read.
+- Correction: the observed ref is recorded on the operation through the store's existing `setRemoteSha`, so this
+  answer and any later reading report the ref as it was read. The duplicate-call path already conveyed it
+  through its own extra values and is unchanged.
+
+### 6.8 Why an agent's own change to an existing file read as mixed ownership
+
+Investigated rather than assumed, because the earlier session resorted to creating a different file to work
+around the refusal.
+
+- The `git_mixed_ownership` refusal itself was correct. The index held a baseline part this conversation cannot
+  own plus the agent's own part, and the index reads more than one distinct owner as mixed. That is accurate
+  reporting of a path whose recorded ownership is genuinely mixed.
+- The defect was that the established remedy for it, the explicit authorship choice, could not be sent through
+  the hierarchical form at all (D7). With that route unreachable, the only way to complete the commit was to
+  avoid the file and create another one, which is exactly the workaround the ownership rules exist to make
+  unnecessary.
+- With D7 corrected, the named scope stages and commits as stated and the recorded ownership is retained for
+  inspection. No new ownership mechanism, restriction or approval requirement was introduced.
+
+### 6.9 Verification of the corrections
+
+Each new case was run against the uncorrected source as well as the corrected source, so the tests are known to
+detect the defects rather than merely pass:
+
+- Without the publication of `explicitChoice` the case fails with `UNKNOWN_ARGUMENT` naming that argument.
+- Without the recorded ref the send case fails with an undefined observed ref against the ref the remote holds.
+- Both source files were returned to their exact pre-correction fingerprints for that run and then restored to
+  their corrected fingerprints, so the comparison is against the real baseline rather than an approximation.
