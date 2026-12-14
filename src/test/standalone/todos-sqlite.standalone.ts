@@ -11,6 +11,7 @@ import { observedSourceReferences } from "../../extension/todos/evidence"
 import { resolveProjectHome } from "../../extension/todos/project-home"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, TodoWriteDeniedError, trustedTodoPanelApproval, workspaceProjectFingerprint } from "../../extension/todos/repository"
 import { type SourceBoundaryOptions } from "../../extension/todos/source-validity"
+import { openBetterSqlite, unknownSQLiteLibcError } from "../../common/better-sqlite"
 import { type LegacyTodoRetirement, prepareProjectTodoStorage, resolveProjectTodoStorage, retireLegacyTodoDatabase, SqliteFile } from "../../extension/todos/sqlite"
 import { type TodoCompletionClaim, TodoConflictError } from "../../extension/todos/types"
 import { fingerprintContent } from "../../extension/tools/fingerprint"
@@ -27,10 +28,13 @@ test("the TODO database opens when process.report yields no report, as in some e
     const script = `
       process.report.getReport = () => undefined
       const { SqliteFile, closeTodoDatabases } = require(process.argv[1])
-      new SqliteFile(process.argv[2]).initialize().then(
-        () => closeTodoDatabases(),
-        (error) => { console.error(error); process.exitCode = 1; closeTodoDatabases() }
-      )
+      const openAndClose = async () => {
+        for (let activation = 0; activation < 2; activation++) {
+          await new SqliteFile(process.argv[2]).initialize()
+        }
+        await closeTodoDatabases()
+      }
+      openAndClose().catch((error) => { console.error(error && error.stack || error); process.exitCode = 1; closeTodoDatabases() })
     `
     execFileSync(process.execPath, ["-e", script, path.join(__dirname, "../../extension/todos/sqlite.js"), databasePath], { stdio: "pipe" })
     assert.ok(fs.existsSync(databasePath))
@@ -39,6 +43,68 @@ test("the TODO database opens when process.report yields no report, as in some e
 {
     fs.rmSync(directory, { recursive: true, force: true })
   }
+})
+
+test("the TODO database opens repeatedly when process.report itself is absent", () =>
+{
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-native-binding-absent-report-"))
+  try
+{
+    const databasePath = path.join(directory, "moriarty-state.sqlite")
+    const script = `
+      Object.defineProperty(process, "report", { configurable: true, writable: true, value: undefined })
+      const { SqliteFile, closeTodoDatabases } = require(process.argv[1])
+      const openRepeatedly = async () => {
+        for (let activation = 0; activation < 2; activation++) {
+          await new SqliteFile(process.argv[2]).initialize()
+        }
+        await closeTodoDatabases()
+      }
+      openRepeatedly().catch((error) => { console.error(error && error.stack || error); process.exitCode = 1; closeTodoDatabases() })
+    `
+    execFileSync(process.execPath, ["-e", script, path.join(__dirname, "../../extension/todos/sqlite.js"), databasePath], { stdio: "pipe" })
+    assert.ok(fs.existsSync(databasePath))
+  }
+ finally
+{
+    fs.rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("SQLite process.report patching is temporary and unknown libc has a useful diagnostic", () =>
+{
+  if (process.platform !== "linux") return
+  const original = process.report
+  const originalGetReport = typeof original?.getReport === "function"
+    ? original.getReport.bind(original)
+    : undefined
+  try
+{
+    Object.defineProperty(process.report, "getReport", {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: () => undefined
+    })
+    const database = openBetterSqlite(":memory:")
+    database.close()
+    assert.equal(process.report?.getReport?.(), undefined)
+  }
+ finally
+{
+    if (originalGetReport)
+{
+      Object.defineProperty(process.report, "getReport", {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: originalGetReport
+      })
+    }
+  }
+  const diagnostic = unknownSQLiteLibcError()
+  assert.match(diagnostic.message, /Linux libc could not be identified/)
+  assert.match(diagnostic.message, /persisted database files were not changed/)
 })
 
 test("the repository rejects TODO writes whose writer is not the target conversation, and leaves the list unchanged", async () => 

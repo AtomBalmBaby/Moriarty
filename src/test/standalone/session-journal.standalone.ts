@@ -10,6 +10,87 @@ import { sessionJournalDatabaseName, WidgetZeroSessionJournal } from "../../exte
 
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-stage5-"))
 
+test("session journal opens when process.report is missing or returns undefined", () =>
+{
+  const root = scratch()
+  try
+{
+    for (const missingMode of ["undefined-get-report", "absent-report"])
+{
+      const script = missingMode === "undefined-get-report"
+        ? `
+          process.report.getReport = () => undefined
+          const { UiFrameworkPipeline } = require(process.argv[1])
+          const { WidgetZeroSessionJournal } = require(process.argv[2])
+          const pipeline = new UiFrameworkPipeline("stage5-missing-report")
+          for (let activation = 0; activation < 2; activation++) {
+            const journal = new WidgetZeroSessionJournal(pipeline, {
+              databaseDirectory: process.argv[3],
+              workSessionId: "stage5-missing-report-" + activation
+            })
+            journal.close()
+          }
+        `
+        : `
+          Object.defineProperty(process, "report", { configurable: true, writable: true, value: undefined })
+          const { UiFrameworkPipeline } = require(process.argv[1])
+          const { WidgetZeroSessionJournal } = require(process.argv[2])
+          const pipeline = new UiFrameworkPipeline("stage5-missing-report")
+          for (let activation = 0; activation < 2; activation++) {
+            const journal = new WidgetZeroSessionJournal(pipeline, {
+              databaseDirectory: process.argv[3],
+              workSessionId: "stage5-missing-report-" + activation
+            })
+            journal.close()
+          }
+        `
+      const result = spawnSync(process.execPath, [
+        "-e",
+        script,
+        path.join(__dirname, "../../extension/ui-framework/pipeline.js"),
+        path.join(__dirname, "../../extension/ui-framework/session-journal.js"),
+        root
+      ], { stdio: "pipe" })
+      assert.equal(result.status, 0, `${missingMode}: ${result.stderr.toString()}`)
+    }
+    assert.ok(fs.existsSync(path.join(root, "session-stage5-missing-report-0.sqlite")))
+  }
+ finally
+{
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("session journal restores an absent process.report after binding throws", () =>
+{
+  const root = scratch()
+  try
+{
+    const script = `
+      Object.defineProperty(process, "report", { configurable: true, writable: true, value: undefined })
+      const { openBetterSqlite } = require(process.argv[1])
+      const before = process.report
+      try {
+        openBetterSqlite(process.argv[2], { nativeBinding: "/definitely/missing/better-sqlite.node" })
+      } catch (error) {
+        if (!(error instanceof Error)) throw error
+      }
+      if (process.report !== before) throw new Error("process.report was not restored")
+    `
+    const result = spawnSync(process.execPath, [
+      "-e",
+      script,
+      path.join(__dirname, "../../common/better-sqlite.js"),
+      path.join(root, "throw.sqlite")
+    ], { stdio: "pipe" })
+    assert.equal(result.status, 0, result.stderr.toString())
+  }
+ finally
+{
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test("Stage 5 captures pipeline activity with zero presentation subscribers", async () => {
   const root = scratch()
   const pipeline = new UiFrameworkPipeline("stage5-zero-widget")
