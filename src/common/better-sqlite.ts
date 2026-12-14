@@ -1,7 +1,6 @@
+import BetterSqlite from "better-sqlite3"
 import fsSync, { existsSync } from "node:fs"
 import path from "node:path"
-
-import BetterSqlite from "better-sqlite3"
 
 export type SQLiteLibc = "glibc" | "musl" | "unknown"
 
@@ -14,13 +13,17 @@ export const detectSQLiteLibc = (): SQLiteLibc =>
     if (fsSync.readdirSync("/lib").some((entry) => entry.startsWith("ld-musl-"))) return "musl"
   }
  catch
-{}
+{
+    // The host may not expose /lib.
+  }
   try
 {
     if (fsSync.readdirSync("/lib").some((entry) => entry.startsWith("ld-linux"))) return "glibc"
   }
  catch
-{}
+{
+    // The host may not expose /lib.
+  }
   try
 {
     const maps = fsSync.readFileSync("/proc/self/maps", "utf8")
@@ -28,7 +31,9 @@ export const detectSQLiteLibc = (): SQLiteLibc =>
     if (maps.includes("libc.so.6")) return "glibc"
   }
  catch
-{}
+{
+    // Process maps are not guaranteed to be readable.
+  }
   if (process.env.npm_config_libc === "musl") return "musl"
   if (process.env.npm_config_libc === "glibc") return "glibc"
   const report = process.report?.getReport?.() as
@@ -137,7 +142,9 @@ export const openBetterSqlite = (
           delete (reportHost as { getReport?: unknown }).getReport
         }
         catch
-{}
+{
+          // Restore is best-effort if a host freezes the property.
+        }
       }
     }
     if (processReportDescriptor) Object.defineProperty(process, "report", processReportDescriptor)
@@ -148,7 +155,9 @@ export const openBetterSqlite = (
         delete (process as { report?: unknown }).report
       }
       catch
-{}
+{
+        // Restore is best-effort if a host freezes the property.
+      }
     }
   }
 }
