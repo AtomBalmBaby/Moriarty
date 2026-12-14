@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.1 · 2026-12-14
+
+Branding release: distinct extension artwork, and corrected publish verification.
+
+- **New branding artwork.** `assets/icon.png` and `assets/moriarty.png` carry the approved artwork, and `assets/moriarty.svg` is now a hand-authored 24×24 activity-bar icon (the "M" letterform and a spark) instead of an exported Inkscape document. This replaces the icon the Marketplace rejected as too similar to an existing icon during 0.1.0; the artwork is verified in the Extensions panel and the activity bar.
+- **Marketplace-facing description.** The published description leads with the agent positioning, and the `agent` and `autonomous` keywords are added.
+- **Corrected publish verification.** The publish workflow pins the intended release version, and the publish job verifies the downloaded package against its recorded SHA256 sidecar rather than against itself, so the bytes published are the bytes verified in the build job.
+- **Unchanged release contract.** Identity `vandebelt.moriarty`, MIT licensing, upstream attribution, external gateway compatibility and P2P functionality are unchanged from 0.1.0. Both variants (`moriarty-0.1.1.vsix` and `moriarty-0.1.1-full.vsix`) are built from this revision; only the Marketplace-compatible variant is published, and both are distributed through GitHub Releases with their checksums.
+
 ## 0.1.0 · 2026-12-14
 
 First official Moriarty release, published under the `vandebelt.moriarty` identity.

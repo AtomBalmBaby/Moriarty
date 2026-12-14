@@ -40,7 +40,7 @@ jobs:
         run: |
           node -e '
             const p = require("./package.json");
-            const expected = { name: "moriarty", publisher: "vandebelt", version: "0.1.0" };
+            const expected = { name: "moriarty", publisher: "vandebelt", version: "0.1.1" };
             const problems = [];
             if (p.name !== expected.name) problems.push(`name is ${p.name}`);
             if (p.publisher !== expected.publisher) problems.push(`publisher is ${p.publisher}`);

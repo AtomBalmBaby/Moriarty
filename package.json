@@ -1,10 +1,12 @@
 {
   "name": "moriarty",
   "displayName": "Moriarty",
-  "description": "AI code completion, chat, inline edit, code review and agent execution on models you run. Private, open source, MIT-licensed.",
-  "version": "0.1.0",
+  "description": "Intelligence. Full throttle.  Your Agent for everything.",
+  "version": "0.1.1",
   "icon": "assets/icon.png",
   "keywords": [
+    "agent",
+    "autonomous",
     "code-inference",
     "code-suggestion",
     "copilot",
