@@ -265,3 +265,28 @@ unverified publisher identifier. Run the full integration suite to completion ou
 two-minute execution ceiling, obtain explicit maintainer acceptance for any remaining exceptions, then
 tag `moriarty-v0.1.0`, synchronise the release revision and tag to `origin` and `github`, create the
 GitHub release with both VSIX checksums, and dispatch the trusted-publishing workflow.
+GitHub release with both VSIX checksums, and dispatch the trusted-publishing workflow.
+
+## Release-audit finding: the distributable still advertises the removed gateway
+
+A public-metadata audit found a stale gateway claim that is now corrected, and a team surface that
+conflicts with the assignment's free-and-open-source constraint and is left unresolved.
+
+- **Corrected (`a05c3d29`).** `package.json` `description` advertised "one gateway for the whole
+  team". The gateway implementation was removed from this release, so that claim was false. It now
+  reads "AI code completion, chat, inline edit, code review and agent execution on models you run.
+  Private, open source, MIT-licensed." The manifest was verified to parse after the edit.
+- **Unresolved, needs a maintainer product decision.** `src/common/constants/misc.ts` still carries
+  `URL_TEAMS = https://twinny.dev/#teams` (Twinny's commercial page: pricing and trial) and
+  `TEAM_QUICKSTART_COMMAND = npx moriarty-server quickstart`. The quick-start command names a package
+  removed from this very release, so it cannot work for an installed user. `URL_TEAMS` is reached by
+  the `moriarty.setUpTeam` command, the fourteen-day team nudge in `src/index.ts`, and the Providers
+  tab's "Set up a gateway" link in `src/webview/providers/index.tsx`. `URL_TEAM_TRIAL` has no caller.
+
+These references are commercial promotion of a paid product inside a distributable that the assignment
+requires to remain free and open source, and one of them is a dangling reference to a removed component.
+Whether the team feature ships in 0.1.0, and what it should point at instead, is a product decision, so
+it was reported rather than patched; no user-facing feature was removed and no replacement URL invented.
+
+The CHANGELOG preamble also still says the gateway "is built from the same tree", which is no longer
+true; historical CHANGELOG entries were deliberately left untouched as records of past releases.
