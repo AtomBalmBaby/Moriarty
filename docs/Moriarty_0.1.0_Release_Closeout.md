@@ -5,8 +5,10 @@ Date: 2026-12-14
 **Status: NOT released. Stopped before publication.
 
 Moriarty 0.1.0 is prepared in two distribution variants but **not published**. The tag collision and the
-proposed-API blocker are resolved by the distribution amendment; remaining blockers are the Marketplace
-package size, the unverified publisher identifier and the integration gate. No tag was created, no
+proposed-API blocker are resolved by the distribution amendment. The package-size item is withdrawn as a
+blocker: a documented current restriction or an actual Marketplace size rejection is required before size
+may be treated as a blocker, and both packages are retained at their current size. Remaining blockers are
+the unresolved integration failures and the unverified publisher identifier. No tag was created, no
 GitHub release was made, the publishing workflow was not dispatched, and no Marketplace listing exists
 to verify.
 
@@ -130,14 +132,15 @@ Runtime capability detection already enforces the amendment's requirement. `host
 tool surface; when nothing is exposed, `nativeBrowserTool()` in `src/extension/chat/index.ts` returns
 `undefined`, so the browser tool is never registered and no browser capability is advertised to the model.
 
-### 3. Marketplace package size — requires maintainer decision
+### 3. Marketplace package size — withdrawn as a blocker
 
-The documented Marketplace limit is 100 MB (raised from 20 MB in VS Code 1.11); no higher limit is
-documented. Both packaged variants are 149 MB. `models/` contributes 85 MB (`reranker.onnx`,
-`spm.model`), genuinely loaded by `src/extension/embeddings/reranker.ts`, and the reranker already
-degrades to retrieval order when the model is absent. Fitting under the limit therefore means either
-shipping without the reranker models or confirming a higher current limit. Neither was decided
-unilaterally, because dropping the models is a capability regression.
+The maintainer directed that the claimed 100 MB limit has not been established as a current restriction,
+and that a documented current restriction or an actual Marketplace size rejection is required before size
+may be treated as a release blocker. Both packages are retained at their current size. The bundled
+reranker models (`models/reranker.onnx`, `models/spm.model`, 85 MB, genuinely loaded by
+`src/extension/embeddings/reranker.ts`) are not removed, and no model-download subsystem was introduced.
+The earlier claim that this is a release blocker is withdrawn. Size remains an observation to settle
+empirically at publication time: an actual Marketplace rejection would be the evidence.
 
 ### 4. Publisher `vandebelt` — unverified
 
@@ -147,11 +150,84 @@ returned HTTP 400. The public gallery cannot confirm or refute the publisher ide
 authenticated Marketplace publisher management page can. The task item "verify the publisher identifier
 against the actual Marketplace publisher registration" is not satisfied by available evidence.
 
-### 5. Integration regression gate could not complete
+### 5. Integration regression gate — launch method established, failures still open
 
-The managed execution engine cancelled the full VS Code integration run (SIGTERM, exit 143). The gate
-cannot be established in this environment, so publication cannot proceed on the stated acceptance
-criteria.
+The earlier cancellations were an execution-method fault, not a suite fault. Two causes were identified:
+
+- The runs shared a managed shell session with the agent's other foreground commands, so the engine's
+  cancellation reached the background execution. The harness recorded `status=cancelled`, `phase=cancelling`,
+  `exitCode=143` and `infrastructureErrors: ["Run cancelled by SIGTERM"]` after about two minutes.
+- The runs used the default `workers=8` and the `/tmp` scratch root, while the accepted run used
+  `workers=1` and a dedicated scratch root.
+
+The reproduced method, taken from the accepted run
+`moriarty-2026-12-13T22-26-06-538Z-5d6bb534` (9m27s, run to completion, 1,046 pass / 45 fail / 13 pending):
+a managed `mode=background` execution in its own isolated session, `--workers=1`, a dedicated
+`MORIARTY_TEST_SCRATCH_ROOT`, and no shell pipeline. Piping through `tail` masks the exit code — a focused
+run that reported exit 0 had in fact failed with code 1 — so a gate must never be piped.
+
+This is the method the project itself requires
+(`docs/Moriarty_Context_Management_Implementation_Plan.md` line 1857): a long-running integration test
+must use managed background execution and `run_command_wait`, and must not be detached through a shell
+workaround such as `nohup`, `setsid` or `disown`.
+
+### Execution ceiling in this environment
+
+The reproduced method still cannot carry a full run here. The managed execution engine terminates any
+execution at a hard two-minute ceiling regardless of mode, session isolation or worker count:
+
+| Attempt | Mode | Workers | Outcome |
+|---|---|---|---|
+| `moriarty-2026-12-14T03-05-50-063Z-ecd30665` | background, isolated session | 1 | `cancelled`, exit 143, SIGTERM at 120s |
+| `moriarty-2026-12-14T03-08-11-449Z-aa82297a` | foreground | 1 | terminated at 120s |
+| `moriarty-2026-12-14T03-10-23-042Z-2d3f329a` | background, isolated session | 24 | `cancelled`, exit 143, SIGTERM at 120s |
+
+All three ended at exactly 120 seconds with `discovered=0`, and no harness process or scratch lock
+remained afterwards. The accepted reference run needed 9m27s, so the ceiling — not the suite — is what
+prevents completion in this environment. Increasing workers is parallelism, not a timeout, and it did not
+help. No shell detachment workaround was used, because the project guidance forbids it.
+
+Consequently the full integration gate cannot be established here, and it is reported as **not completed**
+rather than passed. It must be run to completion outside this execution ceiling, or the remaining
+exceptions must be explicitly accepted by the maintainer.
+
+## Integration failure clusters — investigated
+
+The failure inventory was extracted from the retained reports and grouped by suite:
+
+| Suite | Failures |
+|---|---|
+| `Read-file acceptance, production controller` | 26 |
+| `Read-file acceptance, production controller edit operation recovery` | 11 |
+| `Connect to team` | 2 |
+| `managed-command VS Code integration` | 2 |
+| `Inference layer chat` | 1 |
+| `Git dispatch in the extension host` | 1 |
+| `Chat edit_file` | 1 |
+| `custom agent registry` | 1 |
+
+37 of the failures sit in two suites behind one shared scaffolding path: every failing case runs through
+the same `withWorkspace` / `runTurn` helper in `src/test/suite/agent-reply.test.ts`. They reproduce in
+isolation at `workers=1` (run `moriarty-2026-12-14T03-02-16-022Z-be6bb014`: 66 discovered, 29 pass, 37 fail),
+so they are not contention artefacts.
+
+Shared symptom shapes, pointing to one upstream cause rather than 37 independent defects:
+
+- `undefined == 'completed'` (7 cases) — `statusOf()` finds no TODO item, i.e. the plan is never created.
+- `0 == 1` (8 cases) — zero persisted tool observations, or zero dispatched edit runs.
+- `Cannot read properties of undefined (reading 'id')` (2 cases).
+- Repeated production diagnostic: `Chat failed: Scripted returned an error. — The provider completed
+  without usable chat content or a completed tool call (the provider emitted no response chunks;
+  finish reason: not provided)`, produced by `src/extension/chat/generation.ts`.
+
+A separate genuine defect, independent of the cluster, was located: an unhandled rejected promise at
+teardown — `TypeError: The database connection is not open`, thrown from `ensure()` in
+`src/extension/command/completion-delivery.ts` through `SqliteFile.read`. `SqliteFile.close()` closes the
+native connection while an in-flight `read` or `write` still holds a reference to it, so the operation
+executes against a closed database.
+
+These failures are **not yet resolved**. No assertion was weakened, no test was skipped and no timeout
+was raised in order to obtain a green result.
 
 ## Trusted publishing configuration (complete, not executed)
 
@@ -184,6 +260,8 @@ retained, and the README attribution line was corrected to "Originally forked fr
 
 ## Recommendation
 
-Resolve blockers 1–3 as maintainer decisions, run the full integration suite to completion outside
-the managed-runner allowance, obtain explicit acceptance for any remaining integration exceptions,
-then tag, synchronise, create the GitHub release and dispatch the trusted-publishing workflow.
+Resolve the two open blockers: the 37 reproduced controller and edit-recovery failures, and the
+unverified publisher identifier. Run the full integration suite to completion outside this environment's
+two-minute execution ceiling, obtain explicit maintainer acceptance for any remaining exceptions, then
+tag `moriarty-v0.1.0`, synchronise the release revision and tag to `origin` and `github`, create the
+GitHub release with both VSIX checksums, and dispatch the trusted-publishing workflow.
