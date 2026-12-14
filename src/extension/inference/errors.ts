@@ -6,6 +6,8 @@
  * Pure: no vscode imports, so it is unit-tested directly.
  */
 
+export type ErrorSource = "agent-harness" | "inference-engine" | "provider" | "transport"
+
 export type InferenceErrorKind =
   | "provider-unavailable"
   | "model-unavailable"
@@ -36,11 +38,13 @@ export class InferenceError extends Error
   /** What the provider's client actually threw. */
   public readonly cause?: unknown
   public readonly reason?: ProviderFailureReason
+  public readonly source: ErrorSource
+
 
   constructor(
     kind: InferenceErrorKind,
     message: string,
-    details: { status?: number; cause?: unknown; reason?: ProviderFailureReason } = {}
+    details: { status?: number; cause?: unknown; reason?: ProviderFailureReason; source?: ErrorSource } = {}
   ) 
 {
     super(message)
@@ -48,6 +52,8 @@ export class InferenceError extends Error
     this.kind = kind
     this.status = details.status
     this.cause = details.cause
+    this.source = details.source ?? "provider"
+
     this.reason = details.reason
   }
 }
@@ -220,24 +226,27 @@ const classify = (
  * The provider boundary: whatever a client threw, as an `InferenceError`.
  * One that already is passes through untouched.
  */
-export const toInferenceError = (error: unknown): InferenceError => 
+export const toInferenceError = (error: unknown): InferenceError =>
 {
   if (isInferenceError(error)) return error
+  const name = (error as { name?: string } | undefined)?.name
+  if (name === "RepetitionDetected" || name === "RepetitionRecoverySuspended")
+  {
+    return new InferenceError("inference-failure", (error as Error).message, { cause: error, reason: "repetition-detected", source: "agent-harness" })
+  }
   const raw = collectMessages(error) || "Unknown error"
   const status = findStatus(error)
   const kind = classify(error, raw, status)
-  const reason = nameOf(error) === "RepetitionDetected"
-    ? "repetition-detected"
-    : PARSER_FAILURE.test(raw)
+  const reason = PARSER_FAILURE.test(raw)
     ? "parser-failure"
     : status === 400
       ? "bad-request"
       : undefined
-  return new InferenceError(kind, raw, {
-    status,
-    cause: error,
-    reason
-  })
+  const lower = raw.toLowerCase()
+  const source: ErrorSource = CONNECTION_HINTS.some((hint) => lower.includes(hint)) || /transport|socket|fetch failed|network|connection/i.test(lower)
+    ? "transport"
+    : "provider"
+  return new InferenceError(kind, raw, { status, cause: error, reason, source })
 }
 
 /** Provider-reported prompt/context exhaustion, distinct from ordinary bad requests. */

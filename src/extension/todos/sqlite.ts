@@ -1,8 +1,10 @@
 import BetterSqlite from "better-sqlite3"
-import { existsSync } from "node:fs"
 import fs from "node:fs/promises"
 import path from "node:path"
 
+import { openBetterSqlite } from "../../common/better-sqlite"
+export { detectSQLiteLibc as detectSqliteLinuxLibc } from "../../common/better-sqlite"
+export { unknownSQLiteLibcError as unknownSqliteLinuxLibcError } from "../../common/better-sqlite"
 import { type ProjectHomeOptions, type ProjectTodoStorage, projectTodoStorageOf, type WorkspaceFolderLocation } from "./project-home"
 import { homePathOfDatabase, SOURCE_ROOT_SCHEMA } from "./source-roots"
 
@@ -522,25 +524,10 @@ export const BASE_SCHEMA_VERSION = 21
 export const GIT_SCHEMA_VERSION = 22
 const BUSY_TIMEOUT_MS = 5000
 
-/**
- * The prebuilt binary for this runtime, or undefined to let better-sqlite3 choose. better-sqlite3 detects musl by reading
- * process.report.getReport().header without a guard, and that throws in some extension-host processes where the report
- * is undefined. Like the lancedb build patch, a missing report is treated as glibc.
- */
-const sqlitePrebuildBinding = (): string | undefined => 
-{
-  const report = process.report?.getReport?.() as { header?: { glibcVersionRuntime?: unknown } } | undefined
-  const musl = process.platform === "linux" && report?.header !== undefined && !report.header.glibcVersionRuntime
-  const target = `${musl ? "linuxmusl" : process.platform}-${process.arch}`
-  const binding = path.join(path.dirname(require.resolve("better-sqlite3")), "..", "prebuilds", `${target}.node`)
-  return existsSync(binding) ? binding : undefined
-}
-
 /** Opens a copy for reading with the same guarded binding as every other connection, so a runtime where the process report is absent still works. */
 const openReadonlyDatabase = (target: string): Database => 
 {
-  const binding = sqlitePrebuildBinding()
-  return binding === undefined ? new BetterSqlite(target, { readonly: true }) : new BetterSqlite(target, { readonly: true, nativeBinding: binding })
+  return openBetterSqlite(target, { readonly: true })
 }
 
 /** A database at any other version is refused. v21 is the base inventory Stage 6 migrates from additively; anything outside 0, 21 and 22 is left untouched. */
@@ -763,8 +750,7 @@ export class SqliteFile
 {
     if (typeof this.location !== "string") this.databasePath = await this.location()
     await fs.mkdir(path.dirname(this.databasePath), { recursive: true })
-    const nativeBinding = sqlitePrebuildBinding()
-    const database = nativeBinding ? new BetterSqlite(this.databasePath, { nativeBinding }) : new BetterSqlite(this.databasePath)
+    const database = openBetterSqlite(this.databasePath)
     try 
 {
       database.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`)

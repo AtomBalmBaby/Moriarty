@@ -1613,7 +1613,7 @@ class ToolLoop
           if (prefix) this.keep({ role: "assistant", content: "", reasoning: prefix, reasoning_content: prefix } as ChatMessage)
           this._reasoningBudget = normalReasoningBudget
           recoveryTemperature = undefined
-          throw new RepetitionRecoverySuspended(operationId)
+          throw new RepetitionRecoverySuspended(operationId, report)
         }
         if (isContextExhaustionError(error) && contextExhaustionAttempts < 2 && !outer?.aborted)
         {
