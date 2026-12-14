@@ -70,6 +70,26 @@ async function main()
     )
   }
 
+  const timingFile = path.join(runReport, "timing-launcher.jsonl")
+  const launcherStartedAt = startTime.getTime()
+  const appendTiming = (phase: string, detail: Record<string, unknown> = {}) => 
+  {
+    try 
+    {
+      fs.mkdirSync(runReport, { recursive: true })
+      fs.appendFileSync(
+        timingFile,
+        `${JSON.stringify({ time: new Date().toISOString(), elapsedMs: Date.now() - launcherStartedAt, runId, phase, ...detail })}\n`
+      )
+    } 
+    catch 
+    {
+      // Timing is diagnostic only; a failed write must not disturb the run.
+    }
+  }
+  appendTiming("launcher_started", { mode: process.env.MORIARTY_TEST_MODE || "vscode" })
+  process.on("exit", () => appendTiming("launcher_process_exit", { exitCode: process.exitCode ?? 0, shutdownMs: Date.now() - launcherStartedAt }))
+
   if (process.env.MORIARTY_TEST_LOCKED !== "1") 
 {
     fs.mkdirSync(activeDir, { recursive: true })
@@ -382,6 +402,8 @@ async function main()
     MORIARTY_TEST_GREP: grep
   }
 
+  const launchStartedAt = Date.now()
+  appendTiming("electron_launch_started", { extensionTestsPath: suiteIndexPath })
   try 
 {
     const code = await runTests({
@@ -403,6 +425,7 @@ async function main()
       ]
     })
 
+    appendTiming("electron_run_finished", { exitCode: code, runMs: Date.now() - launchStartedAt })
     refreshTestResultsFromDisk()
     manifest.status = code === 0 ? "passed" : "failed"
     manifest.phase = "complete"
@@ -447,6 +470,7 @@ async function main()
  finally 
 {
     refreshTestResultsFromDisk()
+    appendTiming("cleanup_started")
     if (process.env.MORIARTY_TEST_LOCKED !== "1") 
 {
       if (process.env.MORIARTY_TEST_RETAIN_FAILED !== "1" || manifest.status === "passed") 
@@ -504,6 +528,7 @@ async function main()
       writeJson(manifestPath, manifest)
       appendEvent({ event: "run_completed", status: manifest.status, cleanup: "delegated" })
     }
+    appendTiming("cleanup_finished", { status: manifest.cleanup.status, cleanupMs: Date.now() - launchStartedAt })
   }
 }
 
