@@ -71,6 +71,7 @@ export const registerBashHierarchy = (options: BashToolManagedOptions): void => 
   hierarchy.registerParameter({ name: "temporary", type: "boolean", description: "Whether to create an isolated temporary session." })
   hierarchy.registerParameter({ name: "byteLimit", type: "integer", description: "Maximum bytes returned by bash.read." })
   hierarchy.registerParameter({ name: "cursor", type: "object", description: "Independent stdout/stderr/terminal byte cursors." })
+  hierarchy.registerParameter({ name: "searchCursor", type: "integer", description: "Byte offset for the next page of bash.search matches." })
   hierarchy.registerParameter({ name: "query", type: "string", description: "Literal or regex text searched in retained Bash output." })
   hierarchy.registerParameter({ name: "stream", type: "string", description: "stdout, stderr or terminal." })
   hierarchy.registerParameter({ name: "mode", type: "string", description: "foreground/background or literal/regex." })
@@ -86,7 +87,7 @@ export const registerBashHierarchy = (options: BashToolManagedOptions): void => 
       { name: "status", purpose: "Inspect authoritative execution state.", parameters: [{ name: "executionId", optional: false, type: "string", shorthandIndex: 0 }], resultType: "bash_status", manual: "bash.status(\"execution-...\") never reruns the command." },
       { name: "wait", purpose: "Wait asynchronously for executions.", parameters: [{ name: "executionIds", optional: false, type: "array", shorthandIndex: 0 }, { name: "condition", optional: true, type: "string" }], resultType: "bash_wait", manual: "bash.wait([\"execution-...\"], {\"condition\":\"one\"}) waits without rerunning." },
       { name: "read", purpose: "Read a byte-bounded retained-output page.", parameters: [{ name: "executionId", optional: false, type: "string", shorthandIndex: 0 }, { name: "cursor", optional: true, type: "object" }, { name: "byteLimit", optional: true, type: "integer" }], resultType: "bash_output_page", manual: "bash.read(\"execution-...\", {\"cursor\":{\"stdout\":0,\"stderr\":0,\"terminal\":0},\"byteLimit\":5000}) never returns more than byteLimit bytes." },
-      { name: "search", purpose: "Search retained output without rerunning.", parameters: [{ name: "executionId", optional: false, type: "string", shorthandIndex: 0 }, { name: "query", optional: false, type: "string" }, { name: "mode", optional: true, type: "string" }, { name: "stream", optional: true, type: "string" }, { name: "cursor", optional: true, type: "integer" }, { name: "limit", optional: true, type: "integer" }], resultType: "bash_output_search", manual: "bash.search(\"execution-...\", {\"query\":\"test-results\",\"mode\":\"literal\",\"stream\":\"stdout\"}) searches retained output." },
+      { name: "search", purpose: "Search retained output without rerunning.", parameters: [{ name: "executionId", optional: false, type: "string", shorthandIndex: 0 }, { name: "query", optional: false, type: "string" }, { name: "mode", optional: true, type: "string" }, { name: "stream", optional: true, type: "string" }, { name: "searchCursor", optional: true, type: "integer" }, { name: "limit", optional: true, type: "integer" }], resultType: "bash_output_search", manual: "bash.search(\"execution-...\", {\"query\":\"test-results\",\"mode\":\"literal\",\"stream\":\"stdout\",\"searchCursor\":0}) searches retained output." },
       { name: "cancel", purpose: "Cancel one execution.", parameters: [{ name: "executionId", optional: false, type: "string", shorthandIndex: 0 }], resultType: "bash_status", manual: "bash.cancel(\"execution-...\") cancels the execution without rerunning." },
       { name: "sessions", purpose: "List or create persistent sessions.", parameters: [{ name: "action", optional: true, type: "string", shorthandIndex: 0 }, { name: "cwd", optional: true, type: "string" }, { name: "temporary", optional: true, type: "boolean" }], resultType: "bash_sessions", manual: "bash.sessions(\"list\") or bash.sessions(\"create\", {\"cwd\":\"/home/stark/source/moriarty-two\"})." },
       { name: "close", purpose: "Close a persistent session.", parameters: [{ name: "sessionId", optional: false, type: "string", shorthandIndex: 0 }], resultType: "bash_session", manual: "bash.close(\"session-...\") closes the session." },
@@ -169,7 +170,7 @@ export const registerBashHierarchy = (options: BashToolManagedOptions): void => 
       if (!executionId || !query) return failure("MISSING_ARGUMENT", "bash.search needs executionId and query", "Send executionId and query.")
       const mode = args.mode === "regex" ? "regex" : "literal"
       const stream = args.stream === "stderr" || args.stream === "terminal" ? args.stream : "stdout"
-      const cursor = typeof args.cursor === "number" ? args.cursor : 0
+      const cursor = typeof args.searchCursor === "number" ? args.searchCursor : typeof args.cursor === "number" ? args.cursor : 0
       const limit = integer(args, "limit") ?? 100
       const matches = await options.engine.searchOutput(executionId as ExecutionId, query, mode, stream, cursor, limit)
       return envelope("bash_output_search", matches)
@@ -301,6 +302,7 @@ export const bashTool = (options: BashToolManagedOptions): Tool => {
       { name: "executionId", description: "Execution identity for status, wait, read, search or cancel.", optional: true, type: "string" },
       { name: "executionIds", description: "Execution identities for wait.", optional: true, type: "array" },
       { name: "cursor", description: "Independent stdout/stderr/terminal byte cursors.", optional: true, type: "object" },
+      { name: "searchCursor", description: "Byte offset for the next bash.search match page.", optional: true, type: "integer" },
       { name: "byteLimit", description: "Maximum bytes returned by bash.read.", optional: true, type: "integer" },
       { name: "query", description: "Literal or regex text for bash.search.", optional: true, type: "string" },
       { name: "mode", description: "foreground/background or literal/regex.", optional: true, type: "string" },
