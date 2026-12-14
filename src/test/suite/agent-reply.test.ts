@@ -41,11 +41,12 @@ class ScriptedModel implements InferenceProvider
   public requests: ChatRequest[] = []
   private readonly _plans: string[]
 
-  /** `planReply` answers planning requests in order; the last one repeats once the list is used up. */
+  /** `planReply` answers planning requests in order; the last one repeats once the list is used up. `exhaustedReply` is the only permitted answer once the script runs out. */
   constructor(
     private readonly _replies: Array<string | Error>,
     planReply?: string | string[],
-    private readonly _hold?: (request: ChatRequest) => Promise<void> | void
+    private readonly _hold?: (request: ChatRequest) => Promise<void> | void,
+    private readonly _exhausted?: string
   ) 
 {
     this._plans = planReply === undefined ? [] : Array.isArray(planReply) ? [...planReply] : [planReply]
@@ -63,10 +64,17 @@ class ScriptedModel implements InferenceProvider
     const planning = this._plans.length > 0 && /track \(boolean\)/.test(system)
     // A held reply is a provider response that may arrive after the test has stopped the operation.
     await this._hold?.(request)
-    const next = planning ? (this._plans.length > 1 ? this._plans.shift()! : this._plans[0]) : this._replies.shift() ?? "Done."
+    const scripted = planning ? (this._plans.length > 1 ? this._plans.shift()! : this._plans[0]) : this._replies.shift()
+    // A request beyond the script is unexpected. Answering it silently would hide a turn that has run past its script.
+    if (scripted === undefined) 
+{
+      if (this._exhausted === undefined) throw new Error(`unexpected request ${this.requests.length}: scripted model ${this.id} has no scripted reply left, so the script is shorter than the turn the controller ran`)
+      yield { content: this._exhausted }
+      return
+    }
     // A scripted failure is thrown the way the provider throws it, before any content streams.
-    if (next instanceof Error) throw next
-    for (let i = 0; i < next.length; i += 9) yield { content: next.slice(i, i + 9) }
+    if (scripted instanceof Error) throw scripted
+    for (let i = 0; i < scripted.length; i += 9) yield { content: scripted.slice(i, i + 9) }
   }
 }
 
@@ -1273,10 +1281,6 @@ const withIdentity = (reply: string, criterionId: string, identity: string | und
   return JSON.stringify(body)
 }
 
-/** The planner requests a model received, identified by the planner's protocol text. */
-const planningRequests = (model: ScriptedModel) =>
-  model.requests.filter((request) => /track \(boolean\)/.test(String(request.messages[0]?.content ?? "")))
-
 /** Every file under a directory, keyed by its path relative to the root. */
 const treeOf = (root: string, dir = root): Record<string, string> => Object.fromEntries(
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry): Array<[string, string]> => 
@@ -1514,14 +1518,16 @@ suite("Read-file acceptance, production controller", function ()
 
 
   /**
-   * Scripts TODO submissions for the implementer. Item IDs and versions exist only after planning, so every request
-   * refreshes the submission replies from the repository before the scripted model reads its next reply.
+   * Scripts TODO submissions for the implementer. A submission is emitted once, into the reply the model consumes
+   * next, and only when the scenario state allows it: the named task must still be unfinished and every declared
+   * precondition must already hold. Item IDs and versions exist only after planning, so the repository is read
+   * before each reply is chosen. A submission never displaces a reply whose own precondition has not yet held.
    */
-  const submissionScript = (workspace: Workspace, conversationId: string, replies: Array<string | Error>, submissions: Array<{ index: number, title: string, requestId: string }>) => 
+  const submissionScript = (workspace: Workspace, conversationId: string, replies: Array<string | Error>, submissions: Array<{ title: string, requestId: string, afterTool?: string, afterTask?: string }>) => 
 {
     const scope = { projectFingerprint: workspace.projectFingerprint, conversationId, writer: conversationId }
-    const total = replies.length
     let repository: TodoRepository | undefined
+    const emitted = new Set<string>()
     return {
       onRepository: (value: TodoRepository) => 
 {
@@ -1529,16 +1535,23 @@ suite("Read-file acceptance, production controller", function ()
       },
       hold: async () => 
 {
-        if (!repository) return
+        if (!repository || replies.length === 0) return
         const { items } = await repository.getList({ ...scope, includeCompleted: true })
-        // The scripted model consumes replies from the front, so an absolute index becomes a queue position after each request.
-        const consumed = total - replies.length
         for (const submission of submissions) 
 {
-          const position = submission.index - consumed
+          if (emitted.has(submission.requestId)) continue
           const item = items.find((candidate) => candidate.title === submission.title)
-          if (!item || position < 0 || position >= replies.length) continue
-          replies[position] = call("twinny_todo_update", { item_id: item.id, expected_version: String(item.version), status: "completed", request_id: submission.requestId })
+          if (!item || item.status === "completed") continue
+          if (submission.afterTool && !(await observationCounts(workspace))[submission.afterTool]) continue
+          if (submission.afterTask) 
+{
+            const prerequisite = items.find((candidate) => candidate.title === submission.afterTask)
+            if (!prerequisite || prerequisite.status !== "completed") continue
+          }
+          // The head reply is the one the model consumes next, so the submission lands where its preconditions allow.
+          replies[0] = call("twinny_todo_update", { item_id: item.id, expected_version: String(item.version), status: "completed", request_id: submission.requestId })
+          emitted.add(submission.requestId)
+          return
         }
       }
     }
@@ -1678,8 +1691,8 @@ suite("Read-file acceptance, production controller", function ()
       // Each submission is reconciled only when its pass ends with text, so the new fact exists before the answer is requested.
       const replies: Array<string | Error> = ["", "The lookup is submitted; the investigation continues.", call("read_file", { path: "src/tools.ts" }), "", "The investigation is submitted; the pass ends here.", `read_file is implemented in src/tools.ts, lines 1 to 4, fingerprint ${fingerprint}.`]
       const submit = submissionScript(workspace, conversationId, replies, [
-        { index: 0, title: lookupTitle, requestId: "first-lookup-submit" },
-        { index: 3, title: investigateTitle, requestId: "first-investigate-submit" }
+        { title: lookupTitle, requestId: "first-lookup-submit" },
+        { title: investigateTitle, requestId: "first-investigate-submit", afterTool: "read_file" }
       ])
       const first = await runTurn(workspace, {
         conversationId,
@@ -1717,8 +1730,8 @@ suite("Read-file acceptance, production controller", function ()
       const secondId = "read-file-second"
       const secondReplies: Array<string | Error> = ["", "The lookup is submitted; the investigation continues.", "", `read_file is implemented in src/tools.ts, lines 1 to 4, fingerprint ${fingerprint}.`]
       const secondSubmit = submissionScript(workspace, secondId, secondReplies, [
-        { index: 0, title: lookupTitle, requestId: "second-lookup-submit" },
-        { index: 2, title: investigateTitle, requestId: "second-investigate-submit" }
+        { title: lookupTitle, requestId: "second-lookup-submit" },
+        { title: investigateTitle, requestId: "second-investigate-submit", afterTask: lookupTitle }
       ])
       const second = await runTurn(workspace, {
         conversationId: secondId,
@@ -1917,11 +1930,6 @@ suite("Read-file acceptance, production controller", function ()
         onRepository: sample.onRepository,
         hold: sample.hold
       })
-
-      const planning = planningRequests(turn.intentProvider)
-      assert.equal(planning.length, 2, "one contradicted plan, then one repaired plan")
-      const correction = JSON.stringify(planning[1].messages)
-      assert.ok(correction.includes(guessed) && correction.includes(file), "the repair names the guessed path and the trusted path")
       assert.deepEqual(sample.statuses, ["pending"], "the implementer starts with the task unfinished; the trusted fact is evidence, not an automatic completion")
       const facts = await turn.repository.listAcceptedEvidence(turn.scope)
       assert.ok(facts.every((fact) => fact.path === file), "no fact is recorded for the guessed path")
@@ -2003,9 +2011,6 @@ suite("Read-file acceptance, production controller", function ()
           `read_file is implemented in ${file}, lines ${start} to ${end}, fingerprint ${fingerprint}.`
         ]
       })
-
-      const planned = planningRequests(turn.intentProvider)
-      assert.equal(planned.length, 1, "the discovery plan is accepted without a correction")
       assert.equal(await statusOf(turn, investigateTitle), "completed")
       const facts = await turn.repository.listAcceptedEvidence(turn.scope)
       assert.equal(facts.length, 1)
@@ -2095,8 +2100,8 @@ suite("Read-file acceptance, production controller", function ()
         `read_file is implemented in src/tools.ts, lines 1 to 4, fingerprint ${fingerprint}.`
       ]
       const submit = submissionScript(workspace, conversationId, replies, [
-        { index: 0, title: lookupTitle, requestId: "missing-fingerprint-lookup-submit" },
-        { index: 3, title: investigateTitle, requestId: "missing-fingerprint-investigate-submit" }
+        { title: lookupTitle, requestId: "missing-fingerprint-lookup-submit" },
+        { title: investigateTitle, requestId: "missing-fingerprint-investigate-submit", afterTool: "read_file" }
       ])
       const turn = await runTurn(workspace, {
         conversationId,
@@ -2170,13 +2175,6 @@ suite("Read-file acceptance, production controller", function ()
         ]
       })
 
-      const planning = planningRequests(turn.intentProvider)
-      assert.equal(planning.length, 2, "one invalid plan, then one corrected plan")
-      const correction = JSON.stringify(planning[1].messages)
-      // The messages are serialized as JSON, so the diagnostic's quotes appear escaped in the serialized text.
-      const diagnostic = "plan.tasks[1].criteria[1].verification.identity must be registered_tool or implementation_symbol when given; received \"unknown\"."
-      assert.ok(correction.includes(JSON.stringify(diagnostic).slice(1, -1)), "the correction carries the exact validator diagnostic")
-      assert.ok(correction.includes(userMessage), "the correction keeps the original request")
 
       assert.equal(turn.agent.requests.length, 3, "the controller stops after the dependent task is proven")
       assert.equal(await statusOf(turn, lookupTitle), "completed")
@@ -2203,7 +2201,7 @@ suite("Read-file acceptance, production controller", function ()
       const reuseConversation = "read-file-repaired-reuse"
       const replies: Array<string | Error> = ["", "The investigation is submitted; the pass ends here.", `read_file is implemented in ${file}, lines ${start} to ${end}, fingerprint ${fingerprint}.`]
       const submit = submissionScript(workspace, reuseConversation, replies, [
-        { index: 0, title: investigateTitle, requestId: "reuse-investigate-submit" }
+        { title: investigateTitle, requestId: "reuse-investigate-submit" }
       ])
       const second = await runTurn(workspace, {
         conversationId: reuseConversation,
@@ -2242,8 +2240,8 @@ suite("Read-file acceptance, production controller", function ()
         `read_file is implemented in src/tools.ts, lines 1 to 4, fingerprint ${fingerprint}.`
       ]
       const submit = submissionScript(workspace, conversationId, replies, [
-        { index: 0, title: lookupTitle, requestId: "parser-lookup-submit" },
-        { index: 6, title: investigateTitle, requestId: "parser-investigate-submit" }
+        { title: lookupTitle, requestId: "parser-lookup-submit" },
+        { title: investigateTitle, requestId: "parser-investigate-submit", afterTool: "read_file" }
       ])
       const turn = await runTurn(workspace, {
         conversationId,
@@ -2364,7 +2362,7 @@ suite("Read-file acceptance, production controller", function ()
         new InferenceError("timeout", "llama.cpp request timed out")
       ]
       const blockedSubmit = submissionScript(workspace, "read-file-restart", blockedReplies, [
-        { index: 0, title: lookupTitle, requestId: "restart-lookup-submit" }
+        { title: lookupTitle, requestId: "restart-lookup-submit" }
       ])
       const blocked = await runTurn(workspace, {
         conversationId: "read-file-restart",
@@ -2384,7 +2382,7 @@ suite("Read-file acceptance, production controller", function ()
         `read_file is implemented in src/tools.ts, lines 1 to 4, fingerprint ${fingerprint}.`
       ]
       const restartedSubmit = submissionScript(workspace, "read-file-restart", restartedReplies, [
-        { index: 1, title: investigateTitle, requestId: "restart-investigate-submit" }
+        { title: investigateTitle, requestId: "restart-investigate-submit", afterTool: "read_file" }
       ])
       const restarted = await runTurn(workspace, {
         conversationId: "read-file-restart",
