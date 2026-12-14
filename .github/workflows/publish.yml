@@ -135,7 +135,8 @@ jobs:
             echo "Missing recorded checksum for $file" >&2
             exit 1
           fi
-          (cd ./vsix && sha256sum -c "$(basename "$file")" | sed 's/: OK/: verified/')
+          # Check the package against its recorded checksum file, not against itself.
+          (cd ./vsix && sha256sum -c "$(basename "$file").sha256" | sed 's/: OK/: verified/')
 
       - name: Confirm Marketplace compliance without a validation bypass
         run: |

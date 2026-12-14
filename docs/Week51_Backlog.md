@@ -1,5 +1,15 @@
 # week51 backlog
 
+## Release blocker: Marketplace rejected the 0.1.0 icon
+The trusted publishing dispatch ran and reached the Marketplace, which refused it:
+``The extension icon is too similar to an existing icon. Please use a more distinct
+icon and resubmit.``
+Everything else in the publication path worked: OIDC trusted publishing authenticated,
+the Marketplace-compatible package was the only one offered, and it declares no proposed
+API. The rejection is a branding decision about `assets/icon.png` that has not been made,
+so it needs a maintainer decision before 0.1.0 can be published. The GitHub release,
+both distribution variants and their checksums are already published under the tag
+`moriarty-v0.1.0`; re-running the workflow after an icon change publishes the same version.
 Recorded during the Moriarty 0.1.0 release so that nothing found on week50 is lost, and nothing
 unrelated to the release is changed on week50.
 
