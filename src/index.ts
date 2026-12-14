@@ -23,7 +23,7 @@ import {
   MORIARTY_COMMAND_NAME,
   WEBUI_TABS
 } from "./common/constants"
-import { messageOf } from "./common/errors"
+import { messageOf, stackOf } from "./common/errors"
 import { formatMs, logger } from "./common/logger"
 import type { EntireChatAction } from "./common/messaging/protocol"
 import { getLineBreakCount } from "./common/text"
@@ -244,7 +244,7 @@ export async function activate(context: ExtensionContext)
   }
  catch (error) 
 {
-    logger.error("Moriarty activation failed: " + messageOf(error))
+    logger.error("Moriarty activation failed:\n" + stackOf(error))
     throw error
   }
 }
