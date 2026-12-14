@@ -3349,24 +3349,36 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
           durable: this.gitDurableStore()
         }
         const invocationId = randomUUID()
-        let itemId: string | undefined
-        try 
+        const persist = async (): Promise<string | undefined> =>
 {
-          // The active task is provenance, never the right to record: a chat with no plan still records
-          // what its tools actually did, and nothing is invented to justify storing it.
-          const active = await repository.getActiveIntentContext(scope)
-          itemId = active?.task.id
-          const observation = await recordToolResult(recorder, call, result, { invocationId, executionId: execution.executionId, itemId })
-          this._recordedObservations.set(`${call.name}:${JSON.stringify(call.args)}`, observation.id)
-          return observation.id
+          let itemId: string | undefined
+          try
+{
+            // The active task is provenance, never the right to record: a chat with no plan still records
+            // what its tools actually did, and nothing is invented to justify storing it.
+            const active = await repository.getActiveIntentContext(scope)
+            itemId = active?.task.id
+            const observation = await recordToolResult(recorder, call, result, { invocationId, executionId: execution.executionId, itemId })
+            this._recordedObservations.set(`${call.name}:${JSON.stringify(call.args)}`, observation.id)
+            return observation.id
+          }
+ catch (error)
+{
+            const reason = error instanceof Error ? error.message : String(error)
+            execution.markUnrecordedTool()
+            await reportRecordFailure(recorder, call, invocationId, reason, itemId)
+            return undefined
+          }
         }
- catch (error) 
+        // Git discovery/read operations must release the model-visible result before SQLite
+        // provenance work; a slow evidence write must not stall the agent loop.
+        if (call.name === "git")
 {
-          const reason = error instanceof Error ? error.message : String(error)
-          execution.markUnrecordedTool()
-          await reportRecordFailure(recorder, call, invocationId, reason, itemId)
+          void persist()
           return undefined
         }
+        let itemId: string | undefined
+        return persist()
       }
     }
     const todoScope = this.activeTodoScope()

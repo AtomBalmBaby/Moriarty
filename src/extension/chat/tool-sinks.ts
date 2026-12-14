@@ -2081,7 +2081,7 @@ export const managedTerminalCommands = (
     const stderr = Buffer.concat(page.chunks.filter(chunk => chunk.stream === "stderr").map(chunk => Buffer.from(chunk.bytes))).toString()
     if (evidence && runOptions?.mode !== "background") 
 {
-      await finalizeTerminal(settled)
+      void finalizeTerminal(settled)
     }
     const timedOut = settled.state === "timed_out"
       ? "stopped"
