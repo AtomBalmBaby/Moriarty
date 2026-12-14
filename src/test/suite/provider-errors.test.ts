@@ -33,6 +33,17 @@ suite("Provider errors", () =>
     assert.ok(text.includes("http://localhost:11434/v1"))
     assert.ok(text.includes("ECONNREFUSED"), "keeps the raw error for debugging")
   })
+  test("does not attribute harness, engine or transport errors to the provider", () =>
+  {
+    const harness = new InferenceError("inference-failure", "[MORIARTY-RPT-IDENTICAL-UNIT] Agent harness repetition detected", { source: "agent-harness" })
+    assert.ok(describeProviderError(harness, provider).startsWith("[MORIARTY-RPT-IDENTICAL-UNIT]"))
+    assert.ok(!describeProviderError(harness, provider).includes("Local Ollama returned"))
+    const engine = new InferenceError("inference-failure", "response parsing failed", { reason: "malformed-response", source: "inference-engine" })
+    assert.match(describeProviderError(engine, provider), /^Moriarty inference engine error:/)
+    const transport = new InferenceError("provider-unavailable", "fetch failed: connection reset", { source: "transport" })
+    assert.match(describeProviderError(transport, provider), /^Moriarty transport error:/)
+  })
+
 
   test("points at the API key for 401s", () => 
 {

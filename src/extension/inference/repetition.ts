@@ -140,6 +140,44 @@ export const repetitionConfigFrom = (settings: {
   }
 }
 
+export type RepetitionDiagnosticId =
+  | "MORIARTY-RPT-IDENTICAL-UNIT"
+  | "MORIARTY-RPT-PERIODIC-SEQUENCE"
+  | "MORIARTY-RPT-REPEATED-WORD"
+  | "MORIARTY-RPT-REPEATED-PHRASE"
+  | "MORIARTY-RPT-REPEATED-BLOCK"
+  | "MORIARTY-RPT-FUZZY-SENTENCE"
+  | "MORIARTY-RPT-DISCOURSE-PIVOT"
+
+export interface RepetitionDiagnostic
+{
+  id: RepetitionDiagnosticId
+  message: string
+}
+
+export const repetitionDiagnostic = (detection: RepetitionDetection): RepetitionDiagnostic =>
+{
+  const measured = `${detection.repetitions} repetitions across ${detection.repeatedChars} characters in ${detection.channel}`
+  switch (detection.pattern)
+  {
+    case "identical-unit":
+      return { id: "MORIARTY-RPT-IDENTICAL-UNIT", message: `Identical ${detection.unitLength}-character units repeated consecutively; ${measured}.` }
+    case "periodic-sequence":
+      return { id: "MORIARTY-RPT-PERIODIC-SEQUENCE", message: `A short periodic sequence recurred; ${measured}.` }
+    case "repeated-word":
+      return { id: "MORIARTY-RPT-REPEATED-WORD", message: `A word was repeated beyond the word-repetition threshold; ${measured}.` }
+    case "repeated-phrase":
+      return { id: "MORIARTY-RPT-REPEATED-PHRASE", message: `A repeated phrase exceeded the configured repetition threshold; ${measured}.` }
+    case "repeated-block":
+      return { id: "MORIARTY-RPT-REPEATED-BLOCK", message: `A long repeated block exceeded the configured repetition threshold; ${measured}.` }
+    case "fuzzy-sentence":
+      return { id: "MORIARTY-RPT-FUZZY-SENTENCE", message: `Semantically similar sentences repeatedly appeared; ${measured}, confidence ${detection.confidence?.toFixed(2) ?? "unknown"}.` }
+    case "discourse-pivot":
+      return { id: "MORIARTY-RPT-DISCOURSE-PIVOT", message: `Discourse pivots recurred without productive progression; ${measured}.` }
+  }
+}
+
+
 export type RepetitionPattern =
   | "identical-unit"
   | "periodic-sequence"
@@ -582,16 +620,21 @@ export class RepetitionDetected extends Error
     public readonly quarantine?: RepetitionQuarantine
   )
 {
-    super(`Repetition detected: ${detection.pattern} (${detection.repetitions} repetitions of a ${detection.unitLength}-character unit) in ${detection.channel}: ${JSON.stringify(detection.evidence)}`)
+    const diagnostic = repetitionDiagnostic(detection)
+    super(`[${diagnostic.id}] Agent harness repetition detected: ${diagnostic.message} Evidence: ${JSON.stringify(detection.evidence)}`)
     this.name = "RepetitionDetected"
   }
 }
 export class RepetitionRecoverySuspended extends Error
 {
-  constructor(public readonly operationId?: string)
+  constructor(public readonly operationId?: string, public readonly report?: RepetitionReport)
   {
-    super("Repetition recovery attempts exhausted; operation suspended")
+    const diagnostic = report?.detection ? repetitionDiagnostic(report.detection) : undefined
+    const detection = diagnostic ? ` ${diagnostic.id}: ${diagnostic.message}` : ""
+    const attempts = report ? ` Recovery attempts exhausted after ${report.attempt} of ${report.maxAttempts}.` : ""
+    super(`[MORIARTY-RPT-RECOVERY-EXHAUSTED] Agent harness operation suspended.${detection}${attempts}`)
     this.name = "RepetitionRecoverySuspended"
   }
   readonly reason = "repetition-recovery-exhausted"
+  readonly source = "agent-harness"
 }

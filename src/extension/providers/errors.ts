@@ -38,6 +38,19 @@ export const describeProviderError = (
   const name = `**${provider.label}**`
   const url = providerUrl(provider)
   const where = url ? ` at \`${url}\`` : ""
+  if (failure.source === "agent-harness")
+  {
+    return `${failure.message}`
+  }
+  if (failure.source === "inference-engine")
+  {
+    return `Moriarty inference engine error: ${raw}`
+  }
+  if (failure.source === "transport")
+  {
+    return `Moriarty transport error: ${raw}`
+  }
+
 
   let summary: string
 

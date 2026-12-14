@@ -512,7 +512,7 @@ export class ChatGeneration
             ? "the stream contained no visible text"
             : "Moriarty received content but no usable text or completed tool call remained after response parsing"
         const reasoning = reasoningChars ? `; ${reasoningChars} reasoning characters were received without visible content` : ""
-        throw new InferenceError("inference-failure", `The provider completed without usable chat content or a completed tool call (${streamState}; finish reason: ${finishReason ?? "not provided"}${reasoning}). Check the model/server response and tool-call support, then retry.`, { reason: "malformed-response" })
+        throw new InferenceError("inference-failure", `The provider completed without usable chat content or a completed tool call (${streamState}; finish reason: ${finishReason ?? "not provided"}${reasoning}). Check the model/server response and tool-call support, then retry.`, { reason: "malformed-response", source: "inference-engine" })
       }
       await extras.settle?.()
       // A discarded reply is nobody's: not shown, and not part of the conversation.
@@ -546,7 +546,7 @@ export class ChatGeneration
       if (partial || extras.keepEmpty?.()) this.present(holding, partial, finish(), extras.toolNotes?.(), extras.changes?.(), extras.toolTranscript?.())
       if (!run.signal.aborted) extras.onFailure?.(error)
       if (run.signal.aborted) progressTracker.cancel()
-      else progressTracker.providerError(error instanceof Error ? error.message : String(error))
+      else progressTracker.providerError(describeProviderErrorPlain(error, provider))
       emitProgress()
       this.report(error, provider, finish())
       return partial
