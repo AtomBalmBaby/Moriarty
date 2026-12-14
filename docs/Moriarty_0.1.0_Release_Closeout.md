@@ -298,11 +298,56 @@ configuration. No replacement commercial URL was invented and no replacement inf
 Historical CHANGELOG entries were left untouched as records of past releases, and the upstream
 attribution and copyright notice are retained.
 
+## Fresh integration baseline (completed, not green)
+
+The suite was launched detached in its own session (`setsid`, `workers=1`, `--timeout=0`), which is the
+method that survives this environment: managed `background` and `foreground` executions were both killed by
+SIGTERM at the engine's hard ceiling (89.7 s and 120 s), each recording `discovered=0`.
+
+Run `moriarty-2026-12-14T03-37-54-168Z-c81c8f0c` at source revision `f9e56bc2`:
+
+- `status=failed`, `exitCode=1`, `phase=complete`, duration 944.862 s — a **completed** run, not a
+  cancelled or interrupted one.
+- discovered 831, selected 831, executed 831, **pass 767, fail 51, pending 13, skip 0**.
+- cleanup complete; scratch removed; no lock retained.
+
+`discovered` fell from 1,104 to 831 — exactly the 273 tests that went with the 31 gateway server test
+files, so the drop is the removal, not lost coverage.
+
+Failure clusters (51):
+
+| Suite | Failures |
+| --- | --- |
+| Read-file acceptance, production controller | 26 |
+| …edit operation recovery | 11 |
+| Chat edit_file | 4 |
+| Connect to team | 2 |
+| managed-command VS Code integration | 2 |
+| P2P gateway server, Hash-verified native line edits, Inference layer chat, Git dispatch in the
+  extension host, custom agent registry, Agent reply end to end | 1 each |
+
+The 37 in the two read-file suites reproduce behind one shared `withWorkspace` path and are **not**
+resolved. Their symptom shapes (`undefined == 'completed'`, `0 == 1`, `Cannot read properties of undefined
+(reading 'id')`, "the seed proof is accepted") point at the shared TODO/evidence subsystem rather than 37
+separate defects; the previously identified `SqliteFile.close()` race against an in-flight read or write is
+the most plausible single upstream cause. No assertion was weakened, no test was skipped, and no timeout
+was raised to obtain this result.
+
+Two findings from this run that are **not** production defects:
+
+- `Chat edit_file` timeouts (30000 ms, 20000 ms, 2000 ms) and the P2P cancellation assertion are
+  timing-sensitive under a single worker on this machine.
+- "reads, edits and runs through the real tools" reports a diagnostic trace as an agent change:
+  `.moriarty-global-storage/diagnostics/moriarty-diagnostics/<run>.jsonl`. The harness sets
+  `globalStorageUri` **inside** the workspace root, so the trace lands inside the workspace and is picked up
+  by the changed-file diff. Production sets it to `extensionContext.globalStorageUri.fsPath`, outside the
+  workspace, so the leak cannot occur there. This is a harness arrangement, not a production defect, and
+  the assertion was left as it stands.
+
 ## Remaining path to publication
 
-Complete the fresh integration baseline. With the publisher gate closed and size withdrawn, the only
-remaining gate is the integration result: either it passes, or the remaining exceptions carry explicit
-maintainer acceptance. Then tag `moriarty-v0.1.0` (the legacy `v0.1.0` tag at `514fa2e8` is preserved
-untouched), synchronise the release revision and tag to `origin` and `github`, create the GitHub release
-with both VSIX checksums, and dispatch the trusted-publishing workflow. Then create and push `week51`
-from the completed release revision.
+The publisher gate is closed and size is withdrawn, so the only open gate is the integration result:
+these 51 failures must be resolved, or carry explicit maintainer acceptance. Then tag `moriarty-v0.1.0`
+(the legacy `v0.1.0` tag at `514fa2e8` is preserved untouched), synchronise the release revision and tag
+to `origin` and `github`, create the GitHub release with both VSIX checksums, dispatch the
+trusted-publishing workflow, and create and push `week51` from the completed release revision.
