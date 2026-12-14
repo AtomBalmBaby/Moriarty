@@ -1,7 +1,7 @@
 export {
   collectMessages,
   InferenceError,
-  type InferenceErrorKind,
+  type InferenceErrorKind, type ErrorSource,
   isAbortError,
   isCancelled,
   isInferenceError,
@@ -40,10 +40,10 @@ export {
   IncrementalRepetitionDetector,
   type RepetitionChannel,
   type RepetitionConfig,
-  repetitionConfigFrom,
+  repetitionConfigFrom, repetitionDiagnostic,
   RepetitionDetected,
   RepetitionRecoverySuspended,
-  type RepetitionDetection,
+  type RepetitionDetection, type RepetitionDiagnostic, type RepetitionDiagnosticId,
   type RepetitionQuarantine,
   type RepetitionReport,
 } from "./repetition"

@@ -17,7 +17,7 @@ import {
   isCancelled,
   isRepetition,
   type RepetitionConfig,
-  type RepetitionReport
+  type RepetitionReport, type RepetitionDetection, repetitionDiagnostic
 } from "../../extension/inference"
 import { withTools } from "../../extension/tools/loop"
 import type { ToolCall } from "../../extension/tools/protocol"
@@ -170,6 +170,9 @@ test("a pathological stream is classified as repetition, not completion or a use
   assert.equal(isCancelled(error), false, "it is not read as a user cancellation")
   assert.deepEqual(seen.map((chunk) => chunk.content), ["beginning "], "the pathological chunk never reaches the consumer")
   assert.equal(aborted, true, "cancellation runs through the existing signal")
+  assert.equal(error?.source, "agent-harness")
+  assert.ok(error?.message.includes("MORIARTY-RPT-"), "the harness diagnostic ID is retained")
+
 })
 
 test("a streamed edit_lines call with SQL placeholders completes without repetition recovery", async () =>
@@ -240,7 +243,12 @@ test("recovery stops at its bound and suspends the operation", async () =>
   assert.equal((suspended as Error & { reason?: string }).reason, "repetition-recovery-exhausted")
   assert.equal(reports.length, 1)
   assert.equal(reports[0].recovered, false, "the bound was reached, so the loop suspended instead of retrying")
+  const suspendedReport = (suspended as Error & { report?: RepetitionReport }).report
+  assert.equal(suspendedReport?.detection?.pattern, reports[0].detection?.pattern)
+  assert.equal(suspendedReport?.attempt, reports[0].attempt)
+  assert.equal((suspended as Error & { source?: string }).source, "agent-harness")
 })
+
 
 test("a tool result full of repetition is not analysed", async () => 
 {
@@ -297,6 +305,26 @@ test("paraphrased production intention loop is detected as fuzzy reasoning repet
   assert.ok((found?.confidence ?? 0) >= 0.6)
   assert.ok((found?.onsetChars ?? 0) >= 0)
 })
+test("detector patterns have distinct diagnostic IDs and descriptions", () =>
+{
+  const patterns: RepetitionDetection["pattern"][] = [
+    "identical-unit", "periodic-sequence", "repeated-word", "repeated-phrase",
+    "repeated-block", "fuzzy-sentence", "discourse-pivot"
+  ]
+  const ids = new Set<string>()
+  for (const pattern of patterns)
+  {
+    const diagnostic = repetitionDiagnostic({
+      channel: "reasoning", pattern, repeatedChars: 40, unitLength: 4, repetitions: 10,
+      evidence: "loop", confidence: pattern === "fuzzy-sentence" ? 0.82 : undefined
+    })
+    assert.match(diagnostic.id, /^MORIARTY-RPT-/)
+    assert.ok(diagnostic.message.length > 20)
+    ids.add(diagnostic.id)
+  }
+  assert.equal(ids.size, patterns.length)
+})
+
 test("real tool loop quarantines reasoning and resumes productive tool execution", async () =>
 {
   const payloads: unknown[] = []
