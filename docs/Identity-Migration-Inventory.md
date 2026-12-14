@@ -4,7 +4,9 @@ Purpose: precise, non-destructive inventory supporting an **external** migration
 development instances. Moriarty itself contains **no** automatic installation or data-migration mechanism;
 the maintainer performs the migration with this document.
 
-Migration performed on branch `identity-migration` from the integrated `week50` baseline.
+Migration performed on branch `identity-migration` from the integrated `week50` baseline; the branch subsequently merged
+`origin/week50` at `45e68594` (tag `legacy-4.3.18-final`), integrating the completed interface overhaul (canvas widgets,
+UI framework pipeline, session journal, agent bench reconstruction) under the migrated identity.
 
 ## 1. Identity summary
 
@@ -45,6 +47,8 @@ Rule: every setting key `twinny.<subkey>` becomes `moriarty.<subkey>` (same subk
 Already-`moriarty.*` keys are unchanged: `moriarty.playground.autoload`, `moriarty.debug.playground.import`,
 `moriarty.debug.context.stats`, `moriarty.browser.coordinateScaleFactor`,
 `moriarty.repetition.minFuzzyOccurrences`, `moriarty.hierarchicalToolsEnabled`, `moriarty.bootstrap.enabled`.
+- Interface-overhaul settings are new and were introduced already under the `moriarty` prefix — no migration action:
+`moriarty.interface.canvas.locations`, `moriarty.playground.position`, `moriarty.sessionJournal.directory`.
 
 Old `twinny.*` keys migrated (prefix rewrite `twinny.` → `moriarty.`):
 enabled, enabledLanguages, locale, autoSuggestEnabled,
@@ -105,6 +109,12 @@ the matching `moriarty.*` key. Resource-scoped settings (`twinny.agents`, `*.exp
   `moriarty` prefix). Runtime-only; nothing persisted.
 - Webview protocol event names: `twinny-*` → `moriarty-*` (both sides share the constants; no persisted state).
   The historical typo `twinnt-get-locale` is now `moriarty-get-locale`.
+- Interface-overhaul identifiers (new in `legacy-4.3.18-final`; introduced upstream already under the `moriarty` name,
+  so nothing to rename): commands `moriarty.canvas.primary/secondary/editor/panel`; webview views
+  `moriarty.canvas.primary/secondary/panel` and `moriarty.agentBench`; context keys `moriarty.canvas.*Enabled`;
+  protocol events `moriarty-ui-framework-*` (snapshot, metrics, benchmark, request, event) and the
+  `moriarty-ui-lab-*` synthetic scenario/fixture/position/presentation events. All are registration or channel
+  names; none are persisted under an old identity.
 - **User keybindings**: any user `keybindings.json` entry referencing a `twinny.*` command silently stops
   working; the external script should rewrite those command ids to `moriarty.*`.
 - Terminal context groups `twinny@1`/`twinny@2` → `moriarty@1`/`moriarty@2`; the tools terminal name
@@ -141,6 +151,12 @@ Workspace-state keys stay identical (stored under the new extension-id directory
 
 Extension-setting keys (unchanged names): `apiProvider`, `apiProviderFim`, `chatModelName`, `fimModelName`.
 
+Interface framework layout state: global-state key `moriarty.uiLab.layout` holds widget layouts and per-widget
+presentation state for the agent-bench/UI-Lab canvases. It was introduced by the interface overhaul already under
+the `moriarty` name; there is no `twinny.*` predecessor. If a development instance already ran the legacy
+`4.3.18` final build, the row exists in the old state DB as extension `rjmacarthy.twinny` with subkey
+`moriarty.uiLab.layout` and must be recreated under `vandebelt.moriarty` with the subkey unchanged (§6).
+
 ## 6. Storage directories and VS Code state databases
 
 - **Global storage directory**: `<userData>/User/globalStorage/rjmacarthy.twinny/` →
@@ -148,13 +164,17 @@ Extension-setting keys (unchanged names): `apiProvider`, `apiProviderFim`, `chat
   provider file `twinny-providers.json` → `moriarty-providers.json` inside it. Contents include
   `workspace-index.sqlite` (plus its legacy-database handling in `src/index.ts`), the `agents/` directory,
   the diagnostic trace directory (when `debug.traceDirectory` is empty), UI-Lab replay store, safe-edit
-  checkpoints, and the P2P host directory.
+  checkpoints, the P2P host directory, and — new in the interface overhaul — the `session-journal/` directory of
+  per-work-session `session-<id>.sqlite` databases (location adjustable via `moriarty.sessionJournal.directory`).
 - **Workspace storage directories**: `<userData>/User/workspaceStorage/<workspaceHash>/rjmacarthy.twinny/` →
   `.../vandebelt.moriarty/` for every workspace hash that has one. Keys unchanged (§5).
 - **State databases**: in `state.vscdb` (global) and per-workspace `state.vscdb`, every `ItemTable` row whose
   key begins with `rjmacarthy.twinny` must be recreated under `vandebelt.moriarty` (keep the remainder of the
   key, but apply the §5 key renames: `rjmacarthy.twinny` + `twinny.conversations` →
   `vandebelt.moriarty` + `moriarty.conversations`). Resource-scoped setting overrides edited through the UI
+  Rows whose subkey was already `moriarty.*` under the legacy build (interface-overhaul state such as
+  `moriarty.uiLab.layout`, and webview view state for the new `moriarty.agentBench` / `moriarty.canvas.*` views)
+  keep their subkey unchanged while the extension-id prefix moves.
   are also stored there and follow the §3 prefix rule.
 - **Secret storage**: VS Code secret storage is per extension id. Copy secrets
   `twinny.p2p.identity-seed` and `twinny.p2p.host-seed` from the old extension's secret store into the new
@@ -254,6 +274,7 @@ All `TWINNY_*` environment variables become `MORIARTY_*` (same suffix):
 |---|---|---|
 | `twinny_todo_list/create/update/get/evidence/lookup`, `twinny_evidence_lookup`, `twinny_runtime_inventory`, `twinny_active_intent_task` tool names | `src/extension/tools/*`, `src/common/tool-activity.ts`, bundled tool instructions, tests | Stable model-facing tool contract; the host's native TODO/evidence integration and live conversations reference these names. Renaming would change agent behaviour beyond identity. |
 | `twinny_p2p` error type string | `src/extension/p2p/gateway.ts` | Internal protocol string with no identity semantics; kept to avoid churn. |
+| `twinny-tool-steps` channel name accepted by `measureRecording` | `src/extension/ui-framework/resource-monitor.ts` | The retained 34 MB Agent Bench recording was made under the previous identity; the measurement accepts the legacy channel name so historical artifacts stay analysable. Live emission uses `moriarty-tool-steps` only. |
 | `https://twinny.dev/...`, `https://docs.twinny.dev/...` URLs | `URL_TEAMS`, `URL_TEAM_TRIAL`, provider docs links, helm `home` | Upstream website remains the live documentation/team portal; Moriarty has no domain of its own yet. |
 | MIT `LICENSE` and upstream copyright notices | `LICENSE` | Required attribution; untouched. |
 | README acknowledgements naming Twinny / Richard Macarthy; `package.json` `author: rjmacarthy` | `README.md`, `README.pt-BR.md`, `README.zh-CN.md`, `package.json` | Upstream attribution is explicitly preserved. |
@@ -263,7 +284,8 @@ All `TWINNY_*` environment variables become `MORIARTY_*` (same suffix):
 ## 13. Migration script checklist (non-destructive order)
 
 1. Install the new VSIX (`moriarty-0.1.0.vsix`) alongside the old extension; do not use Bootstrap.
-2. Copy `globalStorage/rjmacarthy.twinny/` → `globalStorage/vandebelt.moriarty/` (rename provider file inside).
+2. Copy `globalStorage/rjmacarthy.twinny/` → `globalStorage/vandebelt.moriarty/` (rename provider file inside;
+   the copy carries the interface-overhaul `session-journal/` database directory when present).
 3. Copy each `workspaceStorage/<hash>/rjmacarthy.twinny/` → `.../vandebelt.moriarty/`.
 4. In global and per-workspace `state.vscdb`, recreate `ItemTable` rows under `vandebelt.moriarty` with the
    §5 key renames.

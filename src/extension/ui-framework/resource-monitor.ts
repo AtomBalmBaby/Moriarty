@@ -145,7 +145,10 @@ export class UiFrameworkResourceMonitor {
       cumulativeEventDataBytes += dataBytes
       maxEventDataBytes = Math.max(maxEventDataBytes, dataBytes)
       perEventPayloadSerializedBytes += Buffer.byteLength(JSON.stringify({ data }), "utf8")
-      if (event.type === "moriarty-tool-steps" && Array.isArray(data)) {
+      // Recordings retained from the previous identity carry the legacy channel
+      // name; both names are measured so historical artifacts stay analysable
+      // without rewriting them. Live emission uses the current name only.
+      if ((event.type === "moriarty-tool-steps" || event.type === "twinny-tool-steps") && Array.isArray(data)) {
         toolStepEventCount++
         toolStepCumulativeBytes += dataBytes
         maxToolHistorySteps = Math.max(maxToolHistorySteps, data.length)
