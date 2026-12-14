@@ -162,6 +162,82 @@ suite("managed-command VS Code integration", function ()
     }
   })
 
+  test("terminal host and resume callbacks cannot hold a foreground tool result", async () =>
+{
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "managed-command-unresolved-finalization-"))
+    const scope: ManagedCommandScope = {
+      projectId: "project-vscode-finalization",
+      conversationId: "conversation-vscode-finalization",
+      ownerId: "owner-vscode-finalization",
+      securityContextId: "security-vscode-finalization",
+      workspaceRoots: [cwd]
+    }
+    const authorization: AuthorizationSnapshot = {
+      ticketId: "ticket-vscode-finalization",
+      scope,
+      mode: "allow",
+      workspaceRoots: [cwd],
+      grantedAt: new Date().toISOString()
+    }
+    const config: ManagedCommandConfig = {
+      defaultSessionMode: "single",
+      experimentalConcurrency: false,
+      maxSessionsPerProject: 1,
+      maxSessionsPerConversation: 1,
+      maxConcurrentSessions: 1,
+      maxConcurrentExecutionsPerProject: 2,
+      maxForegroundExecutionsPerSession: 1,
+      maxOutputCaptureBytesPerExecution: 1024 * 1024,
+      maxOutputPreviewChars: 4000,
+      executionTimeoutMs: 3000,
+      toolCallWaitMs: 1500,
+      hostWaitTimeoutMs: 1000,
+      mutationConcurrency: "serialize_mutating",
+      nativeToolPreference: "off",
+      terminalPresentation: "none",
+      recovery: "host_restart_lost",
+      platformTarget: "linux",
+      synchronousWait: { allowanceMs: 0, enforce: false },
+      pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false }
+    }
+    const engine = new ManagedExecutionEngine({ config })
+    const evidence = new CommandEvidenceAdapter({
+      writer: memoryEvidenceWriter(),
+      toolName: "run_command",
+      storeScope: () => ({ projectId: scope.projectId })
+    })
+    const unresolved = new Promise<never>(() => undefined)
+    const sink = managedTerminalCommands(
+      () => "allow",
+      async () => engine,
+      async () => config,
+      () => scope,
+      () => authorization,
+      async () => true,
+      {
+        evidence: () => evidence,
+        hostDelivery: () => ({ notify: async () => unresolved } as never),
+        onTerminalFinalized: async () => { await unresolved }
+      }
+    )
+    try
+{
+      const first = await sink.run("printf first")
+      assert.equal(first.ran, true)
+      assert.equal(first.output, "first")
+      const sessionId = first.sessionId
+      const second = await sink.run("printf second", undefined, { sessionId })
+      assert.equal(second.ran, true)
+      assert.equal(second.output, "second")
+      assert.equal(second.sessionId, sessionId)
+    }
+ finally
+{
+      for (const session of await engine.sessions.list(scope)) await engine.sessions.close(session.sessionId, "host_shutdown")
+      fs.rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
   test("managed-command launch reuse and exact output", async () => 
 {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "managed-command-vscode-"))

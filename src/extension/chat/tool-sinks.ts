@@ -339,7 +339,7 @@ const refreshed = async (
 {
     indexRefresh = await safety.refreshIndex(changes)
   }
- catch (error) 
+ catch (error)
 {
     indexRefresh = { status: "failed", reason: error instanceof Error ? error.message : String(error) }
   }
@@ -1903,9 +1903,11 @@ export const managedTerminalCommands = (
           const host = options.hostDelivery?.()
           if (host) 
 {
-            try 
+            void (async () =>
 {
-              await host.notify({
+              try
+{
+                await host.notify({
                 executionId: record.executionId,
                 sessionId: record.sessionId,
                 scope: record.scope,
@@ -1916,14 +1918,25 @@ export const managedTerminalCommands = (
                 signal: record.signal,
                 terminationReason: record.terminationReason
               }, evidenceRecord)
-            }
- catch (error) 
+              }
+ catch (error)
 {
-              logger.error(`Managed command completion delivery failed: ${error instanceof Error ? error.message : String(error)}`)
-            }
+                logger.error(`Managed command completion delivery failed: ${error instanceof Error ? error.message : String(error)}`)
+              }
+            })()
           }
         }
-        await options.onTerminalFinalized?.(record)
+        void (async () =>
+{
+          try
+{
+            await options.onTerminalFinalized?.(record)
+          }
+ catch (error)
+{
+            logger.error(`Managed command terminal finalization failed: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        })()
         unsubscribeEvidence?.()
         return evidenceRecord
       })()
