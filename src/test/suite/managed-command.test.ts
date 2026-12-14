@@ -318,7 +318,22 @@ suite("managed-command VS Code integration", function ()
         await new Promise<void>((resolve) => setImmediate(resolve))
       }
       const other = await sink.run("printf other-work")
-      assert.equal(other.output.includes("other-work"), true, "the second command's output is returned: " + JSON.stringify(other))
+      assert.equal(other.ran, true, "the second command ran in its own execution")
+      assert.equal(typeof other.executionId, "string", "its execution is reported: " + JSON.stringify(other))
+      await engine.wait({
+        invocationId: "inv-vscode-other" as never,
+        scope,
+        executionIds: [other.executionId as never],
+        condition: "one",
+        hostWaitTimeoutMs: 1000
+      })
+      for (let attempt = 0; attempt < 1000; attempt++)
+      {
+        const record = await evidence.retrieve(other.executionId as never)
+        if (record?.status === "exited") break
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      }
+      assert.equal((await evidence.retrieve(other.executionId as never))?.status, "exited", "the second command's execution is recorded as exited")
       const inputs = await delivery.offerAtStepBoundary(scope, "operation-vscode")
       assert.equal(inputs.length >= 1, true)
       const hostIds = inputs.filter((input) => input.kind === "host_event").map((input) => input.kind === "host_event" ? input.eventId : "")

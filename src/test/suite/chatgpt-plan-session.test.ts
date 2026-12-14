@@ -226,7 +226,8 @@ const signInFixture = (options: SignInOptions = {}) =>
     fetch: fakeFetch,
     now: () => NOW,
     openExternal,
-    callbackTimeoutMs: 20
+    // A generous budget: the callback arrives over a local socket, and a tight budget measures the machine, not the product.
+    callbackTimeoutMs: 5000
   }
   return {
     ...stored,

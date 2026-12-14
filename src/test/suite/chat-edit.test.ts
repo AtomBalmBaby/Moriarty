@@ -762,8 +762,13 @@ suite("Chat edit_file", () =>
     }
     const unrelated = await apply.edit(old, plan(old, "export const value = 1", "export const value = 2"))
     assert.ok(unrelated.ok, unrelated.message)
+    assert.strictEqual(unrelated.newErrors, undefined, unrelated.message)
+    await vscode.commands.executeCommand("workbench.action.closeAllEditors")
+
+    // A file the edit opens itself: the host names the error its change put on the line it changed.
+    const cold = path.join(dir, "cold.ts")
+    fs.writeFileSync(cold, "const wrong: number = \"text\"\nexport const value = 1\n")
     const near = await apply.edit(cold, plan(cold, "export const value = 1", "export const value: string = 1"))
-    // The host names the error its change put on the line it changed.
     assert.ok((near.newErrors ?? 0) >= 1, near.message)
     assert.match(near.message, /2: Type 'number' is not assignable to type 'string'\./)
 

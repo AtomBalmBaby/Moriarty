@@ -2730,7 +2730,7 @@ suite("Read-file acceptance, production controller", function ()
         autoRunCommands: true
       })
       const runs = await queryRows(workspace, COMMAND_RUNS)
-      assert.ok(runs.some((run) => JSON.parse(String(run.arguments_json)).command_sha256 === commandDigest(planned)), "the exact planned command is recorded: " + JSON.stringify(runs.map((run) => JSON.parse(String(run.arguments_json)).command))
+      assert.ok(runs.some((run) => JSON.parse(String(run.arguments_json)).command_sha256 === commandDigest(planned)), "the exact planned command is recorded: " + JSON.stringify(runs.map((run) => JSON.parse(String(run.arguments_json)).command)))
       assert.equal(await statusOf(exactTurn, commandTitle), "completed", JSON.stringify(runs))
       assert.equal(await reopenedStatus(workspace, exactTurn, commandTitle), "completed", "the exact run's proof survives reopen")
     })
