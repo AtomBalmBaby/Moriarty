@@ -2024,8 +2024,15 @@ class ToolLoop
         }
         if (pending.call && !repeated && !stored) 
 {
-          const recorded = await this._options.onToolResult?.(pending.call, result)
-          if (typeof recorded === "string" && result.observationId === undefined) result.observationId = recorded
+          const recorded = this._options.onToolResult?.(pending.call, result)
+          if (recorded instanceof Promise)
+          {
+            void recorded.catch(() => undefined)
+          }
+          else if (typeof recorded === "string" && result.observationId === undefined)
+          {
+            result.observationId = recorded
+          }
         }
         /** §4.7: an envelope the model reads carries the real id; a complete plain result stays plain text. */
         if (result.observationId && result.integrity && result.integrity.status !== "complete") 
