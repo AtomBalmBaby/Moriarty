@@ -11,6 +11,7 @@ const flag = (name) => {
 }
 
 const target = flag("--target")
+execFileSync("npm", ["run", "clean"], { stdio: "inherit" })
 execFileSync("npm", ["run", "build"], { stdio: "inherit" })
 execFileSync(
   "npm",
@@ -51,6 +52,7 @@ const forbiddenData = [
   { pattern: /\.fixture(\.[^/]+)?$/i, label: "test fixture" },
   { pattern: /^extension\/(moriarty-agent-bench-recording|moriarty\.gateway)\.json$/, label: "development recording or gateway configuration" },
   { pattern: /^extension\/(bug-report|COPILOT_HAIKU_TASK|INTENT|CUSTOM_AGENT_PROFILES|Copilot_Twinny_Custom_Agents_Prompt|MCP_STREAMABLE_HTTP|MORIARTY_TODO_FEEDBACK_ARCHITECTURE_NATIVE_SQLITE|MORIARTY_EVIDENCE_MANIFESTO|Moriarty_Custom_Agents_Spec)\.md$/, label: "development notes" }
+  { pattern: /^extension\/out\/(gateway|licensing)\//, label: "compiled output of a removed component" }
 ]
 const entryPattern = /^\s*\d+\s+\S+\s+\S+\s+(.*)$/
 const paths = listing.split("\n").map((line) => line.match(entryPattern)?.[1]).filter(Boolean)
