@@ -3,6 +3,14 @@
 A standalone process that serves configured models to Moriarty extensions over
 HTTP. Inference runs on the machine with the models; VS Code runs anywhere
 that can reach the gateway with its access token.
+> **Release 0.1.0 removed the bundled gateway server.** Moriarty no longer includes the
+> `moriarty-server` implementation, its container and Helm deployment definitions, or its
+> build and publication workflows in this repository. This document is retained as the
+> historical protocol and operator reference. Moriarty remains compatible with existing
+> Twinny-compatible gateway deployments: the client-side "Moriarty gateway" provider, Moriarty
+> remote protocol v1, team connection and authentication, and P2P sharing are unchanged, and
+> no wire protocol identifier was renamed. Nothing in the distributable extension depends on
+> the removed server code.
 
 ```
 Moriarty extension → "Moriarty gateway" provider → Moriarty remote protocol v1

@@ -112,7 +112,9 @@
   },
   "main": "./out/index.js",
   "browser": "./out/index.js",
-  "enabledApiProposals": ["browser"],
+  "enabledApiProposals": [
+    "browser"
+  ],
   "bin": {
     "moriarty-node": "./out/node/cli.js"
   },
@@ -587,7 +589,10 @@
         "moriarty.playground.position": {
           "order": 1,
           "type": "string",
-          "enum": ["panel", "editor"],
+          "enum": [
+            "panel",
+            "editor"
+          ],
           "enumDescriptions": [
             "Place the Moriarty UI Bench in the bottom panel.",
             "Place the Moriarty UI Bench in the editor area."
@@ -598,12 +603,19 @@
         "moriarty.interface.canvas.locations": {
           "order": 2,
           "type": "array",
-          "default": ["primary-sidebar"],
+          "default": [
+            "primary-sidebar"
+          ],
           "uniqueItems": true,
           "scope": "window",
           "items": {
             "type": "string",
-            "enum": ["primary-sidebar", "secondary-sidebar", "editor-area", "lower-panel"],
+            "enum": [
+              "primary-sidebar",
+              "secondary-sidebar",
+              "editor-area",
+              "lower-panel"
+            ],
             "enumDescriptions": [
               "Independent Canvas in the VS Code primary sidebar.",
               "Independent Canvas in the VS Code secondary sidebar.",
@@ -698,15 +710,87 @@
           "default": true,
           "markdownDescription": "When `true`, Moriarty will automatically suggest completions. You can still manually trigger completions using the default shortcut (`Alt+\\`)."
         },
-        "moriarty.operationNotifications.enabled": { "type": "boolean", "default": false, "description": "Run an external notification executable for selected Moriarty operation events." },
-        "moriarty.operationNotifications.executable": { "type": "string", "default": "", "description": "Executable path for operation notifications; JSON payload is sent on stdin." },
-        "moriarty.operationNotifications.args": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Arguments passed directly to the notification executable (no shell is used)." },
-        "moriarty.operationNotifications.events": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"], "description": "Operation lifecycle events that trigger notifications." },
-        "moriarty.operationNotifications.desktopMode": { "type": "string", "enum": ["off", "windowNotFocused", "always"], "default": "off", "description": "Show native Linux desktop notifications always or only while the VS Code window is unfocused. Local desktop notifications are unavailable from remote extension hosts." },
-        "moriarty.operationNotifications.desktopEvents": { "type": "array", "items": { "type": "string", "enum": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"] }, "default": ["completed", "failed", "step-limit", "approval-required", "paused", "repetition"], "description": "Lifecycle events selected for desktop notifications." },
+        "moriarty.operationNotifications.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run an external notification executable for selected Moriarty operation events."
+        },
+        "moriarty.operationNotifications.executable": {
+          "type": "string",
+          "default": "",
+          "description": "Executable path for operation notifications; JSON payload is sent on stdin."
+        },
+        "moriarty.operationNotifications.args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Arguments passed directly to the notification executable (no shell is used)."
+        },
+        "moriarty.operationNotifications.events": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed",
+              "step-limit",
+              "approval-required",
+              "paused",
+              "repetition"
+            ]
+          },
+          "default": [
+            "completed",
+            "failed",
+            "step-limit",
+            "approval-required",
+            "paused",
+            "repetition"
+          ],
+          "description": "Operation lifecycle events that trigger notifications."
+        },
+        "moriarty.operationNotifications.desktopMode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "windowNotFocused",
+            "always"
+          ],
+          "default": "off",
+          "description": "Show native Linux desktop notifications always or only while the VS Code window is unfocused. Local desktop notifications are unavailable from remote extension hosts."
+        },
+        "moriarty.operationNotifications.desktopEvents": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed",
+              "step-limit",
+              "approval-required",
+              "paused",
+              "repetition"
+            ]
+          },
+          "default": [
+            "completed",
+            "failed",
+            "step-limit",
+            "approval-required",
+            "paused",
+            "repetition"
+          ],
+          "description": "Lifecycle events selected for desktop notifications."
+        },
         "moriarty.contentHash.algorithm": {
           "type": "string",
-          "enum": ["xxh64", "xxh3_128", "sha256"],
+          "enum": [
+            "xxh64",
+            "xxh3_128",
+            "sha256"
+          ],
           "default": "xxh64",
           "description": "Algorithm used by editing and workspace indexing for self-describing content fingerprints."
         },
@@ -858,7 +942,11 @@
         },
         "moriarty.repetition.sensitivity": {
           "type": "string",
-          "enum": ["low", "medium", "high"],
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
           "default": "medium",
           "markdownDescription": "Coordinated repetition sensitivity preset. Exact cycles remain independently actionable."
         },
@@ -941,13 +1029,19 @@
         },
         "moriarty.indexing.include": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["**/*"],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "**/*"
+          ],
           "markdownDescription": "Workspace-relative glob patterns eligible for indexing."
         },
         "moriarty.indexing.exclude": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "markdownDescription": "Additional workspace-relative glob patterns excluded from indexing. Dependencies, generated output, binaries, and common credential files are excluded by default."
         },
@@ -1135,29 +1229,66 @@
           "properties": {
             "defaultSelection": {
               "type": "string",
-              "enum": ["off", "default"],
+              "enum": [
+                "off",
+                "default"
+              ],
               "default": "off",
               "deprecationMessage": "Deprecated: use moriarty.agents.startupSelection to choose the agent a new chat starts with.",
               "description": "Deprecated and no longer read. Use moriarty.agents.startupSelection."
             },
-            "autoDiscover": { "type": "boolean", "default": true, "description": "Discover .agent.md profiles in workspace .github/agents and extension global storage." },
-            "searchPaths": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Additional directories containing .agent.md files. Supports ${workspaceFolder}/ and ${extensionGlobalStorage}/ prefixes." },
+            "autoDiscover": {
+              "type": "boolean",
+              "default": true,
+              "description": "Discover .agent.md profiles in workspace .github/agents and extension global storage."
+            },
+            "searchPaths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [],
+              "description": "Additional directories containing .agent.md files. Supports ${workspaceFolder}/ and ${extensionGlobalStorage}/ prefixes."
+            },
             "definitions": {
               "type": "array",
               "items": {
                 "type": "object",
-                "required": ["path"],
+                "required": [
+                  "path"
+                ],
                 "properties": {
-                  "id": { "type": "string" },
-                  "name": { "type": "string" },
-                  "path": { "type": "string" },
-                  "enabled": { "type": "boolean", "default": true },
-                  "scope": { "type": "string", "enum": ["workspace", "user"] }
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "workspace",
+                      "user"
+                    ]
+                  }
                 }
               },
               "default": []
             },
-            "excludedPaths": { "type": "array", "items": { "type": "string" }, "default": [] },
+            "excludedPaths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": []
+            },
             "ignoreAgentToolRestrictions": {
               "type": "boolean",
               "default": false,
@@ -1168,7 +1299,11 @@
         "moriarty.agents.startupSelection": {
           "order": 20,
           "type": "string",
-          "enum": ["off", "default", "lastUsed"],
+          "enum": [
+            "off",
+            "default",
+            "lastUsed"
+          ],
           "enumDescriptions": [
             "Start a new chat with Agent off.",
             "Start a new chat with Default Agent.",
@@ -1188,7 +1323,28 @@
         "moriarty.experimentalAbeProfile": {
           "order": 20,
           "type": "string",
-          "enum": ["square", "angle", "corner", "guillemet", "jrs-square", "jrs-angle", "jrs-corner", "jrs-guillemet", "abe-single-angle", "abe-white-curly", "abe-white-paren", "abe-image", "abe-binding", "abe-black-tortoise", "abe-lenticular", "abe-cjk-square", "abe-ceiling", "abe-floor", "abe-white-tortoise", "abe-flat-paren"],
+          "enum": [
+            "square",
+            "angle",
+            "corner",
+            "guillemet",
+            "jrs-square",
+            "jrs-angle",
+            "jrs-corner",
+            "jrs-guillemet",
+            "abe-single-angle",
+            "abe-white-curly",
+            "abe-white-paren",
+            "abe-image",
+            "abe-binding",
+            "abe-black-tortoise",
+            "abe-lenticular",
+            "abe-cjk-square",
+            "abe-ceiling",
+            "abe-floor",
+            "abe-white-tortoise",
+            "abe-flat-paren"
+          ],
           "default": "square",
           "scope": "resource",
           "markdownDescription": "Preferred ABE delimiter profile for model-facing guidance."
@@ -1196,8 +1352,34 @@
         "moriarty.experimentalAbeAcceptedProfiles": {
           "order": 20,
           "type": "array",
-          "items": { "type": "string", "enum": ["square", "angle", "corner", "guillemet", "jrs-square", "jrs-angle", "jrs-corner", "jrs-guillemet", "abe-single-angle", "abe-white-curly", "abe-white-paren", "abe-image", "abe-binding", "abe-black-tortoise", "abe-lenticular", "abe-cjk-square", "abe-ceiling", "abe-floor", "abe-white-tortoise", "abe-flat-paren"] },
-          "default": ["square"],
+          "items": {
+            "type": "string",
+            "enum": [
+              "square",
+              "angle",
+              "corner",
+              "guillemet",
+              "jrs-square",
+              "jrs-angle",
+              "jrs-corner",
+              "jrs-guillemet",
+              "abe-single-angle",
+              "abe-white-curly",
+              "abe-white-paren",
+              "abe-image",
+              "abe-binding",
+              "abe-black-tortoise",
+              "abe-lenticular",
+              "abe-cjk-square",
+              "abe-ceiling",
+              "abe-floor",
+              "abe-white-tortoise",
+              "abe-flat-paren"
+            ]
+          },
+          "default": [
+            "square"
+          ],
           "scope": "resource",
           "markdownDescription": "Delimiter profiles accepted by the shared ABE argument decoder."
         },
@@ -1253,7 +1435,11 @@
         "moriarty.chatBaseInstructionsMode": {
           "order": 20,
           "type": "string",
-          "enum": ["default", "custom", "none"],
+          "enum": [
+            "default",
+            "custom",
+            "none"
+          ],
           "default": "default",
           "markdownDescription": "Select the optional conversational chat base instructions. Custom Markdown is read on each new request; None omits this layer without disabling runtime context, tools, or application policies."
         },
@@ -1304,7 +1490,11 @@
         "moriarty.promptCompiler.baseInstructionsMode": {
           "order": 20,
           "type": "string",
-          "enum": ["default", "custom", "none"],
+          "enum": [
+            "default",
+            "custom",
+            "none"
+          ],
           "default": "default",
           "markdownDescription": "Base instructions for the Prompt Compiler, independent of chat instructions. Moriarty's response format remains enforced when this is None or customized."
         },
@@ -1575,7 +1765,10 @@
         },
         "moriarty.chatContextWindow": {
           "order": 19,
-          "type": ["string", "number"],
+          "type": [
+            "string",
+            "number"
+          ],
           "default": "Auto",
           "markdownDescription": "The context size, in tokens, for chat requests. `Auto` asks the provider's server for the model's context, and uses the smallest size it confirms. A number sets the size yourself and is used as given, which is useful for testing small windows. Agent work needs 65536 tokens; a smaller size is reported with a warning.",
           "scope": "window"
@@ -1600,7 +1793,11 @@
         "moriarty.chatContextPruneStrategy": {
           "order": 19,
           "type": "string",
-          "enum": ["two-tier", "stale-first", "aggressive"],
+          "enum": [
+            "two-tier",
+            "stale-first",
+            "aggressive"
+          ],
           "default": "two-tier",
           "markdownDescription": "Choose which evidence bodies are compacted at the estimated prompt-token utilization threshold and how much is reclaimed in one operation. `two-tier` is the default control group; `aggressive` reclaims a substantially larger amount down to the compaction target. This affects prompt projection only; it does not describe physical memory or KV-cache occupancy.",
           "scope": "machine"
@@ -1747,7 +1944,13 @@
         "moriarty.chatToolsGitWorkflow": {
           "order": 24,
           "type": "string",
-          "enum": ["", "manual-approval", "local-commits", "commit-and-push", "autonomous"],
+          "enum": [
+            "",
+            "manual-approval",
+            "local-commits",
+            "commit-and-push",
+            "autonomous"
+          ],
           "enumDescriptions": [
             "Nothing is set for this machine: the project's own setting, or the documented default (manual-approval), decides.",
             "Ask for commit and for push as separate operations, each answered for on its own.",
@@ -1762,7 +1965,11 @@
         "moriarty.chatToolsGitPlainCommit": {
           "order": 25,
           "type": "string",
-          "enum": ["", "commit-only", "commit-and-push"],
+          "enum": [
+            "",
+            "commit-only",
+            "commit-and-push"
+          ],
           "enumDescriptions": [
             "Nothing is set for this machine: the project's own setting, or the documented default (commit-only), decides.",
             "An ordinary commit request does not publish.",
@@ -1776,9 +1983,18 @@
           "order": 26,
           "type": "object",
           "properties": {
-            "remote": { "type": "string", "default": "" },
-            "branch": { "type": "string", "default": "" },
-            "setUpstream": { "type": "boolean", "default": false }
+            "remote": {
+              "type": "string",
+              "default": ""
+            },
+            "branch": {
+              "type": "string",
+              "default": ""
+            },
+            "setUpstream": {
+              "type": "boolean",
+              "default": false
+            }
           },
           "default": {},
           "markdownDescription": "The Git destination for this machine: a remote name, and the branch to publish to (`current` publishes the branch HEAD is on). The project's `.moriarty/config.json` wins over it. A name here is never a credential.",
@@ -1788,8 +2004,14 @@
           "order": 27,
           "type": "object",
           "properties": {
-            "noCommit": { "type": "boolean", "default": false },
-            "noPush": { "type": "boolean", "default": false }
+            "noCommit": {
+              "type": "boolean",
+              "default": false
+            },
+            "noPush": {
+              "type": "boolean",
+              "default": false
+            }
           },
           "default": {},
           "markdownDescription": "An explicit restriction the host holds for this project: no commit, no push. It reads above every workflow preset, and nothing a model writes can lift it. Force, amend, rebase and reset are refused by native Git whatever is set here.",
@@ -1862,7 +2084,7 @@
     "@typescript-eslint/parser": "^8.21.0",
     "@vscode/test-cli": "^0.0.6",
     "@vscode/test-electron": "^2.3.10",
-    "@vscode/vsce": "^3.1.1",
+    "@vscode/vsce": "^4.1.1",
     "copy-webpack-plugin": "^12.0.2",
     "css-loader": "^6.8.1",
     "esbuild": "^0.21.5",

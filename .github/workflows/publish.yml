@@ -1,12 +1,28 @@
 name: Publish Extension
+
+# Deliberate release initiation only. This workflow never runs on an ordinary
+# branch push or on a tag push; a maintainer dispatches it with the exact
+# release revision that was already verified locally.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
+    inputs:
+      releaseRevision:
+        description: "Release revision to publish: the accepted release tag or commit SHA."
+        required: true
+        type: string
+      allowProposedApis:
+        description: "Must be exactly 'browser' to publish the proposed-API build. Leave empty for a Marketplace-compliant distributable."
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
@@ -26,43 +42,114 @@ jobs:
             npm_config_arch: x64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.releaseRevision }}
+
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
+          cache: npm
+
+      - name: Verify release identity
+        run: |
+          node -e '
+            const p = require("./package.json");
+            const expected = { name: "moriarty", publisher: "vandebelt", version: "0.1.0" };
+            const problems = [];
+            if (p.name !== expected.name) problems.push(`name is ${p.name}`);
+            if (p.publisher !== expected.publisher) problems.push(`publisher is ${p.publisher}`);
+            if (p.version !== expected.version) problems.push(`version is ${p.version}`);
+            if (problems.length) { console.error("Release identity mismatch: " + problems.join(", ")); process.exit(1); }
+            console.log(`Release identity verified: ${p.publisher}.${p.name} ${p.version}`);
+          '
+
       - run: npm ci
-      - name: Package Extension
-        run: npx vsce package --target ${{ matrix.target }}
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+
+      # Verification gates run on the exact release revision before packaging.
+      - name: Type check
+        run: npx tsc -p . --noEmit
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Package and inspect extension
+        run: npm run vscode:package -- --target ${{ matrix.target }}
+
+      - name: Record checksum
+        run: |
+          node -e '
+            const fs = require("fs"), crypto = require("crypto"), path = require("path");
+            const p = require("./package.json");
+            const target = process.argv[1];
+            const file = `${p.name}-${p.version}-${target}.vsix`;
+            const digest = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+            fs.writeFileSync(`${file}.sha256`, `${digest}  ${file}\n`);
+            console.log(`${digest}  ${file}`);
+          ' ${{ matrix.target }}
+
+      - uses: actions/upload-artifact@v4
         with:
           name: vsix-${{ matrix.target }}
-          path: "*.vsix"
+          path: |
+            *.vsix
+            *.vsix.sha256
+
   publish:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # OIDC trusted publishing needs a requested token; no Marketplace PAT is used.
+      id-token: write
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.releaseRevision }}
+
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Download the already-built and already-inspected artifacts. Nothing is
+      # rebuilt here, so the published bytes are the verified bytes.
+      - uses: actions/download-artifact@v4
         with:
+          pattern: vsix-*
           path: ./vsix
-      - name: Publish to Visual Studio Marketplace
-        env:
-          VSCE_PAT: ${{ secrets.VS_CODE_MARKETPLACE_TOKEN }}
+          merge-multiple: true
+
+      - name: Verify each artifact against its recorded checksum
         run: |
-          for file in ./vsix/**/*.vsix; do
-            echo "Publishing $file"
-            npx vsce publish --pat "$VSCE_PAT" --packagePath "$file"
+          shopt -s nullglob
+          files=(./vsix/*.vsix)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No packaged extension found to publish." >&2
+            exit 1
+          fi
+          for file in "${files[@]}"; do
+            checksum="${file}.sha256"
+            if [ ! -f "$checksum" ]; then
+              echo "Missing recorded checksum for $file" >&2
+              exit 1
+            fi
+            (cd ./vsix && sha256sum -c "$(basename "$checksum")")
           done
-      - name: Publish to Open VSX Registry
+
+      - name: Publish to the Visual Studio Marketplace
         env:
-          OVSX_PAT: ${{ secrets.OPEN_VSX_TOKEN }}
+          ALLOW_PROPOSED_APIS: ${{ inputs.allowProposedApis }}
         run: |
-          for file in ./vsix/**/*.vsix; do
-            echo "Publishing $file to Open VSX Registry"
-            npx ovsx publish -p "$OVSX_PAT" --packagePath "$file"
+          proposal_args=()
+          if [ "$ALLOW_PROPOSED_APIS" = "browser" ]; then
+            proposal_args=(--allow-proposed-apis browser)
+          fi
+          for file in ./vsix/*.vsix; do
+            # --skip-duplicate keeps a re-run of a published version from
+            # publishing a second copy of the same version.
+            npx @vscode/vsce publish --oidc --skip-duplicate \
+              --packagePath "$file" "${proposal_args[@]}"
           done

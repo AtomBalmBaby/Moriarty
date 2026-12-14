@@ -180,11 +180,11 @@ test("find_files finds folders too, and a miss points at folders with the word i
 {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-find-"))
   write(root, "src/extension/inference/adapters/http.ts", "x\n")
-  write(root, "src/gateway/plugins/inference.ts", "x\n")
+  write(root, "src/extension/tools/inference-plugins.ts", "x\n")
   const tools = workspaceTools(root)
   const find = (pattern: string) => tools.run({ name: "find_files", args: { pattern } })
   const both = await find("**/*inference*")
-  assert.strictEqual(both.output, "src/extension/inference/\nsrc/gateway/plugins/inference.ts")
+  assert.strictEqual(both.output, "src/extension/inference/\nsrc/extension/tools/inference-plugins.ts")
   assert.strictEqual(both.summary, "found files `**/*inference*` · 1 file, 1 folder")
   const miss = await find("src/**/*adapter*.ts")
   assert.strictEqual(miss.output, "No files match. Folders with a similar name: src/extension/inference/adapters/")

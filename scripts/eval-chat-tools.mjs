@@ -63,7 +63,6 @@ const ALL_QUESTIONS = [
   ["Which function applies the secret shield to an inference client?", /shieldClient/],
   ["How long does a streamed JSON request in the inference adapters wait for the server before timing out?", /\b60\s*(s\b|sec|seconds)|60[,_]?000/],
   ["Which command is bound to ctrl+i?", /moriarty\.edit\b/],
-  ["What do gateway invite codes start with?", /twi_/],
   ["How often does ModelWarmer re-warm the model?", /\b4\s*min|240\s*(s\b|sec)|240[,_]?000|4 \* 60/],
   ["Which function turns anything a provider throws into an InferenceError?", /toInferenceError/],
   ["What capabilities does the inference layer define? List them all.", /(?=[\s\S]*\bfim\b)(?=[\s\S]*\bchat\b)(?=[\s\S]*\bembeddings\b)/i],
@@ -211,11 +210,6 @@ const EDIT_TASKS = [
       return clamp(5, 0, 3) === 3 && clamp(-1, 0, 3) === 0 && clamp(2, 0, 3) === 2
     }
   },
-  {
-    ask: "In the gateway invite code pattern, allow the id part to be 8 to 12 hex characters instead of exactly 8.",
-    file: "src/gateway/invites.ts",
-    expect: /CODE_PATTERN = \/\^twi_\(\[0-9a-f\]\{8,12\}\)_/
-  }
 ]
 
 /** A worktree of HEAD to edit, with the real node_modules for type-checking. */

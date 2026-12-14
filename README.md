@@ -1,6 +1,6 @@
 # Moriarty
 
-Moriarty is an independent, MIT-licensed AI software engineering assistant for Visual Studio Code and VSCodium. Originally forked from Moriarty, it has evolved into a project focused on reliable agent execution, developer control and working with models of your choice.
+Moriarty is an independent, MIT-licensed AI software engineering assistant for Visual Studio Code and VSCodium. Moriarty is an independent, MIT-licensed AI software engineering assistant for Visual Studio Code and VSCodium. Originally forked from Twinny, it has evolved into a project focused on reliable agent execution, developer control and working with models of your choice., it has evolved into a project focused on reliable agent execution, developer control and working with models of your choice.
 
 Moriarty is actively under development. Run inference locally, on your own network or through a hosted provider. The project aims to make capable AI-assisted development accessible without requiring a particular commercial inference service.
 
@@ -8,7 +8,7 @@ Moriarty is actively under development. Run inference locally, on your own netwo
 
 ## Getting started
 
-Build Moriarty from this repository rather than installing the upstream extension from its Marketplace listing. The extension currently declares VS Code 1.93 or newer; use a recent compatible VS Code or VSCodium release.
+Build Moriarty from this repository rather than installing the upstream extension from its Marketplace listing. Build Moriarty from this repository rather than installing the upstream extension from its Marketplace listing. The extension declares `engines.vscode` `^1.95.0`; use a VS Code or VSCodium release 1.95.0 or newer. The package enables VS Code's `browser` proposed API for the native browser integration. Proposed APIs are unstable, are only available in Insiders distributions, and the Marketplace does not support publishing extensions that enable them, so the native browser feature needs a recent Insiders build or a distributable built without the proposed API.
 
 ```sh
 git clone https://github.com/AtomBalmBaby/Moriarty.git
@@ -55,7 +55,7 @@ Moriarty supports multiple provider configurations. Use a local model for one ta
 
 See [provider configuration and request tracing](docs/providers.md) and [reasoning interruption configuration](docs/reasoning-interruption-config.md).
 
-The inherited gateway implementation remains in this repository under the technical package name `moriarty-server`. Its [operator reference](docs/gateway.md) describes the existing protocol, configuration and licensing mechanisms. Upstream commercial plans are not Moriarty offerings.
+Moriarty no longer bundles a gateway server implementation. The `moriarty-server` package, its container and Helm deployment definitions and its gateway build and publication workflows have been removed from this repository. Moriarty stays compatible with existing Twinny-compatible gateway deployments and with configured remote model servers: client-side gateway connectivity and configuration, team connection and authentication, the shared remote protocol under `src/protocol`, and P2P sharing are all retained. Upstream commercial plans are not Moriarty offerings.
 
 ## Development
 
@@ -89,10 +89,6 @@ Ordinary runs isolate disposable scratch data and use a deterministic provider f
 | `src/extension` | Extension host, agent execution, tools, indexing, evidence and provider integration |
 | `src/webview` | React user interface |
 | `src/protocol` | Gateway and peer communication protocols |
-| `src/gateway` | Inherited gateway implementation |
-| `src/licensing` | Inherited licence verification |
-| `packages/moriarty-server` | Gateway package |
-| `deploy/helm` | Gateway deployment chart |
 | `docs` | User guides, architecture and implementation plans |
 
 ## Contributing
