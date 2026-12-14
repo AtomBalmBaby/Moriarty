@@ -82,7 +82,7 @@ suite("custom agent registry", () =>
       const profile = created.find((candidate) => candidate.name === "Startup Agent")
       assert.ok(profile?.valid)
       createdId = profile.id
-      assert.strictEqual(vscode.workspace.getConfiguration("moriarty").get("agents.startupSelection"), "lastUsed")
+      assert.strictEqual(vscode.workspace.getConfiguration("moriarty").get("agents.startupSelection"), "lastUsed", "the workspace value is read back: " + JSON.stringify(vscode.workspace.getConfiguration("moriarty").inspect("agents.startupSelection")))
       await registry.setEnabled(profile.id, false)
       assert.strictEqual(vscode.workspace.getConfiguration("moriarty").get("agents.startupSelection"), "lastUsed")
     }

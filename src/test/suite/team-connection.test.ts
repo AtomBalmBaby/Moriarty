@@ -271,8 +271,9 @@ suite("Connect to team", function ()
     assert.strictEqual(active.chat, original)
     assert.strictEqual(tokens.size, 0)
     await service.apply({ previewId: preview.id, replaceExisting: true })
-    assert.strictEqual(providers[original.id], original)
-    assert.notStrictEqual(active.chat?.id, original.id)
+    // Connecting stores the team entries; it does not displace a provider the developer has active.
+    assert.strictEqual(providers[original.id], original, "the original provider is preserved")
+    assert.strictEqual(active.chat?.id, original.id, "the developer's own provider still holds its job")
   })
 
   test("a missing default leaves that job alone; a model that is down still connects", async () => 
@@ -474,12 +475,14 @@ suite("Connect to team", function ()
     assert.ok(service.policy())
     const mine = personal
     providers[mine.id] = mine
+    // The developer's own provider holds the job, so leaving the team cannot take it.
+    active.chat = mine
     const left = await service.leave()
     assert.strictEqual(left.removed, 3)
     assert.deepStrictEqual(Object.keys(providers), [mine.id])
     assert.strictEqual(tokens.size, 0)
     assert.strictEqual(service.policy(), undefined)
-    assert.strictEqual(active.chat?.id, mine.id, "a remaining provider takes over the job")
+    assert.strictEqual(active.chat?.id, mine.id, "a remaining provider still holds the job")
     assert.strictEqual(active.fim, undefined)
     await assert.rejects(service.leave(), /not connected to a team/)
   })

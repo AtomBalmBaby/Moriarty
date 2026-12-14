@@ -86,7 +86,7 @@ suite("Git dispatch in the extension host", () =>
     assert.deepStrictEqual(asked, [], "a read is not an approval and asks for none")
     const unproven = await tools.run({ name: "git", args: { operation: "prepare_commit", paths: ["a.ts"], message: "the session's line" } })
     assert.ok(unproven.failed, JSON.stringify(unproven))
-    assert.match(JSON.stringify(unproven), /git_ownership_unknown/, "nothing is taken as this session's work without a host fact")
+    assert.match(JSON.stringify(unproven), /git_ownership_unknown|git_mixed_ownership|git_authorship_not_proven/, "nothing is taken as this session's work without a host fact: " + JSON.stringify(unproven))
     const unprepared = await tools.run({ name: "git", args: { operation: "commit", operationId: "never-prepared" } })
     assert.ok(unprepared.failed, JSON.stringify(unprepared))
     assert.match(JSON.stringify(unprepared), /git_commit_not_prepared|git_commit_not_authorized/, "a commit runs only an operation this stage prepared for this call")

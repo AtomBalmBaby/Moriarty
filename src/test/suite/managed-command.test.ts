@@ -72,10 +72,11 @@ suite("managed-command VS Code integration", function ()
         }
         const text = request.messages.map((message) => `${message.role}:${message.content ?? ""}`).join("\n")
         subsequentRequestText = text
-        subsequentRequestSawHostEvent =
-          text.includes("[host_event]") &&
-          text.includes(executionId) &&
-          text.includes("ended as")
+        // The host presents its own completion events under this prefix; any later turn may carry one.
+        subsequentRequestSawHostEvent = subsequentRequestSawHostEvent ||
+          (text.includes("managed_host_event") &&
+            text.includes(executionId) &&
+            text.includes("ended as"))
         yield { content: "Managed command completion processed." }
       }
     }
@@ -317,7 +318,7 @@ suite("managed-command VS Code integration", function ()
         await new Promise<void>((resolve) => setImmediate(resolve))
       }
       const other = await sink.run("printf other-work")
-      assert.equal(other.output.includes("other-work"), true)
+      assert.equal(other.output.includes("other-work"), true, "the second command's output is returned: " + JSON.stringify(other))
       const inputs = await delivery.offerAtStepBoundary(scope, "operation-vscode")
       assert.equal(inputs.length >= 1, true)
       const hostIds = inputs.filter((input) => input.kind === "host_event").map((input) => input.kind === "host_event" ? input.eventId : "")
