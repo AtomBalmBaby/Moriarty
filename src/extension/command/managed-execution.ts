@@ -460,6 +460,35 @@ export class ManagedExecutionEngine implements ExecutionEngine
     return this.registry.read(executionId, cursor, limit)
   }
 
+  async readOutputBytes(
+    executionId: ExecutionId,
+    cursor?: { stdout?: number; stderr?: number; terminal?: number },
+    byteLimit = 5000
+  ): Promise<EngineOutputPage> 
+{
+    await new Promise(resolve => setImmediate(resolve))
+    return this.registry.readBytes(executionId, cursor, byteLimit)
+  }
+
+  async searchOutput(
+    executionId: ExecutionId,
+    query: string,
+    mode: "literal" | "regex" = "literal",
+    stream: "stdout" | "stderr" | "terminal" = "stdout",
+    cursor = 0,
+    limit = 100
+  ): Promise<{
+    executionId: ExecutionId
+    state: EngineExecutionRecord["state"]
+    matches: Array<{ stream: "stdout" | "stderr" | "terminal"; byteOffset: number; byteLength: number; text: string; line?: number }>
+    nextCursor: number
+    matchCount: number
+  }> 
+{
+    await new Promise(resolve => setImmediate(resolve))
+    return this.registry.searchOutput(executionId, query, mode, stream, cursor, limit)
+  }
+
   async wait(request: ExecutionWaitRequest): Promise<ExecutionWaitResult> 
 {
     const terminal = request.executionIds.every(id => this.isTerminal(this.registry.get(id)?.state))

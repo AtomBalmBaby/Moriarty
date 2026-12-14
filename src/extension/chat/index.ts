@@ -3805,7 +3805,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
           }
         : undefined
     })
-    const managedNames = new Set(["run_command", "run_command_status", "run_command_wait", "run_command_read_output", "run_command_cancel", "run_command_session", "run_command_batch"])
+    const managedNames = new Set(["bash"])
     const combined: WorkspaceTools = {
       ...available,
       tools: [

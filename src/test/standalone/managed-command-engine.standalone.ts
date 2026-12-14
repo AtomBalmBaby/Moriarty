@@ -9,6 +9,7 @@ import type {
   ExecutionLifecycleEvent,
   ExecutionRequest,
   ExecutionStartOutcome,
+  InvocationId,
   ManagedCommandConfig,
   ManagedCommandScope,
 } from "../../common/managed-command-contract"
@@ -1712,6 +1713,49 @@ test("distinct sessions run concurrently and cancellation is isolated", async ()
     await engine.cancel(a.executionId)
     assert.equal((await engine.status(a.executionId)).state, "cancelled")
     assert.equal((await engine.status(b.executionId)).state, "exited")
+  }
+ finally 
+{
+    const sessions = await engine.sessions.list(scope)
+    for (const session of sessions) await engine.sessions.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("retained output supports byte-bounded UTF-8 pages and literal search", async () => 
+{
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-output-"))
+  const { scope, authorization } = fixtures(cwd)
+  const engine = new ManagedExecutionEngine({ config })
+  try 
+{
+    const record = asRecord(await engine.start({
+      invocationId: "inv-byte-page" as ExecutionRequest["invocationId"],
+      scope,
+      cwd,
+      command: "node -e \"process.stdout.write('A'.repeat(7000)); process.stdout.write('猫test猫')\"",
+      mode: "foreground",
+      toolCallWaitMs: 1000,
+      executionTimeoutMs: 3000,
+      authorization
+    }))
+    await engine.wait({
+      invocationId: "inv-byte-page-wait" as InvocationId,
+      scope,
+      executionIds: [record.executionId],
+      condition: "one",
+      hostWaitTimeoutMs: 1000
+    })
+    const first = await engine.readOutputBytes(record.executionId, undefined, 2048)
+    const totalBytes = first.chunks.reduce((total, chunk) => total + chunk.byteLength, 0)
+    assert.equal(totalBytes, 2048)
+    assert.ok(first.nextCursor.stdout > 0)
+    const second = await engine.readOutputBytes(record.executionId, first.nextCursor, 2048)
+    const secondBytes = second.chunks.reduce((total, chunk) => total + chunk.byteLength, 0)
+    assert.ok(secondBytes > 0)
+    assert.ok(secondBytes <= 2048)
+    const search = await engine.searchOutput(record.executionId, "test", "literal", "stdout", 0, 10)
+    assert.equal(search.matchCount, 1)
   }
  finally 
 {
