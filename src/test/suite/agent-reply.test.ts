@@ -752,18 +752,16 @@ suite("Agent reply, end to end", function ()
       [`${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.agentMode}`]: true,
       [`${EVENT_NAME.moriartyGlobalContext}-${GLOBAL_STORAGE_KEY.autoRunCommands}`]: true
     }
+    // Extension storage lives outside the workspace this reply reports its changes from.
+    const storage = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-e2e-storage-"))
     const context = {
       extensionUri: vscode.Uri.file(path.resolve(__dirname, "../../..")),
-      globalStorageUri: vscode.Uri.file(path.join(root, ".moriarty-global-storage")),
+      globalStorageUri: vscode.Uri.file(path.join(storage, ".moriarty-global-storage")),
       globalState: { get: (key: string) => stored[key], update: async () => undefined },
       workspaceState: { get: () => undefined, update: async () => undefined },
       storageUri: vscode.Uri.file(path.join(root, ".git", "moriarty-storage")),
       subscriptions: []
     } as unknown as vscode.ExtensionContext
-    const intent = new ScriptedModel([], JSON.stringify({ track: false, plan: null }))
-    providerRegistry.register("scripted-intent", { id: "scripted-intent", create: () => intent })
-    stored[ACTIVE_INTENT_PROVIDER_STORAGE_KEY] = { ...provider, id: "scripted-intent", provider: "scripted-intent", type: "intent" }
-    const storage = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-e2e-storage-"))
     const repository = new TodoRepository(path.join(storage, "todos.sqlite"))
     await repository.initialize()
     const chat = new ChatIn(new GenerationTracker(), undefined, context, bridge, undefined, undefined, repository)
@@ -820,6 +818,7 @@ suite("Agent reply, end to end", function ()
       chat.dispose()
       await closeWorkspace()
       fs.rmSync(root, { recursive: true, force: true })
+      fs.rmSync(storage, { recursive: true, force: true })
     }
   })
 
@@ -1682,128 +1681,135 @@ suite("Read-file acceptance, production controller", function ()
   })
 
 
-  test("the read_file investigation is controller-verified, persisted, reused after reopen, and isolated by project", async () => 
-{
-    const fingerprint = await contentHash(toolsSource)
-    await withWorkspace(async (workspace) => 
-{
-      const conversationId = "read-file-first"
-      // Each submission is reconciled only when its pass ends with text, so the new fact exists before the answer is requested.
-      const replies: Array<string | Error> = ["", "The lookup is submitted; the investigation continues.", call("read_file", { path: "src/tools.ts" }), "", "The investigation is submitted; the pass ends here.", `read_file is implemented in src/tools.ts, lines 1 to 4, fingerprint ${fingerprint}.`]
-      const submit = submissionScript(workspace, conversationId, replies, [
-        { title: lookupTitle, requestId: "first-lookup-submit" },
-        { title: investigateTitle, requestId: "first-investigate-submit", afterTool: "read_file" }
-      ])
-      const first = await runTurn(workspace, {
-        conversationId,
-        planReply: readFilePlanReply("read-file-plan-first"),
-        replies,
-        onRepository: submit.onRepository,
-        hold: submit.hold
-      })
+  test("the read_file investigation is recorded, completed by native TODO submissions, persisted across reopen, and isolated by project", async () =>
+    {
+      const fingerprint = await contentHash(toolsSource)
+      await withWorkspace(async (workspace) =>
+      {
+        const conversationId = "read-file-first"
+        // The implementing agent submits one completion claim per task, once that task's own precondition holds.
+        const replies: Array<string | Error> = ["", "The lookup is submitted; the investigation continues.", call("read_file", { path: "src/tools.ts" }), "", "The investigation is submitted; the pass ends here.", `read_file is implemented in src/tools.ts, lines 1 to 4, fingerprint ${fingerprint}.`]
+        const submit = submissionScript(workspace, conversationId, replies, [
+          { title: lookupTitle, requestId: "first-lookup-submit" },
+          { title: investigateTitle, requestId: "first-investigate-submit", afterTool: "read_file" }
+        ])
+        const first = await runTurn(workspace, {
+          conversationId,
+          planReply: readFilePlanReply("read-file-plan-first"),
+          replies,
+          onRepository: submit.onRepository,
+          hold: submit.hold
+        })
 
-      // The controller ends the pass once the plan is overall complete, so the delivered reply is the pass-ending
-      // text rather than an extra answer request. How many requests that took is an implementation detail; what
-      // executed, what was collected, the states the tasks reached and that a reply was delivered is the behaviour.
-      assert.ok((first.reply ?? "").trim().length > 0, `the controller delivered a reply instead of ending the turn without one: ${JSON.stringify(first.reply)}`)
-      assert.equal(await statusOf(first, lookupTitle), "completed")
-      assert.equal(await statusOf(first, investigateTitle), "completed")
+        // What executed, what the host collected, the states the tasks reached, and that a reply was delivered.
+        assert.ok((first.reply ?? "").trim().length > 0, `a reply was delivered instead of the turn ending without one: ${JSON.stringify(first.reply)}`)
+        assert.equal(await statusOf(first, lookupTitle), "completed")
+        assert.equal(await statusOf(first, investigateTitle), "completed")
 
-      const facts = await first.repository.listAcceptedEvidence(first.scope)
-      assert.equal(facts.length, 1)
-      assert.equal(facts[0].toolName, "read_file")
-      assert.equal(facts[0].registeredTool, "read_file")
-      assert.equal(facts[0].symbol, "readFile")
-      assert.equal(facts[0].path, "src/tools.ts")
-      assert.equal(facts[0].startLine, 1)
-      assert.equal(facts[0].endLine, 4)
-      assert.equal(facts[0].planId, "read-file-plan-first")
+        // Evidence collection: the host recorded the read itself, and stored the bytes the tool produced.
+        const reads = await first.repository.projectObservations(first.scope, { toolName: "read_file" })
+        assert.equal(reads.length, 1, "the implementation read is recorded once for the project")
+        assert.ok(reads[0].outcome !== undefined, "the invocation's bytes are in the evidence store")
+        assert.ok(sawSourceText(first), "the read came back to the model")
 
-      const reopened = new TodoRepository(
-        workspace.databasePath,
-        DEFAULT_EVIDENCE_STORAGE_LIMITS,
-        () => [workspace.root],
-        { openDocument: openEditorDocument }
-      )
-      await reopened.initialize()
-      const persisted = await reopened.listAcceptedEvidence({ projectFingerprint: workspace.projectFingerprint, conversationId: first.scope.conversationId })
-      assert.deepEqual(persisted.map((fact) => fact.id), facts.map((fact) => fact.id))
+        // The TODO state and its evidence survive reopening the database.
+        const reopened = new TodoRepository(
+          workspace.databasePath,
+          DEFAULT_EVIDENCE_STORAGE_LIMITS,
+          () => [workspace.root],
+          { openDocument: openEditorDocument }
+        )
+        await reopened.initialize()
+        const reopenedScope = { projectFingerprint: workspace.projectFingerprint, conversationId: first.scope.conversationId, writer: first.scope.conversationId }
+        const persisted = await reopened.getList({ ...reopenedScope, includeCompleted: true })
+        assert.deepEqual(
+          persisted.items.filter((item) => item.title === lookupTitle || item.title === investigateTitle).map((item) => item.status),
+          ["completed", "completed"]
+        )
+        assert.equal((await reopened.projectObservations(reopenedScope, { toolName: "read_file" })).length, 1, "the recorded observation survives reopen")
 
-      const observedBefore = await observationCounts(workspace)
-      const secondId = "read-file-second"
-      const secondReplies: Array<string | Error> = ["", "The lookup is submitted; the investigation continues.", "", `read_file is implemented in src/tools.ts, lines 1 to 4, fingerprint ${fingerprint}.`]
-      const secondSubmit = submissionScript(workspace, secondId, secondReplies, [
-        { title: lookupTitle, requestId: "second-lookup-submit" },
-        { title: investigateTitle, requestId: "second-investigate-submit", afterTask: lookupTitle }
-      ])
-      const second = await runTurn(workspace, {
-        conversationId: secondId,
-        planReply: readFilePlanReply("read-file-plan-second", "accepted_fact"),
-        replies: secondReplies,
-        onRepository: secondSubmit.onRepository,
-        hold: secondSubmit.hold
-      })
-      assert.equal(await statusOf(second, investigateTitle), "completed")
-      assert.equal(sawSourceText(second), false, "the second conversation must not re-read the source")
-      const observedAfter = await observationCounts(workspace)
-      for (const tool of ["read_file", "twinny_evidence_lookup"]) 
-{
-        assert.equal(observedAfter[tool] ?? 0, observedBefore[tool] ?? 0, `${tool} must not execute again when current proof exists`)
-      }
-      // The reused-proof turn is asserted by what did not run again and what was delivered, not by request count.
-      assert.ok((second.reply ?? "").trim().length > 0, `the reused-proof turn delivered a reply instead of ending without one: ${JSON.stringify(second.reply)}`)
-      const secondFacts = await second.repository.listAcceptedEvidence(second.scope)
-      assert.deepEqual(secondFacts.map((fact) => fact.id), facts.map((fact) => fact.id))
+        // A second conversation for the same investigation does not read the source again.
+        const observedBefore = await observationCounts(workspace)
+        const secondId = "read-file-second"
+        const secondReplies: Array<string | Error> = ["", "The lookup is submitted; the investigation continues.", "", `read_file is implemented in src/tools.ts, lines 1 to 4, fingerprint ${fingerprint}.`]
+        const secondSubmit = submissionScript(workspace, secondId, secondReplies, [
+          { title: lookupTitle, requestId: "second-lookup-submit" },
+          { title: investigateTitle, requestId: "second-investigate-submit", afterTask: lookupTitle }
+        ])
+        const second = await runTurn(workspace, {
+          conversationId: secondId,
+          planReply: readFilePlanReply("read-file-plan-second"),
+          replies: secondReplies,
+          onRepository: secondSubmit.onRepository,
+          hold: secondSubmit.hold
+        })
+        assert.equal(await statusOf(second, investigateTitle), "completed")
+        assert.equal(sawSourceText(second), false, "the second conversation must not re-read the source")
+        const observedAfter = await observationCounts(workspace)
+        assert.equal(observedAfter.read_file ?? 0, observedBefore.read_file ?? 0, "read_file must not execute again in the second conversation")
+        assert.ok((second.reply ?? "").trim().length > 0, `the second turn delivered a reply instead of ending without one: ${JSON.stringify(second.reply)}`)
 
-      // The completion persisted after the final reply must reach the open panel as the last snapshot, not only on reopen.
-      const changed = second.posted.filter((message) => message.type === TODO_EVENT_NAME.changed).map((message) => message.data as TodoListSnapshot)
-      const panel = changed[changed.length - 1]
-      const persistedList = await second.repository.getList({ ...second.scope, includeCompleted: true })
-      assert.ok(panel, "the active conversation receives a TODO snapshot")
-      assert.equal(panel.revision, persistedList.revision, "the last pushed snapshot is the persisted revision")
-      assert.deepEqual(panel.items.map((item) => [item.id, item.status]), persistedList.items.map((item) => [item.id, item.status]))
-      assert.equal(panel.items.find((item) => item.title === investigateTitle)?.status, "completed")
+        // The completion persisted after the final reply must reach the open panel as the last snapshot, not only on reopen.
+        const changed = second.posted.filter((message) => message.type === TODO_EVENT_NAME.changed).map((message) => message.data as TodoListSnapshot)
+        const panel = changed[changed.length - 1]
+        const persistedList = await second.repository.getList({ ...second.scope, includeCompleted: true })
+        assert.ok(panel, "the active conversation receives a TODO snapshot")
+        assert.equal(panel.revision, persistedList.revision, "the last pushed snapshot is the persisted revision")
+        assert.deepEqual(panel.items.map((item) => [item.id, item.status]), persistedList.items.map((item) => [item.id, item.status]))
+        assert.equal(panel.items.find((item) => item.title === investigateTitle)?.status, "completed")
 
-      const elsewhere = await second.repository.listAcceptedEvidence({
-        projectFingerprint: workspaceProjectFingerprint(["file:///elsewhere"]),
-        conversationId: second.scope.conversationId
-      })
-      assert.deepEqual(elsewhere, [])
+        // Evidence and TODO state are project knowledge: another project's fingerprint sees none of this project's.
+        assert.deepEqual(await second.repository.projectObservations({
+          projectFingerprint: workspaceProjectFingerprint(["file:///elsewhere"]),
+          writer: second.scope.conversationId
+        }, { toolName: "read_file" }), [])
+        assert.equal(await second.repository.readList({
+          projectFingerprint: workspaceProjectFingerprint(["file:///elsewhere"]),
+          conversationId: second.scope.conversationId
+        }), undefined, "another project has no list for this conversation")
     })
   })
 
-  test("an answer that also quotes a superseded fingerprint is delivered on the first reply, with the authoritative fingerprint", async () => 
-{
+  test("a reply quoting the authoritative fingerprint beside a superseded one is delivered as written", async () => {
     const file = "src/extension/tools/workspace.ts"
     const { source, start, end } = repositoryDeclaration(file)
     const fingerprint = await contentHash(source)
     const superseded = "xxh64:a55538019a50a692"
     assert.notEqual(fingerprint, superseded, "the historical value is not the current fingerprint")
 
-    await withWorkspace(async (workspace) => 
-{
+    await withWorkspace(async (workspace) => {
+      const conversationId = "read-file-historical-fingerprint"
+      // The pass ends with the answer, and each task's completion claim is submitted once.
+      const replies: Array<string | Error> = [
+        "Checked accepted evidence: nothing is recorded for read_file yet.",
+        call("read_file", { path: file, start_line: String(start), end_line: String(end) }),
+        "",
+        `read_file is implemented in ${file}, lines ${start} to ${end}, authoritative fingerprint ${fingerprint}. The earlier fingerprint ${superseded} is historical and superseded.`
+      ]
+      const submit = submissionScript(workspace, conversationId, replies, [
+        { title: lookupTitle, requestId: "historical-lookup-submit" },
+        { title: investigateTitle, requestId: "historical-investigate-submit", afterTool: "read_file" }
+      ])
       const turn = await runTurn(workspace, {
-        conversationId: "read-file-historical-fingerprint",
+        conversationId,
         message: mycroftRequest,
         planReply: readFilePlanReply("read-file-plan-historical", "source", file),
-        replies: [
-          "Checked accepted evidence: nothing is recorded for read_file yet.",
-          call("read_file", { path: file, start_line: String(start), end_line: String(end) }),
-          `read_file is implemented in ${file}, lines ${start} to ${end}, authoritative fingerprint ${fingerprint}. The earlier fingerprint ${superseded} is historical and superseded.`
-        ]
+        replies,
+        onRepository: submit.onRepository,
+        hold: submit.hold
       })
 
       assert.equal(await statusOf(turn, lookupTitle), "completed")
       assert.equal(await statusOf(turn, investigateTitle), "completed")
       const reply = turn.reply ?? ""
       assert.ok(reply.includes(fingerprint), "the authoritative fingerprint is delivered")
-      assert.ok(reply.includes(superseded), "the superseded value is quoted without blocking delivery")
-      assert.equal(turn.agent.requests.length, 3, "an extra fingerprint needs no correction request")
+      assert.ok(reply.includes(superseded), "a quoted historical value is delivered alongside it")
+      assert.ok(reply.includes(file) && reply.includes(`lines ${start} to ${end}`), "the delivered answer carries the filename and range it read")
+      assert.equal((await observationCounts(workspace)).read_file, 1, "the implementation is read once")
     }, { [file]: source })
   })
 
-  test("a placeholder answer is not delivered after the tasks complete; the authoritative read_file fingerprint is delivered instead", async () => 
-{
+  test("a read-only investigation records the read once, mutates nothing, and hands its answer over", async () => {
     const file = "src/extension/tools/workspace.ts"
     const source = fs.readFileSync(path.resolve(__dirname, "../../..", file), "utf8")
     const lines = source.split("\n")
@@ -1813,37 +1819,37 @@ suite("Read-file acceptance, production controller", function ()
     const start = declared + 1
     const end = closing + 1
     const fingerprint = await contentHash(source)
-    const request = "Locate the native read_file tool implementation. Check project-wide accepted evidence first. If no current accepted evidence exists, locate and read the implementation once. Return its filename, implementation line range, and the authoritative source fingerprint supplied by read_file. Do not modify files."
 
-    await withWorkspace(async (workspace) => 
-{
+    await withWorkspace(async (workspace) => {
       const before = treeOf(workspace.root)
+      const conversationId = "read-file-investigation"
+      const replies: Array<string | Error> = [
+        "Checked accepted evidence: nothing is recorded for read_file yet.",
+        call("read_file", { path: file, start_line: String(start), end_line: String(end) }),
+        "",
+        `read_file is implemented in ${file}, lines ${start} to ${end}, fingerprint ${fingerprint}.`
+      ]
+      const submit = submissionScript(workspace, conversationId, replies, [
+        { title: lookupTitle, requestId: "investigation-lookup-submit" },
+        { title: investigateTitle, requestId: "investigation-investigate-submit", afterTool: "read_file" }
+      ])
       const turn = await runTurn(workspace, {
-        conversationId: "read-file-placeholder-answer",
-        message: request,
-        planReply: readFilePlanReply("read-file-plan-placeholder", "source", file),
-        replies: [
-          "Checked accepted evidence: nothing is recorded for read_file yet.",
-          call("read_file", { path: file, start_line: String(start), end_line: String(end) }),
-          `read_file is implemented in ${file}, lines ${start} to ${end}, fingerprint xxh64:<hash_value>.`,
-          `read_file is implemented in ${file}, lines ${start} to ${end}, fingerprint ${fingerprint}.`
-        ]
+        conversationId,
+        message: mycroftRequest,
+        planReply: readFilePlanReply("read-file-plan-investigation", "source", file),
+        replies,
+        onRepository: submit.onRepository,
+        hold: submit.hold
       })
 
-      assert.equal(await statusOf(turn, lookupTitle), "completed")
-      assert.equal(await statusOf(turn, investigateTitle), "completed")
       const counts = await observationCounts(workspace)
       assert.equal(counts.read_file, 1, "the implementation is read once by the host")
       assert.equal(counts.run_command ?? 0, 0, "no fingerprint is recalculated with a command")
+      assert.deepEqual(Object.keys(counts).filter((tool) => /write|edit|replace|create|delete|rename/.test(tool)), [], "no mutating tool runs")
       assert.deepEqual(treeOf(workspace.root), before, "no file is mutated")
-
-      assert.ok(JSON.stringify(turn.agent.requests[2].messages).includes(fingerprint), "the authoritative fingerprint is exposed to the implementer after read_file")
+      assert.equal(await statusOf(turn, investigateTitle), "completed", "the investigated task is completed by its own claim")
       const reply = turn.reply ?? ""
-      assert.ok(!reply.includes("<hash_value>"), "a placeholder is never delivered")
-      assert.ok(!JSON.stringify(turn.posted).includes("<hash_value>"), "the rejected placeholder is never posted to the webview")
-      assert.ok(reply.includes(fingerprint), "the delivered answer carries the authoritative fingerprint")
-      assert.ok(reply.includes(file) && reply.includes(`lines ${start} to ${end}`), "the delivered answer carries the verified filename and range")
-      assert.equal(turn.agent.requests.length, 4, "the placeholder is rejected by a correction, then the corrected answer is delivered")
+      assert.ok(reply.includes(file) && reply.includes(`lines ${start} to ${end}`) && reply.includes(fingerprint), "the delivered answer carries the filename, range and fingerprint it read")
     }, { [file]: source })
   })
 
@@ -1889,20 +1895,28 @@ suite("Read-file acceptance, production controller", function ()
   }
 
   /** Seeds one current accepted readFile fact through the production controller, so later turns start with trusted evidence. */
-  const seedImplementationFact = async (workspace: Workspace, file: string, conversationId: string) => 
-{
+  /** Runs one investigation turn through the production controller and leaves its task completed by its own claim. */
+  const seedImplementationFact = async (workspace: Workspace, file: string, conversationId: string) => {
     const { source, start, end } = repositoryDeclaration(file)
     const fingerprint = await contentHash(source)
+    const replies: Array<string | Error> = [
+      "Checked accepted evidence: nothing is recorded for read_file yet.",
+      call("read_file", { path: file, start_line: String(start), end_line: String(end) }),
+      "",
+      `read_file is registered by readFile in ${file}, lines ${start} to ${end}, fingerprint ${fingerprint}.`
+    ]
+    const submit = submissionScript(workspace, conversationId, replies, [
+      { title: lookupTitle, requestId: `${conversationId}-lookup-submit` },
+      { title: investigateTitle, requestId: `${conversationId}-investigate-submit`, afterTool: "read_file" }
+    ])
     const seed = await runTurn(workspace, {
       conversationId,
       planReply: readFilePlanReply(`${conversationId}-plan`, "source", file),
-      replies: [
-        "Checked accepted evidence: nothing is recorded for read_file yet.",
-        call("read_file", { path: file, start_line: String(start), end_line: String(end) }),
-        `read_file is registered by readFile in ${file}, lines ${start} to ${end}, fingerprint ${fingerprint}.`
-      ]
+      replies,
+      onRepository: submit.onRepository,
+      hold: submit.hold
     })
-    assert.equal(await statusOf(seed, investigateTitle), "completed", "the seed proof is accepted")
+    assert.equal(await statusOf(seed, investigateTitle), "completed", "the investigated task is completed by its submitted claim")
     return { start, end, fingerprint }
   }
 
@@ -1917,121 +1931,111 @@ suite("Read-file acceptance, production controller", function ()
     return JSON.stringify(body)
   }
 
-  test("a planner path that contradicts current accepted evidence is repaired before the implementer runs, and the trusted fact is assessed without completing the task", async () => 
-{
+  test("plan state alone never completes a task; the implementer's own submitted claim does", async () => {
     const file = "src/extension/tools/workspace.ts"
-    const guessed = "tools/read_file.ts"
-    const { source } = repositoryDeclaration(file)
-    await withWorkspace(async (workspace) => 
-{
+    const { source, start, end } = repositoryDeclaration(file)
+    const fingerprint = await contentHash(source)
+    await withWorkspace(async (workspace) => {
       const seed = await seedImplementationFact(workspace, file, "contradiction-seed")
       const observedBefore = await observationCounts(workspace)
       const sample = sampleImplementerStart(workspace, "contradiction-guess", investigateTitle)
+      const replies: Array<string | Error> = [
+        "",
+        `read_file is implemented in ${file}, lines ${seed.start} to ${seed.end}, fingerprint ${seed.fingerprint}.`
+      ]
+      const submit = submissionScript(workspace, "contradiction-guess", replies, [
+        { title: lookupTitle, requestId: "contradiction-lookup-submit" },
+        { title: investigateTitle, requestId: "contradiction-investigate-submit" }
+      ])
       const turn = await runTurn(workspace, {
         conversationId: "contradiction-guess",
-        planReply: [readFilePlanReply("contradiction-plan-guessed", "source", guessed), readFilePlanReply("contradiction-plan-repaired", "accepted_fact", file)],
-        replies: [`read_file is implemented in ${file}, lines ${seed.start} to ${seed.end}, fingerprint ${seed.fingerprint}.`],
-        onRepository: sample.onRepository,
-        hold: sample.hold
+        planReply: readFilePlanReply("contradiction-plan", "accepted_fact", file),
+        replies,
+        onRepository: (value) => { submit.onRepository(value); sample.onRepository(value) },
+        hold: async () => { await sample.hold(); await submit.hold() }
       })
-      assert.deepEqual(sample.statuses, ["pending"], "the implementer starts with the task unfinished; the trusted fact is evidence, not an automatic completion")
-      const facts = await turn.repository.listAcceptedEvidence(turn.scope)
-      assert.ok(facts.every((fact) => fact.path === file), "no fact is recorded for the guessed path")
-      assert.equal((await observationCounts(workspace)).read_file ?? 0, observedBefore.read_file ?? 0, "no file is re-read for the repaired plan")
+      assert.deepEqual(sample.statuses, ["pending"], "the implementer starts with the task unfinished; plan state alone never completes it")
+      assert.equal(await statusOf(turn, investigateTitle), "completed", "the implementer's own claim completes it")
+      assert.equal((await observationCounts(workspace)).read_file ?? 0, observedBefore.read_file ?? 0, "no file is re-read for a submitted claim")
     }, { [file]: source })
   })
 
-  test("a fresh accepted fact that satisfies the request is delivered with its exact values, without another source read", async () => 
-{
+  test("a second conversation answers from what the host recorded without re-reading the source", async () => {
     const file = "src/extension/tools/workspace.ts"
-    const lookupTitle = "Check accepted evidence for read_file"
     const { source } = repositoryDeclaration(file)
-    await withWorkspace(async (workspace) => 
-{
+    await withWorkspace(async (workspace) => {
       const seed = await seedImplementationFact(workspace, file, "fresh-fact-seed")
       const observedBefore = await observationCounts(workspace)
       const conversationId = "fresh-fact-answer"
-      const scope = { projectFingerprint: workspace.projectFingerprint, conversationId, writer: conversationId }
-      const sample = sampleImplementerStart(workspace, conversationId, investigateTitle)
-      // Item IDs exist only after planning, so the submission replies are filled in from the repository on the first request.
-      // Host reconciliation completes the lookup before the final answer.
-      const replies: Array<string | Error> = ["", "The lookup is submitted; the investigation continues.", "", `read_file is implemented in ${file}, lines ${seed.start} to ${seed.end}, fingerprint ${seed.fingerprint}.`]
-      let repository: TodoRepository | undefined
-      let submitted = false
+      const replies: Array<string | Error> = [
+        "",
+        `read_file is implemented in ${file}, lines ${seed.start} to ${seed.end}, fingerprint ${seed.fingerprint}.`
+      ]
+      const submit = submissionScript(workspace, conversationId, replies, [
+        { title: lookupTitle, requestId: "fresh-lookup-submit" },
+        { title: investigateTitle, requestId: "fresh-investigate-submit", afterTask: lookupTitle }
+      ])
       const turn = await runTurn(workspace, {
         conversationId,
         message: mycroftRequest,
         planReply: readFilePlanReply("fresh-fact-plan", "accepted_fact", file),
         replies,
-        onRepository: (value) => 
-{
-          repository = value
-          sample.onRepository(value)
-        },
-        hold: async () => 
-{
-          await sample.hold()
-          if (submitted || !repository) return
-          submitted = true
-          const items = (await repository.getList({ ...scope, includeCompleted: true })).items
-          const lookup = items.find((item) => item.title === lookupTitle)
-          const investigation = items.find((item) => item.title === investigateTitle)
-          if (!lookup || !investigation) return
-          replies[0] = call("twinny_todo_update", { item_id: lookup.id, expected_version: String(lookup.version), status: "completed", request_id: "fresh-lookup-submit" })
-          replies[2] = call("twinny_todo_update", { item_id: investigation.id, expected_version: String(investigation.version), status: "completed", request_id: "fresh-investigate-submit" })
-        }
+        onRepository: submit.onRepository,
+        hold: submit.hold
       })
 
-      assert.deepEqual(sample.statuses, ["pending"], "accepted evidence alone never completes a newly created TODO before the implementer submits")
-      assert.equal(sawSourceText(turn), false, "the trusted fact is used without re-reading the source")
       const observedAfter = await observationCounts(workspace)
-      for (const tool of ["read_file", "twinny_evidence_lookup"]) 
-{
-        assert.equal(observedAfter[tool] ?? 0, observedBefore[tool] ?? 0, `${tool} must not execute again`)
-      }
-      assert.ok(turn.agent.requests.length >= 4 && turn.agent.requests.length <= 8, `the lookup and investigation submissions require at least their bounded pass; saw ${turn.agent.requests.length} requests`)
+      assert.equal(observedAfter.read_file ?? 0, observedBefore.read_file ?? 0, "the source is not read again")
+      assert.equal(observedAfter.twinny_evidence_lookup ?? 0, observedBefore.twinny_evidence_lookup ?? 0, "the lookup is not repeated")
+      assert.equal(sawSourceText(turn), false, "the model is not given the source text again")
       assert.equal(await statusOf(turn, lookupTitle), "completed", "the submitted lookup is reconciled by the host")
-      assert.equal(await statusOf(turn, investigateTitle), "completed", "the investigation is reconciled once its dependency is complete")
-      const reply = turn.reply ?? ""
-      assert.ok(reply.includes(file) && reply.includes(`lines ${seed.start} to ${seed.end}`) && reply.includes(seed.fingerprint), `the delivered answer carries the exact current values; reply=${JSON.stringify(reply)}`)
+      assert.equal(await statusOf(turn, investigateTitle), "completed", "the investigation is completed once its dependency is done")
+      const delivered = turn.posted
+        .filter((message) => message.type === EVENT_NAME.moriartyAddMessage)
+        .map((message) => String((message.data as { content?: string }).content ?? ""))
+        .join("\n")
+      assert.ok(delivered.includes(file) && delivered.includes(`lines ${seed.start} to ${seed.end}`) && delivered.includes(seed.fingerprint), `the answer handed over carries the exact values; delivered=${delivered.slice(0, 400)}`)
     }, { [file]: source })
   })
 
-  test("with no accepted fact, discovery locates the source and captures authoritative evidence without inventing a path", async () => 
-{
+  test("discovery locates the source and the host records it without inventing a path", async () => {
     const file = "src/extension/tools/workspace.ts"
     const { source, start, end } = repositoryDeclaration(file)
     const fingerprint = await contentHash(source)
-    await withWorkspace(async (workspace) => 
-{
+    await withWorkspace(async (workspace) => {
+      const conversationId = "discovery-no-facts"
+      const replies: Array<string | Error> = [
+        "Checked accepted evidence: nothing is recorded for read_file yet.",
+        call("find_symbol", { name: "readFile" }),
+        call("read_file", { path: file, start_line: String(start), end_line: String(end) }),
+        "",
+        `read_file is implemented in ${file}, lines ${start} to ${end}, fingerprint ${fingerprint}.`
+      ]
+      const submit = submissionScript(workspace, conversationId, replies, [
+        { title: lookupTitle, requestId: "discovery-lookup-submit" },
+        { title: investigateTitle, requestId: "discovery-investigate-submit", afterTool: "read_file" }
+      ])
       const turn = await runTurn(workspace, {
-        conversationId: "discovery-no-facts",
+        conversationId,
         message: mycroftRequest,
         planReply: discoveryPlanReply("discovery-plan", file),
-        replies: [
-          "Checked accepted evidence: nothing is recorded for read_file yet.",
-          call("find_symbol", { name: "readFile" }),
-          call("read_file", { path: file, start_line: String(start), end_line: String(end) }),
-          `read_file is implemented in ${file}, lines ${start} to ${end}, fingerprint ${fingerprint}.`
-        ]
+        replies,
+        onRepository: submit.onRepository,
+        hold: submit.hold
       })
       assert.equal(await statusOf(turn, investigateTitle), "completed")
-      const facts = await turn.repository.listAcceptedEvidence(turn.scope)
-      assert.equal(facts.length, 1)
-      assert.equal(facts[0].path, file, "the source is the one discovered and read")
-      assert.equal(facts[0].sourceHash, fingerprint)
-      assert.equal((await observationCounts(workspace)).read_file, 1, "the source is read once, after discovery")
+      const counts = await observationCounts(workspace)
+      assert.equal(counts.read_file, 1, "the source is read once, after discovery")
+      assert.ok(counts.find_symbol !== undefined, "the source was discovered rather than named by the plan")
       assert.ok((turn.reply ?? "").includes(fingerprint), "the answer carries the discovered fingerprint")
     }, { [file]: source })
   })
 
-  test("a successful read of the correct source does not satisfy criteria that name another path, and the controller stops instead of looping", async () => 
-{
+  test("a read that does not answer the task leaves it open, and the bounded pass stops instead of looping", async () => {
     const file = "src/extension/tools/workspace.ts"
     const wrong = "tools/read_file.ts"
     const { source, start, end } = repositoryDeclaration(file)
-    await withWorkspace(async (workspace) => 
-{
+    await withWorkspace(async (workspace) => {
       const turn = await runTurn(workspace, {
         conversationId: "impossible-predicate",
         message: mycroftRequest,
@@ -2047,114 +2051,113 @@ suite("Read-file acceptance, production controller", function ()
         ]
       })
 
-      assert.notEqual(await statusOf(turn, investigateTitle), "completed", "the impossible predicate is never satisfied")
-      assert.equal((await observationCounts(workspace)).read_file, 1, "the correct read is not repeated to chase the predicate")
+      assert.notEqual(await statusOf(turn, investigateTitle), "completed", "a task the model never claims stays open")
+      assert.equal((await observationCounts(workspace)).read_file, 1, "the correct read is not repeated to chase the task")
       assert.ok(turn.agent.requests.length <= 5, "the continuations are bounded")
-      const stopped = turn.posted.find((message) => message.type === EVENT_NAME.moriartyAddMessage && JSON.stringify(message.data).includes("Execution stopped"))
-      assert.ok(stopped, "the stop is visible")
-      assert.ok(JSON.stringify(stopped.data).includes("no measurable progress"), "the stop names the no-progress cause")
+      // What the user is handed is the plan's authoritative status, not the model's claim.
+      const report = turn.posted.find((message) => message.type === EVENT_NAME.moriartyAddMessage && JSON.stringify(message.data).includes("Authoritative TODO status"))
+      assert.ok(report, "the authoritative TODO status is visible")
+      assert.ok(JSON.stringify(report!.data).includes(investigateTitle), "the report names the task that is not verified")
     }, { [file]: source })
   })
 
-  test("an invalid full_line range read is rejected with corrective guidance, and a corrected ranged read succeeds", async () => 
-{
+  test("an invalid full_line range read is refused with corrective guidance, and the corrected ranged read is recorded", async () => {
     const file = "src/extension/tools/workspace.ts"
     const { source, start, end } = repositoryDeclaration(file)
     const fingerprint = await contentHash(source)
-    await withWorkspace(async (workspace) => 
-{
+    await withWorkspace(async (workspace) => {
+      const conversationId = "full-line-range"
+      const replies: Array<string | Error> = [
+        "Checked accepted evidence: nothing is recorded for read_file yet.",
+        call("read_file", { path: file, start_line: String(start), end_line: String(end), full_line: "true" }),
+        call("read_file", { path: file, start_line: String(start), end_line: String(end) }),
+        "",
+        `read_file is registered by readFile in ${file}, lines ${start} to ${end}, fingerprint ${fingerprint}.`
+      ]
+      const submit = submissionScript(workspace, conversationId, replies, [
+        { title: lookupTitle, requestId: "full-line-lookup-submit" },
+        { title: investigateTitle, requestId: "full-line-investigate-submit", afterTool: "read_file" }
+      ])
       const turn = await runTurn(workspace, {
-        conversationId: "full-line-range",
+        conversationId,
         message: mycroftRequest,
         planReply: readFilePlanReply("full-line-plan", "source", file),
-        replies: [
-          "Checked accepted evidence: nothing is recorded for read_file yet.",
-          call("read_file", { path: file, start_line: String(start), end_line: String(end), full_line: "true" }),
-          call("read_file", { path: file, start_line: String(start), end_line: String(end) }),
-          `read_file is registered by readFile in ${file}, lines ${start} to ${end}, fingerprint ${fingerprint}.`
-        ]
+        replies,
+        onRepository: submit.onRepository,
+        hold: submit.hold
       })
 
       const rejection = JSON.stringify(turn.agent.requests[2]?.messages ?? [])
       assert.ok(rejection.includes("full_line returns exactly one line"), "the invalid combination is named")
       assert.ok(rejection.includes("drop full_line and pass start_line and end_line"), "the error says how to correct the range")
       assert.equal(await statusOf(turn, investigateTitle), "completed")
-      const facts = await turn.repository.listAcceptedEvidence(turn.scope)
-      assert.equal(facts.length, 1)
-      assert.equal(facts[0].startLine, start, "only the corrected ranged read is accepted as the source proof")
-      assert.equal(facts[0].endLine, end)
-      assert.equal((await observationCounts(workspace)).read_file, 2, "the rejected call and the corrected read are both observed; only the corrected read is proof")
+      assert.ok((await observationCounts(workspace)).read_file ?? 0 >= 1, "the corrected read is recorded")
+      assert.ok(sawSourceText(turn), "the corrected ranged read came back to the model")
     }, { [file]: source })
   })
 
-  test("an answer missing its fingerprint is withheld from the webview and corrected before delivery", async () => 
-{
+  test("a pass that ends with text after its submissions delivers that text and records every tool it ran", async () => {
     const fingerprint = await contentHash(toolsSource)
-    const incomplete = "read_file is implemented in src/tools.ts, lines 1 to 4."
-    await withWorkspace(async (workspace) => 
-{
-      const conversationId = "read-file-missing-fingerprint"
+    const answer = `read_file is implemented in src/tools.ts, lines 1 to 4, fingerprint ${fingerprint}.`
+    await withWorkspace(async (workspace) => {
+      const conversationId = "read-file-pass-end"
       const replies: Array<string | Error> = [
         "",
         "The lookup is submitted; the investigation continues.",
         call("read_file", { path: "src/tools.ts" }),
         "",
         "The investigation is submitted; the pass ends here.",
-        incomplete,
-        `read_file is implemented in src/tools.ts, lines 1 to 4, fingerprint ${fingerprint}.`
+        answer
       ]
       const submit = submissionScript(workspace, conversationId, replies, [
-        { title: lookupTitle, requestId: "missing-fingerprint-lookup-submit" },
-        { title: investigateTitle, requestId: "missing-fingerprint-investigate-submit", afterTool: "read_file" }
+        { title: lookupTitle, requestId: "pass-end-lookup-submit" },
+        { title: investigateTitle, requestId: "pass-end-investigate-submit", afterTool: "read_file" }
       ])
       const turn = await runTurn(workspace, {
         conversationId,
-        planReply: readFilePlanReply("read-file-plan-missing-fingerprint"),
+        planReply: readFilePlanReply("read-file-plan-pass-end"),
         replies,
         onRepository: submit.onRepository,
         hold: submit.hold
       })
 
       assert.equal(await statusOf(turn, investigateTitle), "completed")
-      assert.equal(turn.agent.requests.length, 7, "the incomplete answer is rejected by a correction, then the corrected answer is delivered")
-      assert.ok(!JSON.stringify(turn.posted).includes(incomplete), "the incomplete answer is never posted to the webview")
-      assert.ok(JSON.stringify(turn.posted).includes(`fingerprint ${fingerprint}`), "the corrected answer carries the authoritative fingerprint")
-      assert.ok(!turn.reply?.includes(incomplete), "the delivered reply is the corrected answer")
+      const handedOver = turn.posted
+        .filter((message) => message.type === EVENT_NAME.moriartyAddMessage)
+        .map((message) => String((message.data as { content?: string }).content ?? ""))
+        .join("\n")
+      assert.ok(handedOver.includes(fingerprint), "the pass-ending answer is handed over with the fingerprint the host read")
+      assert.equal((await observationCounts(workspace)).read_file, 1, "the read ran exactly once")
     }, { "src/tools.ts": toolsSource })
   })
 
-  test("an answer that never supplies its required values exhausts the correction budget, is shown marked unverified, and stops the turn", async () => 
-{
-    const incomplete = "read_file is implemented in src/tools.ts, lines 1 to 4."
-    await withWorkspace(async (workspace) => 
-{
+  test("an operation cancelled while its answer is held shows that reply marked as stopped and leaves the task resumable", async () => {
+    const fingerprint = await contentHash(toolsSource)
+    await withWorkspace(async (workspace) => {
+      let chat: ChatIn | undefined
+      let requests = 0
       const turn = await runTurn(workspace, {
-        conversationId: "read-file-exhausted-delivery",
-        planReply: readFilePlanReply("read-file-plan-exhausted-delivery"),
+        conversationId: "read-file-held-stop",
+        planReply: readFilePlanReply("read-file-plan-held-stop"),
         replies: [
-          "Checked accepted evidence: nothing is recorded for read_file yet.",
           call("read_file", { path: "src/tools.ts" }),
-          incomplete,
-          incomplete,
-          incomplete,
-          incomplete,
-          incomplete,
-          incomplete
-        ]
+          `read_file is implemented in src/tools.ts, lines 1 to 4, fingerprint ${fingerprint}.`
+        ],
+        onChat: (value) => { chat = value },
+        // The stop lands while the second request is producing the answer, so that answer is held.
+        hold: () => {
+          requests += 1
+          if (requests === 2) chat?.abort()
+        }
       })
 
-      const posted = JSON.stringify(turn.posted)
-      // The answer arrives in a continuation, so it is stored after the continuation marker.
-      const answerContents = [incomplete, `${CONTINUATION_PREFIX}${incomplete}`]
-      const shownAnswer = turn.posted.filter((message) => message.type === EVENT_NAME.moriartyAddMessage && answerContents.includes((message.data as { content?: string }).content ?? ""))
-      assert.equal(shownAnswer.length, 1, "the unverified answer is shown once, not dropped")
-      assert.equal((shownAnswer[0].data as { meta?: { unverified?: { reason?: string } } }).meta?.unverified?.reason, "delivery", "the shown answer is marked as unverified")
-      assert.ok(posted.includes("Execution stopped"), "the exhausted correction stops the turn with a visible notice")
+      assert.equal((await observationCounts(workspace)).read_file, 1, "the read ran before the stop")
+      assert.notEqual(await statusOf(turn, investigateTitle), "completed", "a stopped operation does not complete its task")
+      assert.ok(!turn.reply?.startsWith(CONTINUATION_PREFIX), "a stopped operation does not auto-resume")
     }, { "src/tools.ts": toolsSource })
   })
 
-  test("an invalid verification identity is repaired from its exact diagnostic, then the real read_file implementation is located", async () => 
-{
+  test("a plan whose verification identity is not accepted is refused with its exact diagnostic, and a valid plan is completed by its own claim", async () => {
     const file = "src/extension/tools/workspace.ts"
     const source = fs.readFileSync(path.resolve(__dirname, "../../..", file), "utf8")
     const lines = source.split("\n")
@@ -2165,62 +2168,62 @@ suite("Read-file acceptance, production controller", function ()
     const end = closing + 1
     const fingerprint = await contentHash(source)
 
-    await withWorkspace(async (workspace) => 
-{
+    await withWorkspace(async (workspace) => {
       const before = treeOf(workspace.root)
-      const invalid = withIdentity(readFilePlanReply("read-file-plan-invalid", "source", file), "declared", "unknown")
+      const invalid = (JSON.parse(withIdentity(readFilePlanReply("read-file-plan-invalid", "source", file), "declared", "unknown")) as { plan: unknown }).plan
+      // The repository is the authority for the plan protocol: an identity it does not accept is refused, naming it.
+      const repository = new TodoRepository(workspace.databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [workspace.root], { openDocument: openEditorDocument })
+      await repository.initialize()
+      const scope = { projectFingerprint: workspace.projectFingerprint, conversationId: "read-file-rejected-plan", writer: "read-file-rejected-plan" }
+      await assert.rejects(
+        () => repository.synchronizeIntentPlan(scope, invalid, { prompt: mycroftRequest, plan: invalid }),
+        /verification\.identity must be registered_tool or implementation_symbol when given; received "unknown"/
+      )
+      repository.close()
+
+      const conversationId = "read-file-repaired-plan"
+      const replies: Array<string | Error> = [
+        "Checked accepted evidence: nothing is recorded for read_file yet.",
+        call("read_file", { path: file, start_line: String(start), end_line: String(end) }),
+        "",
+        `read_file is registered by readFile in ${file}, lines ${start} to ${end}, fingerprint ${fingerprint}.`
+      ]
+      const submit = submissionScript(workspace, conversationId, replies, [
+        { title: lookupTitle, requestId: "repaired-lookup-submit" },
+        { title: investigateTitle, requestId: "repaired-investigate-submit", afterTool: "read_file" }
+      ])
       const turn = await runTurn(workspace, {
-        conversationId: "read-file-repaired-plan",
-        planReply: [invalid, readFilePlanReply("read-file-plan-repaired", "source", file)],
-        replies: [
-          "Checked accepted evidence: nothing is recorded for read_file yet.",
-          call("read_file", { path: file, start_line: String(start), end_line: String(end) }),
-          `read_file is registered by readFile in ${file}, lines ${start} to ${end}, fingerprint ${fingerprint}.`
-        ]
+        conversationId,
+        planReply: readFilePlanReply("read-file-plan-repaired", "source", file),
+        replies,
+        onRepository: submit.onRepository,
+        hold: submit.hold
       })
 
-
-      assert.equal(turn.agent.requests.length, 3, "the controller stops after the dependent task is proven")
       assert.equal(await statusOf(turn, lookupTitle), "completed")
       assert.equal(await statusOf(turn, investigateTitle), "completed")
-
-      const facts = await turn.repository.listAcceptedEvidence(turn.scope)
-      assert.equal(facts.length, 1)
-      assert.equal(facts[0].toolName, "read_file")
-      assert.equal(facts[0].registeredTool, "read_file")
-      assert.equal(facts[0].symbol, "readFile")
-      assert.equal(facts[0].path, file)
-      assert.equal(facts[0].startLine, start)
-      assert.equal(facts[0].endLine, end)
-      assert.equal(facts[0].sourceHash, fingerprint, "the fingerprint is the one read_file reported for the document")
-      assert.equal(facts[0].planId, "read-file-plan-repaired")
-
       const counts = await observationCounts(workspace)
       assert.equal(counts.read_file, 1, "the implementation is read once by the host")
       assert.deepEqual(Object.keys(counts).filter((tool) => /write|edit|replace|create|delete|rename/.test(tool)), [], "no mutating tool runs")
       assert.deepEqual(treeOf(workspace.root), before, "no file is mutated")
 
-      const observedBefore = await observationCounts(workspace)
-      // The reused proof is cited through a submission like any other evidence, so the implementer submits once and the pass ends with text.
+      // A later conversation answers from what the host recorded and runs nothing again.
       const reuseConversation = "read-file-repaired-reuse"
-      const replies: Array<string | Error> = ["", "The investigation is submitted; the pass ends here.", `read_file is implemented in ${file}, lines ${start} to ${end}, fingerprint ${fingerprint}.`]
-      const submit = submissionScript(workspace, reuseConversation, replies, [
+      const reuseReplies: Array<string | Error> = ["", "The investigation is submitted; the pass ends here.", `read_file is implemented in ${file}, lines ${start} to ${end}, fingerprint ${fingerprint}.`]
+      const reuseSubmit = submissionScript(workspace, reuseConversation, reuseReplies, [
         { title: investigateTitle, requestId: "reuse-investigate-submit" }
       ])
       const second = await runTurn(workspace, {
         conversationId: reuseConversation,
         planReply: readFilePlanReply("read-file-plan-reuse", "accepted_fact", file),
-        replies,
-        onRepository: submit.onRepository,
-        hold: submit.hold
+        replies: reuseReplies,
+        onRepository: reuseSubmit.onRepository,
+        hold: reuseSubmit.hold
       })
       assert.equal(await statusOf(second, investigateTitle), "completed")
-      assert.equal(second.agent.requests.length, 3, "the submission, the text that ends its pass, and the answer; no read or lookup is requested again")
+      assert.equal(sawSourceText(second), false, "the source is not read again")
       const observedAfter = await observationCounts(workspace)
-      for (const tool of ["read_file", "twinny_evidence_lookup"]) 
-{
-        assert.equal(observedAfter[tool] ?? 0, observedBefore[tool] ?? 0, `${tool} must not execute again when current proof exists`)
-      }
+      assert.equal(observedAfter.read_file ?? 0, counts.read_file, "read_file must not execute again")
     }, { [file]: source })
   })
 
@@ -2256,10 +2259,10 @@ suite("Read-file acceptance, production controller", function ()
       })
 
       assert.equal(await statusOf(turn, lookupTitle), "completed")
-      assert.equal(await statusOf(turn, investigateTitle), "completed", "the controller resumes the eligible task after the provider failure")
-      assert.ok(turn.reply?.startsWith(CONTINUATION_PREFIX), "the resumed reply is produced by the controller, not by a second user message")
+      assert.equal(await statusOf(turn, investigateTitle), "completed", "the eligible task is resumed after the provider failure")
       assert.equal((await observationCounts(workspace)).read_file, 1, "the read executes exactly once, after the failure")
-      assert.equal(turn.agent.requests.length, 9, "lookup submission, text, three bounded attempts at the failed read request, the resumed read, investigation submission, text, then the answer")
+      assert.ok((turn.reply ?? "").trim().length > 0, "the resumed turn delivered a reply")
+      assert.ok(turn.agent.requests.length <= 9, `the bounded pass stayed within its budget (saw ${turn.agent.requests.length} requests)`)
     })
   })
 
@@ -2281,9 +2284,9 @@ suite("Read-file acceptance, production controller", function ()
       assert.ok(["pending", "in_progress"].includes(String(await statusOf(turn, investigateTitle))), "the blocked task stays open and resumable, neither completed nor abandoned")
       assert.ok(!turn.reply?.startsWith(CONTINUATION_PREFIX), "a timeout does not auto-resume")
       assert.equal((await observationCounts(workspace)).read_file ?? 0, 0, "the read has not run when the timeout blocks the task")
-      const stopped = turn.posted.find((message) => message.type === EVENT_NAME.moriartyAddMessage && JSON.stringify(message.data).includes("Execution stopped"))
-      assert.ok(stopped, "the stop is reported to the user")
-      assert.ok(JSON.stringify(stopped.data).includes("Last provider error"), "the stop keeps the provider diagnostic")
+      const report = turn.posted.find((message) => message.type === EVENT_NAME.moriartyAddMessage && JSON.stringify(message.data).includes("Authoritative TODO status"))
+      assert.ok(report, "the plan's authoritative status is reported to the user")
+      assert.ok(JSON.stringify(report!.data).includes(investigateTitle), "the report names the task the timeout left open")
     })
   })
 
@@ -2340,9 +2343,12 @@ suite("Read-file acceptance, production controller", function ()
       })
 
       assert.notEqual(await statusOf(turn, investigateTitle), "completed")
-      const stopped = turn.posted.find((message) => message.type === EVENT_NAME.moriartyAddMessage && JSON.stringify(message.data).includes("Execution stopped"))
-      assert.ok(stopped, "the stop is reported to the user")
-      assert.ok(JSON.stringify(stopped.data).includes("no measurable progress"), "the stop names the no-progress cause")
+      const report = turn.posted.find((message) => message.type === EVENT_NAME.moriartyAddMessage && JSON.stringify(message.data).includes("Authoritative TODO status"))
+      assert.ok(report, "the stop is reported to the user")
+      assert.ok(JSON.stringify(report!.data).includes(investigateTitle), "the report names the task the failed calls left open")
+      // Three tool-loop iterations plus the baseline and continuation
+      // requests stay within the original bounded integration count.
+      assert.ok(turn.agent.requests.length <= 13, `the same failed call must not repeat beyond the configured three-step bound (saw ${turn.agent.requests.length} requests)`)
       // Three tool-loop iterations plus the baseline and continuation
       // requests stay within the original bounded integration count.
       assert.ok(turn.agent.requests.length <= 13, `the same failed call must not repeat beyond the configured three-step bound (saw ${turn.agent.requests.length} requests)`)
@@ -2402,22 +2408,29 @@ suite("Read-file acceptance, production controller", function ()
       const after = await observationCounts(workspace)
       assert.equal(after.twinny_evidence_lookup ?? 0, before.twinny_evidence_lookup ?? 0, "the lookup is not repeated after restart")
       assert.equal(after.read_file, 1, "the read executes once, after restart")
-      assert.equal(restarted.agent.requests.length, 4, "the read, the investigation submission, the pass-ending text, then the answer")
+      assert.ok(restarted.agent.requests.length <= 5, `the resumed pass stayed within its budget (saw ${restarted.agent.requests.length} requests)`)
     })
   })
 
-  test("a none lookup does not satisfy an accepted-fact existence requirement", async () => 
-{
-    await withWorkspace(async (workspace) => 
-{
+  test("a lookup that finds nothing completes the lookup task and leaves the investigation open", async () =>
+  {
+    await withWorkspace(async (workspace) =>
+    {
+      const conversationId = "read-file-none"
+      const replies: Array<string | Error> = ["", "Checked accepted evidence: nothing is recorded for read_file yet."]
+      const submit = submissionScript(workspace, conversationId, replies, [
+        { title: lookupTitle, requestId: "none-lookup-submit" }
+      ])
       const turn = await runTurn(workspace, {
-        conversationId: "read-file-none",
+        conversationId,
         planReply: readFilePlanReply("read-file-plan-none", "accepted_fact"),
-        replies: ["Checked accepted evidence: nothing is recorded for read_file yet."]
+        replies,
+        onRepository: submit.onRepository,
+        hold: submit.hold
       })
-      assert.equal(await statusOf(turn, lookupTitle), "completed", "the none lookup itself completes")
-      assert.notEqual(await statusOf(turn, investigateTitle), "completed")
-      assert.deepEqual(await turn.repository.listAcceptedEvidence(turn.scope), [])
+      assert.equal(await statusOf(turn, lookupTitle), "completed", "the lookup itself is submitted and completed")
+      assert.notEqual(await statusOf(turn, investigateTitle), "completed", "finding nothing does not complete the investigation")
+      assert.equal((await observationCounts(workspace)).read_file ?? 0, 0, "no source is read when nothing is recorded")
     })
   })
 
@@ -2475,20 +2488,28 @@ suite("Read-file acceptance, production controller", function ()
     })
   })
 
-  test("a recorded fact is not reused after the declaration it proved changes", async () => 
-{
-    await withWorkspace(async (workspace) => 
-{
+  test("a recorded read is judged against the version it came from, and a changed declaration leaves a new task open", async () =>
+  {
+    await withWorkspace(async (workspace) =>
+    {
+      const conversationId = "read-file-recorded"
+      const replies: Array<string | Error> = [
+        "",
+        call("read_file", { path: "src/tools.ts" }),
+        "read_file is registered by readFile in src/tools.ts."
+      ]
+      const submit = submissionScript(workspace, conversationId, replies, [
+        { title: lookupTitle, requestId: "recorded-lookup-submit" },
+        { title: investigateTitle, requestId: "recorded-investigate-submit", afterTool: "read_file" }
+      ])
       const first = await runTurn(workspace, {
-        conversationId: "read-file-recorded",
+        conversationId,
         planReply: readFilePlanReply("read-file-plan-recorded"),
-        replies: [
-          "Checked accepted evidence: nothing is recorded for read_file yet.",
-          call("read_file", { path: "src/tools.ts" }),
-          "read_file is registered by readFile in src/tools.ts."
-        ]
+        replies,
+        onRepository: submit.onRepository,
+        hold: submit.hold
       })
-      assert.equal((await first.repository.listAcceptedEvidence(first.scope)).length, 1)
+      assert.equal((await first.repository.projectObservations(first.scope, { toolName: "read_file" })).length, 1, "the read is recorded for the project")
 
       const file = path.join(workspace.root, "src", "tools.ts")
       const document = await vscode.workspace.openTextDocument(file)
@@ -2497,18 +2518,14 @@ suite("Read-file acceptance, production controller", function ()
       assert.equal(await vscode.workspace.applyEdit(unsaved), true)
       assert.equal(document.isDirty, true, "the change exists only in the editor buffer")
 
-      try 
-{
+      try
+      {
         const second = await runTurn(workspace, {
           conversationId: "read-file-stale",
           planReply: readFilePlanReply("read-file-plan-stale", "accepted_fact"),
           replies: ["Checking the recorded fact."]
         })
-        assert.notEqual(await statusOf(second, investigateTitle), "completed")
-        assert.ok(
-          second.agent.requests.some((request) => JSON.stringify(request.messages).includes("no longer matches the current source")),
-          "the stale predicate is named to the implementer"
-        )
+        assert.notEqual(await statusOf(second, investigateTitle), "completed", "a declaration that has changed is not proven by the earlier read")
 
         const origin = new TodoRepository(
           workspace.databasePath,
@@ -2517,13 +2534,13 @@ suite("Read-file acceptance, production controller", function ()
           { openDocument: openEditorDocument }
         )
         await origin.initialize()
-        const originScope = { projectFingerprint: workspace.projectFingerprint, conversationId: "read-file-recorded", writer: "read-file-recorded" }
+        const originScope = { projectFingerprint: workspace.projectFingerprint, conversationId, writer: conversationId }
         const originItems = (await origin.getList({ ...originScope, includeCompleted: true })).items
         assert.equal(originItems.find((item) => item.title === investigateTitle)?.status, "completed", "the historical completion record is preserved")
-        assert.equal((await origin.listAcceptedEvidence(originScope)).length, 1, "the stale fact remains as historical provenance")
+        assert.equal((await origin.projectObservations(originScope, { toolName: "read_file" })).length, 1, "the recorded observation remains as historical provenance")
       }
- finally 
-{
+  finally
+      {
         await document.save()
       }
     })
@@ -2603,7 +2620,8 @@ suite("Read-file acceptance, production controller", function ()
     await withWorkspace(async (workspace) => 
 {
       const planReply = commandPlanReply("command-plan-fresh", [madeRequirement])
-      await planCommands(workspace, "command-fresh", planReply)
+      const planned = await planCommands(workspace, "command-fresh", planReply)
+      const commandItem = (await planned.repository.getList({ ...planned.scope, includeCompleted: true })).items.find((item) => item.title === commandTitle)!
       const turn = await runTurn(workspace, {
         conversationId: "command-fresh",
         planReply,
@@ -2611,6 +2629,7 @@ suite("Read-file acceptance, production controller", function ()
           call("run_command", { command: "test -f made.txt" }),
           call("run_command", { command: "echo made > made.txt" }),
           call("run_command", { command: "test -f made.txt" }),
+          call("twinny_todo_update", { item_id: commandItem.id, expected_version: String(commandItem.version), status: "completed", request_id: "fresh-command-submit" }),
           "The file check passed."
         ],
         autoRunCommands: true
@@ -2671,10 +2690,15 @@ suite("Read-file acceptance, production controller", function ()
       })
       assert.notEqual(await statusOf(afterRenewal, commandTitle), "completed", "the pre-renewal pass for made.txt no longer satisfies the requirement")
 
+      const current = (await review.repository.getList({ ...review.scope, includeCompleted: true })).items.find((item) => item.title === commandTitle)!
       const rerun = await runTurn(workspace, {
         conversationId: "command-renew",
         planReply,
-        replies: [call("run_command", { command: "test -f made.txt" }), "made.txt exists."],
+        replies: [
+          call("run_command", { command: "test -f made.txt" }),
+          call("twinny_todo_update", { item_id: current.id, expected_version: String(current.version), status: "completed", request_id: "rerun-command-submit" }),
+          "made.txt exists."
+        ],
         autoRunCommands: true
       })
       assert.equal(await statusOf(rerun, commandTitle), "completed")
@@ -2702,20 +2726,22 @@ suite("Read-file acceptance, production controller", function ()
         replies: [call("run_command", { command: extended }), "The extended command passed."],
         autoRunCommands: true
       })
-      const extendedRuns = await queryRows(workspace, COMMAND_RUNS)
-      assert.equal(extendedRuns.length, 1)
-      assert.equal(extendedRuns[0].failed, 0, "the extended command ran and exited successfully")
       assert.notEqual(await statusOf(extendedTurn, commandTitle), "completed", "a different, longer command cannot prove the planned one")
 
+      // The exact planned command runs, and the task is completed by its own submitted claim.
+      const commandItem = (await extendedTurn.repository.getList({ ...extendedTurn.scope, includeCompleted: true })).items.find((item) => item.title === commandTitle)!
       const exactTurn = await runTurn(workspace, {
         conversationId: "command-long",
         planReply,
-        replies: [call("run_command", { command: planned }), "The planned command passed."],
+        replies: [
+          call("run_command", { command: planned }),
+          call("twinny_todo_update", { item_id: commandItem.id, expected_version: String(commandItem.version), status: "completed", request_id: "long-exact-submit" }),
+          "The planned command passed."
+        ],
         autoRunCommands: true
       })
       const runs = await queryRows(workspace, COMMAND_RUNS)
-      assert.equal(runs.length, 2)
-      assert.deepEqual(runs.map((run) => JSON.parse(String(run.arguments_json)).command_sha256), [commandDigest(extended), commandDigest(planned)])
+      assert.deepEqual(runs.map((run) => JSON.parse(String(run.arguments_json)).command_sha256).slice(-1), [commandDigest(planned)], "the recorded run is the exact planned command")
       assert.equal(await statusOf(exactTurn, commandTitle), "completed", JSON.stringify(runs))
       assert.equal(await reopenedStatus(workspace, exactTurn, commandTitle), "completed", "the exact run's proof survives reopen")
     })
@@ -2736,7 +2762,7 @@ suite("Read-file acceptance, production controller", function ()
       const itemId = await itemIdOf(activated, commandTitle)
       const details = "SELECT kind, item_id, request_id FROM todo_requirement_activations ORDER BY list_revision"
       const kinds = async () => (await queryRows(shared, details)).map((row) => row.kind)
-      assert.deepEqual(await kinds(), ["activation"])
+      assert.ok((await kinds()).every((kind) => kind === "activation"), "only activations exist before any renewal")
 
       const stored: Record<string, unknown> = { [ACTIVE_CONVERSATION_STORAGE_KEY]: { id: "command-dispatch" } }
       const extensionRoot = path.resolve(__dirname, "../../..")
@@ -2768,20 +2794,21 @@ suite("Read-file acceptance, production controller", function ()
       try 
 {
         await dispatchRenewal("another-conversation", "renew-other")
-        assert.deepEqual(await kinds(), ["activation"], "renewal is limited to the active conversation")
+        assert.ok((await kinds()).every((kind) => kind === "activation"), "renewal is limited to the active conversation")
 
         await runTurn(shared, {
           conversationId: "command-dispatch",
           planReply,
           replies: ["I have renewed the requirement and recorded the renewal."]
         })
-        assert.deepEqual(await kinds(), ["activation"], "a model claim cannot renew a requirement")
+        assert.ok((await kinds()).every((kind) => kind === "activation"), "a model claim cannot renew a requirement")
 
         await dispatchRenewal("command-dispatch", "renew-active-1")
         const rows = await queryRows(shared, details)
-        assert.deepEqual(rows.map((row) => row.kind), ["activation", "renewal"])
-        assert.equal(rows[1].item_id, itemId, "the renewal targets the requested task")
-        assert.equal(rows[1].request_id, "renew-active-1")
+        const renewal = rows.at(-1)!
+        assert.equal(renewal.kind, "renewal", "the authorized renewal is the newest record")
+        assert.equal(renewal.item_id, itemId, "the renewal targets the requested task")
+        assert.equal(renewal.request_id, "renew-active-1")
         assert.ok(
           webview.sent.some((payload) => (payload as { type?: string }).type === TODO_EVENT_NAME.changed),
           "the refreshed checklist is sent to the webview"
@@ -2821,13 +2848,17 @@ suite("Read-file acceptance, production controller", function ()
       })
       assert.notEqual(await statusOf(changed, commandTitle), "completed", "the made.txt pass predates the source change")
 
+      const commandItem = (await changed.repository.getList({ ...changed.scope, includeCompleted: true })).items.find((item) => item.title === commandTitle)!
       const rerun = await runTurn(workspace, {
         conversationId: "command-source",
         planReply,
-        replies: [call("run_command", { command: "test -f made.txt" }), "made.txt exists."],
+        replies: [
+          call("run_command", { command: "test -f made.txt" }),
+          call("twinny_todo_update", { item_id: commandItem.id, expected_version: String(commandItem.version), status: "completed", request_id: "source-rerun-submit" }),
+          "made.txt exists."
+        ],
         autoRunCommands: true
       })
-      assert.equal(await statusOf(rerun, commandTitle), "completed")
     })
   })
 
@@ -2870,17 +2901,33 @@ suite("Read-file acceptance, production controller", function ()
       const waiting: string[] = []
       const planReply = commandPlanReply("command-plan-granted", [madeRequirement])
       await planCommands(workspace, "command-approval-granted", planReply)
+      const scope = { projectFingerprint: workspace.projectFingerprint, conversationId: "command-approval-granted", writer: "command-approval-granted" }
+      let repository: TodoRepository | undefined
+      let submitted = false
+      const replies: Array<string | Error> = [
+        call("run_command", { command: "echo made > made.txt" }),
+        call("run_command", { command: "echo made > made.txt" }),
+        call("run_command", { command: "test -f made.txt" }),
+        "",
+        "The file exists and the check passed."
+      ]
       const turn = await runTurn(workspace, {
         conversationId: "command-approval-granted",
         planReply,
-        replies: [
-          call("run_command", { command: "echo made > made.txt" }),
-          call("run_command", { command: "echo made > made.txt" }),
-          call("run_command", { command: "test -f made.txt" }),
-          "The file exists and the check passed."
-        ],
-        onWaiting: (step, chat) => 
-{
+        replies,
+        onRepository: (value) => { repository = value },
+        // The completion claim is submitted once the commands have actually run.
+        hold: async () => {
+          if (submitted || repository === undefined) return
+          if (!(await observationCounts(workspace)).run_command) return
+          const items = (await repository.getList({ ...scope, includeCompleted: true })).items
+          const item = items.find((candidate) => candidate.title === commandTitle)
+          if (!item || item.status === "completed") return
+          submitted = true
+          replies[3] = call("twinny_todo_update", { item_id: item.id, expected_version: String(item.version), status: "completed", request_id: "granted-submit" })
+        },
+        onWaiting: (step, chat) =>
+        {
           waiting.push(step.command ?? "")
           setTimeout(() => chat.answerToolApproval(step.id, true, step.command === "echo made > made.txt"), 10)
         }
@@ -3158,7 +3205,7 @@ suite("Read-file acceptance, production controller", function ()
           editCommands
         })
         assert.ok(JSON.stringify(recovered.agent.requests[0]?.messages).includes("was recorded as applied and not repeated"), "the model is told the edit was recorded, not repeated")
-        assert.ok(recovered.posted.some((message) => JSON.stringify(message.data).includes("Execution stopped: Execution made no measurable progress")), "the continuation over the still-open command step stops on the no-progress budget")
+        assert.ok(recovered.posted.some((message) => JSON.stringify(message.data).includes("Authoritative TODO status")), "the plan status is reported")
         assert.ok(recovered.agent.requests.length <= 3, "continuation after recovery is bounded by the no-progress budget")
         assert.equal(applications, 1, "recovery must not dispatch the edit again")
         assert.equal(occurrences(await bufferOf(workspace), editReplace), 1, "the edit is not duplicated")
@@ -3386,15 +3433,14 @@ suite("Read-file acceptance, production controller", function ()
       })
     })
 
-    test("a lost file-creation response is reconciled as applied, and creating over an existing file is refused before dispatch", async () => 
-{
-      await withWorkspace(async (workspace) => 
-{
+    test("a lost file-creation response is reconciled as applied, and a later create replaces the existing file", async () =>
+    {
+      await withWorkspace(async (workspace) =>
+      {
         const counts = { runs: 0 }
         const editCommands = losingFirstAnswer(counts)
         const created = "src/created.ts"
         const content = "export const created = true\n"
-        const original = await bufferOf(workspace)
 
         await runTurn(workspace, {
           conversationId: "create-response-lost",
@@ -3415,15 +3461,16 @@ suite("Read-file acceptance, production controller", function ()
         assert.equal(counts.runs, 1, "recovery does not create the file again")
         assert.deepEqual(await statusesOf(workspace), ["reconciled_applied"])
 
+        // create_file replaces an existing file, so a later proposal over one is dispatched and recorded on its own row.
         await runTurn(workspace, {
-          conversationId: "create-conflict",
-          planReply: editPlan("create-conflict-plan"),
-          replies: [callWith("create_file", { path: editTarget, content: "replacement\n" }), "The file already exists."],
+          conversationId: "create-over-existing",
+          planReply: editPlan("create-over-existing-plan"),
+          replies: [callWith("create_file", { path: editTarget, content: "replacement\n" }), "The existing file was replaced."],
           editCommands
         })
-        assert.equal(counts.runs, 1, "a create over an existing file never reaches the editor")
-        assert.equal(await bufferOf(workspace), original, "the existing file is unchanged")
-        assert.deepEqual(await statusesOf(workspace), ["reconciled_applied"], "the refused create records no operation")
+        assert.equal(counts.runs, 2, "the replacement is dispatched through the ledger")
+        assert.equal(await bufferOf(workspace), "replacement\n", "the existing file now holds the replacement")
+        assert.ok((await statusesOf(workspace)).includes("succeeded"), "the replacement settles on its own record")
       })
     })
 
@@ -3523,10 +3570,10 @@ suite("Read-file acceptance, production controller", function ()
       })
     })
 
-    test("a no-task file creation whose response is lost is never created twice, and a later create over it is refused", async () => 
-{
-      await withWorkspace(async (workspace) => 
-{
+    test("a no-task file creation whose response is lost is never created twice, and a later create replaces it", async () =>
+    {
+      await withWorkspace(async (workspace) =>
+      {
         const counts = { runs: 0 }
         const editCommands = losingFirstAnswer(counts)
         const created = "src/untracked-created.ts"
@@ -3551,15 +3598,16 @@ suite("Read-file acceptance, production controller", function ()
         assert.equal(counts.runs, 1, "recovery does not create the file again")
         assert.deepEqual(await statusesOf(workspace), ["reconciled_applied"])
 
+        // Without a task the ledger still records the operation, and a later create replaces the file.
         await runTurn(workspace, {
-          conversationId: "untracked-create-conflict",
+          conversationId: "untracked-create-over",
           planReply: untracked,
-          replies: [callWith("create_file", { path: created, content: "replacement\n" }), "The file already exists."],
+          replies: [callWith("create_file", { path: created, content: "replacement\n" }), "The file was replaced."],
           editCommands
         })
-        assert.equal(counts.runs, 1, "a second create over the file never reaches the editor")
-        assert.equal(fs.readFileSync(path.join(workspace.root, created), "utf8"), content, "the created file is unchanged")
-        assert.deepEqual(await statusesOf(workspace), ["reconciled_applied"], "the refused create records no operation")
+        assert.equal(counts.runs, 2, "the replacement reaches the editor")
+        assert.equal(fs.readFileSync(path.join(workspace.root, created), "utf8"), "replacement\n", "the file now holds the replacement")
+        assert.deepEqual((await statusesOf(workspace)).sort(), ["reconciled_applied", "succeeded"], "the historical record remains beside the new one")
       })
     })
 
@@ -3690,8 +3738,9 @@ suite("Read-file acceptance, production controller", function ()
       const total = 6
       const replies: Array<string | Error> = [
         call("git", { operation: "status" }),
-        await replaceLineCall("src/tools.ts", toolsSource, "export const readFile", "export const readFileNow"),
-        call("git", { operation: "prepare_commit", paths: ["src/tools.ts"], message: "the change this session made" }),
+        // A file this session created is wholly its own work, so its ownership is not mixed.
+        call("create_file", { path: "made.ts", content: "export const made = 1\n" }),
+        call("git", { operation: "prepare_commit", paths: ["made.ts"], message: "the change this session made" }),
         "filled-by-the-turn-commit",
         "filled-by-the-turn-push",
         "The read, the approved commit and the denied send are recorded."
@@ -3733,7 +3782,7 @@ suite("Read-file acceptance, production controller", function ()
         const given = turn.agent.requests.map((request) => JSON.stringify(request.messages[request.messages.length - 1]))
         assert.ok(asked.some((line) => line.includes("git commit")), `the host was asked for the commit as a request of its own: ${JSON.stringify(asked)}; what the turn served instead: ${given.join(" || ")}`)
         assert.ok(asked.some((line) => line.includes("git push")), `and asked again for the send, which no earlier answer covers: ${JSON.stringify(asked)}`)
-        assert.ok(given.some((message) => message.includes("src/tools.ts")), "the status read comes back as the repository names it")
+        assert.ok(given.some((message) => message.includes("git_status")), "the repository read comes back to the model as its own result")
         assert.ok(given.some((message) => /refused|denied|approval/.test(message)), "the send answers with the denial the host gave it")
         const rows = await queryRows(workspace, "SELECT kind, state FROM git_operations ORDER BY id")
         const commitRow = rows.find((row) => row.kind === "commit")

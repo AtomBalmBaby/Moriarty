@@ -51,6 +51,9 @@ suite("Git dispatch in the extension host", () =>
     fs.writeFileSync(path.join(root, "a.ts"), "original")
     git("add", ".")
     git("commit", "-qm", "first")
+    // The Moriarty Git email is resolved at execution time, so this scratch project supplies one.
+    fs.mkdirSync(path.join(root, ".moriarty"), { recursive: true })
+    fs.writeFileSync(path.join(root, ".moriarty", "config.json"), JSON.stringify({ git: { identity: { email: "moriarty@example.com" } } }))
     return root
   }
 

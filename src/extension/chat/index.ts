@@ -2687,7 +2687,15 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     const outcome = failure
       ? workflow.providerFailed(isRetryableProviderFailure(failure.error) && !failure.unrecordedTool, workflow.recordEvidence({ observations: next.observations ?? [], passedCriteria: [] }))
       : workflow.continueExecution("native TODO evidence is reconciled by the host")
-    const todoTargets = (await this._todoRepository.getPlanOutline(scope))?.tasks.slice(0, 6).map((task) =>
+    // The plan outline is read through the guarded reader: an unavailable plan store pauses the turn instead of throwing out of it.
+    const outline = await this.readPlanOutline(this._todoRepository, scope)
+    if (!outline.loaded)
+    {
+      workflow.block("The TODO plan could not be read.")
+      this._bridge.emit(EVENT_NAME.moriartyAddMessage, { role: ASSISTANT, content: `Execution paused: the TODO plan could not be read (${outline.error}). Nothing was repeated, and the recorded state is kept.` })
+      return undefined
+    }
+    const todoTargets = outline.outline?.tasks.slice(0, 6).map((task) =>
       `${task.itemId} (version ${task.version}, ${task.status}): ${task.title}`
     ) ?? []
     return continuationContext({
