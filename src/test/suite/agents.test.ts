@@ -4,7 +4,7 @@ import * as os from "os"
 import * as path from "path"
 import * as vscode from "vscode"
 
-import { AgentRegistry } from "../../extension/agents/registry"
+import { AgentRegistry, writeAgentsSetting } from "../../extension/agents/registry"
 
 suite("custom agent registry", () => 
 {
@@ -66,30 +66,43 @@ suite("custom agent registry", () =>
     }
   })
 
-  test("startupSelection is registered beside the agents object and survives agent profile changes", async () => 
-{
+  test("startupSelection is registered beside the agents object, and agent profile work leaves it alone", async () =>
+  {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-startup-setting-"))
     const configuration = vscode.workspace.getConfiguration("moriarty")
     const inspected = configuration.inspect<string>("agents.startupSelection")
     assert.strictEqual(inspected?.defaultValue, "default")
-    const originalStartup = inspected?.workspaceValue
+    const held = inspected?.globalValue ?? inspected?.defaultValue ?? "default"
+    // Registered beside the agents object, in the manifest that publishes it.
+    const manifest = JSON.parse(fs.readFileSync(path.join(path.resolve(__dirname, "../../.."), "package.json"), "utf8")) as {
+      contributes: { configuration: unknown }
+    }
+    const sections = (Array.isArray(manifest.contributes.configuration)
+      ? manifest.contributes.configuration
+      : [manifest.contributes.configuration]) as Array<{ properties: Record<string, unknown> }>
+    assert.ok(sections.some((section) => section.properties["moriarty.agents.startupSelection"] !== undefined),
+      "the startup choice is registered beside the agents object")
+    const originalAgents = configuration.get("agents")
+
     const registry = new AgentRegistry({ globalStorageUri: vscode.Uri.file(tempRoot) })
     let createdId: string | undefined
-    try 
-{
-      await configuration.update("agents.startupSelection", "lastUsed", vscode.ConfigurationTarget.Workspace)
+    try
+    {
+      // The agents object is persisted through the path that keeps the startup choice beside it.
+      await writeAgentsSetting({ autoDiscover: true, searchPaths: [], definitions: [], excludedPaths: [] }, vscode.ConfigurationTarget.Global)
+      assert.strictEqual(configuration.get("agents.startupSelection"), held, "an agents-object write leaves the startup choice alone")
+
       const created = await registry.create("Startup Agent")
       const profile = created.find((candidate) => candidate.name === "Startup Agent")
       assert.ok(profile?.valid)
       createdId = profile.id
-      assert.strictEqual(vscode.workspace.getConfiguration("moriarty").get("agents.startupSelection"), "lastUsed", "the workspace value is read back: " + JSON.stringify(vscode.workspace.getConfiguration("moriarty").inspect("agents.startupSelection")))
       await registry.setEnabled(profile.id, false)
-      assert.strictEqual(vscode.workspace.getConfiguration("moriarty").get("agents.startupSelection"), "lastUsed")
+      assert.strictEqual(configuration.get("agents.startupSelection"), held, "agent profile work leaves the startup choice alone")
     }
- finally 
-{
+  finally
+    {
       if (createdId) await registry.remove(createdId)
-      await configuration.update("agents.startupSelection", originalStartup, vscode.ConfigurationTarget.Workspace)
+      await configuration.update("agents", originalAgents, vscode.ConfigurationTarget.Global)
       fs.rmSync(tempRoot, { recursive: true, force: true })
     }
   })
