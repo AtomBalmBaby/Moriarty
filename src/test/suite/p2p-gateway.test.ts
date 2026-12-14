@@ -234,6 +234,12 @@ suite("P2P gateway server", () =>
       req.on("error", () => undefined)
       req.end(JSON.stringify({ model: "m", prompt: "p" }))
     })
-    assert.strictEqual(client.cancelled, true)
+    // The gateway notices the hang-up and cancels the remote request; give it that moment.
+    for (let attempt = 0; attempt < 100; attempt++)
+    {
+      if (client.cancelled) break
+      await new Promise<void>((resolve) => setTimeout(resolve, 20))
+    }
+    assert.strictEqual(client.cancelled, true, "the gateway cancels the remote request when the caller hangs up")
   })
 })
