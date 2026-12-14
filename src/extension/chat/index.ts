@@ -3370,15 +3370,11 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
             return undefined
           }
         }
-        // Git discovery/read operations must release the model-visible result before SQLite
-        // provenance work; a slow evidence write must not stall the agent loop.
-        if (call.name === "git")
-{
+          // Tool evidence is provenance, never a prerequisite for delivering the model-visible
+          // result. Persist it asynchronously so lookup/edit/search/command operations can
+          // all continue independently and preserve their own ordering.
           void persist()
           return undefined
-        }
-        let itemId: string | undefined
-        return persist()
       }
     }
     const todoScope = this.activeTodoScope()
