@@ -258,35 +258,51 @@ and no unrelated commercial infrastructure was introduced. MIT licensing and the
 copyright notice (`Copyright (c) 2023 Richard Macarthy`) and the Twinny acknowledgement are
 retained, and the README attribution line was corrected to "Originally forked from Twinny".
 
-## Recommendation
+## Release gates status
 
-Resolve the two open blockers: the 37 reproduced controller and edit-recovery failures, and the
-unverified publisher identifier. Run the full integration suite to completion outside this environment's
-two-minute execution ceiling, obtain explicit maintainer acceptance for any remaining exceptions, then
-tag `moriarty-v0.1.0`, synchronise the release revision and tag to `origin` and `github`, create the
-GitHub release with both VSIX checksums, and dispatch the trusted-publishing workflow.
-GitHub release with both VSIX checksums, and dispatch the trusted-publishing workflow.
+- **Closed — publisher `vandebelt`.** Verified by the maintainer through the authenticated publisher
+  interface. The public gallery's `TotalCount: 0` for that publisher could neither confirm nor refute it;
+  the authenticated check settles it. This gate is accepted and closed and is not raised again.
+- **Withdrawn — package size.** The 100 MB figure was never established as a current restriction, so size
+  is not a release blocker. Both packages are retained at their current size (549 files each); the bundled
+  reranker models (`models/reranker.onnx`, `models/spm.model`, 85 MB, genuinely loaded by
+  `src/extension/embeddings/reranker.ts`) are untouched, and no model download subsystem was introduced.
+  A documented current restriction or an actual Marketplace size rejection is required before treating
+  size as a blocker.
+- **Open — integration failures.** The 37 reproduced controller and edit-recovery failures remain open.
+  A fresh baseline was launched as a detached execution on revision `e7e5e625`; previously observed
+  integration failures are not assumed to remain valid until that run completes.
 
-## Release-audit finding: the distributable still advertises the removed gateway
+## Commercial surface removal (`e7e5e625`)
 
-A public-metadata audit found a stale gateway claim that is now corrected, and a team surface that
-conflicts with the assignment's free-and-open-source constraint and is left unresolved.
+Team connectivity, existing external gateway compatibility and independent P2P functionality are retained,
+with all promotional links removed:
 
-- **Corrected (`a05c3d29`).** `package.json` `description` advertised "one gateway for the whole
-  team". The gateway implementation was removed from this release, so that claim was false. It now
-  reads "AI code completion, chat, inline edit, code review and agent execution on models you run.
-  Private, open source, MIT-licensed." The manifest was verified to parse after the edit.
-- **Unresolved, needs a maintainer product decision.** `src/common/constants/misc.ts` still carries
-  `URL_TEAMS = https://twinny.dev/#teams` (Twinny's commercial page: pricing and trial) and
-  `TEAM_QUICKSTART_COMMAND = npx moriarty-server quickstart`. The quick-start command names a package
-  removed from this very release, so it cannot work for an installed user. `URL_TEAMS` is reached by
-  the `moriarty.setUpTeam` command, the fourteen-day team nudge in `src/index.ts`, and the Providers
-  tab's "Set up a gateway" link in `src/webview/providers/index.tsx`. `URL_TEAM_TRIAL` has no caller.
+- `URL_TEAMS`, `URL_TEAM_TRIAL` and `TEAM_QUICKSTART_COMMAND` were removed from
+  `src/common/constants/misc.ts`. `URL_TEAM_TRIAL` had no caller, and the quick-start command named
+  `moriarty-server`, a package removed from this very release.
+- `moriarty.setUpTeam` was removed: its constant, its registration in `src/index.ts`, its `package.json`
+  activation event and its command contribution.
+- The fourteen-day team nudge was removed from `src/index.ts`, along with its call site and
+  `TEAM_NUDGE_STORAGE_KEY` in `src/common/constants/storage.ts`.
+- The Providers tab's "Set up a gateway" block and its quick-start line were removed from
+  `src/webview/providers/index.tsx`.
+- The CHANGELOG introductory paragraph no longer claims the gateway is built from the same tree.
 
-These references are commercial promotion of a paid product inside a distributable that the assignment
-requires to remain free and open source, and one of them is a dangling reference to a removed component.
-Whether the team feature ships in 0.1.0, and what it should point at instead, is a product decision, so
-it was reported rather than patched; no user-facing feature was removed and no replacement URL invented.
+Retained unchanged: the invite-link URI handler (`/join`, `/team`), the Providers tab's
+"Connect to team" control, `moriarty.openTeamPlugins`, team-share settings and client-side gateway
+configuration. No replacement commercial URL was invented and no replacement infrastructure was added.
+`grep` over `src` confirms no remaining reference to `twinny.dev`, `setUpTeam`, `URL_TEAMS`,
+`URL_TEAM_TRIAL`, `TEAM_QUICKSTART`, `teamNudge` or `moriarty-server`.
 
-The CHANGELOG preamble also still says the gateway "is built from the same tree", which is no longer
-true; historical CHANGELOG entries were deliberately left untouched as records of past releases.
+Historical CHANGELOG entries were left untouched as records of past releases, and the upstream
+attribution and copyright notice are retained.
+
+## Remaining path to publication
+
+Complete the fresh integration baseline. With the publisher gate closed and size withdrawn, the only
+remaining gate is the integration result: either it passes, or the remaining exceptions carry explicit
+maintainer acceptance. Then tag `moriarty-v0.1.0` (the legacy `v0.1.0` tag at `514fa2e8` is preserved
+untouched), synchronise the release revision and tag to `origin` and `github`, create the GitHub release
+with both VSIX checksums, and dispatch the trusted-publishing workflow. Then create and push `week51`
+from the completed release revision.
