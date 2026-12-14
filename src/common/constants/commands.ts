@@ -37,7 +37,6 @@ export const MORIARTY_COMMAND_NAME = {
   openTeamPlugins: "moriarty.openTeamPlugins",
   refactor: "moriarty.refactor",
   settings: "moriarty.settings",
-  setUpTeam: "moriarty.setUpTeam",
   statusBarMenu: "moriarty.statusBarMenu",
   stopGeneration: "moriarty.stopGeneration",
   templateCompletion: "moriarty.templateCompletion",

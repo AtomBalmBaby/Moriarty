@@ -22,8 +22,6 @@ export const P2P_TRUSTED_PEERS_STORAGE_KEY = "moriarty.p2p.trusted-peers"
 export const TEAM_SHARE_STORAGE_KEY = "moriarty.teamShare"
 /** Plugin ids already announced, per gateway, so a share is announced once. */
 export const TEAM_PLUGINS_SEEN_STORAGE_KEY = "moriarty.teamPluginsSeen"
-/** When this installation first ran and whether the one-time team notice has been shown. */
-export const TEAM_NUDGE_STORAGE_KEY = "moriarty.teamNudge"
 
 export const GLOBAL_STORAGE_KEY = {
   selectedModel: "moriarty.selectedModel",

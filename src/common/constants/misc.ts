@@ -1,10 +1,6 @@
 import { ContextItem } from "../types"
 
 export const EXTENSION_NAME = "@ext:vandebelt.moriarty"
-/** The team gateway's page on the website: what it is, the quick start, pricing and the trial. */
-export const URL_TEAMS = "https://twinny.dev/#teams"
-export const URL_TEAM_TRIAL = "https://twinny.dev/#trial"
-export const TEAM_QUICKSTART_COMMAND = "npx moriarty-server quickstart"
 /**
  * Tool steps one agent reply may take unless \`moriarty.chatToolsMaxSteps\`
  * says otherwise. A change across a few files (search, read each, edit

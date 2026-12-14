@@ -43,7 +43,7 @@ Extension release: selectable custom agents and a corrected, always-available ag
 - **Manage Copilot-compatible profiles.** Discover `.github/agents/*.agent.md`, register files, create and open profiles, enable or remove registrations, and review validation and MCP-reference status.
 - **Keep webviews and settings in sync.** Webview assets receive per-document cache keys; selection writes are idempotent and traced, and settings changes update the management panel. `vscode-userdata:` profile paths resolve correctly.
 
-What changed in each release of the twinny extension and `twinny-server`. The gateway is built from the same tree and carries the extension's version number. Newest first. A shorter, feature-by-feature version with links to the documentation is at [What's new](https://docs.twinny.dev/reference/whats-new/).
+What changed in each release of the twinny extension. The gateway is no longer built from this tree: its server implementation, container image and deployment chart were removed in 0.1.0, so no gateway ships with the extension. Moriarty stays compatible with existing gateway deployments. Newest first. A shorter, feature-by-feature version with links to the documentation is at [What's new](https://docs.twinny.dev/reference/whats-new/).
 
 ## 4.3.15 · 2026-10-16
 

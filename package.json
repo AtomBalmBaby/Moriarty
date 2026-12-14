@@ -94,7 +94,6 @@
     "onCommand:moriarty.openTeamPlugins",
     "onCommand:moriarty.refactor",
     "onCommand:moriarty.settings",
-    "onCommand:moriarty.setUpTeam",
     "onCommand:moriarty.statusBarMenu",
     "onCommand:moriarty.stopGeneration",
     "onCommand:moriarty.templateCompletion",
@@ -318,12 +317,6 @@
         "shortTitle": "Moriarty settings",
         "title": "Open Moriarty settings",
         "icon": "$(gear)"
-      },
-      {
-        "command": "moriarty.setUpTeam",
-        "shortTitle": "Set up for your team",
-        "title": "Moriarty - Set up for your team (gateway, keys, usage)",
-        "icon": "$(organization)"
       },
       {
         "command": "moriarty.openTeamPlugins",
