@@ -5,7 +5,6 @@ import cx from "classnames"
 import { EVENT_NAME } from "../common/constants"
 import {
   WorkspaceHitSummary,
-  WorkspaceNearMiss,
   WorkspaceSearchReport
 } from "../common/messaging/protocol"
 
@@ -55,7 +54,6 @@ const lineRange = (startLine: number, endLine: number) =>
     ? `${startLine + 1}`
     : `${startLine + 1}–${endLine + 1}`
 
-const formatScore = (score: number) => score.toFixed(2).replace(/^0/, "")
 
 const formatSeconds = (ms: number) =>
   ms < 950 ? `${Math.max(ms, 1)}ms` : `${(ms / 1000).toFixed(1)}s`
@@ -70,7 +68,7 @@ const dedent = (lines: string[]): string[] =>
   return lines.map((line) => line.slice(indent))
 }
 
-const openAt = (hit: WorkspaceNearMiss) =>
+const openAt = (hit: WorkspaceHitSummary) =>
   emit(EVENT_NAME.moriartyOpenFile, {
     path: hit.path,
     startLine: hit.startLine,
@@ -114,12 +112,10 @@ const HitRow = ({ hit, best }: HitRowProps) =>
           <span className={styles.hitName}>{name}</span>
         </span>
         <span className={styles.hitLines}>{range}</span>
-        {hit.kind === "imports" ? (
+        {hit.kind === "imports" && (
           <span className={styles.kind} title={t("workspace-context-imports-title")}>
             {t("workspace-context-imports")}
           </span>
-        ) : (
-          <Score score={hit.score} />
         )}
       </button>
       <div
@@ -148,52 +144,6 @@ const HitRow = ({ hit, best }: HitRowProps) =>
   )
 }
 
-/** A hairline meter and the number: how sure the reranker was. */
-const Score = ({ score }: { score: number }) => 
-{
-  const { t } = useTranslation()
-  const level = score >= 0.5 ? "high" : score >= 0.2 ? "mid" : "low"
-  return (
-    <span
-      className={cx(styles.score, styles[`score-${level}`])}
-      title={t("workspace-context-score", { score: score.toFixed(3) })}
-    >
-      <span className={styles.meter} aria-hidden="true">
-        <span
-          className={styles.meterFill}
-          style={{ width: `${Math.round(Math.min(1, Math.max(0, score)) * 100)}%` }}
-        />
-      </span>
-      <span className={styles.scoreValue}>{formatScore(score)}</span>
-    </span>
-  )
-}
-
-const NearMissRow = ({ hit }: { hit: WorkspaceNearMiss }) => 
-{
-  const { t } = useTranslation()
-  const [dir, name] = splitPath(hit.path)
-  const range = lineRange(hit.startLine, hit.endLine)
-  return (
-    <li className={cx(styles.hit, styles.miss)}>
-      <button
-        type="button"
-        className={styles.hitHeader}
-        title={t("workspace-context-open", { path: hit.path, range })}
-        onClick={() => openAt(hit)}
-      >
-        <span className={styles.hitPath}>
-          <span className={styles.hitDir}>
-            <bdi dir="ltr">{dir}</bdi>
-          </span>
-          <span className={styles.hitName}>{name}</span>
-        </span>
-        <span className={styles.hitLines}>{range}</span>
-        <Score score={hit.score} />
-      </button>
-    </li>
-  )
-}
 
 interface WorkspaceContextProps {
   report: WorkspaceSearchReport | undefined
@@ -201,9 +151,8 @@ interface WorkspaceContextProps {
 
 /**
  * The workspace search behind a reply, shown under the "moriarty" label:
- * a one-line summary that narrates the search while it runs, and behind
- * it the chunks the model was given, with the reranker's score for each,
- * a few lines of the code, and a click to open the file at that spot.
+ * a one-line summary that narrates the search while it runs, behind it
+ * the chunks the model was given, and a click to open the file at that spot.
  *
  * Collapsed by default so a chat with the index on stays a chat; the open
  * state is remembered so someone who wants to see sources always does.
@@ -247,8 +196,6 @@ export const WorkspaceContext = ({ report }: WorkspaceContextProps) =>
         return t("workspace-context-embedding")
       case "retrieving":
         return t("workspace-context-retrieving")
-      case "reranking":
-        return t("workspace-context-reranking", { count: report.candidates ?? 0 })
       case "done":
         return t("workspace-context-done", {
           chunks: report.hits.filter((hit) => !hit.kind).length,
@@ -256,15 +203,12 @@ export const WorkspaceContext = ({ report }: WorkspaceContextProps) =>
           count: files
         })
       case "empty":
-        return t("workspace-context-empty", {
-          threshold: formatScore(report.threshold)
-        })
+        return t("workspace-context-empty")
     }
   })()
   // Nothing to unfold for a search that found nothing and has no misses.
   const expandable =
-    finished &&
-    (report.hits.length > 0 || report.nearMisses.length > 0 || !!report.note)
+    finished && (report.hits.length > 0 || !!report.note)
 
   return (
     <section
@@ -323,24 +267,6 @@ export const WorkspaceContext = ({ report }: WorkspaceContextProps) =>
                 />
               ))}
             </ul>
-          )}
-          {report.stage === "empty" && report.nearMisses.length > 0 && (
-            <>
-              <p className={styles.missTitle}>
-                {t("workspace-context-near-misses", {
-                  count: report.candidates ?? report.nearMisses.length
-                })}
-              </p>
-              <ul className={styles.hits}>
-                {report.nearMisses.map((hit) => (
-                  <NearMissRow
-                    key={`${hit.path}:${hit.startLine}-${hit.endLine}`}
-                    hit={hit}
-                  />
-                ))}
-              </ul>
-              <p className={styles.hint}>{t("workspace-context-empty-hint")}</p>
-            </>
           )}
         </div>
       )}

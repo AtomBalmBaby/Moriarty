@@ -9,7 +9,6 @@ import {
 } from "@vscode/webview-ui-toolkit/react"
 
 import {
-  DEFAULT_RERANK_THRESHOLD,
   defaultChunkOptions,
   EVENT_NAME,
   EXTENSION_CONTEXT_NAME
@@ -103,11 +102,6 @@ export const EmbeddingOptions = () =>
     EXTENSION_CONTEXT_NAME.moriartyRelevantCodeSnippets,
     "6"
   )
-  const { context: threshold = DEFAULT_RERANK_THRESHOLD, setContext: setThreshold } =
-    useStorageContext<number>(
-      StorageType.Global,
-      EXTENSION_CONTEXT_NAME.moriartyRerankThreshold
-    )
   const { context: automatic = false, setContext: setAutomatic } =
     useStorageContext<boolean>(
       StorageType.Global,
@@ -353,23 +347,6 @@ export const EmbeddingOptions = () =>
             max={30}
             onChange={setSnippets}
           />
-        </div>
-        <div className={styles.field}>
-          <label htmlFor="threshold">
-            {t("rerank-threshold")}
-            <span className={styles.thresholdValue}>{threshold.toFixed(2)}</span>
-          </label>
-          <input
-            className={styles.slider}
-            type="range"
-            id="threshold"
-            min="0.02"
-            max="0.6"
-            step="0.01"
-            value={threshold}
-            onChange={(e) => setThreshold(parseFloat(e.target.value))}
-          />
-          <span className={styles.fieldHint}>{t("rerank-threshold-description")}</span>
         </div>
       </section>
 

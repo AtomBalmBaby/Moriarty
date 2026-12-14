@@ -1,6 +1,6 @@
 /**
  * The pure maths behind workspace search: fusing the vector and full-text
- * result lists, turning reranker logits into probabilities, and tidying the
+ * result lists and tidying the
  * final hit list. No I/O here, so all of it is unit-tested.
  */
 
@@ -10,7 +10,7 @@ export interface Hit {
   /** Zero-based, inclusive. */
   startLine: number
   endLine: number
-  /** Reranker probability that the chunk answers the query, 0..1. */
+  /** Retrieval rank used for presentation and merging. */
   score: number
   /**
    * Set on a block added for the reader's sake rather than found: the
@@ -52,8 +52,6 @@ export const fuseRankings = (
     .map((entry) => entry.candidate)
 }
 
-/** A cross-encoder logit as a probability of relevance. */
-export const sigmoid = (logit: number) => 1 / (1 + Math.exp(-logit))
 
 /**
  * Two hits from the same file that touch or overlap read better as one
@@ -234,7 +232,7 @@ export const isFollowUp = (text: string): boolean =>
 /**
  * The text to search for a message: the message itself, or, for a
  * follow-up, the previous question and the follow-up together so the
- * retrievers and the reranker know what "it" is.
+ * retrievers know what "it" is.
  */
 export const searchQuery = (text: string, previous?: string): string => 
 {

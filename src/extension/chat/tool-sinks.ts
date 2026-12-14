@@ -34,7 +34,6 @@ import {
 } from "vscode"
 
 import {
-  DEFAULT_RERANK_THRESHOLD,
   DEFAULT_WORKSPACE_HIT_CHARS,
   MORIARTY,
   MORIARTY_COMMAND_NAME
@@ -2123,13 +2122,12 @@ const keepCommandChanges = async (
 /** A command as Always run keeps it: trimmed, its spaces collapsed. */
 export const normalCommand = (command: string) => command.trim().replace(/\s+/g, " ")
 
-/** `search_code` over the embeddings index, with the chat's own threshold. */
-export const indexSearch = (search: WorkspaceSearch, threshold: () => number | undefined): CodeSearch => ({
+/** `search_code` over the embeddings index. */
+export const indexSearch = (search: WorkspaceSearch): CodeSearch => ({
   async search(query) 
 {
     const result = await search.searchDetailed(query, {
       limit: SEARCH_HITS,
-      threshold: threshold() || DEFAULT_RERANK_THRESHOLD,
       maxChars: SEARCH_CHARS,
       expandChars: DEFAULT_WORKSPACE_HIT_CHARS
     })

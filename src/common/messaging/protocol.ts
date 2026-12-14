@@ -437,7 +437,7 @@ export interface WorkspaceHitSummary {
   /** Zero-based, inclusive. */
   startLine: number
   endLine: number
-  /** Reranker probability that the chunk answers the question, 0..1. */
+  /** Retrieval rank score for the chunk. */
   score: number
   /** The chunk itself, so the chat can show it without another round trip. */
   content: string
@@ -445,20 +445,12 @@ export interface WorkspaceHitSummary {
   kind?: "imports" | "team"
 }
 
-/** A candidate that was scored but fell under the threshold. */
-export interface WorkspaceNearMiss {
-  path: string
-  startLine: number
-  endLine: number
-  score: number
-}
 
 export type WorkspaceSearchStage =
   /** `@workspace` was asked for but there is no index to search. */
   | "unavailable"
   | "embedding"
   | "retrieving"
-  | "reranking"
   /** Finished with at least one hit. */
   | "done"
   /** Finished; nothing scored above the threshold. */
@@ -472,14 +464,11 @@ export type WorkspaceSearchStage =
 export interface WorkspaceSearchReport {
   stage: WorkspaceSearchStage
   /** The question as searched, mentions stripped. */
+  /** The question as searched, mentions stripped. */
   query: string
-  /** Minimum reranker score a chunk needed. */
-  threshold: number
-  /** Fused candidates that went to the reranker, once known. */
+  /** Fused candidates returned by retrieval, once known. */
   candidates?: number
   hits: WorkspaceHitSummary[]
-  /** The best candidates that did not make the cut, highest first. */
-  nearMisses: WorkspaceNearMiss[]
   /** Set once the search is over. */
   elapsedMs?: number
   /** Something worth telling the user: the embedding server was down, etc. */

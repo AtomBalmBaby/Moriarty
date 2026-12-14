@@ -4,7 +4,6 @@ import { ExtensionContext, window, workspace } from "vscode"
 
 import {
   DEFAULT_RELEVANT_CODE_COUNT,
-  DEFAULT_RERANK_THRESHOLD,
   DEFAULT_WORKSPACE_CONTEXT_CHARS,
   DEFAULT_WORKSPACE_HIT_CHARS,
   EVENT_NAME,
@@ -208,15 +207,10 @@ export class ChatContextBuilder
     const query = searchQuery(question, previousQuestion(history))
     const root = workspace.workspaceFolders?.[0]?.uri.fsPath
     const focus = this.focusFiles(previousSourceFiles(history, root))
-    const threshold =
-      Number(this.globalSetting(EXTENSION_CONTEXT_NAME.moriartyRerankThreshold)) ||
-      DEFAULT_RERANK_THRESHOLD
     const report: WorkspaceSearchReport = {
       stage: "unavailable",
       query,
-      threshold,
       hits: [],
-      nearMisses: []
     }
     const send = () => {
       this._bridge.emit(EVENT_NAME.moriartyWorkspaceSearch, { ...report })
@@ -255,14 +249,12 @@ export class ChatContextBuilder
       limit:
         Number(this.globalSetting(EXTENSION_CONTEXT_NAME.moriartyRelevantCodeSnippets)) ||
         DEFAULT_RELEVANT_CODE_COUNT,
-      threshold,
       maxChars: DEFAULT_WORKSPACE_CONTEXT_CHARS,
       focus,
       expandChars: DEFAULT_WORKSPACE_HIT_CHARS,
       onProgress: (progress) => 
 {
         report.stage = progress.stage
-        if (progress.stage === "reranking") report.candidates = progress.candidates
         send()
       }
     })
@@ -280,12 +272,6 @@ export class ChatContextBuilder
       score: hit.score,
       content: hit.content,
       kind: hit.kind
-    }))
-    report.nearMisses = result.nearMisses.map((hit) => ({
-      path: workspace.asRelativePath(hit.file),
-      startLine: hit.startLine,
-      endLine: hit.endLine,
-      score: hit.score
     }))
     send()
 

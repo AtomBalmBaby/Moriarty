@@ -4152,13 +4152,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
           }
         : undefined,
       codeSearch: search?.available
-        ? indexSearch(search, () =>
-            Number(
-              this.context?.globalState.get(
-                `${EVENT_NAME.moriartyGlobalContext}-${EXTENSION_CONTEXT_NAME.moriartyRerankThreshold}`
-              )
-            )
-          )
+        ? indexSearch(search)
         : undefined,
       // A team that takes commands away takes MCP servers too: neither can be undone.
       mcp:

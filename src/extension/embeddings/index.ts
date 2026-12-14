@@ -13,7 +13,7 @@ import { sanitizeWorkspaceName } from "../utils"
 import { EmbeddingDatabase } from "./database"
 import { Embedder } from "./embedder"
 import { WorkspaceIndexer } from "./indexer"
-import { Reranker } from "./reranker"
+
 import { WorkspaceSearch } from "./search"
 
 export { Hit, SearchOptions } from "./search"
@@ -23,15 +23,13 @@ const SAVE_DEBOUNCE_MS = 1500
 
 /**
  * Everything the workspace index is made of, built once for the life of
- * the extension: the store, the embedder, the reranker (an 87 MB model,
- * loaded once), the indexer and the search over them. Also keeps the index
- * current as files are saved and deleted, when that setting is on.
+ * the extension: the store, the embedder, the indexer and search.
  */
 export class WorkspaceIndex implements vscode.Disposable 
 {
   public readonly db: EmbeddingDatabase
   public readonly embedder: Embedder
-  public readonly reranker: Reranker
+
   public readonly indexer: WorkspaceIndexer
   public readonly search: WorkspaceSearch
 
@@ -54,9 +52,9 @@ export class WorkspaceIndex implements vscode.Disposable
         _context.globalState.get<MoriartyProvider>(ACTIVE_EMBEDDINGS_PROVIDER_STORAGE_KEY)
       )
     )
-    this.reranker = new Reranker()
+
     this.indexer = new WorkspaceIndexer(_context, this.db, this.embedder)
-    this.search = new WorkspaceSearch(this.db, this.embedder, this.reranker)
+    this.search = new WorkspaceSearch(this.db, this.embedder)
 
     this._disposables.push(
       this._changed,
@@ -149,7 +147,6 @@ export class WorkspaceIndex implements vscode.Disposable
 
   public dispose() 
 {
-    this.reranker.dispose()
     for (const timer of this._pendingSaves.values()) clearTimeout(timer)
     this._pendingSaves.clear()
     for (const disposable of this._disposables) disposable.dispose()

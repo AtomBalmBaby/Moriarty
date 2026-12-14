@@ -16,15 +16,10 @@ import {
   keywordQuery,
   mergeAdjacentHits
 } from "./rank"
-import { Reranker } from "./reranker"
+
 
 /** Rows fetched from each of the two retrievers before fusion. */
 const RETRIEVE_LIMIT = 20
-/**
- * Fused candidates that go through the cross-encoder. Each one costs a
- * few hundred milliseconds of CPU, so this is the speed/recall dial.
- */
-const RERANK_LIMIT = 12
 /** Rows fetched from the focus files alone, by each retriever. */
 const FOCUS_LIMIT = 6
 /** Focus files searched; the list is ordered, so the tail is the least hot. */
@@ -35,8 +30,7 @@ const IMPORT_CHARS = 1200
 export interface SearchOptions {
   /** Hits returned at most. */
   limit: number
-  /** Minimum reranker probability, 0..1. */
-  threshold: number
+  /** Characters of chunk content across all hits. */
   /** Characters of chunk content across all hits. */
   maxChars: number
   /**
@@ -60,21 +54,16 @@ export type SearchProgress =
   | { stage: "embedding" }
   /** Both retrievers are running. */
   | { stage: "retrieving" }
-  /** The cross-encoder is reading this many candidates. */
-  | { stage: "reranking"; candidates: number }
+  | { stage: "retrieving" }
 
 export interface SearchResult {
   hits: Hit[]
-  /** Fused candidates that went to the reranker. */
+  /** Fused candidates returned by retrieval. */
   candidates: number
-  /** Scored candidates that fell under the threshold, best first. */
-  nearMisses: Hit[]
   /** Something the user should know about how the search ran. */
   note?: string
 }
 
-/** Near misses kept for the user to see why nothing was found. */
-const NEAR_MISS_LIMIT = 3
 
 /** A parsed file, released once the hits in it have been widened. */
 export interface ParsedFile {
@@ -96,17 +85,16 @@ const parseWithTreeSitter: FileParser = async (file, text) =>
 export { Hit }
 
 /**
- * Answers "what in the workspace is about this?" Four stages:
+/**
+ * Answers "what in the workspace is about this?" Three stages:
  *
  * 1. Retrieve. Nearest chunks by embedding, and chunks that share the
  *    question's identifiers (BM25). Vectors find paraphrases; keywords find
  *    the exact function the user named. The focus files get their own pass
  *    of each. All lists are fused by rank.
- * 2. Rerank. A cross-encoder reads the question with each candidate and
- *    gives an absolute relevance score, so a threshold has one meaning.
- * 3. Widen. A hit grows to the definition around it when that fits, and
+ * 2. Widen. A hit grows to the definition around it when that fits, and
  *    each file's imports come along once, so the model reads whole code.
- * 4. Tidy. Adjacent hits from one file become one block, and the result is
+ * 3. Tidy. Adjacent hits from one file become one block, and the result is
  *    cut to a character budget so the prompt stays a prompt.
  */
 export class WorkspaceSearch 
@@ -115,7 +103,6 @@ export class WorkspaceSearch
   constructor(
     private readonly _db: EmbeddingDatabase,
     private readonly _embedder: Embedder,
-    private readonly _reranker: Reranker,
     private readonly _parse: FileParser = parseWithTreeSitter
   ) 
 {}
@@ -138,7 +125,7 @@ export class WorkspaceSearch
   ): Promise<SearchResult> 
 {
     const text = query.trim()
-    const empty: SearchResult = { hits: [], candidates: 0, nearMisses: [] }
+    const empty: SearchResult = { hits: [], candidates: 0 }
     if (!text || !this.available) return empty
     const progress = options.onProgress ?? (() => undefined)
 
@@ -154,18 +141,13 @@ export class WorkspaceSearch
       vector && focus.length ? this._db.vectorSearch(vector, FOCUS_LIMIT, focus) : [],
       focus.length ? this._db.textSearch(keywords, FOCUS_LIMIT, focus) : []
     ])
-    const candidates = fuseRankings(lists).slice(0, RERANK_LIMIT)
+    const candidates = fuseRankings(lists).slice(0, RETRIEVE_LIMIT)
     if (!candidates.length) return { ...empty, note: notes[0] }
 
-    progress({ stage: "reranking", candidates: candidates.length })
-    const scored = await this.score(text, candidates, notes)
-    const kept = scored
-      .filter((hit) => hit.score >= options.threshold)
-      .sort((a, b) => b.score - a.score)
-    const nearMisses = scored
-      .filter((hit) => hit.score < options.threshold)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, NEAR_MISS_LIMIT)
+    const kept = candidates.map((candidate, i) => ({
+      ...candidate,
+      score: 1 - i / candidates.length
+    }))
 
     const sources = new Map<string, string[] | undefined>()
     for (const file of new Set(kept.map((hit) => hit.file))) 
@@ -192,7 +174,6 @@ export class WorkspaceSearch
     return {
       hits: fitHitsToBudget([...merged, ...trailing], options.maxChars),
       candidates: candidates.length,
-      nearMisses,
       note: notes[0]
     }
   }
@@ -215,30 +196,6 @@ export class WorkspaceSearch
     }
   }
 
-  private async score(
-    text: string,
-    candidates: Candidate[],
-    notes: string[]
-  ): Promise<Hit[]> 
-{
-    const scores = await this._reranker.rerank(
-      text,
-      candidates.map(
-        (candidate) => `${workspace.asRelativePath(candidate.file)}\n${candidate.content}`
-      )
-    )
-    if (!scores) 
-{
-      // No reranker: trust the fused order and let every candidate through
-      // by giving it a score above any sane threshold.
-      notes.push("The reranker is unavailable, so scores are retrieval order.")
-      return candidates.map((candidate, i) => ({
-        ...candidate,
-        score: 1 - i / candidates.length
-      }))
-    }
-    return candidates.map((candidate, i) => ({ ...candidate, score: scores[i] }))
-  }
 
   /**
    * Each hit grown to the definition around it, and per file an imports

@@ -7,7 +7,6 @@ import { EmbeddingDatabase } from "../../extension/embeddings/database"
 import { Embedder } from "../../extension/embeddings/embedder"
 import { SyntaxLike } from "../../extension/embeddings/expand"
 import { Candidate } from "../../extension/embeddings/rank"
-import { Reranker } from "../../extension/embeddings/reranker"
 import {
   FileParser,
   SearchOptions,
@@ -23,25 +22,19 @@ const chunk = (file: string, startLine: number, score: number): Candidate & { sc
   score
 })
 
-/**
- * A search over fakes: the database answers with fixed rows, the reranker
- * answers with the score baked into each row's fixture. Only the plumbing
- * around them is under test.
- */
+/** A search over fixed database rows. */
 const searchWith = (
   rows: (Candidate & { score: number })[],
   overrides: {
     embedFails?: boolean
-    noReranker?: boolean
-    /** Sees the file filter of every retrieval. */
     onRetrieve?: (files: string[] | undefined) => void
     parse?: FileParser
   } = {}
-) => 
+ ) =>
 {
   const db = {
     hasIndex: true,
-    vectorSearch: async (_vector: number[], _limit: number, files?: string[]) => 
+    vectorSearch: async (_vector: number[], _limit: number, files?: string[]) =>
 {
       overrides.onRetrieve?.(files)
       return rows
@@ -53,77 +46,52 @@ const searchWith = (
           endLine
         }))
     },
-    textSearch: async (_query: string, _limit: number, files?: string[]) => 
+    textSearch: async (_query: string, _limit: number, files?: string[]) =>
 {
       overrides.onRetrieve?.(files)
       return []
     }
   } as unknown as EmbeddingDatabase
   const embedder = {
-    embedOne: async () => 
+    embedOne: async () =>
 {
       if (overrides.embedFails) throw new Error("connection refused")
       return [1, 0, 0]
     }
   } as unknown as Embedder
-  const reranker = {
-    rerank: async (_query: string, passages: string[]) =>
-      overrides.noReranker
-        ? undefined
-        : passages.map(
-            (passage) => rows.find((row) => passage.endsWith(row.content))?.score ?? 0
-          )
-  } as unknown as Reranker
-  return new WorkspaceSearch(db, embedder, reranker, overrides.parse ?? (async () => undefined))
+  return new WorkspaceSearch(db, embedder, overrides.parse ?? (async () => undefined))
 }
 
 const options = (extra: Partial<SearchOptions> = {}): SearchOptions => ({
   limit: 5,
-  threshold: 0.08,
   maxChars: 10_000,
   ...extra
 })
 
-suite("Embeddings: search report", () => 
+suite("Embeddings: search report", () =>
 {
-  test("reports each stage in order with the candidate count", async () => 
-{
+  test("reports each stage in order", async () => {
     const stages: SearchProgress[] = []
     const search = searchWith([chunk("/w/a.ts", 0, 0.9), chunk("/w/b.ts", 0, 0.5)])
     await search.searchDetailed("question", options({ onProgress: (p) => stages.push(p) }))
     assert.deepStrictEqual(stages, [
       { stage: "embedding" },
-      { stage: "retrieving" },
-      { stage: "reranking", candidates: 2 }
+      { stage: "retrieving" }
     ])
   })
 
-  test("splits scored candidates into hits and the best near misses", async () => 
-{
+  test("returns candidates in fused retrieval order", async () => {
     const search = searchWith([
       chunk("/w/a.ts", 0, 0.9),
       chunk("/w/b.ts", 0, 0.07),
-      chunk("/w/c.ts", 0, 0.01),
-      chunk("/w/d.ts", 0, 0.05),
-      chunk("/w/e.ts", 0, 0.02),
-      chunk("/w/f.ts", 0, 0.3)
+      chunk("/w/c.ts", 0, 0.01)
     ])
     const result = await search.searchDetailed("question", options())
-    assert.deepStrictEqual(
-      result.hits.map((hit) => hit.file),
-      ["/w/a.ts", "/w/f.ts"]
-    )
-    assert.strictEqual(result.candidates, 6)
-    // Highest first, and never more than a few: the point is to say what
-    // came closest, not to list the whole rejected pile.
-    assert.deepStrictEqual(
-      result.nearMisses.map((hit) => [hit.file, hit.score]),
-      [["/w/b.ts", 0.07], ["/w/d.ts", 0.05], ["/w/e.ts", 0.02]]
-    )
-    assert.strictEqual(result.note, undefined)
+    assert.deepStrictEqual(result.hits.map((hit) => hit.file), ["/w/a.ts", "/w/b.ts", "/w/c.ts"])
+    assert.strictEqual(result.candidates, 3)
   })
 
-  test("says so when the embedding server is down, and still searches keywords", async () => 
+  test("says so when the embedding server is down, and still searches keywords", async () =>
 {
     const stages: SearchProgress[] = []
     const search = searchWith([], { embedFails: true })
@@ -137,29 +105,23 @@ suite("Embeddings: search report", () =>
     assert.ok(stages.some((p) => p.stage === "retrieving"))
   })
 
-  test("falls back to retrieval order without a reranker and says so", async () => 
-{
-    const search = searchWith(
-      [chunk("/w/a.ts", 0, 0), chunk("/w/b.ts", 0, 0)],
-      { noReranker: true }
-    )
+  test("uses fused retrieval order directly", async () => {
+    const search = searchWith([chunk("/w/a.ts", 0, 0), chunk("/w/b.ts", 0, 0)])
     const result = await search.searchDetailed("question", options())
     assert.deepStrictEqual(result.hits.map((hit) => hit.file), ["/w/a.ts", "/w/b.ts"])
     assert.ok(result.hits[0].score > result.hits[1].score)
-    assert.match(result.note || "", /reranker/)
   })
 
-  test("an empty question or a missing index is an empty report", async () => 
+  test("an empty question or a missing index is an empty report", async () =>
 {
     const search = searchWith([chunk("/w/a.ts", 0, 0.9)])
     assert.deepStrictEqual(await search.searchDetailed("   ", options()), {
       hits: [],
-      candidates: 0,
-      nearMisses: []
+      candidates: 0
     })
   })
 
-  test("search() is the hits alone", async () => 
+  test("search() is the hits alone", async () =>
 {
     const search = searchWith([chunk("/w/a.ts", 0, 0.9)])
     const hits = await search.search("question", options())
@@ -167,10 +129,10 @@ suite("Embeddings: search report", () =>
   })
 })
 
-suite("Embeddings: focus files and widening", () => 
+suite("Embeddings: focus files and widening", () =>
 {
-  test("focus files get their own retrieval pass and reach the reranker", async () => 
-{
+  test("focus files get their own retrieval pass", async () =>
+  {
     const filters: (string[] | undefined)[] = []
     const search = searchWith([chunk("/w/a.ts", 0, 0.9), chunk("/w/hot.ts", 0, 0.6)], {
       onRetrieve: (files) => filters.push(files)
@@ -190,7 +152,7 @@ suite("Embeddings: focus files and widening", () =>
     )
   })
 
-  test("no focus files means only the two global passes", async () => 
+  test("no focus files means only the two global passes", async () =>
 {
     const filters: (string[] | undefined)[] = []
     const search = searchWith([chunk("/w/a.ts", 0, 0.9)], {
@@ -200,7 +162,7 @@ suite("Embeddings: focus files and widening", () =>
     assert.deepStrictEqual(filters, [undefined, undefined])
   })
 
-  test("hits are left alone when widening is off or there is no grammar", async () => 
+  test("hits are left alone when widening is off or there is no grammar", async () =>
 {
     const search = searchWith([chunk("/w/a.ts", 0, 0.9)])
     const result = await search.searchDetailed("question", options({ expandChars: 3000 }))
@@ -211,7 +173,7 @@ suite("Embeddings: focus files and widening", () =>
   })
 })
 
-suite("Embeddings: widening against a real file", () => 
+suite("Embeddings: widening against a real file", () =>
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-widen-"))
   const file = path.join(dir, "c.ts")
@@ -243,7 +205,7 @@ suite("Embeddings: widening against a real file", () =>
 
   suiteTeardown(() => fs.rmSync(dir, { recursive: true, force: true }))
 
-  test("a hit grows to its definition and the imports trail it", async () => 
+  test("a hit grows to its definition and the imports trail it", async () =>
 {
     const row = { ...chunk(file, 4, 0.9), content: "    return 1", endLine: 4 }
     const search = searchWith([row], { parse })
@@ -261,7 +223,7 @@ suite("Embeddings: widening against a real file", () =>
     assert.strictEqual(disposed, 1)
   })
 
-  test("imports are dropped when the budget is spent on code", async () => 
+  test("imports are dropped when the budget is spent on code", async () =>
 {
     const row = { ...chunk(file, 4, 0.9), content: "    return 1", endLine: 4 }
     const search = searchWith([row], { parse })

@@ -12,7 +12,6 @@ import {
   mergeAdjacentHits,
   pathKeywords,
   searchQuery,
-  sigmoid,
   sqlString
 } from "../../extension/embeddings/rank"
 import { vectorsFromResponse } from "../../extension/inference/adapters/fim-dialects"
@@ -45,12 +44,6 @@ suite("Embeddings: ranking", () =>
     assert.deepStrictEqual(fuseRankings([[], []]), [])
   })
 
-  test("sigmoid maps logits to probabilities", () => 
-{
-    assert.ok(Math.abs(sigmoid(0) - 0.5) < 1e-9)
-    assert.ok(sigmoid(5) > 0.99)
-    assert.ok(sigmoid(-5) < 0.01)
-  })
 
   test("adjacent hits from one file merge into a single block", () => 
 {

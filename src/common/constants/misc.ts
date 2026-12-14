@@ -28,17 +28,10 @@ export const FILE_NAME_REGEX =
   /(?:^|\s|`)(?:@\/|\.\/|(?:[\w-]+\/)*)?\.?[\w.-]+\.(?:jsx?|tsx?|css|s[ac]ss|less|styl|html?|json|jsonc|md|markdown|py|ipynb|java|class|jar|cpp|hpp|cc|hh|c|h|rs|go|php|rb|swift|kt|gradle|m|mm|cs|fs|fsx|elm|lua|sql|ya?ml|toml|xml|conf|ini|env|sh|bash|zsh|ps1|bat|cmd|txt|log|text|doc|rtf|pdf|lock|editorconfig|gitignore|eslintrc|prettier|babelrc|d\.ts|test\.tsx?|spec\.tsx?|snap|svg|graphql|gql|proto|vue|svelte|astro|razor|cshtml|aspx?|jsx?\.map|tsx?\.map|min\.js|chunk\.js|bundle\.js)(?=\s|$|`)/g
 export const QUOTES_REGEX = /["'`]/g
 /**
- * Reranker probability below which a chunk is left out of the prompt. The
- * cross-encoder puts unrelated code near 0.01 and on-topic code between
- * 0.12 and 0.9, so this is the gap between them, not a midpoint.
+ * Characters per indexed chunk: about 25 lines of code.
  */
-export const DEFAULT_RERANK_THRESHOLD = 0.08
 export const MORIARTY_PROVIDERS_FILENAME = "moriarty-providers.json"
 
-/**
- * Characters per indexed chunk: about 25 lines of code. Sized so the
- * reranker reads a whole chunk within its token budget.
- */
 export const defaultChunkOptions = {
   maxSize: 1000,
   minSize: 100,

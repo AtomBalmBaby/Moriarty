@@ -2130,7 +2130,6 @@
     "lucide-react": "^0.473.0",
     "minimatch": "^9.0.9",
     "node-polyfill-webpack-plugin": "^3.0.0",
-    "onnxruntime-web": "^1.18.0",
     "p-queue": "^8.1.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
@@ -2142,7 +2141,6 @@
     "remark-gfm": "^4.0.0",
     "tippy.js": "^6.3.7",
     "tiptap-markdown": "^0.8.10",
-    "toxe": "^1.1.0",
     "uuid": "^9.0.1"
   },
   "os": [

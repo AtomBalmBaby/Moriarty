@@ -55,7 +55,7 @@ const lanceGlibcCheck = {
   const rootPackage = JSON.parse(fs.readFileSync("package.json", "utf8"))
   const extensionConfig = {
     bundle: true,
-    entryPoints: ["src/index.ts", "src/extension/embeddings/rerank-worker.ts"],
+    entryPoints: ["src/index.ts"],
     define: {
       __MORIARTY_BUILD_REVISION__: JSON.stringify(gitRevision),
       __MORIARTY_PACKAGE_VERSION__: JSON.stringify(rootPackage.version)
@@ -80,10 +80,6 @@ const lanceGlibcCheck = {
       copy({
         resolveFrom: "cwd",
         assets: [
-          {
-            from: "./node_modules/onnxruntime-web/dist/ort-wasm-simd.wasm",
-            to: "./out/ort-wasm-simd.wasm"
-          },
           {
             from: "./node_modules/tree-sitter-wasms/out/**/*.wasm",
             to: "./out/tree-sitter-wasms"
