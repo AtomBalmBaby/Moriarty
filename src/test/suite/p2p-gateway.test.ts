@@ -24,6 +24,7 @@ class FakeClient
   public connected = true
   public last?: { kind: string; body: Record<string, unknown> }
   public cancelled = false
+  public holdOpen = false
   public connectError?: Error
   public models: RemoteModel[] = [{ name: "qwen3:8b" }, { name: "codellama:7b-code" }]
 
@@ -45,7 +46,7 @@ class FakeClient
       setTimeout(() => handlers.onHead?.({ id: "x", type: "head", status: 200, contentType: "application/x-ndjson" }), 5),
       setTimeout(() => handlers.onChunk("{\"response\":\"hel\"}\n"), 10),
       setTimeout(() => handlers.onChunk("{\"response\":\"lo\"}\n"), 15),
-      setTimeout(() => handlers.onEnd(), 20)
+      setTimeout(() => { if (!this.holdOpen) handlers.onEnd() }, 20)
     )
     return {
       cancel: () => 
@@ -217,6 +218,7 @@ suite("P2P gateway server", () =>
   test("cancels the remote request when the caller hangs up", async () => 
 {
     client.cancelled = false
+    client.holdOpen = true
     await new Promise<void>((resolve) => 
 {
       const req = http.request(
@@ -234,12 +236,15 @@ suite("P2P gateway server", () =>
       req.on("error", () => undefined)
       req.end(JSON.stringify({ model: "m", prompt: "p" }))
     })
-    // The gateway notices the hang-up and cancels the remote request; give it that moment.
-    for (let attempt = 0; attempt < 100; attempt++)
+    // The gateway notices the hang-up and cancels the remote request. The waiting
+    // budget must stay inside mocha's default 2000 ms test timeout: an equal budget
+    // lets the timeout fire before this loop can report the real outcome.
+    for (let attempt = 0; attempt < 60; attempt++)
     {
       if (client.cancelled) break
       await new Promise<void>((resolve) => setTimeout(resolve, 20))
     }
+    client.holdOpen = false
     assert.strictEqual(client.cancelled, true, "the gateway cancels the remote request when the caller hangs up")
   })
 })
