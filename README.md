@@ -1,14 +1,25 @@
 # Moriarty
 
-Moriarty is an independent, MIT-licensed AI software engineering assistant for Visual Studio Code and VSCodium. Moriarty is an independent, MIT-licensed AI software engineering assistant for Visual Studio Code and VSCodium. Originally forked from Twinny, it has evolved into a project focused on reliable agent execution, developer control and working with models of your choice., it has evolved into a project focused on reliable agent execution, developer control and working with models of your choice.
+Moriarty is an independent, MIT-licensed AI software engineering assistant for Visual Studio Code and VSCodium. Originally forked from Twinny, it has evolved into a project focused on reliable agent execution, developer control and working with models of your choice.
 
 Moriarty is actively under development. Run inference locally, on your own network or through a hosted provider. The project aims to make capable AI-assisted development accessible without requiring a particular commercial inference service.
 
 [Getting started](#getting-started) · [Capabilities](#capabilities) · [Providers](docs/providers.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
+## Distribution variants
+
+Moriarty ships two distribution variants for every official release, built from the same source revision and carrying the same extension identity and version.
+
+| Variant | Package | Proposed API | Distribution |
+| --- | --- | --- | --- |
+| Marketplace-compatible | `moriarty-<version>.vsix` | none | Visual Studio Marketplace and GitHub Releases |
+| Full | `moriarty-<version>-full.vsix` | `browser` | GitHub Releases |
+
+The full variant declares VS Code's `browser` proposed API for the native integrated browser. Proposed APIs are unstable, and the Marketplace does not accept extensions that enable them, so only the Marketplace-compatible variant is published there. The Marketplace variant needs no proposed-API authorization and no validation bypass: Moriarty probes the browser capability at runtime, and where the host exposes none it does not offer the browser tool and never advertises browser capabilities to the model.
+
 ## Getting started
 
-Build Moriarty from this repository rather than installing the upstream extension from its Marketplace listing. Build Moriarty from this repository rather than installing the upstream extension from its Marketplace listing. The extension declares `engines.vscode` `^1.95.0`; use a VS Code or VSCodium release 1.95.0 or newer. The package enables VS Code's `browser` proposed API for the native browser integration. Proposed APIs are unstable, are only available in Insiders distributions, and the Marketplace does not support publishing extensions that enable them, so the native browser feature needs a recent Insiders build or a distributable built without the proposed API.
+Build Moriarty from this repository. The extension declares `engines.vscode` `^1.95.0`; use a VS Code or VSCodium release 1.95.0 or newer.
 
 ```sh
 git clone https://github.com/AtomBalmBaby/Moriarty.git
@@ -17,17 +28,43 @@ npm ci
 npm run vscode:package
 ```
 
-Install the resulting `moriarty.vsix` using **Extensions: Install from VSIX...** in your editor, or run one of the following commands:
+This produces both variants, each with a matching `<file>.sha256` sidecar. The full variant is the default distribution for local development:
 
 ```sh
-code --install-extension moriarty.vsix
+code --install-extension moriarty-0.1.0-full.vsix
 # Or, for VSCodium:
-codium --install-extension moriarty.vsix
+codium --install-extension moriarty-0.1.0-full.vsix
 ```
+
+Install the Marketplace-compatible variant the same way, using `moriarty-0.1.0.vsix`. Both can also be installed through **Extensions: Install from VSIX...**
 
 Open the extension's sidebar, configure a provider and model, and start a conversation. Local OpenAI-compatible model servers and other supported providers can be configured in the provider settings. Hosted services may require credentials, accounts or usage fees.
 
 Moriarty still retains some inherited extension IDs, command names, settings and storage paths for compatibility. A source-built installation may share the upstream extension's identity; use a separate editor profile if you need to keep the two installations isolated.
+
+### Ask Moriarty to install the full distribution
+
+The running extension can install the full distribution itself, through its own Bootstrap extension-lifecycle tool and the editor's native installer. Paste this into a Moriarty chat:
+
+```text
+Install the Moriarty full distribution on this machine.
+
+1. Report the running Moriarty version and the editor and installation profile in use.
+2. Retrieve the full VSIX equivalent to the running version from the official GitHub release of AtomBalmBaby/moriarty, and verify its SHA256 checksum against the published sidecar.
+3. Verify that the VSIX carries the same extension identity and the same version as the running installation.
+4. Ask me to authorize the installation and any runtime configuration change before performing either.
+5. Install it through the editor's native installer using the Bootstrap extension-lifecycle tool. Do not implement or use a dedicated downloader, updater or jailbreak tool.
+6. Update this editor's argv.json to enable the proposed browser API, preserving every existing entry.
+7. Prevent automatic Marketplace updates from replacing the full distribution, using supported editor controls.
+8. Persist this conversation before restarting or reloading the window.
+9. After the reload, verify the resulting installation and that the native browser capability is genuinely available.
+
+Do not override administrator policies or editor security restrictions, and do not discard existing settings, credentials, conversations or project data.
+```
+
+### Returning to the Marketplace-compatible distribution
+
+Ask Moriarty to reverse it in the same way: uninstall the full distribution, reinstall `moriarty-<version>.vsix`, remove only the proposed-API entry that the full installation added to `argv.json` while keeping every other entry, and restore automatic updates. Because the browser capability is detected at runtime, the Marketplace-compatible variant simply runs without it and offers no browser tool.
 
 ## Capabilities
 

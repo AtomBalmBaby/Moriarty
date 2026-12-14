@@ -1,8 +1,30 @@
+/**
+ * Packages the two official Moriarty distribution variants from one source tree.
+ *
+ * `moriarty-<version>.vsix`      Marketplace-compatible: no proposed API is enabled,
+ *                                so it satisfies Marketplace publication validation
+ *                                without any bypass flag.
+ * `moriarty-<version>-full.vsix` Complete: declares VS Code's `browser` proposed API
+ *                                for the native integrated browser. Never published to
+ *                                the Marketplace; distributed through GitHub Releases.
+ *
+ * The two variants carry the same extension identity (`name`, `publisher`) and the same
+ * version. The only manifest difference is `enabledApiProposals`; runtime capability
+ * detection decides whether the browser tool is offered, so the Marketplace variant
+ * simply runs without it and never advertises browser capabilities to the model.
+ *
+ * The Marketplace manifest is rendered in place for the duration of its packaging step
+ * and restored byte-for-byte afterwards, verified against the original bytes.
+ */
 import { execFileSync } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 
+const root = fileURLToPath(new URL("..", import.meta.url))
 const args = process.argv.slice(2)
+
 const flag = (name) => {
   const equal = args.find((arg) => arg.startsWith(`${name}=`))
   if (equal) return equal.slice(name.length + 1)
@@ -11,37 +33,57 @@ const flag = (name) => {
 }
 
 const target = flag("--target")
-execFileSync("npm", ["run", "clean"], { stdio: "inherit" })
-execFileSync("npm", ["run", "build"], { stdio: "inherit" })
-execFileSync(
-  "npm",
-  ["exec", "--", "vsce", "package", "--allow-missing-repository", ...args],
-  { stdio: "inherit" }
-)
-
-const rootPackage = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"))
-const base = `${rootPackage.name}-${rootPackage.version}`
-const out = flag("--out") || (target ? `${base}-${target}.vsix` : `${base}.vsix`)
-const listing = execFileSync("unzip", ["-l", out], { encoding: "utf8" })
-const required = [
-  "extension/out/index.js",
-  "extension/package.json"
-]
-const missing = required.filter((entry) => !listing.includes(entry))
-if (missing.length) {
-  throw new Error(`VSIX ${out} is missing required extension entries:\n${missing.join("\n")}`)
+const variant = flag("--variant") ?? "both"
+const knownVariants = ["full", "marketplace", "both"]
+if (!knownVariants.includes(variant)) {
+  throw new Error(`--variant must be one of ${knownVariants.join(", ")}, got "${variant}"`)
 }
+const wants = (name) => variant === "both" || variant === name
+
+const rootPackagePath = path.join(root, "package.json")
+const rootPackage = JSON.parse(fs.readFileSync(rootPackagePath, "utf8"))
+const base = `${rootPackage.name}-${rootPackage.version}`
+const vsceBin = path.join(root, "node_modules", "@vscode", "vsce", "vsce")
+
+execFileSync("npm", ["run", "clean"], { stdio: "inherit", cwd: root })
+execFileSync("npm", ["run", "build"], { stdio: "inherit", cwd: root })
+
+/**
+ * The packaged manifest never re-enters the build: `vscode:prepublish` would run the
+ * packaging script again. The build already ran above, so that hook is removed for both
+ * variants and the remaining difference is only `enabledApiProposals`.
+ */
+const renderManifest = (forMarketplace) => {
+  const manifest = structuredClone(rootPackage)
+  delete manifest.scripts?.["vscode:prepublish"]
+  if (forMarketplace) delete manifest.enabledApiProposals
+  return manifest
+}
+
+const packageVariant = (forMarketplace, outFile) => {
+  const originalBytes = fs.readFileSync(rootPackagePath)
+  try {
+    fs.writeFileSync(rootPackagePath, `${JSON.stringify(renderManifest(forMarketplace), null, 2)}\n`)
+    execFileSync(
+      process.execPath,
+      [vsceBin, "package", "--allow-missing-repository", "--out", outFile],
+      { stdio: "inherit", cwd: root }
+    )
+  } finally {
+    fs.writeFileSync(rootPackagePath, originalBytes)
+    if (!fs.readFileSync(rootPackagePath).equals(originalBytes)) {
+      throw new Error(`FATAL: ${rootPackagePath} was not restored after packaging. Restore it before continuing.`)
+    }
+  }
+}
+
+const required = ["extension/out/index.js", "extension/package.json"]
 const forbidden = [
   "@microsoft/copilot-sdk-linux",
   "@microsoft/copilot-sdk-darwin",
   "@microsoft/copilot-sdk-win32",
   "@koromix/koffi"
 ]
-const leaked = forbidden.filter((entry) => listing.includes(entry))
-if (leaked.length) {
-  throw new Error(`VSIX ${out} contains prohibited Copilot native dependency entries:\n${leaked.join("\n")}`)
-}
-
 const forbiddenData = [
   { pattern: /^extension\/\.(twinny|moriarty)\//, label: "local project data directory" },
   { pattern: /\.(sqlite3?|vscdb)$/i, label: "database file" },
@@ -51,18 +93,76 @@ const forbiddenData = [
   { pattern: /\.(vsix|log|tap)$/i, label: "build or test output artifact" },
   { pattern: /\.fixture(\.[^/]+)?$/i, label: "test fixture" },
   { pattern: /^extension\/(moriarty-agent-bench-recording|moriarty\.gateway)\.json$/, label: "development recording or gateway configuration" },
-  { pattern: /^extension\/(bug-report|COPILOT_HAIKU_TASK|INTENT|CUSTOM_AGENT_PROFILES|Copilot_Twinny_Custom_Agents_Prompt|MCP_STREAMABLE_HTTP|MORIARTY_TODO_FEEDBACK_ARCHITECTURE_NATIVE_SQLITE|MORIARTY_EVIDENCE_MANIFESTO|Moriarty_Custom_Agents_Spec)\.md$/, label: "development notes" }
-  { pattern: /^extension\/out\/(gateway|licensing)\//, label: "compiled output of a removed component" }
+  { pattern: /^extension\/(bug-report|COPILOT_HAIKU_TASK|INTENT|CUSTOM_AGENT_PROFILES|Copilot_Twinny_Custom_Agents_Prompt|MCP_STREAMABLE_HTTP|MORIARTY_TODO_FEEDBACK_ARCHITECTURE_NATIVE_SQLITE|MORIARTY_EVIDENCE_MANIFESTO|Moriarty_Custom_Agents_Spec)\.md$/, label: "development notes" },
+  { pattern: /^extension\/out\/(gateway|licensing)\//, label: "compiled output of a removed component" },
+  { pattern: /^extension\/.*\.sha256$/, label: "checksum sidecar" }
 ]
 const entryPattern = /^\s*\d+\s+\S+\s+\S+\s+(.*)$/
-const paths = listing.split("\n").map((line) => line.match(entryPattern)?.[1]).filter(Boolean)
-const dataLeaks = []
-for (const { pattern, label } of forbiddenData) {
-  for (const entry of paths) {
-    if (pattern.test(entry)) dataLeaks.push(`${label}: ${entry}`)
+
+const inspect = (file, forMarketplace) => {
+  const listing = execFileSync("unzip", ["-l", file], { encoding: "utf8" })
+  const paths = listing.split("\n").map((line) => line.match(entryPattern)?.[1]).filter(Boolean)
+
+  const missing = required.filter((entry) => !listing.includes(entry))
+  if (missing.length) throw new Error(`VSIX ${file} is missing required extension entries:\n${missing.join("\n")}`)
+
+  const leaked = forbidden.filter((entry) => listing.includes(entry))
+  if (leaked.length) throw new Error(`VSIX ${file} contains prohibited Copilot native dependency entries:\n${leaked.join("\n")}`)
+
+  const dataLeaks = []
+  for (const { pattern, label } of forbiddenData) {
+    for (const entry of paths) if (pattern.test(entry)) dataLeaks.push(`${label}: ${entry}`)
   }
+  if (dataLeaks.length) {
+    throw new Error(`VSIX ${file} contains local project data, databases, credentials or development artifacts:\n${dataLeaks.join("\n")}`)
+  }
+
+  // The distribution contract: identity, version and proposed-API surface.
+  const packaged = JSON.parse(
+    execFileSync("unzip", ["-p", file, "extension/package.json"], { encoding: "utf8" })
+  )
+  const problems = []
+  if (packaged.name !== rootPackage.name) problems.push(`name is ${packaged.name}`)
+  if (packaged.publisher !== rootPackage.publisher) problems.push(`publisher is ${packaged.publisher}`)
+  if (packaged.version !== rootPackage.version) problems.push(`version is ${packaged.version}`)
+
+  const proposals = packaged.enabledApiProposals
+  if (forMarketplace) {
+    if (Array.isArray(proposals) && proposals.length > 0) {
+      problems.push(`Marketplace variant enables proposed API ${JSON.stringify(proposals)}`)
+    }
+  } else {
+    const expected = rootPackage.enabledApiProposals ?? []
+    if (JSON.stringify(proposals) !== JSON.stringify(expected)) {
+      problems.push(`full variant enables ${JSON.stringify(proposals)}, expected ${JSON.stringify(expected)}`)
+    }
+  }
+  if (problems.length) throw new Error(`VSIX ${file} violates the distribution contract:\n${problems.join("\n")}`)
+
+  return { proposals: proposals ?? [] }
 }
-if (dataLeaks.length) {
-  throw new Error(`VSIX ${out} contains local project data, databases, credentials or development artifacts:\n${dataLeaks.join("\n")}`)
+
+const checksum = (file) => {
+  const digest = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex")
+  const sidecar = `${file}.sha256`
+  fs.writeFileSync(sidecar, `${digest}  ${path.basename(file)}\n`)
+  return digest
 }
-console.log(`Verified ${out} contains no Copilot SDK native runtime dependencies and no local project data, databases, credentials or development artifacts.`)
+
+const produced = []
+if (wants("marketplace")) {
+  const file = flag("--out") && variant === "marketplace" ? flag("--out") : `${base}.vsix`
+  packageVariant(true, file)
+  const { proposals } = inspect(file, true)
+  produced.push({ file, kind: "marketplace", checksum: checksum(file), proposals })
+}
+if (wants("full")) {
+  const file = flag("--out") && variant === "full" ? flag("--out") : `${base}-full.vsix`
+  packageVariant(false, file)
+  const { proposals } = inspect(file, false)
+  produced.push({ file, kind: "full", checksum: checksum(file), proposals })
+}
+
+for (const item of produced) {
+  console.log(`Verified ${path.basename(item.file)} (${item.kind}): identity ${rootPackage.publisher}.${rootPackage.name} ${rootPackage.version}, proposed API ${JSON.stringify(item.proposals)}, sha256 ${item.checksum}`)
+}

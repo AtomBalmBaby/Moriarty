@@ -4,11 +4,9 @@ node_modules
 .vscode-test/
 /test-results/
 *.vsix
+*.vsix.sha256
 /test-results/
 
-# built by `npm run build`; published from packages/moriarty-server, never committed
-packages/moriarty-server/cli.js
-packages/moriarty-server/*.tgz
 
 # local Claude Code settings and worktrees
 .claude/

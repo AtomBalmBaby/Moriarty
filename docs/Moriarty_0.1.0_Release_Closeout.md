@@ -2,11 +2,13 @@
 
 Date: 2026-12-14
 
-**Status: NOT released. Stopped before publication.**
+**Status: NOT released. Stopped before publication.
 
-Moriarty 0.1.0 is prepared but **not published**. Three independent release blockers remain,
-two of which require a maintainer decision. No tag was created, no GitHub release was made,
-the publishing workflow was not dispatched, and no Marketplace listing exists to verify.
+Moriarty 0.1.0 is prepared in two distribution variants but **not published**. The tag collision and the
+proposed-API blocker are resolved by the distribution amendment; remaining blockers are the Marketplace
+package size, the unverified publisher identifier and the integration gate. No tag was created, no
+GitHub release was made, the publishing workflow was not dispatched, and no Marketplace listing exists
+to verify.
 
 ## Repository consolidation (complete)
 
@@ -52,12 +54,43 @@ Documentation: `README.md` and `docs/gateway.md` record the removal and the reta
 compatibility surface; `docs/gateway.md` is preserved as the historical protocol reference.
 `CHANGELOG.md` carries a `0.1.0` release-notes section.
 
-### Defect found and fixed
+### Defects found and fixed
 
-The first packaged VSIX still contained stale `extension/out/gateway/*.js` from the previous
-build, because `npm run build` does not clean `out/`. Commit `68f003b4` makes
-`npm run vscode:package` clean `out/` first and refuse any `out/gateway/` or `out/licensing/`
-entry. The repackaged VSIX was verified to contain no gateway, licensing, Helm or Docker entry.
+The first packaged VSIX still contained stale `extension/out/gateway/*.js` from the previous build,
+because `npm run build` does not clean `out/`. Commit `68f003b4` makes `npm run vscode:package` clean
+`out/` first and refuse any `out/gateway/` or `out/licensing/` entry.
+
+**Correction to an earlier claim.** Commit `68f003b4` also added a `forbiddenData` entry without the
+required comma, so `scripts/package-vscode.mjs` stopped parsing — `node --check` fails with
+`SyntaxError: Unexpected token '{'` at line 55. The packaging gate therefore could not run at all, and
+the earlier "packaging inspection exit 0" was **incorrect**: it was never re-verified after that edit.
+The script has been rewritten, parses cleanly, and both distribution variants were packaged and
+inspected successfully.
+
+## Distribution amendment (complete)
+
+Two variants are produced from one source revision, carrying the same extension identity and version:
+
+| Variant | Package | `enabledApiProposals` | Distribution |
+|---|---|---|---|
+| Marketplace-compatible | `moriarty-0.1.0.vsix` | absent | Marketplace and GitHub Releases |
+| Full | `moriarty-0.1.0-full.vsix` | `["browser"]` | GitHub Releases only |
+
+`scripts/package-vscode.mjs` renders the packaged manifest in place for the duration of each packaging
+step and restores `package.json` byte-for-byte afterwards, verified against the original bytes
+(`git status` confirms `package.json` is untouched). `vscode:prepublish` is removed from the rendered
+manifest so packaging never re-enters the build; the only remaining manifest difference between the two
+variants is `enabledApiProposals`.
+
+Packaging now asserts the distribution contract per variant: identity, publisher and version match the
+source manifest; the Marketplace variant enables **no** proposed API; the full variant enables exactly
+the source manifest's proposals. `.vscodeignore` additionally excludes `*.sha256` so checksum sidecars
+never ship inside a VSIX.
+
+The full variant is the default for local development packaging (`npm run vscode:package` produces
+both). README documents both variants, the copyable agent prompt that asks Moriarty to install the full
+distribution through its own Bootstrap lifecycle tool and the editor's native installer, and the reverse
+transition back to the Marketplace-compatible distribution.
 
 ## Verification results at revision `68f003b4`
 
@@ -67,7 +100,7 @@ entry. The repackaged VSIX was verified to contain no gateway, licensing, Helm o
 | `npx tsc -p . --noEmit` | exit 0 |
 | `npm run lint` | **0 errors**, 1550 warnings, exit 0 |
 | Standalone regression `npm run test:sqlite` | run `moriarty-2026-12-14T02-19-24-983Z-ac5fef85` at `074af1e7`: discovered 1911, **1902 passing, 0 failing**, 0 pending, 9 skipped, exit 0 |
-| Packaging inspection `npm run vscode:package` | exit 0; `moriarty-0.1.0.vsix`, 549 files, 149.19 MB, sha256 `a742446f0b620c45a3592f08ae275b639c6eb4f0ad8aa5380c5459961a153c4c`; no gateway/licensing/deploy entries |
+| Packaging inspection `npm run vscode:package` | exit 0. Both variants packaged, inspected and checksummed: `moriarty-0.1.0.vsix` (Marketplace, proposed API absent) 156,436,529 bytes, sha256 `2721dd17bbcccb9ca8d3fe5f87032f479d009675155064eeec450aff72278df7`; `moriarty-0.1.0-full.vsix` (full, proposed API `["browser"]`) 156,437,444 bytes, sha256 `76dae3bd3da33d514ed92d06b8ebc8995d334d94d595a8f468a0700d921ba9fd`. 549 files each; no gateway/licensing/deploy entries in either. |
 | **Full VS Code integration regression** | **NOT COMPLETED.** Run `moriarty-2026-12-14T02-21-03-297Z-18874890` ended `status=cancelled`, `phase=cancelling`, exit 143, `infrastructureErrors: ["Run cancelled by SIGTERM"]`, discovered 0. The managed execution engine terminated the run. This is an incomplete run and is **not** a pass. |
 | Clean-install activation and runtime smoke test | not performed |
 
@@ -77,69 +110,67 @@ not re-measured after the gateway removal, because the integration run could not
 
 ## Release blockers
 
-### 1. `v0.1.0` tag collision — requires maintainer decision
+### 1. `v0.1.0` tag collision — resolved by the distribution amendment
 
-`v0.1.0` already exists as a Git tag **locally and on both `origin` and `github`**, pointing at
-legacy upstream commit `514fa2e8923b702597f13d6a73c336cc1d057377` ("0.1.0", 2023-08-25).
-Creating the release tag therefore requires deleting or force-moving a historical upstream tag on
-two remotes, which destroys the upstream release reference. This was **not** done. Options:
+`v0.1.0` already exists as a Git tag locally and on both `origin` and `github`, pointing at legacy
+upstream commit `514fa2e8923b702597f13d6a73c336cc1d057377` ("0.1.0", 2023-08-25). Re-pointing it would
+destroy the upstream release reference, so it was not done. The amendment's release-tag scheme
+`moriarty-v<version>` avoids the collision entirely: no `moriarty-v*` tag exists, so `moriarty-v0.1.0`
+is unclaimed and every inherited upstream tag is preserved.
 
-- release under a distinct tag (for example `v0.1.0-moriarty`), or
-- explicitly authorise re-pointing `v0.1.0` and accept the loss of the legacy tag.
+### 2. Proposed API `browser` — resolved by the distribution amendment
 
-### 2. Proposed API `browser` — requires maintainer decision
+The Marketplace-compatible variant is packaged with `enabledApiProposals` removed, so it satisfies
+Marketplace validation as built and is published with no `--allow-proposed-apis` or `--no-verify`
+bypass. The full variant keeps the proposal and is distributed only through GitHub Releases, which is
+what official guidance recommends for proposed-API extensions.
 
-`package.json` sets `"enabledApiProposals": ["browser"]`, genuinely used by
-`src/extension/browser/adapter.ts` for native browser tabs, screenshots and CDP sessions.
+Runtime capability detection already enforces the amendment's requirement. `hostHasBrowserCapability`
+(`src/extension/browser/host-vscode.ts`) probes `window.browserTabs` / `openBrowserTab` and the live LM
+tool surface; when nothing is exposed, `nativeBrowserTool()` in `src/extension/chat/index.ts` returns
+`undefined`, so the browser tool is never registered and no browser capability is advertised to the model.
 
-- `@vscode/vsce` refuses to publish it: `out/publish.js` throws *"Extensions using unallowed
-  proposed API ... can't be published to the Marketplace"* unless `--allow-proposed-apis` or
-  `--allow-all-proposed-apis` is passed. Verified identical in 3.1.1 and 4.1.1.
-- Official VS Code guidance states proposed APIs *"should not be used in published extensions"*
-  and that such extensions should be shared as a VSIX rather than published on the Marketplace.
-- Marketplace semver pre-release tags are rejected; only `--pre-release` marking is supported, and
-  pre-release and regular releases must use distinct versions.
+### 3. Marketplace package size — requires maintainer decision
 
-A stable Marketplace release of 0.1.0 therefore requires either dropping the `browser` proposed
-API (a feature regression in the native browser integration) or an explicit maintainer decision to
-bypass vsce verification. Neither was taken.
+The documented Marketplace limit is 100 MB (raised from 20 MB in VS Code 1.11); no higher limit is
+documented. Both packaged variants are 149 MB. `models/` contributes 85 MB (`reranker.onnx`,
+`spm.model`), genuinely loaded by `src/extension/embeddings/reranker.ts`, and the reranker already
+degrades to retrieval order when the model is absent. Fitting under the limit therefore means either
+shipping without the reranker models or confirming a higher current limit. Neither was decided
+unilaterally, because dropping the models is a capability regression.
 
-### 3. Publisher `vandebelt` — unverified
+### 4. Publisher `vandebelt` — unverified
 
 The public gallery query `/_apis/public/gallery/extensionquery` with publisher criteria `vandebelt`
-returned HTTP 200 with `extensions: []` and `TotalCount: 0`; the name lookup
-`vandebelt.moriarty` returned HTTP 400. The public gallery cannot confirm or refute the publisher
-identifier — only the authenticated Marketplace publisher management page can. **The task item
-"verify the publisher identifier against the actual Marketplace publisher registration" is not
-satisfied by available evidence.**
+returned HTTP 200 with `extensions: []` and `TotalCount: 0`; the name lookup `vandebelt.moriarty`
+returned HTTP 400. The public gallery cannot confirm or refute the publisher identifier — only the
+authenticated Marketplace publisher management page can. The task item "verify the publisher identifier
+against the actual Marketplace publisher registration" is not satisfied by available evidence.
 
-### 4. Integration regression gate could not complete
+### 5. Integration regression gate could not complete
 
-The managed execution engine cancelled the full VS Code integration run. The gate cannot be
-established in this environment, so publication cannot proceed on the stated acceptance criteria.
+The managed execution engine cancelled the full VS Code integration run (SIGTERM, exit 143). The gate
+cannot be established in this environment, so publication cannot proceed on the stated acceptance
+criteria.
 
 ## Trusted publishing configuration (complete, not executed)
 
-`.github/workflows/publish.yml` was rewritten:
+`.github/workflows/publish.yml` was rewritten for the two-variant distribution:
 
 - `workflow_dispatch` only — no branch-push or tag-push publishing, so release is deliberately initiated.
-- Input `releaseRevision` is checked out explicitly, and a release-identity step verifies
-  `name=moriarty`, `publisher=vandebelt`, `version=0.1.0` before anything is built.
+- Input `releaseRevision` is checked out with full tag depth; a step verifies both the release identity (`name=moriarty`, `publisher=vandebelt`, `version=0.1.0`) and that tag `moriarty-v<version>` points at exactly that revision.
 - `permissions: contents: read`, plus `id-token: write` on the publish job for OIDC.
-- `vsce publish --oidc --skip-duplicate --packagePath <file>` — no Marketplace PAT anywhere;
-  `--skip-duplicate` prevents a re-run from publishing the same version twice.
-- Each platform target is packaged and inspected by `npm run vscode:package`, its SHA256 is
-  recorded to `<vsix>.sha256`, and the publish job downloads those artifacts, re-verifies each
-  checksum, and publishes exactly those bytes without rebuilding.
-- Open VSX publication was removed; it is not part of this workflow.
-- `@vscode/vsce` was raised from `3.1.1` (which has no `--oidc`) to `^4.1.1`, where `--oidc`
-  exists and conflicts with `--pat` / `--azure-credential`. Lockfile updated.
+- `npm run vscode:package` builds and inspects **both** variants from that one revision and writes each `<vsix>.sha256` sidecar; the build job reports both checksums.
+- The publish job downloads the already-built artifacts, re-verifies the checksum, then refuses to publish if the packaged manifest enables any proposed API, and publishes only `moriarty-<version>.vsix` — never the `-full` variant.
+- `vsce publish --oidc --skip-duplicate --packagePath <file>`: no Marketplace PAT, no proposed-API bypass, and `--skip-duplicate` prevents a re-run from publishing the same version twice.
+- Open VSX publication remains absent; it is not part of this workflow.
+- `@vscode/vsce` is `^4.1.1`, where `--oidc` exists (3.1.1 had no `--oidc`). The per-platform build matrix was removed: the Marketplace artifact is platform-independent and built once.
 
 The workflow was **not dispatched**, so no publication was attempted.
 
 ## Not performed
 
-- Git tag `v0.1.0`; synchronisation of a release revision and tag to `origin` and `github`.
+- Git tag `moriarty-v0.1.0`; synchronisation of a release revision and tag to `origin` and `github`.
 - GitHub release with notes, VSIX and checksum.
 - Marketplace publication and independent listing verification.
 - `week51` branch — deliberately not created, because it must originate from the completed release revision.

@@ -45,6 +45,8 @@ moriarty.gateway.json
 out/test/**
 *.vsix
 *.tgz
+*.vsix.sha256
+*.sha256
 moriarty-agent-bench-recording.json
 
 !node_modules/udx-native/**

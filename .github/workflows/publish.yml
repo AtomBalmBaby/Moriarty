@@ -3,17 +3,19 @@ name: Publish Extension
 # Deliberate release initiation only. This workflow never runs on an ordinary
 # branch push or on a tag push; a maintainer dispatches it with the exact
 # release revision that was already verified locally.
+#
+# Two distribution variants are built from that one revision:
+#   moriarty-<version>.vsix       Marketplace-compatible, no proposed API
+#   moriarty-<version>-full.vsix  complete, enables the `browser` proposed API
+# Only the Marketplace-compatible variant is published to the Marketplace, and it is
+# published with no proposed-API bypass flag: it satisfies Marketplace validation
+# as built. The full variant is attached to the GitHub release, never published.
 on:
   workflow_dispatch:
     inputs:
       releaseRevision:
-        description: "Release revision to publish: the accepted release tag or commit SHA."
+        description: "Release revision to publish: the accepted release tag (moriarty-v<version>) or commit SHA."
         required: true
-        type: string
-      allowProposedApis:
-        description: "Must be exactly 'browser' to publish the proposed-API build. Leave empty for a Marketplace-compliant distributable."
-        required: false
-        default: ""
         type: string
 
 permissions:
@@ -21,37 +23,20 @@ permissions:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: linux-x64
-            npm_config_arch: x64
-          - os: macos-15-intel
-            target: darwin-x64
-            npm_config_arch: x64
-          - os: ubuntu-latest
-            target: linux-arm64
-            npm_config_arch: arm64
-          - os: macos-latest
-            target: darwin-arm64
-            npm_config_arch: arm64
-          - os: windows-latest
-            target: win32-x64
-            npm_config_arch: x64
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.releaseRevision }}
+          # Tags are needed to confirm the revision is the tagged release.
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
-      - name: Verify release identity
+      - name: Verify release identity and release tag
         run: |
           node -e '
             const p = require("./package.json");
@@ -63,6 +48,19 @@ jobs:
             if (problems.length) { console.error("Release identity mismatch: " + problems.join(", ")); process.exit(1); }
             console.log(`Release identity verified: ${p.publisher}.${p.name} ${p.version}`);
           '
+          version=$(node -p 'require("./package.json").version')
+          git fetch --tags --quiet
+          tagged=$(git rev-list -n 1 "moriarty-v${version}" 2>/dev/null || true)
+          head=$(git rev-parse HEAD)
+          if [ -z "$tagged" ]; then
+            echo "Tag moriarty-v${version} does not exist." >&2
+            exit 1
+          fi
+          if [ "$tagged" != "$head" ]; then
+            echo "Tag moriarty-v${version} points at ${tagged}, not the release revision ${head}." >&2
+            exit 1
+          fi
+          echo "Release revision ${head} is tagged moriarty-v${version}."
 
       - run: npm ci
 
@@ -73,24 +71,28 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Package and inspect extension
-        run: npm run vscode:package -- --target ${{ matrix.target }}
+      # Builds and inspects both variants, writing each .sha256 sidecar.
+      - name: Package and inspect both distribution variants
+        run: npm run vscode:package
 
-      - name: Record checksum
+      - name: Report checksums
         run: |
-          node -e '
-            const fs = require("fs"), crypto = require("crypto"), path = require("path");
-            const p = require("./package.json");
-            const target = process.argv[1];
-            const file = `${p.name}-${p.version}-${target}.vsix`;
-            const digest = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-            fs.writeFileSync(`${file}.sha256`, `${digest}  ${file}\n`);
-            console.log(`${digest}  ${file}`);
-          ' ${{ matrix.target }}
+          version=$(node -p 'require("./package.json").version')
+          for file in "moriarty-${version}.vsix" "moriarty-${version}-full.vsix"; do
+            if [ ! -f "$file" ]; then
+              echo "Missing packaged artifact $file" >&2
+              exit 1
+            fi
+            if [ ! -f "$file.sha256" ]; then
+              echo "Missing recorded checksum for $file" >&2
+              exit 1
+            fi
+            sha256sum -c "$file.sha256"
+          done
 
       - uses: actions/upload-artifact@v4
         with:
-          name: vsix-${{ matrix.target }}
+          name: vsix-dist
           path: |
             *.vsix
             *.vsix.sha256
@@ -118,38 +120,43 @@ jobs:
       # rebuilt here, so the published bytes are the verified bytes.
       - uses: actions/download-artifact@v4
         with:
-          pattern: vsix-*
+          name: vsix-dist
           path: ./vsix
-          merge-multiple: true
 
-      - name: Verify each artifact against its recorded checksum
+      - name: Verify the artifact against its recorded checksum
         run: |
-          shopt -s nullglob
-          files=(./vsix/*.vsix)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "No packaged extension found to publish." >&2
+          version=$(node -p 'require("./package.json").version')
+          file="./vsix/moriarty-${version}.vsix"
+          if [ ! -f "$file" ]; then
+            echo "No Marketplace-compatible package found to publish." >&2
             exit 1
           fi
-          for file in "${files[@]}"; do
-            checksum="${file}.sha256"
-            if [ ! -f "$checksum" ]; then
-              echo "Missing recorded checksum for $file" >&2
-              exit 1
-            fi
-            (cd ./vsix && sha256sum -c "$(basename "$checksum")")
-          done
+          if [ ! -f "$file.sha256" ]; then
+            echo "Missing recorded checksum for $file" >&2
+            exit 1
+          fi
+          (cd ./vsix && sha256sum -c "$(basename "$file")" | sed 's/: OK/: verified/')
+
+      - name: Confirm Marketplace compliance without a validation bypass
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const p = JSON.parse(execFileSync("unzip", ["-p", `./vsix/moriarty-${process.argv[1]}.vsix`, "extension/package.json"], { encoding: "utf8" }));
+            const proposals = p.enabledApiProposals;
+            if (Array.isArray(proposals) && proposals.length > 0) {
+              console.error(`Refusing to publish: the Marketplace package enables proposed API ${JSON.stringify(proposals)}.`);
+              process.exit(1);
+            }
+            console.log("Marketplace package enables no proposed API; validation is satisfied as built.");
+          ' "$version"
 
       - name: Publish to the Visual Studio Marketplace
-        env:
-          ALLOW_PROPOSED_APIS: ${{ inputs.allowProposedApis }}
         run: |
-          proposal_args=()
-          if [ "$ALLOW_PROPOSED_APIS" = "browser" ]; then
-            proposal_args=(--allow-proposed-apis browser)
-          fi
-          for file in ./vsix/*.vsix; do
-            # --skip-duplicate keeps a re-run of a published version from
-            # publishing a second copy of the same version.
-            npx @vscode/vsce publish --oidc --skip-duplicate \
-              --packagePath "$file" "${proposal_args[@]}"
-          done
+          version=$(node -p 'require("./package.json").version')
+          # --skip-duplicate keeps a re-run of an already-published version from
+          # publishing a second copy. No proposed-API bypass is passed, and the
+          # full variant is never published here.
+          node ./node_modules/@vscode/vsce/vsce publish \
+            --oidc --skip-duplicate \
+            --packagePath "./vsix/moriarty-${version}.vsix"
