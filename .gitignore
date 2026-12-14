@@ -15,5 +15,5 @@ moriarty.gateway.json
 .github/copilot-instructions.md
 .moriarty/
 test-results/
-/.vscode/settings.json
+.vscode/settings.json
 .twinny/
