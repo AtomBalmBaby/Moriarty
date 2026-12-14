@@ -188,6 +188,7 @@ import {
 } from "./tool-sinks"
 import { ToolSteps } from "./tool-steps"
 import { buildChatTurn } from "./turn"
+import { uiFrameworkPipeline } from "../ui-framework/pipeline-hub"
 
 export type { EvidenceProjectionFacts } from "../todos/types"
 
@@ -2307,21 +2308,29 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
   }
 
   /** Each model request's estimate becomes the live usage until the server reports its own count. */
-  /** Each model request's estimate becomes the live usage until the server reports its own count. */
   private observeContext(provider: MoriartyProvider, conversationId: string | undefined, entry: ContextDiagnostics)
   {
     this.logContext(provider, entry)
     const usage = usageForDisplay(entry)
     this._contextUsage.record(conversationId, usage)
     if (this.contextStatsEnabled()) logger.info(formatContextStats(provider.modelName, usage))
+    uiFrameworkPipeline.publish({
+      source: "live",
+      category: "context.diagnostics",
+      role: "fragment",
+      lifecycle: "updated",
+      operationId: this._lifecycle?.contextOperationId ?? this._lifecycle?.operationId,
+      title: "Context utilization",
+      payload: entry
+    })
   }
 
   /** The accumulator for one operation: continuations keep theirs, a new operation replaces it. */
   private contextDiagnosticsFor(operationId: string | undefined): OperationContextDiagnostics | undefined
-{
+  {
     if (operationId === undefined) return undefined
     if (this._contextDiagnostics === undefined || this._contextDiagnostics.operationId !== operationId)
-{
+    {
       this._contextDiagnostics = new OperationContextDiagnostics(operationId)
     }
     return this._contextDiagnostics
@@ -2332,18 +2341,18 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
    * so diagnostics can never consume model context, and the stats flag gates rendering, never the behaviour.
    */
   private contextDiagnosticsSink(operationId: string | undefined): ContextDiagnosticsSink | undefined
-{
+  {
     const diagnostics = this.contextDiagnosticsFor(operationId)
     if (diagnostics === undefined) return undefined
     return {
       recordCompaction: (record) =>
-{
+      {
         diagnostics.recordCompaction(record)
         const recorded = diagnostics.recentCompactions()
         if (this.contextStatsEnabled() && recorded.length > 0) logger.info(formatCompactionDecision(recorded[recorded.length - 1]))
       },
       recordRequestPerformance: (record) =>
-{
+      {
         diagnostics.recordRequestPerformance(record)
         if (this.contextStatsEnabled()) logger.debug(formatInferencePerformance(record))
       },
@@ -2352,10 +2361,19 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     }
   }
 
-  private observeCounted(conversationId: string | undefined, step: number, breakdown: RequestBreakdown, promptTokens: number) 
-{
+  private observeCounted(conversationId: string | undefined, step: number, breakdown: RequestBreakdown, promptTokens: number)
+  {
     logger.trace(formatCountedTokens(step + 1, breakdown, promptTokens))
     this._contextUsage.record(conversationId, { ...this._contextUsage.read(conversationId), tokens: promptTokens, counted: true })
+    uiFrameworkPipeline.publish({
+      source: "live",
+      category: "context.counted",
+      role: "fragment",
+      lifecycle: "updated",
+      operationId: this._lifecycle?.contextOperationId ?? this._lifecycle?.operationId,
+      title: "Context usage counted",
+      payload: { conversationId, step, promptTokens, breakdown }
+    })
   }
 
   /** The full request for the trace log, only when `moriarty.toolTrace.fullRequests` is on. */

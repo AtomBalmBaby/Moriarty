@@ -53,6 +53,13 @@
     "onStartupFinished",
     "onUri",
     "onView:moriarty.sidebar",
+    "onView:moriarty.canvas.primary",
+    "onView:moriarty.canvas.secondary",
+    "onView:moriarty.canvas.panel",
+    "onCommand:moriarty.canvas.primary",
+    "onCommand:moriarty.canvas.secondary",
+    "onCommand:moriarty.canvas.editor",
+    "onCommand:moriarty.canvas.panel",
     "onCommand:moriarty.addTests",
     "onCommand:moriarty.addTypes",
     "onCommand:moriarty.conversationHistory",
@@ -341,6 +348,22 @@
         "icon": "$(screen-full)"
       },
       {
+        "command": "moriarty.canvas.primary",
+        "title": "Moriarty: Open Canvas in Primary Sidebar"
+      },
+      {
+        "command": "moriarty.canvas.secondary",
+        "title": "Moriarty: Open Canvas in Secondary Sidebar"
+      },
+      {
+        "command": "moriarty.canvas.editor",
+        "title": "Moriarty: Open Canvas in Editor"
+      },
+      {
+        "command": "moriarty.canvas.panel",
+        "title": "Moriarty: Open Canvas in Bottom Panel"
+      },
+      {
         "command": "moriarty.openUiLab",
         "shortTitle": "Open Moriarty UI Lab",
         "title": "Moriarty: Open UI Lab",
@@ -481,13 +504,48 @@
     "viewsContainers": {
       "activitybar": [
         {
+          "id": "moriarty-canvas-view",
+          "title": "Moriarty Canvas",
+          "icon": "assets/moriarty.svg"
+        },
+        {
           "id": "moriarty-sidebar-view",
           "title": "Moriarty",
+          "icon": "assets/moriarty.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "moriarty-agent-bench",
+          "title": "Agent Bench",
+          "icon": "assets/moriarty.svg"
+        },
+        {
+          "id": "moriarty-canvas-panel",
+          "title": "Moriarty Canvas",
           "icon": "assets/moriarty.svg"
         }
       ]
     },
     "views": {
+      "moriarty-canvas-view": [
+        {
+          "type": "webview",
+          "id": "moriarty.canvas.primary",
+          "name": "Canvas - Primary Sidebar",
+          "icon": "assets/moriarty.svg",
+          "contextualTitle": "Moriarty Canvas - Primary Sidebar",
+          "when": "moriarty.canvas.primaryEnabled"
+        },
+        {
+          "type": "webview",
+          "id": "moriarty.canvas.secondary",
+          "name": "Canvas - Secondary Sidebar",
+          "icon": "assets/moriarty.svg",
+          "contextualTitle": "Moriarty Canvas - Secondary Sidebar",
+          "when": "moriarty.canvas.secondaryEnabled"
+        }
+      ],
       "moriarty-sidebar-view": [
         {
           "type": "webview",
@@ -495,6 +553,25 @@
           "name": "Moriarty",
           "icon": "assets/moriarty.svg",
           "contextualTitle": "Moriarty"
+        }
+      ],
+      "moriarty-agent-bench": [
+        {
+          "type": "webview",
+          "id": "moriarty.agentBench",
+          "name": "Agent Bench",
+          "icon": "assets/moriarty.svg",
+          "contextualTitle": "Moriarty Agent Bench"
+        }
+      ],
+      "moriarty-canvas-panel": [
+        {
+          "type": "webview",
+          "id": "moriarty.canvas.panel",
+          "name": "Canvas - Bottom Panel",
+          "icon": "assets/moriarty.svg",
+          "contextualTitle": "Moriarty Canvas - Bottom Panel",
+          "when": "moriarty.canvas.panelEnabled"
         }
       ]
     },
@@ -506,6 +583,42 @@
           "type": "boolean",
           "default": false,
           "markdownDescription": "Automatically opens the Moriarty UI Bench at extension startup."
+        },
+        "moriarty.playground.position": {
+          "order": 1,
+          "type": "string",
+          "enum": ["panel", "editor"],
+          "enumDescriptions": [
+            "Place the Moriarty UI Bench in the bottom panel.",
+            "Place the Moriarty UI Bench in the editor area."
+          ],
+          "default": "panel",
+          "markdownDescription": "Native placement for the Moriarty UI Bench."
+        },
+        "moriarty.interface.canvas.locations": {
+          "order": 2,
+          "type": "array",
+          "default": ["primary-sidebar"],
+          "uniqueItems": true,
+          "scope": "window",
+          "items": {
+            "type": "string",
+            "enum": ["primary-sidebar", "secondary-sidebar", "editor-area", "lower-panel"],
+            "enumDescriptions": [
+              "Independent Canvas in the VS Code primary sidebar.",
+              "Independent Canvas in the VS Code secondary sidebar.",
+              "Independent Canvas as an editor-area tab.",
+              "Independent Canvas as a bottom-panel tab."
+            ]
+          },
+          "markdownDescription": "Native VS Code locations that host independent Moriarty Canvas instances. Use an empty array to disable all Canvas hosts. Changes apply without extension reload."
+        },
+        "moriarty.sessionJournal.directory": {
+          "order": 2,
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Optional absolute or ~-prefixed directory for the disposable recoverable Moriarty session journal. Empty uses VS Code extension global-storage/session-journal; this setting never redirects the permanent project database.",
+          "scope": "machine"
         },
         "moriarty.debug.playground.import": {
           "order": 1,

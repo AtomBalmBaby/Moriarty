@@ -190,22 +190,34 @@ const lanceGlibcCheck = {
     plugins: [],
   }
 
+  const canvasConfig = {
+    bundle: true,
+    external: ["vscode"],
+    entryPoints: ["src/webview/canvas-entry.tsx"],
+    outfile: "out/canvas.js",
+    sourcemap: true,
+    plugins: [],
+  }
+
   const flags = process.argv.slice(2);
 
   if (flags.includes("--watch")) {
     const ctx = await esbuild.context(webConfig);
     const labCtx = await esbuild.context(labConfig);
+    const canvasCtx = await esbuild.context(canvasConfig);
     const ectx = await esbuild.context(extensionConfig);
     const nctx = await esbuild.context(nodeConfig);
     const sctx = await esbuild.context(serverConfig);
     await ctx.watch();
     await labCtx.watch();
+    await canvasCtx.watch();
     await ectx.watch();
     await nctx.watch();
     await sctx.watch();
   } else {
     await esbuild.build(webConfig);
     await esbuild.build(labConfig);
+    await esbuild.build(canvasConfig);
     await esbuild.build(extensionConfig);
     await esbuild.build(nodeConfig);
     await esbuild.build(serverConfig);

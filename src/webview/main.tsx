@@ -8,7 +8,7 @@ import { useLocale } from "./hooks/useLocale"
 import { Chat } from "./chat"
 import { EmbeddingOptions } from "./embeddings"
 import { ConversationHistory } from "./history"
-import { useServerEvent } from "./messaging"
+import { bridge, useServerEvent } from "./messaging"
 import { Providers } from "./providers"
 import { Review } from "./review"
 import { Settings } from "./settings"
@@ -32,7 +32,6 @@ export const Main = ({ fullScreen }: MainProps) =>
 
   useServerEvent(EVENT_NAME.moriartySetTab, setTab)
   useServerEvent(PROVIDER_EVENT_NAME.focusProviderTab, setTab)
-
   if (!tab) 
 {
     return null

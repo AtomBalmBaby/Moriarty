@@ -32,6 +32,7 @@ import { TemplateProvider } from "../templates/provider"
 import { NO_TERMINAL_OUTPUT, terminalHistory } from "../terminal"
 import { formatTerminalRun } from "../terminal/output"
 import { updateLoadingMessage } from "../utils"
+import { uiFrameworkPipeline } from "../ui-framework/pipeline-hub"
 
 import {
   ContextEntry,
@@ -217,7 +218,17 @@ export class ChatContextBuilder
       hits: [],
       nearMisses: []
     }
-    const send = () => this._bridge.emit(EVENT_NAME.moriartyWorkspaceSearch, { ...report })
+    const send = () => {
+      this._bridge.emit(EVENT_NAME.moriartyWorkspaceSearch, { ...report })
+      uiFrameworkPipeline.publish({
+        source: "live",
+        category: "context.search",
+        role: "fragment",
+        lifecycle: "updated",
+        title: "Workspace context search",
+        payload: { ...report }
+      })
+    }
 
     // The team's shared index, when connected to one that has it, is asked alongside.
     const teamHits = searchTeamContext(query, DEFAULT_TEAM_CONTEXT_COUNT)

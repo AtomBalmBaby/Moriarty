@@ -74,12 +74,21 @@ import { currentProjectTodoStorage } from "./extension/todos/project-storage"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, PROJECT_FINGERPRINT, TodoRepository } from "./extension/todos/repository"
 import { closeTodoDatabases, prepareProjectTodoStorage } from "./extension/todos/sqlite"
 import { ContentHashAlgorithm, isContentHashAlgorithm, setContentHashAlgorithmProvider } from "./extension/tools/fingerprint"
+import { UiFrameworkAgentBench } from "./extension/ui-framework/agent-bench"
+import { uiFrameworkPipeline } from "./extension/ui-framework/pipeline-hub"
+import { defaultSessionJournalDirectory, WidgetZeroSessionJournal } from "./extension/ui-framework/session-journal"
+import { UiFrameworkWidgetManager } from "./extension/ui-framework/widget-manager"
+import { UiFrameworkWidgetRegistry } from "./extension/ui-framework/widget-registry"
+import { UiFrameworkWidgetRuntime } from "./extension/ui-framework/widget-runtime"
 import { delayExecution } from "./extension/utils"
-import { shouldAutoloadMoriartyUiLab,UiLabProvider } from "./extension/webview/lab"
+import { shouldAutoloadMoriartyUiLab, UiLabProvider } from "./extension/webview/lab"
+import { applyMoriartyCanvasLocations, MoriartyCanvasProvider } from "./extension/webview/canvas"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
 import { WorkspaceIntelligenceIndex } from "./extension/workspace-index"
 
+
+let widgetZeroJournal: WidgetZeroSessionJournal | undefined
 /**
  * The editor commands whose answer is prose rather than code: these go
  * to the chat.
@@ -254,6 +263,29 @@ async function activateInner(context: ExtensionContext)
     return algorithm
   })
   setContext(context)
+  const configuredJournalDirectory = workspace.getConfiguration("moriarty").get<string>("sessionJournal.directory", "").trim()
+  const journalDirectory = configuredJournalDirectory
+    ? (configuredJournalDirectory.startsWith("~")
+      ? path.join(os.homedir(), configuredJournalDirectory.slice(1))
+      : configuredJournalDirectory)
+    : defaultSessionJournalDirectory(context.globalStorageUri.fsPath)
+  widgetZeroJournal = new WidgetZeroSessionJournal(uiFrameworkPipeline, {
+    databaseDirectory: journalDirectory,
+    workSessionId: "moriarty-live-session"
+  })
+  const agentBenchRegistry = new UiFrameworkWidgetRegistry()
+  agentBenchRegistry.registerInstance({ id: "moriarty-agent-bench", typeId: "widget-one", workSessionId: "moriarty-live-session", parameters: {} })
+  const agentBenchRuntime = new UiFrameworkWidgetRuntime(widgetZeroJournal, agentBenchRegistry)
+  const agentBench = new UiFrameworkAgentBench(widgetZeroJournal, agentBenchRuntime)
+  const agentBenchManager = new UiFrameworkWidgetManager(agentBenchRuntime, agentBenchRegistry, {}, {
+    read: () => context.globalState.get("moriarty.uiLab.layout"),
+    write: (layout) =>
+    {
+      void context.globalState.update("moriarty.uiLab.layout", layout)
+    }
+  })
+  context.subscriptions.push(widgetZeroJournal)
+
   // Bootstrap: the extension-lifecycle runtime for this host. The running hash is
   // computed once here, at activation, and retained for the lifetime of the host.
   setBootstrapRuntime(new BootstrapService({
@@ -370,7 +402,7 @@ async function activateInner(context: ExtensionContext)
     teamPlugins,
     workspaceSearchIndex
   )
-  const uiLabProvider = new UiLabProvider(context)
+  const uiLabProvider = new UiLabProvider(context, agentBench, agentBenchManager)
   if (shouldAutoloadMoriartyUiLab()) 
 {
     void Promise.resolve().then(() => uiLabProvider.createOrShow())
@@ -378,7 +410,6 @@ async function activateInner(context: ExtensionContext)
 
   const workspaceIndex = await WorkspaceIndex.open(context)
   if (workspaceIndex) context.subscriptions.push(workspaceIndex)
-
   const sidebarProvider = new SidebarProvider(
     generations,
     context,
@@ -390,6 +421,16 @@ async function activateInner(context: ExtensionContext)
     teamPlugins,
     workspaceSearchIndex
   )
+  const canvasPrimaryProvider = new MoriartyCanvasProvider(context, agentBenchManager, "primary-sidebar")
+  const canvasSecondaryProvider = new MoriartyCanvasProvider(context, agentBenchManager, "secondary-sidebar")
+  const canvasEditorProvider = new MoriartyCanvasProvider(context, agentBenchManager, "editor-area")
+  const canvasPanelProvider = new MoriartyCanvasProvider(context, agentBenchManager, "lower-panel")
+  const canvasHosts = {
+    primary: canvasPrimaryProvider,
+    secondary: canvasSecondaryProvider,
+    editor: canvasEditorProvider,
+    panel: canvasPanelProvider
+  }
 
   const completionProvider = new CompletionProvider(
     generations,
@@ -749,6 +790,10 @@ async function activateInner(context: ExtensionContext)
       commands.executeCommand("workbench.action.closeSidebar")
       fullScreenProvider.createOrShowPanel()
     }),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.openCanvasPrimary, () => canvasPrimaryProvider.openPrimary()),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.openCanvasSecondary, () => canvasSecondaryProvider.openSecondary()),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.openCanvasEditor, () => canvasEditorProvider.openEditor()),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.openCanvasPanel, () => canvasPanelProvider.openPanel()),
     commands.registerCommand(MORIARTY_COMMAND_NAME.openUiLab, () => 
 {
       uiLabProvider.createOrShow()
@@ -867,8 +912,19 @@ async function activateInner(context: ExtensionContext)
       fileInteractionCache.incrementStrokes(currentLine, currentCharacter)
     }),
     // Kept alive while hidden, so a draft, a reply still streaming and the
-    // scroll position survive switching to another view.
     window.registerWebviewViewProvider("moriarty.sidebar", sidebarProvider, {
+      webviewOptions: { retainContextWhenHidden: true }
+    }),
+    window.registerWebviewViewProvider("moriarty.canvas.primary", canvasPrimaryProvider, {
+      webviewOptions: { retainContextWhenHidden: true }
+    }),
+    window.registerWebviewViewProvider("moriarty.canvas.secondary", canvasSecondaryProvider, {
+      webviewOptions: { retainContextWhenHidden: true }
+    }),
+    window.registerWebviewViewProvider("moriarty.canvas.panel", canvasPanelProvider, {
+      webviewOptions: { retainContextWhenHidden: true }
+    }),
+    window.registerWebviewViewProvider("moriarty.agentBench", uiLabProvider, {
       webviewOptions: { retainContextWhenHidden: true }
     }),
     window.onDidChangeTextEditorSelection(() => 
@@ -882,9 +938,12 @@ async function activateInner(context: ExtensionContext)
     workspace.onDidChangeConfiguration((event) => 
 {
       if (event.affectsConfiguration("moriarty")) statusBar.refresh()
+      if (event.affectsConfiguration("moriarty.interface.canvas.locations"))
+        applyMoriartyCanvasLocations(canvasHosts)
     })
   )
 
+  applyMoriartyCanvasLocations(canvasHosts)
   statusBar.refresh()
   void providerSetup.then(() => 
 {
@@ -920,8 +979,10 @@ const teamNudge = async (context: ExtensionContext) =>
   if (choice === "See how") void vscode.env.openExternal(vscode.Uri.parse(URL_TEAMS))
 }
 
-export function deactivate() 
+export function deactivate()
 {
+  widgetZeroJournal?.close()
+  widgetZeroJournal = undefined
   closeTodoDatabases()
   logger.info("Moriarty deactivated")
 }

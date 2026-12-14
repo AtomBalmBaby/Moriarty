@@ -43,6 +43,14 @@ import type {
   ToolStepView,
   MoriartyProvider
 } from "../types"
+import type {
+  UiFrameworkEnvelope,
+  UiFrameworkPipelineMetrics,
+  UiFrameworkBenchmarkResult,
+  UiFrameworkRequestInput,
+  UiFrameworkResponseInput,
+  UiFrameworkSource
+} from "../ui-framework/pipeline"
 
 export interface ToolInventoryItem {
   name: string
@@ -197,11 +205,68 @@ export interface UiLabReplayEvent {
 export interface UiLabReplayFixture {
   id: string
   title: string
-  source: "live" | "history" | "imported"
+  source: "live" | "history" | "imported" | "synthetic"
   createdAt: number
   timingFidelity: "recorded" | "mixed" | "unavailable"
   rawPayloadFidelity: "recorded" | "reconstructed"
   events: UiLabReplayEvent[]
+  syntheticGeneration?: UiLabSyntheticGenerationMetadata
+}
+
+export interface UiLabSyntheticConfig {
+  seed: number
+  eventCount: number
+  profile: "ordinary" | "reasoning" | "progress" | "tools" | "adversarial"
+  payloadBytes: number
+  toolCount: number
+  todoDepth: number
+  nestedDepth: number
+  largePayloadCount: number
+  malformedJsonCount: number
+  cumulativeUpdates: number
+  repetitiveUpdates: number
+}
+
+export interface UiLabSyntheticGenerationMetadata {
+  seed: number
+  profile: UiLabSyntheticConfig["profile"]
+  config: UiLabSyntheticConfig
+}
+
+export interface UiLabSyntheticScenarioSummary {
+  id: string
+  title: string
+  description: string
+  profile: UiLabSyntheticConfig["profile"]
+  defaults: UiLabSyntheticConfig
+}
+
+export interface UiLabSyntheticResult {
+  fixture: UiLabReplayFixture
+  package: UiLabRecordingPackage
+  generationMs: number
+  generationBytes: number
+  measured: {
+    eventCount: number
+    payloadBytes: number
+    seed: number
+  }
+}
+
+export interface UiLabPresentationState {
+  mode?: "live" | "history" | "replay" | "synthetic"
+  replayFixtureId?: string
+  replayIndex?: number
+  replayPaused?: boolean
+  replaySpeed?: number
+  playbackMode?: "timing" | "maximum"
+  observationDirection?: "newest-first" | "oldest-first"
+  observationFilter?: "filtered" | "unfiltered"
+  coalesceWindowMs?: number
+  largestPayloadsFirst?: boolean
+  expandedReplayEventIds?: string[]
+  syntheticScenarioId?: string
+  syntheticConfig?: UiLabSyntheticConfig
 }
 
 export interface UiLabRecordingPackage {
@@ -210,11 +275,12 @@ export interface UiLabRecordingPackage {
   metadata: {
     id: string
     title: string
-    source: "live" | "history" | "imported"
+    source: "live" | "history" | "imported" | "synthetic"
     createdAt: number
     exportedAt: number
     timingFidelity: "recorded" | "mixed" | "unavailable"
     rawPayloadFidelity: "recorded" | "reconstructed"
+    syntheticGeneration?: UiLabSyntheticGenerationMetadata
   }
   retention: {
     limit: number
@@ -636,6 +702,10 @@ export interface ContextUsageStatus {
 }
 
 export interface ClientEvents {
+  [EVENT_NAME.moriartyUiFrameworkGetSnapshot]: Channel<{ source?: UiFrameworkSource }, UiFrameworkEnvelope[]>
+  [EVENT_NAME.moriartyUiFrameworkGetMetrics]: Channel<void, UiFrameworkPipelineMetrics>
+  [EVENT_NAME.moriartyUiFrameworkBenchmark]: Channel<{ eventCount: number; payloadBytes?: number }, UiFrameworkBenchmarkResult>
+  [EVENT_NAME.moriartyUiFrameworkRequest]: Channel<UiFrameworkRequestInput, UiFrameworkResponseInput | { error: string }>
   [EVENT_NAME.moriartyUiLabReady]: Channel<void, UiLabObservationEntry[]>
   [EVENT_NAME.moriartyUiLabGetHistory]: Channel<void, UiLabHistorySummary[]>
   [EVENT_NAME.moriartyUiLabGetHistoryConversation]: Channel<string, import("../types").Conversation | undefined>
@@ -647,6 +717,17 @@ export interface ClientEvents {
   [EVENT_NAME.moriartyUiLabExportRecording]: Channel<void, void>
   [EVENT_NAME.moriartyUiLabCopyRecording]: Channel<void, { copied: boolean; eventCount: number; error?: string }>
   [EVENT_NAME.moriartyUiLabImportRecording]: Channel<void, UiLabImportRecordingResult>
+  [EVENT_NAME.moriartyUiLabGetSyntheticScenarios]: Channel<void, UiLabSyntheticScenarioSummary[]>
+  [EVENT_NAME.moriartyUiLabGenerateSynthetic]: Channel<UiLabSyntheticConfig, UiLabSyntheticResult>
+  [EVENT_NAME.moriartyUiLabGetSyntheticFixtures]: Channel<void, Array<Omit<UiLabReplayFixture, "events">>>
+  [EVENT_NAME.moriartyUiLabGetSyntheticFixture]: Channel<string, UiLabReplayFixture | undefined>
+  [EVENT_NAME.moriartyUiLabExportSynthetic]: Channel<string, { exported: boolean; error?: string }>
+  [EVENT_NAME.moriartyUiLabCopySynthetic]: Channel<string, { copied: boolean; eventCount: number; error?: string }>
+  [EVENT_NAME.moriartyUiLabClearSynthetic]: Channel<void, { cleared: number }>
+  [EVENT_NAME.moriartyUiLabGetPosition]: Channel<void, "panel" | "editor">
+  [EVENT_NAME.moriartyUiLabSetPosition]: Channel<"panel" | "editor", "panel" | "editor">
+  [EVENT_NAME.moriartyUiLabGetPresentationState]: Channel<void, UiLabPresentationState>
+  [EVENT_NAME.moriartyUiLabSetPresentationState]: Channel<UiLabPresentationState, void>
   [TODO_EVENT_NAME.getList]: Channel<{ conversationId: string }, TodoListSnapshot | undefined>
   [TODO_EVENT_NAME.createItem]: Channel<TodoCreateRequest, TodoListSnapshot>
   [TODO_EVENT_NAME.updateItem]: Channel<TodoUpdateRequest, TodoListSnapshot>
@@ -825,6 +906,7 @@ export interface ClientEvents {
 /* -------------------------------------------------------------------------- */
 
 export interface ServerEvents {
+  [EVENT_NAME.moriartyUiFrameworkEvent]: UiFrameworkEnvelope
   [TODO_EVENT_NAME.changed]: TodoListSnapshot
   [EVENT_NAME.moriartyAddMessage]: ChatCompletionMessage | undefined
   [EVENT_NAME.moriartyAgentRegistry]: AgentProfileSummary[]
