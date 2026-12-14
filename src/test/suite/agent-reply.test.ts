@@ -1318,6 +1318,21 @@ const commandPlanReply = (planId: string, criteria: { id: string; command: strin
   }
 })
 
+/** The plan a scripted planner reply stands, when it is one: production runs no provider-side planner, so a reply is only a plan when it names one. */
+const seededPlan = (reply: string) => 
+{
+  try 
+{
+    const parsed = JSON.parse(reply) as { track?: boolean; plan?: unknown }
+    if (parsed.track === true && parsed.plan !== null && typeof parsed.plan === "object") return parsed.plan
+  }
+  catch 
+{
+    // A reply that is not a plan object seeds nothing; the turn proceeds without a plan.
+  }
+  return undefined
+}
+
 suite("Read-file acceptance, production controller", function () 
 {
   this.timeout(120000)
@@ -1398,6 +1413,14 @@ suite("Read-file acceptance, production controller", function ()
     )
     await repository.initialize()
     options.onRepository?.(repository)
+    // Production runs no provider-side planner, so a scripted plan is seeded straight into the repository.
+    // Native TODO state is what establishes one now; each scripted revision is applied in order, so the last stands.
+    const seedScope = { projectFingerprint: workspace.projectFingerprint, conversationId: options.conversationId, writer: options.conversationId }
+    for (const reply of Array.isArray(options.planReply) ? options.planReply : [options.planReply]) 
+{
+      const plan = seededPlan(reply)
+      if (plan) await repository.synchronizeIntentPlan(seedScope, plan, { prompt: options.message ?? userMessage, plan })
+}
     const agentId = `${options.conversationId}-agent`
     const intentProviderId = `${options.conversationId}-intent`
     const agent = new ScriptedModel(options.replies, undefined, options.hold)
@@ -1553,8 +1576,8 @@ suite("Read-file acceptance, production controller", function ()
       fs.writeFileSync(path.join(workspace.root, "src", "big.ts"), big)
       const settings = vscode.workspace.getConfiguration("moriarty")
       const previousWindow = settings.inspect<number | string>("chatContextWindow")?.globalValue
-      // A window small enough that the result has to be cut for the model, while the store keeps what was produced.
-      await settings.update("chatContextWindow", 4096, vscode.ConfigurationTarget.Global)
+      // A window that still admits the base prompt, yet trims a result this large: the model is given a cut result while the store keeps what was produced.
+      await settings.update("chatContextWindow", 12288, vscode.ConfigurationTarget.Global)
       try 
 {
         const turn = await runTurn(workspace, {
