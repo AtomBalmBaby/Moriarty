@@ -188,6 +188,26 @@ test("a context is shared out by its size", () =>
   )
 })
 
+test("an unresolved request context never blocks the next provider request", async () =>
+{
+  const root = workspace({ "a.ts": "const value = 1\n" })
+  const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, "Done."])
+  let unresolved!: (value: string | undefined) => void
+  const context = new Promise<string | undefined>((resolve) =>
+{
+    unresolved = resolve
+  })
+  await collect(
+    withTools(client, workspaceTools(root), {
+      mode: "native",
+      requestContext: () => context
+    }).chat(ask("Read a.ts."))
+  )
+  assert.equal(requests.length, 2, "the tool result leads to an immediate second provider request")
+  assert.equal(requests[1].messages.some((message) => message.role === "tool"), true, "the second request carries the tool result")
+  unresolved(undefined)
+})
+
 test("old results are trimmed, oldest first, when the next request would not fit the context", async () => 
 {
   const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")

@@ -1074,8 +1074,8 @@ class ToolLoop
       // The last request offers nothing to call, so the model answers.
       const tools = native && !last ? definitions : undefined
       const closing = last && !settled
-      const context = await this._options.requestContext?.()
-      const nextContext = context?.trim()
+      const contextResult = this._options.requestContext?.()
+      const nextContext = contextResult instanceof Promise ? undefined : contextResult?.trim()
       const contextChanged = !!nextContext && nextContext !== lastRequestContext
       const admissionLimit = await this.fit((tools ? definitionChars : 0) + (closing ? FINAL_ANSWER_PROMPT.length : 0) + (contextChanged ? nextContext!.length : 0), step)
       if (admissionLimit)
@@ -1099,7 +1099,7 @@ class ToolLoop
         lastRequestContext = nextContext
       }
       if (contextChanged) reconstructionReason = undefined
-      if (contextChanged) this.keep({ role: USER, content: context!.trim() })
+      if (contextChanged) this.keep({ role: USER, content: nextContext })
       const sent = closing ? withClosingPrompt(this._messages) : this._messages
       if (
         step === 0 &&

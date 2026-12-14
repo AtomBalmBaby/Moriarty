@@ -2033,7 +2033,7 @@ export const managedTerminalCommands = (
       if (evidence) 
 {
         const record = await managedEngine.status(execution.executionId)
-        await evidence.recordStarted(record)
+        void evidence.recordStarted(record).catch((error) => logger.error(`Managed command evidence start failed: ${error instanceof Error ? error.message : String(error)}`))
         for (const missed of lifecycleEvents.get(execution.executionId) ?? []) 
 {
           void evidence.recordLifecycle(missed)
@@ -2053,7 +2053,7 @@ export const managedTerminalCommands = (
     executionIdentity.id = execution.executionId
     if (evidence) 
 {
-      await evidence.recordStarted(execution)
+      void evidence.recordStarted(execution).catch((error) => logger.error(`Managed command evidence start failed: ${error instanceof Error ? error.message : String(error)}`))
       for (const missed of lifecycleEvents.get(execution.executionId) ?? []) 
 {
         void evidence.recordLifecycle(missed)

@@ -1071,24 +1071,26 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     }
   }
 
-  private async managedRequestContext(): Promise<string | undefined> 
+  private managedRequestContext(): string | undefined
 {
-    await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
+    void this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
     const host = this._hostEventInputs
     this._hostEventInputs = []
-    const plan = await this.planRequestContext()
-    let planUpdate: string | undefined
-    const normalizedPlan = plan?.trim()
-    if (normalizedPlan && normalizedPlan !== this._lastDeliveredPlanContext) 
+    void this.planRequestContext().then((plan) =>
 {
-      planUpdate = `[current_plan]\nAuthoritative current plan (newer state supersedes earlier plan messages):\n${normalizedPlan}`
-      this._lastDeliveredPlanContext = normalizedPlan
-    }
- else if (!normalizedPlan && this._lastDeliveredPlanContext !== undefined) 
+      const normalizedPlan = plan?.trim()
+      if (normalizedPlan && normalizedPlan !== this._lastDeliveredPlanContext)
 {
-      planUpdate = "[current_plan]\nAuthoritative current plan: no active plan state."
-      this._lastDeliveredPlanContext = undefined
-    }
+        this._lastDeliveredPlanContext = normalizedPlan
+      }
+ else if (!normalizedPlan)
+{
+        this._lastDeliveredPlanContext = undefined
+      }
+    }).catch(() => undefined)
+    const planUpdate = this._lastDeliveredPlanContext
+      ? `[current_plan]\nAuthoritative current plan (newer state supersedes earlier plan messages):\n${this._lastDeliveredPlanContext}`
+      : undefined
     return [planUpdate, ...host.map((entry) => `[managed_host_event]\n${entry}`)]
       .filter((entry): entry is string => !!entry?.trim())
       .join("\n\n") || undefined
