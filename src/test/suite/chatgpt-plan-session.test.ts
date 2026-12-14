@@ -124,11 +124,13 @@ type CallbackKind =
 
 interface SignInOptions {
   callback?: CallbackKind
-  claims?: Record<string, unknown>
   scope?: string
+  claims?: Record<string, unknown>
   refreshToken?: string | null
   signingKey?: crypto.KeyObject
   jwksKid?: string
+  // The case that waits for a callback that never arrives needs a short budget of its own.
+  callbackTimeoutMs?: number
 }
 
 const signInFixture = (options: SignInOptions = {}) => 
@@ -227,7 +229,7 @@ const signInFixture = (options: SignInOptions = {}) =>
     now: () => NOW,
     openExternal,
     // A generous budget: the callback arrives over a local socket, and a tight budget measures the machine, not the product.
-    callbackTimeoutMs: 5000
+    callbackTimeoutMs: options.callbackTimeoutMs ?? 5000
   }
   return {
     ...stored,
@@ -458,7 +460,7 @@ suite("ChatGPT Plan session", () =>
 
   test("rejects a callback timeout", async () => 
 {
-    const fixture = signInFixture({ callback: "timeout" })
+    const fixture = signInFixture({ callback: "timeout", callbackTimeoutMs: 500 })
     await assert.rejects(
       fixture.session.signIn(),
       isSessionError("oauth-failed", /timed out/)

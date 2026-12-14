@@ -18,6 +18,12 @@ unrelated to the release is changed on week50.
 2. Dead readers with no producers in the acceptance subsystem.
    `listAcceptedEvidence`, `checkDelivery`, `observationShows`, `readPlanOutline` and the
    `todo_accepted_evidence` table are read by live code, but nothing in production writes an
+4. One acceptance test still fails, and it is recorded rather than papered over.
+   `Read-file acceptance, production controller / a longer command that shares a planned command's
+   first 500 characters does not satisfy it` asserts that a `run_command` observation is recorded.
+   No observation is recorded for a several-hundred-character command, while the same fixture
+   records short commands. Either the tool loop drops a long tool invocation or the observation
+   is not attached to a list revision for it. Establishing which needs its own investigation.
    accepted fact. The write path went with the provider-side planner. Either the readers are
    retired or the verification producer is rebuilt; that is an architectural decision, not a
    release fix.

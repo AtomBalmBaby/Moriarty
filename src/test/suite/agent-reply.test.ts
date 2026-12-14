@@ -2713,7 +2713,9 @@ suite("Read-file acceptance, production controller", function ()
         conversationId: "command-long",
         planReply,
         replies: [call("run_command", { command: extended }), "The extended command passed."],
-        autoRunCommands: true
+        autoRunCommands: true,
+        // A command the host still asks about is answered so the turn can finish.
+        onWaiting: (step, chat) => setTimeout(() => chat.answerToolApproval(step.id, true), 10)
       })
       assert.notEqual(await statusOf(extendedTurn, commandTitle), "completed", "a different, longer command cannot prove the planned one")
 
@@ -2727,7 +2729,8 @@ suite("Read-file acceptance, production controller", function ()
           call("twinny_todo_update", { item_id: commandItem.id, expected_version: String(commandItem.version), status: "completed", request_id: "long-exact-submit" }),
           "The planned command passed."
         ],
-        autoRunCommands: true
+        autoRunCommands: true,
+        onWaiting: (step, chat) => setTimeout(() => chat.answerToolApproval(step.id, true), 10)
       })
       const runs = await queryRows(workspace, COMMAND_RUNS)
       assert.ok(runs.some((run) => JSON.parse(String(run.arguments_json)).command_sha256 === commandDigest(planned)), "the exact planned command is recorded: " + JSON.stringify(runs.map((run) => JSON.parse(String(run.arguments_json)).command)))
@@ -2744,6 +2747,10 @@ suite("Read-file acceptance, production controller", function ()
       fs.mkdirSync(storage)
       fs.mkdirSync(path.join(workspace.root, PROJECT_TODO_DIRECTORY), { recursive: true })
       const shared = { ...workspace, databasePath: path.join(workspace.root, PROJECT_TODO_DIRECTORY, PROJECT_TODO_DATABASE_NAME) }
+      // The provider resolves its TODO database from the configured project home, so this test owns it.
+      const settings = vscode.workspace.getConfiguration("moriarty")
+      const previousHome = settings.inspect<string>("projectHome")
+      await settings.update("projectHome", workspace.root, vscode.ConfigurationTarget.Global)
       const planReply = commandPlanReply("command-plan-dispatch", [madeRequirement])
       await planCommands(shared, "command-dispatch", planReply)
       const activated = await runTurn(shared, { conversationId: "command-dispatch", planReply, replies: ["The requirement is pending."] })
@@ -2803,9 +2810,10 @@ suite("Read-file acceptance, production controller", function ()
           "the refreshed checklist is sent to the webview"
         )
       }
- finally 
-{
+  finally
+      {
         provider.dispose()
+        await settings.update("projectHome", previousHome?.globalValue, vscode.ConfigurationTarget.Global)
       }
     })
   })
