@@ -2,6 +2,7 @@ import BetterSqlite from "better-sqlite3"
 import fs from "node:fs"
 import path from "node:path"
 
+import { openBetterSqlite } from "../../common/better-sqlite"
 import type { UiFrameworkEnvelope, UiFrameworkSource } from "../../common/ui-framework/pipeline"
 import type { UiFrameworkPipeline } from "./pipeline"
 
@@ -164,7 +165,7 @@ export class WidgetZeroSessionJournal {
     fs.mkdirSync(options.databaseDirectory, { recursive: true })
     const workSessionId = options.workSessionId ?? "moriarty-default-session"
     const databasePath = path.join(options.databaseDirectory, sessionJournalDatabaseName(workSessionId))
-    this.database = new BetterSqlite(databasePath)
+    this.database = openBetterSqlite(databasePath)
     this.database.pragma("foreign_keys = ON")
     this.database.pragma("busy_timeout = 5000")
     this.database.pragma("synchronous = FULL")
