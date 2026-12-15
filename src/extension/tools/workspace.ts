@@ -54,7 +54,7 @@ import { type FingerprintCandidates, normalizeFingerprint, type ResolvedSource, 
 import { type TodoToolOptions,todoTools } from "./todos"
 import { ToolCallRepairOptions, ToolCallRepairRegistry } from "./tool-call-repair"
 import { toolInstructionCatalog } from "./tool-instructions"
-import { clip, linesOf, MAX_SEARCH_FILES, plural, ToolInputError, WorkspaceView } from "./view"
+import { clip, linesOf, MAX_FILE_BYTES, plural, textUnavailableReason, ToolInputError, WorkspaceView } from "./view"
 
 /**
  * An image a tool produced, as ordinary image evidence in the shape the existing
@@ -230,17 +230,279 @@ const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"
 const literalPattern = (pattern: string) =>
   new RegExp(escapeRegex(pattern), pattern === pattern.toLowerCase() ? "i" : "")
 
-/** A pattern as a regex; one that does not compile is searched for literally. Lowercase means any case. */
-const searchPattern = (pattern: string) => 
+/** A pattern as a regex; a lowercase pattern ignores case. One that does not compile throws. */
+const regexPattern = (pattern: string) => new RegExp(pattern, pattern === pattern.toLowerCase() ? "i" : "")
+
+/** The `)` closing the `(` at `start`, or -1 when none closes it. */
+const closingOf = (text: string, start: number) =>
 {
-  try 
-{
-    return new RegExp(pattern, pattern === pattern.toLowerCase() ? "i" : "")
+  let depth = 0
+  for (let index = start; index < text.length; index++)
+  {
+    const char = text[index]
+    if (char === "\\")
+    {
+      index++
+      continue
+    }
+    if (char === "[")
+    {
+      while (++index < text.length && text[index] !== "]") if (text[index] === "\\") index++
+      continue
+    }
+    if (char === "(") depth++
+    else if (char === ")" && --depth === 0) return index
   }
- catch 
+  return -1
+}
+
+/** The `]` closing the `[` at `start`, or the end of the text when none closes it. */
+const closingBracket = (text: string, start: number) =>
 {
-    return literalPattern(pattern)
+  for (let index = start + 1; index < text.length; index++)
+  {
+    if (text[index] === "\\")
+    {
+      index++
+      continue
+    }
+    if (text[index] === "]") return index
   }
+  return text.length
+}
+
+/** The quantifier beginning at `index`, when one is there. */
+const quantifierAt = (text: string, index: number) =>
+{
+  const char = text[index]
+  if (char === "*" || char === "+") return char
+  if (char === "{")
+  {
+    const end = text.indexOf("}", index)
+    return end === -1 ? undefined : text.slice(index, end + 1)
+  }
+  return undefined
+}
+
+/** Whether an open-ended quantifier (`*`, `+`, or `{n,`) sits anywhere in `body`. */
+const hasOpenEndedQuantifier = (body: string) =>
+{
+  for (let index = 0; index < body.length; index++)
+  {
+    const char = body[index]
+    if (char === "\\")
+    {
+      index++
+      continue
+    }
+    if (char === "[")
+    {
+      index = closingBracket(body, index)
+      continue
+    }
+    // A lookbehind decides nothing about how much text one iteration matches.
+    if (body.startsWith("(?<", index))
+    {
+      index = closingOf(body, index)
+      continue
+    }
+    const quantifier = quantifierAt(body, index)
+    if (quantifier === "*" || quantifier === "+" || quantifier?.endsWith(",}")) return true
+  }
+  return false
+}
+
+/** `body` split at the `|` sitting at its own depth, or undefined when there is none. */
+const topLevelBranches = (body: string) =>
+{
+  const branches: string[] = []
+  let current = ""
+  for (let index = 0; index < body.length; index++)
+  {
+    const char = body[index]
+    if (char === "\\")
+    {
+      current += body.slice(index, index + 2)
+      index++
+      continue
+    }
+    if (char === "[")
+    {
+      const end = closingBracket(body, index)
+      current += body.slice(index, end + 1)
+      index = end
+      continue
+    }
+    if (char === "(")
+    {
+      const end = closingOf(body, index)
+      current += body.slice(index, end + 1)
+      index = end
+      continue
+    }
+    if (char === "|")
+    {
+      branches.push(current)
+      current = ""
+      continue
+    }
+    current += char
+  }
+  branches.push(current)
+  return branches.length > 1 ? branches : undefined
+}
+
+/** The characters one branch can begin with: literals, class members, a nested group's own. */
+const leadingOf = (branch: string) =>
+{
+  const chars = new Set<string>()
+  for (let index = 0; index < branch.length; index++)
+  {
+    const char = branch[index]
+    if (char === "\\")
+    {
+      chars.add(branch[index + 1] ?? "")
+      index++
+      continue
+    }
+    if (char === "[")
+    {
+      const end = closingBracket(branch, index)
+      for (const member of branch.slice(index + 1, end)) chars.add(member)
+      index = end
+      continue
+    }
+    if (char === "(")
+    {
+      // A lookbehind precedes the text; it says nothing about what comes first.
+      if (branch.startsWith("(?<", index))
+      {
+        index = closingOf(branch, index)
+        continue
+      }
+      const inner = branch.startsWith("(?", index) ? 2 : 1
+      for (const member of leadingOf(branch.slice(index + inner, closingOf(branch, index)))) chars.add(member)
+      index = closingOf(branch, index)
+      continue
+    }
+    // An anchor, a quantifier and `.` do not name a character.
+    if (char === "." || char === "^" || char === "$") continue
+    if (quantifierAt(branch, index))
+    {
+      index++
+      continue
+    }
+    chars.add(char)
+    return chars
+  }
+  return chars
+}
+
+/**
+ * Why an expression has no bound a search can enforce, or undefined when it is
+ * bounded. Two shapes take unbounded time on one ordinary line: a quantified group
+ * whose alternatives can reach the same characters, where every partition of the
+ * text is tried, and a quantifier nested inside a quantified group. `RegExp.test`
+ * is synchronous, so neither a deadline nor a cancellation can interrupt either
+ * one; both are refused instead of allowed to hang.
+ */
+export const unboundedPatternReason = (pattern: string) =>
+{
+  const open: number[] = []
+  for (let index = 0; index < pattern.length; index++)
+  {
+    const char = pattern[index]
+    if (char === "\\")
+    {
+      index++
+      continue
+    }
+    if (char === "[")
+    {
+      index = closingBracket(pattern, index)
+      continue
+    }
+    if (char === "(")
+    {
+      if (pattern.startsWith("(?<", index))
+      {
+        index = closingOf(pattern, index)
+        continue
+      }
+      open.push(index)
+      continue
+    }
+    if (char !== ")") continue
+    const start = open.pop()
+    if (start === undefined) continue
+    const quantifier = quantifierAt(pattern, index + 1)
+    if (!quantifier) continue
+    const body = pattern.slice(start + (pattern[start] === "?" ? 2 : 1), index)
+    const branches = topLevelBranches(body)
+    if (branches)
+    {
+      const sets = branches.map(leadingOf)
+      for (let i = 0; i < sets.length; i++)
+      {
+        for (let j = i + 1; j < sets.length; j++)
+        {
+          for (const member of sets[i]) if (sets[j].has(member)) return `its group (${body}) offers alternatives reaching the same characters under ${quantifier}`
+        }
+      }
+    }
+    if (hasOpenEndedQuantifier(body)) return `its group (${body}) holds an open-ended quantifier under ${quantifier}`
+  }
+  return undefined
+}
+
+/**
+ * The expressions one call is tried against, in order. An expression that does not
+ * compile, and one with no bound a search can enforce, are refused with what to
+ * send instead; neither is silently searched for as though it were plain text.
+ */
+const compileAttempts = (pattern: string) =>
+{
+  let primary: RegExp
+  try
+  {
+    primary = regexPattern(pattern)
+  }
+  catch (error)
+  {
+    const detail = error instanceof Error ? error.message : String(error)
+    return {
+      ok: false as const,
+      detail: argumentFailure("malformed_arguments", `grep: ${pattern} is not a valid regular expression (${detail}).`, {
+        required_argument: "pattern",
+        recovery: `Send pattern as a valid JavaScript regular expression, or search the text as written: ${escapeRegex(pattern)}`
+      })
+    }
+  }
+  const unbounded = unboundedPatternReason(pattern)
+  if (unbounded)
+  {
+    return {
+      ok: false as const,
+      detail: argumentFailure("malformed_arguments", `grep: ${pattern} has no bound a search can enforce: ${unbounded}. Matching it can run past any deadline, so the call was refused rather than left hanging.`, {
+        required_argument: "pattern",
+        recovery: `Rewrite the expression without a quantifier over a group whose alternatives overlap or a quantifier inside a quantified group, or search the text as written: ${escapeRegex(pattern)}`
+      })
+    }
+  }
+  const attempts: { regex: RegExp; note?: string }[] = [{ regex: primary }]
+  if (/[.*+?^${}()|[\]\\]/.test(pattern)) attempts.push({ regex: literalPattern(pattern), note: "(Nothing matched as a regular expression; these match the text as written.)" })
+  if (pattern.includes("\\\\"))
+  {
+    try
+    {
+      attempts.push({ regex: regexPattern(pattern.replace(/\\\\/g, "\\")), note: "(Nothing matched as written; these match with each doubled backslash read as one.)" })
+    }
+    catch
+    {
+      // An expression this reading cannot compile is not offered.
+    }
+  }
+  return { ok: true as const, attempts }
 }
 
 /** Lines that declare `name` in the languages people mostly write. */
@@ -575,13 +837,49 @@ const rejectInternalIdentifier = (tool: string, query: string) =>
   }
 }
 
+/** A search's scope as the call named it: the whole workspace, one folder, or one file. */
+type SearchScope =
+  | { kind: "workspace"; scope: string }
+  | { kind: "directory"; scope: string; absolute: string }
+  | { kind: "file"; scope: string; absolute: string }
+
+/** What was really searched, counted against the scope's own files. */
+interface SearchCoverage
+{
+  /** Files the scope produced. */
+  enumerated: number
+  /** Files whose content was matched against. */
+  searched: number
+  /** Files in scope whose content could not be read, with why. */
+  unreadable: { file: string; reason: "oversized" | "binary" | "unreadable" }[]
+  /** Files in scope that were never reached. */
+  unsearched: number
+  /** Why the walk stopped: the call was cancelled, or the search budget ran out. */
+  stop?: "cancelled" | "budget"
+}
+
+/** Why a file in scope has no searchable text, for the model to read. */
+const unreadableNote = (reason: "oversized" | "binary" | "unreadable") =>
+  reason === "oversized"
+    ? `it is larger than the ${MAX_FILE_BYTES / 1024} KB read bound`
+    : reason === "binary"
+      ? "it is binary"
+      : "it could not be read"
+
+/** The cancellation of one search, said so the model can act on it: nothing was searched. */
+const grepCancelled = (signal?: AbortSignal) =>
+  new ToolInputError(
+    `grep was cancelled before it searched anything: the call was stopped${signal?.reason ? ` (${String(signal.reason)})` : ""}. ` +
+      "No file was searched, so no statement about the workspace can be drawn from this call."
+  )
+
 const grep = (view: WorkspaceView): Tool => ({
   ...toolInstructionCatalog.lookupRequired("grep"),
 
   readOnly: true,
 
 
-  async run(raw, context) 
+  async run(raw, context)
 {
     const a = argumentReader("grep", raw)
     const pattern = a.text("pattern")
@@ -591,68 +889,113 @@ const grep = (view: WorkspaceView): Tool => ({
       recovery: "Send pattern as a JSON regular expression."
     }))
     rejectInternalIdentifier("grep", pattern.trim())
+    // A cancelled call is reported as a cancellation. Nothing was searched, so no
+    // statement about the workspace may be drawn from it.
+    if (context?.signal?.aborted) throw grepCancelled(context.signal)
+    // The expression is settled before anything is walked: a call that cannot be
+    // evaluated is refused here, never after a search that hangs on it.
+    const compiled = compileAttempts(pattern)
+    if (!compiled.ok) throw new ToolArgumentError(compiled.detail)
+
     const target = dir ? view.resolveExplicit(dir, "any") : undefined
-    /** An authorized folder outside the root is searched by walking it here; `files()` stays the workspace's own. */
-    const outside = target !== undefined && view.isExternal(target)
-    const scope = target ? view.relative(target) : "."
+    // One named file is searched on its own: no wider workspace is enumerated, and
+    // no index is consulted for it.
+    const scope: SearchScope =
+      target === undefined
+        ? { kind: "workspace", scope: "." }
+        : view.isFile(target)
+          ? { kind: "file", scope: view.relative(target), absolute: target }
+          : { kind: "directory", scope: view.relative(target), absolute: target }
+    /** A single file has no narrower path, so it is never told to narrow one. */
+    const narrower = scope.kind === "file" ? "" : "; narrow the pattern or the path"
     const started = Date.now()
-    const search = async (regex: RegExp) => 
-{
-      /** Files whose matches are shown: their lines, and which of them matched (0-based). */
+    const bounds = { signal: context?.signal, budgetMs: SEARCH_BUDGET_MS }
+    const walk = scope.kind === "workspace"
+      ? await view.filesWithin(bounds)
+      : await view.filesUnderWithin(scope.absolute, bounds)
+
+    /** Files whose matches are shown: their lines, and which of them matched (0-based). */
+    const scan = async (regex: RegExp) =>
+    {
       const shownFiles: { file: string; lines: string[]; hits: number[]; count: number }[] = []
       /** Files with matches that got no lines of their own, with how many each has. */
       const others: { file: string; count: number }[] = []
       let shown = 0
       let total = 0
-      let unsearched = 0
-      const all = target ? await view.filesUnder(target) : await view.files()
-      /** A walk that stopped at its limit is not an empty search; the model needs to know which one it got. */
-      const capped = outside && target !== undefined && all.length >= MAX_SEARCH_FILES
-      for (const [index, file] of all.entries()) 
-{
+      const coverage: SearchCoverage = { enumerated: walk.files.length, searched: 0, unreadable: [], unsearched: 0 }
+      for (const [index, file] of walk.files.entries())
+      {
         const rel = view.relative(file)
-        if (scope !== "." && rel !== scope && !rel.startsWith(`${scope}/`)) continue
-        if (context?.signal?.aborted || Date.now() - started > SEARCH_BUDGET_MS) 
-{
-          unsearched = all.length - index
+        if (scope.kind !== "workspace" && rel !== scope.scope && !rel.startsWith(`${scope.scope}/`)) continue
+        if (context?.signal?.aborted)
+        {
+          coverage.stop = "cancelled"
+          coverage.unsearched = walk.files.length - index
+          break
+        }
+        if (Date.now() - started > SEARCH_BUDGET_MS)
+        {
+          coverage.stop = "budget"
+          coverage.unsearched = walk.files.length - index
           break
         }
         const text = await view.text(file)
-        if (!text) continue
+        if (text === undefined)
+        {
+          // A file whose content cannot be read is reported, never counted as a match.
+          coverage.unreadable.push({ file: rel, reason: (await textUnavailableReason(file)) ?? "unreadable" })
+          continue
+        }
         const lines = linesOf(text)
         const hits: number[] = []
         let count = 0
-        lines.forEach((line, i) => 
-{
+        let exhausted = false
+        for (let i = 0; i < lines.length; i++)
+        {
+          // The budget is checked inside a file, not only between files: one long
+          // file must not carry the whole search past its deadline.
+          if ((i & 255) === 0 && Date.now() - started > SEARCH_BUDGET_MS)
+          {
+            exhausted = true
+            break
+          }
+          const line = lines[i]
           const probe = line.length > MAX_MATCHED_LINE_CHARS ? line.slice(0, MAX_MATCHED_LINE_CHARS) : line
-          if (!regex.test(probe)) return
+          if (!regex.test(probe)) continue
           count++
           if (hits.length < MAX_GREP_PER_FILE && shown + hits.length < MAX_GREP_MATCHES) hits.push(i)
-        })
+        }
+        if (exhausted)
+        {
+          coverage.stop = "budget"
+          coverage.unsearched = walk.files.length - index
+          break
+        }
+        coverage.searched++
         if (!count) continue
         total += count
-        if (!hits.length) 
-{
+        if (!hits.length)
+        {
           others.push({ file: rel, count })
           continue
         }
         shown += hits.length
         shownFiles.push({ file: rel, lines, hits, count })
       }
-      // A handful of matches come with the lines around them, as `rg -C`
-      // prints them: what the model wants next is nearly always right there,
-      // and a read to fetch it would cost a whole request.
+      // A handful of matches come with the lines around them, as `rg -C` prints
+      // them: what the model wants next is nearly always right there, and a read
+      // to fetch it would cost a whole request.
       const around = total <= GREP_CONTEXT_MATCHES ? GREP_CONTEXT_LINES : 0
-      const blocks = shownFiles.map(({ file, lines, hits, count }) => 
-{
+      const blocks = shownFiles.map(({ file, lines, hits, count }) =>
+      {
         const rows: string[] = []
         let printed = -1
-        for (const hit of hits) 
-{
+        for (const hit of hits)
+        {
           const from = Math.max(printed + 1, hit - around)
           if (around && printed !== -1 && from > printed + 1) rows.push("--")
-          for (let i = from; i <= Math.min(lines.length - 1, hit + around); i++) 
-{
+          for (let i = from; i <= Math.min(lines.length - 1, hit + around); i++)
+          {
             // A later match inside this one's context is printed as a match when its turn comes.
             if (i > hit && hits.includes(i)) break
             // With context the indentation stays, so the lines read as the code they are.
@@ -662,61 +1005,130 @@ const grep = (view: WorkspaceView): Tool => ({
         }
         return [file, ...rows, ...(count > hits.length ? [`… ${count - hits.length} more in this file`] : [])].join("\n")
       })
-      return { blocks, others, total, files: blocks.length + others.length, unsearched, capped }
+      return { blocks, others, total, coverage }
     }
 
-    // A pattern is tried as written, then as the models tend to mean it,
-    // until something matches.
-    const attempts: { regex: RegExp; note?: string }[] = [
-      { regex: searchPattern(pattern) },
-      // `ctrl+i` or `foo()`, meaning the text rather than the regex.
-      ...(/[.*+?^${}()|[\]\\]/.test(pattern)
-        ? [
-            {
-              regex: literalPattern(pattern),
-              note: "(Nothing matched as a regular expression; these match the text as written.)"
-            }
-          ]
-        : []),
-      // `ctrl\\+i`: escaped for the regex, then once more for the JSON it came in.
-      ...(pattern.includes("\\\\")
-        ? [
-            {
-              regex: searchPattern(pattern.replace(/\\\\/g, "\\")),
-              note: "(Nothing matched as written; these match with each doubled backslash read as one.)"
-            }
-          ]
-        : [])
-    ]
-    let found = await search(attempts[0].regex)
+    // A pattern is tried as written, then as the models tend to mean it, until
+    // something matches. A search that already stopped is not read again.
+    let found = await scan(compiled.attempts[0].regex)
     let note: string | undefined
-    for (const attempt of attempts.slice(1)) 
-{
-      if (found.total) break
-      const again = await search(attempt.regex)
-      if (again.total) [found, note] = [again, attempt.note]
+    for (const attempt of compiled.attempts.slice(1))
+    {
+      if (found.total || found.coverage.stop) break
+      const again = await scan(attempt.regex)
+      if (again.total)
+      {
+        found = again
+        note = attempt.note
+        break
+      }
+      if (!again.coverage.stop && !found.coverage.stop && again.coverage.searched > found.coverage.searched) found = again
     }
 
-    const { blocks, others, total, files, unsearched, capped } = found
+    const { blocks, others, total, coverage } = found
     // Where else it matched, busiest first: enough for a narrower search.
     const elsewhere = [...others].sort((a, b) => b.count - a.count)
     const named = elsewhere.slice(0, MAX_GREP_OTHER_FILES).map(({ file, count }) => `${file} (${count})`)
-    const notes = [
-      ...(elsewhere.length
-        ? [
-            `… also in ${named.join(", ")}` +
-              (elsewhere.length > named.length ? ` and ${plural(elsewhere.length - named.length, "more file")}` : "") +
-              "; narrow the pattern or the path"
-          ]
-        : []),
-      ...(unsearched > 0 ? [`… stopped early: ${plural(unsearched, "file")} not searched; narrow the path`] : []),
-      ...(capped ? [`… stopped early: only the first ${MAX_SEARCH_FILES} files were searched; narrow the path`] : [])
-    ]
+    const notes: string[] = []
+    if (elsewhere.length)
+    {
+      notes.push(
+        `… also in ${named.join(", ")}` +
+          (elsewhere.length > named.length ? ` and ${plural(elsewhere.length - named.length, "more file")}` : "") +
+          narrower
+      )
+    }
+    if (coverage.unsearched > 0)
+    {
+      notes.push(
+        `… stopped early: ${plural(coverage.unsearched, "file")} of ${plural(coverage.enumerated, "file")} in scope were not searched` +
+          ` (${coverage.stop === "cancelled" ? "the call was cancelled" : `the search budget of ${SEARCH_BUDGET_MS} ms ran out`})` +
+          narrower
+      )
+    }
+    if (walk.stopped === "limit")
+    {
+      notes.push(`… enumeration stopped at the ${plural(walk.files.length, "file")} limit; this scope holds more${narrower}`)
+    }
+    if (walk.stopped === "cancelled")
+    {
+      notes.push("… enumeration was cancelled before the scope was exhausted; the files past that point were never listed, so their number is unknown")
+    }
+    if (walk.stopped === "budget")
+    {
+      notes.push(`… enumeration stopped after ${plural(walk.files.length, "file")} within the ${SEARCH_BUDGET_MS} ms search budget; the files it did not reach are unknown in number`)
+    }
+    for (const { file, reason } of coverage.unreadable.slice(0, MAX_GREP_OTHER_FILES))
+    {
+      notes.push(`… ${file} was not searched: ${unreadableNote(reason)}`)
+    }
+    if (coverage.unreadable.length > MAX_GREP_OTHER_FILES)
+    {
+      notes.push(`… and ${plural(coverage.unreadable.length - MAX_GREP_OTHER_FILES, "more file")} in scope could not be read`)
+    }
+
+    // A search that searched nothing never says "No matches." It says what it did
+    // not search and why, so no negative conclusion is drawn from it.
+    if (coverage.searched === 0 && coverage.enumerated > 0)
+    {
+      throw new ToolInputError(
+        `grep searched nothing: the scope held ${plural(coverage.enumerated, "file")} and none of them was searched` +
+          (coverage.stop === "cancelled" ? " because the call was cancelled" : coverage.stop === "budget" ? " because the search budget ran out" : "") +
+          (coverage.unreadable.length
+            ? `; ${plural(coverage.unreadable.length, "file")} could not be read (${coverage.unreadable.slice(0, 3).map((entry) => `${entry.file}: ${unreadableNote(entry.reason)}`).join(", ")})`
+            : "") +
+          ". No statement about the searched content can be drawn from this call."
+      )
+    }
+    if (coverage.enumerated === 0)
+    {
+      return {
+        output: `Nothing to search: no files were found${scope.kind === "workspace" ? " in the workspace" : ` under \`${scope.scope}\``}.`,
+        summary: `grep found no files${scope.kind === "workspace" ? "" : ` under \`${scope.scope}\``}`,
+        integrity: { status: "complete", requested: { kind: "other" }, rawChars: 0, deliveredChars: 0 }
+      }
+    }
+
+    const complete = !coverage.stop && coverage.unsearched === 0 && coverage.unreadable.length === 0 && !walk.stopped
+    const files = blocks.length + others.length
+    const headline = blocks.length
+      ? [...(note ? [note] : []), ...blocks, ...notes].join("\n")
+      : [
+          complete
+            ? "No matches."
+            : `No matches in the ${plural(coverage.searched, "file")} searched; the search did not cover the whole scope.`,
+          ...notes
+        ].join("\n")
+    const incompleteReason = coverage.stop === "cancelled"
+      ? "search cancelled"
+      : coverage.stop === "budget"
+        ? "search budget exhausted"
+        : walk.stopped === "limit"
+          ? "file limit reached"
+          : coverage.unreadable.length
+            ? "files in scope could not be read"
+            : "enumeration stopped early"
     return {
-      output: blocks.length ? [...(note ? [note] : []), ...blocks, ...notes].join("\n") : ["No matches.", ...notes].join("\n"),
+      output: headline,
       summary:
-        `searched for \`${pattern}\`${scope !== "." ? ` in \`${scope}\`` : ""} · ` +
-        (total ? `${plural(total, "match", "matches")} in ${plural(files, "file")}` : "no matches")
+        `searched for \`${pattern}\`${scope.kind !== "workspace" ? ` in \`${scope.scope}\`` : ""} · ` +
+        (total
+          ? `${plural(total, "match", "matches")} in ${plural(files, "file")}`
+          : complete
+            ? "no matches"
+            : `no matches in ${plural(coverage.searched, "file")} searched; incomplete`),
+      ...(complete
+        ? {}
+        : {
+            severity: "warning" as const,
+            integrity: {
+              status: "partial" as const,
+              requested: { kind: "other" },
+              truncation: { stage: "display" as const, reason: incompleteReason, omittedLines: coverage.unsearched },
+              rawChars: headline.length,
+              deliveredChars: headline.length
+            }
+          })
     }
   }
 })

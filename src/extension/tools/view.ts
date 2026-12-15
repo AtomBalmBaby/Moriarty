@@ -22,9 +22,24 @@ import { canonicalPath, GrantScope, isFilesystemRoot, isWithin } from "./access-
 import { authorizedRootOf, normalizeAuthorizedRoots } from "./authorized-paths"
 
 export const MAX_LINE_CHARS = 200
-const MAX_FILE_BYTES = 512 * 1024
+export const MAX_FILE_BYTES = 512 * 1024
 /** How many files one walk under an authorized folder takes before it stops and says so. */
 export const MAX_SEARCH_FILES = 5000
+/** Bounds one search's walk: how long it may run, when it was cancelled, and how many files it may collect. */
+export interface WalkBounds
+{
+  signal?: AbortSignal
+  budgetMs?: number
+  limit?: number
+}
+
+/** What a walk reached, and what stopped it before the scope ran out. */
+export interface WalkCoverage
+{
+  files: string[]
+/** `cancelled` when the signal fired, `budget` when the deadline passed, `limit` when the file count stopped it. */
+  stopped?: "cancelled" | "budget" | "limit"
+}
 
 export const clip = (line: string) =>
   line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}…` : line
@@ -546,6 +561,80 @@ export class WorkspaceView
     return this._files
   }
 
+/** Whether `absolute` is a regular file that exists. */
+  isFile(absolute: string): boolean
+{
+    try
+{
+      return fs.statSync(absolute, { throwIfNoEntry: false })?.isFile() === true
+    }
+    catch
+{
+      return false
+    }
+  }
+
+/**
+ * The workspace's searchable files, with what bounded the walk. With no bound this
+ * is the view's own cached walk, so repeated searches do not read the tree again;
+ * with a bound it is a fresh walk that stops at the first bound and says which one.
+ * Nothing here waits on any other indexing operation: no database, no embeddings
+ * store and no repository read is consulted or awaited.
+ */
+  async filesWithin(bounds: WalkBounds = {}): Promise<WalkCoverage>
+{
+    if (!bounds.signal && bounds.budgetMs === undefined && bounds.limit === undefined)
+{
+      return { files: await this.files() }
+    }
+    const deadline = bounds.budgetMs === undefined ? undefined : Date.now() + bounds.budgetMs
+    const files: string[] = []
+    let stopped: WalkCoverage["stopped"]
+    const visit = async (dir: string): Promise<void> =>
+{
+      if (stopped) return
+      if (bounds.signal?.aborted)
+{
+        stopped = "cancelled"
+        return
+      }
+      if (deadline !== undefined && Date.now() >= deadline)
+{
+        stopped = "budget"
+        return
+      }
+      if (bounds.limit !== undefined && files.length >= bounds.limit)
+{
+        stopped = "limit"
+        return
+      }
+      let dirents: fs.Dirent[]
+      try
+{
+        dirents = await fs.promises.readdir(dir, { withFileTypes: true })
+      }
+      catch
+{
+        return
+      }
+      for (const dirent of dirents)
+{
+        if (stopped) return
+        if (bounds.limit !== undefined && files.length >= bounds.limit)
+{
+          stopped = "limit"
+          return
+        }
+        const entry = path.join(dir, dirent.name)
+        if (this.ignored(path.relative(this.root, entry), dirent.isDirectory())) continue
+        if (dirent.isDirectory()) await visit(entry)
+        else if (dirent.isFile() && isIndexablePath(entry)) files.push(entry)
+      }
+    }
+    await visit(this.root)
+    return { files: files.sort(), ...(stopped ? { stopped } : {}) }
+  }
+
   /** Every file that is not ignored, binary or not, for finding by name. */
   allFiles(): Promise<string[]> 
 {
@@ -558,49 +647,84 @@ export class WorkspaceView
     return this.tree().then(({ dirs }) => dirs)
   }
 
-  /**
-   * The files under `target`, an absolute path `resolve()` has already checked.
-   * A file is its own entry; a folder is walked depth-first. Gitignore applies only
-   * to broad discovery, while explicit scoped searches keep filesystem authorization.
-   */
-  async filesUnder(target: string, limit = MAX_SEARCH_FILES): Promise<string[]> 
+/**
+ * The files under `target`, an absolute path `resolve()` has already checked.
+ * A file is its own entry; a folder is walked depth-first. Gitignore applies only
+ * to broad discovery, while explicit scoped searches keep filesystem authorization.
+ */
+  async filesUnder(target: string, limit = MAX_SEARCH_FILES): Promise<string[]>
+{
+    return (await this.filesUnderWithin(target, { limit })).files
+  }
+
+/**
+ * The same walk with a bound and a coverage account: what it reached, and what
+ * stopped it. `cancelled` when the signal fired, `budget` when the deadline passed,
+ * `limit` when the file count stopped it. A named file is its own entry and is
+ * never walked, so an explicit single-file search enumerates nothing else and no
+ * wider workspace is read at all.
+ */
+  async filesUnderWithin(target: string, bounds: WalkBounds = {}): Promise<WalkCoverage>
 {
     const absolute = path.resolve(target)
     let stat: fs.Stats
-    try 
+    try
 {
       stat = await fs.promises.lstat(absolute)
     }
- catch 
+    catch
 {
-      return []
+      return { files: [] }
     }
-    if (stat.isFile()) return [absolute]
-    if (!stat.isDirectory()) return []
+    if (stat.isFile()) return { files: [absolute] }
+    if (!stat.isDirectory()) return { files: [] }
     const external = this.externalRoot(absolute) !== undefined
+    const limit = bounds.limit ?? MAX_SEARCH_FILES
+    const deadline = bounds.budgetMs === undefined ? undefined : Date.now() + bounds.budgetMs
     const files: string[] = []
-    const visit = async (dir: string) => 
+    let stopped: WalkCoverage["stopped"]
+    const visit = async (dir: string): Promise<void> =>
 {
-      if (files.length >= limit) return
+      if (stopped) return
+      if (bounds.signal?.aborted)
+{
+        stopped = "cancelled"
+        return
+      }
+      if (deadline !== undefined && Date.now() >= deadline)
+{
+        stopped = "budget"
+        return
+      }
+      if (files.length >= limit)
+{
+        stopped = "limit"
+        return
+      }
       let dirents: fs.Dirent[]
-      try 
+      try
 {
         dirents = await fs.promises.readdir(dir, { withFileTypes: true })
       }
- catch 
+      catch
 {
         return
       }
-      for (const dirent of dirents) 
+      for (const dirent of dirents)
 {
-        if (files.length >= limit) return
+        if (stopped) return
+        if (files.length >= limit)
+{
+          stopped = "limit"
+          return
+        }
         const entry = path.join(dir, dirent.name)
         if (dirent.isSymbolicLink()) continue
-        if (external) 
+        if (external)
 {
           if (this.ignoredAt(entry, dirent.isDirectory())) continue
         }
- else 
+        else
 {
           const relative = path.relative(this.root, entry).split(path.sep).join("/")
           if (this.blocked(relative, dirent.isDirectory())) continue
@@ -611,7 +735,7 @@ export class WorkspaceView
       }
     }
     await visit(absolute)
-    return files.sort()
+    return { files: files.sort(), ...(stopped ? { stopped } : {}) }
   }
 
   private tree() 
@@ -692,5 +816,23 @@ export class WorkspaceView
 {
       return undefined
     }
+  }
+}
+
+/**
+ * Why a file has no searchable text: it is larger than the read bound, it is
+ * binary, or it could not be read at all. Undefined when the file has text.
+ */
+export async function textUnavailableReason(file: string): Promise<"oversized" | "binary" | "unreadable" | undefined>
+{
+  try
+{
+    const stat = await fs.promises.stat(file)
+    if (stat.size > MAX_FILE_BYTES) return "oversized"
+    return looksBinary(await fs.promises.readFile(file)) ? "binary" : undefined
+  }
+  catch
+{
+    return "unreadable"
   }
 }
