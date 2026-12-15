@@ -521,13 +521,13 @@ test("a registered shorthand maps a bare argument to the parameter the contract 
 
   const shorthandMerge = registry.parseChain("synthetic.merge(\"feature\")")
   const namedMerge = registry.parseChain("synthetic.merge({\"branch\":\"feature\"})")
-  assert.ok(shorthandMerge && namedMerge, "both forms parsed")
+  assert.ok(shorthandMerge && namedMerge && !("ok" in shorthandMerge) && !("ok" in namedMerge), "both forms parsed")
   assert.deepEqual(shorthandMerge!.invocations[0].arguments, namedMerge!.invocations[0].arguments,
     "the shorthand and the named form deliver the same arguments, so validation and authorization see one shape")
 
   const shorthandCommit = registry.parseChain("synthetic.commit(\"the-id\")")
   const namedCommit = registry.parseChain("synthetic.commit({\"operationId\":\"the-id\"})")
-  assert.ok(shorthandCommit && namedCommit, "both commit forms parsed")
+  assert.ok(shorthandCommit && namedCommit && !("ok" in shorthandCommit) && !("ok" in namedCommit), "both commit forms parsed")
   assert.deepEqual(shorthandCommit!.invocations[0].arguments, namedCommit!.invocations[0].arguments,
     "the commit shorthand delivers the same arguments as the named form")
 })
@@ -542,7 +542,7 @@ test("a shorthand on a method whose contract names no primary parameter is not g
   }, { gitCallDecision: async () => ({ kind: "read" }) })
 
   const bare = registry.parseChain("synthetic.two(\"a\")")
-  assert.ok(bare, "the expression parses")
+  assert.ok(bare && !("ok" in bare), "the expression parses")
   assert.notDeepEqual(bare!.invocations[0].arguments, { first: "a" },
     "an unregistered shorthand is not mapped onto an arbitrary parameter")
 })

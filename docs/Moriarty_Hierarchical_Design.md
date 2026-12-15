@@ -1,10 +1,10 @@
 # Moriarty: Hierarchical Tool Design and Implementation Reference
 
-**Revision:** 3.3 — approved consolidated design reference, 2026-12-14
+**Revision:** 3.4 — approved concise invocation grammar and transport simplification, 2026-12-15
 **Scope:** Domain-independent public tool language and framework contract  
 **Audience:** Moriarty implementers and maintainers
 
-**Status:** Approved replacement for revision 3.2. This revision authorizes implementation and migration within its approved domain-independent contract.
+**Status:** Approved replacement for revision 3.3. This revision authorizes implementation of the concise invocation grammar, canonical normalization and provider transport simplification within its approved domain-independent contract, and freezes further hierarchical tool expansion until it is accepted and integrated.
 
 ## 1. Purpose and scope
 
@@ -93,6 +93,44 @@ Providers may impose restrictions on native function names, argument schemas or 
 Distinguish an invocation expression from a JSON payload: the expression is the public call notation; its arguments are JSON-compatible data and its results are JSON. Native API serialization of an argument object is not an excuse to double-encode nested JSON values. Parse transport framing at the boundary and preserve argument types.
 
 Document any unavoidable provider-specific limitation, verify the actual model-facing interface, and do not claim native chained syntax is supported when only a different interface has been implemented. Alternative public representations may be evaluated and adopted when evidence shows they better serve the design goals; they are not an invitation to replace the preferred language for implementation convenience.
+
+### 3.5 Approved concise invocation grammar and transport simplification
+
+The following decisions are approved for implementation at revision 3.4:
+
+- The shortest unambiguous invocation is the preferred model-facing spelling. Named
+  arguments use `parameter=value`. A JSON object argument body remains an accepted
+  compatibility representation but is never advertised in catalogs, manuals, examples
+  or recovery guidance, and a valid invocation is never refused for using it.
+- Positional arguments follow the explicitly registered positional ordering of the method
+  contract. Ordering is never inferred from arbitrary internal object property order, and
+  variadic positional collection requires an explicitly variadic registered parameter.
+- Optional quoting is accepted for unambiguous identifiers, execution identities, branch
+  names, revisions, refs and paths. Quoted arbitrary text is preserved exactly, including
+  whitespace, punctuation, escapes and text intended for eventual file operations.
+- Scalar arguments normalize into a registered collection when the contract permits it, so
+  `bash.wait(id)` and `bash.wait(id1,id2)` reach one typed execution identity collection.
+- Registered defaults are applied when the model omits a parameter whose default satisfies
+  its intention. An unnamed resource search means literal matching; explicit
+  regular-expression matching uses `regex=...`.
+- The accepted grammar may be broader than the advertised grammar. Conflicting, duplicate
+  or unmappable arguments are refused with concise actionable recovery instead of being
+  silently resolved.
+- One deterministic grammar serves every namespace. No namespace-specific parser exception
+  is permitted where a common rule expresses the intended behaviour, and the invocation
+  language is never interpreted as executable JavaScript or shell code.
+- Provider transport carries only the smallest necessary envelope. The model-facing
+  invocation is `bash.wait(execution-id)`, not a doubly encoded JSON expression. Where a
+  provider mandates a JSON argument envelope, only that serialization is retained;
+  language semantics are identical across providers while adapters may differ.
+- Serialization introduced by logging or internal representation is not model-generated
+  serialization and must not be compensated for by nested encode/decode cycles. ABE
+  compatibility is preserved without modifying its encoding specification.
+- All accepted representations converge on one canonical typed invocation before
+  authorization and dispatch, reusing the registry, universal parameter vocabulary,
+  method and resource contracts, typed validation, scope policies, execution
+  infrastructure, result contracts and evidence infrastructure. No parallel parser,
+  dispatcher, execution engine or documentation authority is introduced.
 
 ## 4. Dynamic hierarchy and registration
 

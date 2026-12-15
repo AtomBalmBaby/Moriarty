@@ -344,13 +344,14 @@
   },
   {
     "name": "bash",
-    "description": "Execute and inspect managed Bash sessions and retained output through one hierarchical expression.",
-    "guidance": "Send one hierarchical expression in the expression field. Use bash.run({\"command\":\"ls -l\",\"cwd\":\"/home/stark/source/moriarty-one\"}) for the first command. Pass the returned sessionId to bash.run({\"command\":\"ls -1 test-results\",\"sessionId\":\"sessionId\"}) for the dependent command. Search the returned execution with bash.execution(\"executionId\").output.grep({\"literal\":\"moriarty\"}). grep returns a JSON array of complete matching lines and has no cursor or pagination.",
+    "description": "Execute and inspect managed Bash sessions and retained output through one hierarchical invocation.",
+    "guidance": "Send one hierarchical invocation in the expression field. The first command is bash.run(\"ls -l\"). Dependent commands run sequentially within a persistent shell session: bash.run(\"ls -1 test-results\", sessionId=\"sess-1\"). Search the returned execution with bash.execution(\"execution-id\").output.grep(\"moriarty\"). grep returns a JSON array of complete matching lines and has no cursor or pagination.",
     "usage": "The provider-facing Bash tool accepts only expression. Navigation uses signed byte offsets and SEEK_SET, SEEK_CUR or SEEK_END. tell() returns the current position and read() advances it. grep searches the entire addressed execution or session independently of reader position and returns complete matching lines.",
     "examples": [
-      "bash.run({\"command\":\"ls -l\",\"cwd\":\"/home/stark/source/moriarty-one\",\"temporary\":false})",
-      "bash.run({\"command\":\"ls -1 test-results\",\"cwd\":\"/home/stark/source/moriarty-one\",\"sessionId\":\"sessionId\",\"temporary\":false})",
-      "bash.execution(executionId).output.grep({\"regex\":\"moriarty\"})"
+      "bash.run(\"ls -l\")",
+      "bash.run(\"ls -1 test-results\", sessionId=\"sess-1\")",
+      "bash.execution(\"execution-id\").output.grep(\"moriarty\")",
+      "bash.execution(\"execution-id\").output.grep(regex=\"error.*\")"
     ],
     "parameters": [
       {

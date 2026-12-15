@@ -248,7 +248,7 @@ test("hierarchical addresses resolve approved Bash resource forms and Git merge 
     authorization: () => ({} as never)
   })
   const nested = registry.parseChain('bash(sessionId).executions(executionId).output.grep({"regex":"error","limit":100})')
-  assert.ok(nested)
+  assert.ok(nested && !("ok" in nested))
   assert.strictEqual(nested!.invocations[0].namespace, "bash")
   assert.strictEqual(nested!.invocations[0].method, "grep")
   assert.deepStrictEqual(nested!.invocations[0].arguments, {
@@ -258,7 +258,7 @@ test("hierarchical addresses resolve approved Bash resource forms and Git merge 
     executionId: "executionId"
   })
   const directExecution = registry.parseChain('bash.execution(executionId).output.grep({"literal":"needle","limit":100})')
-  assert.ok(directExecution)
+  assert.ok(directExecution && !("ok" in directExecution))
   assert.strictEqual(directExecution!.invocations[0].selectors?.executionId, "executionId")
   assert.strictEqual(directExecution!.invocations[0].arguments.literal, "needle")
   for (const expression of ["git.merge.continue()", "git.merge.abort()", "git.merge.status()"]) {
