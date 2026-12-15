@@ -524,6 +524,11 @@ export class WidgetZeroSessionJournal {
       CREATE INDEX IF NOT EXISTS events_correlation ON events(correlation_id, sequence);
       CREATE INDEX IF NOT EXISTS events_operation ON events(operation_id, sequence);
       CREATE INDEX IF NOT EXISTS events_execution ON events(execution_id, sequence);
+      -- Ordered reads: the bench view asks for the newest events, and the
+      -- subscription evaluation asks for the oldest unstreamed ones. Without
+      -- these, every read sorts the whole table over multi-kilobyte payloads.
+      CREATE INDEX IF NOT EXISTS events_sequence ON events(sequence);
+      CREATE INDEX IF NOT EXISTS events_time_sequence ON events(timestamp, sequence);
 
       CREATE TABLE IF NOT EXISTS blobs (
         id TEXT PRIMARY KEY,

@@ -35,6 +35,8 @@ import {
   ReasoningInterruptionMetrics
 } from "./reasoning-interruption"
 
+/** Characters of new reply content between explicit recovery checkpoints. */
+const RECOVERY_CHECKPOINT_CHARS = 8 * 1024
 /** Message content is a string, or text parts alongside images. */
 const contentText = (content: ChatCompletionMessage["content"]): string => 
 {
@@ -324,7 +326,8 @@ export class ChatGeneration
       this._bridge.emit(EVENT_NAME.moriartyOnReasoning, {
         round: reasoningPendingRound || `${reasoningRun}:0`,
         text: reasoningPending,
-        operationId: trace.operationId
+        operationId: trace.operationId,
+        streamSemantics: "delta"
       })
       uiFrameworkPipeline.publish({
         source: "live",
@@ -335,20 +338,37 @@ export class ChatGeneration
         requestId: trace.requestId,
         title: "Reasoning",
         description: reasoningPendingRound || `${reasoningRun}:0`,
-        payload: { round: reasoningPendingRound || `${reasoningRun}:0`, text: reasoningPending }
+        payload: { round: reasoningPendingRound || `${reasoningRun}:0`, text: reasoningPending, streamSemantics: "delta" }
       })
       reasoningPending = ""
     }
+    // Characters of `text` already carried by the last completion event. Each
+    // event states what its content is, so nothing downstream infers it.
+    let completionEmittedChars = 0
+    let lastCheckpointChars = 0
     const emitCompletion = (force = false) => 
 {
       if (holding) return
       const now = Date.now()
       if (!force && now - lastCompletionEmitAt < 50) return
+      const delta = text.slice(completionEmittedChars)
+      // Nothing new and nothing forced: there is nothing to state.
+      if (!force && !delta) return
       lastCompletionEmitAt = now
+      completionEmittedChars = text.length
+      // Recovery checkpoints: an explicit, bounded anchor every 8 KiB of new
+      // content, so a stream cut short by a crash can still be rebuilt from
+      // the journal. The closing event anchors it exactly. Between them only
+      // deltas are stated — never a whole accumulated reply per fragment.
+      const checkpoint = force || text.length - lastCheckpointChars >= RECOVERY_CHECKPOINT_CHARS
+      if (checkpoint) lastCheckpointChars = text.length
+      const content = checkpoint ? text : delta
+      const semantics = checkpoint ? "snapshot" : "delta"
       this._bridge.emit(EVENT_NAME.moriartyOnCompletion, {
-        content: text || " ",
+        content: content || " ",
         role: ASSISTANT,
-        operationId: trace.operationId
+        operationId: trace.operationId,
+        streamSemantics: semantics
       })
       uiFrameworkPipeline.publish({
         source: "live",
@@ -358,7 +378,7 @@ export class ChatGeneration
         operationId: trace.operationId,
         requestId: trace.requestId,
         title: "Response",
-        payload: { content: text || " ", role: ASSISTANT }
+        payload: { content: content || " ", role: ASSISTANT, streamSemantics: semantics }
       })
     }
 
