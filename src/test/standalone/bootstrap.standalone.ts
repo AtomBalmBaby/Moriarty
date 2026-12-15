@@ -5,7 +5,7 @@ import * as path from "node:path"
 import { test } from "node:test"
 
 import type { Conversation } from "../../common/types"
-import { consumeBootstrapContinuation, continuationMessages } from "../../extension/bootstrap/continuation"
+import { BOOTSTRAP_CONTINUATION_RETRY_DELAYS_MS, bootstrapContinuationRetryDelay, consumeBootstrapContinuation, continuationMessages } from "../../extension/bootstrap/continuation"
 import {
   BOOTSTRAP_ENABLED_SETTING,
   BOOTSTRAP_PENDING_STORAGE_KEY,
@@ -73,15 +73,13 @@ const run = async (harness: Harness, args: Record<string, unknown>) => {
   return JSON.parse(result.output) as { ok?: boolean; resultType?: string; result?: Record<string, unknown>; error?: { code?: string; message?: string } }
 }
 
-test("bootstrap registers on the hierarchical registry and is discoverable through query, grep and man", async () => {
+test("bootstrap registers on the hierarchical registry and is discoverable through status query and man", async () => {
   const harness = withTool(makeHarness())
   const namespace = moriartyHierarchy.getNamespace("bootstrap")
   assert.ok(namespace, "the bootstrap namespace is registered when the tool is offered")
-  assert.deepStrictEqual(namespace!.methods.map((method) => method.name).sort(), ["disable", "enable", "grep", "install", "man", "query", "reload"])
+  assert.deepStrictEqual(namespace!.methods.map((method) => method.name).sort(), ["disable", "enable", "install", "man", "query", "reload"])
   const manual = moriartyHierarchy.man("bootstrap.install")
   assert.strictEqual((manual.result as { found: boolean }).found, true)
-  const search = moriartyHierarchy.grep("bootstrap", "reload")
-  assert.strictEqual(search.ok, true)
   const viaTool = await run(harness, { operation: "man", address: "bootstrap" })
   assert.strictEqual(viaTool.ok, true)
 })
@@ -230,6 +228,7 @@ test("the pending continuation is consumed once across startup, clearing before 
   const resumed: Array<{ conversationId?: string; message: string; messages: unknown[] }> = []
   let storeEmptyAtResume = false
   const deps = {
+    peek: () => harness.service.pending(),
     take: () => harness.service.takePending(),
     restore: (record: { conversationId: string }) => (record.conversationId === conversation.id ? conversation : undefined),
     resume: (_record: unknown, restored: Conversation, message: string) => {
@@ -238,7 +237,8 @@ test("the pending continuation is consumed once across startup, clearing before 
     }
   }
   const consumed = await consumeBootstrapContinuation(deps)
-  assert.strictEqual(consumed?.conversationId, "conversation-1")
+  assert.strictEqual(consumed.status, "resumed")
+  assert.strictEqual(consumed.record?.conversationId, "conversation-1")
   assert.ok(storeEmptyAtResume, "the pending flag is cleared before provider inference starts")
   assert.strictEqual(resumed[0].message, "Continue runtime verification.")
   assert.strictEqual(resumed[0].conversationId, "conversation-1", "the originating conversation is the one resumed")
@@ -246,20 +246,51 @@ test("the pending continuation is consumed once across startup, clearing before 
 
   // One-shot: a second startup finds nothing pending.
   const second = await consumeBootstrapContinuation(deps)
-  assert.strictEqual(second, undefined)
+  assert.strictEqual(second.status, "none")
   assert.strictEqual(resumed.length, 1, "the continuation is not replayed")
 
   // The default message is used when none was armed.
   await harness.service.arm({ conversationId: "conversation-1" })
   await consumeBootstrapContinuation(deps)
   assert.strictEqual(resumed[1].message, DEFAULT_CONTINUATION_MESSAGE)
+})
 
-  // A missing conversation consumes the flag without resuming anything.
-  await harness.service.arm({ conversationId: "conversation-gone" })
-  const missing = await consumeBootstrapContinuation(deps)
-  assert.strictEqual(missing?.conversationId, "conversation-gone")
-  assert.strictEqual(resumed.length, 2, "nothing resumes for a conversation that cannot be restored")
-  assert.strictEqual(harness.service.pending(), undefined)
+test("a conversation that is not restorable at startup defers instead of consuming", async () => {
+  const harness = withTool(makeHarness(), { conversationId: () => "conversation-1" })
+  await harness.service.arm({ conversationId: "conversation-late", message: "Resume after reload." })
+  const resumed: Array<string | undefined> = []
+  const deps = {
+    peek: () => harness.service.pending(),
+    take: () => harness.service.takePending(),
+    restore: (_record: { conversationId: string }) => undefined,
+    resume: (_record: unknown, restored: Conversation) => { resumed.push(restored.id) }
+  }
+
+  // Startup runs before the conversation is available: nothing is cleared.
+  const deferred = await consumeBootstrapContinuation(deps)
+  assert.strictEqual(deferred.status, "deferred")
+  assert.strictEqual(deferred.record?.conversationId, "conversation-late")
+  assert.strictEqual(resumed.length, 0, "nothing resumes while the conversation cannot be restored")
+  assert.strictEqual(harness.service.pending()?.message, "Resume after reload.", "the armed continuation stays so a later attempt can resume it")
+
+  // The conversation becomes available: it resumes exactly once, and the flag is cleared.
+  const available: Record<string, Conversation> = { "conversation-late": { id: "conversation-late", messages: [{ role: "user", content: "Build it." }] } }
+  const late = await consumeBootstrapContinuation({ ...deps, restore: (record) => available[record.conversationId] })
+  assert.strictEqual(late.status, "resumed")
+  assert.deepStrictEqual(resumed, ["conversation-late"])
+  assert.strictEqual(harness.service.pending(), undefined, "the flag is cleared once inference starts")
+
+  // Nothing is armed: startup finds nothing and resumes nothing.
+  const none = await consumeBootstrapContinuation({ ...deps, restore: (record) => available[record.conversationId] })
+  assert.strictEqual(none.status, "none")
+  assert.strictEqual(resumed.length, 1, "an unarmed startup resumes nothing")
+})
+
+test("the startup attempt budget is bounded and reported once exhausted", () => {
+  assert.deepStrictEqual([...BOOTSTRAP_CONTINUATION_RETRY_DELAYS_MS], [250, 1000, 2500, 5000, 10000], "the startup backoff grows so a slow host can still resume")
+  assert.strictEqual(bootstrapContinuationRetryDelay(0), 250)
+  assert.strictEqual(bootstrapContinuationRetryDelay(4), 10000)
+  assert.strictEqual(bootstrapContinuationRetryDelay(BOOTSTRAP_CONTINUATION_RETRY_DELAYS_MS.length), undefined, "the attempt budget is exhausted")
 })
 
 test("bootstrap.reload schedules the native reload after the result, armed or not", async () => {

@@ -1268,6 +1268,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
   private isContinuation(messages: ChatCompletionMessage[], continuation?: ChatContinuation): boolean 
 {
     if (messages.at(-1)?.role !== USER) return false
+    if (continuation?.kind === "continue") return true
     // Host notices, such as a pause reason, can follow a reply, so the reply is the nearest one that carries meta.
     let reply: ChatCompletionMessage | undefined
     for (let index = messages.length - 2; index >= 0; index -= 1) 
@@ -2086,7 +2087,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     this._managedEvidenceAdapter = new CommandEvidenceAdapter({
       writer: storeEvidenceWriter(store),
       storeScope: () => ({ projectId: PROJECT_FINGERPRINT }),
-      toolName: "run_command"
+      toolName: "bash"
     })
     return this._managedEvidenceAdapter
   }
