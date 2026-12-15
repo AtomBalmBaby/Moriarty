@@ -10,6 +10,7 @@
  */
 import * as assert from "node:assert"
 import * as fs from "node:fs"
+import { execFileSync } from "node:child_process"
 import * as os from "node:os"
 import * as path from "node:path"
 import { test } from "node:test"
@@ -158,9 +159,12 @@ test("compatibility JSON invocations remain accepted without being advertised", 
   assert.deepStrictEqual(parsed(registry, "git.fetch({\"remote\":\"origin\",\"prune\":true})").invocations[0].arguments, { remote: "origin", prune: true }, "the JSON named spelling still parses")
 })
 
-test("authorization sees one canonical shape across equivalent spellings", () => {
+test("authorization sees one canonical shape across equivalent spellings", async () => {
   const root = scratch("hier-invocation-auth-")
-  workspaceTools(root, [], { git: true, hierarchicalToolsEnabled: true })
+  execFileSync("git", ["init", "-q"], { cwd: root, stdio: "pipe" })
+  const tools = workspaceTools(root, [], { git: true, hierarchicalToolsEnabled: true })
+  // The first hierarchical call registers the production git contract; both spellings then reach one shape.
+  await tools.run({ name: "git", args: { expression: "git.man()" } })
   const concise = gitCallShape({ expression: "git.fetch(origin,prune=true)" })
   const compatibility = gitCallShape({ expression: "git.fetch({\"remote\":\"origin\",\"prune\":true})" })
   assert.ok(concise && compatibility, "both spellings reach the call shape")
