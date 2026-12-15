@@ -20,9 +20,9 @@ export const NATIVE_TOOL_GROUPS: Record<string, string[]> = {
   read: ["list_dir", "find_files", "search_workspace", "read_file", "grep", "find_symbol", "editor_context", "find_references", "go_to_definition", "diagnostics"],
   search: ["search_workspace", "search_code", "grep", "find_files", "find_symbol", "find_references"],
   edit: ["edit_lines", "create_file", "rename_symbol", "move_file", "delete_file"],
-  execute: ["run_command"],
-  run: ["run_command"],
-  terminal: ["run_command"],
+  execute: ["bash"],
+  run: ["bash"],
+  terminal: ["bash"],
   git: [...NATIVE_GIT_TOOLS]
 }
 

@@ -1,5 +1,8 @@
 # Moriarty Hierarchical Tools Implementation Progress
 
+> **Document role:** Historical progress/handoff record. It preserves completed work and
+> outstanding limitations from the recorded baseline, not current framework requirements.
+
 **Branch:** `feature/hierarchical-tools`
 **Base:** integrated `week50`
 **Revision:** completion increment after reconciliation commit `5084c862`

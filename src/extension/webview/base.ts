@@ -27,7 +27,7 @@ import {
   MoriartyProvider
 } from "../../common/types"
 import { AgentRegistry, writeAgentsSetting } from "../agents/registry"
-import { consumeBootstrapContinuation, continuationMessages } from "../bootstrap/continuation"
+import { BOOTSTRAP_CONTINUATION_RETRY_DELAYS_MS, bootstrapContinuationRetryDelay, consumeBootstrapContinuation, continuationMessages } from "../bootstrap/continuation"
 import { getBootstrapRuntime } from "../bootstrap/service"
 import { Chat } from "../chat"
 import { ConversationHistory } from "../chat/conversation-history"
@@ -107,6 +107,8 @@ export class BaseProvider
   public webView?: vscode.Webview
 
   private _sidebarReadyHandler?: () => void
+  private _bootstrapContinuationRetryTimer?: ReturnType<typeof setTimeout>
+  private _bootstrapContinuationRetryCount = 0
 
   public registerSidebarReadyHandler(handler: () => void) 
 {
@@ -179,6 +181,8 @@ export class BaseProvider
     if (this.webView === webView) return
     this.dispose()
     this.webView = webView
+    // A fresh mount gets a fresh startup attempt budget for the armed continuation.
+    this._bootstrapContinuationRetryCount = 0
     this.bridge = new ExtensionBridge(webView)
     this.initializeServices(this.bridge)
     this.registerHandlers(this.bridge)
@@ -626,23 +630,31 @@ export class BaseProvider
   }
 
   /**
-   * Consumes the pending Bootstrap continuation once the sidebar is ready: the pending
-   * flag is read and persistently cleared before any inference starts, the originating
-   * conversation is restored, and the continuation message is delivered through the
-   * established conversation machinery. The availability setting stays enabled; only
-   * the one-shot flag is cleared.
+   * Consumes the pending Bootstrap continuation once the sidebar is ready: the originating
+   * conversation is restored first, the pending flag is persistently cleared immediately
+   * before inference starts, and the continuation message is delivered through the
+   * established conversation machinery. Startup readiness is separate from that guarantee:
+   * while the conversation is not yet restorable nothing is cleared, so the armed
+   * continuation stays and a later attempt resumes it. The availability setting stays
+   * enabled; only the one-shot flag is cleared.
    */
   private async consumeBootstrapContinuation(): Promise<void>
   {
     const runtime = getBootstrapRuntime()
-    if (!runtime || !this.chat || !this.conversationHistory) return
+    if (!runtime || !runtime.pending() || !this.chat || !this.conversationHistory)
+    {
+      this.scheduleBootstrapContinuationRetry()
+      return
+    }
     try
     {
-      await consumeBootstrapContinuation({
+      const consumption = await consumeBootstrapContinuation({
+        peek: () => runtime.pending(),
         take: () => runtime.takePending(),
         restore: (record) =>
         {
           const conversation = this.conversationHistory?.getConversations()?.[record.conversationId]
+          // Not available yet at startup: reported as deferred, the flag stays armed.
           if (!conversation) return undefined
           if (this.context.globalState.get<Conversation>(ACTIVE_CONVERSATION_STORAGE_KEY)?.id !== record.conversationId)
             this.conversationHistory?.setActiveConversation(conversation)
@@ -652,7 +664,11 @@ export class BaseProvider
         {
           const history = this.conversationHistory
           const chat = this.chat
-          if (!history || !chat) return
+          if (!history || !chat)
+          {
+            logger.error(`[Bootstrap] the conversation machinery is gone; conversation ${conversation.id ?? "-"} was not resumed`)
+            return
+          }
           const updated: Conversation = {
             ...conversation,
             messages: continuationMessages(conversation, message)
@@ -663,11 +679,47 @@ export class BaseProvider
           )
         }
       })
+      if (consumption.status === "deferred")
+      {
+        logger.warn(`[Bootstrap] conversation ${consumption.record?.conversationId ?? "-"} is not restorable at startup; the armed continuation stays for the next attempt`)
+        this.scheduleBootstrapContinuationRetry()
+        return
+      }
+      if (runtime.pending()) this.scheduleBootstrapContinuationRetry()
     }
     catch (error)
     {
       logger.error(`[Bootstrap] continuation consumption failed: ${error instanceof Error ? error.message : String(error)}`)
+      this.scheduleBootstrapContinuationRetry()
     }
+  }
+
+  /**
+   * The next startup attempt for an armed continuation that is not yet resumable. The
+   * attempt budget is bounded; when it runs out the armed continuation is cleared and the
+   * failure is reported, so a conversation that is genuinely gone is not retried forever.
+   */
+  private scheduleBootstrapContinuationRetry(): void
+  {
+    if (this._bootstrapContinuationRetryTimer) return
+    const runtime = getBootstrapRuntime()
+    const pending = runtime?.pending()
+    if (!runtime || !pending) return
+    const delayMs = bootstrapContinuationRetryDelay(this._bootstrapContinuationRetryCount)
+    if (delayMs === undefined)
+    {
+      this._bootstrapContinuationRetryCount = 0
+      void runtime.cancel()
+      logger.error(`[Bootstrap] the pending continuation for conversation ${pending.conversationId} could not be resumed after ${BOOTSTRAP_CONTINUATION_RETRY_DELAYS_MS.length} startup attempts; it was cleared`)
+      return
+    }
+    this._bootstrapContinuationRetryCount += 1
+    this._bootstrapContinuationRetryTimer = setTimeout(() =>
+    {
+      this._bootstrapContinuationRetryTimer = undefined
+      // The flag is still armed, so this attempt can actually resume the continuation.
+      if (getBootstrapRuntime()?.pending()) void this.consumeBootstrapContinuation()
+    }, delayMs)
   }
 
   /* ---------------------------------------------------------------------- */

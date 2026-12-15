@@ -1,5 +1,6 @@
-export type MoriartyParameterType = "string" | "integer" | "boolean" | "array" | "object"
+import { toolInstructionCatalog } from "../tools/tool-instructions"
 
+export type MoriartyParameterType = "string" | "integer" | "boolean" | "array" | "object"
 export interface MoriartyParameterConcept {
   name: string
   type: MoriartyParameterType
@@ -26,11 +27,28 @@ export interface MoriartyMethodContract {
   examples?: string[]
 }
 
+export interface MoriartySelectorContract {
+  segment: string
+  parameter: string
+  type: MoriartyParameterType
+}
+
+export interface MoriartyResourceContract {
+  name: string
+  parent: string
+  purpose: string
+  selector?: MoriartySelectorContract
+  methods: MoriartyMethodContract[]
+  manual: string
+}
+
 export interface MoriartyNamespaceContract {
   name: string
   parent?: string
   purpose: string
   methods: MoriartyMethodContract[]
+  resources?: MoriartyResourceContract[]
+  selectors?: MoriartySelectorContract[]
   manual: string
 }
 
@@ -46,6 +64,8 @@ export interface MoriartyInvocation {
   namespace: string
   method: string
   arguments: Record<string, unknown>
+  address?: string[]
+  selectors?: Record<string, string>
 }
 
 export interface MoriartyInvocationChain {
@@ -81,23 +101,43 @@ const failed = (envelope: unknown): boolean =>
 export class MoriartyHierarchyRegistry {
   private readonly namespaces = new Map<string, MoriartyNamespaceContract>()
   private readonly vocabulary = new Map<string, MoriartyParameterConcept>()
+  private readonly resources = new Map<string, MoriartyResourceContract>()
   private readonly methodHandlers = new Map<string, (args: Record<string, unknown>) => Promise<unknown>>()
   private readonly resultContracts = new Map<string, MoriartyResultContract>()
 
   registerParameter(concept: MoriartyParameterConcept): void {
-  const existing = this.vocabulary.get(concept.name)
-  if (existing && (existing.type !== concept.type || existing.description !== concept.description || existing.units !== concept.units || existing.constraints !== concept.constraints))
-      throw new Error(`Moriarty parameter vocabulary conflict for ${concept.name}`)
+    const existing = this.vocabulary.get(concept.name)
+    if (existing) {
+      const equivalent = existing.type === concept.type &&
+        existing.description === concept.description &&
+        existing.units === concept.units &&
+        existing.constraints === concept.constraints
+      if (!equivalent)
+        throw new Error(`Moriarty parameter vocabulary conflict for ${concept.name}`)
+    }
     this.vocabulary.set(concept.name, concept)
   }
 
   registerNamespace(contract: MoriartyNamespaceContract, handlers: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = {}): void {
     const existing = this.namespaces.get(contract.name)
     if (existing) {
-      for (const method of contract.methods)
-        if (!existing.methods.some((entry) => entry.name === method.name)) existing.methods.push(method)
+      for (const method of contract.methods) {
+        const prior = existing.methods.find((entry) => entry.name === method.name)
+        if (prior) {
+          if (JSON.stringify(prior) !== JSON.stringify(method))
+            throw new Error(`Moriarty method contract conflict for ${contract.name}.${method.name}`)
+        } else {
+          existing.methods.push(method)
+        }
+      }
+      for (const resource of contract.resources ?? []) this.registerResource(resource)
+      for (const selector of contract.selectors ?? []) {
+        if (!existing.selectors?.some((entry) => JSON.stringify(entry) === JSON.stringify(selector)))
+          existing.selectors = [...(existing.selectors ?? []), selector]
+      }
     } else {
       this.namespaces.set(contract.name, contract)
+      for (const resource of contract.resources ?? []) this.registerResource(resource)
     }
     for (const method of contract.methods) {
       const key = `${contract.name}.${method.name}`
@@ -112,9 +152,14 @@ export class MoriartyHierarchyRegistry {
 
   registerResult(contract: MoriartyResultContract): void {
     const existing = this.resultContracts.get(contract.type)
-    if (existing && JSON.stringify(existing) !== JSON.stringify(contract))
-      throw new Error(`Moriarty result contract conflict for ${contract.type}`)
-    this.resultContracts.set(contract.type, contract)
+    if (existing) {
+      if (JSON.stringify(existing.fields) !== JSON.stringify(contract.fields))
+        throw new Error(`Moriarty result contract conflict for ${contract.type}`)
+      const operations = [...new Set([...existing.operations, ...contract.operations])]
+      this.resultContracts.set(contract.type, { ...existing, operations })
+    } else {
+      this.resultContracts.set(contract.type, contract)
+    }
   }
 
   registerMethod(namespace: string, method: MoriartyMethodContract, handler: (args: Record<string, unknown>) => Promise<unknown>): void {
@@ -123,6 +168,21 @@ export class MoriartyHierarchyRegistry {
     if (contract.methods.some((entry) => entry.name === method.name)) throw new Error(`Moriarty method already registered: ${namespace}.${method.name}`)
     contract.methods.push(method)
     this.methodHandlers.set(`${namespace}.${method.name}`, handler)
+  }
+
+  registerResource(resource: MoriartyResourceContract): void {
+    const key = `${resource.parent}.${resource.name}`
+    const existing = this.resources.get(key)
+    if (existing) {
+      if (JSON.stringify(existing) !== JSON.stringify(resource))
+        throw new Error(`Moriarty resource contract conflict for ${key}`)
+      return
+    }
+    this.resources.set(key, resource)
+  }
+
+  registerReceiverHandler(namespace: string, receiverAddress: string, handler: (args: Record<string, unknown>) => Promise<unknown>): void {
+    this.methodHandlers.set(`${namespace}.${receiverAddress}`, handler)
   }
 
   getNamespace(name: string): MoriartyNamespaceContract | undefined {
@@ -135,6 +195,36 @@ export class MoriartyHierarchyRegistry {
 
   getResultContract(type: string): MoriartyResultContract | undefined {
     return this.resultContracts.get(type)
+  }
+
+  getNamespaces(): readonly MoriartyNamespaceContract[] {
+    return [...this.namespaces.values()]
+  }
+
+  validateConformance(): void {
+    for (const namespace of this.namespaces.values()) {
+      for (const method of namespace.methods) {
+        if (!this.methodHandlers.has(`${namespace.name}.${method.name}`))
+          throw new Error(`Moriarty conformance conflict: missing handler ${namespace.name}.${method.name}`)
+        for (const parameter of method.parameters) {
+          const concept = this.vocabulary.get(parameter.name)
+          if (concept && parameter.type !== undefined && concept.type !== parameter.type)
+            throw new Error(`Moriarty conformance conflict: ${namespace.name}.${method.name}.${parameter.name} type mismatch`)
+        }
+      }
+    }
+    for (const resource of this.resources.values()) {
+      const parent = resource.parent
+      for (const method of resource.methods) {
+        if (!this.methodHandlers.has(`${parent}.${resource.name}.${method.name}`))
+          throw new Error(`Moriarty conformance conflict: missing handler ${parent}.${resource.name}.${method.name}`)
+        for (const parameter of method.parameters) {
+          const concept = this.vocabulary.get(parameter.name)
+          if (concept && parameter.type !== undefined && concept.type !== parameter.type)
+            throw new Error(`Moriarty conformance conflict: ${parent}.${resource.name}.${method.name}.${parameter.name} type mismatch`)
+        }
+      }
+    }
   }
 
   query(scope = "root", pattern?: string, limit = 100): MoriartyQueryResult<unknown> {
@@ -152,20 +242,164 @@ export class MoriartyHierarchyRegistry {
   }
 
   man(address: string): MoriartyQueryResult<unknown> {
-    if (address === "root" || address === "")
-      return { ok: true, result: { scope: "root", namespaces: [...this.namespaces.values()] } }
+    if (address === "root" || address === "") {
+      const namespaces = [...this.namespaces.values()].map((namespace) => ({
+        name: namespace.name,
+        purpose: namespace.purpose,
+        instructions: (() => {
+          try {
+            const resolved = toolInstructionCatalog.resolve(namespace.name)
+            return {
+              ...(resolved.entry.description ? { description: resolved.entry.description } : {}),
+              ...(resolved.entry.guidance ? { guidance: resolved.entry.guidance } : {})
+            }
+          } catch {
+            return undefined
+          }
+        })(),
+        operations: namespace.methods
+          .filter((method) => method.name !== "man")
+          .map((method) => ({ name: method.name, purpose: method.purpose }))
+      }))
+      return {
+        ok: true,
+        result: {
+          address: "root",
+          conventions: {
+            syntax: "namespace.resource(selector).method(arguments)",
+            arguments: "Native JSON values",
+            discovery: "Use man() for scoped instructions",
+            grep: "Use regex or literal with resource-addressed grep",
+          },
+          namespaces
+        }
+      }
+    }
     const [namespaceName, methodName] = address.split(".", 2)
     const namespace = this.namespaces.get(namespaceName)
     if (!namespace) return { ok: true, result: { found: false, address } }
-    if (!methodName) return { ok: true, result: { found: true, namespace } }
+    if (!methodName) return {
+      ok: true,
+      result: {
+        address: namespaceName,
+        found: true,
+        purpose: namespace.purpose,
+        instructions: (() => {
+          try {
+            const resolved = toolInstructionCatalog.resolve(namespaceName)
+            return {
+              ...(resolved.entry.description ? { description: resolved.entry.description } : {}),
+              ...(resolved.entry.guidance ? { guidance: resolved.entry.guidance } : {}),
+              ...(resolved.entry.usage ? { usage: resolved.entry.usage } : {}),
+              ...(resolved.entry.examples?.length ? { examples: resolved.entry.examples } : {})
+            }
+          } catch {
+            return undefined
+          }
+        })(),
+        operations: namespace.methods
+          .filter((method) => method.name !== "man")
+          .map((method) => ({
+            name: method.name,
+            purpose: method.purpose,
+            parameters: method.parameters.map((parameter) => ({
+              name: parameter.name,
+              type: parameter.type,
+              required: parameter.optional !== true
+            })),
+            returns: this.resultContracts.get(method.resultType)?.fields ?? []
+          })),
+        usage: namespace.manual
+      }
+    }
+    const addressParts = address.split(".")
+    if (addressParts.length >= 3) {
+      let parent = namespaceName
+      let resource: MoriartyResourceContract | undefined
+      for (const segment of addressParts.slice(1, -1)) {
+        resource = this.resources.get(`${parent}.${segment}`)
+        if (!resource) break
+        parent = `${parent}.${segment}`
+      }
+      const resourceMethodName = addressParts[addressParts.length - 1]
+      const resourceMethod = resource?.methods.find((entry) => entry.name === resourceMethodName)
+      if (resource && resourceMethod) {
+        return {
+          ok: true,
+          result: {
+            address,
+            found: true,
+            purpose: resourceMethod.purpose,
+            parameters: resourceMethod.parameters
+              .filter((parameter) => parameter.name !== "sessionId" && parameter.name !== "executionId")
+              .map((parameter) => ({
+                name: parameter.name,
+                type: parameter.type,
+                required: parameter.optional !== true
+              })),
+            returns: this.resultContracts.get(resourceMethod.resultType)?.fields ?? [],
+            usage: resourceMethod.manual
+          }
+        }
+      }
+    }
     const method = namespace.methods.find((entry) => entry.name === methodName)
-    return { ok: true, result: method ? { found: true, namespace: namespaceName, method } : { found: false, address } }
+    if (!method) return { ok: true, result: { found: false, address } }
+    return {
+      ok: true,
+      result: {
+        address: `${namespaceName}.${methodName}`,
+        found: true,
+        purpose: method.purpose,
+        parameters: method.parameters.map((parameter) => ({
+          name: parameter.name,
+          type: parameter.type,
+          required: parameter.optional !== true
+        })),
+        returns: this.resultContracts.get(method.resultType)?.fields ?? [],
+        usage: method.manual
+      }
+    }
   }
 
-  validate(namespace: string, method: string, args: Record<string, unknown>): { ok: true } | { ok: false; error: { code: string; message: string; field?: string; retryable: boolean } } {
-    const contract = this.namespaces.get(namespace)?.methods.find((entry) => entry.name === method)
+  validate(namespace: string, method: string, args: Record<string, unknown>, address?: string[]): { ok: true } | { ok: false; error: { code: string; message: string; field?: string; retryable: boolean } } {
+    let contract = this.namespaces.get(namespace)?.methods.find((entry) => entry.name === method)
+    if (address && address.length > 1) {
+      let parent = namespace
+      let resource: MoriartyResourceContract | undefined
+      for (const segment of address.slice(1)) {
+        resource = this.resources.get(`${parent}.${segment}`)
+        if (!resource) break
+        parent = `${parent}.${segment}`
+      }
+      contract = resource?.methods.find((entry) => entry.name === method) ?? contract
+    }
     if (!contract) return { ok: false, error: { code: "UNKNOWN_METHOD", message: `Unknown method ${namespace}.${method}`, retryable: false } }
+    if (method === "grep") {
+      const contractUsesRegexOrLiteral = contract.parameters.some((parameter) => parameter.name === "regex") ||
+        contract.parameters.some((parameter) => parameter.name === "literal")
+      if (contractUsesRegexOrLiteral) {
+        const hasRegex = typeof args.regex === "string"
+        const hasLiteral = typeof args.literal === "string"
+        if (hasRegex && hasLiteral)
+          return { ok: false, error: { code: "INVALID_ARGUMENT", message: "grep accepts only one of regex or literal", field: "regex/literal", retryable: true } }
+        if (!hasRegex && !hasLiteral)
+          return { ok: false, error: { code: "MISSING_ARGUMENT", message: "grep requires exactly one of regex or literal", field: "regex/literal", retryable: true } }
+      }
+    }
     const allowed = new Set(contract.parameters.map((parameter) => parameter.name))
+    const namespaceContract = this.namespaces.get(namespace)
+    for (const selector of namespaceContract?.selectors ?? [])
+      allowed.add(selector.parameter)
+    if (address && address.length > 1) {
+      let parent = namespace
+      for (const segment of address.slice(1)) {
+        const resource = this.resources.get(`${parent}.${segment}`)
+        if (resource?.selector) allowed.add(resource.selector.parameter)
+        if (!resource) break
+        parent = `${parent}.${segment}`
+      }
+    }
     for (const field of Object.keys(args))
       if (!allowed.has(field)) return { ok: false, error: { code: "UNKNOWN_ARGUMENT", message: `Unknown argument ${field} for ${namespace}.${method}`, field, retryable: true } }
     for (const parameter of contract.parameters) {
@@ -221,7 +455,7 @@ export class MoriartyHierarchyRegistry {
     return normalized
   }
 
-  private parseBody(body: string, namespace: string, method: string): Record<string, unknown> | undefined {
+  private parseBody(body: string, namespace: string, method: string, methodContract?: MoriartyMethodContract): Record<string, unknown> | undefined {
     const trimmed = body.trim()
     if (!trimmed) return {}
     const normalized = this.normalizeArguments(trimmed)
@@ -231,7 +465,7 @@ export class MoriartyHierarchyRegistry {
         return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined
       }
       const primitive = JSON.parse(normalized) as unknown
-      const contract = this.namespaces.get(namespace)?.methods.find((entry) => entry.name === method)
+      const contract = methodContract ?? this.namespaces.get(namespace)?.methods.find((entry) => entry.name === method)
       const shorthand = contract?.parameters.find((entry) => entry.shorthandIndex === 0)
       if (!shorthand) return { value: primitive }
       return { [shorthand.name]: primitive }
@@ -245,11 +479,116 @@ export class MoriartyHierarchyRegistry {
     return chain?.invocations[0]
   }
 
+  private normalizeSelectorValue(value: string): string {
+    const trimmed = value.trim()
+    if ((trimmed.startsWith("\"") && trimmed.endsWith("\"")) || (trimmed.startsWith("'") && trimmed.endsWith("'")))
+      return trimmed.slice(1, -1)
+    return trimmed
+  }
+
   parseChain(expression: string): MoriartyInvocationChain | undefined {
     const trimmed = expression.trim().replace(/;\s*$/, "")
     const descriptorMatch = /^([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)\.(man|query|grep)\s*\(\s*\)$/.exec(trimmed)
     if (descriptorMatch)
       return { invocations: [], composition: [{ method: descriptorMatch[3] as "query" | "grep" | "man", arguments: { address: `${descriptorMatch[1]}.${descriptorMatch[2]}` } }] }
+    const compositionIndex = trimmed.indexOf(").")
+    if (compositionIndex >= 0) {
+      const first = trimmed.slice(0, compositionIndex + 1)
+      const suffix = trimmed.slice(compositionIndex + 2)
+      const common = /^([A-Za-z_$][\w$]*)\s*\(([^]*)\)$/.exec(suffix)
+      if (common && ["man", "query", "grep"].includes(common[1])) {
+        const chain = this.parseChain(first)
+        if (!chain) return undefined
+        const body = common[2].trim()
+        const args = body ? { pattern: this.parseBody(body, chain.invocations[0]?.namespace ?? "", common[1])?.pattern ?? body.replace(/^['"]|['"]$/g, "") } : {}
+        chain.composition.push({ method: common[1] as "man" | "query" | "grep", arguments: args })
+        return chain
+      }
+    }
+    const callMatch = /^(.+)\.([A-Za-z_$][\w$]*)\s*\(/.exec(trimmed)
+    if (callMatch) {
+      const addressPrefix = callMatch[1]
+      const methodName = callMatch[2]
+      const open = trimmed.lastIndexOf("(")
+      if (open < 0) return undefined
+      let depth = 1
+      let close = -1
+      let quote = ""
+      for (let index = open + 1; index < trimmed.length; index++) {
+        const char = trimmed[index]
+        if (quote) {
+          if (char === "\\") index++
+          else if (char === quote) quote = ""
+          continue
+        }
+        if (char === "\"" || char === "'") quote = char
+        else if (char === "{") depth++
+        else if (char === "}") depth--
+        else if (char === "(") depth++
+        else if (char === ")") { depth--; if (depth === 0) { close = index; break } }
+      }
+      if (close !== trimmed.length - 1) return undefined
+
+      const segments = addressPrefix.split(".")
+      if (!segments.length) return undefined
+      const namespaceSegment = segments.shift()!
+      const namespaceMatch = /^([A-Za-z_$][\w$]*)(?:\(([^)]+)\))?$/.exec(namespaceSegment)
+      if (!namespaceMatch) return undefined
+      const namespaceName = namespaceMatch[1]
+      const namespace = this.namespaces.get(namespaceName)
+      if (!namespace) return undefined
+
+      const args: Record<string, unknown> = {}
+      const selectors: Record<string, string> = {}
+      if (namespaceMatch[2]) {
+        const selector = namespace.selectors?.find((entry) => entry.segment === namespaceMatch[1])
+        if (!selector) return undefined
+        const value = this.normalizeSelectorValue(namespaceMatch[2])
+        args[selector.parameter] = value
+        selectors[selector.parameter] = value
+      }
+
+      const address: string[] = [namespaceName]
+      let parent = namespaceName
+      let resolvedResource: MoriartyResourceContract | undefined
+      for (const segmentText of segments) {
+        const segmentMatch = /^([A-Za-z_$][\w$]*)(?:\(([^)]+)\))?$/.exec(segmentText)
+        if (!segmentMatch) return undefined
+        const segmentName = segmentMatch[1]
+        const resource = this.resources.get(`${parent}.${segmentName}`)
+        if (!resource) return undefined
+        resolvedResource = resource
+        address.push(segmentName)
+        if (segmentMatch[2]) {
+          if (!resource.selector) return undefined
+          const value = this.normalizeSelectorValue(segmentMatch[2])
+          args[resource.selector.parameter] = value
+          selectors[resource.selector.parameter] = value
+        }
+        parent = `${parent}.${segmentName}`
+      }
+
+      const contract = resolvedResource
+        ? resolvedResource.methods.find((entry) => entry.name === methodName)
+        : namespace.methods.find((entry) => entry.name === methodName)
+      if (!contract) return undefined
+      const body = trimmed.slice(open + 1, close).trim()
+      const bodyArgs = this.parseBody(body, namespaceName, methodName, contract)
+      if (!bodyArgs) return undefined
+      Object.assign(args, bodyArgs)
+      return {
+        invocations: [{
+          expression: trimmed,
+          namespace: namespaceName,
+          method: contract.name,
+          arguments: args,
+          address,
+          selectors
+        }],
+        composition: []
+      }
+    }
+
     const invocations: MoriartyInvocation[] = []
     const composition: Array<{ method: "query" | "grep" | "man"; arguments: Record<string, unknown> }> = []
     let cursor = 0
@@ -292,9 +631,11 @@ export class MoriartyHierarchyRegistry {
   }
 
   async invoke(invocation: MoriartyInvocation): Promise<unknown> {
-    const handler = this.methodHandlers.get(`${invocation.namespace}.${invocation.method}`)
+    const receiverAddress = invocation.address?.slice(1).join(".")
+    const handler = (receiverAddress ? this.methodHandlers.get(`${invocation.namespace}.${receiverAddress}.${invocation.method}`) : undefined) ??
+      this.methodHandlers.get(`${invocation.namespace}.${invocation.method}`)
     if (!handler) throw new Error(`Unknown method ${invocation.namespace}.${invocation.method}`)
-    const validation = this.validate(invocation.namespace, invocation.method, invocation.arguments)
+    const validation = this.validate(invocation.namespace, invocation.method, invocation.arguments, invocation.address)
     if (!validation.ok) return { ok: false, error: validation.error }
     return handler(invocation.arguments)
   }
@@ -310,9 +651,11 @@ export class MoriartyHierarchyRegistry {
     }
     let receiver: unknown
     for (const invocation of chain.invocations) {
-      const validation = this.validate(invocation.namespace, invocation.method, invocation.arguments)
+      const validation = this.validate(invocation.namespace, invocation.method, invocation.arguments, invocation.address)
       if (!validation.ok) return { ok: false, error: validation.error }
-      const handler = this.methodHandlers.get(`${invocation.namespace}.${invocation.method}`)
+      const receiverAddress = invocation.address?.slice(1).join(".")
+      const handler = (receiverAddress ? this.methodHandlers.get(`${invocation.namespace}.${receiverAddress}.${invocation.method}`) : undefined) ??
+        this.methodHandlers.get(`${invocation.namespace}.${invocation.method}`)
       if (!handler) return { ok: false, error: { code: "UNKNOWN_METHOD", message: `Unknown method ${invocation.namespace}.${invocation.method}`, retryable: false } }
       receiver = await handler(invocation.arguments)
       // A stage that failed stops the chain, so no dependent stage runs on a failure it cannot see through.
@@ -346,3 +689,9 @@ export class MoriartyHierarchyRegistry {
 
 
 export const moriartyHierarchy = new MoriartyHierarchyRegistry()
+moriartyHierarchy.registerResult({
+  type: "moriarty_manual",
+  fields: ["address", "found", "purpose", "operations", "parameters", "returns", "usage"],
+  operations: ["man"],
+  manual: "Scoped hierarchical usage instructions."
+})

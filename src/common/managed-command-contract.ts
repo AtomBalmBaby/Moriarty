@@ -206,6 +206,9 @@ export interface EngineOutputPage {
     terminal: number
   }
   capturedComplete: import("./types").CaptureCompleteness
+  deliveredComplete?: boolean
+  deliveredBytes?: number
+  availableBytes?: number
 }
 
 export interface ExecutionLifecycleEvent {

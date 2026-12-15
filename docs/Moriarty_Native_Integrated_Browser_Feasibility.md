@@ -1,5 +1,9 @@
 # Moriarty Native Integrated Browser Capability Investigation (Priority 0)
 
+> **Document role:** Historical feasibility investigation and implementation evidence. It does
+> not establish a permanent Browser public hierarchy or tool inventory. Any retained Browser
+> requirements must live in an applicable domain document and the framework reference.
+
 **Status: investigation and feasibility assessment only. No production implementation.**
 Prepared for maintainer review. Design principle: **the best browser session is the one the user has already opened, authenticated and confirmed works.**
 

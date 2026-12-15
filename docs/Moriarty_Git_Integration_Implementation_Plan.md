@@ -5,6 +5,12 @@
 **Branch audited:** `context-management`
 **Audited at:** 2026-11-24
 
+**Authority:** Implementation and migration plan for Git. Domain requirements are authoritative in
+[Moriarty Git Integration Design](Moriarty_Git_Integration_Design.md); public hierarchy,
+vocabulary, discovery and response conventions are authoritative in
+[Moriarty Hierarchical Design](Moriarty_Hierarchical_Design.md), revision 3.3.
+Stage and progress entries below are historical implementation records where complete.
+
 This staged plan begins only after the design in
 `Moriarty_Git_Integration_Design.md` has been reviewed and the in-progress context-management
 work has reached a stable contract checkpoint.
@@ -99,6 +105,22 @@ context branch stages are complete. In particular:
 - Git operation model provenance must use host-derived ToolContext fields;
 - Git operation progress must survive context pruning through the database, not a second context
   message system.
+
+## Reconciliation work for revision 3.3
+
+Before implementation routing changes, reconcile the existing Git domain work with the framework:
+
+1. Add public, registered repository/resource receivers for the existing Git operations; do not
+   expose implementation versions or add a second model-visible identity.
+2. Implement the approved merge lifecycle receiver: `git.merge()`, `git.merge.continue()`,
+   `git.merge.abort()` and `git.merge.status()`. Preserve
+   native merge, continue and abort behavior from the Git design and all documented merge cases.
+3. Replace documentation-oriented discovery or manual examples with `git.man()` and resource
+   `grep()` in any remaining active plan text. Historical flat examples remain evidence only.
+4. Add framework conformance and live dispatch to change-relevant acceptance reruns. Prior Git
+   runtime observations remain historical until rerun against the new route.
+5. Record the exact public spelling only after the migration plan resolves the receiver and
+   resource ambiguity; do not infer it from an illustrative expression.
 
 ### 0.4 Development database safety gate
 

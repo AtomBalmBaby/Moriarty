@@ -5,17 +5,163 @@ import * as path from "node:path"
 import { test } from "node:test"
 
 import { execFileSync } from "node:child_process"
-import { MoriartyHierarchyRegistry } from "../../extension/hierarchical/registry"
+import { MoriartyHierarchyRegistry, moriartyHierarchy } from "../../extension/hierarchical/registry"
 import { registerUniversalParameterVocabulary } from "../../extension/hierarchical/vocabulary"
 import type { InferenceClient } from "../../extension/inference"
 import { withTools } from "../../extension/tools/loop"
 import { toolDefinition, toolInstructions } from "../../extension/tools/protocol"
 import { toolInstructionCatalog } from "../../extension/tools/tool-instructions"
 import { hierarchicalToolsEnabled, HIERARCHICAL_TOOLS_SETTING, type RootSettingsReader, workspaceTools } from "../../extension/tools/workspace"
+import { bashTool, registerBashHierarchy } from "../../extension/bash/tool"
+import { ExecutionRegistry } from "../../extension/command/execution-registry"
 
 const scratch = (prefix: string) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 
 const git = (cwd: string, args: string[]) => execFileSync("git", ["-c", "user.name=Moriarty Test", "-c", "user.email=moriarty@example.invalid", ...args], { cwd, encoding: "utf8" })
+
+test("Bash model-facing execution output contains text and signed positions", async () => {
+ const executionId = "execution-text" as never
+ const page = {
+   executionId,
+   state: "exited",
+   chunks: [
+     { executionId, sessionId: "session-1", stream: "stdout", sequence: 0, byteOffset: 0, byteLength: 15, bytes: Buffer.from("α界 moriarty\n"), text: "α界 moriarty\n", receivedAt: "2026-12-15T00:00:00.000Z" }
+   ],
+   nextCursor: { stdout: 15, stderr: 0, terminal: 0 },
+   capturedComplete: "complete",
+   deliveredComplete: true,
+   deliveredBytes: 15,
+   availableBytes: 15
+ }
+ const engine = {
+   start: async () => ({
+     executionId,
+     invocationId: "inv-1",
+     sessionId: "session-1",
+     scope: { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [scratch("bash-text-")] },
+     command: "ls",
+     cwd: "/tmp",
+     state: "exited",
+     exitCode: 0,
+     captureMode: "pipes",
+     capturedComplete: "complete",
+     capturedBytes: { stdout: 15, stderr: 0, terminal: 0 }
+   }),
+   readOutputPosition: async (_executionId: never, stream: "stdout" | "stderr" | "terminal") => ({
+     executionId,
+     state: "exited",
+     stream,
+     text: stream === "stdout" ? "α界 moriarty\n" : "",
+     bytesRead: stream === "stdout" ? 15 : 0,
+     position: stream === "stdout" ? 15 : 0,
+     captureComplete: "complete",
+     deliveredComplete: true,
+     availableBytes: stream === "stdout" ? 15 : 0
+   }),
+   searchOutput: async () => ({
+      executionId,
+      state: "exited",
+      matches: [
+        { stream: "stdout", byteOffset: 6, byteLength: 8, text: "moriarty-one", line: 1 },
+        { stream: "stdout", byteOffset: 15, byteLength: 8, text: "moriarty-two", line: 2 }
+      ],
+      matchCount: 2,
+      deliveredComplete: true,
+      hasMore: false
+   })
+ } as never
+ const root = scratch("bash-text-tool-")
+ const tool = bashTool({
+   engine,
+   config: {} as never,
+   scope: () => ({ projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [root] }),
+   authorization: () => ({}) as never
+ })
+ const result = await tool.run({ expression: 'bash.run({"command":"ls","cwd":"/tmp"})' })
+ assert.match(result.output, /α界 moriarty/)
+ assert.doesNotMatch(result.output, /"bytes"|"type":"Buffer"|[[]0,/)
+ const payload = JSON.parse(result.output)
+ assert.strictEqual(payload.result.position.stdout, 15)
+ assert.strictEqual(payload.result.captureComplete, "complete")
+ assert.strictEqual(payload.result.deliveryComplete, true)
+  const search = await tool.run({ expression: `bash.execution("${executionId}").output.grep({"literal":"moriarty"})` })
+  const searchPayload = JSON.parse(search.output)
+  assert.deepStrictEqual(searchPayload.result, ["moriarty-one", "moriarty-two"])
+  assert.doesNotMatch(search.output, /matchCount|hasMore|line/)
+})
+
+test("seek, tell and read use signed byte positions with independent reader positions", () => {
+  const registry = new ExecutionRegistry()
+  const executionId = "execution-position" as never
+  registry.accept({
+    executionId,
+    invocationId: "inv-position",
+    sessionId: "session-position",
+    scope: { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: ["/tmp"] },
+    command: "printf",
+    cwd: "/tmp",
+    state: "exited",
+    captureMode: "pipes",
+    capturedComplete: "complete",
+    capturedBytes: { stdout: 12, stderr: 0, terminal: 0 }
+  } as never)
+  const bytes = Buffer.from("abc\ndefghi\n")
+  registry.appendChunk({ executionId, sessionId: "session-position" as never, stream: "stdout", sequence: 0, byteOffset: 0, byteLength: bytes.length, bytes, text: bytes.toString("utf8"), receivedAt: "2026-12-15T00:00:00.000Z" })
+
+  assert.strictEqual(registry.seek(executionId, "stdout", 4, "SEEK_SET", "reader-a"), 4, "SEEK_SET")
+  assert.strictEqual(registry.tell(executionId, "stdout", "reader-a"), 4, "tell after SEEK_SET")
+  const read = registry.readPosition(executionId, "stdout", 3, "reader-a")
+  assert.strictEqual(read.text, "def")
+  assert.strictEqual(read.bytesRead, 3, "read byte count")
+  assert.strictEqual(typeof read.position, "number")
+  assert.strictEqual(typeof registry.tell(executionId, "stdout", "reader-a"), "number")
+  assert.strictEqual(registry.seek(executionId, "stdout", 2, "SEEK_SET", "reader-b"), 2, "independent reader seek")
+  assert.strictEqual(registry.tell(executionId, "stdout", "reader-b"), 2)
+})
+
+test("grep returns complete lines once with absolute line numbers across chunks", () => {
+ const registry = new ExecutionRegistry()
+ const executionId = "execution-grep" as never
+ registry.accept({
+   executionId,
+   invocationId: "inv-grep",
+   sessionId: "session-grep",
+   scope: { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: ["/tmp"] },
+   command: "ls",
+   cwd: "/tmp",
+   state: "exited",
+   captureMode: "pipes",
+   capturedComplete: "complete",
+   capturedBytes: { stdout: 44, stderr: 0, terminal: 0 }
+ } as never)
+ const chunkA = Buffer.from("other\nmori")
+ const chunkB = Buffer.from("arty-one moriarty-two\nplain")
+ registry.appendChunk({ executionId, sessionId: "session-grep" as never, stream: "stdout", sequence: 0, byteOffset: 0, byteLength: chunkA.length, bytes: chunkA, text: chunkA.toString("utf8"), receivedAt: "2026-12-15T00:00:00.000Z" })
+ registry.appendChunk({ executionId, sessionId: "session-grep" as never, stream: "stdout", sequence: 1, byteOffset: chunkA.length, byteLength: chunkB.length, bytes: chunkB, text: chunkB.toString("utf8"), receivedAt: "2026-12-15T00:00:01.000Z" })
+ const result = registry.searchOutput(executionId, "moriarty", "literal", "stdout", 100)
+ assert.deepStrictEqual(result.matches.map((match) => ({ line: match.line, text: match.text })), [
+   { line: 2, text: "moriarty-one moriarty-two" }
+ ])
+ assert.strictEqual(result.deliveredComplete, true)
+ assert.strictEqual(result.hasMore, false)
+})
+
+test("man returns concise effective instructions without registry internals", () => {
+ const root = scratch("moriarty-man-")
+ fs.writeFileSync(path.join(root, "a.txt"), "hello\n")
+ git(root, ["init", "-q"])
+ workspaceTools(root, [], { git: true, hierarchicalToolsEnabled: true })
+ const rootMan = moriartyHierarchy.man("root")
+ const rootResult = rootMan.result as { conventions: unknown; namespaces: unknown[] }
+ assert.ok(rootResult.conventions)
+ assert.ok(Array.isArray(rootResult.namespaces))
+ const bashMan = moriartyHierarchy.man("bash")
+ const text = JSON.stringify(bashMan.result)
+ assert.doesNotMatch(text, /hierarchical_manual|hierarchical_discovery/)
+ assert.doesNotMatch(text, /shorthandIndex|resultType|parent/)
+ assert.match(text, /expression/)
+ assert.match(text, /bash\.run|bash\.status|bash\.output/)
+})
 
 test("Moriarty hierarchy registers namespaces, validates vocabulary, and exposes discovery", () => {
   const registry = new MoriartyHierarchyRegistry()
@@ -33,6 +179,91 @@ test("Moriarty hierarchy registers namespaces, validates vocabulary, and exposes
   assert.strictEqual(registry.parseExpression('example.grep("text")')?.arguments.pattern, "text")
   assert.strictEqual(registry.man("example").ok, true)
   assert.strictEqual(registry.grep("example", "search").ok, true)
+})
+
+test("Bash provider contract advertises only the hierarchical expression field", () => {
+  const root = scratch("moriarty-bash-provider-")
+  const scope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [root] }
+  const engine = {
+    start: async () => { throw new Error("not used") },
+    status: async () => { throw new Error("not used") },
+    wait: async () => { throw new Error("not used") },
+    cancel: async () => { throw new Error("not used") },
+    readOutputBytes: async () => { throw new Error("not used") },
+    searchOutput: async () => { throw new Error("not used") },
+    sessions: { list: async () => [], create: async () => { throw new Error("not used") }, close: async () => undefined, get: async () => undefined }
+  } as never
+  const tool = workspaceTools(root, [], {
+    managedCommands: {
+      engine,
+      config: {} as never,
+      scope: () => scope as never,
+      authorization: () => ({}) as never
+    }
+  }).tools.find((entry) => entry.name === "bash")
+  assert.ok(tool)
+  const definition = toolDefinition(tool!)
+  const schema = definition.parameters as { required?: string[]; properties: Record<string, unknown>; additionalProperties?: boolean }
+  assert.deepStrictEqual(schema.required, ["expression"])
+  assert.deepStrictEqual(Object.keys(schema.properties), ["expression"])
+  assert.strictEqual(schema.additionalProperties, false)
+})
+
+test("production registry conformance gate validates repeated construction and public identities", async () => {
+  const root = scratch("moriarty-hierarchy-gate-")
+  fs.writeFileSync(path.join(root, "a.txt"), "hello\n")
+  git(root, ["init", "-q"])
+  registerBashHierarchy({
+    engine: {} as never,
+    config: {} as never,
+    scope: () => ({ workspaceRoots: [root] } as never),
+    authorization: () => ({} as never)
+  })
+  for (let repetition = 0; repetition < 2; repetition++) {
+    const tools = workspaceTools(root, [], { git: true, hierarchicalToolsEnabled: true }).tools
+    const gitTool = tools.find((tool) => tool.name === "git")
+    assert.ok(gitTool)
+    assert.strictEqual(gitTool!.name, "git")
+    const definition = toolDefinition(gitTool!)
+    assert.strictEqual(definition.name, "git")
+    assert.ok(!JSON.stringify(definition).includes("git_v2"))
+    assert.ok(!JSON.stringify(definition).includes("git_legacy"))
+    if (repetition === 0)
+      await gitTool!.run({ expression: "git.man()" })
+  }
+  assert.doesNotThrow(() => moriartyHierarchy.validateConformance())
+})
+
+test("hierarchical addresses resolve approved Bash resource forms and Git merge lifecycle", async () => {
+  const registry = moriartyHierarchy
+  const root = scratch("moriarty-hierarchy-addresses-")
+  fs.writeFileSync(path.join(root, "a.txt"), "hello\n")
+  git(root, ["init", "-q"])
+  const gitTool = workspaceTools(root, [], { git: true, hierarchicalToolsEnabled: true }).tools.find((tool) => tool.name === "git")
+  await gitTool!.run({ expression: "git.man()" })
+  registerBashHierarchy({
+    engine: {} as never,
+    config: {} as never,
+    scope: () => ({ workspaceRoots: [root] } as never),
+    authorization: () => ({} as never)
+  })
+  const nested = registry.parseChain('bash(sessionId).executions(executionId).output.grep({"regex":"error","limit":100})')
+  assert.ok(nested)
+  assert.strictEqual(nested!.invocations[0].namespace, "bash")
+  assert.strictEqual(nested!.invocations[0].method, "grep")
+  assert.deepStrictEqual(nested!.invocations[0].arguments, {
+    regex: "error",
+    limit: 100,
+    sessionId: "sessionId",
+    executionId: "executionId"
+  })
+  const directExecution = registry.parseChain('bash.execution(executionId).output.grep({"literal":"needle","limit":100})')
+  assert.ok(directExecution)
+  assert.strictEqual(directExecution!.invocations[0].selectors?.executionId, "executionId")
+  assert.strictEqual(directExecution!.invocations[0].arguments.literal, "needle")
+  for (const expression of ["git.merge.continue()", "git.merge.abort()", "git.merge.status()"]) {
+    assert.ok(registry.parseChain(expression), `${expression} resolves`)
+  }
 })
 
 test("hierarchical setting selects Git V2 without changing public tool identity", () => {
@@ -94,9 +325,9 @@ test("synthetic namespace registers, invokes, documents, and composes through ge
     manual: "synthetic.read({\"path\":\"a.txt\"}).grep(\"needle\")",
     methods: [
       { name: "read", purpose: "Read synthetic text", parameters: [{ name: "path", type: "string", optional: false }], resultType: "synthetic_text", manual: "synthetic.read({\"path\":\"a.txt\"})" },
-      { name: "grep", purpose: "Search namespace contracts", parameters: [{ name: "pattern", type: "string", optional: false, shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "synthetic.grep(\"read\")" },
-      { name: "query", purpose: "Discover synthetic contracts", parameters: [{ name: "pattern", type: "string", optional: true, shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "synthetic.query()" },
-      { name: "man", purpose: "Read synthetic manuals", parameters: [{ name: "address", type: "string", optional: true, shorthandIndex: 0 }], resultType: "hierarchical_manual", manual: "synthetic.man()" }
+      { name: "grep", purpose: "Search namespace contracts", parameters: [{ name: "pattern", type: "string", optional: false, shorthandIndex: 0 }], resultType: "moriarty_manual", manual: "synthetic.grep(\"read\")" },
+      { name: "query", purpose: "Discover synthetic contracts", parameters: [{ name: "pattern", type: "string", optional: true, shorthandIndex: 0 }], resultType: "moriarty_manual", manual: "synthetic.query()" },
+      { name: "man", purpose: "Read synthetic usage instructions", parameters: [{ name: "address", type: "string", optional: true, shorthandIndex: 0 }], resultType: "moriarty_manual", manual: "synthetic.man()" }
     ]
   }, {
     read: async (args) => ({ ok: true, resultType: "synthetic_text", result: { text: `needle at ${args.path}` } }),
@@ -132,8 +363,8 @@ test("hierarchical Git expression uses generic parsing and structured discovery"
   git(root, ["init", "-q"])
   const tool = workspaceTools(root, [], { git: true, hierarchicalToolsEnabled: true }).tools.find((entry) => entry.name === "git")!
   const status = await tool.run({ expression: "git.status()" })
-  assert.strictEqual(JSON.parse(status.output).ok, true)
-  const discovery = await tool.run({ expression: 'git.grep("commit")' })
+  assert.strictEqual(JSON.parse(status.output).ok, true, status.output)
+  const discovery = await tool.run({ expression: "git.man()" })
   assert.strictEqual(JSON.parse(discovery.output).ok, true)
   const manual = await tool.run({ expression: "git.commit.man()" })
   assert.strictEqual(JSON.parse(manual.output).ok, true)
@@ -154,6 +385,61 @@ test("the universal parameter vocabulary keeps one canonical meaning per concept
   assert.throws(() => registry.registerParameter({ name: "path", type: "string", description: "A file path" }), /conflict/)
   // The same canonical registration is idempotent across registrations.
   registerUniversalParameterVocabulary(registry)
+})
+
+test("deliberately equivalent parameter and result conflicts are rejected", () => {
+  const registry = new MoriartyHierarchyRegistry()
+  registry.registerParameter({ name: "limit", type: "integer", description: "Maximum returned elements" })
+  assert.throws(
+    () => registry.registerParameter({ name: "limit", type: "integer", description: "Maximum returned bytes" }),
+    /vocabulary conflict/
+  )
+  registry.registerResult({ type: "conflict_result", fields: ["value"], operations: ["man"], manual: "One result." })
+  assert.throws(
+    () => registry.registerResult({ type: "conflict_result", fields: ["value", "extra"], operations: ["man"], manual: "One result." }),
+    /result contract conflict/
+  )
+})
+
+test("limit is canonical across Bash and Browser namespaces", () => {
+  const registry = new MoriartyHierarchyRegistry()
+  registerUniversalParameterVocabulary(registry)
+  assert.strictEqual(registry.getParameter("limit")?.type, "integer")
+  assert.throws(
+    () => registry.registerParameter({ name: "limit", type: "string", description: "Maximum result count" }),
+    /vocabulary conflict/
+  )
+  assert.throws(
+    () => registry.registerParameter({ name: "limit", type: "integer", description: "A different limit concept" }),
+    /vocabulary conflict/
+  )
+})
+
+test("grep modes use canonical mutually exclusive contracts", () => {
+  const registry = new MoriartyHierarchyRegistry()
+  registry.registerParameter({ name: "regex", type: "string", description: "A regular-expression search mode." })
+  registry.registerParameter({ name: "literal", type: "string", description: "A literal search mode." })
+  registry.registerParameter({ name: "limit", type: "integer", description: "Maximum returned matches." })
+  registry.registerNamespace({
+    name: "search",
+    purpose: "Test resource search",
+    manual: "search.output.grep()",
+    methods: [{
+      name: "grep",
+      purpose: "Search an addressed resource",
+      parameters: [
+        { name: "regex", optional: true, type: "string" },
+        { name: "literal", optional: true, type: "string" },
+        { name: "limit", optional: true, type: "integer" }
+      ],
+      resultType: "search_result",
+      manual: "Use exactly one of regex or literal."
+    }]
+  }, { grep: async () => ({ ok: true, resultType: "search_result", result: { matches: [] } }) })
+
+  assert.strictEqual(registry.validate("search", "grep", { regex: "error", limit: 100 }).ok, true)
+  assert.strictEqual(registry.validate("search", "grep", { literal: "needle", limit: 100 }).ok, true)
+  assert.strictEqual(registry.validate("search", "grep", { regex: "error", literal: "needle" }).ok, false)
 })
 
 test("hierarchical Git parameter contracts validate native JSON values and reject aliases", async () => {
@@ -192,14 +478,14 @@ test("the delivered provider contract advertises hierarchical git when the setti
   // What the tool loop does before a provider sees the tool (its constructor).
   const delivered = { ...tool, ...toolInstructionCatalog.applyToTool(tool) }
   assert.match(delivered.description, /hierarchical expressions/, "the hierarchical description survives instruction application")
-  assert.match(delivered.guidance ?? "", /git\.query\(\)/, "the hierarchical guidance survives instruction application")
+  assert.match(delivered.guidance ?? "", /git\.man\(\)/, "the hierarchical guidance survives instruction application")
   const definition = toolDefinition(delivered)
   assert.ok(!JSON.stringify(definition).includes("Run useful repository-inspection commands"), "the legacy description is not delivered")
   const schema = definition.parameters as { properties: Record<string, Record<string, unknown>> }
   assert.ok(schema.properties.expression, "the hierarchical expression property is advertised")
   assert.strictEqual(schema.properties.args.description, "Optional structured read-only Git argument array.", "the args property keeps its hierarchical description")
   const section = toolInstructions([delivered])
-  assert.ok(section.includes("git.query()"), "the hierarchical guidance reaches the system prompt")
+  assert.ok(section.includes("git.man()"), "the hierarchical guidance reaches the system prompt")
   assert.ok(!section.includes("Use git args for direct read-only commands"), "the legacy guidance is not in the system prompt")
 })
 

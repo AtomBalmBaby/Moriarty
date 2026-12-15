@@ -313,7 +313,7 @@ export class CommandPolicy
           scope: request.scope, command: request.command,
           disposition: "soft_refuse", executed: false, confidence: "medium",
           reason: `${refusing.map((pattern) => `${pattern.id}: ${pattern.detail}`).join("; ")}. Nothing ran and nothing changed.${background ? " Use the managed background mode, which returns an execution ID that can be polled, read and cancelled." : ""}`,
-          ...(background ? { suggestedTool: "run_command", suggestedArgs: { command: request.command, mode: "background" } } : {}),
+          ...(background ? { suggestedTool: "bash", suggestedArgs: { expression: `bash.run({"command":${JSON.stringify(request.command)},"mode":"background"})` } } : {}),
           patterns, advisories
         }
       }

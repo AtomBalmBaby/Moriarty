@@ -14,6 +14,7 @@ import { InferenceError } from "../errors"
 import {
   ChatChunk,
   ChatRequest,
+  ChatToolDefinition,
   CopilotModelBilling,
   FimChunk,
   InferenceCapability,
@@ -31,6 +32,15 @@ import {
 } from "./copilot-sdk-reconnect"
 import { CopilotSdkResidentToolTracker } from "./copilot-sdk-resident"
 import { CopilotSdkEventDeduper, CopilotSdkTextAggregator } from "./copilot-sdk-stream"
+
+export const copilotSdkToolConfig = (tool: ChatToolDefinition): Record<string, unknown> =>
+  ({
+    description: tool.description,
+    parameters: tool.parameters,
+    defer: "never",
+    exposure: "automatic",
+    ...(tool.name === "bash" ? { overridesBuiltInTool: true } : {})
+  })
 
 const finite = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined
@@ -571,12 +581,7 @@ export class CopilotSdkInferenceProvider implements InferenceProvider
 
       const sdk = this.loadSdk()
       const tools = (request.tools || []).map((tool) =>
-        sdk.defineTool(tool.name, {
-          description: tool.description,
-          parameters: tool.parameters,
-          defer: "never",
-          exposure: "automatic"
-        })
+        sdk.defineTool(tool.name, copilotSdkToolConfig(tool))
       )
 
       pruneSessionSlots()

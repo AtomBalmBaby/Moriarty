@@ -1,5 +1,8 @@
 # Moriarty Native Integrated Browser: Background Rendering Feasibility (Stage 4 investigation)
 
+> **Document role:** Historical feasibility investigation. It does not establish a permanent
+> Browser public contract or domain specification.
+
 **Status: investigation only. Nothing here is implemented.** The initial adapter deliberately
 does not use any of these capabilities; this document records what is known, what is
 unproven, and how the architecture already permits each to be added later without rework.

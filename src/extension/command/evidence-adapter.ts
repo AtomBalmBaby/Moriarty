@@ -173,7 +173,7 @@ export class CommandEvidenceAdapter implements EvidenceAdapter
 {
     this.writer = options.writer
     this.storeScope = options.storeScope ?? ((scope) => ({ projectId: scope.projectId }))
-    this.toolName = options.toolName ?? "run_command"
+    this.toolName = options.toolName ?? "bash"
     this.maxCaptureBytes = options.maxCaptureBytes ?? Number.MAX_SAFE_INTEGER
     this.now = options.now ?? (() => new Date().toISOString())
   }

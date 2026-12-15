@@ -1,5 +1,9 @@
 # Moriarty Native Browser Calibration — Design and Implementation Plan
 
+**Authority:** Browser calibration implementation plan. Public hierarchy, parameter
+vocabulary, discovery and response conventions are governed by
+[Moriarty Hierarchical Design](Moriarty_Hierarchical_Design.md), revision 3.3.
+
 **Audience:** any coding agent (Moriarty or a successor model) working in fresh conversations, one stage at a time.
 **Working-tree rule:** establish the current repository root and branch before every stage; run all development, Git, build and test operations in that working tree. Do not assume a checkout path or branch from this plan.
 **Repository:** the current working tree · **Branch at planning time:** `feature/native-integrated-browser-investigation` · **HEAD at planning time:** `22ac57b4`.

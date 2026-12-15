@@ -841,7 +841,7 @@ test("force, amend, rebase and reset are refused by native git, and the shell pa
     // The legacy read-only contract is unchanged, and it still names the shell path as outside native git.
     const throughArgs = await tools.run({ name: "git", args: { args: "commit -m x" } })
     assert.ok(throughArgs.failed, "a mutating subcommand is still refused on the legacy path")
-    assert.match(throughArgs.output, /run_command/, "the refusal says where a shell git runs, without claiming to control it")
+    assert.match(throughArgs.output, /bash/, "the refusal says where a shell git runs, without claiming to control it")
     noDatabase(home)
   })
   fs.rmSync(home, { recursive: true, force: true })

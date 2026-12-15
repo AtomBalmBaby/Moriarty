@@ -1,5 +1,11 @@
 # Moriarty Native Git Tool Reliability Acceptance Matrix
 
+**Authority:** Acceptance obligations for the Git domain. Required behavior is normative in
+[Moriarty Git Integration Design](Moriarty_Git_Integration_Design.md); public hierarchy,
+vocabulary and response requirements are normative in
+[Moriarty Hierarchical Design](Moriarty_Hierarchical_Design.md), revision 3.3.
+Entries below preserve prior runtime evidence and distinguish it from migration reruns.
+
 | Requirement | Evidence | Status |
 |---|---|---|
 | `git remote -v` executes | Actual scratch-repository dispatch test; exact remote output asserted | Implemented and verified |

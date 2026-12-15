@@ -2,11 +2,15 @@
  * Bootstrap startup consumption: once the conversation and provider infrastructure is
  * ready, the pending one-shot continuation is restored and resumed.
  *
- * Order matters: the pending flag is read and persistently cleared before any provider
- * inference starts, so a later reload never replays the same continuation. The
- * originating conversation, its completed tool results, context-management state and
- * outstanding assignment are preserved by the existing conversation machinery; the
- * continuation message is delivered as an internal continuation instruction.
+ * The flag is persistently cleared immediately before inference starts, so a later reload
+ * never replays the same continuation. Startup readiness is checked before that clear:
+ * while the originating conversation cannot yet be restored, nothing is cleared, so the
+ * armed continuation stays and a later attempt resumes it. A conversation that never
+ * becomes restorable is cleared once the attempt budget runs out and reported, never
+ * retried silently. The originating conversation, its completed tool results,
+ * context-management state and outstanding assignment are preserved by the existing
+ * conversation machinery; the continuation message is delivered as an internal
+ * continuation instruction.
  */
 import { USER } from "../../common/constants"
 import { logger } from "../../common/logger"
@@ -19,30 +23,48 @@ export const continuationMessages = (conversation: Conversation, message: string
   { role: USER, prompt: message } as ChatCompletionMessage
 ]
 
+/** Startup backoff for an armed continuation whose conversation is not restorable yet. */
+export const BOOTSTRAP_CONTINUATION_RETRY_DELAYS_MS = [250, 1000, 2500, 5000, 10000] as const
+
+/** The delay before the next startup attempt, or undefined once the attempt budget is exhausted. */
+export const bootstrapContinuationRetryDelay = (attempt: number): number | undefined =>
+  attempt < BOOTSTRAP_CONTINUATION_RETRY_DELAYS_MS.length ? BOOTSTRAP_CONTINUATION_RETRY_DELAYS_MS[attempt] : undefined
+
+/** Nothing was armed, the conversation resumed, or the conversation is not restorable yet. */
+export type BootstrapConsumptionStatus = "none" | "resumed" | "deferred"
+
+export interface BootstrapConsumption {
+  status: BootstrapConsumptionStatus
+  record?: BootstrapPendingRecord
+}
+
 export interface BootstrapContinuationDeps {
-  /** Reads the pending record and persistently clears it, before any inference starts. */
+  /** Reads the pending record without clearing it, so startup readiness is checked first. */
+  peek: () => BootstrapPendingRecord | undefined
+  /** Persistently clears the pending record, before any inference starts. */
   take: () => Promise<BootstrapPendingRecord | undefined>
-  /** Restores the originating conversation for the record, or nothing when it is gone. */
+  /** Restores the originating conversation, or nothing while it is not available. */
   restore: (record: BootstrapPendingRecord) => Conversation | undefined
   /** Resumes the conversation through the established continuation machinery. */
   resume: (record: BootstrapPendingRecord, conversation: Conversation, message: string) => void
 }
 
 /**
- * Consumes the pending continuation once: clears the flag, restores the conversation,
- * and resumes it with the stored message or the default. Returns the consumed record,
- * or nothing when none was pending.
+ * Consumes the pending continuation once: the conversation is restored first, the flag is
+ * persistently cleared immediately before inference starts, and the conversation resumes
+ * with the stored message or the default. A conversation that cannot be restored leaves the
+ * flag armed and reports "deferred", so a later startup attempt can resume it.
  */
-export const consumeBootstrapContinuation = async (deps: BootstrapContinuationDeps): Promise<BootstrapPendingRecord | undefined> => {
-  const pending = await deps.take()
-  if (!pending) return undefined
+export const consumeBootstrapContinuation = async (deps: BootstrapContinuationDeps): Promise<BootstrapConsumption> => {
+  const pending = deps.peek()
+  if (!pending) return { status: "none" }
   const conversation = deps.restore(pending)
-  if (!conversation) {
-    // The flag was already cleared; a missing conversation is reported, never retried.
-    logger.warn(`[Bootstrap] the pending continuation for conversation ${pending.conversationId} could not be restored; the flag was consumed`)
-    return pending
-  }
+  // Not restorable yet: nothing is cleared, so the continuation stays armed for the next attempt.
+  if (!conversation) return { status: "deferred", record: pending }
+  const taken = await deps.take()
+  // Another consumer may have taken it meanwhile: the continuation is never resumed twice.
+  if (!taken) return { status: "none" }
   deps.resume(pending, conversation, pending.message ?? DEFAULT_CONTINUATION_MESSAGE)
   logger.info(`[Bootstrap] resumed conversation ${pending.conversationId} after reload`)
-  return pending
+  return { status: "resumed", record: taken }
 }

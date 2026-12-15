@@ -18,15 +18,16 @@
  * separate operations: arming never reloads, and reloading works with nothing armed.
  */
 import { logger } from "../../common/logger"
+import { hierarchicalToolActivity } from "../../common/tool-activity"
 import { moriartyHierarchy } from "../hierarchical/registry"
 import { registerUniversalParameterVocabulary } from "../hierarchical/vocabulary"
 import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
 import type { Tool, ToolContext, ToolResult } from "../tools/workspace"
 import { DEFAULT_CONTINUATION_MESSAGE, type BootstrapService } from "./service"
 
-const jsonError = (code: string, message: string, recovery: string, hostCode: ToolErrorCode = "application_failed"): ToolResult => ({
+const jsonError = (code: string, message: string, recovery: string, hostCode: ToolErrorCode = "application_failed", expression?: string): ToolResult => ({
   output: JSON.stringify({ ok: false, error: { code, message, recovery, executed: false } }),
-  summary: `bootstrap · ${message}`,
+  summary: expression ? `${hierarchicalToolActivity("bootstrap", expression)} · ${code} · ${message}` : `bootstrap · ${message}`,
   failed: true,
   error: { code: hostCode, message, executed: false, recovery }
 })
@@ -62,15 +63,14 @@ const registerBootstrapHierarchy = (service: BootstrapService, options: Bootstra
   vocabulary.registerNamespace({
     name: "bootstrap",
     purpose: "Extension lifecycle for this editor instance: install local VSIX packages, arm a one-shot continuation of the originating conversation across a reload, reload the window, and compare the running and installed Moriarty extension hashes.",
-    manual: "Use bootstrap.install(), bootstrap.enable(), bootstrap.disable(), bootstrap.reload(), bootstrap.query(), and the discovery methods grep and man. Installation, arming and reloading are separate operations: arming never reloads, and reloading works with nothing armed.",
+    manual: "Use bootstrap.install(), bootstrap.enable(), bootstrap.disable(), bootstrap.reload(), bootstrap.query(), and bootstrap.man(). Installation, arming and reloading are separate operations.",
     methods: [
       { name: "install", purpose: "Install a local VSIX package through the host editor's native extension installer.", parameters: [{ name: "pathname", optional: false, type: "string", shorthandIndex: 0 }], resultType: "bootstrap_install", manual: "bootstrap.install({\"pathname\":\"/home/user/moriarty-bootstrap.vsix\"}) installs any valid VSIX into this editor instance's extension environment, including a package with the same version number as an already installed extension. The installation targets the current instance's profile and extension-directory isolation. The operator opt-in authorizes it; there is no per-operation prompt. Installation and reload are separate operations. bootstrap.install(\"/home/user/moriarty-bootstrap.vsix\") names the package directly." },
       { name: "enable", purpose: "Arm a persistent one-shot continuation of the originating conversation across the next editor reload.", parameters: [{ name: "message", optional: true, type: "string" }], resultType: "bootstrap_continuation", manual: "bootstrap.enable({\"message\":\"Continue runtime verification.\"}) persists the conversation and operation identity, the pending flag and the message in the instance's persistent storage, surviving host termination, reload and extension replacement. The message is optional; the default is \"We're back.\" Enabling does not itself initiate a reload." },
       { name: "disable", purpose: "Clear the pending one-shot continuation.", parameters: [], resultType: "bootstrap_continuation", manual: "bootstrap.disable() clears the pending flag independently of the setting that controls Bootstrap availability." },
       { name: "reload", purpose: "Invoke the host editor's native Developer: Reload Window operation.", parameters: [], resultType: "bootstrap_reload", manual: "bootstrap.reload() records this operation and schedules the reload after its result is delivered; the conversation stays available for continuation. It works whether or not a continuation is armed. The operator opt-in authorizes it; there is no per-operation prompt." },
       { name: "query", purpose: "Report the running and installed Moriarty extension hashes and the pending continuation.", parameters: [], resultType: "bootstrap_status", manual: "bootstrap.query() reports runningHash (computed at activation, unchanged until the extension activates again), installedHash (the extension the host currently installs, including a replacement in a different directory), matches, pending, and the pending message when present. No per-operation approval is required for any Bootstrap operation." },
-      { name: "grep", purpose: "Search bootstrap contracts.", parameters: [{ name: "pattern", optional: false, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "Searches names and manuals. bootstrap.grep(\"reload\")." },
-      { name: "man", purpose: "Retrieve a bootstrap contract manual.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_manual", manual: "Use bootstrap.man() or bootstrap.install.man()." }
+      { name: "man", purpose: "Retrieve scoped Bootstrap usage instructions.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "moriarty_manual", manual: "Use bootstrap.man() or bootstrap.install.man()." }
     ]
   }, {
     install: async (args) => {
@@ -100,15 +100,12 @@ const registerBootstrapHierarchy = (service: BootstrapService, options: Bootstra
       return { ok: true, resultType: "bootstrap_reload", result: { reloadScheduled: true, pending } }
     },
     query: async () => ({ ok: true, resultType: "bootstrap_status", result: await service.status() }),
-    grep: async (args) => moriartyHierarchy.grep("bootstrap", typeof args.pattern === "string" ? args.pattern : ""),
     man: async (args) => moriartyHierarchy.man(typeof args.address === "string" ? args.address : "bootstrap")
   })
   vocabulary.registerResult({ type: "bootstrap_install", fields: ["installed", "pathname"], operations: ["query", "grep", "man"], manual: "One installed VSIX package, named by the pathname installed." })
   vocabulary.registerResult({ type: "bootstrap_continuation", fields: ["armed", "conversationId", "message", "pending"], operations: ["query", "grep", "man"], manual: "The state of the armed one-shot continuation for this instance." })
   vocabulary.registerResult({ type: "bootstrap_reload", fields: ["reloadScheduled", "pending"], operations: ["query", "grep", "man"], manual: "The scheduled host reload, and whether a continuation was pending when it was scheduled." })
   vocabulary.registerResult({ type: "bootstrap_status", fields: ["runningHash", "installedHash", "matches", "pending", "message"], operations: ["query", "grep", "man"], manual: "The running and installed Moriarty extension hashes, whether they match, and the pending continuation state." })
-  vocabulary.registerResult({ type: "hierarchical_discovery", fields: ["scope", "namespaces"], operations: ["grep", "man", "query"], manual: "Discovery result." })
-  vocabulary.registerResult({ type: "hierarchical_manual", fields: ["found", "namespace", "method"], operations: ["query", "grep", "man"], manual: "Contract manual result." })
 }
 
 const READ_METHODS = new Set(["query", "grep", "man"])
@@ -120,20 +117,17 @@ export const bootstrapTool = (service: BootstrapService, options: BootstrapToolO
     const expression = firstText(raw, ["expression", "call", "invocation"])
     if (expression) {
       const chain = moriartyHierarchy.parseChain(expression)
-      if (!chain) return jsonError("INVALID_INVOCATION", "Invalid hierarchical invocation", "Use a registered dotted call such as bootstrap.query() or bootstrap.install({\"pathname\":\"…\"}).", "malformed_arguments")
+      if (!chain) return jsonError("INVALID_INVOCATION", `Invalid hierarchical invocation: ${expression}`, "Use a registered dotted call such as bootstrap.query() or bootstrap.install({\"pathname\":\"…\"}).", "malformed_arguments", expression)
       const result = await moriartyHierarchy.invokeChain(chain) as { ok?: boolean; resultType?: string; error?: { code?: string; message?: string }; result?: unknown }
-      if (result?.ok === false) return jsonError(result.error?.code ?? "INVALID_INVOCATION", result.error?.message ?? "Hierarchical invocation failed", "Use bootstrap.query() or bootstrap.man() to inspect available contracts.")
-      return envelope(result?.result ?? result, result?.resultType ?? "bootstrap_result", "bootstrap · hierarchical invocation")
+      if (result?.ok === false) return jsonError(result.error?.code ?? "INVALID_INVOCATION", result.error?.message ?? "Hierarchical invocation failed", "Use bootstrap.query() or bootstrap.man() to inspect available contracts.", "application_failed", expression)
+      return envelope(result?.result ?? result, result?.resultType ?? "bootstrap_result", hierarchicalToolActivity("bootstrap", expression))
     }
 
     const operation = firstText(raw, ["operation"])
-    if (!operation) return jsonError("MISSING_ARGUMENT", "bootstrap needs an operation or hierarchical invocation", "Use bootstrap.install({\"pathname\":…}), bootstrap.enable(), bootstrap.disable(), bootstrap.reload(), bootstrap.query(), bootstrap.grep(), or bootstrap.man().", "missing_argument")
+    if (!operation) return jsonError("MISSING_ARGUMENT", "bootstrap needs an operation or hierarchical invocation", "Use bootstrap.install({\"pathname\":…}), bootstrap.enable(), bootstrap.disable(), bootstrap.reload(), bootstrap.query(), or bootstrap.man().", "missing_argument")
 
-    if (operation === "grep" || operation === "man") {
-      const result = operation === "grep" ? moriartyHierarchy.grep("bootstrap", firstText(raw, ["pattern"]) ?? "")
-        : moriartyHierarchy.man(firstText(raw, ["address"]) ?? "bootstrap")
-      return envelope(result.result, "hierarchical_discovery", `bootstrap · ${operation}`)
-    }
+    if (operation === "man")
+      return envelope(moriartyHierarchy.man(firstText(raw, ["address"]) ?? "bootstrap").result, "moriarty_manual", "bootstrap · man")
 
     // Typed compatibility form: the registered method executes with its own applicable arguments.
     const typedArgs: Record<string, unknown> = {}
@@ -149,7 +143,7 @@ export const bootstrapTool = (service: BootstrapService, options: BootstrapToolO
 
   return {
     name: "bootstrap",
-    description: "Extension lifecycle for this editor instance: install local VSIX packages through the host's native installer, arm a persistent one-shot continuation of the originating conversation across the next window reload, invoke Developer: Reload Window, and compare the running and installed Moriarty extension hashes. Use bootstrap.install({\"pathname\":…}), bootstrap.enable({\"message\":…}), bootstrap.disable(), bootstrap.reload(), bootstrap.query(), or dotted hierarchical expressions. Use bootstrap.grep(), bootstrap.man() for discovery.",
+    description: "Extension lifecycle for this editor instance: install local VSIX packages through the host's native installer, arm a persistent one-shot continuation of the originating conversation across the next window reload, invoke Developer: Reload Window, and compare the running and installed Moriarty extension hashes. Use bootstrap.install({\"pathname\":…}), bootstrap.enable({\"message\":…}), bootstrap.disable(), bootstrap.reload(), bootstrap.query(), or bootstrap.man().",
     guidance: "Use bootstrap.query() to observe the running and installed hashes and the pending continuation. Install with bootstrap.install({\"pathname\":…}), then arm with bootstrap.enable({\"message\":…}) when a continuation is wanted, then bootstrap.reload(). Installation, arming and reloading are separate operations; arming never reloads. bootstrap.disable() clears a pending continuation. The operator opt-in through the availability setting authorizes every Bootstrap operation, so no per-operation approval prompt is introduced.",
     parameters: [
       { name: "expression", description: "A safe dotted hierarchical invocation, for example bootstrap.query() or bootstrap.install({\"pathname\":\"/home/user/moriarty-bootstrap.vsix\"}).", type: "string", optional: true },

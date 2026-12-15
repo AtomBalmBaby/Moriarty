@@ -69,12 +69,16 @@ export const requestsFromTargets = (targets: readonly RequestedTarget[]): Author
  *  hierarchical expression. Both spellings are one call, so both name the same requests. */
 export const gitCallShape = (args: Record<string, unknown>): { operation: string; arguments: Record<string, unknown> } | undefined => 
 {
-  const operation = typeof args.operation === "string" ? args.operation.trim() : ""
-  if (operation) return { operation, arguments: args }
+  const typedOperation = typeof args.operation === "string" ? args.operation.trim() : ""
+  if (typedOperation) return { operation: typedOperation, arguments: args }
   const expression = typeof args.expression === "string" ? args.expression.trim() : ""
   if (!expression) return undefined
   const invocation = moriartyHierarchy.parseExpression(expression)
-  return invocation && invocation.namespace === "git" ? { operation: invocation.method, arguments: invocation.arguments } : undefined
+  if (!invocation || invocation.namespace !== "git") return undefined
+  let resolvedOperation = invocation.method
+  if (invocation.address?.includes("merge") && resolvedOperation === "continue") resolvedOperation = "merge_continue"
+  if (invocation.address?.includes("merge") && resolvedOperation === "abort") resolvedOperation = "merge_abort"
+  return { operation: resolvedOperation, arguments: invocation.arguments }
 }
 
 /** The requests one `git` call names for itself, from the arguments as they were sent. A read names none. When the host decided that an ordinary commit request also publishes, the send is approved as its own request of the same call, so a grant taken for the commit alone never carries it. */

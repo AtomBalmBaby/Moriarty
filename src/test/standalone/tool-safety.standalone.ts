@@ -13,6 +13,7 @@ import * as path from "node:path"
 import { test } from "node:test"
 
 import { MoriartyProvider } from "../../common/types"
+import type { AuthorizationSnapshot, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import { recordToolResult } from "../../extension/chat/tool-evidence"
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
 import { mapJsonStrings, shieldClient } from "../../extension/inference/shield"
@@ -684,17 +685,25 @@ test("a bare TODO or internal identifier is refused by search and grep, while a 
   assert.doesNotMatch(longSearch.output, /internal identifier/, "a query that only contains an identifier is not refused")
 })
 
-test("a git command through run_command is not intercepted, and the native tool's own reads stay allowed", async () => 
+test("a git command through bash is not intercepted, and the native tool's own reads stay allowed", async () => 
 {
   const root = repoWithHistory()
   const asked: string[] = []
-  const tools = workspaceTools(root, [], { commands: { mode: "ask", run: async (command) => (asked.push(command), { ran: true, output: `ran ${command}`, exitCode: 0 }) } })
-  const throughShell = await tools.run({ name: "run_command", args: { command: "git log --oneline -1" } })
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [root] }
+  const authorization: AuthorizationSnapshot = { ticketId: "ticket", scope, mode: "allow", workspaceRoots: [root], grantedAt: new Date().toISOString() }
+  const config = { defaultSessionMode: "single", experimentalConcurrency: false, maxSessionsPerProject: 1, maxSessionsPerConversation: 1, maxConcurrentSessions: 1, maxConcurrentExecutionsPerProject: 4, maxForegroundExecutionsPerSession: 1, maxOutputCaptureBytesPerExecution: 100000, maxOutputPreviewChars: 4000, executionTimeoutMs: 3000, toolCallWaitMs: 1000, hostWaitTimeoutMs: 1000, mutationConcurrency: "serialize_mutating", nativeToolPreference: "off", terminalPresentation: "none", recovery: "host_restart_lost", platformTarget: "linux", synchronousWait: { allowanceMs: 1000, enforce: false }, pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false } } as unknown as ManagedCommandConfig
+  const engine = {
+    start: async (request: { command: string }) => { asked.push(request.command); return { executionId: "execution-git", invocationId: "inv-git", sessionId: "session-git", scope, command: request.command, cwd: root, state: "exited", exitCode: 0, capturedComplete: "complete", capturedBytes: { stdout: 20, stderr: 0, terminal: 0 } } },
+    readOutputBytes: async () => ({ executionId: "execution-git", state: "exited", chunks: [{ stream: "stdout", bytes: Buffer.from("ran git log"), text: "ran git log", byteOffset: 0, byteLength: 11 }], nextCursor: { stdout: 11, stderr: 0, terminal: 0 }, capturedComplete: "complete" }),
+    sessions: { list: async () => [], create: async () => ({ sessionId: "session-git" }), close: async () => undefined, get: async () => undefined }
+  } as never
+  const tools = workspaceTools(root, [], { managedCommands: { engine, config, scope: () => scope, authorization: () => authorization } })
+  const throughShell = await tools.run({ name: "bash", args: { expression: 'bash.run({"command":"git log --oneline -1"})' } })
   assert.ok(!throughShell.failed, throughShell.output)
-  assert.match(throughShell.output, /git log --oneline -1/, "the command goes through exactly as it was written")
+  assert.match(throughShell.output, /ran git log/, "the managed Bash route executes the Git shell command")
   assert.deepStrictEqual(asked, ["git log --oneline -1"], "nothing classified, redirected or refused it")
-  // Stage 7 adds no shell classifier and no run_command permission: a shell git names no Git request.
-  assert.deepStrictEqual(accessTargetsOf("run_command", { command: "git commit -m x" }, root), [], "no Git request is claimed for a shell command")
+  // The shell route remains managed Bash; a shell git names no separate Git authorization request.
+  assert.deepStrictEqual(accessTargetsOf("bash", { expression: 'bash.run({"command":"git commit -m x"})' }, root), [], "no Git request is claimed for a shell command")
   const throughGitTool = await tools.run({ name: "git", args: { args: "log -1 --format=%s" } })
   assert.ok(!throughGitTool.failed, throughGitTool.output)
   assert.match(throughGitTool.output, /stop tracking \.env/, "the read-only contract still answers for history")

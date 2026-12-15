@@ -1071,24 +1071,26 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     }
   }
 
-  private async managedRequestContext(): Promise<string | undefined> 
+  private managedRequestContext(): string | undefined
 {
-    await this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
+    void this.offerManagedHostEvents(this._lifecycle.operationId ?? `op-${Date.now()}`, 1, false)
     const host = this._hostEventInputs
     this._hostEventInputs = []
-    const plan = await this.planRequestContext()
-    let planUpdate: string | undefined
-    const normalizedPlan = plan?.trim()
-    if (normalizedPlan && normalizedPlan !== this._lastDeliveredPlanContext) 
+    void this.planRequestContext().then((plan) =>
 {
-      planUpdate = `[current_plan]\nAuthoritative current plan (newer state supersedes earlier plan messages):\n${normalizedPlan}`
-      this._lastDeliveredPlanContext = normalizedPlan
-    }
- else if (!normalizedPlan && this._lastDeliveredPlanContext !== undefined) 
+      const normalizedPlan = plan?.trim()
+      if (normalizedPlan && normalizedPlan !== this._lastDeliveredPlanContext)
 {
-      planUpdate = "[current_plan]\nAuthoritative current plan: no active plan state."
-      this._lastDeliveredPlanContext = undefined
-    }
+        this._lastDeliveredPlanContext = normalizedPlan
+      }
+ else if (!normalizedPlan)
+{
+        this._lastDeliveredPlanContext = undefined
+      }
+    }).catch(() => undefined)
+    const planUpdate = this._lastDeliveredPlanContext
+      ? `[current_plan]\nAuthoritative current plan (newer state supersedes earlier plan messages):\n${this._lastDeliveredPlanContext}`
+      : undefined
     return [planUpdate, ...host.map((entry) => `[managed_host_event]\n${entry}`)]
       .filter((entry): entry is string => !!entry?.trim())
       .join("\n\n") || undefined
@@ -1266,6 +1268,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
   private isContinuation(messages: ChatCompletionMessage[], continuation?: ChatContinuation): boolean 
 {
     if (messages.at(-1)?.role !== USER) return false
+    if (continuation?.kind === "continue") return true
     // Host notices, such as a pause reason, can follow a reply, so the reply is the nearest one that carries meta.
     let reply: ChatCompletionMessage | undefined
     for (let index = messages.length - 2; index >= 0; index -= 1) 
@@ -2084,7 +2087,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     this._managedEvidenceAdapter = new CommandEvidenceAdapter({
       writer: storeEvidenceWriter(store),
       storeScope: () => ({ projectId: PROJECT_FINGERPRINT }),
-      toolName: "run_command"
+      toolName: "bash"
     })
     return this._managedEvidenceAdapter
   }
@@ -3349,24 +3352,32 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
           durable: this.gitDurableStore()
         }
         const invocationId = randomUUID()
-        let itemId: string | undefined
-        try 
+        const persist = async (): Promise<string | undefined> =>
 {
-          // The active task is provenance, never the right to record: a chat with no plan still records
-          // what its tools actually did, and nothing is invented to justify storing it.
-          const active = await repository.getActiveIntentContext(scope)
-          itemId = active?.task.id
-          const observation = await recordToolResult(recorder, call, result, { invocationId, executionId: execution.executionId, itemId })
-          this._recordedObservations.set(`${call.name}:${JSON.stringify(call.args)}`, observation.id)
-          return observation.id
+          let itemId: string | undefined
+          try
+{
+            // The active task is provenance, never the right to record: a chat with no plan still records
+            // what its tools actually did, and nothing is invented to justify storing it.
+            const active = await repository.getActiveIntentContext(scope)
+            itemId = active?.task.id
+            const observation = await recordToolResult(recorder, call, result, { invocationId, executionId: execution.executionId, itemId })
+            this._recordedObservations.set(`${call.name}:${JSON.stringify(call.args)}`, observation.id)
+            return observation.id
+          }
+ catch (error)
+{
+            const reason = error instanceof Error ? error.message : String(error)
+            execution.markUnrecordedTool()
+            await reportRecordFailure(recorder, call, invocationId, reason, itemId)
+            return undefined
+          }
         }
- catch (error) 
-{
-          const reason = error instanceof Error ? error.message : String(error)
-          execution.markUnrecordedTool()
-          await reportRecordFailure(recorder, call, invocationId, reason, itemId)
+          // Tool evidence is provenance, never a prerequisite for delivering the model-visible
+          // result. Persist it asynchronously so lookup/edit/search/command operations can
+          // all continue independently and preserve their own ordering.
+          void persist()
           return undefined
-        }
       }
     }
     const todoScope = this.activeTodoScope()
@@ -3795,7 +3806,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
           }
         : undefined
     })
-    const managedNames = new Set(["run_command", "run_command_status", "run_command_wait", "run_command_read_output", "run_command_cancel", "run_command_session", "run_command_batch"])
+    const managedNames = new Set(["bash"])
     const combined: WorkspaceTools = {
       ...available,
       tools: [

@@ -1,5 +1,10 @@
 # Moriarty: Native Git Merge Operations
 
+> **Document role:** Historical implementation and verification record. It describes merge
+> behavior and measured evidence from the recorded baseline, not a public hierarchy naming
+> proposal. Enduring Git merge requirements are in
+> [Moriarty Git Integration Design](Moriarty_Git_Integration_Design.md), section 7.5.
+
 **Branch:** `feature/hierarchical-git-merge` (from `week50` at `fa412ac5`)
 **Scope:** The registered `git` namespace's merge operations, and sparse delivery of ordinary Git results
 **Design reference:** `docs/Moriarty_Hierarchical_Design.md` (revision 3.0)

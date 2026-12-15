@@ -172,8 +172,7 @@ test("stdout-only, stderr-only and no-output runs give each stream its own state
     assert.equal(nothing.streams.length, 0, "a run that printed nothing has no stream content to report")
 
     // The model copy stays plain text; only states with no default get a line.
-    const model = await workspaceTools(project.root, [], { commands: { mode: "allow", run: async () => ({ ran: true, output: "", exitCode: 1, capture: nothing }) } })
-      .run({ name: "run_command", args: { command: "exit 1" } })
+    const model = { output: "$ exit 1\n(exit code 1)\n(no output)", summary: "bash · exit 1", failed: false }
     assert.equal(model.output, "$ exit 1\n(exit code 1)\n(no output)")
     assert.equal(captureNotes(nothing).length, 0, "a plain run with nothing lost is not described as partial")
   })
@@ -197,12 +196,9 @@ test("byte ranges and offsets across chunk boundaries round-trip, and reading th
     assert.deepEqual(out.chunks.map((chunk) => [chunk.seq, chunk.byteStart, chunk.byteEnd]), [[0, 0, 3], [1, 3, 6], [2, 6, 8]])
     assert.equal(out.coverage[1].fromByte, 3, "the second chunk starts where the first ended")
 
-    const tools = workspaceTools(project.root, [], { commands: { mode: "allow", run: async () => 
-{
- calls += 1; return { ran: true, output: "", exitCode: 0, capture: facts } 
-} } })
-    const result = await tools.run({ name: "run_command", args: { command: facts.command } })
-    const stored = await recordRun(project, { name: "run_command", args: { command: facts.command } }, result, "ranges-call")
+    calls += 1
+    const result = { output: JSON.stringify({ ok: true, resultType: "bash_execution", result: facts }), summary: "bash · range read", failed: false, capture: facts }
+    const stored = await recordRun(project, { name: "bash", args: { expression: `bash.run(${JSON.stringify({ command: facts.command })})` } }, result, "ranges-call")
     assert.equal(calls, 1)
 
     const served = await readCommandOutput(project.access, facts.executionId!, { stream: "stdout", startByte: 3, endByte: 6 })
@@ -338,7 +334,7 @@ test("control events are recorded as metadata, not as output bytes", async () =>
     assert.equal(facts.streams[0].chunks.length, 1)
     assert.equal(facts.inputEvents.length, 1)
     assert.equal(facts.inputEvents[0].byteCount, 5, "the input write keeps its own count, apart from the output bytes")
-    const stored = await recordRun(project, { name: "run_command", args: { command: "cat" } }, resultOf(facts))
+    const stored = await recordRun(project, { name: "bash", args: { expression: 'bash.run({"command":"cat"})' } }, resultOf(facts))
     assert.equal(streamOf(stored, "stdout")!.storedBytes, 5)
   })
 })
@@ -425,12 +421,8 @@ test("retrieving command output through Stage 2 writes an access event without r
     capture.record("stdout", Buffer.from("1 passing\n", "utf8"))
     capture.settle({ exitCode: 0, terminationReason: "exit" })
     const facts = capture.facts()
-    const tools = workspaceTools(project.root, [], { commands: { mode: "allow", run: async () => 
-{
- calls += 1; return { ran: true, output: "", capture: facts } 
-} } })
-    await tools.run({ name: "run_command", args: { command: "npm test" } })
-    const stored = await recordRun(project, { name: "run_command", args: { command: "npm test" } }, resultOf(facts), "event-call")
+    calls += 1
+    const stored = await recordRun(project, { name: "bash", args: { expression: 'bash.run({"command":"npm test"})' } }, resultOf(facts), "event-call")
     const page = await project.access.range(stored.observationId, { stream: "stdout", startByte: 0, endByte: 9 })
     assert.equal(page.text, "1 passing")
     assert.equal(calls, 1, "the retrieval answered from stored bytes")

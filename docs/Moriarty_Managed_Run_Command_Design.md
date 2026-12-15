@@ -1,5 +1,5 @@
 # Moriarty: Managed `run_command` and Reusable Shell Sessions
-**Design proposal | 2026-11-30 | Branch: `run-command` | Status: Stage 0 architecture review**
+**Design proposal | 2026-11-30 | Revision reconciled 2026-12-14 | Branch: `week51`**
 
 **Companion:** [Moriarty: Evidence Reuse and Context Management](Moriarty_Context_Management_and_Evidence_Reuse_Design.md)
 
@@ -7,7 +7,11 @@
 
 ## 0. Intent and decisions
 
-Replace the current one-shot, command-string-centric `run_command` interface with a **managed execution service** that owns shell/session lifecycle, working directory, environment, output streams, exit status, cancellation, and durable evidence. Give the agent reliable, low-token commands and deliberate reuse of shells. Do **not** require repeated `cd`, manual stdout/stderr redirection, polling by re-executing commands, or ad hoc backgrounding.
+Replace flat command-centric execution with a **managed execution service** exposed through the common hierarchical language. The service owns shell/session lifecycle, working directory, environment, output streams, exit status, cancellation and durable evidence. Give the agent reliable, low-token commands and deliberate reuse of shells. Do **not** require repeated `cd`, manual stdout/stderr redirection, polling by re-executing commands or ad hoc backgrounding.
+
+The public hierarchy addresses sessions and executions before operations. Examples include `bash(sessionId).run(...)`, `bash(sessionId).output.read(...)`, `bash(sessionId).output.grep(...)`, `bash(executionId).output.read(...)`, `bash(executionId).output.grep(...)` and `bash(sessionId).close()`. An execution identity is subordinate to its owning session and shall not escape session authorization or ownership.
+
+Legacy `run_command` and flat managed names may remain only as compatibility or migration-adapter identifiers. They shall not be advertised as public alternatives or leak implementation identity to the model.
 
 ### 0.1 Current implementation reconciliation
 
@@ -36,7 +40,7 @@ Core principles:
 3. Shell reuse is explicit, scoped, bounded, and observable. Default working directory comes from the project/session, not a model-supplied `cd` prefix on every command.
 4. Every attempted and actual operation has a stable UUID and a durable, queryable evidence record. Context fitting does not truncate the authoritative captured output.
 5. No silent command rewriting, hidden auto-translation to another tool, or permission escalation through an existing shell.
-6. Concurrency is a **future-compatible execution model**, not a requirement to run multiple commands concurrently in the initial implementation.
+6. Concurrent persistent sessions are an initial experimental requirement, subject to conservative per-session serialization and cross-session limits.
 
 ## 1. Problems this redesign addresses
 
@@ -119,13 +123,26 @@ Separate responsibilities:
 
 ## 4. API shape and sparse defaults
 
-Use typed tool definitions, not stringifying booleans/numbers/arrays. Names below are **conceptual**, subject to matching existing registered tools. Avoid introducing multiple overlapping tools if the existing dispatcher can expose these as explicit operations.
+Use typed hierarchical operations, not stringifying booleans/numbers/arrays or translating the service into a family of flat public tools. Address session/execution resources once in the hierarchy and pass only operation-specific arguments to methods.
+
+### 4.0 Hierarchical resource addresses
+
+- `bash` selects the subsystem.
+- `bash(sessionId)` selects one persistent or temporary session.
+- `bash(sessionId).run(...)` executes inside that session.
+- `bash(sessionId).output` selects session-wide retained output.
+- `bash(executionId)` selects one individual execution.
+- `bash(executionId).output` selects that execution's retained output.
+- `bash(sessionId).close()` closes the selected session.
+- `bash(executionId).status()`, `wait()` and `cancel()` address execution lifecycle where selected execution resources are exposed.
+
+A session-wide and an execution-specific output view are distinct resources. Session-wide output may aggregate executions in captured sequence, while execution-specific output remains independently attributable. Neither view may merge independent execution records or substitute a re-execution.
 
 ### 4.1 Session control
 
-- `create_shell_session`: optional `name`, `shell`, `cwd`, `env`, `host`. Return `session_id` and current cwd. Default shell and initial cwd are configured from active workspace.
-- `list_shell_sessions`: show bounded accessible sessions with IDs, cwd, state and currently active execution count.
-- `close_shell_session`: graceful shutdown, optional explicit termination policy for active commands; never silently abandon child processes.
+- `bash.sessions()` may remain as an administrative namespace method, but is not the model-facing authority for ordinary session reuse.
+- `bash(sessionId).close()` closes one selected session; no unrelated session may be affected.
+- Session listing and creation return stable session identities, cwd, state and bounded active-execution information.
 - A reusable session is project/host/security-context scoped and may persist for multiple calls. Restart recovery is explicit; a host restart must not invent live process state.
 
 ### 4.2 One command, normal foreground case
@@ -163,7 +180,7 @@ On initial integration, existing `run_command` with `command` alone remains comp
 {"command":"npm test","mode":"background"}
 ~~~
 
-Return `execution_id`, `session_id` and status `running` **after confirmed launch**, not `success`. Follow with bounded operations conceptually called `poll_command`, `wait_command`, `read_command_output`, `cancel_command`. Await/poll should not consume shell execution slots or rerun work. Polling optionally returns only changes since a cursor. A completion event records true process exit.
+Return `execution_id`, `session_id` and status `running` **after confirmed launch**, not `success`. Continue through `bash(executionId).status()`, `bash(executionId).wait()`, `bash(executionId).output.read()` and `bash(executionId).cancel()`, or the equivalent selected-resource form. Await/wait must not consume shell execution slots or rerun work. Read and search return bounded coverage and continuation state. A completion event records true process exit.
 
 ### 4.5 Compact response examples
 
@@ -191,7 +208,7 @@ Tool-side refusal:
 {"executed":false,"error":{"code":"prefer_native_tool","tool":"read_file","args":{"path":"src/extension/tools/protocol.ts","start_line":1,"end_line":80}}}
 ~~~
 
-These are illustrative; don't omit execution truth, terminal reason, output completeness or cursor when essential. Sparse defaults are safe only when their meanings are guaranteed by the contract.
+These are illustrative; don't omit execution truth, terminal reason, capture completeness or delivery completeness. Sparse defaults are safe only when their meanings are guaranteed by the contract.
 
 ## 5. Persistent shells, cwd, and environment
 
@@ -346,7 +363,7 @@ The objective is **less boilerplate and more reliable provenance**, not banning 
 | `2>&1`, especially repeated `2>&1 2>&1` | Native separate stdout/stderr capture | Guidance; warn or soft-refuse only when output merging is demonstrably redundant |
 | `; echo $?` / `echo EXITCODE=$?` | Host exit-code field | Guidance and suggested corrected call |
 | `cmd &`, `nohup`, `disown`, improvised detached chains | Managed background mode + execution ID | Preflight parser/validated classifier; refuse unsupported/unmanaged backgrounding with actionable replacement |
-| `sleep 10; cat /tmp/log` as polling | `poll_command` / `read_command_output` on execution UUID | Suggest native poll, do not rerun |
+| `sleep 10; cat /tmp/log` as polling | Hierarchical execution status/read/grep on execution ID | Suggest native status/read/search, do not rerun |
 | `sed -n` or `cat` solely to read files | `read_file` with path/line range | Optional soft-refusal with tool + arguments |
 | `grep`/`rg`/`awk` solely to search/filter known files/results | Native `grep`/evidence query | Optional soft-refusal only for clear semantic equivalence |
 | repeated `npm test` merely to obtain omitted output | `query_evidence` or command-output retrieval | Reuse real completed observation; rerun only if fresh execution required |
@@ -382,7 +399,7 @@ For every attempted `run_command` operation preserve:
 - Separate stdout/stderr blobs **or one explicitly labelled terminal/PTY blob** with ordered half-open byte offsets/chunk sequence and completeness/retention markers; optional reconstructed display only. Input writes and process-control events use distinct metadata/events, never fabricated output bytes.
 - Structured tool result/errors, stdout/stderr reference IDs, lengths and content digests, model-delivery completeness versus storage completeness, provenance/dependencies **only when known**.
 - Refusal/approval-needed events without a process launch; distinguish `never_executed` from failed process.
-- Read and filter by exact execution ID via evidence tools, with authorization and bounded line/byte ranges, pagination and search. Retrieving command results must not rerun the command.
+- Read and filter by exact execution ID via evidence tools, with authorization and bounded line/byte ranges and search. Retrieving command results must not rerun the command.
 
 Synchronous persistence should make terminal exit status and final output chunk recovery consistent; use recoverable pending execution records on host crashes. Storage caps, truncation or secret exclusions must be visible. A command can return a compact UUID + exit code immediately while preserving complete permitted outputs for later retrieval.
 
@@ -390,7 +407,22 @@ Synchronous persistence should make terminal exit status and final output chunk 
 
 **Favourites and pruning:** command observations are unfavourited by default. A model may favourite an execution/observation by UUID through the shared evidence API. On pressure, prune obsolete nonfavourite command-result projections before current ones; DB records remain intact. Do not include meaningless defaults or duplicate whole logs in model messages.
 
-## 11. Experimental concurrent sessions
+## 11. Hierarchical execution resources
+
+The public hierarchy shall preserve all managed identities:
+
+- Session: persistent or temporary shell and cwd/environment authority.
+- Execution: exactly one command process or managed shell operation.
+- Batch: ordered collection of executions within one session.
+- Session output: retained output views owned by the session.
+- Execution output: independent stdout, stderr and optional terminal resources for one execution.
+- Evidence observation: canonical durable evidence for invocation, lifecycle and captured output.
+
+The hierarchy shall not expose evidence IDs or batch IDs as substitutes for a session/execution owner unless the registered resource contract explicitly supports that address. Authorization and ownership shall be revalidated at dispatch.
+
+The common framework `grep()` implementation shall address the selected output resource and delegate literal/regex matching to the execution/evidence subsystem. It shall never re-execute a command or expose physical temporary-file paths as its normal abstraction.
+
+## 11.1 Experimental concurrent sessions
 
 Concurrent sessions are a requirement of the initial implementation, not deferred work. They remain experimental and conservative:
 
@@ -405,7 +437,7 @@ Concurrent sessions are a requirement of the initial implementation, not deferre
 
 The session count, output limits and concurrent mutation policy are experimental defaults with explicit project configuration. Sophisticated scheduling, affinity optimisation, resource balancing and dashboards are deferred.
 
-## 11.1 Implementation ordering and evidence handoff
+## 11.2 Implementation ordering and evidence handoff
 
 **Decision: finalize the capture/transport requirements before context-management Stage 1**, without implementing the entire managed-command system first.
 
@@ -460,8 +492,43 @@ Suggested checks: TypeScript, ESLint, build-tests, build, SQLite suite, diff che
 4. Three consecutive commands in one persistent shell, including distinct stderr, nonzero exit and no-output cases, yield three non-overlapping observation UUIDs; asynchronous children, prompts and cancellation do not misattribute bytes.
 5. The context-management implementation sequence is **Stage 10 (command evidence) before Stage 11 (recovery/guidance audit)**. Bring forward the minimum managed-command transport implementation if the existing sink cannot meet Stage 10's evidence contract.
 
-## 14. Acceptance and handoff
+## 14. Hierarchical reconciliation and acceptance
 
-The managed `run_command` rework is ready when a model can reuse its chosen shell, run simple commands from the project root without `cd`/redirection boilerplate, obtain **actual** exit code and separate stdout/stderr, wait/cancel asynchronous executions without rerunning them, execute across experimental concurrent sessions, and query full permitted output from durable project evidence. Policy can steer avoidable file reads/searches to native tools without silently executing substitutes; shell state and approvals remain correctly scoped.
+**Approved public addressing and stream-navigation contracts:**
+
+- `bash(sessionId).executions(executionId).output.read()` and
+  `bash.execution(executionId).output.read()` address the same execution record.
+- `bash(sessionId).output` is a session-wide view over existing execution records.
+- `bash(executionId).output` is execution-specific retained output.
+- Output navigation uses signed integer byte offsets and SEEK_SET/SEEK_CUR/SEEK_END.
+- `seek()` positions a reader, `tell()` reports its position and `read()` advances it.
+- Independent streams and reader identities maintain independent positions.
+- Resource `grep()` searches the entire addressed resource independently of read positions,
+  accepts mutually exclusive `regex` and `literal` forms, and returns a JSON array of complete
+  matching lines by default without cursor, page or pagination state.
+
+The managed command hierarchy is accepted only when the following public expressions resolve through the common address parser and dispatch:
+
+- `bash(sessionId).run({"command":"ls -l"})`
+- `bash(sessionId).status()` or the equivalent selected-session status resource
+- `bash(sessionId).output.seek({"stream":"stdout","offset":0,"origin":"SEEK_SET","readerId":"main"})`
+- `bash(sessionId).output.tell({"stream":"stdout","readerId":"main"})`
+- `bash(sessionId).output.read({"stream":"stdout","limit":5000,"readerId":"main"})`
+- `bash(sessionId).output.grep({"regex":"error","stream":"stdout","limit":100})`
+- `bash(sessionId).executions(executionId).output.grep({"literal":"needle","stream":"stdout","limit":100})`
+- `bash(sessionId).close()`
+- `bash.man()`
+
+Session-wide and execution-specific output shall remain distinct resources. Execution identity shall be owner-validated within its session, and session identity shall remain present in evidence and lifecycle records.
+
+`man()` shall come from the common implementation and existing bundled tool-instruction authority. No namespace-specific manual implementation or documentation search engine is part of the managed subsystem.
+
+The provider-facing tool schema shall agree with the hierarchy contract and shall not expose flat `run_command`, `run_command_status`, `run_command_wait`, `run_command_read_output`, `run_command_cancel`, `run_command_session` or `run_command_batch` capabilities after migration is complete.
+
+## 15. Acceptance and handoff
+
+The managed Bash hierarchy is ready when a model can reuse its chosen shell, run simple commands from the project root without `cd`/redirection boilerplate, obtain **actual** exit code and separate stdout/stderr, wait/cancel asynchronous executions without rerunning them, execute across experimental concurrent sessions, and read/search full permitted output through hierarchical session/execution resources backed by durable project evidence. Policy can steer avoidable file reads/searches to native tools without silently executing substitutes; shell state and approvals remain correctly scoped.
+
+Before packaging, the complete production registry and provider-facing tool definitions shall be validated as described in the hierarchy specification. Unit tests for the execution engine alone are necessary but insufficient acceptance evidence.
 
 **This is a design agreement, not an implementation or a claim that the current tool already passes these gates.**

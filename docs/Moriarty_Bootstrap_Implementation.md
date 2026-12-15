@@ -4,6 +4,10 @@
 **Scope:** The `bootstrap` hierarchical tool namespace, its configuration gate, startup continuation consumption, and installed-extension hashing
 **Audience:** Moriarty implementers and maintainers
 
+**Authority:** Bootstrap implementation record. Public hierarchy, `man()`, shared `grep()`,
+parameters and response conventions are governed by
+[Moriarty Hierarchical Design](Moriarty_Hierarchical_Design.md), revision 3.3.
+
 ## 1. Purpose
 
 Bootstrap lets Moriarty install VSIX packages, reload its host editor, and automatically
@@ -51,7 +55,7 @@ and `browser`. Model-facing invocations are JSON-value dotted calls or the typed
 | `bootstrap.disable` | none | `bootstrap_continuation` | Clears the pending one-shot continuation, independently of the availability setting. | Authorized by the availability setting; no per-operation prompt. |
 | `bootstrap.reload` | none | `bootstrap_reload` | Invokes the host's native `workbench.action.reloadWindow` (Developer: Reload Window), scheduled after this tool's result is delivered, so the operation and its outcome are recorded first. Works whether or not a continuation is armed; the reload is an intentional interruption with the conversation available for continuation. | Authorized by the availability setting; no per-operation prompt. |
 | `bootstrap.query` | none | `bootstrap_status` | Read: reports `runningHash`, `installedHash`, `matches`, `pending`, and `message` when a continuation is pending. | None. |
-| `bootstrap.grep` / `bootstrap.man` | `pattern` / `address` | `hierarchical_discovery` / `hierarchical_manual` | Read discovery over the registered contracts. | None. |
+| `bootstrap.man()` | address scope through the hierarchy | common manual/discovery result | Returns applicable Bootstrap contracts and instructions. | None. |
 
 **Parameter vocabulary.** The VSIX location uses the universal `pathname` concept (the
 canonical full-pathname contract from `docs/Moriarty_Hierarchical_Design.md` §6 and

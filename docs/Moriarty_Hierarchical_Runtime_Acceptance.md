@@ -1,5 +1,8 @@
 # Moriarty Hierarchical Runtime — Native Tool-Channel Acceptance
 
+> **Document role:** Historical live acceptance evidence. It records a prior runtime baseline and
+> measured observations, not acceptance of revision 3.3 or a later hierarchy revision.
+
 **Branch:** `feature/hierarchical-runtime-debugging`
 **Baseline:** `week50` at `4b4c8a96`
 **Installed build:** `rjmacarthy.twinny-4.3.18` in `~/.vscode-moriarty-two/extensions/`
@@ -37,3 +40,12 @@ the authorship-policy route its own refusal recovery names. The two supported fo
 execution semantics. This is a contract inconsistency in the existing surface rather than a missing capability, and
 aligning the forms changes a contract that existing tests depend on. It is recorded here instead of being resolved
 by adding instructions or a new parameter.
+
+
+## Latest Bash grep acceptance defects (recorded 2026-12-15)
+
+- **Result shape:** `bash.output.grep` returns only a JSON array of matching line strings; the latest transcript did not expose a stable result object with `executionId`, `stream`, `matches`, `matchCount`, `deliveredComplete`, or `hasMore`.
+- **Default limit:** grep defaults to 1000 delivered matches, which is implementation state rather than a clearly preserved result-contract field. It must be recorded and bounded explicitly in acceptance contracts.
+- **Quoted regex parsing:** shorthand and quoted regex expressions in chained calls were not consistently parsed by the latest acceptance transcript; quoted patterns remain a parsing defect until a conformance test proves exact preservation.
+- **Efficiency:** the five-call acceptance sequence remains outstanding. The transcript's repeated 50/1000 and date-range searches do not substitute for a measured, bounded five-call acceptance run.
+- **Presentation:** hierarchical tool steps must use resolved method names and meaningful arguments rather than `bash · hierarchical invocation`; complete invocation and result access remains preserved by the tool-step envelope.

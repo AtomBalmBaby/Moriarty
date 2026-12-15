@@ -319,6 +319,55 @@
     "readOnly": true
   },
   {
+    "name": "browser",
+    "description": "Operate registered browser tabs and page resources through hierarchical Browser expressions.",
+    "guidance": "Use browser.man() for scoped instructions and registered browser operations. Resource identities and authorization remain domain-controlled.",
+    "parameters": [
+      {
+        "name": "expression",
+        "description": "One hierarchical Browser invocation expression.",
+        "optional": true
+      }
+    ]
+  },
+  {
+    "name": "bootstrap",
+    "description": "Use Bootstrap lifecycle operations for installation, continuation and reload.",
+    "guidance": "Use bootstrap.man(), bootstrap.install(), bootstrap.enable(), bootstrap.disable(), bootstrap.reload(), and bootstrap.query() where available.",
+    "parameters": [
+      {
+        "name": "expression",
+        "description": "One hierarchical Bootstrap invocation expression.",
+        "optional": true
+      }
+    ]
+  },
+  {
+    "name": "bash",
+    "description": "Execute and inspect managed Bash sessions and retained output through one hierarchical expression.",
+    "guidance": "Send one hierarchical expression in the expression field. Use bash.run({\"command\":\"ls -l\",\"cwd\":\"/home/stark/source/moriarty-one\"}) for the first command. Pass the returned sessionId to bash.run({\"command\":\"ls -1 test-results\",\"sessionId\":\"sessionId\"}) for the dependent command. Search the returned execution with bash.execution(\"executionId\").output.grep({\"literal\":\"moriarty\"}). grep returns a JSON array of complete matching lines and has no cursor or pagination.",
+    "usage": "The provider-facing Bash tool accepts only expression. Navigation uses signed byte offsets and SEEK_SET, SEEK_CUR or SEEK_END. tell() returns the current position and read() advances it. grep searches the entire addressed execution or session independently of reader position and returns complete matching lines.",
+    "examples": [
+      "bash.run({\"command\":\"ls -l\",\"cwd\":\"/home/stark/source/moriarty-one\",\"temporary\":false})",
+      "bash.run({\"command\":\"ls -1 test-results\",\"cwd\":\"/home/stark/source/moriarty-one\",\"sessionId\":\"sessionId\",\"temporary\":false})",
+      "bash.execution(executionId).output.grep({\"regex\":\"moriarty\"})"
+    ],
+    "parameters": [
+      {
+        "name": "expression",
+        "description": "One hierarchical Bash invocation expression."
+      }
+    ],
+    "errors": {
+      "INVALID_SEEK": "The seek origin or signed byte offset is invalid or exceeds an allowed stream position.",
+      "POLICY_REFUSAL": "The command is prohibited; use one Bash invocation with no sleep, redirection, pipe or chained command."
+    },
+    "continuation": {
+      "position": "Signed integer byte position.",
+      "completion": "deliveryComplete reports whether the bounded read delivered all currently available stream bytes."
+    }
+  },
+  {
     "name": "git",
     "description": "Run useful repository-inspection commands or typed Git operations. Read-only args can use status, diff, log, show, blame, branch, tag, remote, config, reflog, ls-files, rev-parse, rev-list, merge-base, ls-tree, cat-file, worktree, stash, submodule, grep, notes and ls-remote forms. Typed operations cover status, inspect, prepare_commit, commit, push, recover, create_branch and switch_branch.",
     "parameters": [
@@ -579,196 +628,6 @@
       }
     },
     "readOnly": true
-  },
-  {
-    "name": "run_command",
-    "description": "Run an approved shell command through the managed execution engine.",
-    "parameters": [
-      {
-        "name": "command",
-        "description": "One command line for the user's shell."
-      },
-      {
-        "name": "mode",
-        "description": "foreground (wait up to the tool-call wait) or background (return immediately).",
-        "optional": true
-      },
-      {
-        "name": "session_id",
-        "description": "Optional existing persistent managed session ID.",
-        "optional": true
-      },
-      {
-        "name": "cwd",
-        "description": "Working directory for a new session. Required when no session_id is given; must be a valid, authorized directory.",
-        "optional": true
-      },
-      {
-        "name": "temporary",
-        "description": "Create an isolated temporary session instead of reusing or retaining a shell.",
-        "optional": true
-      }
-    ],
-    "guidance": "Use run_command for tests, type checks and builds. Give direct commands: set cwd instead of `cd` (cwd is required for new sessions when no session_id is given), mode=background instead of `&`/`nohup`, temporary=true for an isolated shell and session_id for persistent state. Do not merge stderr or capture disposable output into a log. Use run_command_status for authoritative state, run_command_wait for managed completion, and run_command_read_output for retained stdout/stderr text. A tool-call wait is not process completion. When a foreground command exceeds the synchronous allowance, the engine returns a claim ticket: execution continues in background and results are delivered automatically at the next inference boundary without polling. Polling backoff increases exponentially per execution; independent state prevents busy loops."
-  },
-  {
-    "name": "run_command_batch",
-    "description": "Run an ordered batch of managed commands in one session.",
-    "parameters": [
-      {
-        "name": "commands",
-        "description": "Ordered command strings.",
-        "type": "array",
-        "schema": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
-      },
-      {
-        "name": "session_id",
-        "description": "Optional session ID.",
-        "optional": true,
-        "type": "string"
-      },
-      {
-        "name": "stop_on_failure",
-        "description": "Whether to stop after the first failure.",
-        "optional": true,
-        "type": "boolean"
-      }
-    ],
-    "guidance": "stop_on_failure prevents later commands from launching."
-  },
-  {
-    "name": "run_command_cancel",
-    "description": "Cancel one managed execution.",
-    "parameters": [
-      {
-        "name": "execution_id",
-        "description": "Execution ID."
-      }
-    ],
-    "guidance": "Cancellation preserves the execution record and cleanup facts."
-  },
-  {
-    "name": "run_command_read_output",
-    "description": "Read retained stdout/stderr as readable text for an execution without rerunning it.",
-    "parameters": [
-      {
-        "name": "execution_id",
-        "description": "Execution ID."
-      },
-      {
-        "name": "cursor",
-        "description": "Optional stdout/stderr byte cursors.",
-        "optional": true,
-        "type": "object",
-        "schema": {
-          "type": "object",
-          "properties": {
-            "stdout": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "stderr": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "terminal": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "limit",
-        "description": "Optional output chunk limit.",
-        "optional": true,
-        "type": "integer",
-        "schema": {
-          "type": "integer",
-          "minimum": 1
-        }
-      }
-    ],
-    "guidance": "Use byte cursors and limits to retrieve a bounded range; next_cursor identifies continuation and captured_complete/captured stream metadata distinguish completeness."
-  },
-  {
-    "name": "run_command_session",
-    "description": "List, create, reset or close persistent managed shell sessions.",
-    "parameters": [
-      {
-        "name": "action",
-        "description": "list, create, reset, close or cancel."
-      },
-      {
-        "name": "session_id",
-        "description": "Session ID for reset, close or cancel.",
-        "optional": true
-      },
-      {
-        "name": "cwd",
-        "description": "Optional initial working directory for create/reset.",
-        "optional": true
-      },
-      {
-        "name": "temporary",
-        "description": "Whether a newly created session is temporary.",
-        "optional": true
-      }
-    ],
-    "guidance": "Session operations are scoped to the current project, conversation and authorization."
-  },
-  {
-    "name": "run_command_status",
-    "description": "Get the authoritative state of one managed execution.",
-    "parameters": [
-      {
-        "name": "execution_id",
-        "description": "Execution ID returned by run_command or run_command_batch."
-      }
-    ],
-    "guidance": "Use this only when you have an execution ID; it does not rerun the command."
-  },
-  {
-    "name": "run_command_wait",
-    "description": "Wait for one, any or all managed executions without re-running them.",
-    "parameters": [
-      {
-        "name": "execution_ids",
-        "description": "Execution IDs to wait on.",
-        "type": "array",
-        "schema": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
-      },
-      {
-        "name": "condition",
-        "description": "one, any or all.",
-        "optional": true,
-        "type": "string",
-        "schema": {
-          "type": "string",
-          "enum": [
-            "one",
-            "any",
-            "all"
-          ]
-        }
-      }
-    ],
-    "guidance": "The host wait timeout does not cancel executions. Polling backoff enforces exponential minimum intervals per execution ID independently. Completion or cancellation interrupts the current wait regardless of remaining backoff. When results are delivered automatically, polling is not required."
   },
   {
     "name": "search_code",

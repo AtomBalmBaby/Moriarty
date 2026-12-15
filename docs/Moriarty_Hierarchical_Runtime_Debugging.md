@@ -1,5 +1,9 @@
 # Moriarty: Hierarchical Tool Framework — Runtime Debugging and Conformance
 
+> **Document role:** Historical debugging and conformance record. It preserves defect
+> classifications, root causes, observations and remaining limitations at the recorded baseline.
+> It is not a current specification.
+
 **Revision:** 1.0 — 2026-12-13
 **Baseline:** `week50` at `4b4c8a96`
 **Branch:** `feature/hierarchical-runtime-debugging`

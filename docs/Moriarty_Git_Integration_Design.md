@@ -5,6 +5,12 @@
 **Branch audited:** `context-management`
 **Audited at:** 2026-11-24
 
+**Authority:** Git domain requirements. The public hierarchical language, common methods,
+parameter vocabulary and response conventions are governed by
+[Moriarty Hierarchical Design](Moriarty_Hierarchical_Design.md). Existing flat API examples
+record earlier interface shapes and must not be treated as new public hierarchical syntax.
+Implementation status and verification belong to the implementation plan and acceptance records.
+
 ## 1. Intent and decisions
 
 Moriarty needs native, observable Git operations that preserve the repository, the user's existing
@@ -529,6 +535,35 @@ second commit is created.
 
 `operation:"recover"` requires only `operationId`; it first inspects local/persisted/remote state
 and never retries solely from an exit code or timeout.
+
+### 7.5 Native merge lifecycle
+
+The approved public merge lifecycle is:
+
+- `git.merge(...)` initiates a merge.
+- `git.merge.continue(...)` completes the repository's existing merge state.
+- `git.merge.abort()` restores the pre-merge state.
+- `git.merge.status()` reports Git's existing merge state and continuation eligibility.
+
+`merge` is both the initiating method and the merge resource namespace. No separate lifecycle
+database or duplicated merge state is introduced; status and recovery read the repository's
+authoritative Git state.
+
+Merge, completion and abort are domain capabilities within the existing Git authority. They reuse the existing execution service, operation authorization, persistent approval store, recovery, attribution and evidence machinery. The public resource addresses and invocation syntax follow the framework reference and the approved Git domain contract; historical flat names do not establish that contract.
+
+**Selection and policies.** A local branch and a remote-tracking branch are distinct concepts (`branch` and `remoteBranch` in the recorded contract). A merge selects exactly one. The no-fast-forward and fast-forward-only policies are mutually exclusive. Validate selection and policy before execution.
+
+**Outcomes.** Inspect the state Git actually left, not merely its exit code. Distinguish fast-forward, merge commit, already up to date, conflict, completed and aborted. Report a merge-commit identity only when a merge commit with multiple parents exists. Preserve source and destination identity, HEAD before/after, whether a merge remains in progress, unresolved paths and available continuation operations. A conflict is an executed Git outcome, not an invalid invocation or malformed argument; do not invoke argument repair for it. Retain Git's own conflict classifications.
+
+**Completion and abort.** A merge cannot complete while paths remain unresolved. Explicitly selected unsettled paths may be marked resolved natively in the index; reject names not left unsettled by the merge before execution. Touch only the selected paths. Use the stated completion message when supplied. Continue and abort without an active merge must refuse truthfully. Abort restores the pre-merge state while preserving unrelated work.
+
+**Working-tree safety.** Refuse a merge before execution if it would rewrite overlapping uncommitted paths. A merge over unrelated uncommitted work leaves that work untouched and unstaged. Never stash, discard, reset or overwrite unrelated changes as an implicit side effect of merge or abort.
+
+**Authorization and attribution.** Preserve existing per-operation approval identity, matching and lifecycle, workflow presets and task restrictions. Merge, continuation and abort are distinct authorization requests; commit grants do not cover merge. A merge request identifies its repository and selected source; continuation and abort address the repository's existing merge state. Keep the original commit ancestry and authorship; do not reattribute incoming changes. A merge commit uses the configured identity.
+
+**Delivery and recovery.** Preserve the distinction between a refusal that executed nothing, an executed failure, a legitimate conflict outcome and successful completion. Maintain existing recovery semantics and do not replay successful effects. Result and error representations conform to the common framework contract. Preparation, commit and push responses deliver relevant information rather than complete inventories; retain the authoritative entries, intended/committed file sets and authorization basis through the existing evidence authority.
+
+**Acceptance.** Preserve the domain obligations exercised by the documented native merge focused cases: fast-forward and explicit merge commits, already-up-to-date and policy refusals, conflict classification, native selected-path settlement, unresolved and invalid-path refusals, continuation/abort, preservation of unrelated work, overlap and authorization refusals, push corroboration, accepted shorthand equivalence, absent branch and merge-in-progress handling, and sparse results with full evidence retained. Verify the migrated public route as well as domain semantics. Prior implementation and runtime observations remain in [the historical merge record](Moriarty_Hierarchical_Git_Merge.md); they are not proof of conformance to a later hierarchy revision.
 
 ## 8. Commit preparation and staging isolation
 
