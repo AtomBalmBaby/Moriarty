@@ -160,31 +160,174 @@ const contentRank = (query: string, relativePath: string, text: string, offset: 
   return { offset: position, rank: rank * 2 + (NON_SOURCE_PATH.test(relativePath) ? 0 : 1) }
 }
 interface GitIgnoreRule {
-  basePath: string
+  /** Directory the rule was declared in, relative to the workspace folder; empty for the root. */
+  base: string
+  /** Glob body with its leading and trailing separators removed. */
   pattern: string
+  /** A slash outside the trailing separator anchors the rule to the directory that declared it. */
+  rooted: boolean
+  /** A trailing separator restricts the rule to directories. */
+  directoryOnly: boolean
   negate: boolean
-  directory: boolean
 }
 
-const isGitIgnored = (relativePath: string, rules: GitIgnoreRule[]): boolean => 
+/** Characters a regular expression would otherwise read as syntax. */
+const REGEX_METACHARACTERS = new Set([".", "*", "+", "?", "^", "$", "{", "}", "(", ")", "|", "[", "]", "\\"])
+
+const escapeRegexCharacter = (character: string): string => (REGEX_METACHARACTERS.has(character) ? `\\${character}` : character)
+
+// Translates one Git ignore glob into an anchored, case-sensitive expression the way Git fnmatch does:
+// a single star stops at a separator, a double star spans separators, and a leading double-star
+// prefix repeats a name in every directory instead of anchoring it.
+//
+// An escaped character quotes the next one instead of acting as a wildcard of its own.
+const gitGlobRegex = (glob: string): RegExp =>
+{
+  let source = ""
+  for (let index = 0; index < glob.length; index += 1)
+  {
+    const character = glob[index]
+    if (character === "\\" && index + 1 < glob.length)
+    {
+      // A backslash quotes the next character instead of acting as a wildcard of its own.
+      source += escapeRegexCharacter(glob[index + 1])
+      index += 1
+      continue
+    }
+    if (character === "*")
+    {
+      if (glob[index + 1] === "*")
+      {
+        if (glob[index + 2] === "/")
+        {
+          source += "(?:[^/]+/)*"
+          index += 2
+        }
+        else
+        {
+          source += ".*"
+          index += 1
+        }
+      }
+      else source += "[^/]*"
+      continue
+    }
+    if (character === "?")
+    {
+      source += "[^/]"
+      continue
+    }
+    if (character === "[")
+    {
+      const close = glob.indexOf("]", index + 1)
+      if (close > index)
+      {
+        source += glob.slice(index, close + 1)
+        index = close
+        continue
+      }
+      source += escapeRegexCharacter("[")
+      continue
+    }
+    source += escapeRegexCharacter(character)
+  }
+  return new RegExp(`^${source}$`)
+}
+
+/** Parses one .gitignore line; blank lines and comments declare nothing. */
+const parseGitIgnoreRule = (rawLine: string, base: string): GitIgnoreRule | undefined =>
+{
+  let line = rawLine.trim()
+  if (!line || line.startsWith("#")) return undefined
+  const negate = line.startsWith("!")
+  if (negate) line = line.slice(1)
+  // An escaped marker quotes a leading hash or bang rather than declaring one.
+  line = line.replace(/\\([#!])/g, "$1")
+  const directoryOnly = line.endsWith("/")
+  if (directoryOnly) line = line.slice(0, -1)
+  let rooted = false
+  if (line.startsWith("/"))
+  {
+    rooted = true
+    line = line.slice(1)
+  }
+  else if (line.includes("/")) rooted = true
+  // "**/name" matches the name in every directory, so it is not anchored.
+  if (rooted && line.startsWith("**/"))
+  {
+    rooted = false
+    line = line.slice(3)
+  }
+  if (!line) return undefined
+  return { base, pattern: line, rooted, directoryOnly, negate }
+}
+
+const parseGitIgnore = (text: string, base: string): GitIgnoreRule[] =>
+  text.split(/\r?\n/).map((line) => parseGitIgnoreRule(line, base)).filter((rule): rule is GitIgnoreRule => !!rule)
+
+const ruleDepth = (base: string): number => (base ? base.split("/").length - 1 : 0)
+
+/** Shallow first, so the deepest rule that covers a path is the one that decides it. */
+const sortGitIgnoreRules = (rules: GitIgnoreRule[]): GitIgnoreRule[] =>
+  [...rules].sort((left, right) => ruleDepth(left.base) - ruleDepth(right.base))
+
+/** The path below the directory that declared a rule, or undefined when the rule does not cover it. */
+const belowRule = (relativePath: string, base: string): string | undefined =>
+{
+  if (!base) return relativePath
+  if (!relativePath.startsWith(base) || relativePath.length === base.length) return undefined
+  return relativePath.slice(base.length)
+}
+
+/** An unanchored rule may match at any level, so every tail of the path is tried. */
+const matchesBelow = (candidate: string, matcher: RegExp): boolean =>
+{
+  if (matcher.test(candidate)) return true
+  let slash = candidate.indexOf("/")
+  while (slash >= 0)
+  {
+    if (matcher.test(candidate.slice(slash + 1))) return true
+    slash = candidate.indexOf("/", slash + 1)
+  }
+  return false
+}
+
+/**
+ * Whether one rule covers a path. Git excludes a whole directory once its name matches, so every
+ * directory above the path is tested too, and a directory-only rule never covers a file.
+ */
+const gitIgnoreMatches = (candidate: string, rule: GitIgnoreRule, isDirectory: boolean): boolean =>
+{
+  const matcher = gitGlobRegex(rule.pattern)
+  const candidates: Array<{ path: string; directory: boolean }> = [{ path: candidate, directory: isDirectory }]
+  let slash = candidate.indexOf("/")
+  while (slash >= 0)
+  {
+    candidates.push({ path: candidate.slice(0, slash), directory: true })
+    slash = candidate.indexOf("/", slash + 1)
+  }
+  for (const item of candidates)
+  {
+    if (rule.directoryOnly && !item.directory) continue
+    if (rule.rooted ? matcher.test(item.path) : matchesBelow(item.path, matcher)) return true
+  }
+  return false
+}
+
+/** Git semantics: every covering rule is weighed shallow to deep and the last match decides. */
+const isGitIgnored = (relativePath: string, rules: readonly GitIgnoreRule[], isDirectory = false): boolean =>
 {
   let ignored = false
-  for (const rule of rules) 
-{
-    const relativeToRule = path.posix.relative(rule.basePath, relativePath)
-    if (relativeToRule.startsWith("../") || relativeToRule === "..") continue
-    const pattern = rule.pattern.replace(/^\//, "")
-    const matcher = globRegex(pattern)
-    const segments = relativeToRule.split("/")
-    const matchesRule = pattern.includes("/")
-      ? matcher.test(relativeToRule) || (rule.directory && relativeToRule.startsWith(pattern + "/"))
-      : segments.some((segment) => matcher.test(segment))
-    if (matchesRule) ignored = !rule.negate
+  for (const rule of rules)
+  {
+    const candidate = belowRule(relativePath, rule.base)
+    if (candidate === undefined) continue
+    if (gitIgnoreMatches(candidate, rule, isDirectory)) ignored = !rule.negate
   }
   return ignored
 }
 
-const vscodeExcludePatterns = (): string[] => 
+const vscodeExcludePatterns = (): string[] =>
 {
   const files = vscode.workspace.getConfiguration("files").get<Record<string, boolean>>("exclude", {})
   const search = vscode.workspace.getConfiguration("search").get<Record<string, boolean>>("exclude", {})
@@ -737,9 +880,9 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
       this.workspaceIndexDebug(`[WorkspaceIndex] ignored internal storage file event path=${uri.fsPath || uri.path} type=change`)
       return
     }
-    if (uri.path.endsWith("/.gitignore")) 
+    if (uri.path.endsWith("/.gitignore"))
 {
-      void this.synchronize(false, true, "gitignore-change")
+      void this.reconcileGitignore(uri).catch((error) => this.reportError("Workspace index gitignore reconciliation failed", error))
       return
     }
     this.reportSourceEvent({ path: toPosixPath(uri.fsPath || uri.path), reason: "source_modified", origin: "file_watcher" })
@@ -770,7 +913,7 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
       return
     }
     this.reportSourceEvent({ path: toPosixPath(uri.fsPath || uri.path), reason: "source_deleted", origin: "file_watcher" })
-    if (uri.path.endsWith("/.gitignore")) void this.synchronize(false, true, "gitignore-delete")
+    if (uri.path.endsWith("/.gitignore")) void this.reconcileGitignore(uri).catch((error) => this.reportError("Workspace index gitignore reconciliation failed", error))
     else void this.deleteUris([uri.toString()]).catch((error) => this.reportError("Workspace index deletion failed", error))
   }
 
@@ -818,6 +961,19 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
           const [key, uri] = first
           this.pendingUris.delete(key)
           this.update({ status: "indexing", discoveryComplete: false, queueDepth: this.pendingUris.size, filesPending: this.pendingUris.size, activeWorkers: 1 })
+          // A rule that appeared after this file was queued removes its row instead of refreshing it.
+          if (!this.isEligibleUri(uri))
+          {
+            const identity = uri.toString()
+            await this.withWrite(async () =>
+            {
+              transaction(this.database!, () =>
+              {
+                this.removeDocument(identity)
+              })
+            })
+            continue
+          }
           const algorithm = vscode.workspace.getConfiguration("moriarty").get<ContentHashAlgorithm>("contentHash.algorithm", "xxh64")
           await this.indexFile(uri, algorithm, controller.signal)
           processed += 1
@@ -857,6 +1013,88 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
       if (this.updateWorker === worker) this.updateWorker = undefined
       if (this.pendingUris.size && this.automaticSyncEnabled()) void this.flushPendingUris()
     }
+  }
+
+  /**
+   * A .gitignore change is reconciled without discarding the index: the rules are reloaded from disk,
+   * rows the new rules exclude are removed, and only files the new rules let back in are queued.
+   * Files already indexed keep their fingerprint fast path, so no rescan is needed.
+   */
+  private async reconcileGitignore(uri: vscode.Uri): Promise<void>
+  {
+    if (this.disposed || !this.automaticSyncEnabled()) return
+    const folder = this.folderFor(uri)
+    if (!folder) return
+    await this.initialize()
+    const config = vscode.workspace.getConfiguration("moriarty")
+    const include = config.get<string[]>("indexing.include", ["**/*"])
+    const exclude = [...DEFAULT_EXCLUDES, ...config.get<string[]>("indexing.exclude", []), ...vscodeExcludePatterns()]
+    const controller = new AbortController()
+    try
+    {
+      const eligible: vscode.Uri[] = []
+      for await (const item of this.discoverFiles(folder, include, exclude, controller.signal))
+      {
+        if (item.ignored || item.skipReason || !this.isEligibleUri(item.uri)) continue
+        eligible.push(item.uri)
+      }
+      const indexed = await this.indexedUris(folder.uri.toString())
+      this.scheduleUris(eligible.filter((target) => !indexed.has(target.toString())), "gitignore-change")
+      const removed = await this.reconcileIgnoredDocuments(controller.signal)
+      this.workspaceIndexDebug(`[WorkspaceIndex] gitignore reconciled folder=${folder.uri.toString()} eligible=${eligible.length} removed_ignored=${removed}`)
+    }
+    catch (error)
+    {
+      if (controller.signal.aborted || this.disposed) return
+      this.reportError("Workspace index gitignore reconciliation failed", error)
+    }
+  }
+
+  /** Removes every row a reloaded ignore rule now excludes, across the active folders. */
+  private async reconcileIgnoredDocuments(signal?: AbortSignal): Promise<number>
+  {
+    if (!this.database) return 0
+    let removed = 0
+    for (const folder of vscode.workspace.workspaceFolders ?? [])
+    {
+      const rules = this.ignoredRules.get(folder.uri.toString())
+      if (!rules?.length) continue
+      const documents = await rows<{ uri: string }>(this.database, "SELECT uri FROM documents WHERE workspace_uri=?", [folder.uri.toString()])
+      for (const document of documents)
+      {
+        this.throwIfSignalAborted(signal)
+        let uri: vscode.Uri
+        try
+        {
+          uri = vscode.Uri.parse(document.uri)
+        }
+        catch
+        {
+          continue
+        }
+        const relative = path.posix.relative(folder.uri.path, uri.path)
+        if (!relative || relative.startsWith("..") || path.posix.isAbsolute(relative)) continue
+        if (!isGitIgnored(relative, rules)) continue
+        const identity = document.uri
+        await this.withWrite(async () =>
+        {
+          transaction(this.database!, () =>
+          {
+            this.removeDocument(identity)
+          })
+        })
+        removed += 1
+      }
+    }
+    if (removed) await this.refreshCounts()
+    return removed
+  }
+
+  /** The rows a folder already holds as indexed content, so reconciliation queues only what is new. */
+  private async indexedUris(workspaceUri: string): Promise<Set<string>>
+  {
+    const found = await rows<{ uri: string }>(this.database!, "SELECT uri FROM documents WHERE workspace_uri=? AND skip_reason IS NULL AND error IS NULL", [workspaceUri])
+    return new Set(found.map((row) => row.uri))
   }
 
   private async deleteUris(uris: string[]): Promise<void> 
@@ -1193,36 +1431,65 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
     }
   }
 
+  /**
+   * Walks a folder once. Each directory's own .gitignore is read on entry and applies to everything
+   * below it, so an ignored directory is never descended into: it costs one directory read rather
+   * than a stat and a database row for every file inside it. Rules are published as they are read so
+   * the incremental paths see them while a scan is still running.
+   */
   private async *discoverFiles(
     folder: vscode.WorkspaceFolder,
     include: string[],
     exclude: string[],
     signal: AbortSignal
-  ): AsyncGenerator<{ uri: vscode.Uri; ignored: boolean; skipReason?: string }> 
-{
-    const directories = [folder.uri]
-    while (directories.length && !this.isCancelled(signal)) 
-{
+  ): AsyncGenerator<{ uri: vscode.Uri; ignored: boolean; skipReason?: string }>
+  {
+    const collected: GitIgnoreRule[] = []
+    const publish = (): void =>
+    {
+      this.ignoredRules.set(folder.uri.toString(), sortGitIgnoreRules(collected))
+    }
+    const directories: Array<{ uri: vscode.Uri; base: string; rules: GitIgnoreRule[] }> = [{ uri: folder.uri, base: "", rules: [] }]
+    while (directories.length && !this.isCancelled(signal))
+    {
       const directory = directories.pop()!
-      const entries = await vscode.workspace.fs.readDirectory(directory)
+      const entries = await vscode.workspace.fs.readDirectory(directory.uri)
       this.throwIfCancelled(signal)
-      for (const [name, type] of entries) 
-{
-        const uri = vscode.Uri.joinPath(directory, name)
+      const declared = entries.find(([name]) => name === ".gitignore")
+      let rules = directory.rules
+      if (declared)
+      {
+        const text = new TextDecoder("utf-8").decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(directory.uri, ".gitignore")))
+        this.throwIfCancelled(signal)
+        const own = parseGitIgnore(text, directory.base)
+        if (own.length)
+        {
+          collected.push(...own)
+          publish()
+          // A copy keeps the inherited rules intact for the siblings of this directory.
+          rules = [...directory.rules, ...own]
+        }
+      }
+      for (const [name, type] of entries)
+      {
+        const uri = vscode.Uri.joinPath(directory.uri, name)
         const relative = path.posix.relative(folder.uri.path, uri.path)
-        if ((type & vscode.FileType.Directory) && !(type & vscode.FileType.SymbolicLink)) 
-{
+        if ((type & vscode.FileType.Directory) && !(type & vscode.FileType.SymbolicLink))
+        {
           const directoryPath = `${relative}/`
-          if (!exclude.some((pattern) => matches(relative, pattern) || matches(directoryPath, pattern))) directories.push(uri)
+          if (exclude.some((pattern) => matches(relative, pattern) || matches(directoryPath, pattern))) continue
+          // The rule is decided before descending, so nothing below it is stat'd or written.
+          if (isGitIgnored(relative, rules, true)) continue
+          directories.push({ uri, base: `${relative}/`, rules })
           continue
         }
         if (!include.some((pattern) => matches(relative, pattern)) || exclude.some((pattern) => matches(relative, pattern))) continue
-        if (type & vscode.FileType.SymbolicLink) 
-{
+        if (type & vscode.FileType.SymbolicLink)
+        {
           yield { uri, ignored: false, skipReason: "symbolic link not traversed" }
           continue
         }
-        yield { uri, ignored: isGitIgnored(relative, this.ignoredRules.get(folder.uri.toString()) ?? []) }
+        yield { uri, ignored: isGitIgnored(relative, rules) }
         this.throwIfCancelled(signal)
       }
     }
@@ -1256,30 +1523,9 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
       this.activeScanId = scanId
       this.update({ status: "scanning", error: undefined, filesDiscovered: 0, filesPending: 0, filesSkipped: 0, filesFailed: 0, queueDepth: 0, activeWorkers: 0, activeSourceBytes: 0, peakSourceBytes: 0, currentIndexDurationMs: 0, symbolProviderCalls: 0, discoveryComplete: false })
       const folders = vscode.workspace.workspaceFolders ?? []
-      const excludeGlob = `{${exclude.join(",")}}`
-      const pendingRules = new Map<string, GitIgnoreRule[]>()
-      for (const folder of folders) 
-{
-        this.throwIfCancelled(signal)
-        const ignoreUris = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, "**/.gitignore"), new vscode.RelativePattern(folder, excludeGlob))
-        const rules: GitIgnoreRule[] = []
-        for (const ignoreUri of ignoreUris) 
-{
-          this.throwIfCancelled(signal)
-          const text = new TextDecoder("utf-8").decode(await vscode.workspace.fs.readFile(ignoreUri))
-          const basePath = path.posix.relative(folder.uri.path, path.posix.dirname(ignoreUri.path))
-          for (const rawLine of text.split(/\r?\n/)) 
-{
-            const line = rawLine.trim()
-            if (!line || line.startsWith("#")) continue
-            const negate = line.startsWith("!")
-            const patternText = line.replace(/^!/, "").replace(/\\([#!])/g, "$1")
-            rules.push({ basePath, pattern: patternText.replace(/\/$/, ""), negate, directory: patternText.endsWith("/") })
-          }
-        }
-        pendingRules.set(folder.uri.toString(), rules)
-      }
-      for (const [folderUri, rules] of pendingRules) this.ignoredRules.set(folderUri, rules)
+      // Ignore rules arrive from the traversal itself, so the tree is walked once instead of a
+      // separate findFiles pass followed by a second full walk of the same folders.
+      for (const folder of folders) this.ignoredRules.set(folder.uri.toString(), [])
       const currentAlgorithm = config.get<ContentHashAlgorithm>("contentHash.algorithm", "xxh64")
       let discovered = 0
       let completed = 0

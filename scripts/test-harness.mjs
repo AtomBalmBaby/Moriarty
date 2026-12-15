@@ -55,6 +55,23 @@ const appendEvent = (event) => {
   fs.appendFileSync(eventsPath, `${JSON.stringify(event)}\n`)
 }
 
+const harnessTimingPath = path.join(runReport, "timing-harness.jsonl")
+const harnessStartedAt = Date.now()
+const appendHarnessTiming = (phase, detail = {}) => 
+{
+  try 
+  {
+    fs.mkdirSync(runReport, { recursive: true })
+    fs.appendFileSync(harnessTimingPath, `${JSON.stringify({ time: now(), elapsedMs: Date.now() - harnessStartedAt, runId, phase, ...detail })}\n`)
+  } 
+  catch 
+  {
+    // Timing is diagnostic only; a failed write must not disturb the run.
+  }
+}
+appendHarnessTiming("harness_started", { mode, workers })
+process.on("exit", () => appendHarnessTiming("harness_process_exit", { elapsedMs: Date.now() - harnessStartedAt }))
+
 const getRevision = () => {
   try {
     return fs.existsSync(path.join(repositoryRoot, ".git"))
@@ -308,7 +325,12 @@ writeJson(scratchManifestPath, manifest)
 writeJson(path.join(partitionedReportRoot, "latest.json"), manifest)
 appendEvent({ time: now(), runId, event: "run_started", phase: manifest.phase })
 
-const updateManifest = (patch) => {
+const updateManifest = (patch) => 
+{
+  // The test host writes its own keys into this manifest, for example the timing breakdown and
+  // hook failures. Adopting what is already on disk keeps those instead of overwriting them away.
+  const onDisk = readJson(manifestPath)
+  if (onDisk && typeof onDisk === "object") Object.assign(manifest, onDisk)
   Object.assign(manifest, patch)
   writeJson(manifestPath, manifest)
   writeJson(scratchManifestPath, manifest)
@@ -333,6 +355,9 @@ const runProcess = (label, command, commandArgs, env = {}) => new Promise((resol
   updateManifest({ phase: label, status: "running" })
   appendEvent({ time: now(), runId, event: "phase_started", phase: label, command })
   appendLog(`phase=${label}\ncommand=${command} ${commandArgs.join(" ")}\n`)
+  const phaseStartedAt = Date.now()
+  let firstOutputAt = 0
+  appendHarnessTiming("phase_started", { phase: label, command })
   const child = spawn(command, commandArgs, {
     cwd: repositoryRoot,
     env: { ...process.env, ...env, MORIARTY_TEST_RUN_ID: runId, MORIARTY_TEST_SCRATCH_ROOT: runScratch, MORIARTY_TEST_REPORT_ROOT: runReport, MORIARTY_TEST_LOCKED: "1" },
@@ -358,13 +383,27 @@ const runProcess = (label, command, commandArgs, env = {}) => new Promise((resol
     }, timeoutMs)
   }
 
-  child.stdout?.on("data", (chunk) => {
+  child.stdout?.on("data", (chunk) => 
+  {
     const text = chunk.toString("utf8")
+    if (!firstOutputAt) 
+    {
+      firstOutputAt = Date.now()
+      appendEvent({ time: now(), runId, event: "phase_first_output", phase: label, stream: "stdout", latencyMs: firstOutputAt - phaseStartedAt })
+      appendHarnessTiming("phase_first_output", { phase: label, stream: "stdout", latencyMs: firstOutputAt - phaseStartedAt })
+    }
     appendLog(text)
     if (!jsonOnly) process.stdout.write(text)
   })
-  child.stderr?.on("data", (chunk) => {
+  child.stderr?.on("data", (chunk) => 
+  {
     const text = chunk.toString("utf8")
+    if (!firstOutputAt) 
+    {
+      firstOutputAt = Date.now()
+      appendEvent({ time: now(), runId, event: "phase_first_output", phase: label, stream: "stderr", latencyMs: firstOutputAt - phaseStartedAt })
+      appendHarnessTiming("phase_first_output", { phase: label, stream: "stderr", latencyMs: firstOutputAt - phaseStartedAt })
+    }
     appendLog(text)
     if (!jsonOnly) process.stderr.write(text)
   })
@@ -378,9 +417,21 @@ const runProcess = (label, command, commandArgs, env = {}) => new Promise((resol
     settled = true
     clearInterval(progress)
     if (timeout) clearTimeout(timeout)
-    const result = { label, pid: child.pid, startTime: manifest.startTime, completionTime: now(), exitCode: code, signal }
+    const completedAt = Date.now()
+    const durationMs = completedAt - phaseStartedAt
+    const result = {
+      label,
+      pid: child.pid,
+      startTime: new Date(phaseStartedAt).toISOString(),
+      completionTime: now(),
+      durationMs,
+      firstOutputMs: firstOutputAt ? firstOutputAt - phaseStartedAt : null,
+      exitCode: code,
+      signal
+    }
     manifest.processResults.push(result)
     appendEvent({ time: now(), runId, event: "process_exit", ...result })
+    appendHarnessTiming("phase_finished", { phase: label, durationMs, firstOutputMs: result.firstOutputMs, exitCode: code, signal })
     resolve(result)
   }
   child.on("exit", settle)
@@ -390,6 +441,7 @@ const runProcess = (label, command, commandArgs, env = {}) => new Promise((resol
 
 
 const buildIfNeeded = async () => {
+  const buildStartedAt = Date.now()
   const stale = findStaleCompiledArtifacts(repositoryRoot)
   const orphans = findOrphanTestArtifacts(repositoryRoot)
   if (stale.length || orphans.length) {
@@ -424,6 +476,7 @@ const buildIfNeeded = async () => {
       " Run npm run build-tests and inspect TypeScript compilation errors."
     )
   }
+  appendHarnessTiming("build_check_finished", { durationMs: Date.now() - buildStartedAt, stale: remainingStale.length, orphans: remainingOrphans.length })
 }
 
 const runStandalone = async () => {
@@ -628,6 +681,8 @@ const printExecutionSummary = () => {
 }
 
 const cleanup = () => {
+  const cleanupStartedAt = Date.now()
+  appendHarnessTiming("cleanup_started")
   let cleanupError
   const removed = []
   if (!retainFailed || manifest.status === "passed") {
@@ -651,6 +706,7 @@ const cleanup = () => {
     retained: retainFailed && manifest.status !== "passed",
     errors: cleanupError ? [cleanupError] : []
   }
+  appendHarnessTiming("harness_cleanup", { durationMs: Date.now() - cleanupStartedAt, removed: removed.length, status: manifest.cleanup.status })
   manifest.completionTime = now()
   manifest.durationMs = Date.now() - new Date(manifest.startTime).getTime()
   writeJson(manifestPath, manifest)
