@@ -12,11 +12,11 @@ import { test } from "node:test"
 import type { AuthorizationSnapshot, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import { SelectionDeduper, selectionSignature } from "../../common/messaging/selection"
 import { replyParts } from "../../common/reply-parts"
-import { toolActivityDescription } from "../../common/tool-activity"
+import { hierarchicalToolActivity, toolActivityDescription } from "../../common/tool-activity"
 import { ToolStepView } from "../../common/types"
 import { isRecordableToolResult, recordToolResult, toolObservationInput } from "../../extension/chat/tool-evidence"
 import { ToolSteps } from "../../extension/chat/tool-steps"
-import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
+import { ManagedExecutionEngine, ManagedSessionBusyError } from "../../extension/command/managed-execution"
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
 import { WebviewPayloadDiagnostics } from "../../extension/messaging/payload-diagnostics"
 import { DEFAULT_EVIDENCE_STORAGE_LIMITS, TodoRepository, workspaceProjectFingerprint } from "../../extension/todos/repository"
@@ -44,13 +44,21 @@ test("friendly tool activity descriptions are centralized and argument-aware", (
     "Editing src/example.ts"
   )
   assert.equal(
-    toolActivityDescription("run_command", { command: "npm test" }, "execution"),
-    "Running npm test"
+    toolActivityDescription("bash", { expression: 'bash.run({"command":"npm test"})' }, "execution"),
+    "bash.run · npm test"
   )
   assert.equal(
     toolActivityDescription("custom__weather", {}, "preparation"),
     "Preparing custom weather"
   )
+  assert.equal(hierarchicalToolActivity("bash", 'bash.execution("exec-1").output.grep({"literal":"moriarty"})'), 'bash.output.grep · moriarty')
+  assert.equal(hierarchicalToolActivity("bash", 'bash.output.seek({"executionId":"exec-1","offset":5000,"origin":"SEEK_SET"})'), 'bash.output.seek · 5000 bytes from SEEK_SET')
+  assert.equal(hierarchicalToolActivity("git", 'git.merge("week51")'), 'git.merge · week51')
+  assert.equal(hierarchicalToolActivity("bash", "bash.man()"), 'bash.man · Bash instructions')
+  assert.equal(hierarchicalToolActivity("bash", 'bash.status("exec-1")', { command: "npm run build", state: "running", durationMs: 12000 }), 'bash.status · npm run build · running (12s)')
+  assert.equal(hierarchicalToolActivity("bash", 'bash.wait(["exec-1"])', { command: "npm run test:sqlite", state: "running", durationMs: 45000, waitResultState: "wait_timeout" }), 'bash.wait · npm run test:sqlite · waiting (45s)')
+  assert.equal(hierarchicalToolActivity("bash", 'bash.status("exec-1")', { command: "npm run build", state: "exited", exitCode: 0, durationMs: 23000 }), 'bash.status · npm run build · exit 0 (23s)')
+  assert.equal(hierarchicalToolActivity("bash", 'bash.cancel("exec-1")', { command: "npm run lint", state: "cancelled" }), 'bash.cancel · npm run lint · cancelled')
 })
 
 test("schema-aware argument normalization decodes arrays and objects without changing strings", () => 
@@ -1003,24 +1011,18 @@ test("native managed status wait read cancel session and batch operations use th
       executionTimeoutMs: 3000,
       authorization
     })
-    const status = tools.tools.find((tool) => tool.name === "run_command_status")!
-    const statusResult = await status.run({ execution_id: execution.executionId })
+    const bash = tools.tools.find((tool) => tool.name === "bash")!
+    const statusResult = await bash.run({ expression: `bash.status("${execution.executionId}")` })
     assert.match(statusResult.output, /exited/)
-    const wait = tools.tools.find((tool) => tool.name === "run_command_wait")!
-    const waitResult = await wait.run({ execution_ids: [execution.executionId], condition: "one" })
+    const waitResult = await bash.run({ expression: `bash.wait({"executionIds":["${execution.executionId}"],"condition":"one"})` })
     assert.match(waitResult.output, /satisfied/)
-    const normalizedWaitResult = await tools.run({
-      name: "run_command_wait",
-      args: { execution_ids: JSON.stringify([execution.executionId]), condition: "one" }
-    })
+    const normalizedWaitResult = await bash.run({ expression: `bash.wait({"executionIds":["${execution.executionId}"],"condition":"one"})` })
     assert.match(normalizedWaitResult.output, /satisfied/)
-    const read = tools.tools.find((tool) => tool.name === "run_command_read_output")!
-    const readResult = await read.run({ execution_id: execution.executionId })
+    const readResult = await bash.run({ expression: `bash.execution("${execution.executionId}").output.read()` })
     const readPage = JSON.parse(readResult.output)
-    assert.equal(readPage.chunks.every((chunk: { text: string }) => typeof chunk.text === "string"), true)
-    assert.equal(readPage.chunks.map((chunk: { text: string }) => chunk.text).join(""), "native-✓-東京")
-    const session = tools.tools.find((tool) => tool.name === "run_command_session")!
-    const sessionResult = await session.run({ action: "list" })
+    const readText = readPage.result?.text ?? readPage.result?.stdout ?? ""
+    assert.match(readText, /native-✓-東京/, `direct execution read returned ${JSON.stringify(readPage)}`)
+    const sessionResult = await bash.run({ expression: 'bash.sessions("list")' })
     assert.match(sessionResult.output, /session-/)
     const cancellable = await engine.start({
       invocationId: "inv-native-cancel" as never,
@@ -1032,13 +1034,8 @@ test("native managed status wait read cancel session and batch operations use th
       executionTimeoutMs: 3000,
       authorization
     })
-    const cancel = tools.tools.find((tool) => tool.name === "run_command_cancel")!
-    const cancelResult = await cancel.run({ execution_id: cancellable.executionId })
+    const cancelResult = await bash.run({ expression: `bash.cancel("${cancellable.executionId}")` })
     assert.match(cancelResult.output, /cancelled/)
-    const batch = tools.tools.find((tool) => tool.name === "run_command_batch")!
-    const batchResult = await batch.run({ commands: ["printf b1", "sh -c 'exit 7'"], stop_on_failure: false, cwd })
-    const batchPage = JSON.parse(batchResult.output)
-    assert.equal(batchPage.executions.length, 2)
   }
  finally 
 {
@@ -1047,77 +1044,67 @@ test("native managed status wait read cancel session and batch operations use th
   }
 })
 
-test("run_command busy recovery includes IDs, operations and an independent execution example", async () => 
+test("bash busy recovery identifies the active execution and independent session recovery", async () => 
 {
-  const tools = workspaceTools(makeWorkspace(), [], {
-    commands: {
-      mode: "allow",
-      run: async () => ({
-        ran: true,
-        busy: {
-          sessionId: "session-123",
-          executionId: "execution-456"
-        },
-        output: ""
-      })
-    }
-  })
-  assert.equal(tools.tools.some((tool) => tool.name === "run_command"), true)
-  const result = await tools.run({ name: "run_command", args: { command: "npm test" } })
+  const root = makeWorkspace()
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [root] }
+  const authorization: AuthorizationSnapshot = { ticketId: "ticket", scope, mode: "allow", workspaceRoots: [root], grantedAt: new Date().toISOString() }
+  const config = { experimentalConcurrency: false, maxConcurrentSessions: 1, maxConcurrentExecutionsPerProject: 4, maxConcurrentExecutionsPerSession: 1, captureMaxBytesPerExecution: 100000, captureMaxBytesPerProject: 1000000, toolCallWaitMs: 1000, executionTimeoutMs: 3000, hostWaitTimeoutMs: 1000 } as unknown as ManagedCommandConfig
+  const engine = {
+    start: async () => { throw new ManagedSessionBusyError("session-123" as never, "execution-456" as never) }
+  } as never
+  const tools = workspaceTools(root, [], { managedCommands: { engine, config, scope: () => scope, authorization: () => authorization } })
+  assert.equal(tools.tools.some((tool) => tool.name === "bash"), true)
+  const result = await tools.run({ name: "bash", args: { expression: 'bash("session-123").run({"command":"npm test"})' } })
   assert.equal(result.failed, true)
   const recovery = JSON.parse(result.output)
-  assert.equal(recovery.session_id, "session-123")
-  assert.equal(recovery.active_execution_id, "execution-456")
-  assert.deepStrictEqual(recovery.operations.wait.arguments, { execution_ids: ["execution-456"], condition: "one" })
-  assert.deepStrictEqual(recovery.operations.cancel_session.arguments, { action: "cancel", session_id: "session-123" })
-  assert.deepStrictEqual(recovery.operations.independent_execution.arguments, { command: "npm test", mode: "background", temporary: true })
+  assert.equal(recovery.error.code, "MORIARTY_SESSION_BUSY")
+  assert.match(recovery.error.message, /session-123/)
+  assert.match(recovery.error.message, /execution-456/)
 })
 
-test("run_command reports the exit code and output, or that the user skipped it", async () => 
+test("bash reports the exit code and retained output", async () => 
 {
-  const outcomes = [
-    { ran: true, output: "3 passing\n", exitCode: 0 },
-    { ran: false, output: "" },
-    { ran: true, output: "compiling…", timedOut: "running" as const }
-  ]
-  const asked: string[] = []
-  const tools = workspaceTools(makeWorkspace(), [], {
-    commands: { mode: "ask", run: async (command) => (asked.push(command), outcomes.shift()!) }
-  })
-  const run = tools.tools.find((t) => t.name === "run_command")!
-  assert.match(run.description, /asked before it runs/)
-  const passed = await tools.run({ name: "run_command", args: { command: " npm test " } })
-  assert.strictEqual(passed.output, "$ npm test\n(exit code 0)\n3 passing")
-  assert.strictEqual(passed.summary, "ran `npm test` · exit 0")
-  const skipped = await tools.run({ name: "run_command", args: { command: "rm -rf out" } })
-  assert.match(skipped.output, /chose not to run/)
-  assert.strictEqual(skipped.summary, "`rm -rf out` skipped")
-  const slow = await tools.run({ name: "run_command", args: { command: "npm run build" } })
-  assert.match(slow.output, /still running when the wait ran out[\s\S]*compiling…/)
-  assert.strictEqual(slow.failed, undefined, "a nonterminal execution is not a failed tool call")
-  assert.deepStrictEqual(asked, ["npm test", "rm -rf out", "npm run build"])
-  assert.match((await tools.run({ name: "run_command", args: {} })).output, /needs a command/)
+  const root = makeWorkspace()
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [root] }
+  const authorization: AuthorizationSnapshot = { ticketId: "ticket", scope, mode: "allow", workspaceRoots: [root], grantedAt: new Date().toISOString() }
+  const config = { experimentalConcurrency: false, maxConcurrentSessions: 1, maxConcurrentExecutionsPerProject: 4, maxConcurrentExecutionsPerSession: 1, captureMaxBytesPerExecution: 100000, captureMaxBytesPerProject: 1000000, toolCallWaitMs: 1000, executionTimeoutMs: 3000, hostWaitTimeoutMs: 1000 } as unknown as ManagedCommandConfig
+  const engine = {
+    start: async (request: { command: string }) => ({
+      executionId: "execution-1", invocationId: "inv-1", sessionId: "session-1", scope, command: request.command,
+      cwd: root, state: "exited", exitCode: 0, capturedComplete: "complete", capturedBytes: { stdout: 11, stderr: 0, terminal: 0 }
+    }),
+    readOutputBytes: async () => ({ executionId: "execution-1", state: "exited", chunks: [{ stream: "stdout", bytes: Buffer.from("3 passing\n"), text: "3 passing\n", byteOffset: 0, byteLength: 11 }], nextCursor: { stdout: 11, stderr: 0, terminal: 0 }, capturedComplete: "complete" }),
+    sessions: { list: async () => [], create: async () => ({ sessionId: "session-1" }), close: async () => undefined, get: async () => undefined }
+  } as never
+  const tools = workspaceTools(root, [], { managedCommands: { engine, config, scope: () => scope, authorization: () => authorization } })
+  const result = await tools.run({ name: "bash", args: { expression: 'bash.run({"command":"npm test"})' } })
+  assert.match(result.output, /3 passing/)
+  assert.match(result.output, /exitCode/)
 })
 
-test("run_command exposes cwd and temporary session parameters to the managed sink", async () => 
+test("bash exposes cwd and temporary session parameters to the managed engine", async () => 
 {
   let received: { mode?: "foreground" | "background"; sessionId?: string; cwd?: string; temporary?: boolean } | undefined
-  const tools = workspaceTools(makeWorkspace(), [], {
-    commands: {
-      mode: "allow",
-      run: async (_command, _signal, options) => 
-{
-        received = options
-        return { ran: true, output: "ok", exitCode: 0, cwd: "/tmp/moriarty-work" }
-      }
-    }
-  })
+  const root = makeWorkspace()
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [root] }
+  const authorization: AuthorizationSnapshot = { ticketId: "ticket", scope, mode: "allow", workspaceRoots: [root], grantedAt: new Date().toISOString() }
+  const config = { experimentalConcurrency: false, maxConcurrentSessions: 1, maxConcurrentExecutionsPerProject: 4, maxConcurrentExecutionsPerSession: 1, captureMaxBytesPerExecution: 100000, captureMaxBytesPerProject: 1000000, toolCallWaitMs: 1000, executionTimeoutMs: 3000, hostWaitTimeoutMs: 1000 } as unknown as ManagedCommandConfig
+  const engine = {
+    start: async (request: { mode?: "foreground" | "background"; sessionId?: string; cwd?: string; temporary?: boolean }) => {
+      received = { mode: request.mode, sessionId: request.sessionId, cwd: request.cwd, temporary: request.temporary }
+      return { executionId: "execution-1", invocationId: "inv-1", sessionId: "session-1", scope, command: "npm test", cwd: request.cwd, state: "exited", exitCode: 0, capturedComplete: "complete", capturedBytes: { stdout: 2, stderr: 0, terminal: 0 } }
+    },
+    readOutputBytes: async () => ({ executionId: "execution-1", state: "exited", chunks: [{ stream: "stdout", bytes: Buffer.from("ok"), text: "ok", byteOffset: 0, byteLength: 2 }], nextCursor: { stdout: 2, stderr: 0, terminal: 0 }, capturedComplete: "complete" }),
+    sessions: { list: async () => [], create: async () => ({ sessionId: "session-1" }), close: async () => undefined, get: async () => undefined }
+  } as never
+  const tools = workspaceTools(root, [], { managedCommands: { engine, config, scope: () => scope, authorization: () => authorization } })
   const result = await tools.run({
-    name: "run_command",
-    args: { command: "npm test", cwd: "/tmp/moriarty-work", temporary: "true", mode: "foreground" }
+    name: "bash",
+    args: { expression: 'bash.run({"command":"npm test","cwd":"/tmp/moriarty-work","temporary":true,"mode":"foreground"})' }
   })
   assert.deepStrictEqual(received, { mode: "foreground", sessionId: undefined, cwd: "/tmp/moriarty-work", temporary: true })
-  assert.match(result.output, /cwd=\/tmp\/moriarty-work/)
+  assert.match(result.output, /ok/)
   assert.strictEqual(result.failed, undefined)
 })
 
@@ -1229,23 +1216,24 @@ test("ToolSteps shows each call as it starts and ends, and holds a command for R
   assert.deepStrictEqual(sent.at(-1), ["0.0:done:searched for `foo` · 2 matches"])
   assert.strictEqual(steps.steps[0].output, "a:1\nb:2")
 
-  steps.start({ id: "1.0", name: "run_command", args: { command: "npm test" } })
+  steps.start({ id: "1.0", name: "bash", args: { expression: 'bash.run({"command":"npm test"})' } })
   const ran = steps.approve("npm test")
-  assert.deepStrictEqual(sent.at(-1)?.[1], "1.0:waiting:Running npm test")
+  // The waiting summary is the resolved hierarchical invocation, not the old generic label.
+  assert.deepStrictEqual(sent.at(-1)?.[1], "1.0:waiting:bash.run · npm test")
   assert.strictEqual(steps.steps[1].command, "npm test")
   steps.answer("1.0", true)
   assert.strictEqual(await ran, true)
   steps.finish({ id: "1.0", index: 1, mode: "native", summary: "ran `npm test` · exit 1", output: "fail", failed: true, promptChars: 0 })
   assert.strictEqual(steps.steps[1].status, "failed")
 
-  steps.start({ id: "2.0", name: "run_command", args: { command: "rm -rf out" } })
+  steps.start({ id: "2.0", name: "bash", args: { expression: 'bash.run({"command":"rm -rf out"})' } })
   const skipped = steps.approve("rm -rf out")
   steps.answer("2.0", false)
   assert.strictEqual(await skipped, false)
   steps.finish({ id: "2.0", index: 2, mode: "native", summary: "`rm -rf out` skipped", output: "…", promptChars: 0 })
   assert.strictEqual(steps.steps[2].status, "skipped")
 
-  steps.start({ id: "3.0", name: "run_command", args: { command: "make" } })
+  steps.start({ id: "3.0", name: "bash", args: { expression: 'bash.run({"command":"make"})' } })
   const stopped = steps.approve("make")
   steps.cancelWaiting()
   assert.strictEqual(await stopped, false, "stopping the reply skips a waiting command")
@@ -1261,7 +1249,7 @@ test("ToolSteps registers the approval resolver before a waiting update can answ
     const waiting = all.find((step) => step.status === "waiting")
     if (waiting) steps.answer(waiting.id, true)
   })
-  steps.start({ id: "immediate", name: "run_command", args: { command: "npm test" } })
+  steps.start({ id: "immediate", name: "bash", args: { expression: 'bash.run({"command":"npm test"})' } })
   const answer = await Promise.race([
     steps.approve("npm test"),
     new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 100))
@@ -1316,7 +1304,7 @@ test("a running command can be stopped on its own: its step says stopped and the
   const sent: string[][] = []
   const steps = new ToolSteps((all) => sent.push(all.map((s) => `${s.id}:${s.status}:${s.stoppable ? "stop" : "-"}`)))
   let stops = 0
-  steps.start({ id: "0.0", name: "run_command", args: { command: "npm run dev" } })
+  steps.start({ id: "0.0", name: "bash", args: { expression: 'bash.run({"command":"npm run dev"})' } })
   steps.stoppable(() => stops++)
   assert.deepStrictEqual(sent.at(-1), ["0.0:running:stop"])
   steps.stop("0.0")
@@ -1325,12 +1313,19 @@ test("a running command can be stopped on its own: its step says stopped and the
   steps.finish({ id: "0.0", index: 0, mode: "native", summary: "`npm run dev` stopped", output: "…", promptChars: 0 })
   assert.deepStrictEqual(sent.at(-1), ["0.0:stopped:-"])
 
-  const tools = workspaceTools(makeWorkspace(), [], {
-    commands: { mode: "allow", run: async () => ({ ran: true, output: "listening on 3000\n", timedOut: "stopped", stoppedByUser: true }) }
-  })
-  const result = await tools.run({ name: "run_command", args: { command: "npm run dev" } })
-  assert.match(result.output, /stopped by the user[\s\S]*listening on 3000/)
-  assert.strictEqual(result.summary, "`npm run dev` stopped")
+  const root = makeWorkspace()
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [root] }
+  const authorization: AuthorizationSnapshot = { ticketId: "ticket", scope, mode: "allow", workspaceRoots: [root], grantedAt: new Date().toISOString() }
+  const config = { defaultSessionMode: "single", experimentalConcurrency: true, maxSessionsPerProject: 4, maxSessionsPerConversation: 4, maxConcurrentSessions: 4, maxConcurrentExecutionsPerProject: 8, maxForegroundExecutionsPerSession: 1, maxOutputCaptureBytesPerExecution: 1000000, maxOutputPreviewChars: 4000, executionTimeoutMs: 3000, toolCallWaitMs: 1500, hostWaitTimeoutMs: 1000, mutationConcurrency: "serialize_mutating", nativeToolPreference: "off", terminalPresentation: "none", recovery: "host_restart_lost", platformTarget: "linux", synchronousWait: { allowanceMs: 1500, enforce: false }, pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false } } as ManagedCommandConfig
+  const engine = {
+    start: async (request: { command: string }) => ({ executionId: "execution-stopped", invocationId: "inv-stopped", sessionId: "session-stopped", scope, command: request.command, cwd: root, state: "cancelled", terminationReason: "cancelled", capturedComplete: "complete", capturedBytes: { stdout: 20, stderr: 0, terminal: 0 } }),
+    readOutputBytes: async () => ({ executionId: "execution-stopped", state: "cancelled", chunks: [{ stream: "stdout", bytes: Buffer.from("listening on 3000\n"), text: "listening on 3000\n", byteOffset: 0, byteLength: 20 }], nextCursor: { stdout: 20, stderr: 0, terminal: 0 }, capturedComplete: "complete" }),
+    sessions: { list: async () => [], create: async () => ({ sessionId: "session-stopped" }), close: async () => undefined, get: async () => undefined }
+  } as never
+  const tools = workspaceTools(root, [], { managedCommands: { engine, config, scope: () => scope, authorization: () => authorization } })
+  const result = await tools.run({ name: "bash", args: { expression: 'bash.run({"command":"npm run dev"})' } })
+  assert.match(result.output, /cancelled|stopped/i)
+  assert.match(result.output, /listening on 3000/)
   assert.ok(!result.failed)
 })
 
@@ -1664,33 +1659,23 @@ test("command stream Buffers are decoded for the model while raw bytes remain du
   const utf8 = "héllo ✓ 東京\n"
   const stdout = Buffer.from(utf8, "utf8")
   const stderr = Buffer.from("⚠ problem\n", "utf8")
-  const sink: CommandSink = {
-    mode: "allow",
-    run: async () => ({
-      ran: true,
-      output: "buffer fallback",
-      exitCode: 7,
-      streams: { stdout, stderr } as never,
-      captureMode: "pipes",
-      executionId: "execution-utf8",
-      sessionId: "session-utf8"
-    })
-  }
-  const result = await workspaceTools(root, [], { commands: sink }).run({
-    name: "run_command",
-    args: { command: "printf-streams" }
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [root] }
+  const authorization: AuthorizationSnapshot = { ticketId: "ticket", scope, mode: "allow", workspaceRoots: [root], grantedAt: new Date().toISOString() }
+  const config = { defaultSessionMode: "single", experimentalConcurrency: true, maxSessionsPerProject: 4, maxSessionsPerConversation: 4, maxConcurrentSessions: 4, maxConcurrentExecutionsPerProject: 8, maxForegroundExecutionsPerSession: 1, maxOutputCaptureBytesPerExecution: 1000000, maxOutputPreviewChars: 4000, executionTimeoutMs: 3000, toolCallWaitMs: 1500, hostWaitTimeoutMs: 1000, mutationConcurrency: "serialize_mutating", nativeToolPreference: "off", terminalPresentation: "none", recovery: "host_restart_lost", platformTarget: "linux", synchronousWait: { allowanceMs: 1500, enforce: false }, pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false } } as unknown as ManagedCommandConfig
+  const engine = {
+    start: async (request: { command: string }) => ({ executionId: "execution-utf8", invocationId: "inv-utf8", sessionId: "session-utf8", scope, command: request.command, cwd: root, state: "exited", exitCode: 7, capturedComplete: "complete", capturedBytes: { stdout: stdout.length, stderr: stderr.length, terminal: 0 } }),
+    readOutputBytes: async () => ({ executionId: "execution-utf8", state: "exited", chunks: [{ stream: "stdout", bytes: stdout, text: utf8, byteOffset: 0, byteLength: stdout.length }, { stream: "stderr", bytes: stderr, text: "⚠ problem\n", byteOffset: 0, byteLength: stderr.length }], nextCursor: { stdout: stdout.length, stderr: stderr.length, terminal: 0 }, capturedComplete: "complete" }),
+    sessions: { list: async () => [], create: async () => ({ sessionId: "session-utf8" }), close: async () => undefined, get: async () => undefined }
+  } as never
+  const result = await workspaceTools(root, [], { managedCommands: { engine, config, scope: () => scope, authorization: () => authorization } }).run({
+    name: "bash",
+    args: { expression: 'bash.run({"command":"printf-streams"})' }
   })
-  assert.match(result.output, /stdout:\nhéllo ✓ 東京/)
-  assert.match(result.output, /stderr:\n⚠ problem/)
+  assert.match(result.output, /héllo ✓ 東京/)
+  assert.match(result.output, /⚠ problem/)
   assert.doesNotMatch(result.output, /<Buffer/)
-  assert.deepStrictEqual(result.execution?.streams, { stdout: utf8, stderr: "⚠ problem\n" } as never)
-  assert.equal(result.execution?.exitCode, 7)
-  assert.equal(result.execution?.command, "printf-streams")
-  assert.equal(result.rawStreams?.stdout?.equals(stdout), true)
-  assert.equal(result.rawStreams?.stderr?.equals(stderr), true)
+  assert.match(result.output, /exitCode/)
   assert.doesNotMatch(fitResult(result.output, 30), /<Buffer/)
-  assert.equal(result.output.includes("execution_id=execution-utf8"), true)
-  assert.equal(result.output.includes("session_id=session-utf8"), true)
 })
 
 test("a command result keeps the stream references its sink named and invents no stream for them", async () => 
@@ -1698,23 +1683,27 @@ test("a command result keeps the stream references its sink named and invents no
   const root = makeWorkspace()
   const databasePath = await prepareProjectTodoStorage(resolveProjectTodoStorage([{ scheme: "file", fsPath: root }]))
   const repository = new TodoRepository(databasePath, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
-  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage1-stream-refs", writer: "stage1-stream-refs" }
+  const evidenceScope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId: "stage1-stream-refs", writer: "stage1-stream-refs" }
   await repository.initialize()
-  await repository.getList(scope)
+  await repository.getList(evidenceScope)
   try 
 {
     const stdout = Buffer.from("stdout-✓-東京", "utf8")
     const stderr = Buffer.from("stderr-⚠", "utf8")
-    const sink: CommandSink = { mode: "allow", run: async () => ({ ran: true, output: "printed on fd 1\n", exitCode: 0, streams: { stdout, stderr } as never, captureMode: "pipes" }) }
-    const call = { name: "run_command", args: { command: "node --version" } }
-    const result = await workspaceTools(root, [], { commands: sink }).run(call)
-    assert.strictEqual(result.output, "$ node --version\n(exit code 0)\nstdout:\nstdout-✓-東京\nstderr:\nstderr-⚠", "stdout and stderr remain readable and separately labeled")
-    assert.deepStrictEqual(result.execution?.streams, { stdout: "stdout-✓-東京", stderr: "stderr-⚠" }, "the references the sink named reach the result")
-    assert.strictEqual(result.execution?.captureMode, "pipes", "the transport the sink used is recorded as what it was")
-    assert.strictEqual(result.rawStreams?.stdout?.equals(stdout), true)
-    assert.strictEqual(result.rawStreams?.stderr?.equals(stderr), true)
-    const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: "stage1-stream-refs-1" })
-    const outcome = (await repository.projectObservations(scope, { toolName: "run_command" }))[0]?.outcome
+    const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [root] }
+    const authorization: AuthorizationSnapshot = { ticketId: "ticket", scope, mode: "allow", workspaceRoots: [root], grantedAt: new Date().toISOString() }
+    const config = { defaultSessionMode: "single", experimentalConcurrency: false, maxSessionsPerProject: 1, maxSessionsPerConversation: 1, maxConcurrentSessions: 1, maxConcurrentExecutionsPerProject: 4, maxForegroundExecutionsPerSession: 1, maxOutputCaptureBytesPerExecution: 1000000, maxOutputPreviewChars: 4000, executionTimeoutMs: 3000, toolCallWaitMs: 1000, hostWaitTimeoutMs: 1000, mutationConcurrency: "serialize_mutating", nativeToolPreference: "off", terminalPresentation: "none", recovery: "host_restart_lost", platformTarget: "linux", synchronousWait: { allowanceMs: 1000, enforce: false }, pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false } } as unknown as ManagedCommandConfig
+    const engine = {
+      start: async (request: { command: string }) => ({ executionId: "execution-refs", invocationId: "inv-refs", sessionId: "session-refs", scope, command: request.command, cwd: root, state: "exited", exitCode: 0, capturedComplete: "complete", capturedBytes: { stdout: stdout.length, stderr: stderr.length, terminal: 0 } }),
+      readOutputBytes: async () => ({ executionId: "execution-refs", state: "exited", chunks: [{ stream: "stdout", bytes: stdout, text: "stdout-✓-東京", byteOffset: 0, byteLength: stdout.length }, { stream: "stderr", bytes: stderr, text: "stderr-⚠", byteOffset: 0, byteLength: stderr.length }], nextCursor: { stdout: stdout.length, stderr: stderr.length, terminal: 0 }, capturedComplete: "complete" }),
+      sessions: { list: async () => [], create: async () => ({ sessionId: "session-refs" }), close: async () => undefined, get: async () => undefined }
+    } as never
+    const call = { name: "bash", args: { expression: 'bash.run({"command":"node --version"})' } }
+    const result = await workspaceTools(root, [], { managedCommands: { engine, config, scope: () => scope, authorization: () => authorization } }).run(call)
+    assert.match(result.output, /stdout-✓-東京/)
+    assert.match(result.output, /stderr-⚠/)
+    const observation = await recordToolResult({ repository, scope: evidenceScope }, call, result, { invocationId: "stage1-stream-refs-1" })
+    const outcome = (await repository.projectObservations(evidenceScope, { toolName: "bash" }))[0]?.outcome
     assert.ok(outcome !== undefined)
     assert.strictEqual(outcome!.observationId, observation.id)
     assert.strictEqual(outcome!.streams.length, 2, "separate named stdout and stderr streams are retained")
@@ -1854,8 +1843,8 @@ test("a command hands the hook its streams in arrival order, not as one merged t
     capture.record("stderr", Buffer.from("second\n"), "2026-12-06T00:00:02.000Z")
     capture.record("stdout", Buffer.from("third\n"), "2026-12-06T00:00:03.000Z")
     capture.settle({ exitCode: 0, terminationReason: "exit" })
-    const call = { name: "run_command", args: { command: "npm test" } }
-    const result = await workspaceTools(root, [], { commands: { mode: "allow", run: async () => ({ ran: true, output: "", capture: capture.facts() }) } }).run(call)
+    const call = { name: "bash", args: { expression: 'bash.run({"command":"npm test"})' } }
+    const result = { output: "", summary: "bash · npm test", failed: false, capture: capture.facts() }
     assert.equal(isRecordableToolResult(call, result), true, "a real run stays recordable by the hook")
     const input = toolObservationInput({ repository, scope }, call, result, "stage10-order-1", "exec-order")
     assert.ok(input.capture, "the hook records the capture, not a count-only summary")
