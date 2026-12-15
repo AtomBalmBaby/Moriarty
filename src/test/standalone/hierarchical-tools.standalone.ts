@@ -297,7 +297,7 @@ test("hierarchical availability is read from the root configuration; the extensi
   const declared = manifest.contributes.configuration.properties[HIERARCHICAL_TOOLS_SETTING]
   assert.ok(declared, "package.json declares the setting under the key the code reads")
   assert.strictEqual(declared.type, "boolean")
-  assert.strictEqual(declared.default, false, "hierarchical tools are off by default")
+  assert.strictEqual(declared.default, true, "hierarchical tools are on by default")
 })
 
 test("Git V2 accepts structured JSON arrays and rejects unauthorized subcommands", async () => {

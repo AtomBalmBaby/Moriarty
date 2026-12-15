@@ -23,6 +23,23 @@ import { authorizedRootOf, normalizeAuthorizedRoots } from "./authorized-paths"
 
 export const MAX_LINE_CHARS = 200
 export const MAX_FILE_BYTES = 512 * 1024
+/** The read bound for a file a call names explicitly: bounded memory, not a refusal. */
+export const MAX_GREP_FILE_BYTES = 8 * 1024 * 1024
+/** How much a chunked read holds at a time, so the memory it uses stays bounded. */
+const READ_CHUNK_BYTES = 64 * 1024
+
+/** The bounds one read may take: how large it may become, and when it was cancelled. */
+export interface SourceBounds
+{
+  /** The largest number of bytes a read accumulates before it stops. */
+  maxBytes?: number
+  signal?: AbortSignal
+}
+
+/** What a read produced, or why it produced nothing. */
+export type SourceRead =
+  | { text: string; bytes: number }
+  | { unavailable: "oversized" | "binary" | "unreadable"; bytes?: number }
 /** How many files one walk under an authorized folder takes before it stops and says so. */
 export const MAX_SEARCH_FILES = 5000
 /** Bounds one search's walk: how long it may run, when it was cancelled, and how many files it may collect. */
@@ -817,22 +834,87 @@ export class WorkspaceView
       return undefined
     }
   }
+
+  /**
+   * A file's text under an explicit bound, read in bounded chunks so a large file
+   * costs bounded memory instead of being refused. A file a call names explicitly
+   * is searched at whatever size it has up to `maxBytes`; the editor's buffer wins
+   * when the document is open there, as it does for every other read.
+   */
+  async sourceOf(file: string, bounds: SourceBounds = {}): Promise<SourceRead>
+  {
+    const open = await this._read?.(file)
+    if (open !== undefined) return { text: open, bytes: Buffer.byteLength(open) }
+    const maxBytes = bounds.maxBytes ?? MAX_FILE_BYTES
+    let stat: fs.Stats
+    try
+    {
+      stat = await fs.promises.stat(file)
+    }
+    catch
+    {
+      return { unavailable: "unreadable" }
+    }
+    if (stat.size > maxBytes) return { unavailable: "oversized", bytes: stat.size }
+    // A stream with a bounded high-water mark: at any moment only one chunk and
+    // the bytes read so far are held, so a large file does not cost its own size.
+    const chunks: Buffer[] = []
+    let bytesRead = 0
+    try
+    {
+      await new Promise<void>((resolve, reject) =>
+      {
+        const stream = fs.createReadStream(file, { highWaterMark: READ_CHUNK_BYTES })
+        stream.on("data", (chunk: Buffer) =>
+        {
+          bytesRead += chunk.byteLength
+          chunks.push(chunk)
+          if (bytesRead > maxBytes)
+          {
+            stream.destroy()
+            reject(new ToolInputError(`the file passed the ${maxBytes} byte read bound while it was read`))
+          }
+          else if (bounds.signal?.aborted)
+          {
+            stream.destroy()
+            reject(new ToolInputError("the read was cancelled"))
+          }
+        })
+        stream.on("error", reject)
+        stream.on("end", resolve)
+      })
+    }
+    catch (error)
+    {
+      // A cancellation and a growth past the bound are the caller's to report;
+      // anything else is a file that cannot be read.
+      if (bounds.signal?.aborted) throw error
+      return { unavailable: "unreadable" }
+    }
+    const buffer = Buffer.concat(chunks)
+    if (looksBinary(buffer)) return { unavailable: "binary", bytes: bytesRead }
+    // The editor never shows a byte-order mark, so neither do the tools.
+    const text = buffer.toString("utf8")
+    return { text: text.charCodeAt(0) === 0xfeff ? text.slice(1) : text, bytes: bytesRead }
+  }
 }
 
 /**
  * Why a file has no searchable text: it is larger than the read bound, it is
  * binary, or it could not be read at all. Undefined when the file has text.
+ * `maxBytes` is the bound the caller searches under, so an explicitly named file
+ * is judged against its own bound rather than the shared read bound.
  */
-export async function textUnavailableReason(file: string): Promise<"oversized" | "binary" | "unreadable" | undefined>
+export async function textUnavailableReason(file: string, maxBytes: number = MAX_FILE_BYTES): Promise<"oversized" | "binary" | "unreadable" | undefined>
 {
   try
-{
+  {
     const stat = await fs.promises.stat(file)
-    if (stat.size > MAX_FILE_BYTES) return "oversized"
+    if (stat.size > maxBytes) return "oversized"
     return looksBinary(await fs.promises.readFile(file)) ? "binary" : undefined
   }
   catch
-{
+  {
     return "unreadable"
   }
 }

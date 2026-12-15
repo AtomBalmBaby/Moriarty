@@ -11,7 +11,7 @@ import * as path from "node:path"
 import { test } from "node:test"
 
 import { type WalkBounds, WorkspaceView } from "../../extension/tools/view"
-import { type ToolExtras, workspaceTools } from "../../extension/tools/workspace"
+import { type GrepRow, type ToolExtras, type WorkspaceSearchProvider, workspaceTools } from "../../extension/tools/workspace"
 
 const write = (root: string, file: string, content: string) =>
 {
@@ -100,7 +100,7 @@ test("an explicit file search never enumerates the wider workspace", async () =>
   const tools = workspaceTools(view)
   const { result } = await search(tools, { pattern: "needleHere", path: "src/alpha.ts" })
   assert.strictEqual(view.workspaceWalks, 0, "a named file must not walk the workspace tree")
-  assert.strictEqual(view.scopedWalks, 1, "a named file is walked as its own single entry")
+  assert.strictEqual(view.scopedWalks, 0, "a named file is its own entry and is never walked")
   assert.doesNotMatch(result.output, /gamma\.ts/)
   assert.match(result.summary, /in 1 file/)
   fs.rmSync(root, { recursive: true, force: true })
@@ -161,31 +161,51 @@ test("an expression that does not compile is refused with what to send instead",
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-test("an expression with no bound is refused instead of allowed to hang", async () =>
+test("an expression with no bound is stopped at its own bound instead of hanging", async () =>
 {
   const root = fixture()
   write(root, "src/long.ts", `${"a".repeat(30)}b\n`)
   const tools = workspaceTools(root)
-  for (const pattern of ["(a+)+$", "(a|aa)+$"]) 
-  {
-    const { result, ms } = await search(tools, { pattern, path: "src/long.ts" })
-    assert.strictEqual(result.failed, true, `${pattern} must be refused, not searched`)
-    assert.match(result.output, /no bound a search can enforce/)
-    assert.ok(ms < 2000, `${pattern} returned in ${ms} ms instead of hanging`)
-  }
+  // The first has no bound this host can enforce, so its work runs where the call
+  // may stop it: the search reaches a truthful terminal state instead of hanging.
+  const stopped = await search(tools, { pattern: "(a+)+$", path: "src/long.ts" })
+  assert.strictEqual(stopped.result.failed, true, "(a+)+$ reached a terminal state instead of hanging")
+  assert.doesNotMatch(stopped.result.output, /No matches\./)
+  assert.match(stopped.result.output, /searched nothing/)
+  assert.match(stopped.result.output, /ran past/)
+  assert.ok(stopped.ms < 15000, `(a+)+$ answered in ${stopped.ms} ms instead of hanging`)
+
+  // The second is bounded enough to finish inside the bound, so it answers truthfully
+  // rather than being refused for its shape alone.
+  const finished = await search(tools, { pattern: "(a|aa)+$", path: "src/long.ts" })
+  assert.ok(finished.ms < 15000, `(a|aa)+$ answered in ${finished.ms} ms instead of hanging`)
+  assert.doesNotMatch(finished.result.output, /narrow the path/)
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-test("a file that could not be read is reported, never answered with no matches", async () =>
+test("a file larger than the shared read bound is searched when a call names it", async () =>
 {
   const root = fixture()
-  write(root, "huge.txt", `${"x".repeat(600 * 1024)}needle\n`)
+  // Above the shared 512 KB read bound, below the bounded-memory bound a named file gets.
+  write(root, "huge.txt", `${"x".repeat(600 * 1024)}\nneedle\n`)
   const tools = workspaceTools(root)
   const { result } = await search(tools, { pattern: "needle", path: "huge.txt" })
+  assert.ok(!result.failed, `the named large file is searched: ${result.output}`)
+  assert.match(result.output, /needle/)
+  assert.match(result.summary, /1 match in 1 file/)
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+test("a file beyond the bounded-memory bound is reported, never answered with no matches", async () =>
+{
+  const root = fixture()
+  write(root, "enormous.txt", `${"x".repeat(8 * 1024 * 1024 + 1024)}needle\n`)
+  const tools = workspaceTools(root)
+  const { result } = await search(tools, { pattern: "needle", path: "enormous.txt" })
   assert.strictEqual(result.failed, true)
   assert.doesNotMatch(result.output, /No matches\./)
   assert.match(result.output, /searched nothing/)
-  assert.match(result.output, /huge\.txt: it is larger than the 512 KB read bound/)
+  assert.match(result.output, /8192 KB read bound/)
   assert.match(result.output, /No statement about the searched content can be drawn/)
   fs.rmSync(root, { recursive: true, force: true })
 })
@@ -265,5 +285,134 @@ test("native grep is fast where an explicit file is named", async () =>
   assert.ok(workspace.ms < 8000, `a workspace search took ${workspace.ms} ms`)
 
   console.log(`measured: single-file grep ${single.ms} ms; workspace grep of 200 files ${workspace.ms} ms`)
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+/** The rows every file of a fixture would hold, each provably current against the disk. */
+const indexedRows = async (root: string) =>
+{
+  const rows = new Map<string, GrepRow>()
+  for (const file of await new WorkspaceView(root).files())
+  {
+    const stat = fs.statSync(file)
+    rows.set(file, { text: fs.readFileSync(file, "utf8"), size: stat.size, mtimeMs: stat.mtime.getTime() })
+  }
+  return rows
+}
+/** A provider that records what a search asked of the existing index. */
+class RecordingIndex implements WorkspaceSearchProvider
+{
+  scopeRequests: string[] = []
+
+  constructor(private readonly rows: Map<string, GrepRow>, private readonly complete: boolean)
+  {
+  }
+
+  async search()
+  {
+    return { results: [], total: 0 }
+  }
+
+  async grepRows(scope: { kind: "workspace" | "directory"; absolute: string })
+  {
+    this.scopeRequests.push(scope.kind)
+    return { complete: this.complete, rows: this.rows }
+  }
+}
+
+test("a workspace search consumes the existing index for its candidates", async () =>
+{
+  const root = fixture()
+  const view = new CountingView(root)
+  const index = new RecordingIndex(await indexedRows(root), true)
+  const tools = workspaceTools(view, [], { workspaceSearch: index })
+  const { result } = await search(tools, { pattern: "needleHere" })
+  assert.ok(!result.failed, result.output)
+  assert.strictEqual(index.scopeRequests.length, 1, "the search asked the existing index for its scope")
+  assert.strictEqual(view.workspaceWalks, 0, "the index supplied the candidates, so no bounded walk was asked for")
+  assert.match(result.summary, /1 match in 1 file/)
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+test("a directory search searches the text the existing index already holds", async () =>
+{
+  const root = fixture()
+  const absolute = path.join(root, "src", "alpha.ts")
+  // The row holds different text than the file on disk, at the size and time the
+  // disk reports, so it is provably current and is the text the search uses.
+  const indexedText = "const indexedOnlyNeedle = true".padEnd(Buffer.byteLength(fs.readFileSync(absolute, "utf8")))
+  const rows = new Map<string, GrepRow>([[absolute, { text: indexedText, size: Buffer.byteLength(indexedText), mtimeMs: fs.statSync(absolute).mtime.getTime() }]])
+  const index = new RecordingIndex(rows, false)
+  const tools = workspaceTools(root, [], { workspaceSearch: index })
+  const { result } = await search(tools, { pattern: "indexedOnlyNeedle", path: "src" })
+  assert.ok(!result.failed, result.output)
+  assert.strictEqual(index.scopeRequests.join(","), "directory", "a directory search asked the index for its scope")
+  assert.match(result.output, /indexedOnlyNeedle/, "the indexed text was searched: " + result.output)
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+test("an index row that is not current cannot hide a match", async () =>
+{
+  const root = fixture()
+  const absolute = path.join(root, "src", "alpha.ts")
+  // The row claims other content and other size and time, so it is not the file.
+  const rows = new Map<string, GrepRow>([[absolute, { text: "stale\n", size: 1, mtimeMs: 0 }]])
+  const tools = workspaceTools(root, [], { workspaceSearch: new RecordingIndex(rows, false) })
+  const { result } = await search(tools, { pattern: "needleHere", path: "src" })
+  assert.ok(!result.failed, result.output)
+  assert.match(result.output, /needleHere/, "a stale row cannot hide a match: the file is read instead")
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+test("an index that does not hold the whole scope falls back to the filesystem", async () =>
+{
+  const root = fixture()
+  const view = new CountingView(root)
+  const tools = workspaceTools(view, [], { workspaceSearch: new RecordingIndex(new Map(), false) })
+  const { result } = await search(tools, { pattern: "needleHere" })
+  assert.ok(!result.failed, result.output)
+  assert.strictEqual(view.workspaceWalks, 1, "the filesystem answered because the index was incomplete")
+  assert.match(result.summary, /1 match in 1 file/)
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+test("a named file is searched without asking the index", async () =>
+{
+  const root = fixture()
+  const index = new RecordingIndex(new Map(), true)
+  const tools = workspaceTools(root, [], { workspaceSearch: index })
+  await search(tools, { pattern: "needleHere", path: "src/alpha.ts" })
+  assert.strictEqual(index.scopeRequests.length, 0, "an explicit file search consults no index")
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+test("a directory search answers while the index never resolves", async () =>
+{
+  const root = fixture()
+  const extras: ToolExtras = {
+    workspaceSearch: {
+      search: () => new Promise(() => undefined),
+      coverage: () => new Promise(() => undefined),
+      grepRows: () => new Promise(() => undefined)
+    }
+  }
+  const tools = workspaceTools(root, [], extras)
+  const { result, ms } = await search(tools, { pattern: "needleHere", path: "src" })
+  assert.ok(!result.failed, "a directory search beside an unresolved index is not a failed one")
+  assert.match(result.summary, /1 match in 1 file/)
+  assert.ok(ms < 6000, `the search answered in ${ms} ms while the index never resolved`)
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+test("an index-backed workspace search finds exactly what a direct one finds, and is measured against it", async () =>
+{
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "grep-index-speed-"))
+  for (let index = 0; index < 400; index++) write(root, `src/mod${index}.ts`, `export const mod${index} = ${index}\nconst needleHere = ${index}\n`)
+  const rows = await indexedRows(root)
+  const direct = await search(workspaceTools(root), { pattern: "needleHere" })
+  const accelerated = await search(workspaceTools(root, [], { workspaceSearch: new RecordingIndex(rows, true) }), { pattern: "needleHere" })
+  // The index changes what is searched from, never what is found or how it is reported.
+  assert.strictEqual(direct.result.summary, accelerated.result.summary, "the index changes neither what is found nor how it is reported")
+  console.log(`measured: direct workspace grep ${direct.ms} ms; index-backed ${accelerated.ms} ms over ${rows.size} indexed files`) 
   fs.rmSync(root, { recursive: true, force: true })
 })

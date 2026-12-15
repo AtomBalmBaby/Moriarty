@@ -9,6 +9,7 @@
  * (see `view.ts`). Every result is capped, and says so, because a small
  * model's context fills after a couple of whole files.
  */
+import fs from "fs"
 import { logger } from "../../common/logger"
 import type { AuthorizationSnapshot, BatchId,EngineExecutionRecord, ExecutionId, InvocationId, ManagedCommandConfig, ManagedCommandScope, SessionId } from "../../common/managed-command-contract"
 import type { CaptureMode, ToolResultIntegrity, ToolResultSeverity } from "../../common/types"
@@ -52,9 +53,10 @@ import { bashTool } from "../bash/tool"
 import { ToolCall, ToolSpec } from "./protocol"
 import { type FingerprintCandidates, normalizeFingerprint, type ResolvedSource, type ResolvedTarget, resolveSourceTarget, type SourceResolverOptions } from "./source-resolver"
 import { type TodoToolOptions,todoTools } from "./todos"
+import { evaluateBounded, REGEX_EVALUATION_MS } from "./regex-bound"
 import { ToolCallRepairOptions, ToolCallRepairRegistry } from "./tool-call-repair"
 import { toolInstructionCatalog } from "./tool-instructions"
-import { clip, linesOf, MAX_FILE_BYTES, plural, textUnavailableReason, ToolInputError, WorkspaceView } from "./view"
+import { clip, linesOf, MAX_FILE_BYTES, MAX_GREP_FILE_BYTES, plural, type SourceRead, type WalkBounds, type WalkCoverage, ToolInputError, WorkspaceView } from "./view"
 
 /**
  * An image a tool produced, as ordinary image evidence in the shape the existing
@@ -160,6 +162,8 @@ const MAX_LIST_ENTRIES = 150
 const MAX_SYMBOL_MATCHES = 15
 /** A search gives up after this long and says what it did not reach. */
 const SEARCH_BUDGET_MS = 8000
+/** How long one search may consult the existing index before answering from the filesystem. */
+const INDEX_CONSULT_MS = 2000
 /** Longer lines (minified code) are matched on their start only, which bounds a slow pattern. */
 const MAX_MATCHED_LINE_CHARS = 2000
 
@@ -457,8 +461,10 @@ export const unboundedPatternReason = (pattern: string) =>
 
 /**
  * The expressions one call is tried against, in order. An expression that does not
- * compile, and one with no bound a search can enforce, are refused with what to
- * send instead; neither is silently searched for as though it were plain text.
+ * compile is refused with what to send instead, and is never silently searched for
+ * as though it were plain text. An expression whose work no deadline in this host
+ * can interrupt is not refused: its shape is reported and its evaluation is run
+ * where the call may stop it, so the search still reaches a terminal state.
  */
 const compileAttempts = (pattern: string) =>
 {
@@ -479,16 +485,6 @@ const compileAttempts = (pattern: string) =>
     }
   }
   const unbounded = unboundedPatternReason(pattern)
-  if (unbounded)
-  {
-    return {
-      ok: false as const,
-      detail: argumentFailure("malformed_arguments", `grep: ${pattern} has no bound a search can enforce: ${unbounded}. Matching it can run past any deadline, so the call was refused rather than left hanging.`, {
-        required_argument: "pattern",
-        recovery: `Rewrite the expression without a quantifier over a group whose alternatives overlap or a quantifier inside a quantified group, or search the text as written: ${escapeRegex(pattern)}`
-      })
-    }
-  }
   const attempts: { regex: RegExp; note?: string }[] = [{ regex: primary }]
   if (/[.*+?^${}()|[\]\\]/.test(pattern)) attempts.push({ regex: literalPattern(pattern), note: "(Nothing matched as a regular expression; these match the text as written.)" })
   if (pattern.includes("\\\\"))
@@ -502,7 +498,7 @@ const compileAttempts = (pattern: string) =>
       // An expression this reading cannot compile is not offered.
     }
   }
-  return { ok: true as const, attempts }
+  return { ok: true as const, attempts, ...(unbounded ? { unbounded } : {}) }
 }
 
 /** Lines that declare `name` in the languages people mostly write. */
@@ -839,7 +835,7 @@ const rejectInternalIdentifier = (tool: string, query: string) =>
 
 /** A search's scope as the call named it: the whole workspace, one folder, or one file. */
 type SearchScope =
-  | { kind: "workspace"; scope: string }
+  | { kind: "workspace"; scope: string; absolute: string }
   | { kind: "directory"; scope: string; absolute: string }
   | { kind: "file"; scope: string; absolute: string }
 
@@ -854,14 +850,18 @@ interface SearchCoverage
   unreadable: { file: string; reason: "oversized" | "binary" | "unreadable" }[]
   /** Files in scope that were never reached. */
   unsearched: number
-  /** Why the walk stopped: the call was cancelled, or the search budget ran out. */
-  stop?: "cancelled" | "budget"
+  /** Why the search stopped: cancelled, the budget, the expression's own bound, or a failure. */
+  stop?: "cancelled" | "budget" | "timed_out" | "failed"
+  /** Why it stopped, said so the model can act on it. */
+  stopReason?: string
+  /** Where the candidates came from: the project's existing index, or the filesystem. */
+  candidates?: "index" | "filesystem"
 }
 
 /** Why a file in scope has no searchable text, for the model to read. */
-const unreadableNote = (reason: "oversized" | "binary" | "unreadable") =>
+const unreadableNote = (reason: "oversized" | "binary" | "unreadable", maxBytes: number) =>
   reason === "oversized"
-    ? `it is larger than the ${MAX_FILE_BYTES / 1024} KB read bound`
+    ? `it is larger than the ${Math.round(maxBytes / 1024)} KB read bound`
     : reason === "binary"
       ? "it is binary"
       : "it could not be read"
@@ -873,14 +873,99 @@ const grepCancelled = (signal?: AbortSignal) =>
       "No file was searched, so no statement about the workspace can be drawn from this call."
   )
 
-const grep = (view: WorkspaceView): Tool => ({
+/**
+ * A promise this call will not wait past its own bound. The deadline or the
+ * cancellation wins and the operation underneath is left to finish on its own.
+ * It is what keeps a search from being held by the index: an index operation that
+ * is busy, slow or never resolves cannot keep the call in preparation.
+ */
+const withinBudget = <T>(promise: Promise<T>, deadline: number, signal?: AbortSignal): Promise<T | undefined> =>
+  new Promise<T | undefined>((resolve) =>
+  {
+    let settled = false
+    const finish = (value: T | undefined): void =>
+    {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", onAbort)
+      resolve(value)
+    }
+    const onAbort = (): void => finish(undefined)
+    const timer = setTimeout(() => finish(undefined), Math.max(0, deadline - Date.now()))
+    timer.unref?.()
+    signal?.addEventListener("abort", onAbort, { once: true })
+    promise.then((value) => finish(value), () => finish(undefined))
+  })
+
+/**
+ * What the project's existing index already holds for one scope. Asked for only
+ * within this call's bound and never waited on, and never asked at all for a file
+ * the call names: whatever the index cannot answer is answered from the filesystem.
+ */
+const indexedRowsFor = async (
+  index: WorkspaceSearchProvider | undefined,
+  scope: SearchScope,
+  signal: AbortSignal | undefined,
+  deadline: number
+): Promise<GrepRows | undefined> =>
+{
+  if (!index?.grepRows || scope.kind === "file" || signal?.aborted) return undefined
+  try
+  {
+    return await withinBudget(index.grepRows({ kind: scope.kind, absolute: scope.absolute }, signal), Math.min(deadline, Date.now() + INDEX_CONSULT_MS), signal)
+  }
+  catch
+  {
+    return undefined
+  }
+}
+
+/** Whether an indexed row is provably the file as it is on disk now. */
+const rowIsCurrent = async (file: string, row: GrepRow): Promise<boolean> =>
+{
+  if (row.size === undefined || row.mtimeMs === undefined) return false
+  try
+  {
+    const stat = await fs.promises.stat(file)
+    return stat.size === row.size && stat.mtime.getTime() === row.mtimeMs
+  }
+  catch
+  {
+    return false
+  }
+}
+
+/**
+ * The files a directory or workspace search takes as candidates. The existing index
+ * supplies them when it holds every file this view would search, so nothing is
+ * missed and no directory is walked; otherwise the filesystem answers. Rows the
+ * index holds for files the view ignores are simply not used, so the index can
+ * never hide a match: the check is that every file the view would search is held.
+ */
+const candidatesFor = async (
+  view: WorkspaceView,
+  scope: SearchScope,
+  indexed: GrepRows | undefined,
+  bounds: WalkBounds
+): Promise<{ walk: WalkCoverage; fromIndex: boolean }> =>
+{
+  if (scope.kind === "directory") return { walk: await view.filesUnderWithin(scope.absolute, bounds), fromIndex: false }
+  // The view's own eligible set is its cached walk, so weighing it against the
+  // index costs nothing on a search after the first one.
+  const eligible = await view.files()
+  if (indexed?.complete && eligible.every((file) => indexed.rows.has(file))) return { walk: { files: eligible }, fromIndex: true }
+  return { walk: await view.filesWithin(bounds), fromIndex: false }
+}
+
+const grep = (view: WorkspaceView, index?: WorkspaceSearchProvider): Tool => ({
   ...toolInstructionCatalog.lookupRequired("grep"),
 
   readOnly: true,
 
 
   async run(raw, context)
-{
+  {
     const a = argumentReader("grep", raw)
     const pattern = a.text("pattern")
     const dir = a.text("path")
@@ -896,23 +981,59 @@ const grep = (view: WorkspaceView): Tool => ({
     // evaluated is refused here, never after a search that hangs on it.
     const compiled = compileAttempts(pattern)
     if (!compiled.ok) throw new ToolArgumentError(compiled.detail)
+    /** An expression whose work no deadline in this host can interrupt is run where the call may stop it. */
+    const risky = compiled.unbounded
 
     const target = dir ? view.resolveExplicit(dir, "any") : undefined
     // One named file is searched on its own: no wider workspace is enumerated, and
-    // no index is consulted for it.
+    // the index is never consulted for it, so a call that names a file cannot be
+    // held by an index that is busy, stale or unavailable.
     const scope: SearchScope =
       target === undefined
-        ? { kind: "workspace", scope: "." }
+        ? { kind: "workspace", scope: ".", absolute: view.root }
         : view.isFile(target)
           ? { kind: "file", scope: view.relative(target), absolute: target }
           : { kind: "directory", scope: view.relative(target), absolute: target }
     /** A single file has no narrower path, so it is never told to narrow one. */
     const narrower = scope.kind === "file" ? "" : "; narrow the pattern or the path"
     const started = Date.now()
+    const deadline = started + SEARCH_BUDGET_MS
     const bounds = { signal: context?.signal, budgetMs: SEARCH_BUDGET_MS }
-    const walk = scope.kind === "workspace"
-      ? await view.filesWithin(bounds)
-      : await view.filesUnderWithin(scope.absolute, bounds)
+    // An explicitly named file is read under the larger bounded-memory bound; a
+    // wider search keeps the shared read bound, since it reads many files.
+    const maxBytes = scope.kind === "file" ? MAX_GREP_FILE_BYTES : MAX_FILE_BYTES
+
+    let walk: WalkCoverage
+    let indexed: GrepRows | undefined
+    let fromIndex = false
+    if (scope.kind === "file")
+    {
+      walk = { files: [scope.absolute] }
+    }
+    else
+    {
+      // The project's existing index is consulted automatically for a directory or
+      // workspace search: it supplies the candidates and the text it already holds.
+      indexed = await indexedRowsFor(index, scope, context?.signal, deadline)
+      const candidates = await candidatesFor(view, scope, indexed, bounds)
+      walk = candidates.walk
+      fromIndex = candidates.fromIndex
+    }
+
+    /**
+     * The text one file is searched under: the index's own when the file on disk is
+     * provably the same, so no stale row can hide a match, else a bounded read.
+     */
+    const sourceOf = async (file: string): Promise<SourceRead> =>
+    {
+      const row = indexed?.rows.get(file)
+      if (row && !row.dirty && row.text !== undefined && (await rowIsCurrent(file, row))) return { text: row.text, bytes: Buffer.byteLength(row.text) }
+      if (row?.skipReason && (await rowIsCurrent(file, row)))
+      {
+        return { unavailable: /binary/i.test(row.skipReason) ? "binary" : /size/i.test(row.skipReason) ? "oversized" : "unreadable" }
+      }
+      return view.sourceOf(file, { maxBytes, signal: context?.signal })
+    }
 
     /** Files whose matches are shown: their lines, and which of them matched (0-based). */
     const scan = async (regex: RegExp) =>
@@ -922,31 +1043,33 @@ const grep = (view: WorkspaceView): Tool => ({
       const others: { file: string; count: number }[] = []
       let shown = 0
       let total = 0
-      const coverage: SearchCoverage = { enumerated: walk.files.length, searched: 0, unreadable: [], unsearched: 0 }
-      for (const [index, file] of walk.files.entries())
+      const coverage: SearchCoverage = { enumerated: walk.files.length, searched: 0, unreadable: [], unsearched: 0, candidates: fromIndex ? "index" : "filesystem" }
+      for (const [position, file] of walk.files.entries())
       {
         const rel = view.relative(file)
         if (scope.kind !== "workspace" && rel !== scope.scope && !rel.startsWith(`${scope.scope}/`)) continue
         if (context?.signal?.aborted)
         {
           coverage.stop = "cancelled"
-          coverage.unsearched = walk.files.length - index
+          coverage.stopReason = "the call was cancelled"
+          coverage.unsearched = walk.files.length - position
           break
         }
-        if (Date.now() - started > SEARCH_BUDGET_MS)
+        if (Date.now() > deadline)
         {
           coverage.stop = "budget"
-          coverage.unsearched = walk.files.length - index
+          coverage.stopReason = `the search budget of ${SEARCH_BUDGET_MS} ms ran out`
+          coverage.unsearched = walk.files.length - position
           break
         }
-        const text = await view.text(file)
-        if (text === undefined)
+        const read = await sourceOf(file)
+        if ("unavailable" in read)
         {
           // A file whose content cannot be read is reported, never counted as a match.
-          coverage.unreadable.push({ file: rel, reason: (await textUnavailableReason(file)) ?? "unreadable" })
+          coverage.unreadable.push({ file: rel, reason: read.unavailable })
           continue
         }
-        const lines = linesOf(text)
+        const lines = linesOf(read.text)
         const hits: number[] = []
         let count = 0
         let exhausted = false
@@ -954,7 +1077,7 @@ const grep = (view: WorkspaceView): Tool => ({
         {
           // The budget is checked inside a file, not only between files: one long
           // file must not carry the whole search past its deadline.
-          if ((i & 255) === 0 && Date.now() - started > SEARCH_BUDGET_MS)
+          if ((i & 255) === 0 && Date.now() > deadline)
           {
             exhausted = true
             break
@@ -968,7 +1091,8 @@ const grep = (view: WorkspaceView): Tool => ({
         if (exhausted)
         {
           coverage.stop = "budget"
-          coverage.unsearched = walk.files.length - index
+          coverage.stopReason = `the search budget of ${SEARCH_BUDGET_MS} ms ran out`
+          coverage.unsearched = walk.files.length - position
           break
         }
         coverage.searched++
@@ -982,9 +1106,9 @@ const grep = (view: WorkspaceView): Tool => ({
         shown += hits.length
         shownFiles.push({ file: rel, lines, hits, count })
       }
-      // A handful of matches come with the lines around them, as `rg -C` prints
-      // them: what the model wants next is nearly always right there, and a read
-      // to fetch it would cost a whole request.
+      // A handful of matches come with the lines around them, as rg prints them:
+      // what the model wants next is nearly always right there, and a read to
+      // fetch it would cost a whole request.
       const around = total <= GREP_CONTEXT_MATCHES ? GREP_CONTEXT_LINES : 0
       const blocks = shownFiles.map(({ file, lines, hits, count }) =>
       {
@@ -1008,9 +1132,55 @@ const grep = (view: WorkspaceView): Tool => ({
       return { blocks, others, total, coverage }
     }
 
+    /**
+     * An expression whose work this host cannot interrupt is evaluated in a worker
+     * the call may stop, so the search reaches a truthful terminal state instead of
+     * running past every bound. The matched lines come back with the worker.
+     */
+    const boundedScan = async (source: string) =>
+    {
+      const coverage: SearchCoverage = { enumerated: walk.files.length, searched: 0, unreadable: [], unsearched: 0, candidates: fromIndex ? "index" : "filesystem" }
+      const outcome = await evaluateBounded({
+        files: walk.files.map((file) => ({ path: file })),
+        pattern: source,
+        deadlineMs: REGEX_EVALUATION_MS,
+        signal: context?.signal,
+        maxBytes,
+        maxLineChars: MAX_MATCHED_LINE_CHARS,
+        maxLinesPerFile: MAX_GREP_PER_FILE
+      })
+      if (outcome.stopped)
+      {
+        coverage.stop = outcome.stopped === "timed_out" ? "timed_out" : outcome.stopped === "cancelled" ? "cancelled" : "failed"
+        coverage.stopReason = outcome.detail ?? "the evaluation could not be completed"
+        coverage.unsearched = walk.files.length
+        return { blocks: [], others: [], total: 0, coverage }
+      }
+      const blocks: string[] = []
+      const others: { file: string; count: number }[] = []
+      let total = 0
+      for (const result of outcome.results)
+      {
+        const rel = view.relative(result.path)
+        coverage.searched++
+        if (!result.count) continue
+        total += result.count
+        if (!result.hits.length)
+        {
+          others.push({ file: rel, count: result.count })
+          continue
+        }
+        const rows = result.hits.map((hit) => `${hit.line + 1}: ${clip(hit.text.trim())}`)
+        blocks.push([rel, ...rows, ...(result.count > result.hits.length ? [`… ${result.count - result.hits.length} more in this file`] : [])].join("\n"))
+      }
+      for (const file of outcome.unreadable) coverage.unreadable.push({ file: view.relative(file), reason: "unreadable" })
+      return { blocks, others, total, coverage }
+    }
+
     // A pattern is tried as written, then as the models tend to mean it, until
-    // something matches. A search that already stopped is not read again.
-    let found = await scan(compiled.attempts[0].regex)
+    // something matches. A search that already stopped is not read again. The
+    // expression this host cannot interrupt is the one run under the worker's bound.
+    let found = risky ? await boundedScan(pattern) : await scan(compiled.attempts[0].regex)
     let note: string | undefined
     for (const attempt of compiled.attempts.slice(1))
     {
@@ -1042,7 +1212,7 @@ const grep = (view: WorkspaceView): Tool => ({
     {
       notes.push(
         `… stopped early: ${plural(coverage.unsearched, "file")} of ${plural(coverage.enumerated, "file")} in scope were not searched` +
-          ` (${coverage.stop === "cancelled" ? "the call was cancelled" : `the search budget of ${SEARCH_BUDGET_MS} ms ran out`})` +
+          ` (${coverage.stopReason ?? "the search stopped"})` +
           narrower
       )
     }
@@ -1060,7 +1230,7 @@ const grep = (view: WorkspaceView): Tool => ({
     }
     for (const { file, reason } of coverage.unreadable.slice(0, MAX_GREP_OTHER_FILES))
     {
-      notes.push(`… ${file} was not searched: ${unreadableNote(reason)}`)
+      notes.push(`… ${file} was not searched: ${unreadableNote(reason, maxBytes)}`)
     }
     if (coverage.unreadable.length > MAX_GREP_OTHER_FILES)
     {
@@ -1073,9 +1243,9 @@ const grep = (view: WorkspaceView): Tool => ({
     {
       throw new ToolInputError(
         `grep searched nothing: the scope held ${plural(coverage.enumerated, "file")} and none of them was searched` +
-          (coverage.stop === "cancelled" ? " because the call was cancelled" : coverage.stop === "budget" ? " because the search budget ran out" : "") +
+          (coverage.stopReason ? ` because ${coverage.stopReason}` : "") +
           (coverage.unreadable.length
-            ? `; ${plural(coverage.unreadable.length, "file")} could not be read (${coverage.unreadable.slice(0, 3).map((entry) => `${entry.file}: ${unreadableNote(entry.reason)}`).join(", ")})`
+            ? `; ${plural(coverage.unreadable.length, "file")} could not be read (${coverage.unreadable.slice(0, 3).map((entry) => `${entry.file}: ${unreadableNote(entry.reason, maxBytes)}`).join(", ")})`
             : "") +
           ". No statement about the searched content can be drawn from this call."
       )
@@ -1099,15 +1269,19 @@ const grep = (view: WorkspaceView): Tool => ({
             : `No matches in the ${plural(coverage.searched, "file")} searched; the search did not cover the whole scope.`,
           ...notes
         ].join("\n")
-    const incompleteReason = coverage.stop === "cancelled"
-      ? "search cancelled"
-      : coverage.stop === "budget"
-        ? "search budget exhausted"
-        : walk.stopped === "limit"
-          ? "file limit reached"
-          : coverage.unreadable.length
-            ? "files in scope could not be read"
-            : "enumeration stopped early"
+    const incompleteReason = coverage.stop
+      ? coverage.stop === "cancelled"
+        ? "search cancelled"
+        : coverage.stop === "budget"
+          ? "search budget exhausted"
+          : coverage.stop === "timed_out"
+            ? "the expression's evaluation was stopped at its bound"
+            : "the evaluation failed"
+      : walk.stopped === "limit"
+        ? "file limit reached"
+        : coverage.unreadable.length
+          ? "files in scope could not be read"
+          : "enumeration stopped early"
     return {
       output: headline,
       summary:
@@ -1865,7 +2039,7 @@ export const workspaceTools = (
     findFiles(view, workspaceSearch),
     ...(workspaceSearch ? [searchWorkspace(view, workspaceSearch)] : []),
     readFile(view, readFileMaxLines, edits, readFileAllowFullFile),
-    grep(view),
+    grep(view, workspaceSearch),
     findSymbol(view),
     ...(editor ? [goToDefinition(view, editor), findReferences(view, editor), diagnostics(view, editor)] : []),
     ...(gitTool ? [gitTool] : []),
@@ -2501,6 +2675,31 @@ export const workspaceTools = (
 
 export type WorkspaceSearchMode = "auto" | "path" | "symbol" | "literal" | "regex"
 export interface WorkspaceSearchHit { uri?: string; path: string; line?: number; column?: number; category: "path" | "symbol" | "content"; symbol?: string; kind?: string; preview: string; source: "index" | "live" }
+/** What the project's existing index already holds for one path, so a search need not read the file from disk. */
+export interface GrepRow
+{
+  /** The indexed text, when the row holds content. */
+  text?: string
+  /** The size the row was written from, for a freshness check against the file on disk. */
+  size?: number
+  /** The modification time the row was written from, for the same check. */
+  mtimeMs?: number | null
+  /** The editor holds unsaved changes, so the row is not the text the file has now. */
+  dirty?: boolean
+  /** Why the index holds no content for it, when it holds none. */
+  skipReason?: string
+}
+
+/** The rows the existing index holds for one search scope. */
+export interface GrepRows
+{
+  /** Whether the index holds every eligible file of the scope, so it may supply the candidates. */
+  complete: boolean
+  /** Why it does not claim that, when it does not. */
+  reason?: string
+  /** Keyed by absolute path. */
+  rows: Map<string, GrepRow>
+}
 export interface WorkspaceSearchProvider {
   search(request: { query: string; mode?: WorkspaceSearchMode; path?: string; limit?: number; offset?: number }, scope?: string, signal?: AbortSignal): Promise<{ results: WorkspaceSearchHit[]; total: number }>
   /** Catch the index up with the files a dedicated native mutation just saved. */
@@ -2510,4 +2709,6 @@ export interface WorkspaceSearchProvider {
   coverage?(shown: string[]): Promise<{ complete: boolean; fresh: boolean; unexamined?: number; reason?: string; eligibleRecords?: number; excludedRecords?: number; unknownPaths?: string[] }>
   /** Stage 4: the source changes an index observed (rename, create, delete, external change). Reporting one claims no state. */
   observeSourceEvents?(listener: (event: SourceEvent) => void): void
+  /** What the existing index already holds for a directory or workspace search, so grep may use it without asking. */
+  grepRows?(scope: { kind: "workspace" | "directory"; absolute: string }, signal?: AbortSignal): Promise<GrepRows>
 }
