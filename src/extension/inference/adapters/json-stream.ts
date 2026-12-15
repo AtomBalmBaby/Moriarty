@@ -10,6 +10,7 @@ import {
   toInferenceError
 } from "../errors"
 import {
+  cancellationAttribution,
   createInferenceAttemptId,
   createInferenceTrace,
   inferenceEvent,
@@ -289,18 +290,19 @@ export async function* streamJsonLines(
       throw controller.signal.reason ?? new DOMException("The request was cancelled.", "AbortError")
     }
   }
-  const onAbort = () => inferenceEvent("http_attempt.abort_propagated", {
-    operation_id: trace.operationId,
-    request_id: trace.requestId,
-    attempt_id: attemptId,
-    reason: timedOut
-      ? "timeout"
-      : signal?.reason instanceof Error && signal.reason.message === "Moriarty tool call detected"
-        ? "tool-call-detected"
-        : "cancelled",
-    initiator: trace.cancellationInitiator ?? "unspecified",
-    active_requests: activeHttpAttempts
-  }, "warn")
+  const onAbort = () =>
+  {
+    // The abort reason names what stopped it, so the initiator is not left blank.
+    const attribution = cancellationAttribution(controller.signal.reason ?? signal?.reason, trace.cancellationInitiator)
+    inferenceEvent("http_attempt.abort_propagated", {
+      operation_id: trace.operationId,
+      request_id: trace.requestId,
+      attempt_id: attemptId,
+      reason: attribution.reason,
+      initiator: attribution.initiator,
+      active_requests: activeHttpAttempts
+    }, "warn")
+  }
   controller.signal.addEventListener("abort", onAbort, { once: true })
 
   try 

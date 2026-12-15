@@ -42,6 +42,7 @@ const CANVAS_FALLBACK: UiFrameworkCanvas = "lower-panel"
 
 export class UiFrameworkWidgetManager {
   private readonly layouts = new Map<string, UiFrameworkWidgetLayout>()
+  private readonly observers = new Set<() => void>()
 
   public constructor(
     private readonly runtime: UiFrameworkWidgetRuntime,
@@ -202,8 +203,21 @@ export class UiFrameworkWidgetManager {
     return canvas === "primary-sidebar" || canvas === "secondary-sidebar" || canvas === "lower-panel" || canvas === "editor-area"
   }
 
-  private persist(): void {
+  private persist(): void 
+  {
     this.store?.write(this.layoutsSnapshot())
+    // A canvas reading these layouts must re-read them, not keep a stale copy.
+    for (const observer of [...this.observers]) observer()
+  }
+
+  /** Notified whenever a layout changes, so an open canvas re-reads its widgets. */
+  public onDidChange(listener: () => void): () => void 
+  {
+    this.observers.add(listener)
+    return () => 
+    {
+      this.observers.delete(listener)
+    }
   }
 
   private copyLayout(layout: UiFrameworkWidgetLayout): UiFrameworkWidgetLayout {

@@ -58,6 +58,8 @@
     "onView:moriarty.canvas.primary",
     "onView:moriarty.canvas.secondary",
     "onView:moriarty.canvas.panel",
+    "onView:moriarty.agentBench",
+    "onCommand:moriarty.agentBench.status",
     "onCommand:moriarty.canvas.primary",
     "onCommand:moriarty.canvas.secondary",
     "onCommand:moriarty.canvas.editor",
@@ -365,6 +367,10 @@
         "shortTitle": "Open Moriarty UI Lab",
         "title": "Moriarty: Open UI Lab",
         "icon": "$(beaker)"
+      },
+      {
+        "command": "moriarty.agentBench.status",
+        "title": "Moriarty: Report Agent Bench Initialization"
       },
       {
         "command": "moriarty.exportConversation",

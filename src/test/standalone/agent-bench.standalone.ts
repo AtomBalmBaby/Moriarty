@@ -4,6 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 
+import { UiFrameworkWidgetManager } from "../../extension/ui-framework/widget-manager"
 import { UiFrameworkAgentBench } from "../../extension/ui-framework/agent-bench"
 import { UiFrameworkPipeline } from "../../extension/ui-framework/pipeline"
 import { WidgetZeroSessionJournal } from "../../extension/ui-framework/session-journal"
@@ -21,9 +22,8 @@ function fixture(name: string) {
   const runtime = new UiFrameworkWidgetRuntime(journal, registry)
   runtime.mount(`${name}-bench`)
   const bench = new UiFrameworkAgentBench(journal, runtime)
-  return { root, pipeline, journal, runtime, bench, instanceId: `${name}-bench` }
+  return { root, pipeline, journal, registry, runtime, bench, instanceId: `${name}-bench` }
 }
-
 function cleanup(root: string, journal: WidgetZeroSessionJournal) {
   journal.close()
   fs.rmSync(root, { recursive: true, force: true })
@@ -140,5 +140,40 @@ test("Stage 8 relocation rebind has no duplicate Bench subscriptions", async () 
   unsubscribe()
   assert.equal(bench.hostMetrics().subscriptionCount, 0)
   assert.equal(bench.view("live").events.length, 1)
+  cleanup(root, journal)
+})
+
+test("two surfaces hold one Bench widget and only the last one releases it", async () => {
+  const { root, journal, bench, runtime, instanceId } = fixture("stage8-two-hosts")
+  const first = bench.acquireHost(instanceId)
+  const second = bench.acquireHost(instanceId)
+  assert.equal(bench.hostMetrics().hostCount, 2)
+  const unsubscribe = bench.subscribe("live", () => {}, instanceId)
+  // Relocation: the panel surface leaves while the view surface stays.
+  first()
+  assert.equal(bench.hostMetrics().hostCount, 1)
+  assert.equal(runtime.state(instanceId).lifecycle, "mounted", "the surviving surface keeps its widget")
+  assert.equal(bench.hostMetrics().subscriptionCount, 1, "the surviving surface keeps its subscription")
+  assert.ok(bench.view("live").revision >= 0, "the surviving surface still reads the journal")
+  second()
+  assert.equal(bench.hostMetrics().hostCount, 0)
+  assert.equal(runtime.state(instanceId).lifecycle, "unmounted", "the last release unmounts the widget")
+  cleanup(root, journal)
+})
+
+test("a layout change notifies observers so an open canvas re-reads its widgets", () => {
+  const { root, journal, registry, runtime } = fixture("stage8-layouts")
+  const manager = new UiFrameworkWidgetManager(runtime, registry)
+  let notifications = 0
+  const release = manager.onDidChange(() => {
+    notifications++
+  })
+  manager.create("canvas-widget-clock", "clock", "primary-sidebar")
+  assert.equal(notifications, 1)
+  manager.hide("canvas-widget-clock")
+  assert.equal(notifications, 2)
+  release()
+  manager.remove("canvas-widget-clock")
+  assert.equal(notifications, 2, "a released observer is not notified")
   cleanup(root, journal)
 })

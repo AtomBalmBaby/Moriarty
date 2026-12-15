@@ -12,6 +12,8 @@
  * not grow with the reply and a long stream is never rescanned from the start.
  */
 
+import { IncrementalEncodedContentScanner, MIN_BASE64_RUN_CHARS, type StreamSegment } from "./encoded-content"
+
 export type RepetitionChannel = "text" | "reasoning" | "tool-arguments"
 
 export interface RepetitionConfig {
@@ -212,6 +214,10 @@ export interface RepetitionMetrics {
   feeds: number
   /** Units compared: grows with what was fed, never with the whole reply. */
   unitsCompared: number
+  /** Characters of encoded and structured payloads left out of the analysis. */
+  encodedChars: number
+  /** Encoded regions recognised in this stream. */
+  encodedRegions: number
 }
 
 const normalize = (text: string): string =>
@@ -243,6 +249,9 @@ const emptyCounts = (): Record<RepetitionChannel, number> => ({
 
 const sample = (text: string): string => text.slice(0, 160)
 
+/** What a repetition report says about recovery so far. */
+export type RepetitionRecoveryPhase = "initial" | "recovery" | "exhausted"
+
 export interface RepetitionReport
 {
   detection?: RepetitionDetection
@@ -250,11 +259,17 @@ export interface RepetitionReport
   quarantine?: RepetitionQuarantine
   recoveryInstruction?: string
   temporaryAdjustments?: { reasoningBudgetTokens?: number; temperature?: number; presencePenalty?: number }
-  /** Which recovery attempt this was, counted from 1. */
+  /** This repetition event within the current streak, counted from 1. */
+  occurrence: number
+  /** Initial execution, a recovery attempt, or the exhausted bound. */
+  phase: RepetitionRecoveryPhase
+  /** Recovery attempts already made, counted from 1; 0 when none was made. */
   attempt: number
   maxAttempts: number
   /** True when the loop carried on; false when it stopped and reported instead. */
   recovered: boolean
+  /** True when the bound was reached and no further attempt is possible. */
+  exhausted: boolean
   /** What had already been dispatched before the stream turned pathological. */
   dispatchedBeforeDetection: number
   /** The call that triggered detection was incomplete, so it was never run. */
@@ -270,7 +285,6 @@ export class IncrementalRepetitionDetector
   private readonly words = new Map<RepetitionChannel, string[]>()
   private readonly wordRuns = new Map<RepetitionChannel, Map<number, WordState>>()
   private readonly reasoningSentences: Array<{ text: string; words: string[]; start: number }> = []
-  private reasoningAbsoluteChars = 0
   private reasoningPending = ""
   private reasoningPendingStart = 0
   private discoursePivots = 0
@@ -278,48 +292,78 @@ export class IncrementalRepetitionDetector
   private feeds = 0
   private unitsCompared = 0
   private readonly startedAt = Date.now()
+  private readonly scanners = new Map<RepetitionChannel, IncrementalEncodedContentScanner>()
+  /** Characters fed per channel, so an encoded region carries stream offsets. */
+  private readonly streamChars = new Map<RepetitionChannel, number>()
+  /** Absolute stream offset where each channel's bounded raw window begins. */
+  private readonly rawWindowStart = new Map<RepetitionChannel, number>()
+  private encodedChars = 0
+  private encodedRegions = 0
 
   constructor(private readonly config: RepetitionConfig = DEFAULT_REPETITION_CONFIG)
 {}
 
   /** Looks only at what this feed added. */
   feed(channel: RepetitionChannel, text: string): RepetitionDetection | undefined
-{
+  {
     if (!this.config.enabled || !text) return undefined
     // Tool arguments are executable payloads, not prose.
     if (channel === "tool-arguments") return undefined
     this.feeds++
     this.counts[channel] += text.length
 
-    const rawCurrent = `${this.rawWindow.get(channel) ?? ""}${text}`
-    this.rawWindow.set(channel, rawCurrent.length > this.config.maxWindowChars
-      ? rawCurrent.slice(-this.config.maxWindowChars)
-      : rawCurrent)
-    const normalized = normalize(text)
-    const current = `${this.window.get(channel) ?? ""}${normalized}`
-    this.window.set(channel, current.length > this.config.maxWindowChars
-      ? current.slice(-this.config.maxWindowChars)
-      : current)
+    const base = this.streamChars.get(channel) ?? 0
+    this.streamChars.set(channel, base + text.length)
+    // Encoded payloads are set aside before anything is compared.
+    const scan = this.scannerFor(channel).scan(text, base)
+    this.encodedRegions += scan.regions.length
+    this.encodedChars += scan.excludedChars
 
-    const exact =
-      this.checkUnits(channel, normalized) ??
-      this.checkWords(channel, normalized)
+    const rawCurrent = `${this.rawWindow.get(channel) ?? ""}${text}`
+    const retained = rawCurrent.length > this.config.maxWindowChars
+      ? rawCurrent.slice(-this.config.maxWindowChars)
+      : rawCurrent
+    this.rawWindow.set(channel, retained)
+    // The window is a tail of the stream, so its offsets travel with it.
+    this.rawWindowStart.set(channel, base + text.length - retained.length)
+
+    let exact: RepetitionDetection | undefined
+    let analysedEnd = base
+    for (let index = 0; index < scan.segments.length && !exact; index++) 
+    {
+      // Encoded content between two prose pieces breaks any consecutive run.
+      if (index > 0) this.interrupt(channel)
+      const segment = scan.segments[index]
+      const normalized = normalize(segment.text)
+      analysedEnd = segment.start + segment.text.length
+      if (!normalized.trim()) continue
+      const current = `${this.window.get(channel) ?? ""}${normalized}`
+      this.window.set(channel, current.length > this.config.maxWindowChars
+        ? current.slice(-this.config.maxWindowChars)
+        : current)
+      exact = this.checkUnits(channel, normalized) ?? this.checkWords(channel, normalized)
+    }
     if (exact)
-{
-      const spanStart = Math.max(0, (this.window.get(channel)?.length ?? 0) - exact.repeatedChars)
+    {
+      // Offsets are absolute stream positions clamped to what the bounded raw
+      // window still holds, so a stream longer than the window quarantines
+      // instead of collapsing its span onto the window's own length.
+      const windowStart = this.rawWindowStart.get(channel) ?? base
+      const spanEnd = Math.max(analysedEnd, windowStart)
+      const onset = Math.max(windowStart, spanEnd - exact.repeatedChars)
       return {
         ...exact,
         category: "exact",
         severity: exact.repetitions >= this.config.minRepeatedUnits * 2 ? "high" : "medium",
         confidence: 1,
-        onsetChars: spanStart,
-        spanStartChars: spanStart,
-        spanEndChars: this.window.get(channel)?.length ?? spanStart + exact.repeatedChars
+        onsetChars: onset,
+        spanStartChars: onset,
+        spanEndChars: spanEnd
       }
     }
-    if (channel === "reasoning") return this.checkReasoning(normalized)
+    if (channel === "reasoning") return this.checkReasoning(scan.segments)
     return undefined
-}
+  }
 
   metrics(): RepetitionMetrics 
 {
@@ -331,13 +375,25 @@ export class IncrementalRepetitionDetector
       windowChars,
       elapsedMs: Math.max(0, Date.now() - this.startedAt),
       feeds: this.feeds,
-      unitsCompared: this.unitsCompared
+      unitsCompared: this.unitsCompared,
+      encodedChars: this.encodedChars,
+      encodedRegions: this.encodedRegions
     }
   }
 
   seenRaw(channel: RepetitionChannel): string
   {
     return this.rawWindow.get(channel) ?? ""
+  }
+  /** Where the retained raw window begins in the channel stream. */
+  rawWindowOffset(channel: RepetitionChannel): number
+  {
+    return this.rawWindowStart.get(channel) ?? 0
+  }
+  /** Characters this channel has been fed in total, beyond the bounded window. */
+  fedChars(channel: RepetitionChannel): number
+  {
+    return this.counts[channel]
   }
   /** What the reply looked like so far, bounded to the window: for the record. */
   seen(channel: RepetitionChannel): string 
@@ -348,37 +404,10 @@ export class IncrementalRepetitionDetector
    * Splits reasoning incrementally, compares bounded recent normalized units,
    * and preserves the likely first repeated unit as the quarantine onset.
    */
-  private checkReasoning(text: string): RepetitionDetection | undefined
+  private checkReasoning(segments: StreamSegment[]): RepetitionDetection | undefined
 {
     if (!this.config.fuzzyEnabled) return undefined
-    const combined = this.reasoningPending + text
-    const combinedStart = this.reasoningAbsoluteChars - this.reasoningPending.length
-    this.reasoningAbsoluteChars += text.length
-    const parts = combined.split(/(?:\r?\n+|[.!?](?:["')\]}]+)?(?:\s+|$))/)
-    if (parts.length > 1)
-{
-      const remainder = parts.pop() ?? ""
-      let searchFrom = 0
-      for (const raw of parts)
-{
-        const unit = raw.trim()
-        const foundAt = combined.indexOf(raw, searchFrom)
-        if (foundAt >= 0) searchFrom = foundAt + raw.length
-        if (unit) this.addReasoningSentence(unit, combinedStart + Math.max(0, foundAt))
-      }
-      this.reasoningPending = remainder
-      this.reasoningPendingStart = combinedStart + combined.length - remainder.length
-    }
-    else
-{
-      this.reasoningPending = combined
-      if (this.reasoningPending.length >= 160 && /\s/.test(text) && !/[.!?]\s*$/.test(text))
-{
-        this.addReasoningSentence(this.reasoningPending.trim(), this.reasoningPendingStart || combinedStart)
-        this.reasoningPending = ""
-        this.reasoningPendingStart = 0
-      }
-    }
+    for (const segment of segments) this.ingestReasoning(segment.text, segment.start)
     if (this.reasoningSentences.length > 32) this.reasoningSentences.splice(0, this.reasoningSentences.length - 32)
 
     const threshold = this.config.fuzzySimilarityThreshold ?? 0.75
@@ -412,9 +441,10 @@ export class IncrementalRepetitionDetector
       }
     }
     const unitLength = this.reasoningSentences[firstMatch]?.text.length ?? 0
-    const spanEnd = this.reasoningSentences[this.reasoningSentences.length - 1]?.start
-      + this.reasoningSentences[this.reasoningSentences.length - 1]?.text.length
-    const onset = this.reasoningSentences[firstMatch]?.start ?? 0
+    const windowStart = this.rawWindowStart.get("reasoning") ?? 0
+    const streamEnd = this.streamChars.get("reasoning") ?? 0
+    const spanEnd = Math.max(streamEnd, windowStart)
+    const onset = Math.max(windowStart, this.reasoningSentences[firstMatch]?.start ?? windowStart)
     const repeatedChars = Math.max(0, spanEnd - onset)
     const density = this.reasoningSentences.length > 0 ? (matching + 1) / this.reasoningSentences.length : 0
     const sustained = longestConsecutiveMatching + 1 >= Math.min(4, minimum)
@@ -438,8 +468,8 @@ export class IncrementalRepetitionDetector
       }
     }
     if (this.config.discourseEnabled !== false && this.discoursePivots >= (this.config.minDiscourseOccurrences ?? 3) && matching >= 2)
-{
-      const onset = this.reasoningSentences[0]?.start ?? 0
+    {
+      const onset = Math.max(windowStart, this.reasoningSentences[0]?.start ?? windowStart)
       return {
         channel: "reasoning",
         category: "discourse",
@@ -452,12 +482,50 @@ export class IncrementalRepetitionDetector
         confidence: Math.min(1, 0.5 + matching * 0.15),
         onsetChars: onset,
         spanStartChars: onset,
-        spanEndChars: this.window.get("reasoning")?.length ?? 0,
+        spanEndChars: spanEnd,
         measurements: { pivots: this.discoursePivots, similarUnits: matching }
       }
     }
     return undefined
-}
+  }
+
+  /** Adds one linguistic piece, keeping its offsets in the raw stream. */
+  private ingestReasoning(text: string, start: number): void
+  {
+    const combined = this.reasoningPending + text
+    const combinedStart = this.reasoningPending.length ? this.reasoningPendingStart : start
+    const parts = combined.split(/(?:\r?\n+|[.!?](?:["')\]}]+)?(?:\s+|$))/)
+    if (parts.length > 1)
+    {
+      const remainder = parts.pop() ?? ""
+      let searchFrom = 0
+      for (const raw of parts)
+      {
+        const foundAt = combined.indexOf(raw, searchFrom)
+        if (foundAt >= 0) searchFrom = foundAt + raw.length
+        const unit = raw.trim()
+        if (!unit) continue
+        // The pending tail came from an earlier feed; the rest is this one.
+        const offset = foundAt < this.reasoningPending.length
+          ? this.reasoningPendingStart + foundAt
+          : start + foundAt - this.reasoningPending.length
+        this.addReasoningSentence(unit, Math.max(0, offset))
+      }
+      this.reasoningPending = remainder
+      this.reasoningPendingStart = combinedStart + combined.length - remainder.length
+    }
+    else
+    {
+      this.reasoningPending = combined
+      this.reasoningPendingStart = combinedStart
+      if (this.reasoningPending.length >= 160 && /\s/.test(text) && !/[.!?]\s*$/.test(text))
+      {
+        this.addReasoningSentence(this.reasoningPending.trim(), this.reasoningPendingStart)
+        this.reasoningPending = ""
+        this.reasoningPendingStart = 0
+      }
+    }
+  }
 
   private addReasoningSentence(raw: string, start = 0): void
   {
@@ -499,6 +567,31 @@ export class IncrementalRepetitionDetector
     const multiset = (2 * multisetIntersection) / (left.words.length + right.words.length)
     return Math.max(jaccard, multiset)
   }
+  /** Forgets unfinished units where an encoded payload interrupted the prose. */
+  private interrupt(channel: RepetitionChannel): void 
+{
+    for (const state of this.units.get(channel)?.values() ?? []) 
+{
+      state.pending = ""
+      state.run = 0
+    }
+  }
+
+  private scannerFor(channel: RepetitionChannel): IncrementalEncodedContentScanner 
+{
+    let scanner = this.scanners.get(channel)
+    if (!scanner) 
+    {
+      // A run stops being prose once it is at least as long as the shortest
+      // repetition this detector could report, and never shorter than 48.
+      scanner = new IncrementalEncodedContentScanner(
+        Math.max(MIN_BASE64_RUN_CHARS, Math.max(1, this.config.minRepeatedChars))
+      )
+      this.scanners.set(channel, scanner)
+    }
+    return scanner
+  }
+
   private checkUnits(channel: RepetitionChannel, appended: string): RepetitionDetection | undefined 
 {
     const states = this.units.get(channel) ?? new Map<number, UnitState>()
@@ -604,8 +697,11 @@ export class IncrementalRepetitionDetector
 
 export interface RepetitionQuarantine
 {
+  /** Characters this channel produced in total, beyond the bounded window. */
   originalChars: number
   estimatedTokens: number
+  /** Where the retained raw window begins in the channel stream. */
+  windowStartChars?: number
   quarantineStartChars: number
   quarantineEndChars: number
   validPrefix: string
@@ -625,14 +721,29 @@ export class RepetitionDetected extends Error
     this.name = "RepetitionDetected"
   }
 }
+/**
+ * How the recovery accounting reads. `attempt` counts recovery attempts already
+ * made, so it never passes the bound: an exhausted report says the bound was
+ * reached, instead of naming an attempt number above the maximum.
+ */
+export const describeRecovery = (report: RepetitionReport): string =>
+{
+  if (report.exhausted) 
+    return report.maxAttempts > 0
+      ? `recovery exhausted after ${report.maxAttempts} of ${report.maxAttempts} attempts`
+      : "recovery exhausted; no recovery attempts are configured"
+  if (report.phase === "initial") return "the first repetition of this reply, before any recovery attempt"
+  return `recovery attempt ${report.attempt} of ${report.maxAttempts}`
+}
+
 export class RepetitionRecoverySuspended extends Error
 {
   constructor(public readonly operationId?: string, public readonly report?: RepetitionReport)
   {
     const diagnostic = report?.detection ? repetitionDiagnostic(report.detection) : undefined
     const detection = diagnostic ? ` ${diagnostic.id}: ${diagnostic.message}` : ""
-    const attempts = report ? ` Recovery attempts exhausted after ${report.attempt} of ${report.maxAttempts}.` : ""
-    super(`[MORIARTY-RPT-RECOVERY-EXHAUSTED] Agent harness operation suspended.${detection}${attempts}`)
+    const recovery = report ? ` ${describeRecovery(report)}.` : ""
+    super(`[MORIARTY-RPT-RECOVERY-EXHAUSTED] Agent harness operation suspended.${detection}${recovery}`)
     this.name = "RepetitionRecoverySuspended"
   }
   readonly reason = "repetition-recovery-exhausted"

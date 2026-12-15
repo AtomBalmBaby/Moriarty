@@ -94,22 +94,25 @@ const guardedStream = <T>(
           if (found)
 {
             const metrics = detector.metrics()
-            const reasoning = found.channel === "reasoning" ? detector.seenRaw("reasoning") : ""
-            const fuzzyOrDiscourseOnset = found.onsetChars ?? Math.max(0, reasoning.length - found.repeatedChars)
+            const rawWindow = found.channel === "reasoning" ? detector.seenRaw("reasoning") : ""
+            // The detector reports absolute stream positions; the quarantine reads
+            // the bounded raw window, so the onset is rebased onto that window.
+            const windowStart = detector.rawWindowOffset(found.channel)
+            const reportedOnset = found.onsetChars ??
+              Math.max(windowStart, windowStart + rawWindow.length - found.repeatedChars)
             const exactUnit = found.evidence.trim()
-            const exactFirst = exactUnit ? reasoning.indexOf(exactUnit) : -1
-            const exactOnset = exactFirst >= 0
-              ? exactFirst
-              : Math.max(0, reasoning.length - found.repeatedChars)
-            const onset = found.category === "exact" ? exactOnset : fuzzyOrDiscourseOnset
+            const exactFirst = exactUnit && rawWindow ? windowStart + rawWindow.indexOf(exactUnit) : -1
+            const onset = found.category === "exact" && exactFirst >= 0 ? exactFirst : reportedOnset
+            const withinWindow = Math.min(Math.max(0, onset - windowStart), rawWindow.length)
             const quarantine = found.channel === "reasoning"
               ? {
-                  originalChars: reasoning.length,
-                  estimatedTokens: Math.ceil(reasoning.length / 4),
-                  quarantineStartChars: Math.min(reasoning.length, onset),
-                  quarantineEndChars: reasoning.length,
-                  validPrefix: reasoning.slice(0, Math.min(reasoning.length, onset)),
-                  quarantinedReasoning: reasoning.slice(Math.min(reasoning.length, onset))
+                  originalChars: detector.fedChars(found.channel),
+                  estimatedTokens: Math.ceil(detector.fedChars(found.channel) / 4),
+                  windowStartChars: windowStart,
+                  quarantineStartChars: withinWindow,
+                  quarantineEndChars: rawWindow.length,
+                  validPrefix: rawWindow.slice(0, withinWindow),
+                  quarantinedReasoning: rawWindow.slice(withinWindow)
                 }
               : undefined
             repetition = new RepetitionDetected(found, metrics, quarantine)

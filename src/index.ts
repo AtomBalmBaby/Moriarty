@@ -793,6 +793,7 @@ async function activateInner(context: ExtensionContext)
 {
       uiLabProvider.createOrShow()
     }),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.agentBenchStatus, () => uiLabProvider.agentBenchStatus()),
     // From the editor (no arguments), or the explorer (clicked uri plus the
     // whole multi-selection as the second argument).
     commands.registerCommand(

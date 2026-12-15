@@ -53,10 +53,11 @@ import {
   isCancelled,
   isRepetition,
   isStrataRecoveryError,
-  type RepetitionConfig,
-  type RepetitionDetected,
-  RepetitionRecoverySuspended,
-  type RepetitionReport,
+    type RepetitionConfig,
+    type RepetitionDetected,
+    RepetitionRecoverySuspended,
+    type RepetitionRecoveryPhase,
+    type RepetitionReport,
 } from "../inference"
 import { hostedTakesTools } from "../inference/adapters/fluency"
 import { isContextExhaustionError, isRetryableProviderFailure } from "../inference/errors"
@@ -614,6 +615,23 @@ const withoutCalls = (text: string, abe: AbePolicy = DEFAULT_ABE_POLICY): { lead
 const gapAfter = (shown: string) =>
   !shown.trim() || shown.endsWith("\n\n") ? "" : shown.endsWith("\n") ? "\n" : "\n\n"
 
+/**
+ * What a provider fallback says, named by what it fell back from. A repetition
+ * recovery is not a refusal, so it must not be reported as one.
+ */
+export const describeFallback = (what: "tools" | "reasoning-effort" | "repetition", reason: string): string =>
+{
+  switch (what)
+  {
+    case "tools":
+      return `refused native tool calls, using the text protocol: ${reason}`
+    case "reasoning-effort":
+      return `does not take a reasoning effort, carrying on without: ${reason}`
+    case "repetition":
+      return `repeated reasoning detected, retrying with the quarantined reasoning excluded: ${reason}`
+  }
+}
+
 /** A refusal that names tools or function calling, as opposed to any other failure. */
 const refusesNativeTools = (error: unknown) =>
   !isCancelled(error) &&
@@ -1026,6 +1044,7 @@ class ToolLoop
     this._turn = []
 
     let repetitionRecoveryAttempts = 0
+    let repetitionOccurrences = 0
     let repetitionInstructionAdded = false
     let recoveryTemperature: number | undefined
     const normalReasoningBudget = this._reasoningBudget
@@ -1554,11 +1573,22 @@ class ToolLoop
           }
         }
         if (isRepetition(error))
-{
-          repetitionRecoveryAttempts++
+        {
           const config = this._options.repetition?.() ?? DEFAULT_REPETITION_CONFIG
           const detected = (error as InferenceError).cause as RepetitionDetected | undefined
-          const recovered = config.automaticRecoveryEnabled !== false && repetitionRecoveryAttempts <= config.maxRecoveryAttempts && !outer?.aborted
+          // The bound is checked before an attempt is spent, so the count never
+          // passes the maximum: an exhausted report names the bound rather than
+          // an attempt number above it.
+          const recovered =
+            config.automaticRecoveryEnabled !== false &&
+            repetitionRecoveryAttempts < config.maxRecoveryAttempts &&
+            !outer?.aborted
+          if (recovered) repetitionRecoveryAttempts++
+          repetitionOccurrences++
+          const exhausted = !recovered && repetitionRecoveryAttempts >= config.maxRecoveryAttempts
+          const phase: RepetitionRecoveryPhase = recovered
+            ? "recovery"
+            : exhausted ? "exhausted" : "initial"
           const report: RepetitionReport = {
             detection: detected?.detection,
             metrics: detected?.metrics,
@@ -1568,9 +1598,12 @@ class ToolLoop
               ...(config.recoveryReasoningBudgetTokens !== undefined ? { reasoningBudgetTokens: config.recoveryReasoningBudgetTokens } : {}),
               ...(config.recoveryTemperature !== undefined ? { temperature: config.recoveryTemperature } : {})
             },
+            occurrence: repetitionOccurrences,
+            phase,
             attempt: repetitionRecoveryAttempts,
             maxAttempts: config.maxRecoveryAttempts,
             recovered,
+            exhausted,
             dispatchedBeforeDetection: reply.toolCalls?.length ?? 0,
             incompleteCallSkipped: detected?.detection.channel === "tool-arguments"
           }
@@ -1592,6 +1625,8 @@ class ToolLoop
               request_id: requestId,
               tool_loop_step: step + 1,
               reason: "repetition-detected",
+              occurrence: repetitionOccurrences,
+              phase,
               attempt: repetitionRecoveryAttempts,
               max_attempts: config.maxRecoveryAttempts,
               next_action: "sanitized-recovery-without-dispatching-incomplete-call"
@@ -1944,6 +1979,7 @@ class ToolLoop
           if (!repeated && !stored)
 {
             repetitionRecoveryAttempts = 0
+            repetitionOccurrences = 0
             this._reasoningBudget = normalReasoningBudget
             recoveryTemperature = undefined
           }

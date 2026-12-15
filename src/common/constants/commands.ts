@@ -29,6 +29,8 @@ export const MORIARTY_COMMAND_NAME = {
   recoverEditOperations: "moriarty.recoverEditOperations",
   openPanelChat: "moriarty.openPanelChat",
   openUiLab: "moriarty.openUiLab",
+  /** Reports what the Agent Bench surfaces have initialised, for diagnosis. */
+  agentBenchStatus: "moriarty.agentBench.status",
   openCanvasPrimary: "moriarty.canvas.primary",
   openCanvasSecondary: "moriarty.canvas.secondary",
   openCanvasEditor: "moriarty.canvas.editor",

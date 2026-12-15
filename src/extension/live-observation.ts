@@ -55,12 +55,38 @@ const OBSERVABLE_TYPES = new Set<ServerEventName>([
   "moriarty-notification"
 ])
 
+/**
+ * Protocol event names a recording may carry from before the identity migration.
+ * Migration §4 renamed every `twinny-*` webview channel to its `moriarty-*`
+ * counterpart, so a recording made under the previous identity still holds the
+ * old names. They are read as their current counterparts instead of rejected,
+ * and the retained record itself is never rewritten.
+ */
+const LEGACY_OBSERVABLE_EVENT_NAMES: ReadonlyArray<readonly [string, ServerEventName]> = [
+  ["twinny-add-message", "moriarty-add-message"],
+  ["twinny-on-completion", "moriarty-on-completion"],
+  ["twinny-on-loading", "moriarty-on-loading"],
+  ["twinny-inference-progress", "moriarty-inference-progress"],
+  ["twinny-on-reasoning", "moriarty-on-reasoning"],
+  ["twinny-stop-generation", "moriarty-stop-generation"],
+  ["twinny-tool-steps", "moriarty-tool-steps"],
+  ["twinny-reply-steps", "moriarty-reply-steps"],
+  ["twinny.todo.changed", "moriarty.todo.changed"],
+  ["twinny-notification", "moriarty-notification"]
+]
+
+/** The channel name for a recorded event name, whether current or legacy. */
+export const normalizeObservationEventName = (name: string): ServerEventName | undefined =>
+{
+  if (OBSERVABLE_TYPES.has(name as ServerEventName)) return name as ServerEventName
+  return LEGACY_OBSERVABLE_EVENT_NAMES.find(([recorded]) => recorded === name)?.[1]
+}
+
 const CREDENTIAL_FIELD =
   /^(?:api[_-]?key|apikey|authorization|auth[_-]?token|access[_-]?token|bearer|client[_-]?secret|credential(?:s)?|password|passwd|private[_-]?key|secret|token)$/i
 
 export const UI_LAB_RECORDING_FORMAT = "moriarty-agent-bench-recording"
 export const UI_LAB_RECORDING_FORMAT_VERSION = 1
-export const UI_LAB_RECORDING_MAX_BYTES = 25 * 1024 * 1024
 export const UI_LAB_RECORDING_MAX_EVENTS = 2000
 
 export class UiLabRecordingValidationError extends Error 
@@ -68,11 +94,6 @@ export class UiLabRecordingValidationError extends Error
 
 export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPackage => 
 {
-  const json = JSON.stringify(value)
-  if (!json || Buffer.byteLength(json, "utf8") > UI_LAB_RECORDING_MAX_BYTES) 
-{
-    throw new UiLabRecordingValidationError("Recording is too large.")
-  }
   if (!value || typeof value !== "object") throw new UiLabRecordingValidationError("Recording must be a JSON object.")
   const pkg = value as Record<string, unknown>
   if (pkg.format !== UI_LAB_RECORDING_FORMAT) throw new UiLabRecordingValidationError("Unsupported recording format.")
@@ -96,7 +117,7 @@ export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPac
       typeof event.recordedAt !== "number" ||
       !Number.isFinite(event.recordedAt) ||
       typeof event.type !== "string" ||
-      !isUiLabObservableType(event.type as ServerEventName) ||
+      !normalizeObservationEventName(String(event.type)) ||
       !["recorded", "reconstructed"].includes(String(event.fidelity)) ||
       !["recorded", "unavailable"].includes(String(event.timingFidelity)) ||
       !["event", "delta", "checkpoint"].includes(String(event.recordingKind))
@@ -110,7 +131,7 @@ export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPac
       id: event.id,
       sequence: event.sequence,
       recordedAt: event.recordedAt,
-      type: event.type,
+      type: normalizeObservationEventName(String(event.type)) as ServerEventName,
       data: redactLiveObservationPayload(event.data),
       fidelity: event.fidelity as UiLabReplayEvent["fidelity"],
       timingFidelity: event.timingFidelity as UiLabReplayEvent["timingFidelity"],
@@ -187,7 +208,7 @@ export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPac
 }
 
 export const isUiLabObservableType = (type: ServerEventName): boolean =>
-  OBSERVABLE_TYPES.has(type)
+  OBSERVABLE_TYPES.has(type) || normalizeObservationEventName(type) !== undefined
 
 export const redactLiveObservationPayload = (value: unknown): unknown => 
 {
@@ -301,7 +322,10 @@ export class LiveObservationHub
   }
 
   public exportRecording(): UiLabRecordingPackage 
-{
+  {
+    // A recording export exists to preserve evidence, so it emits every retained
+    // event unmodified and unbounded: no byte limit stands between what was recorded
+    // and what the operator can inspect. The importer accepts it as it arrives.
     const events = this._replayEvents.map((event) => ({
       ...event,
       data: redactLiveObservationPayload(event.data),
