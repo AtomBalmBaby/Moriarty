@@ -38,7 +38,9 @@ export interface GitSwitchBranchRequest { kind: "switch_branch"; absolute: strin
 export interface GitMergeRequest { kind: "merge"; absolute: string; branch: string }
 export interface GitMergeContinueRequest { kind: "merge_continue"; absolute: string }
 export interface GitMergeAbortRequest { kind: "merge_abort"; absolute: string }
-export type GitOperationRequest = GitPrepareRequest | GitCommitRequest | GitPushRequest | GitCreateBranchRequest | GitSwitchBranchRequest | GitMergeRequest | GitMergeContinueRequest | GitMergeAbortRequest
+/** A registered mutating Git operation that has no existing specialized transaction request yet. */
+export interface GitMutationRequest { kind: "git_mutation"; absolute: string; operation: string }
+export type GitOperationRequest = GitPrepareRequest | GitCommitRequest | GitPushRequest | GitCreateBranchRequest | GitSwitchBranchRequest | GitMergeRequest | GitMergeContinueRequest | GitMergeAbortRequest | GitMutationRequest
 
 /** What the host decided for one call before it runs - from the settings and the task restriction, never from what a model wrote. `publishes` is what an ordinary commit request does; `git/policy.ts` derives it. */
 export interface GitHostCallDecision {
@@ -111,12 +113,17 @@ export const gitRequestsForCall = (args: Record<string, unknown>, absolute: stri
   if (operation === "merge_continue") return [{ kind: "merge_continue", absolute }]
   if (operation === "merge_abort") return [{ kind: "merge_abort", absolute }]
   if (operation === "create_branch" || operation === "switch_branch") 
-{
+  {
     const branch = typeof named.branch === "string" ? named.branch.trim() : ""
     if (branch === "") return []
     return [operation === "create_branch"
       ? { kind: "create_branch", absolute, branch }
       : { kind: "switch_branch", absolute, branch }]
+  }
+  if (["fetch", "pull", "restore", "reset", "rebase", "rebase_continue", "rebase_abort", "rebase_skip", "cherry_pick", "cherry_pick_continue", "cherry_pick_abort", "revert", "revert_continue", "revert_abort", "branch_create", "branch_rename", "branch_delete", "branch_switch", "remote_add", "remote_remove", "remote_set_url", "tag_create", "tag_delete", "worktree_add", "worktree_remove", "worktree_prune"].includes(operation)) return [{ kind: "git_mutation", absolute, operation }]
+  if (operation === "stash") {
+    const action = typeof named.action === "string" ? named.action.trim() : "list"
+    if (action !== "list") return [{ kind: "git_mutation", absolute, operation }]
   }
   return []
 }
@@ -188,6 +195,8 @@ const matches = (approved: Approved, given: AuthorizedRequest): boolean =>
     // matched on the repository alone, and a merge is never matched against a commit request.
     if (approvedRequest.kind === "merge")
       return (approvedRequest as GitMergeRequest).branch === (givenRequest as GitMergeRequest).branch
+    if (approvedRequest.kind === "git_mutation")
+      return (approvedRequest as GitMutationRequest).operation === (givenRequest as GitMutationRequest).operation
     return (approvedRequest as GitCommitRequest).operationId === (givenRequest as GitCommitRequest).operationId
   }
   return (approved.request as WriteRequest).operation === (given as WriteRequest).operation

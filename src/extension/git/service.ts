@@ -147,15 +147,12 @@ export const toolCodeOfGitRefusal = (code: string): ToolErrorCode | undefined =>
   return undefined
 }
 
-/** The typed operations the same `git` tool answers for. Stage 3 runs the ones that read; Stage 4 stages,
- * commits and recovers; Stage 5 sends to a destination and settles an answer that was lost by reading what the ref holds. */
-export type GitOperation = "status" | "inspect" | "prepare_commit" | "commit" | "push" | "recover" | "create_branch" | "switch_branch"
+export type GitOperation = "status" | "inspect" | "prepare_commit" | "commit" | "push" | "recover" | "create_branch" | "switch_branch" | "merge" | "merge_continue" | "merge_abort" | "log" | "diff" | "fetch" | "pull" | "remote" | "branch" | "restore" | "reset" | "rebase" | "cherry_pick" | "revert" | "stash" | "tag" | "worktree" | "blame"
 
-export const GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover", "create_branch", "switch_branch"]
-/** The operations this stage runs; the rest are named and refused before anything runs. */
-export const RUN_GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover", "create_branch", "switch_branch"]
+export const GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover", "create_branch", "switch_branch", "merge", "merge_continue", "merge_abort", "log", "diff", "fetch", "pull", "remote", "branch", "restore", "reset", "rebase", "cherry_pick", "revert", "stash", "tag", "worktree", "blame"]
+export const RUN_GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "prepare_commit", "commit", "push", "recover", "create_branch", "switch_branch", "merge", "merge_continue", "merge_abort"]
 
-export const READ_ONLY_GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "recover"]
+export const READ_ONLY_GIT_OPERATIONS: readonly GitOperation[] = ["status", "inspect", "recover", "log", "diff", "remote", "branch", "tag", "worktree", "blame"]
 
 /** The typed fields Stage 3 added, plus the ones Stage 4 stages and commits with. `args` and `operation` are mutually exclusive, so a call is one or the other.
  */
@@ -227,9 +224,12 @@ export type GitSourceEventSink = (event: SourceEvent) => void
  */
 export const gitCallIsReadOnly = (args: ToolArguments): boolean => 
 {
-  /** Both spellings are one call, so a mutating hierarchical expression is not a read. */
   const shape = gitCallShape(args)
   if (!shape) return true
+  if (shape.operation === "stash") {
+    const action = typeof shape.arguments.action === "string" ? shape.arguments.action.trim() : "list"
+    if (action === "list") return true
+  }
   return READ_ONLY_GIT_OPERATIONS.includes(shape.operation as GitOperation)
 }
 
