@@ -380,7 +380,7 @@ test("production: a fresh result the boundary cannot answer for is preserved who
     const readBudgets = budgets.filter((entry) => entry.name === "read_file")
     assert.ok(readBudgets.length > 0, "the result was budgeted at all")
     assert.ok(readBudgets.every((entry) => entry.reason !== "cut to remaining room" && entry.reason !== "omitted: no room"), `nothing unrecoverable was cut or left out: ${JSON.stringify(readBudgets.map((entry) => entry.reason))}`)
-    assert.ok(readBudgets.some((entry) => entry.reason === "kept whole"), `its body was kept rather than replaced by a notice with nothing to recover it with: ${JSON.stringify(readBudgets.map((entry) => entry.reason))}`)
+    assert.ok(readBudgets.some((entry) => entry.reason === "kept: evidence not recoverable"), `the preserved body is named as unrecoverable, not reported as ordinary reclamation or replaced by a notice with nothing to recover it with: ${JSON.stringify(readBudgets.map((entry) => entry.reason))}`)
     const last = diagnostics[diagnostics.length - 1]
     assert.ok(last !== undefined && (last.preservedUnrecoverable ?? 0) > 0, `the preserved body is counted: ${JSON.stringify(last?.preservedUnrecoverable)}`)
     assert.ok(last !== undefined && last.exhausted, "and the request is classified as not fitting, never as a completed answer")
