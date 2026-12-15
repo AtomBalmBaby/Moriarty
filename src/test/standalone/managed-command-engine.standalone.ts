@@ -1754,7 +1754,7 @@ test("retained output supports byte-bounded UTF-8 pages and literal search", asy
     const secondBytes = second.chunks.reduce((total, chunk) => total + chunk.byteLength, 0)
     assert.ok(secondBytes > 0)
     assert.ok(secondBytes <= 2048)
-    const search = await engine.searchOutput(record.executionId, "test", "literal", "stdout", 0, 10)
+    const search = await engine.searchOutput(record.executionId, "test", "literal", "stdout", 10)
     assert.equal(search.matchCount, 1)
   }
  finally 

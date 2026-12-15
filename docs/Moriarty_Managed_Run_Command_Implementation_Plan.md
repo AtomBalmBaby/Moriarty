@@ -5,6 +5,13 @@
 **Authoritative baseline:** `week49` at `68daae7dce94424894c0f11b5215f6389f1bdd0e`
 **Status:** Stage 0 contract freeze; no production implementation
 
+**Authority:** Bash/managed execution implementation plan. Domain requirements are authoritative in
+[Moriarty Managed Run Command Design](Moriarty_Managed_Run_Command_Design.md); public hierarchy,
+vocabulary, discovery, composition and response conventions are authoritative in
+[Moriarty Hierarchical Design](Moriarty_Hierarchical_Design.md), revision 3.3.
+This plan retains Stage 1-7 numbering and workstream ownership; it does not define a second
+framework contract.
+
 This plan is the sole authority for Stage 1–7 numbering, workstream ownership and dependencies. The design document describes architecture and acceptance but no separate stage schedule.
 
 ## Companion documents
@@ -17,6 +24,17 @@ This plan is the sole authority for Stage 1–7 numbering, workstream ownership 
 - [Test Infrastructure Implementation Plan](Moriarty_Test_Infrastructure_Implementation_Plan.md)
 
 Where this plan conflicts with the evidence design, the evidence design wins. This plan does not reset or migrate databases, change native tool behavior, or modify Git authorization as part of Stage 0.
+
+## Revision 3.3 reconciliation
+
+The framework reference does not replace or renumber this plan's Stage 1-7 work. Migration work
+must use the existing stage and workstream ownership below. Outstanding public decisions are:
+
+- Implement both approved execution selectors: `bash(sessionId).executions(executionId)` and
+  `bash.execution(executionId)`, resolving both to one execution record.
+- Use the approved opaque string continuation cursor and no public stream/byte offset cursor.
+- Register mutually exclusive `regex` and `literal` parameters for resource `grep()`.
+- Support both approved session-wide and execution-specific output views without duplicate capture.
 
 ## 1. Goal and established requirements
 

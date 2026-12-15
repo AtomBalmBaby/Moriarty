@@ -462,6 +462,8 @@ export interface GitExecutionService {
   mergeContinue(call: GitMergeCall, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitMergeReading | GitRunRefusal>
   /** Ends a merge git left in progress, restoring the state it held before it. */
   mergeAbort(call: GitMergeCall, authorization: unknown, info?: GitCallInfo, signal?: AbortSignal): Promise<GitMergeReading | GitRunRefusal>
+  /** Reads Git's existing merge state without starting or completing a merge. */
+  mergeStatus(call: GitMergeCall, signal?: AbortSignal): Promise<GitMergeReading | GitRunRefusal>
   /** The ref a remote holds for a destination branch, as it was read. A failed read is named as a failed read. */
   remoteRef(top: string, remote: string, branch: string, signal?: AbortSignal): Promise<{ ok: boolean; sha: string | null; read: string }>
   /** Reads what an interrupted operation came to, from repository state, and never runs anything itself. */
@@ -2541,7 +2543,7 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
         head,
         inProgress: true,
         conflicts,
-        continuation: ["git.merge_continue()", "git.merge_abort()"],
+        continuation: ["git.merge.continue()", "git.merge.abort()"],
         basis: `merge of ${name} into ${destinationBranch || "detached HEAD"} left ${conflicts.length} unsettled path${conflicts.length === 1 ? "" : "s"}; the merge is still in progress`
       }
     }
@@ -2590,7 +2592,7 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
     const invalid = await validateBranch(repository.top, name, signal)
     if (invalid) return invalid
     if (await mergeInProgress(repository.top, signal))
-      return refuse("git_merge_in_progress", "Merge refused: a merge is already in progress", "Complete it with git.merge_continue(), or end it with git.merge_abort(), before starting another.")
+      return refuse("git_merge_in_progress", "Merge refused: a merge is already in progress", "Complete it with git.merge.continue(), or end it with git.merge.abort(), before starting another.")
     const permission = await mergePermission()
     if ("code" in permission) return permission
     const ref = await mergeRefOf(repository.top, name, signal)
@@ -2598,8 +2600,12 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
       return refuse("git_merge_branch_not_found", `Merge refused: ${name} is not a ref this repository holds`, "Name a local branch or a remote-tracking ref this repository holds, such as origin/feature/example.")
 
     const top = path.resolve(repository.top)
-    if (options.policy?.approved !== true && !claimGitRequestsForCall(authorization, { kind: "merge", absolute: top, branch: name }, options.hostKey ?? ""))
-      return refuse("git_merge_not_authorized", "Merge refused: no authorization covers this call", `The approval must name ${top} with the branch ${name}.`)
+    if (options.policy?.approved !== true) {
+      const request: GitOperationRequest = { kind: "merge", absolute: top, branch: name }
+      const policyApproved = await options.policy?.approve?.(request)
+      if (policyApproved !== true && !claimGitRequestsForCall(authorization, request, options.hostKey ?? ""))
+        return refuse("git_merge_not_authorized", "Merge refused: no authorization covers this call", `The approval must name ${top} with the branch ${name}.`)
+    }
 
     const dirty = await runGit(repository.top, ["status", "--porcelain=v1", "-z"], signal)
     if (!dirty.ok)
@@ -2614,6 +2620,36 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
     return serializeGit(repository.top, () => runMerge(repository.top, name, call, permission, signal))
   }
 
+  const mergeStatus = async (call: GitMergeCall, signal?: AbortSignal): Promise<GitMergeReading | GitRunRefusal> => {
+    const repository = await resolveRepository(call.repository, signal)
+    if ("code" in repository) return repository
+    const top = path.resolve(repository.top)
+    const mergeHead = await runGit(top, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], signal)
+    const head = await runGit(top, ["rev-parse", "--verify", "HEAD"], signal)
+    if (!head.ok) return refuse("git_read_failed", "Merge status could not read HEAD", "Nothing was changed.")
+    const destination = await runGit(top, ["symbolic-ref", "--short", "HEAD"], signal)
+    const inProgress = mergeHead.ok && Boolean(mergeHead.stdout.toString("utf8").trim())
+    let conflicts: { path: string; type: string }[] | undefined
+    if (inProgress) {
+      const unsettled = await runGit(top, ["diff", "--name-only", "--diff-filter=U", "-z"], signal)
+      if (unsettled.ok) {
+        conflicts = unsettled.stdout.toString("utf8").split("\u0000").filter(Boolean).map(pathName => ({ path: tidyGitPath(pathName), type: "unmerged" }))
+      }
+    }
+    return {
+      kind: "git_merge",
+      succeeded: true,
+      outcome: inProgress ? "conflict" : "completed",
+      destinationBranch: destination.ok ? destination.stdout.toString("utf8").trim() : "",
+      previousHead: head.stdout.toString("utf8").trim(),
+      head: head.stdout.toString("utf8").trim(),
+      inProgress,
+      conflicts,
+      continuation: inProgress ? ["git.merge.continue()", "git.merge.abort()"] : [],
+      basis: "git status read from MERGE_HEAD and HEAD; no merge operation was executed"
+    }
+  }
+
   /** Completes a merge git left in progress. The paths the call names are its explicit selection of unsettled
    *  conflict paths: each named path is marked resolved in the index git itself left conflicted, and only those
    *  paths are touched. A path still unsettled is reported as it is, and nothing is committed. */
@@ -2625,8 +2661,12 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
     const permission = await mergePermission()
     if ("code" in permission) return permission
     const top = path.resolve(repository.top)
-    if (options.policy?.approved !== true && !claimGitRequestsForCall(authorization, { kind: "merge_continue", absolute: top }, options.hostKey ?? ""))
-      return refuse("git_merge_not_authorized", "Continuation refused: no authorization covers this call", `The approval must name ${top}.`)
+    if (options.policy?.approved !== true) {
+      const request: GitOperationRequest = { kind: "merge_continue", absolute: top }
+      const policyApproved = await options.policy?.approve?.(request)
+      if (policyApproved !== true && !claimGitRequestsForCall(authorization, request, options.hostKey ?? ""))
+        return refuse("git_merge_not_authorized", "Continuation refused: no authorization covers this call", `The approval must name ${top}.`)
+    }
 
     const unsettled = await conflictsOf(repository.top, signal)
     const selected = [...new Set((call.paths ?? []).map((entry) => tidyGitPath(entry)))]
@@ -2649,7 +2689,7 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
     }
     const stillUnsettled = await conflictsOf(repository.top, signal)
     if (stillUnsettled.length)
-      return refuse("git_merge_unresolved", `Continuation refused: ${stillUnsettled.length} path${stillUnsettled.length === 1 ? " is" : "s are"} still unsettled`, `Resolve ${stillUnsettled.map((entry) => entry.path).join(", ")} in the working tree, then settle them with git.merge_continue({"paths":[...]}), or end the merge with git.merge_abort(). Nothing was committed and the merge stays in progress.`)
+      return refuse("git_merge_unresolved", `Continuation refused: ${stillUnsettled.length} path${stillUnsettled.length === 1 ? " is" : "s are"} still unsettled`, `Resolve ${stillUnsettled.map((entry) => entry.path).join(", ")} in the working tree, then settle them with git.merge.continue({"paths":[...]}), or end the merge with git.merge.abort(). Nothing was committed and the merge stays in progress.`)
 
     const { destinationBranch, previousHead } = await mergeContext(repository.top, signal)
     const message = typeof call.message === "string" ? call.message.trim() : ""
@@ -2681,8 +2721,12 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
     const permission = await mergePermission()
     if ("code" in permission) return permission
     const top = path.resolve(repository.top)
-    if (options.policy?.approved !== true && !claimGitRequestsForCall(authorization, { kind: "merge_abort", absolute: top }, options.hostKey ?? ""))
-      return refuse("git_merge_not_authorized", "Abort refused: no authorization covers this call", `The approval must name ${top}.`)
+    if (options.policy?.approved !== true) {
+      const request: GitOperationRequest = { kind: "merge_abort", absolute: top }
+      const policyApproved = await options.policy?.approve?.(request)
+      if (policyApproved !== true && !claimGitRequestsForCall(authorization, request, options.hostKey ?? ""))
+        return refuse("git_merge_not_authorized", "Abort refused: no authorization covers this call", `The approval must name ${top}.`)
+    }
 
     const { destinationBranch, previousHead } = await mergeContext(repository.top, signal)
     const source = (await runGit(repository.top, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], signal)).stdout.toString("utf8").trim()
@@ -2704,5 +2748,5 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
     }
   }
 
-  return { resolveRepository, prefix: prefixOf, hiddenHere, hiddenIn, nameOf, refuseBareArguments, runGit, status, inspect, prepareCommit, commit, push, createBranch, switchBranch, merge, mergeContinue, mergeAbort, remoteRef, recover, cancelCommit }
+  return { resolveRepository, prefix: prefixOf, hiddenHere, hiddenIn, nameOf, refuseBareArguments, runGit, status, inspect, prepareCommit, commit, push, createBranch, switchBranch, merge, mergeContinue, mergeAbort, mergeStatus, remoteRef, recover, cancelCommit }
 }

@@ -48,7 +48,8 @@ export interface ToolResultRecord {
  * so storing it again would make an evidence-of-evidence chain; the same holds for `resolve_current_evidence`, whose lookup is recorded as one access event and whose read, when it performs one, is already stored as the observation the answer names.
  */
 export const isRecordableToolResult = (call: ToolCall, result: ToolResult): boolean =>
-  !call.name.startsWith("twinny_todo_") && call.name !== QUERY_EVIDENCE_TOOL && call.name !== RESOLVE_CURRENT_TOOL && !(call.name === "run_command" && result.execution === undefined && result.error?.executed !== false)
+  !call.name.startsWith("twinny_todo_") && call.name !== QUERY_EVIDENCE_TOOL && call.name !== RESOLVE_CURRENT_TOOL &&
+  !(call.name === "bash" && result.execution === undefined && result.capture === undefined && result.error?.executed !== false)
 
 /**
  * A tool result as it reached the host: the bytes as they were produced, before any fitting. A failed

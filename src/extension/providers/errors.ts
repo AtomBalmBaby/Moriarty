@@ -48,6 +48,9 @@ export const describeProviderError = (
   }
   if (failure.source === "transport")
   {
+    if (provider.provider === API_PROVIDERS.Copilot &&
+      /websocket|connection reset|closing handshake|socket hang up|econnreset|transport closed|client disconnected|relay connection|connection lost|network error|fetch failed/i.test(raw))
+      return `${name} connection interrupted: ${raw}. Moriarty reconnects automatically and continues the same operation; no alternate provider or model will be used.`
     return `Moriarty transport error: ${raw}`
   }
 

@@ -55,8 +55,32 @@ export const PATTERN: MoriartyParameterConcept = {
   constraints: "A string; matching modes and case rules are published by each method that accepts it."
 }
 
+/** `regex` is the regular-expression search mode for resource grep operations. */
+export const REGEX: MoriartyParameterConcept = {
+  name: "regex",
+  type: "string",
+  description: "A regular-expression pattern matched by a resource grep operation.",
+  constraints: "Mutually exclusive with `literal`; one of the two must be supplied."
+}
+
+/** `literal` is the literal text search mode for resource grep operations. */
+export const LITERAL: MoriartyParameterConcept = {
+  name: "literal",
+  type: "string",
+  description: "Literal text matched by a resource grep operation.",
+  constraints: "Mutually exclusive with `regex`; one of the two must be supplied."
+}
+
+/** `limit` is the bounded number of bytes, matches or elements returned. */
+export const LIMIT: MoriartyParameterConcept = {
+  name: "limit",
+  type: "integer",
+  description: "A bounded quantity of bytes, matches or elements returned by one operation.",
+  constraints: "Native integer; non-negative for navigation and positive for bounded delivery unless a method states otherwise."
+}
+
 /** Every universal concept, registered once and reusable across future tool domains. */
-export const UNIVERSAL_PARAMETERS: readonly MoriartyParameterConcept[] = [PATH, NAME, PATHNAME, PATHS, PATTERN]
+export const UNIVERSAL_PARAMETERS: readonly MoriartyParameterConcept[] = [PATH, NAME, PATHNAME, PATHS, PATTERN, REGEX, LITERAL, LIMIT]
 
 /** Register every universal concept. The registry refuses a conflicting re-registration of a concept already held. */
 export const registerUniversalParameterVocabulary = (registry: MoriartyHierarchyRegistry): void => 

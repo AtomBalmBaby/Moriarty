@@ -658,7 +658,7 @@ test("the browser tool dispatches through the workspace path with hierarchical c
   assert.strictEqual(JSON.parse(expression.output).ok, true)
   const manual = await offered.run({ expression: "browser.screenshot.man()" })
   assert.strictEqual(JSON.parse(manual.output).result.found, true)
-  const query = await offered.run({ expression: "browser.query()" })
+  const query = await offered.run({ expression: "browser.man()" })
   assert.strictEqual(JSON.parse(query.output).ok, true)
 
   // Screenshot: image evidence beside the text; the bytes never enter the output text.

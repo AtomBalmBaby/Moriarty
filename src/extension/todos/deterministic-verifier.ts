@@ -377,7 +377,7 @@ const commandOutcome = (
 ): CriterionOutcome => 
 {
   const digest = commandDigest(verification.command)
-  const latest = records.filter((record) => record.toolName === "run_command" && record.arguments.command_sha256 === digest).at(-1)
+  const latest = records.filter((record) => (record.toolName === "bash" || record.toolName === "run_command") && record.arguments.command_sha256 === digest).at(-1)
   if (verification.execution === "after_activation") 
 {
     if (!activation) return reconciled("unknown", [], [`the requirement to run ${verification.command} is not activated for this task yet; it is activated when a reply starts`])

@@ -67,7 +67,7 @@ export type ResolvedLookup = CurrentResolution & {
 export const MAX_AMBIGUOUS_CANDIDATES = 8
 
 /** Outcomes with no single current successor: what ran is history, not today's state. */
-const NO_CURRENT_SUCCESSOR = ["run_command", "run_command_status", "run_command_wait", "run_command_cancel", "run_command_batch"]
+const NO_CURRENT_SUCCESSOR = ["bash", "run_command", "run_command_status", "run_command_wait", "run_command_cancel", "run_command_batch"]
 const MULTI_FILE_SEARCH = ["grep", "find_files", "search_code"]
 
 export interface CurrentResolutionOptions {

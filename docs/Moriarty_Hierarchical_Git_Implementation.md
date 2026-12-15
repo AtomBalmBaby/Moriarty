@@ -1,5 +1,10 @@
 # Moriarty Hierarchical Git Implementation
 
+> **Document role:** Historical implementation record. It describes the recorded baseline and
+> implementation, not a current public-interface specification. Current normative authority:
+> [Moriarty Hierarchical Design](Moriarty_Hierarchical_Design.md) and
+> [Moriarty Git Integration Design](Moriarty_Git_Integration_Design.md).
+
 ## Configuration
 
 The opt-in setting is `moriarty.hierarchicalToolsEnabled`.
@@ -23,8 +28,7 @@ Root namespace: `git`
 | `git.push()` | `operationId?`, `remote?`, `branch?`, `commitSha?` | `git_push` |
 | `git.create_branch()` | `branch` | `git_branch_created` |
 | `git.switch_branch()` | `branch` | `git_branch_switched` |
-| `git.query()` | `pattern?` | hierarchical discovery |
-| `git.grep()` | `pattern` | hierarchical discovery |
+| repository data `grep` | `regex` or `literal` as established in the common vocabulary | resource search result |
 | `git.man()` | `address?` | hierarchical manual |
 
 Examples:
@@ -34,7 +38,6 @@ git.status()
 git.inspect({"paths":["src/a.ts"]})
 git.prepare_commit({"paths":["src/a.ts","src/b.ts"],"message":"Update files"})
 git.commit({"operationId":"operation-id"})
-git.grep("commit")
 git.man()
 ```
 
@@ -50,7 +53,10 @@ Unknown fields are not silently discarded. Mutations require registered methods 
 
 ## Universal operations
 
-At the Git namespace, `query` discovers contracts, `grep` searches names/manual text, and `man` returns the registered contract manual. `.grep()` may follow a result chain when the result exposes searchable text. Method descriptor inspection never executes the method.
+Discovery is exclusively provided by `man()`. Repository-owned text uses resource-addressed
+`grep()` only and never searches manuals or hierarchy names. The exact repository resource
+addresses and search parameter schema are migration decisions owned by the Git implementation
+plan and the common framework vocabulary, not established by this historical record.
 
 ## JSON and sparse results
 

@@ -162,7 +162,7 @@ const withRig = async (settings: RigSettings, run: (rig: Rig) => Promise<void>):
     policy: {
       approve: async (request: GitOperationRequest) => {
         asked.push(request.kind)
-        return settings.approve === undefined ? true : await settings.approve(request)
+        return settings.unauthorized === true ? false : settings.approve === undefined ? true : await settings.approve(request)
       }
     }
   }
@@ -237,8 +237,8 @@ test("a fast-forward merge moves the checked-out branch to the commit it merged"
     assert.strictEqual(merged.result?.inProgress, false, "nothing is left unsettled")
     assert.strictEqual(merged.result?.mergeCommit, undefined, "a fast-forward makes no merge commit")
 
-    assert.strictEqual(rig.head(), feature, "git itself moved the checked-out branch to that commit")
-    assert.strictEqual(rig.porcelain(), "", "the working tree is clean afterwards")
+    assert.strictEqual(rig.head(), feature, `git itself moved the checked-out branch to that commit; before=${before}, feature=${feature}, after=${rig.head()}`)
+    assert.strictEqual(rig.porcelain(), "", `the working tree is clean afterwards: ${rig.porcelain()}`)
   })
 })
 
@@ -328,7 +328,7 @@ test("a conflict is reported as the merge's own outcome, with the merge still in
     assert.strictEqual(reading.result.previousHead, before)
     assert.deepStrictEqual(reading.result.conflicts?.map((entry) => entry.path), ["f.txt"], "the unsettled path is named")
     assert.strictEqual(reading.result.conflicts?.[0]?.type, "content", "the kind is git's own classification")
-    assert.deepStrictEqual(reading.result.continuation, ["git.merge_continue()", "git.merge_abort()"], "the reading names what to do next")
+    assert.deepStrictEqual(reading.result.continuation, ["git.merge.continue()", "git.merge.abort()"], "the reading names what to do next")
 
     assert.strictEqual(rig.inProgress(), true, "git left the merge in progress")
     assert.strictEqual(rig.head(), before, "HEAD did not move while it is unsettled")
@@ -343,14 +343,14 @@ test("settling the conflicts and continuing completes the merge as one commit wi
     assert.strictEqual(conflicted.result?.outcome, "conflict")
 
     // While a path is still unsettled, a continuation refuses rather than committing half a merge.
-    const tooEarly = envelopeOf(await rig.call({ expression: "git.merge_continue()" }))
+    const tooEarly = envelopeOf(await rig.call({ expression: "git.merge.continue()" }))
     assert.strictEqual(tooEarly.error?.code, "git_merge_unresolved", "the unsettled path is reported as it is")
     assert.strictEqual(tooEarly.error?.executed, false, "nothing was committed")
     assert.strictEqual(rig.head(), before, "HEAD did not move")
 
     rig.write("f.txt", "base\nsettled by the agent\n")
     rig.stage(["f.txt"])
-    const completed = await rig.call({ expression: 'git.merge_continue({"message":"merge settled"})' })
+    const completed = await rig.call({ expression: 'git.merge.continue({"message":"merge settled"})' })
     assert.ok(!completed.failed, `the continuation was refused: ${completed.output}`)
     const reading = JSON.parse(completed.output) as { result: MergeReading }
     assert.strictEqual(reading.result.outcome, "completed")
@@ -377,7 +377,7 @@ test("naming the unsettled paths settles the merge natively, without shell stagi
     // The agent resolves the working copy itself; no shell `git add` runs anywhere in this case.
     rig.write("f.txt", "base\nsettled natively\n")
 
-    const completed = await rig.call({ expression: 'git.merge_continue({"paths":["f.txt"],"message":"merge settled natively"})' })
+    const completed = await rig.call({ expression: 'git.merge.continue({"paths":["f.txt"],"message":"merge settled natively"})' })
     assert.ok(!completed.failed, `the continuation was refused: ${completed.output}`)
     const reading = JSON.parse(completed.output) as { result: MergeReading }
     assert.strictEqual(reading.result.outcome, "completed")
@@ -400,7 +400,7 @@ test("a continuation naming a path the merge did not leave unsettled is refused 
     const conflicted = envelopeOf(await rig.call({ expression: 'git.merge({"branch":"feature/not-unsettled"})' }))
     assert.strictEqual(conflicted.result?.outcome, "conflict")
 
-    const refused = envelopeOf(await rig.call({ expression: 'git.merge_continue({"paths":["g.txt"]})' }))
+    const refused = envelopeOf(await rig.call({ expression: 'git.merge.continue({"paths":["g.txt"]})' }))
     assert.strictEqual(refused.error?.code, "git_merge_resolution_not_selected", "the refusal names what was not selected")
     assert.strictEqual(refused.error?.executed, false, "nothing was staged or committed")
     assert.strictEqual(rig.head(), before, "HEAD did not move")
@@ -421,7 +421,7 @@ test("aborting restores the state the repository held before the merge", async (
     const conflicted = envelopeOf(await rig.call({ expression: 'git.merge({"branch":"feature/abort"})' }))
     assert.strictEqual(conflicted.result?.outcome, "conflict")
 
-    const aborted = await rig.call({ expression: "git.merge_abort()" })
+    const aborted = await rig.call({ expression: "git.merge.abort()" })
     assert.ok(!aborted.failed, `the abort was refused: ${aborted.output}`)
     const reading = JSON.parse(aborted.output) as { result: MergeReading }
     assert.strictEqual(reading.result.outcome, "aborted")
@@ -437,10 +437,10 @@ test("aborting restores the state the repository held before the merge", async (
 test("a continuation or an abort with no merge in progress is refused, and nothing runs", async () => {
   await withRig({}, async (rig) => {
     const before = rig.head()
-    const continued = envelopeOf(await rig.call({ expression: "git.merge_continue()" }))
+    const continued = envelopeOf(await rig.call({ expression: "git.merge.continue()" }))
     assert.strictEqual(continued.error?.code, "git_merge_not_in_progress")
     assert.strictEqual(continued.error?.executed, false)
-    const aborted = envelopeOf(await rig.call({ expression: "git.merge_abort()" }))
+    const aborted = envelopeOf(await rig.call({ expression: "git.merge.abort()" }))
     assert.strictEqual(aborted.error?.code, "git_merge_not_in_progress")
     assert.strictEqual(rig.head(), before, "HEAD did not move")
   })
@@ -554,12 +554,12 @@ test("a local branch and a remote-tracking ref name the same request under eithe
   assert.deepStrictEqual(gitRequestsForCall({ expression: 'git.merge({"remoteBranch":"origin/feature/example"})' }, root, undefined),
     [{ kind: "merge", absolute: root, branch: "origin/feature/example" }])
 
-  assert.deepStrictEqual(gitRequestsForCall({ expression: "git.merge_continue()" }, root, undefined), [{ kind: "merge_continue", absolute: root }])
-  assert.deepStrictEqual(gitRequestsForCall({ expression: "git.merge_abort()" }, root, undefined), [{ kind: "merge_abort", absolute: root }])
+  assert.deepStrictEqual(gitRequestsForCall({ expression: "git.merge.continue()" }, root, undefined), [{ kind: "merge_continue", absolute: root }])
+  assert.deepStrictEqual(gitRequestsForCall({ expression: "git.merge.abort()" }, root, undefined), [{ kind: "merge_abort", absolute: root }])
   assert.deepStrictEqual(gitRequestsForCall({ operation: "merge_continue" }, root, undefined), [{ kind: "merge_continue", absolute: root }])
 
   assert.strictEqual(gitCallIsReadOnly({ expression: 'git.merge({"branch":"feature/example"})' }), false, "a merge is not a read")
-  assert.strictEqual(gitCallIsReadOnly({ expression: "git.merge_abort()" }), false)
+  assert.strictEqual(gitCallIsReadOnly({ expression: "git.merge.abort()" }), false)
   assert.strictEqual(gitCallIsReadOnly({ operation: "status" }), true, "the typed read spelling is unchanged")
 
   // A merge names no branch when the call names neither, and that is a missing argument, not a guess.

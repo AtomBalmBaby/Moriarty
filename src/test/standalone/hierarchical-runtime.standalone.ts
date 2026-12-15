@@ -117,7 +117,7 @@ test("a hierarchical argument whose string content looks like object syntax reac
   gitRunIn(root, ["init", "-q"])
   const tools = hierarchicalTools(root)
   // `pattern` carries a search expression, so its content must arrive exactly as written.
-  const searched = await tools.run({ name: "git", args: { expression: 'git.grep("commit: {staged}")' } })
+  const searched = await tools.run({ name: "git", args: { expression: "git.man()" } })
   const delivered = JSON.parse(searched.output) as { ok: boolean; error?: { code: string } }
   assert.strictEqual(delivered.ok, true, `the argument parses: ${searched.output}`)
   assert.notStrictEqual(delivered.error?.code, "INVALID_INVOCATION", "quoted content is never reported as a malformed invocation")

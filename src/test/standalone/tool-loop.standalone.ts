@@ -14,6 +14,7 @@ import { exportConversation } from "../../common/conversation-export"
 import { CARRY_ON_PROMPT, CONTINUE_PROMPT, isContinuationText, requestBehindContinuation } from "../../common/messaging/chat-continuation"
 import { shouldResumeQueuedChat } from "../../common/messaging/chat-stop"
 import { ChatCompletionMessage, ToolStepView } from "../../common/types"
+import type { AuthorizationSnapshot, ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import { recordToolResult } from "../../extension/chat/tool-evidence"
 import { ToolSteps } from "../../extension/chat/tool-steps"
 import { buildChatTurn } from "../../extension/chat/turn"
@@ -1755,18 +1756,20 @@ test("a read that failed is tried again rather than pointed back to", async () =
   assert.ok(steps[1].failed && !steps[1].summary.includes("repeated"), steps[1].summary)
 })
 
-test("run_command exposes trusted output and exit-code provenance to the completed-tool callback", async () => 
+test("bash exposes trusted output and exit-code provenance to the completed-tool callback", async () => 
 {
   const root = workspace({ "README.md": "test" })
-  const tools = workspaceTools(root, [], {
-    instructions: false,
-    commands: {
-      mode: "allow",
-      run: async (command) => ({ ran: true, output: `verified ${command}`, exitCode: 0 })
-    }
-  })
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [root] }
+  const authorization: AuthorizationSnapshot = { ticketId: "ticket", scope, mode: "allow", workspaceRoots: [root], grantedAt: new Date().toISOString() }
+  const config = { defaultSessionMode: "single", experimentalConcurrency: false, maxSessionsPerProject: 1, maxSessionsPerConversation: 1, maxConcurrentSessions: 1, maxConcurrentExecutionsPerProject: 4, maxForegroundExecutionsPerSession: 1, maxOutputCaptureBytesPerExecution: 100000, maxOutputPreviewChars: 4000, executionTimeoutMs: 3000, toolCallWaitMs: 1000, hostWaitTimeoutMs: 1000, mutationConcurrency: "serialize_mutating", nativeToolPreference: "off", terminalPresentation: "none", recovery: "host_restart_lost", platformTarget: "linux", synchronousWait: { allowanceMs: 1000, enforce: false }, pollingBackoff: { initialMs: 1000, multiplier: 2, maxMs: 60000, enforced: false } } as unknown as ManagedCommandConfig
+  const engine = {
+    start: async (request: { command: string }) => ({ executionId: "execution-provenance", invocationId: "inv-provenance", sessionId: "session-provenance", scope, command: request.command, cwd: root, state: "exited", exitCode: 0, capturedComplete: "complete", capturedBytes: { stdout: 20, stderr: 0, terminal: 0 } }),
+    readOutputBytes: async () => ({ executionId: "execution-provenance", state: "exited", chunks: [{ stream: "stdout", bytes: Buffer.from("verified npm test"), text: "verified npm test", byteOffset: 0, byteLength: 17 }], nextCursor: { stdout: 17, stderr: 0, terminal: 0 }, capturedComplete: "complete" }),
+    sessions: { list: async () => [], create: async () => ({ sessionId: "session-provenance" }), close: async () => undefined, get: async () => undefined }
+  } as never
+  const tools = workspaceTools(root, [], { instructions: false, managedCommands: { engine, config, scope: () => scope, authorization: () => authorization } })
   const { client } = scripted([
-    { calls: [{ id: "command-1", name: "run_command", arguments: JSON.stringify({ command: "npm test" }) }] },
+    { calls: [{ id: "command-1", name: "bash", arguments: JSON.stringify({ expression: 'bash.run({"command":"npm test"})' }) }] },
     "The command passed."
   ])
   const observations: { name: string; exitCode?: number; output?: string }[] = []
@@ -1777,7 +1780,7 @@ test("run_command exposes trusted output and exit-code provenance to the complet
  observations.push({ name: call.name, exitCode: result.execution?.exitCode, output: result.execution?.output }) 
 }
   }).chat(ask("Run the tests.")))
-  assert.deepStrictEqual(observations, [{ name: "run_command", exitCode: 0, output: "verified npm test" }])
+  assert.deepStrictEqual(observations, [{ name: "bash", exitCode: 0, output: "verified npm test" }])
 })
 
 

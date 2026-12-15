@@ -1,5 +1,10 @@
 # Moriarty Native Git Tool Reliability Audit
 
+> **Document role:** Historical audit record. It preserves observed defects and their recorded
+> baseline. Applicable Git requirements are owned by
+> [Moriarty Git Integration Design](Moriarty_Git_Integration_Design.md); this audit does not
+> override that design or the framework reference.
+
 ## Original observed defect
 
 `git remote -v` was rejected by `readOnlyGitArgs` because `remote` was not in `READ_ONLY_GIT`. The refusal said the tool only read a short allowlist and directed the model to `run_command`. The command was read-only and should have been executed directly.

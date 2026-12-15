@@ -328,7 +328,7 @@ test("the legacy args contract and the real read-only git process still answer e
     const mutating = await rig.call({ args: "commit -m not allowed here" }, "inv-legacy-commit")
     assert.ok(mutating.failed, JSON.stringify(mutating))
     assert.match(mutating.output, /not allowed here/, JSON.stringify(mutating.output))
-    assert.match(mutating.output, /run_command/, "the accepted temporary shell boundary stays explicit; nothing here claims it is enforced globally")
+    assert.match(mutating.output, /bash/, "the accepted temporary Bash shell boundary stays explicit; nothing here claims it is enforced globally")
     const after = stateOf(rig.repo)
     assert.equal(after.index.equals(before.index), true, "a read left the user's index byte for byte as it was")
     assert.equal(after.porcelain, shown, "and staged nothing")

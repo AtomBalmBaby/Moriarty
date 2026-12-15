@@ -1,5 +1,9 @@
 # Moriarty Native Integrated Browser: Implementation Progress (Priority 0, Stages 1–5)
 
+> **Document role:** Historical implementation and acceptance record. Its measured baseline,
+> implementation inventory and verification observations do not establish later public
+> hierarchy requirements. The framework reference owns public hierarchy semantics.
+
 Branch: `feature/native-integrated-browser-investigation`. Investigation baseline:
 `docs/Moriarty_Native_Integrated_Browser_Feasibility.md` (commit `90841b1e`).
 Deferred-surface investigation: `docs/Moriarty_Native_Integrated_Browser_Background_Rendering.md`.

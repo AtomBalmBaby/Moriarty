@@ -5,8 +5,8 @@
  * Conformance to the hierarchical design (feasibility report §8 and the user's steering):
  * - The `browser` namespace is registered on `moriartyHierarchy` with methods `list`,
  *   `open`, `refresh`, `screenshot`, `close`, `click`, `move`, `scroll`, `drag`, `type`,
- *   `key`, `viewport`, `inspect`, `console` and the discovery methods `query`, `grep`,
- *   `man` — the same conventions the `git` namespace uses.
+ *   `key`, `viewport`, `inspect`, `console` and `man` — the same conventions the `git`
+ *   namespace uses.
  * - Calls are parsed with `moriartyHierarchy.parseChain` and dispatched with
  *   `invokeChain`, so future operation chaining (`browser.list().man()`, result
  *   compositions) works without a new mechanism.
@@ -30,6 +30,7 @@
  * evidence stays retained and is served only by `browser.diagnostics()`.
  */
 import { moriartyHierarchy } from "../hierarchical/registry"
+import { hierarchicalToolActivity } from "../../common/tool-activity"
 import { registerUniversalParameterVocabulary } from "../hierarchical/vocabulary"
 import type { Tool, ToolContext, ToolResult } from "../tools/workspace"
 import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
@@ -42,9 +43,9 @@ const INPUT_METHODS = new Set(["click", "move", "scroll", "drag", "type", "key"]
 /** Input operations change application state: they press buttons, type text and scroll.
  * They are mutations, never reads, and go through the host's approval wiring. */
 
-const jsonError = (code: string, message: string, recovery: string, hostCode: ToolErrorCode = "application_failed"): ToolResult => ({
+const jsonError = (code: string, message: string, recovery: string, hostCode: ToolErrorCode = "application_failed", expression?: string): ToolResult => ({
   output: JSON.stringify({ ok: false, error: { code, message, recovery, executed: false } }),
-  summary: `browser · ${message}`,
+  summary: expression ? `${hierarchicalToolActivity("browser", expression)} · ${code} · ${message}` : `browser · ${message}`,
   failed: true,
   // The model reads the precise code in the JSON output; the structured error field
   // carries the host's own code union, mapped here at the boundary.
@@ -240,7 +241,6 @@ const registerBrowserHierarchy = (adapter: NativeBrowserAdapter, approve?: (deta
   vocabulary.registerParameter({ name: "selector", type: "string", description: "A CSS selector browser.inspect matches elements against.", constraints: "A non-empty selector string; a selector that cannot be matched is named, not guessed." })
   vocabulary.registerParameter({ name: "interactive", type: "boolean", description: "Restrict browser.inspect to interactive elements.", constraints: "True returns only elements the page reports as interactive." })
   vocabulary.registerParameter({ name: "visible", type: "boolean", description: "Restrict browser.inspect to visible elements.", constraints: "True returns only elements the page reports as visible." })
-  vocabulary.registerParameter({ name: "limit", type: "integer", description: "Bound on browser.inspect elements or browser.console entries.", constraints: "A positive integer bounded by the adapter." })
   vocabulary.registerParameter({ name: "level", type: "string", description: "Console level filter for browser.console.", constraints: "error, warning, info or all; exceptions always count as errors." })
   vocabulary.registerParameter({ name: "geometry", type: "boolean", description: "Report bounding rectangles, content dimensions, padding, margins, font metrics and clipping for inspected elements.", constraints: "An explicit request only; never part of an ordinary inspection." })
   vocabulary.registerParameter({ name: "styles", type: "boolean", description: "Report a bounded subset of relevant computed styles for inspected elements.", constraints: "An explicit request only; never the complete computed style list." })
@@ -269,9 +269,7 @@ const registerBrowserHierarchy = (adapter: NativeBrowserAdapter, approve?: (deta
       { name: "console", purpose: "Bounded, read-only observation of one identified tab's console messages and JavaScript exceptions.", parameters: [{ name: "tabId", optional: false }, { name: "level", optional: true, type: "string" }, { name: "limit", optional: true, type: "integer" }], resultType: "browser_console", manual: "browser.console({\"tabId\":\"bt-1\",\"level\":\"error\",\"limit\":20}) reports captured JavaScript exceptions, console messages and browser-reported errors, distinguished by kind. Collection begins when the collector first starts for the tab; messages emitted before that were never captured and are not claimed. This is a read and needs no approval; console information never enters ordinary operation results." },
       { name: "diagnostics", purpose: "Report the coordinate mappings retained for one browser tab when targeting is inaccurate or a mapping is unavailable.", parameters: [{ name: "tabId", optional: true, type: "string" }], resultType: "browser_diagnostics", manual: "browser.diagnostics({\"tabId\":\"bt-1\"}) is a read reporting the coordinate mappings retained for that tab, newest last. Ordinary operations do not report them; ask explicitly when targeting is inaccurate or a mapping is unavailable. browser.diagnostics() reports every tab." },
       { name: "calibrate", purpose: "Bounded measurement of targeting accuracy for one identified tab: dispatch fidelity, the image-to-CSS transformation and, when requested, model visual targeting — measured separately and never conflated.", parameters: [{ name: "tabId", optional: false }, { name: "apply", optional: true, type: "boolean" }, { name: "inspect", optional: true, type: "boolean" }, { name: "reset", optional: true, type: "boolean" }, { name: "targets", optional: true, type: "integer" }, { name: "classC", optional: true, type: "boolean" }, { name: "keepTab", optional: true, type: "boolean" }], resultType: "browser_calibration", manual: "browser.calibrate({\"tabId\":\"bt-1\"}) is a read: it measures dispatch fidelity and the image-to-CSS transformation deterministically and reports validation, confidence and guidance. browser.calibrate({\"tabId\":\"bt-1\",\"inspect\":true}) reads the stored mapping; {\"reset\":true} drops it; {\"apply\":true} promotes a validated mapping and requires approval. Calibration never writes moriarty.browser.coordinateScaleFactor; it may only propose the measured factor. Raw mapping numbers are retained and served only by an explicit diagnostic request." },
-      { name: "query", purpose: "Discover browser contracts.", parameters: [{ name: "pattern", optional: true, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "browser.query()" },
-      { name: "grep", purpose: "Search browser contracts.", parameters: [{ name: "pattern", optional: false, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_discovery", manual: "browser.grep(\"screenshot\")" },
-      { name: "man", purpose: "Retrieve a browser contract manual.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "hierarchical_manual", manual: "browser.man() or browser.screenshot.man()" }
+      { name: "man", purpose: "Retrieve scoped Browser usage instructions.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "moriarty_manual", manual: "browser.man() or browser.screenshot.man()" }
     ]
   }, {
     list: async () => ({ ok: true, resultType: "browser_tabs", result: await adapter.list() }),
@@ -363,8 +361,6 @@ const registerBrowserHierarchy = (adapter: NativeBrowserAdapter, approve?: (deta
       const result = await adapter.calibrate(String(args.tabId ?? ""), calibrateArgs(args))
       return { ok: true, resultType: "browser_calibration", result: modelFacingCalibrate(result) }
     },
-    query: async (args) => moriartyHierarchy.query("browser", typeof args.pattern === "string" ? args.pattern : undefined),
-    grep: async (args) => moriartyHierarchy.grep("browser", typeof args.pattern === "string" ? args.pattern : ""),
     man: async (args) => moriartyHierarchy.man(typeof args.address === "string" ? args.address : "browser")
   })
   vocabulary.registerResult({ type: "browser_tabs", fields: ["tabs"], operations: ["query", "grep", "man"], manual: "The window's browser tabs with Moriarty-issued ids." })
@@ -448,23 +444,23 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
     const expression = firstText(raw, ["expression", "call", "invocation"])
     if (expression) {
       const chain = moriartyHierarchy.parseChain(expression)
-      if (!chain) return jsonError("INVALID_INVOCATION", "Invalid hierarchical invocation", "Use a registered dotted call such as browser.list() or browser.screenshot({\"tabId\":\"bt-1\"}).", "malformed_arguments")
+      if (!chain) return jsonError("INVALID_INVOCATION", `Invalid hierarchical invocation: ${expression}`, "Use a registered dotted call such as browser.list() or browser.screenshot({\"tabId\":\"bt-1\"}).", "malformed_arguments", expression)
       try {
         const result = await moriartyHierarchy.invokeChain(chain) as { ok?: boolean; resultType?: string; error?: { code?: string; message?: string }; result?: unknown }
-        if (result?.ok === false) return jsonError(result.error?.code ?? "INVALID_INVOCATION", result.error?.message ?? "Hierarchical invocation failed", "Use browser.query() or browser.man() to inspect available contracts.")
+        if (result?.ok === false) return jsonError(result.error?.code ?? "INVALID_INVOCATION", result.error?.message ?? "Hierarchical invocation failed", "Use browser.man() to inspect available contracts.", "application_failed", expression)
         if (result && typeof result === "object" && result.resultType === "browser_image" && "image" in (result.result as object))
           return imageResult(result.result as { image: BrowserImage; mode: string; tabId: string; url: string }, `browser · screenshot ${result.result && (result.result as { tabId?: string }).tabId}`)
         // The chained path is reduced identically: an input result crossing this boundary carries
         // no conversion detail however it was invoked.
         if (result && typeof result === "object" && result.resultType === "browser_input")
-          return inputEnvelope(result.result as BrowserInputResult, "browser · hierarchical invocation")
+          return inputEnvelope(result.result as BrowserInputResult, hierarchicalToolActivity("browser", expression))
         if (result && typeof result === "object" && result.resultType === "browser_elements")
-          return envelope(modelFacingInspect(result.result as Parameters<typeof modelFacingInspect>[0]), "browser_elements", "browser · hierarchical invocation")
+          return envelope(modelFacingInspect(result.result as Parameters<typeof modelFacingInspect>[0]), "browser_elements", hierarchicalToolActivity("browser", expression))
         if (result && typeof result === "object" && result.resultType === "browser_console")
-          return envelope(modelFacingConsole(result.result as Parameters<typeof modelFacingConsole>[0]), "browser_console", "browser · hierarchical invocation")
+          return envelope(modelFacingConsole(result.result as Parameters<typeof modelFacingConsole>[0]), "browser_console", hierarchicalToolActivity("browser", expression))
         if (result && typeof result === "object" && result.resultType === "browser_calibration")
-          return envelope(modelFacingCalibrate(result.result as Parameters<typeof modelFacingCalibrate>[0]), "browser_calibration", "browser · hierarchical invocation")
-        return envelope(result?.result ?? result, result?.resultType ?? "browser_result", "browser · hierarchical invocation")
+          return envelope(modelFacingCalibrate(result.result as Parameters<typeof modelFacingCalibrate>[0]), "browser_calibration", hierarchicalToolActivity("browser", expression))
+        return envelope(result?.result ?? result, result?.resultType ?? "browser_result", hierarchicalToolActivity("browser", expression))
       } catch (error) {
         return failureOf(error)
       }
@@ -561,13 +557,11 @@ export const browserTool = (adapter: NativeBrowserAdapter, options: { approve?: 
         const mappings = adapter.coordinateDiagnostics(tabId ?? undefined)
         return envelope({ tabId: tabId ?? null, retained: mappings.length, mappings }, "browser_diagnostics", `browser · coordinate diagnostics · ${tabId ?? "all tabs"} · ${mappings.length} retained mapping(s)`)
       }
-      if (operation === "query" || operation === "grep" || operation === "man") {
-        const result = operation === "query" ? moriartyHierarchy.query("browser", firstText(raw, ["pattern"]))
-          : operation === "grep" ? moriartyHierarchy.grep("browser", firstText(raw, ["pattern"]) ?? "")
-            : moriartyHierarchy.man(firstText(raw, ["address"]) ?? "browser")
-        return envelope(result.result, "hierarchical_discovery", `browser · ${operation}`)
+      if (operation === "man") {
+        const result = moriartyHierarchy.man(firstText(raw, ["address"]) ?? "browser")
+        return envelope(result.result, "moriarty_manual", "browser · man")
       }
-      return jsonError("UNKNOWN_METHOD", `Unknown browser operation ${operation}`, "Use browser.list(), browser.open(), browser.refresh(), browser.screenshot(), browser.close(), browser.click(), browser.move(), browser.scroll(), browser.drag(), browser.type(), browser.key(), browser.viewport(), browser.inspect(), browser.console(), browser.calibrate(), browser.diagnostics(), browser.query(), browser.grep() or browser.man().", "malformed_arguments")
+      return jsonError("UNKNOWN_METHOD", `Unknown browser operation ${operation}`, "Use browser.list(), browser.open(), browser.refresh(), browser.screenshot(), browser.close(), browser.click(), browser.move(), browser.scroll(), browser.drag(), browser.type(), browser.key(), browser.viewport(), browser.inspect(), browser.console(), browser.calibrate(), browser.diagnostics(), or browser.man().", "malformed_arguments")
     } catch (error) {
       return failureOf(error)
     }

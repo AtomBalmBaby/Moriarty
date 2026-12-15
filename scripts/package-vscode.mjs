@@ -45,6 +45,7 @@ const rootPackage = JSON.parse(fs.readFileSync(rootPackagePath, "utf8"))
 const base = `${rootPackage.name}-${rootPackage.version}`
 const vsceBin = path.join(root, "node_modules", "@vscode", "vsce", "vsce")
 
+execFileSync("npm", ["run", "hierarchy:gate"], { stdio: "inherit", cwd: root })
 execFileSync("npm", ["run", "clean"], { stdio: "inherit", cwd: root })
 execFileSync("npm", ["run", "build"], { stdio: "inherit", cwd: root })
 
@@ -86,6 +87,7 @@ const forbidden = [
 ]
 const forbiddenData = [
   { pattern: /^extension\/\.(twinny|moriarty)\//, label: "local project data directory" },
+  { pattern: /^extension\/\.ls-output\.txt$/, label: "temporary shell output artifact" },
   { pattern: /\.(sqlite3?|vscdb)$/i, label: "database file" },
   { pattern: /\/\.env$/i, label: "environment credential file" },
   { pattern: /(id_rsa|id_ed25519|\.pem)$/i, label: "private key material" },

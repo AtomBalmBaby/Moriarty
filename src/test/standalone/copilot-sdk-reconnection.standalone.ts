@@ -14,7 +14,8 @@ import { test } from "node:test"
 import { formatInferenceProgressStatus, liveOperationStatusFromInference } from "../../common/inference-progress"
 import { MoriartyProvider } from "../../common/types"
 import {
-  CopilotSdkInferenceProvider
+  CopilotSdkInferenceProvider,
+  copilotSdkToolConfig
 } from "../../extension/inference/adapters/copilot-sdk"
 import {
   isRecoverableSdkTransportFailure,
@@ -318,6 +319,25 @@ test("the operation widget shows reconnection status, attempt count and next tim
     "the time to the next attempt is shown"
   )
   assert.strictEqual(live.icon, "codicon-refresh")
+})
+
+test("Copilot SDK external Bash definition explicitly overrides the built-in Bash tool", () => 
+{
+  const bash = copilotSdkToolConfig({
+    name: "bash",
+    description: "Managed Bash",
+    parameters: { type: "object", properties: { expression: { type: "string" } } }
+  })
+  assert.strictEqual(bash.overridesBuiltInTool, true)
+  assert.strictEqual(bash.defer, "never")
+  assert.strictEqual(bash.exposure, "automatic")
+
+  const git = copilotSdkToolConfig({
+    name: "git",
+    description: "Git",
+    parameters: { type: "object", properties: {} }
+  })
+  assert.strictEqual(git.overridesBuiltInTool, undefined)
 })
 
 test("a Copilot transport failure is reported as a connection interruption, not a missing SDK", () => 

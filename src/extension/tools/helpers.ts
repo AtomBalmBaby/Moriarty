@@ -242,7 +242,7 @@ export const readOnlyGitArgs = (line: string): string[] | string =>
   if (!subcommand) return "git needs a subcommand, e.g. status or diff"
   if (!READ_ONLY_GIT.has(subcommand)) 
 {
-    return `git ${subcommand} is not allowed here; this tool only reads (${[...READ_ONLY_GIT].join(", ")}). Use run_command to change anything.`
+    return `git ${subcommand} is not allowed here; this tool only reads (${[...READ_ONLY_GIT].join(", ")}). Use bash for a managed shell mutation.`
   }
   if (rest.some((arg) => SHELL_OPERATOR.test(arg))) 
 {
@@ -267,21 +267,21 @@ export const readOnlyGitArgs = (line: string): string[] | string =>
     const action = rest[0]
     if (["add", "remove", "rm", "rename", "set-url", "set-head", "prune", "update"].includes(action)) 
 {
-      return `git remote ${action} changes repository configuration or remotes; use run_command only if no existing typed tool route is appropriate`
+      return `git remote ${action} changes repository configuration or remotes; use bash only if no existing typed tool route is appropriate`
     }
   }
   if (subcommand === "tag") 
 {
     if (rest.some((arg) => ["-a", "-f", "-d", "-s", "-u", "-m", "-F", "--annotate", "--sign", "--force", "--delete", "--message", "--cleanup", "--edit"].includes(arg) || arg.startsWith("--message=") || arg.startsWith("--cleanup="))) 
 {
-      return "git tag mutation options change tags; use run_command unless an existing typed Git route is added"
+      return "git tag mutation options change tags; use bash unless an existing typed Git route is added"
     }
   }
   if (subcommand === "config") 
 {
     if (rest.some((arg) => ["--add", "--unset", "--unset-all", "--rename-section", "--remove-section", "--replace-all"].includes(arg))) 
 {
-      return "git config mutation options change repository or global configuration; use run_command only for an operation not available through an existing typed tool"
+      return "git config mutation options change repository or global configuration; use bash only for an operation not available through an existing typed tool"
     }
   }
   if (subcommand === "stash" && rest[0] !== "list" && rest[0] !== "show" && rest.length > 0) 

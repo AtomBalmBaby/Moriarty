@@ -57,6 +57,7 @@ export class ManagedExecutionEngine implements ExecutionEngine
   private readonly config: ManagedCommandConfig
   private readonly settledExecutions = new Set<ExecutionId>()
   private readonly pollingBackoff = new Map<ExecutionId, PollingBackoffState>()
+  private readonly sessionPositions = new Map<string, number>()
   private readonly waiters = new Set<{
     ids: ReadonlySet<ExecutionId>
     condition: "one" | "any" | "all"
@@ -460,6 +461,18 @@ export class ManagedExecutionEngine implements ExecutionEngine
     return this.registry.read(executionId, cursor, limit)
   }
 
+seekOutput(executionId: ExecutionId, stream: "stdout" | "stderr" | "terminal", offset: number, origin: "SEEK_SET" | "SEEK_CUR" | "SEEK_END", readerId = "default"): number {
+  return this.registry.seek(executionId, stream, offset, origin, readerId)
+}
+
+tellOutput(executionId: ExecutionId, stream: "stdout" | "stderr" | "terminal", readerId = "default"): number {
+  return this.registry.tell(executionId, stream, readerId)
+}
+
+readOutputPosition(executionId: ExecutionId, stream: "stdout" | "stderr" | "terminal", byteLimit: number, readerId = "default") {
+  return this.registry.readPosition(executionId, stream, byteLimit, readerId)
+}
+
   async readOutputBytes(
     executionId: ExecutionId,
     cursor?: { stdout?: number; stderr?: number; terminal?: number },
@@ -470,23 +483,129 @@ export class ManagedExecutionEngine implements ExecutionEngine
     return this.registry.readBytes(executionId, cursor, byteLimit)
   }
 
+  async readSessionOutput(
+    sessionId: import("../../common/managed-command-contract").SessionId,
+    stream: "stdout" | "stderr" | "terminal" = "stdout",
+    byteLimit = 5000,
+    readerId = "default"
+  ): Promise<{ executionId: ExecutionId; state: EngineExecutionRecord["state"]; chunks: EngineOutputPage["chunks"]; nextCursor: string; capturedComplete: EngineOutputPage["capturedComplete"]; deliveredComplete: boolean }> {
+    const records = this.registryRecords().filter(record => record.sessionId === sessionId)
+    const chunks: OutputChunk[] = []
+    let capturedComplete: EngineOutputPage["capturedComplete"] = "complete"
+    let state: EngineExecutionRecord["state"] = records[0]?.state ?? "failed_to_start"
+    let deliveredComplete = true
+    const positionKey = `${sessionId}:${stream}:${readerId}`
+    let sessionPosition = this.sessionPositions.get(positionKey) ?? 0
+    let cumulative = 0
+    let remaining = byteLimit
+    for (const record of records) {
+      const recordSize = record.capturedBytes[stream]
+      const localPosition = Math.max(0, sessionPosition - cumulative)
+      const withinRecord = localPosition < recordSize
+      this.registry.seek(record.executionId, stream, localPosition, "SEEK_SET", `${sessionId}:${readerId}`)
+      const read = withinRecord
+        ? this.registry.readPosition(record.executionId, stream, Math.min(remaining, recordSize - localPosition), `${sessionId}:${readerId}`)
+        : this.registry.readPosition(record.executionId, stream, 0, `${sessionId}:${readerId}`)
+      if (read.bytesRead > 0) {
+        const chunk = {
+          executionId: record.executionId,
+          sessionId: record.sessionId,
+          stream,
+          sequence: 0,
+          byteOffset: read.position - read.bytesRead,
+          byteLength: read.bytesRead,
+          bytes: Buffer.from(read.text, "utf8"),
+          text: read.text,
+          receivedAt: new Date().toISOString()
+        }
+        chunks.push(chunk)
+      }
+      if (!read.deliveredComplete) deliveredComplete = false
+      if (record.state === "running") state = "running"
+      if (read.captureComplete !== "complete") capturedComplete = read.captureComplete
+      sessionPosition += read.bytesRead
+      remaining -= read.bytesRead
+      cumulative += recordSize
+      if (remaining <= 0) break
+    }
+    this.sessionPositions.set(positionKey, sessionPosition)
+    return {
+      executionId: records[0]?.executionId ?? ("" as ExecutionId),
+      state,
+      chunks,
+      nextCursor: "",
+      capturedComplete,
+      deliveredComplete
+    }
+  }
+
+  seekSessionOutput(sessionId: import("../../common/managed-command-contract").SessionId, stream: "stdout" | "stderr" | "terminal", offset: number, origin: "SEEK_SET" | "SEEK_CUR" | "SEEK_END", readerId = "default"): number {
+    const key = `${sessionId}:${stream}:${readerId}`
+    const records = this.registryRecords().filter(record => record.sessionId === sessionId)
+    const size = records.reduce((sum, record) => sum + record.capturedBytes[stream], 0)
+    if (!Number.isInteger(offset)) throw new Error("SEEK offset must be a signed integer byte offset")
+    const current = this.sessionPositions.get(key) ?? 0
+    const next = origin === "SEEK_SET" ? offset
+      : origin === "SEEK_CUR" ? current + offset
+      : size + offset
+    if (next < 0) throw new Error("SEEK position must not be negative")
+    this.sessionPositions.set(key, next)
+    return next
+  }
+
+  tellSessionOutput(sessionId: import("../../common/managed-command-contract").SessionId, stream: "stdout" | "stderr" | "terminal", readerId = "default"): number {
+    return this.sessionPositions.get(`${sessionId}:${stream}:${readerId}`) ?? 0
+  }
+
   async searchOutput(
     executionId: ExecutionId,
     query: string,
     mode: "literal" | "regex" = "literal",
     stream: "stdout" | "stderr" | "terminal" = "stdout",
-    cursor = 0,
     limit = 100
   ): Promise<{
     executionId: ExecutionId
     state: EngineExecutionRecord["state"]
     matches: Array<{ stream: "stdout" | "stderr" | "terminal"; byteOffset: number; byteLength: number; text: string; line?: number }>
-    nextCursor: number
     matchCount: number
+    deliveredComplete: boolean
+    hasMore: boolean
   }> 
 {
     await new Promise(resolve => setImmediate(resolve))
-    return this.registry.searchOutput(executionId, query, mode, stream, cursor, limit)
+    return this.registry.searchOutput(executionId, query, mode, stream, limit)
+  }
+
+  async searchSessionOutput(
+    sessionId: import("../../common/managed-command-contract").SessionId,
+    query: string,
+    mode: "literal" | "regex",
+    stream: "stdout" | "stderr" | "terminal",
+    limit: number
+  ): Promise<{ executionId: ExecutionId; state: EngineExecutionRecord["state"]; matches: Array<{ stream: "stdout" | "stderr" | "terminal"; byteOffset: number; byteLength: number; text: string; line?: number }>; matchCount: number; deliveredComplete: boolean; hasMore: boolean }> {
+    const records = this.registryRecords().filter(record => record.sessionId === sessionId)
+    const matches: Array<{ stream: "stdout" | "stderr" | "terminal"; byteOffset: number; byteLength: number; text: string; line?: number }> = []
+    let lineOffset = 0
+    for (const record of records) {
+      if (matches.length >= limit) break
+      const result = await this.registry.searchOutput(record.executionId, query, mode, stream, limit - matches.length)
+      matches.push(...result.matches.map((match) => ({ ...match, line: (match.line ?? 1) + lineOffset })))
+      const chunks = (this.registry as unknown as { chunks: Map<ExecutionId, Map<string, readonly { bytes: Uint8Array }[]>> }).chunks
+      const recordChunks = chunks.get(record.executionId)?.get(stream) ?? []
+      const recordBytes = recordChunks.reduce((sum, chunk) => sum + chunk.bytes.length, 0)
+      lineOffset += recordBytes ? (Buffer.concat(recordChunks.map((chunk) => Buffer.from(chunk.bytes))).toString("utf8").match(/\n/g)?.length ?? 0) + 1 : 0
+    }
+    const totalMatches = matches.length
+    const deliveredComplete = totalMatches <= limit
+    const hasMore = !deliveredComplete
+    return {
+      executionId: records[0]?.executionId ?? ("" as ExecutionId),
+      state: records.find(record => record.state === "running")?.state ?? records[0]?.state ?? "failed_to_start",
+      matches,
+      matchCount: matches.length,
+      deliveredComplete,
+      hasMore
+    }
   }
 
   async wait(request: ExecutionWaitRequest): Promise<ExecutionWaitResult> 

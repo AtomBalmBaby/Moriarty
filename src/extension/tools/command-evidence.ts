@@ -373,7 +373,7 @@ export class CommandCapture
   }
 
   /** What Stage 1 stores: typed arguments, the identities this call named, and bytes in arrival order. */
-  capturedResult(invocationId: string, toolName = "run_command"): CapturedResult 
+  capturedResult(invocationId: string, toolName = "bash"): CapturedResult 
 {
     const facts = this.facts()
     const buffers: Record<CommandStream, Buffer | undefined> = { stdout: undefined, stderr: undefined, terminal: undefined }

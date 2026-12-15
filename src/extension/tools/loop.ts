@@ -2027,7 +2027,16 @@ class ToolLoop
           const recorded = this._options.onToolResult?.(pending.call, result)
           if (recorded instanceof Promise)
           {
-            void recorded.catch(() => undefined)
+            try
+            {
+              const observationId = await recorded
+              if (typeof observationId === "string" && result.observationId === undefined)
+                result.observationId = observationId
+            }
+            catch
+            {
+              // Retain the existing result if observation recording fails.
+            }
           }
           else if (typeof recorded === "string" && result.observationId === undefined)
           {
