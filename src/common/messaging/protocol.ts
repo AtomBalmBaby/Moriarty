@@ -699,6 +699,12 @@ export interface ContextUsageStatus {
   systemTokens?: number
   conversationTokens?: number
   toolDefinitionsTokens?: number
+  /** The trigger compaction acts at as tokens inside the admission boundary, distinct from the configured figure. */
+  effectiveThresholdTokens?: number
+  /** Where compaction stops as tokens inside the admission boundary, distinct from the configured figure. */
+  effectiveTargetTokens?: number
+  /** Why the configured trigger and its stop were reconciled into the admission boundary, when they were. */
+  policyReconciliation?: string
 }
 
 export interface ClientEvents {

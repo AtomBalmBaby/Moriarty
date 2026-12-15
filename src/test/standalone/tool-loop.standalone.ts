@@ -227,7 +227,8 @@ test("old results are trimmed, oldest first, when the next request would not fit
       mode: "native",
       contextWindow: () => 4096,
       onTrim: (results) => trims.push(results),
-      onRequest: (_chars, _step, _mode, tokens) => estimates.push(tokens)
+      onRequest: (_chars, _step, _mode, tokens) => estimates.push(tokens),
+      ...evidenceRecording()
     }).chat(ask("Read them all."))
   )
   const plan = planContext(4096)
@@ -290,7 +291,7 @@ test("a fresh read stays readable when an older read must be trimmed to fit", as
   const root = workspace({ "a.ts": body, "b.ts": body })
   const { client, requests } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, "Done."])
   await collect(
-    withTools(client, workspaceTools(root), { mode: "native", contextWindow: () => 4096 }).chat({
+    withTools(client, workspaceTools(root), { mode: "native", contextWindow: () => 4096, ...evidenceRecording() }).chat({
       model: "m",
       messages: [...longHistory(2), { role: "user", content: "Read both." }]
     })
@@ -302,6 +303,23 @@ test("a fresh read stays readable when an older read must be trimmed to fit", as
     `the fresh read is shown or explicitly omitted:\n${fresh}`
   )
 })
+
+/**
+ * What production supplies for a recorded result: a hook that names the observation, and the boundary's answer
+ * that its content can still be recovered. Without both, the preservation contract keeps bodies rather than
+ * compacting them, so a test of compaction must supply what the production path supplies.
+ */
+const EVIDENCE_IDS = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"]
+
+const evidenceRecording = () =>
+{
+  let taken = 0
+  return {
+    onToolResult: async () => EVIDENCE_IDS[taken++ % EVIDENCE_IDS.length],
+    projectionFacts: (ids: readonly string[]) =>
+      new Map(ids.map((id) => [id, { validity: "current" as const, retrievable: true, storedRange: { fromLine: 1, toLine: 120 }, favourite: false }])),
+  }
+}
 
 test("a fresh read that cannot fit is left out with a notice, and running it again is refused rather than looping", async () => 
 {
@@ -319,13 +337,14 @@ test("a fresh read that cannot fit is left out with a notice, and running it aga
     withTools(client, workspaceTools(root), {
       mode: "native",
       contextWindow: () => 8192,
-      onBudget: (entry) => budgets.push(entry)
+      onBudget: (entry) => budgets.push(entry),
+      ...evidenceRecording()
     }).chat({
       // The conversation sits just under the window's limit: high enough that a fresh result cannot keep
       // MIN_FRESH_CHARS of itself, and low enough that the bounded notice naming it still fits beside it.
       // Both ends are measured against this window, not assumed.
       model: "m",
-      messages: [{ role: "user", content: "x".repeat(13_100) }, { role: "user", content: "Read it." }]
+      messages: [{ role: "user", content: "x".repeat(13_300) }, { role: "user", content: "Read it." }]
     })
   )
   assert.ok(requests.length <= 5, `the loop stops by itself, after ${requests.length} requests`)
@@ -394,8 +413,9 @@ test("a fresh read cut or omission leaves room and accurately reports it", async
     withTools(client, workspaceTools(root), {
       mode: "native",
       contextWindow: () => 4096,
-      onBudget: (entry) => budgets.push(entry)
-    }).chat({ model: "m", messages: [...longHistory(8), { role: "user", content: "Read it." }] })
+      onBudget: (entry) => budgets.push(entry),
+      ...evidenceRecording()
+    }).chat({ model: "m", messages: [...longHistory(6), { role: "user", content: "Read it." }] })
   )
   const fresh = requests[1].messages.filter((m) => m.role === "tool").map((m) => String(m.content)).pop() ?? ""
   assert.ok(
@@ -452,7 +472,8 @@ test("every inference request reports its capacity, budget and removals at each 
       withTools(client, workspaceTools(root), {
         mode: "native",
         contextWindow: () => window,
-        onContext: (entry) => diagnostics.push(entry)
+        onContext: (entry) => diagnostics.push(entry),
+        ...evidenceRecording()
       }).chat({ model: "m", messages: [...historyFilling(window, 0.2), { role: "user", content: "Read both." }] })
     )
     // A request admission refused is never dispatched, so it contributes no inference request; the admission
@@ -493,7 +514,8 @@ test("switching the model mid-task recalculates the capacity and keeps the task'
 {
         diagnostics.push(entry)
         if (entry.request === 1) window = 4096
-      }
+      },
+      ...evidenceRecording()
     }).chat({ model: "large", messages: [{ role: "user", content: "Read both." }] })
   )
   assert.deepStrictEqual(diagnostics.map((entry) => entry.capacity.tokens), [131_072, 4096, 4096])
@@ -1735,7 +1757,8 @@ test("what the user said mid-reply in text mode outlasts the result it followed 
       mode: "text",
       contextWindow: () => 4096,
       steering: () => waiting.splice(0),
-      onTrim: (n) => (trims += n)
+      onTrim: (n) => (trims += n),
+      ...evidenceRecording()
     }).chat(ask("Read them."))
   )
   assert.ok(trims > 0, "the first result was trimmed")
@@ -2112,6 +2135,8 @@ test("the model-visible copy carries the real observation id through loop, budge
         recorded = observation.id
         return observation.id
       },
+      projectionFacts: (ids: readonly string[]) =>
+        new Map(ids.map((id) => [id, { validity: "current" as const, retrievable: true, storedRange: { fromLine: 1, toLine: 120 }, favourite: false }])),
       onBudget: (entry) => budgets.push(entry),
       onToolStart: (start) => steps.start(start),
       onStep: (step) => steps.finish(step)
@@ -2261,7 +2286,7 @@ test("fit() trims exactly as it did before when no projector is supplied", async
     { calls: [read("3", "c.ts")] },
     "Done."
   ])
-  await collect(withTools(client, workspaceTools(root), { mode: "native", contextWindow: () => 4096 }).chat(ask("Read all three.")))
+  await collect(withTools(client, workspaceTools(root), { mode: "native", contextWindow: () => 4096, ...evidenceRecording() }).chat(ask("Read all three.")))
   const results = requests[requests.length - 1].messages.filter((message) => message.role === "tool").map((message) => String(message.content))
   assert.strictEqual(results.length, 3, "every call keeps its own result message")
   assert.ok(results.some((content) => content.includes("[The rest was trimmed to save context")), `the oldest result is trimmed as before:\n${results[0]}`)
@@ -2635,7 +2660,8 @@ test("manual /compact forces compaction through the shared machinery and is reco
       projectorSettings,
       project: (segments, settings, context) => project(segments, settings, context),
       forceCompaction: () => true,
-      contextDiagnostics: diagnostics
+      contextDiagnostics: diagnostics,
+      ...evidenceRecording()
     }).chat(ask("Read a.ts, then b.ts.")))
     const records = diagnostics.recentCompactions()
     assert.ok(records.length >= 1, `the forced compaction was recorded: ${JSON.stringify(records.map((record) => record.trigger))}`)
@@ -2664,7 +2690,8 @@ test("context-driven tool-result truncation records its own trigger under the se
       contextWindow: () => 4096,
       projectorSettings,
       project: (segments, settings, context) => project(segments, settings, context),
-      contextDiagnostics: diagnostics
+      contextDiagnostics: diagnostics,
+      ...evidenceRecording()
     }).chat(ask("Read a.ts, then b.ts.")))
     const records = diagnostics.recentCompactions()
     assert.ok(records.length >= 1, `the truncation-driven compaction was recorded: ${records.length}`)

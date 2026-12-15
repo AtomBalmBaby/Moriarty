@@ -1,6 +1,6 @@
 import type { ToolResultIntegrity } from "../../common/types"
 
-import { type GuidanceFacts,guidanceFor } from "./response-guidance"
+import { type GuidanceFacts, compactGuidanceFor, guidanceFor } from "./response-guidance"
 
 
 /**
@@ -65,6 +65,46 @@ export const DEFAULT_TRIGGER_SHARE = 0.8
 
 /** Where compaction stops when no strategy resolves a target. A percent of the context capacity itself. */
 export const TRIMMING_TARGET_SHARE = 0.65
+/** The configured trigger and stop as written, and the figures compaction can actually act on. */
+export interface PolicyReconciliation
+{
+  /** The configured trigger in tokens: a configured percent of the context capacity. */
+  thresholdTokens: number
+  /** The configured stop in tokens: the same kind of percent of the context capacity. */
+  targetTokens: number
+  /** The trigger compaction acts at: the configured percent applied to the admission boundary when the configured figure cannot be reached. */
+  effectiveThresholdTokens: number
+  /** Where compaction stops: reconciled together with the trigger, so their relationship survives. */
+  effectiveTargetTokens: number
+  /** Whether the configured trigger sat above the admission boundary and was reconciled into it. */
+  reconciled: boolean
+  /** What was reconciled, in the words the report carries. */
+  reason?: string
+}
+
+/**
+ * Reconciles a configured trigger and its stop **as a pair** into the room compaction can actually act in. The
+ * configured percents are kept as written; only their denominator is reconciled, because a trigger taken from the
+ * full capacity can sit above the admission boundary the reserved output, the reasoning allocation and the
+ * estimation margin leave, where no compaction can ever reach it. Reconciling the pair together is what keeps the
+ * trigger and its stop in their configured relationship: reconciling them independently could leave the stop above
+ * the trigger, which would defeat the hysteresis the operator asked for. The report names the reconciliation.
+ */
+export const reconcilePolicyPair = (window: number, admissionLimit: number, triggerPercent: number, targetPercent: number): PolicyReconciliation =>
+{
+  const configuredTrigger = Math.floor((window * triggerPercent) / 100)
+  const configuredTarget = Math.floor((window * targetPercent) / 100)
+  if (admissionLimit <= 0 || configuredTrigger <= admissionLimit)
+    return { thresholdTokens: configuredTrigger, targetTokens: configuredTarget, effectiveThresholdTokens: configuredTrigger, effectiveTargetTokens: configuredTarget, reconciled: false }
+  return {
+    thresholdTokens: configuredTrigger,
+    targetTokens: configuredTarget,
+    effectiveThresholdTokens: Math.max(0, Math.floor((admissionLimit * triggerPercent) / 100)),
+    effectiveTargetTokens: Math.max(0, Math.floor((admissionLimit * targetPercent) / 100)),
+    reconciled: true,
+    reason: `the configured trigger of ${configuredTrigger} tokens and its stop of ${configuredTarget} tokens sit above the ${admissionLimit}-token admission boundary the reserved output, reasoning and estimation margin leave, so compaction acts at ${Math.max(0, Math.floor((admissionLimit * triggerPercent) / 100))} and stops at ${Math.max(0, Math.floor((admissionLimit * targetPercent) / 100))}`
+  }
+}
 
 export type CapacitySource = "override" | "runtime" | "configured" | "listing" | "fallback" | "unspecified"
 
@@ -129,6 +169,12 @@ export interface ProjectionReport {
   targetAchieved?: boolean
   /** Why the requested target could not be reached, when it was not. */
   shortfallReason?: string
+  /** The trigger compaction actually acts at, reconciled into the admission boundary. */
+  effectiveThresholdTokens?: number
+  /** Where compaction actually stops, reconciled into the admission boundary. */
+  effectiveTargetTokens?: number
+  /** Bodies kept rather than compacted because their content cannot be recovered afterwards. */
+  preservedUnrecoverable?: number
   removedStale: number
   removedValid: number
   compactedFavourites: number
@@ -172,6 +218,14 @@ export interface ContextDiagnostics {
   }
   reason: string
   exhausted: boolean
+  /** Bodies kept whole rather than compacted because the hard-capacity path cannot recover their content. */
+  preservedUnrecoverable?: number
+  /** The trigger compaction acts at, inside the admission boundary, once reconciliation moved it there. */
+  effectiveThresholdTokens?: number
+  /** Where compaction stops inside the admission boundary, once reconciliation moved it there. */
+  effectiveTargetTokens?: number
+  /** Why the configured trigger and its stop were reconciled into the admission boundary, when they were. */
+  policyReconciliation?: string
   /** Tokens the request reserves for the model's thinking, held apart from the answer's reserve. */
   reasoningTokens: number
   /** The answer's own maximum as configuration asked for it, held apart from the reasoning allocation. */
@@ -221,6 +275,12 @@ export interface ContextPlan {
   outputCapped: boolean
   /** The policy trigger pruning begins at: a configured percent of the model's context capacity. Kept apart from the admission boundary so neither is read as the other. */
   threshold: number
+  /** The configured trigger reconciled into the admission boundary: the tokens compaction actually acts at. */
+  effectiveThresholdTokens: number
+  /** The configured target reconciled into the admission boundary: where compaction actually stops. */
+  effectiveTargetTokens: number
+  /** When a configured figure sat above the admission boundary and was reconciled into it, naming both figures. */
+  policyReconciliation?: string
   /** The reply's room as its own fact, with the setting that asked for it. */
   reservation: OutputReservation
   /** When nothing can be planned: names which part is the reservation instead of reporting a negative budget. */
@@ -280,6 +340,8 @@ export const planContext = (
       admissionLimit: 0,
       threshold: 0,
       target: 0,
+      effectiveThresholdTokens: 0,
+      effectiveTargetTokens: 0,
       resultChars: 0,
       notesChars: 0,
       configuredOutputTokens: configured,
@@ -310,6 +372,17 @@ export const planContext = (
     : Math.min(Math.floor(window * OUTPUT_RESERVE_SHARE), besideRoom)
   const effective = Math.min(wanted, reserveCeiling)
   const limit = window - margin - reservedThinking - effective
+  // The configured trigger and target are percents of the capacity as written, and both are also reconciled into
+  // the admission boundary: a figure taken from the full capacity can sit above the room the reservations and the
+  // estimation margin leave, where no compaction can ever reach it.
+  const triggerPercent = policy.thresholdPercent ?? DEFAULT_TRIGGER_SHARE * 100
+  const targetPolicyPercent = policy.targetPercent ?? TRIMMING_TARGET_SHARE * 100
+  const thresholdConfigured = Math.floor((window * triggerPercent) / 100)
+  const targetConfigured = Math.floor((window * targetPolicyPercent) / 100)
+  const reconciliation = reconcilePolicyPair(window, limit, triggerPercent, targetPolicyPercent)
+  const effectiveThresholdTokens = reconciliation.effectiveThresholdTokens
+  const effectiveTargetTokens = reconciliation.effectiveTargetTokens
+  const policyReconciliation = reconciliation.reason
   return {
     window,
     reasoningTokens: reservedThinking,
@@ -321,8 +394,12 @@ export const planContext = (
     admissionLimit: limit,
     // The trigger and the target are the configured percents of the model's context
     // capacity itself, never of this reduced budget.
-    threshold: Math.floor((window * (policy.thresholdPercent ?? DEFAULT_TRIGGER_SHARE * 100)) / 100),
-    target: Math.floor((window * (policy.targetPercent ?? TRIMMING_TARGET_SHARE * 100)) / 100),
+    threshold: thresholdConfigured,
+    target: targetConfigured,
+    // The figures compaction actually acts on, reconciled into the admission boundary.
+    effectiveThresholdTokens,
+    effectiveTargetTokens,
+    ...(policyReconciliation === undefined ? {} : { policyReconciliation }),
     resultChars: clamp(Math.floor(window * charsPerToken * 0.2), 2000, ceiling),
     notesChars: clamp(Math.floor(window * charsPerToken * 0.08), 1200, 6000),
     configuredOutputTokens: configured,
@@ -373,33 +450,33 @@ export const cutToLine = (text: string, max: number): string =>
 }
 
 /** What a cut result spends saying what was left out, counted before the cut so the reclamation is what the caller planned. */
-export const cutNoticeTail = (omittedChars: number, facts?: GuidanceFacts): string =>
-  `\n… cut to fit the model's context (${omittedChars} more characters)${facts === undefined ? "; ask for less at a time" : `; ${guidanceFor(facts)}`}`
+export const cutNoticeTail = (omittedChars: number, facts?: GuidanceFacts, guidanceChars?: number): string =>
+  `\n… cut to fit the model's context (${omittedChars} more characters)${facts === undefined ? "; ask for less at a time" : `; ${guidanceChars === undefined ? guidanceFor(facts) : compactGuidanceFor(facts, guidanceChars)}`}`
 
 /** One result held to its share of the context, saying what was left out. */
-export const fitResult = (output: string, maxChars: number, facts?: GuidanceFacts): string =>
+export const fitResult = (output: string, maxChars: number, facts?: GuidanceFacts, guidanceChars?: number): string =>
   output.length <= maxChars
     ? output
-    : `${cutToLine(output, maxChars)}${cutNoticeTail(output.length - maxChars, facts)}`
+    : `${cutToLine(output, maxChars)}${cutNoticeTail(output.length - maxChars, facts, guidanceChars)}`
 
 /**
  * Cuts a result so the whole delivered message fits `totalChars`, counting the notice that says what was left out.
  * Budgeting the body alone lets the notice spend the reclamation the cut was meant to win. Returns `undefined`
  * when the notice alone cannot fit, which is the caller's signal to leave the result out instead of cutting it.
  */
-export const fitResultDelivered = (output: string, totalChars: number, facts?: GuidanceFacts): string | undefined =>
+export const fitResultDelivered = (output: string, totalChars: number, facts?: GuidanceFacts, guidanceChars?: number): string | undefined =>
 {
   if (output.length <= totalChars) return output
   // The notice is sized by what was left out, so the body is found against the notice it will carry.
-  let body = totalChars - cutNoticeTail(output.length - totalChars, facts).length
+  let body = totalChars - cutNoticeTail(output.length - totalChars, facts, guidanceChars).length
   for (let attempt = 0; attempt < 3 && body > 0; attempt++)
   {
-    const next = totalChars - cutNoticeTail(output.length - body, facts).length
+    const next = totalChars - cutNoticeTail(output.length - body, facts, guidanceChars).length
     if (next === body) break
     body = next
   }
   if (body <= 0) return undefined
-  return `${cutToLine(output, body)}${cutNoticeTail(output.length - body, facts)}`
+  return `${cutToLine(output, body)}${cutNoticeTail(output.length - body, facts, guidanceChars)}`
 }
 
 const RESULT_INTEGRITY_PREFIX = "[result_integrity]"
@@ -540,11 +617,12 @@ export const fitFileResult = (
   return { output: withResultIntegrity(kept, next), integrity: next }
 }
 
-/** What stands in for a result trimmed out of the conversation: its first line, so the model knows what it was. */
-export const trimmedResult = (output: string, facts?: GuidanceFacts): string => 
+/** What stands in for a result trimmed out of the conversation: its first line, so the model knows what it was.
+ * `guidanceChars` bounds the guidance so the notice cannot spend the context the trim was meant to win. */
+export const trimmedResult = (output: string, facts?: GuidanceFacts, guidanceChars?: number): string =>
 {
   const first = output.split("\n")[0].slice(0, 160)
-  return `${first}\n[The rest was trimmed to save context. ${facts === undefined ? "Run the tool again if you need it." : guidanceFor(facts)}]`
+  return `${first}\n[The rest was trimmed to save context. ${facts === undefined ? "Run the tool again if you need it." : guidanceChars === undefined ? guidanceFor(facts) : compactGuidanceFor(facts, guidanceChars)}]`
 }
 
 /** The prompt size of a conversation's latest model request: the server's count once it reports one, otherwise Moriarty's estimate. */
@@ -562,6 +640,12 @@ export interface ContextUsage {
   utilizationPercent?: number
   /** The admission boundary as tokens: the capacity left after the configured reservations. It decides whether a request proceeds. */
   admissionLimitTokens?: number
+  /** The trigger compaction acts at as tokens inside the admission boundary, distinct from the configured figure. */
+  effectiveThresholdTokens?: number
+  /** Where compaction stops as tokens inside the admission boundary, distinct from the configured figure. */
+  effectiveTargetTokens?: number
+  /** Why the configured trigger and its stop were reconciled into the admission boundary, when they were. */
+  policyReconciliation?: string
   reason?: string
   pruningEnabled?: boolean
   projectionReason?: string
@@ -604,6 +688,9 @@ export const usageForDisplay = (entry: ContextDiagnostics): ContextUsage => ({
   projectedThreshold: entry.projection?.projectedThreshold ?? entry.threshold,
   utilizationPercent: entry.utilizationPercent,
   admissionLimitTokens: entry.admissionLimitTokens ?? 0,
+  effectiveThresholdTokens: entry.projection?.effectiveThresholdTokens ?? entry.effectiveThresholdTokens,
+  effectiveTargetTokens: entry.projection?.effectiveTargetTokens ?? entry.effectiveTargetTokens,
+  policyReconciliation: entry.policyReconciliation,
   reason: entry.reason,
   pruningEnabled: entry.projection?.enabled ?? false,
   projectionReason: entry.projection?.reason,

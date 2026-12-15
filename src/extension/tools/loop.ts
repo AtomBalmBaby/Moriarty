@@ -818,7 +818,7 @@ export interface ResultBudget {
   serialized?: number
   /** What the conversation holds for it once the context was budgeted. */
   budgeted: number
-  reason: "kept whole" | "per-result cap" | "older result trimmed" | "cut to remaining room" | "omitted: no room" | "replaced by an evidence reference"
+  reason: "kept whole" | "per-result cap" | "older result trimmed" | "cut to remaining room" | "omitted: no room" | "replaced by an evidence reference" | "kept: evidence not recoverable"
   /** Non-negative tokens left under the window's limit when the request was budgeted; over-budget usage is reported separately. */
   remainingTokens?: number
   /** Whether the result's text is in the next request, rather than a notice in its place. */
@@ -2349,11 +2349,17 @@ class ToolLoop
     const before = new Map<ResultSlot, number>(this._results.map((slot) => [slot, sizeOf(slot)]))
     const changed = new Map<ResultSlot, ResultBudget["reason"]>()
     // What the boundary and the store decided for each result this request carries, read at planning time.
-    const facts = projectorSettings !== undefined && this._options.projectionFacts !== undefined
-      ? await this.projectionFacts()
-      : undefined
+    // Recoverability is a store fact, so it is asked for whenever the boundary can answer it: whether compaction
+    // is enabled must not decide whether evidence may be destroyed, or the hard-capacity path would destroy
+    // bodies it has never proved anyone can recover.
+    const facts = this._options.projectionFacts !== undefined ? await this.projectionFacts() : undefined
     this.plannedFacts = facts
-    const forcedSettings = forced && projectorSettings ? { ...projectorSettings, thresholdPercent: 0, hysteresisPoints: 0 } : projectorSettings
+    // A forced compaction crosses the trigger at once, but it reclaims to the room the plan actually holds:
+    // the admission limit. Zeroing the trigger alone left the strategy's own target at zero, which no
+    // "stop at target" phase can satisfy, so every prunable body was compacted in one operation.
+    const forcedSettings = forced && projectorSettings
+      ? { ...projectorSettings, thresholdPercent: 0, hysteresisPoints: 0, forcedTargetTokens: plan.admissionLimit }
+      : projectorSettings
     const projection = this._options.project !== undefined && forcedSettings !== undefined
       ? this._options.project(this.projectSegments(facts), forcedSettings, { plan, estimator: this._estimator, overheadChars: extraChars, registeredTools: this._options.registeredTools })
       : undefined
@@ -2365,8 +2371,12 @@ class ToolLoop
     // Admission is a capacity question, so the hard admission boundary decides it whatever the projector decided.
     // The trigger is policy: staying above it never refuses a request that fits the admission limit.
     const fitAgainst = plan.admissionLimit
+    // Bodies the hard-capacity path cannot recover afterwards: kept whole, counted, and reported as the cost.
+    let preservedUnrecoverable = 0
     if (!plan.refused && estimate() > fitAgainst) 
 {
+      // The hard-capacity path obeys the same evidence contract as ordinary compaction: a body whose content
+      // cannot be recovered afterwards is kept whole, and the cost is reported rather than paid by losing it.
       const passes: Array<(slot: ResultSlot) => boolean> = [(slot) => slot.step < newest - 1, (slot) => slot.step < newest]
       let trimmed = 0
       for (const eligible of passes) 
@@ -2374,8 +2384,15 @@ class ToolLoop
         for (const slot of this._results) 
 {
           if (slot.trimmed || !eligible(slot)) continue
-          if (estimate() <= plan.target) break
-          this.trim(slot)
+          // Trimming stops at the target compaction can actually reach: the configured target may sit above the
+          // admission boundary, where stopping there would leave the request outside it and force the newest
+          // evidence to be cut instead of compacted.
+          if (estimate() <= plan.effectiveTargetTokens) break
+          if (this.trim(slot) === "kept: evidence not recoverable") 
+{
+            preservedUnrecoverable++
+            continue
+          }
           changed.set(slot, "older result trimmed")
           trimmed++
         }
@@ -2394,7 +2411,13 @@ class ToolLoop
         if (slot.trimmed || slot.step !== newest) continue
         const over = estimate() - plan.admissionLimit
         if (over <= 0) break
-        changed.set(slot, this.cut(slot, over * this._estimator.charsPerToken))
+        const fate = this.cut(slot, over * this._estimator.charsPerToken)
+        if (fate === "kept: evidence not recoverable") 
+{
+          preservedUnrecoverable++
+          continue
+        }
+        changed.set(slot, fate)
       }
     }
     for (const slot of this._results) 
@@ -2440,6 +2463,10 @@ class ToolLoop
       plan.threshold > plan.admissionLimit && !plan.refused
         ? `the configured trigger of ${plan.threshold} tokens sits above the ${plan.admissionLimit}-token admission boundary the configured margin and reservations leave; requests above the boundary are trimmed or held before the trigger acts`
         : undefined,
+      plan.policyReconciliation,
+      preservedUnrecoverable
+        ? `${preservedUnrecoverable} result(s) kept whole because their content cannot be recovered afterwards; the request stays outside the ${plan.admissionLimit}-token admission boundary rather than losing that evidence`
+        : undefined,
       exhausted ? "still over budget after trimming" : undefined
     ].filter((reason): reason is string => reason !== undefined)
     // One normal context record per inference request. Forced compactions (provider exhaustion, context-driven
@@ -2473,7 +2500,11 @@ class ToolLoop
         enabled: projectorSettings?.enabled ?? false,
         thresholdPercent: projectorSettings?.thresholdPercent ?? 0,
         projectedThreshold: projection.threshold,
+        // What compaction actually acts on and stops at, inside the admission boundary.
+        effectiveThresholdTokens: projection.effectiveThresholdTokens,
+        effectiveTargetTokens: projection.effectiveTargetTokens,
         targetTokens: projection.targetTokens,
+        preservedUnrecoverable: projection.preservedUnrecoverable,
         removedStale: projection.removedStale,
         removedValid: projection.removedValid,
         compactedFavourites: projection.compactedFavourites,
@@ -2488,6 +2519,10 @@ class ToolLoop
       removed: { olderResults, freshResults },
       reason: reasons.length ? reasons.join("; ") : "none",
       exhausted,
+      preservedUnrecoverable,
+      effectiveThresholdTokens: plan.effectiveThresholdTokens,
+      effectiveTargetTokens: plan.effectiveTargetTokens,
+      ...(plan.policyReconciliation === undefined ? {} : { policyReconciliation: plan.policyReconciliation }),
       configuredOutputTokens: plan.configuredOutputTokens,
       effectiveOutputTokens: plan.effectiveOutputTokens,
       outputCapped: plan.outputCapped,
@@ -2666,10 +2701,15 @@ class ToolLoop
     if (kept !== -1) this._turn[kept] = message
   }
 
-  private trim(slot: ResultSlot) 
+  /** Trims an older result, or keeps it whole when its content cannot be recovered afterwards. */
+  private trim(slot: ResultSlot): ResultBudget["reason"] 
 {
     const parts = this.split(slot)
-    if (!parts) return
+    if (!parts) return "kept whole"
+    // The hard-capacity path obeys the same contract as ordinary compaction: a body whose content cannot be
+    // recovered afterwards is not replaced by a notice naming no identity the store can answer, because that
+    // destroys the evidence for good. Keeping it and reporting the capacity cost is the truthful alternative.
+    if (!this.recoverableOf(slot)) return "kept: evidence not recoverable"
     slot.integrity = {
       ...(slot.integrity ?? { status: "complete" }),
       status: slot.integrity?.status === "omitted" ? "omitted" : "partial",
@@ -2679,7 +2719,8 @@ class ToolLoop
         omittedChars: parts.output.length
       }
     }
-    this.rewrite(slot, trimmedResult(parts.output, this.guidanceFacts(slot, "executed", "retrieve")))
+    this.rewrite(slot, trimmedResult(parts.output, this.guidanceFacts(slot, "executed", "retrieve"), NOTICE_GUIDANCE_CHARS))
+    return "older result trimmed"
   }
 
   /**
@@ -2694,14 +2735,14 @@ class ToolLoop
     if (!parts) return "kept whole"
     // A short result costs little, and is often a notice the model needs, such as a refused repeat.
     if (parts.output.length <= MIN_FRESH_CHARS) return "kept whole"
+    if (!this.recoverableOf(slot)) return "kept: evidence not recoverable"
     const facts = this.guidanceFacts(slot, "executed", "retrieve")
     // What this result must cost once delivered, for the reclamation to be what was asked for.
     const target = this.sizeOf(slot) - Math.ceil(excess)
     let room = parts.output.length - Math.ceil(excess)
     for (let attempt = 0; attempt < 4; attempt++)
     {
-      if (room < MIN_FRESH_CHARS) return this.leaveOut(slot, parts.output.length)
-      const delivered = fitResultDelivered(parts.output, room, facts)
+      const delivered = fitResultDelivered(parts.output, room, facts, NOTICE_GUIDANCE_CHARS)
       if (delivered === undefined) return this.leaveOut(slot, parts.output.length)
       slot.integrity = {
         ...(slot.integrity ?? { status: "complete" }),
@@ -2722,7 +2763,8 @@ class ToolLoop
 
   /** Leaves a result out with a bounded notice naming what was lost and how to get it back. */
   private leaveOut(slot: ResultSlot, chars: number): ResultBudget["reason"]
-  {
+{
+    if (!this.recoverableOf(slot)) return "kept: evidence not recoverable"
     slot.integrity = {
       ...(slot.integrity ?? { status: "complete" }),
       status: "omitted",
@@ -2743,6 +2785,17 @@ class ToolLoop
   /** The facts the boundary and the store gave for the results this request planned, kept so a notice can say what is actually held. */
   private plannedFacts?: Map<string, EvidenceProjectionFacts>
 
+  /**
+   * Whether this result's content can still be recovered after it is compacted, judged exactly as the projector
+   * judges it: an observation the store can answer, or a derived record that is one. Unknown is not read as yes,
+   * so an unproven identity is never recovered by a notice that claims retrieval.
+   */
+  private recoverableOf(slot: ResultSlot): boolean 
+{
+    if (slot.observationId === undefined || slot.observationId === "") return false
+    const known = this.plannedFacts?.get(slot.observationId)
+    return known?.retrievable === true || known?.derivedRecordId !== undefined
+}
   /** The facts a message may state for one result: only what this reply has, never what it assumes. */
   private guidanceFacts(slot: ResultSlot, execution: GuidanceExecution, action: GuidanceAction): GuidanceFacts | undefined 
 {
@@ -2750,6 +2803,8 @@ class ToolLoop
     if (tools === undefined) return undefined
     const known = slot.observationId === undefined || slot.observationId === "" ? undefined : this.plannedFacts?.get(slot.observationId)
     const runs = known?.storedRange !== undefined ? [known.storedRange] : known?.consolidatedCoverage ?? []
+    // Whether recovery is possible is proved by the store's own answer, never assumed (Rule 6).
+    const proven = known?.retrievable === true || known?.derivedRecordId !== undefined
     return {
       trigger: "the result is not carried in this request",
       execution,
@@ -2758,7 +2813,9 @@ class ToolLoop
       ...(runs.length === 0 ? {} : { coverage: { runs, gaps: [] } }),
       freshness: known?.validity === "superseded" ? "historical" : known?.validity ?? "unknown",
       registeredTools: tools,
-      action: known?.retrievable && tools.includes(QUERY_EVIDENCE_TOOL_NAME) && runs.length > 0 ? "retrieve" : action
+      // Retrieval is named only when recovery is proved; an unproven result is sent to a fresh read instead,
+      // because claiming retrieval for content the store cannot serve is what Rule 6 forbids.
+      action: proven ? action : action === "retrieve" ? "acquire" : action
     }
   }
   /** What a result that is not carried in this request gets said about it: only what the store and the reply actually have. */

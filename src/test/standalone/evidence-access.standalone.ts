@@ -698,8 +698,10 @@ test("boundary facts feed projector decisions", async () =>
     const notRetained = await factsOf(nothing.observationId)
     assert.equal(notRetained?.retrievable, false, "content nothing was retained for is not advertised as retrievable")
     const unretained = project([segmentOf(notRetained)], settings, { plan: planContext(100_000), estimator: new TokenEstimator(), overheadChars: 0 })
-    assert.equal(unretained.references[0]?.retrieve, undefined, "so the reference advertises no retrieval (Rule 6)")
-    assert.equal(unretained.segments[0]?.decision, "compact_reference")
+    assert.equal(unretained.references.length, 0, "no reference stands in place of content the store cannot answer for (Rule 6)")
+    assert.equal(unretained.segments[0]?.decision, "kept", "the body stays inside its own message rather than being destroyed")
+    assert.equal(unretained.segments[0]?.reason, "evidence_not_recoverable", "and the projection names why it was kept")
+    assert.equal(unretained.preservedUnrecoverable, 1, "the preserved body is counted")
 
     const unknown = project([segmentOf(await factsOf("nothing-here"))], settings, { plan: planContext(100_000), estimator: new TokenEstimator(), overheadChars: 0 })
     assert.equal(unknown.segments[0]?.validity, undefined, "a fact the service did not answer for stays unknown")
