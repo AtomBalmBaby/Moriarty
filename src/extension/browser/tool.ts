@@ -206,7 +206,7 @@ const dispatchInput = async (adapter: NativeBrowserAdapter, operation: string, a
 const registerBrowserHierarchy = (adapter: NativeBrowserAdapter, approve?: (detail: string) => Promise<boolean>): void => {
   const vocabulary = moriartyHierarchy
   registerUniversalParameterVocabulary(vocabulary)
-  vocabulary.registerParameter({ name: "url", type: "string", description: "A URL to open in a native integrated browser tab.", constraints: "An absolute http(s), file or data URL." })
+  vocabulary.registerParameter({ name: "url", type: "string", description: "A URL or URI used to identify a browser destination or Git remote." })
   vocabulary.registerParameter({ name: "tabId", type: "string", description: "A Moriarty-issued browser tab id (bt-n) from browser.list()." })
   vocabulary.registerParameter({ name: "pageId", type: "string", description: "An explicit native LM-tool page id, used only when tab identity cannot be established by handle." })
   vocabulary.registerParameter({ name: "waitMs", type: "integer", description: "Milliseconds to wait after a refresh for the page to settle.", constraints: "A non-negative integer; bounded by the host's own limit." })

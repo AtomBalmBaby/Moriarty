@@ -93,7 +93,7 @@ const registerGitHierarchy = (service: ReturnType<typeof createHierarchicalGitEx
   vocabulary.registerParameter({ name: "operationId", type: "string", description: "The identifier returned when a commit or transaction was prepared." })
   vocabulary.registerParameter({ name: "action", type: "string", description: "A practical sub-operation: list/create/switch/rename/delete for branch and remote/tag/worktree variants; list/push/pop/apply/drop/clear for stash; continue/abort/skip for rebase or continuation lifecycles." })
   vocabulary.registerParameter({ name: "newName", type: "string", description: "The target name for branch rename." })
-  vocabulary.registerParameter({ name: "url", type: "string", description: "The URL for remote add or set-url." })
+  vocabulary.registerParameter({ name: "url", type: "string", description: "A URL or URI used to identify a browser destination or Git remote." })
   vocabulary.registerParameter({ name: "upstream", type: "string", description: "The upstream branch or commit for rebase." })
   vocabulary.registerParameter({ name: "repository", type: "string", description: "An optional repository name or path." })
   vocabulary.registerParameter({ name: "message", type: "string", description: "The commit message text." })
