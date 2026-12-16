@@ -152,6 +152,8 @@ export interface ProjectionResult {
   effectiveTargetTokens: number
   /** Bodies kept rather than compacted because their content cannot be recovered afterwards. */
   preservedUnrecoverable: number
+  /** Whether the request crossed the trigger this projection acted on, so a decision that reclaimed nothing stays distinguishable from one that never ran. */
+  crossed: boolean
   /** When a configured figure sat above the admission boundary and was reconciled into it, naming both figures. */
   policyReconciliation?: string
 }
@@ -403,6 +405,7 @@ export const project = (
     effectiveThresholdTokens,
     effectiveTargetTokens,
     preservedUnrecoverable,
+    crossed: crossing,
     ...(policyReconciliation === undefined ? {} : { policyReconciliation }),
     references,
     problems,

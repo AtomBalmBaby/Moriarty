@@ -524,6 +524,8 @@ export interface ToolLoopOptions {
   deliverToolImages?: boolean
   /** Wait before re-sending a provider call that failed; tests shorten it. */
   providerRetryDelayMs?: number
+  /** Reports a request the admission boundary refused, so the host can classify the operation as the boundary it reached rather than as a completed turn. */
+  onContextRefusal?(detail: string): void
   /** Forces an existing context projection to compact immediately, for `/compact` or exhaustion recovery. */
   forceCompaction?(): boolean
   /**
@@ -1151,6 +1153,9 @@ class ToolLoop
       if (admissionLimit)
       {
         yield this.show(admissionLimit)
+        // A request the boundary will not admit is not a completed turn: the host is told, so it can classify the
+        // operation as the boundary it actually reached rather than as a success.
+        this._options.onContextRefusal?.(admissionLimit)
         return
       }
       if (outer?.aborted)
@@ -2588,10 +2593,15 @@ class ToolLoop
       outputCapped: plan.outputCapped,
       outputAllowanceExplicit: plan.reservation.explicit === true
     })
-    // A compaction actually happened when the projection replaced bodies or the hard-capacity path removed some.
+    // A compaction ran when the machinery acted, or when it decided above the trigger and reclaimed nothing. Recording
+    // only what was reclaimed hides the fact an operator most needs: a compaction that reclaimed nothing is why the
+    // request stayed at the boundary, and its shortfall is the only honest account of that.
     const projectionCounts = projection === undefined ? 0 : projection.removedStale + projection.removedValid + projection.compactedFavourites
     const removedBodies = olderResults.results + freshResults.results
-    if (this._options.contextDiagnostics !== undefined && (projectionCounts > 0 || (projection !== undefined && projection.references.length > 0) || removedBodies > 0))
+    const compactionRan =
+      removedBodies > 0 ||
+      (projection !== undefined && (projectionCounts > 0 || projection.references.length > 0 || projection.crossed || forced))
+    if (this._options.contextDiagnostics !== undefined && compactionRan)
     {
       this._options.contextDiagnostics.recordCompaction({
         strategy: projectorSettings?.strategy ?? "not-configured",

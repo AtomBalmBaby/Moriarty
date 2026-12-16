@@ -1478,7 +1478,9 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     {
       this._forceContextCompaction = true
       this._conversation = flattenToolHistory(messages)
-      const response = "Context compacted locally. Active intent, TODO state, evidence and operation continuity were preserved; the next inference request will use the rebuilt context."
+      // Nothing has been reclaimed at this point: the compaction is armed for the next planning boundary and is
+      // recorded there. Claiming a compaction that has not happened reports a reclamation the host never made.
+      const response = "Context compaction is armed for the next request. It runs at the next context-planning boundary, reclaims what it can, and is recorded there with what it reclaimed and why it could not reach the target. Active intent, TODO state, evidence and operation continuity are preserved."
       this._bridge.emit(EVENT_NAME.moriartyAddMessage, { role: ASSISTANT, content: response })
       return response
     }
@@ -3883,6 +3885,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
         this._forceContextCompaction = false
         return forced
       },
+      onContextRefusal: (detail) => this._lifecycle.refuse(`context admission refused: ${detail}`),
       contextDiagnostics: contextDiagnosticsSink,
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
       estimationMarginPercent: this.estimationMarginPercent(),
@@ -4279,6 +4282,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
         this._forceContextCompaction = false
         return forced
       },
+      onContextRefusal: (detail) => this._lifecycle.refuse(`context admission refused: ${detail}`),
       contextDiagnostics: contextDiagnosticsSinkTools,
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
       estimationMarginPercent: this.estimationMarginPercent(),
