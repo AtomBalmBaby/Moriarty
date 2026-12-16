@@ -345,13 +345,15 @@
   {
     "name": "bash",
     "description": "Execute and inspect managed Bash sessions and retained output through one hierarchical invocation.",
-    "guidance": "Send one hierarchical invocation in the expression field. The first command is bash.run(\"ls -l\"). Dependent commands run sequentially within a persistent shell session: bash.run(\"ls -1 test-results\", sessionId=\"sess-1\"). Search the returned execution with bash.execution(\"execution-id\").output.grep(\"moriarty\"). grep returns a JSON array of complete matching lines and has no cursor or pagination.",
+    "guidance": "Send one hierarchical invocation in the expression field. bash.sessions() discovers or creates persistent sessions; bash(sessId).run(\"command\") selects a session, and bash.run() uses the default session. bash.run() returns only the execution identifier and exit code or running status; output is observed on demand. Use bash.exec(\"exec-id\").stdout, stderr or output for independent retained streams. grep returns a JSON array of complete matching lines and has no cursor or pagination.",
     "usage": "The provider-facing Bash tool accepts only expression. Navigation uses signed byte offsets and SEEK_SET, SEEK_CUR or SEEK_END. tell() returns the current position and read() advances it. grep searches the entire addressed execution or session independently of reader position and returns complete matching lines.",
     "examples": [
-      "bash.run(\"ls -l\")",
-      "bash.run(\"ls -1 test-results\", sessionId=\"sess-1\")",
-      "bash.execution(\"execution-id\").output.grep(\"moriarty\")",
-      "bash.execution(\"execution-id\").output.grep(regex=\"error.*\")"
+      "bash.sessions()",
+      "bash(sessId).run(\"ls -l\")",
+      "bash(sessId).close()",
+      "bash.exec(\"exec-id\").stdout.read(5000)",
+      "bash.exec(\"exec-id\").stderr.grep(regex=\"error.*\")",
+      "bash.exec(\"exec-id\").output.grep(\"moriarty\")"
     ],
     "parameters": [
       {

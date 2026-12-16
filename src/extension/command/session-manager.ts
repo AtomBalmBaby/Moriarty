@@ -76,7 +76,7 @@ export class ManagedSessionManager
 {
       throw new Error("Managed shell session limit reached")
     }
-    const id = `session-${cryptoRandomId()}` as SessionId
+    const id = `sess-${cryptoRandomId()}` as SessionId
     const now = new Date().toISOString()
     const cwd = spec.cwd ?? spec.scope.workspaceRoots[0] ?? os.tmpdir()
     const record: ShellSessionRecord = {

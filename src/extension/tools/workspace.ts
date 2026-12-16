@@ -31,7 +31,8 @@ import { evidenceTools } from "./evidence"
 import { getContentHashAlgorithm } from "./fingerprint"
 import { indexChangeNote } from "./helpers"
 import { FolderInstructions, folderInstructionsNote, InstructionFile, readRootInstructions } from "./instructions"
-import { contentHash, ContentSource, EditReconciliation, LINE_EDIT_OPERATIONS, LineEditError, LineEditFailure, lineEditFailure, LineEditFailureCode, LineEditRequest, MutationVerification, normalizeEditLinesArguments, RefreshedRange, RequestedEditVerification } from "./line-edit"
+import { clip, linesOf, MAX_FILE_BYTES, MAX_GREP_FILE_BYTES, MAX_LINE_CHARS, plural, type SourceRead, type WalkBounds, type WalkCoverage, ToolInputError, WorkspaceView } from "./view"
+import { sparseMutationSuccess, sparseMutationFailure } from "./mutation-result"
 import { coerceArguments, JsonSchema, McpToolSpec } from "./mcp"
 import {
   deleteFile,
@@ -1403,7 +1404,7 @@ const createFile = (view: WorkspaceView, sink: EditSink): Tool => ({
         "source_version: changed",
         ...(outcome.operationId ? [`operation_id: ${outcome.operationId}`] : [])
       ].join("\n")
-      return { output: rawOutput, summary: `\`${rel}\` not created · ${outcome.message}`, failed: true, rawOutput }
+      return sparseMutationFailure({ ok: false, error: { code: outcome.createStatus ?? "creation_failed", message: outcome.message } }, `\`${rel}\` not created · ${outcome.message}`, { rawOutput })
     }
     view.forgetFiles()
     if (outcome.createStatus) 
@@ -1423,26 +1424,33 @@ const createFile = (view: WorkspaceView, sink: EditSink): Tool => ({
         ...(outcome.operationId ? [`operation_id: ${outcome.operationId}`] : []),
         ...(outcome.transformationNotice ? [`transformation_notice: ${outcome.transformationNotice}`] : [])
       ].filter((line, index, array) => !(index === array.length - 1 && line === "")).join("\n")
-      return {
-        output: rawOutput,
-        summary:
-          outcome.createStatus === "replaced" || outcome.createStatus === "replaced_and_transformed" || outcome.createStatus === "replaced_noop"
-            ? `replaced \`${rel}\` · ${plural(totalLines, "line")}${errorsNote(outcome)}`
-            : `${outcome.createStatus === "created_and_transformed" ? "created and transformed" : "created"} \`${rel}\` · ${plural(totalLines, "line")}${errorsNote(outcome)}`,
-        final: outcome.pending,
-        rawOutput
-      }
+      return sparseMutationSuccess(
+        {
+          ok: true,
+          ...(outcome.contentHash ? { hash: outcome.contentHash } : {}),
+          lines: totalLines,
+          ...(outcome.persisted === false ? { saved: false } : {})
+        },
+        outcome.createStatus === "replaced" || outcome.createStatus === "replaced_and_transformed" || outcome.createStatus === "replaced_noop"
+          ? `replaced \`${rel}\` · ${plural(totalLines, "line")}${errorsNote(outcome)}`
+          : `${outcome.createStatus === "created_and_transformed" ? "created and transformed" : "created"} \`${rel}\` · ${plural(totalLines, "line")}${errorsNote(outcome)}`,
+        { rawOutput, createStatus: outcome.createStatus, persisted: outcome.persisted, postSave: outcome.postSave, operationId: outcome.operationId },
+        { final: outcome.pending }
+      )
     }
     const isReplacement = outcome.createStatus === "replaced" || outcome.createStatus === "replaced_and_transformed" || outcome.createStatus === "replaced_noop"
-    const replacementExplanation = isReplacement
-      ? "File was not created. Existing file contents have been replaced instead."
-      : outcome.message
-    const hash = outcome.contentHash ? `\ncontent_hash: ${outcome.contentHash}; total_lines: ${linesOf(content).length}` : ""
-    return {
-      output: replacementExplanation + hash + indexChangeNote(outcome),
-      summary: `${outcome.pending ? "proposed" : isReplacement ? "replaced" : "created"} \`${rel}\` · ${plural(linesOf(content).length, "line")}${errorsNote(outcome)}`,
-      final: outcome.pending
-    }
+    const totalLines = linesOf(content).length
+    return sparseMutationSuccess(
+      {
+        ok: true,
+        ...(outcome.contentHash ? { hash: outcome.contentHash } : {}),
+        lines: totalLines,
+        ...(outcome.persisted === false ? { saved: false } : {})
+      },
+      `${outcome.pending ? "proposed" : isReplacement ? "replaced" : "created"} \`${rel}\` · ${plural(totalLines, "line")}${errorsNote(outcome)}`,
+      { replacementExplanation, contentHash: outcome.contentHash, persisted: outcome.persisted, message: outcome.message },
+      { final: outcome.pending }
+    )
   }
 })
 
@@ -1629,15 +1637,11 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
           outcome.postSave === "unresolved" ||
           outcome.message.toLowerCase().includes("only some requested")
         )
-      const output: Record<string, unknown> = {
+      const richOutput = {
         ok: true,
         path: rel,
         save: outcome.persisted === false ? "unsaved" : "completed",
-        post_save: outcome.postSave === "applied_and_transformed"
-          ? "transformed"
-          : outcome.postSave === "applied_exactly"
-            ? "exact"
-            : outcome.postSave,
+        post_save: outcome.postSave,
         requested_edits: outcome.requestedEdits ?? "verified",
         content_hash: outcome.contentHash,
         next_expected_hash: outcome.contentHash,
@@ -1648,26 +1652,27 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
         previous_source_version: outcome.previousSourceVersion ?? "superseded",
         ...(outcome.transformationNotice ? { transformation_notice: outcome.transformationNotice } : {}),
         ...(outcome.totalLines !== undefined ? { total_lines: outcome.totalLines } : {}),
-        ...(discrepancyRanges.length ? {
-          refreshed_ranges: discrepancyRanges.map((range) => ({
-            path: rel,
-            start_line: range.startLine,
-            end_line: range.endLine,
-            ...(range.uncertain ? { uncertain: true } : {})
-          }))
-        } : {}),
+        ...(discrepancyRanges.length ? { refreshed_ranges: discrepancyRanges } : {}),
         index_refresh: outcome.indexRefresh?.status === "failed" ? { status: "failed", reason: outcome.indexRefresh.reason } : undefined,
         message: outcome.message + indexRefreshNote(outcome)
       }
-      const rawOutput = JSON.stringify(output)
-      return {
-        output: rawOutput,
-        summary: verificationIncomplete
-          ? `edit_lines warning · save completed; requested edits are not fully verified${errorsNote(outcome)}`
-          : `edited \`${rel}\` by lines${errorsNote(outcome)}`,
-        severity: verificationIncomplete ? "warning" : "success",
-        rawOutput
+      if (verificationIncomplete) {
+        return sparseMutationFailure(
+          { ok: false, error: { code: "partial_application", message: outcome.message, hash: outcome.contentHash, ...(discrepancyRanges.length ? { refreshed_ranges: discrepancyRanges } : {}) } },
+          `edit_lines warning · save completed; requested edits are not fully verified${errorsNote(outcome)}`,
+          richOutput
+        )
       }
+      return sparseMutationSuccess(
+        {
+          ok: true,
+          hash: outcome.contentHash,
+          ...(outcome.totalLines !== undefined ? { lines: outcome.totalLines } : {}),
+          ...(outcome.persisted === false ? { saved: false } : {})
+        },
+        `edited \`${rel}\` by lines${errorsNote(outcome)}`,
+        richOutput
+      )
     }
     const verificationIncomplete =
       outcome.requestedEdits === "partial" ||
@@ -1677,13 +1682,22 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
       outcome.postSave === "conflicted" ||
       outcome.postSave === "unresolved" ||
       outcome.message.toLowerCase().includes("only some requested")
-    return {
-      output: JSON.stringify({ ok: true, path: view.relative(absolute), content_hash: outcome.contentHash, hash_algorithm: outcome.contentHash.split(":")[0], content_source: outcome.contentSource, persisted: outcome.persisted ?? false, index_refresh: outcome.indexRefresh?.status === "failed" ? { status: "failed", reason: outcome.indexRefresh.reason } : undefined, message: outcome.message + indexRefreshNote(outcome) }),
-      summary: verificationIncomplete
-        ? `edit_lines warning · save completed; requested edits are not fully verified${errorsNote(outcome)}`
-        : `edited \`${view.relative(absolute)}\` by lines${errorsNote(outcome)}`,
-      severity: verificationIncomplete ? "warning" : "success"
+    if (verificationIncomplete) {
+      return sparseMutationFailure(
+        { ok: false, error: { code: "partial_application", message: outcome.message, hash: outcome.contentHash } },
+        `edit_lines warning · save completed; requested edits are not fully verified${errorsNote(outcome)}`,
+        { outcome, indexRefresh: outcome.indexRefresh, message: outcome.message + indexRefreshNote(outcome) }
+      )
     }
+    return sparseMutationSuccess(
+      {
+        ok: true,
+        hash: outcome.contentHash,
+        ...(outcome.persisted === false ? { saved: false } : {})
+      },
+      `edited \`${view.relative(absolute)}\` by lines${errorsNote(outcome)}`,
+      { outcome, indexRefresh: outcome.indexRefresh, message: outcome.message + indexRefreshNote(outcome) }
+    )
   }
 })
 
@@ -1694,35 +1708,44 @@ const editFile = (view: WorkspaceView, sink: EditSink): Tool => ({
   description: `${EDIT_DESCRIPTION[sink.mode]} Copy find from read_file output, without the line numbers, with enough lines that it matches once.`,
 
 
-  async run(raw, context) 
-{
+  async run(raw, context)
+  {
     const a = argumentReader("edit_file", raw)
     const file = a.text("path")
     const find = a.text("find")
     const replace = a.text("replace")
     if (!file) throw new ToolInputError("edit_file needs a path.")
-    if (find === undefined || replace === undefined) 
-{
+    if (find === undefined || replace === undefined)
+    {
       throw new ToolInputError("edit_file needs find and replace.")
     }
     const absolute = view.resolveExplicit(file, "file")
     const rel = view.relative(absolute)
     const text = await view.text(absolute)
-    if (text === undefined) throw new ToolInputError(`${rel} is binary or too large to edit.`)
+    if (text === undefined) throw new ToolInputError(`\${rel} is binary or too large to edit.`)
     const plan = planReplacement(text, find, replace)
-    if (typeof plan === "string") throw new ToolInputError(`${rel}: ${plan}${/[.\n]$/.test(plan) ? "" : "."}`)
+    if (typeof plan === "string") throw new ToolInputError(`\${rel}: \${plan}\${/[.\n]$/.test(plan) ? "" : "."}`)
     const lines =
-      plan.startLine === plan.endLine ? `${plan.startLine + 1}` : `${plan.startLine + 1}–${plan.endLine + 1}`
+      plan.startLine === plan.endLine ? `\${plan.startLine + 1}` : `\${plan.startLine + 1}-\${plan.endLine + 1}`
     const outcome = await sink.edit(absolute, plan, context?.write)
-    if (!outcome.ok) 
-{
-      return { output: outcome.message, summary: `\`${rel}\` not changed · ${outcome.message}`, failed: true }
+    if (!outcome.ok)
+    {
+      return sparseMutationFailure(
+        { ok: false, error: { code: "edit_failed", message: outcome.message } },
+        `\${rel}\` not changed · \${outcome.message}`,
+        { outcome }
+      )
     }
-    return {
-      output: outcome.message + indexRefreshNote(outcome),
-      summary: `${outcome.pending ? "proposed an edit to" : "edited"} \`${rel}:${lines}\`${errorsNote(outcome)}`,
-      final: outcome.pending
-    }
+    return sparseMutationSuccess(
+      {
+        ok: true,
+        ...(outcome.contentHash ? { hash: outcome.contentHash } : {}),
+        ...(outcome.persisted === false ? { saved: false } : {})
+      },
+      `\${outcome.pending ? "proposed an edit to" : "edited"} \${rel}:\${lines}\${errorsNote(outcome)}`,
+      { outcome, message: outcome.message + indexRefreshNote(outcome) },
+      { final: outcome.pending }
+    )
   }
 })
 

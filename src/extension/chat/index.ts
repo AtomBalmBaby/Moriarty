@@ -1502,7 +1502,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     /* Stage 2's hook, called by the chat at conversation start: the baseline this session reads against, captured once from what the repository holds. A failure here is reported, not guessed around. */
     await this.captureGitBaseline(conversationId)
     const provider = await this.startForConversation(conversationId)
-    const executionId = `execution-${randomUUID()}`
+    const executionId = `exec-${randomUUID().replace(/-/g, "").slice(0, 12)}`
     const initialRequestId = `request-${randomUUID()}`
     const initialRequestText = messages.map((message) => message.prompt ?? message.content).filter((entry): entry is string => typeof entry === "string").join("\n\n")
     const initialRequestSha256 = createHash("sha256").update(initialRequestText).digest("hex")
