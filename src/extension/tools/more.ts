@@ -48,6 +48,7 @@ import type { OperationAuthorization } from "./operation-authorization"
 import { toolInstructionCatalog } from "./tool-instructions"
 import { clip, linesOf, plural, ToolInputError, WorkspaceView } from "./view"
 import type { EditOutcome, Tool, ToolContext, ToolResult, WorkspaceSearchProvider } from "./workspace"
+import { sparseMutationSuccess, sparseMutationFailure } from "./mutation-result"
 
 const MAX_FOUND_FILES = 100
 const MAX_LOCATIONS = 50
@@ -618,8 +619,8 @@ export const renameSymbol = (view: WorkspaceView, editor: EditorSink, access?: A
     if (!newName) throw new ToolInputError("rename_symbol needs new_name.")
     const at = await symbolAt(view, file, symbol, line)
     const authorizeOutside = access
-      ? async (files: string[]) => 
-{
+      ? async (files: string[]) =>
+        {
           const verdict = await access.authorize(
             files.map((target): AccessTarget => ({ path: target, access: "write" })),
             "rename_symbol",
@@ -630,19 +631,26 @@ export const renameSymbol = (view: WorkspaceView, editor: EditorSink, access?: A
       : undefined
     const outcome = await editor.rename(at.absolute, at.line, at.character, newName, authorizeOutside)
     view.forgetFiles()
-    if (!outcome.ok) 
-{
-      return { output: outcome.message, summary: `\`${at.wanted}\` not renamed · ${outcome.message}`, failed: true }
+    if (!outcome.ok)
+    {
+      return sparseMutationFailure(
+        { ok: false, error: { code: "rename_failed", message: outcome.message } },
+        `\`${at.wanted}\` not renamed · ${outcome.message}`,
+        { outcome }
+      )
     }
     const files = outcome.files?.length ?? 0
     const hashes = Object.entries(outcome.fileHashes ?? {})
-    const lines = hashes.slice(0, MAX_RENAME_HASH_LINES).map(([file, hash]) => `content_hash(${file}): ${hash}`)
-    if (hashes.length > MAX_RENAME_HASH_LINES) lines.push(`… and ${hashes.length - MAX_RENAME_HASH_LINES} more files`)
-    return {
-      output: outcome.message + (lines.length ? `\n${lines.join("\n")}` : "") + indexChangeNote(outcome),
-      summary: `renamed \`${at.wanted}\` → \`${newName}\`${files ? ` · ${plural(files, "file")}` : ""}`,
-      final: outcome.pending
-    }
+    return sparseMutationSuccess(
+      {
+        ok: true,
+        files,
+        ...(hashes.length === 1 ? { hash: hashes[0][1] } : {})
+      },
+      `renamed \`${at.wanted}\` → \`${newName}\`${files ? ` · ${plural(files, "file")}` : ""}`,
+      { outcome, fileHashes: outcome.fileHashes },
+      { final: outcome.pending }
+    )
   }
 })
 
@@ -680,7 +688,7 @@ export const deleteFile = (view: WorkspaceView, ops: FileOpsSink): Tool => ({
 
 
   async run(raw, context) 
-{
+  {
     const a = argumentReader("delete_file", raw)
     const file = a.text("path")
     if (!file) throw new ToolInputError("delete_file needs a path.")
@@ -689,8 +697,16 @@ export const deleteFile = (view: WorkspaceView, ops: FileOpsSink): Tool => ({
     const outcome = await ops.remove(absolute, context?.write)
     view.forgetFiles()
     return outcome.ok
-      ? { output: outcome.message + indexChangeNote(outcome), summary: `deleted \`${rel}\`` }
-      : { output: outcome.message, summary: `\`${rel}\` not deleted · ${outcome.message}`, failed: true }
+      ? sparseMutationSuccess(
+          { ok: true, path: rel },
+          `deleted \`${rel}\``,
+          { outcome, message: outcome.message }
+        )
+      : sparseMutationFailure(
+          { ok: false, error: { code: "delete_failed", message: outcome.message } },
+          `\`${rel}\` not deleted · ${outcome.message}`,
+          { outcome }
+        )
   }
 })
 
@@ -699,8 +715,8 @@ export const moveFile = (view: WorkspaceView, ops: FileOpsSink): Tool => ({
 
 
 
-  async run(raw, context) 
-{
+  async run(raw, context)
+  {
     const a = argumentReader("move_file", raw)
     const from = a.text("from")
     const to = a.text("to")
@@ -710,9 +726,20 @@ export const moveFile = (view: WorkspaceView, ops: FileOpsSink): Tool => ({
     const outcome = await ops.move(source, target, context?.write)
     view.forgetFiles()
     const summary = `\`${view.relative(source)}\` → \`${view.relative(target)}\``
-    const hash = outcome.contentHash ? `\ncontent_hash: ${outcome.contentHash} (unchanged by the move)` : ""
     return outcome.ok
-      ? { output: outcome.message + hash + indexChangeNote(outcome), summary: `moved ${summary}` }
-      : { output: outcome.message, summary: `not moved ${summary} · ${outcome.message}`, failed: true }
+      ? sparseMutationSuccess(
+          {
+            ok: true,
+            path: view.relative(target),
+            ...(outcome.contentHash ? { hash: outcome.contentHash } : {})
+          },
+          `moved ${summary}`,
+          { outcome, contentHash: outcome.contentHash, message: outcome.message }
+        )
+      : sparseMutationFailure(
+          { ok: false, error: { code: "move_failed", message: outcome.message } },
+          `not moved ${summary} · ${outcome.message}`,
+          { outcome }
+        )
   }
 })

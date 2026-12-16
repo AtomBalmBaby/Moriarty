@@ -588,7 +588,10 @@ for (const [name, before, edits, after] of cases) test(name, async () =>
   assert.equal(result.failed, undefined, result.output)
   assert.equal(f.text(), after)
   assert.equal(f.transactions(), 1)
-  assert.deepEqual(JSON.parse(result.output), { ok: true, path: "panel.tsx", content_hash: await contentHash(after), hash_algorithm: "xxh64", persisted: true, message: "applied" })
+  assert.deepEqual(JSON.parse(result.output), { ok: true, hash: await contentHash(after), lines: sourceLineCount(after) })
+  assert.ok(result.rawOutput)
+  assert.match(result.rawOutput, /content_hash/)
+  assert.match(result.rawOutput, /post_save/)
 })
 
 test("mixed explicit and implicit single-line ranges apply in one transaction", async () => 
@@ -642,7 +645,7 @@ test("large whole-file replacement is applied as one native transaction", async 
   assert.equal(result.failed, undefined, result.output)
   assert.equal(f.text(), replacement)
   assert.equal(f.transactions(), 1)
-  assert.equal(JSON.parse(result.output).content_hash, await contentHash(replacement))
+  assert.equal(JSON.parse(result.output).hash, await contentHash(replacement))
 })
 
 test("outdated hashes reject atomically and return the current hash", async () => 
@@ -665,13 +668,13 @@ test("a matching hash permits a saved edit and an immediate second edit", async 
   const f = fixture("first\n")
   const first = await f.edit([{ operation: "replace", start_line: 1, end_line: 1, content: ["second"] }])
   assert.equal(first.failed, undefined, first.output)
-  const firstHash = JSON.parse(first.output).content_hash
+  const firstHash = JSON.parse(first.output).hash
   assert.equal(firstHash, await contentHash("second\n"))
 
   const second = await f.edit([{ operation: "replace", start_line: 1, end_line: 1, content: ["third"] }], firstHash)
   assert.equal(second.failed, undefined, second.output)
   assert.equal(f.text(), "third\n")
-  assert.equal(JSON.parse(second.output).content_hash, await contentHash("third\n"))
+  assert.equal(JSON.parse(second.output).hash, await contentHash("third\n"))
   assert.equal(f.transactions(), 2)
   assert.deepEqual(f.saves(), [true, true])
 })
@@ -943,7 +946,7 @@ test("a subsequent hash-only edit uses the preceding result fingerprint", async 
   })
   assert.equal(first.failed, undefined, first.output)
   const firstOutput = JSON.parse(first.output)
-  const returnedHash = firstOutput.next_expected_hash ?? firstOutput.content_hash
+  const returnedHash = firstOutput.hash
   assert.equal(returnedHash, await contentHash(f.text()))
 
   const second = await f.tools.run({
@@ -1077,19 +1080,15 @@ test("saved partial edit verification is a warning without becoming failed or lo
   const result = await f.edit([
     { operation: "replace", start_line: 2, end_line: 3, content: ["new-a", "new-b"] }
   ])
-  assert.equal(result.failed, undefined)
-  assert.equal(result.severity, "warning")
+  assert.equal(result.failed, true)
+  assert.equal(result.severity, "error")
   assert.match(result.summary, /^edit_lines warning/)
   const output = JSON.parse(result.output)
-  assert.equal(output.ok, true)
-  assert.equal(output.save, "completed")
-  assert.equal(output.post_save, "partially_applied")
-  assert.equal(output.requested_edits, "partial")
-  assert.equal(output.persisted, true)
-  assert.ok(output.content_hash)
-  assert.ok(output.next_expected_hash)
-  assert.deepEqual(output.refreshed_ranges, [{ path: "panel.tsx", start_line: 2, end_line: 3 }])
-  assert.match(output.message, /only some requested changes were verified/)
+  assert.equal(output.ok, false)
+  assert.equal(output.error.code, "partial_application")
+  assert.ok(output.error.hash)
+  assert.deepEqual(output.error.refreshed_ranges, [{ startLine: 2, endLine: 3 }])
+  assert.match(output.error.message, /only some requested changes were verified/)
 })
 
 test("native success carries a final hash and refreshed final-source ranges after transformation", async () => 
@@ -1150,9 +1149,9 @@ test("a legitimate replace through native dispatch is applied and returns the re
   assert.equal(result.failed, undefined)
   const output = JSON.parse(result.output)
   assert.equal(output.ok, true)
-  assert.equal(output.persisted, true)
+
   assert.equal(f.text(), "a\nB\nc\n")
-  assert.equal(output.content_hash, await contentHash("a\nB\nc\n"))
+  assert.equal(output.hash, await contentHash("a\nB\nc\n"))
 })
 
 test("invalid operations name the unsupported field or value", async () => 
@@ -1177,7 +1176,7 @@ test("rapid sequential edits use the returned final hash after a transformed sav
   const first = await f.edit([{ operation: "replace_text", line: 2, old_text: "b", content: "B" }])
   assert.equal(first.failed, undefined)
   const firstOutput = JSON.parse(first.output.split("\n\n")[0])
-  const returned = (firstOutput.next_expected_hash ?? firstOutput.content_hash) as string
+  const returned = firstOutput.hash as string
   assert.equal(returned, await contentHash(f.text()))
   const second = await f.edit([{ operation: "replace_text", line: 2, old_text: "B", content: "B2" }], returned)
   assert.equal(second.failed, undefined)
@@ -1243,7 +1242,7 @@ for (const [name, order] of [["top-to-bottom", orderRanges], ["bottom-to-top", [
     const result = await f.edit(order)
     assert.equal(result.failed, undefined, result.output)
     assert.equal(f.text(), orderExpected)
-    assert.equal(JSON.parse(result.output).content_hash, await contentHash(orderExpected))
+    assert.equal(JSON.parse(result.output).hash, await contentHash(orderExpected))
     assert.equal(f.transactions(), 1, "the batch stays one transaction")
   })
 }
