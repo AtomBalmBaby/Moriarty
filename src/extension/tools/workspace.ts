@@ -33,6 +33,7 @@ import { indexChangeNote } from "./helpers"
 import { FolderInstructions, folderInstructionsNote, InstructionFile, readRootInstructions } from "./instructions"
 import { clip, linesOf, MAX_FILE_BYTES, MAX_GREP_FILE_BYTES, MAX_LINE_CHARS, plural, type SourceRead, type WalkBounds, type WalkCoverage, ToolInputError, WorkspaceView } from "./view"
 import { sparseMutationSuccess, sparseMutationFailure } from "./mutation-result"
+import { contentHash, LineEditError, lineEditFailure, LINE_EDIT_OPERATIONS, normalizeEditLinesArguments, type ContentSource, type EditReconciliation, type LineEditFailure, type LineEditFailureCode, type LineEditRequest, type MutationVerification, type RefreshedRange, type RequestedEditVerification } from "./line-edit"
 import { coerceArguments, JsonSchema, McpToolSpec } from "./mcp"
 import {
   deleteFile,
@@ -57,7 +58,6 @@ import { type TodoToolOptions,todoTools } from "./todos"
 import { evaluateBounded, REGEX_EVALUATION_MS } from "./regex-bound"
 import { ToolCallRepairOptions, ToolCallRepairRegistry } from "./tool-call-repair"
 import { toolInstructionCatalog } from "./tool-instructions"
-import { clip, linesOf, MAX_FILE_BYTES, MAX_GREP_FILE_BYTES, MAX_LINE_CHARS, plural, type SourceRead, type WalkBounds, type WalkCoverage, ToolInputError, WorkspaceView } from "./view"
 
 /**
  * An image a tool produced, as ordinary image evidence in the shape the existing
@@ -1438,6 +1438,7 @@ const createFile = (view: WorkspaceView, sink: EditSink): Tool => ({
         { final: outcome.pending }
       )
     }
+    const replacementExplanation = outcome.transformationNotice ?? outcome.message
     const isReplacement = outcome.createStatus === "replaced" || outcome.createStatus === "replaced_and_transformed" || outcome.createStatus === "replaced_noop"
     const totalLines = linesOf(content).length
     return sparseMutationSuccess(

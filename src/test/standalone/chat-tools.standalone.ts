@@ -817,9 +817,11 @@ test("edit_lines reports an index refresh failure as a completed edit and tells 
   assert.strictEqual(result.failed, undefined, "the change itself is still reported as a success")
   const json = JSON.parse(result.output)
   assert.strictEqual(json.ok, true)
-  assert.deepStrictEqual(json.index_refresh, { status: "failed", reason })
-  assert.strictEqual(json.message, `Applied. Saved, but the search index could not be refreshed (${reason}); the edit is complete and must not be repeated. search_workspace may show stale results for this file until the index recovers.`)
-  assert.strictEqual(result.summary, "edited `src/warmer.ts` by lines", "the step line does not claim the index agreed")
+  assert.strictEqual(json.hash, hash)
+  assert.strictEqual(json.index_refresh, undefined, "sparse output does not repeat index metadata")
+  assert.strictEqual(json.message, undefined, "sparse output has no explanatory prose")
+  assert.strictEqual(result.summary, `edited \`src/warmer.ts\` by lines`, "the step line does not claim the index agreed")
+  assert.match(result.rawOutput ?? "", /could not be refreshed/, "complete evidence retains the index refresh failure")
 })
 
 test("a synced or skipped refresh leaves the edit_lines output unchanged", async () => 
@@ -833,11 +835,11 @@ test("a synced or skipped refresh leaves the edit_lines output unchanged", async
     create: async () => ({ ok: true, message: "Created." })
   } }).run({ name: "edit_lines", args: { path: "src/warmer.ts", expected_hash: hash, edits: [{ operation: "delete", start_line: 1, end_line: 1 }] } })
   const plain = await run(undefined)
-  assert.strictEqual(JSON.parse(plain.output).index_refresh, undefined, "a result with nothing to say about the index is as it was")
-  assert.deepStrictEqual(await run({ status: "synced" }), plain)
-  assert.deepStrictEqual(await run({ status: "skipped", reason: "excluded from the index" }), plain)
-  assert.strictEqual((await run({ status: "synced" })).output, plain.output, "byte for byte, with no index_refresh key")
-  assert.strictEqual((await run({ status: "skipped", reason: "indexing is disabled" })).summary, plain.summary)
+  assert.strictEqual(JSON.parse(plain.output).index_refresh, undefined, "a result with no refresh metadata is already sparse")
+  assert.strictEqual((await run({ status: "synced" })).output, plain.output, "synced refresh adds no model-facing output")
+  assert.strictEqual((await run({ status: "skipped", reason: "indexing is disabled" })).output, plain.output, "skipped refresh adds no model-facing output")
+  assert.strictEqual((await run({ status: "synced" })).summary, plain.summary, "synced refresh adds no UI summary")
+  assert.strictEqual((await run({ status: "skipped", reason: "excluded from the index" })).summary, plain.summary, "skipped refresh adds no UI summary")
 })
 test("edit_file appends the same sentence on a failed refresh", async () => 
 {
