@@ -2391,6 +2391,8 @@ class ToolLoop
           if (this.trim(slot) === "kept: evidence not recoverable") 
 {
             preservedUnrecoverable++
+            // Named per result, so keeping evidence has a visible cost in the diagnostics and not only a request reason.
+            changed.set(slot, "kept: evidence not recoverable")
             continue
           }
           changed.set(slot, "older result trimmed")
@@ -2415,6 +2417,8 @@ class ToolLoop
         if (fate === "kept: evidence not recoverable") 
 {
           preservedUnrecoverable++
+          // Named per result, so keeping evidence has a visible cost in the diagnostics and not only a request reason.
+          changed.set(slot, "kept: evidence not recoverable")
           continue
         }
         changed.set(slot, fate)

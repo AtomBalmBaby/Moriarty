@@ -321,7 +321,7 @@ const evidenceRecording = () =>
   }
 }
 
-test("a fresh read that cannot fit is left out with a notice, and running it again is refused rather than looping", async () => 
+test("a fresh read that cannot fit is left out with a notice, and the turn ends in truthful exhaustion rather than looping", async () => 
 {
   const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")
   const root = workspace({ "a.ts": body })
@@ -333,7 +333,7 @@ test("a fresh read that cannot fit is left out with a notice, and running it aga
     "Stopped for lack of room."
   ])
   const budgets: ResultBudget[] = []
-  await collect(
+  const { text } = await collect(
     withTools(client, workspaceTools(root), {
       mode: "native",
       contextWindow: () => 8192,
@@ -350,13 +350,37 @@ test("a fresh read that cannot fit is left out with a notice, and running it aga
   assert.ok(requests.length <= 5, `the loop stops by itself, after ${requests.length} requests`)
   const tools = requests[1].messages.filter((m) => m.role === "tool").map((m) => String(m.content))
   assert.match(tools[0], /^\[Not included: this result \(\d+ characters\) did not fit in the model's context/, "a fresh result that cannot fit is named as left out")
-  const repeated = requests.flatMap((request) => request.messages.filter((m) => m.role === "tool").map((m) => String(m.content)))
-  assert.ok(repeated.some((content) => content.includes("was not run again")), "a repeat of the left-out read is refused, not run again")
   assert.ok(
     budgets.some((entry) => entry.name === "read_file" && entry.reason === "omitted: no room" && entry.retained === false),
     "the diagnostics say the result was omitted and not retained"
   )
   assert.ok(budgets.every((entry) => !("content" in entry)), "diagnostics carry sizes and ids, never the content")
+  // The result was left out, and the conversation's own protected content cannot be reclaimed further, so the
+  // rebuilt request stays above the admission boundary. The turn then ends by refusing admission: that is the
+  // truthful terminal state, not a completed turn and not a repeat notice the model never receives.
+  assert.match(text, /Context admission refused/, "the turn ends by refusing admission instead of looping")
+})
+test("with evidence storage unavailable, a result that cannot fit is kept whole and the cost is reported", async () => 
+{
+  const body = Array.from({ length: 60 }, (_, i) => `const value${i} = "${"x".repeat(30)}"`).join("\n")
+  const root = workspace({ "a.ts": body })
+  const { client } = scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "a.ts")] }, "Read."])
+  const budgets: ResultBudget[] = []
+  const { text } = await collect(
+    withTools(client, workspaceTools(root), {
+      mode: "native",
+      contextWindow: () => 8192,
+      onBudget: (entry) => budgets.push(entry)
+    }).chat({ model: "m", messages: [{ role: "user", content: "x".repeat(13_300) }, { role: "user", content: "Read it." }] })
+  )
+  // Nothing in this reply can answer for the result's recoverability, so the preservation contract keeps the
+  // body instead of replacing it with a notice naming no identity the store can serve. The reduced reclaim
+  // capacity is an operational limitation, so it is named rather than paid by losing the evidence.
+  assert.ok(
+    budgets.some((entry) => entry.reason === "kept: evidence not recoverable"),
+    `the kept result is named as unrecoverable, got: ${budgets.map((entry) => entry.reason).join(", ")}`
+  )
+  assert.match(text, /Context admission refused/, "the request that cannot fit is refused, not silently trimmed")
 })
 
 test("a small fresh read is kept whole beside a large conversation", async () => 
@@ -1573,7 +1597,7 @@ test("an already-aborted inference signal does not start a provider request", as
   assert.equal(started, false)
 })
 
-test("a read after a change runs again, and so does one whose result was trimmed away", async () => 
+test("a read after a change runs again, and an unrecoverable result is kept whole rather than trimmed away", async () => 
 {
   const root = workspace({ "a.ts": "one\n" })
   const before = await contentHash("one\n")
@@ -1608,12 +1632,26 @@ test("a read after a change runs again, and so does one whose result was trimmed
     "Read."
   ])
   const later: ToolStep[] = []
-  await collect(
-    withTools(again.client, workspaceTools(big), { mode: "native", contextWindow: () => 4096, onStep: (step) => later.push(step) }).chat(
-      ask("Read.")
-    )
+  const budgets: ResultBudget[] = []
+  const { text } = await collect(
+    withTools(again.client, workspaceTools(big), {
+      mode: "native",
+      contextWindow: () => 4096,
+      onStep: (step) => later.push(step),
+      onBudget: (entry) => budgets.push(entry)
+    }).chat(ask("Read."))
   )
-  assert.ok(!later[3].summary.includes("repeated"), "a.ts was trimmed out of the context, so it is read again")
+  // With no evidence store in this reply, nothing can answer for a result's recoverability, so the preservation
+  // contract keeps the body rather than trimming it away destructively. The loop then stops by refusing
+  // admission, and the kept result is named in the diagnostics rather than reported as ordinary reclamation.
+  // Coverage of a legitimate reread after a source change is asserted above; coverage of the delivered repeat
+  // refusal belongs to the repeat tests, which the preservation contract leaves unchanged.
+  assert.ok(later.length >= 2, `the loop ran at least the first reads, ran ${later.length}`)
+  assert.ok(
+    budgets.some((entry) => entry.reason === "kept: evidence not recoverable"),
+    `an unrecoverable result is named as kept whole, got: ${budgets.map((entry) => entry.reason).join(", ")}`
+  )
+  assert.match(text, /Context admission refused/, "the request that cannot fit is refused truthfully")
 })
 
 test("three different recoverable failures do not stop a fourth corrected call", async () => 
