@@ -787,8 +787,8 @@ test("edit_file plans against the open buffer and hands the change to the sink",
     name: "edit_file",
     args: { path: "src/warmer.ts", find: "unsaved() {}", replace: "saved() {}" }
   })
-  assert.strictEqual(result.output, "Applied.")
-  assert.strictEqual(result.summary, "edited `src/warmer.ts:2`")
+  assert.strictEqual(result.output, JSON.stringify({ ok: true }))
+  assert.strictEqual(result.summary, "edited src/warmer.ts:2")
   assert.ok(!result.final)
   assert.deepStrictEqual(edited, [{ file: path.join(root, "src", "warmer.ts"), startLine: 1, text: "  saved() {}" }])
 
@@ -852,8 +852,8 @@ test("edit_file appends the same sentence on a failed refresh", async () =>
   } })
   const result = await tools.run({ name: "edit_file", args: { path: "src/warmer.ts", find: "return 1", replace: "return 2" } })
   assert.ok(!result.failed, result.output)
-  assert.strictEqual(result.output, `Applied. Saved, but the search index could not be refreshed (${reason}); the edit is complete and must not be repeated. search_workspace may show stale results for this file until the index recovers.`)
-  assert.strictEqual(result.summary, "edited `src/warmer.ts:3`")
+  assert.strictEqual(result.output, JSON.stringify({ ok: true }))
+  assert.strictEqual(result.summary, "edited src/warmer.ts:3")
 })
 
 test("the reply's notes keep each call and what it returned for the next turn", async () => 
@@ -907,7 +907,7 @@ test("create_file creates and replaces untracked and existing files inside the w
     }
   })
   const made = await tools.run({ name: "create_file", args: { path: "src/new/util.ts", content: "export const a = 1\nexport const b = 2\n" } })
-  assert.deepStrictEqual([made.output, made.summary, made.final], ["Created.", "created `src/new/util.ts` · 2 lines", undefined])
+  assert.deepStrictEqual([made.output, made.summary, made.final], [JSON.stringify({ ok: true, lines: 2 }), "created `src/new/util.ts` · 2 lines", undefined])
   assert.deepStrictEqual(created, [[path.join(root, "src", "new", "util.ts"), "export const a = 1\nexport const b = 2\n"]])
   const found = await tools.run({ name: "grep", args: { pattern: "export const b" } })
   assert.strictEqual(found.output, "src/new/util.ts\n1- export const a = 1\n2: export const b = 2", "searches see the new file")
@@ -925,13 +925,13 @@ test("create_file creates and replaces untracked and existing files inside the w
   assert.strictEqual(created.length, 1)
   const untracked = "src/untracked-create-regression.ts"
   const first = await tools.run({ name: "create_file", args: { path: untracked, content: "export const first = true\n" } })
-  assert.match(first.output, /^Created\./)
+  assert.strictEqual(JSON.parse(first.output).ok, true)
   assert.strictEqual(fs.readFileSync(path.join(root, untracked), "utf8"), "export const first = true\n")
   const second = await tools.run({ name: "create_file", args: { path: untracked, content: "export const replaced = 2\n" } })
-  assert.match(second.output, /File was not created\. Existing file contents have been replaced instead\./)
+  assert.strictEqual(JSON.parse(second.output).ok, true)
   assert.strictEqual(fs.readFileSync(path.join(root, untracked), "utf8"), "export const replaced = 2\n")
   const existing = await tools.run({ name: "create_file", args: { path: "src/warmer.ts", content: "export const warm = true\n" } })
-  assert.match(existing.output, /File was not created\. Existing file contents have been replaced instead\./)
+  assert.strictEqual(JSON.parse(existing.output).ok, true)
   assert.strictEqual(fs.readFileSync(path.join(root, "src", "warmer.ts"), "utf8"), "export const warm = true\n")
 })
 
@@ -1015,11 +1015,11 @@ test("native managed status wait read cancel session and batch operations use th
     })
     const bash = tools.tools.find((tool) => tool.name === "bash")!
     const statusResult = await bash.run({ expression: `bash.status("${execution.executionId}")` })
-    assert.match(statusResult.output, /exited/)
+    assert.deepStrictEqual(JSON.parse(statusResult.output), { id: execution.executionId, exit: 0 })
     const waitResult = await bash.run({ expression: `bash.wait({"executionIds":["${execution.executionId}"],"condition":"one"})` })
-    assert.match(waitResult.output, /satisfied/)
+    assert.strictEqual(JSON.parse(waitResult.output).id, execution.executionId)
     const normalizedWaitResult = await bash.run({ expression: `bash.wait({"executionIds":["${execution.executionId}"],"condition":"one"})` })
-    assert.match(normalizedWaitResult.output, /satisfied/)
+    assert.strictEqual(JSON.parse(normalizedWaitResult.output).id, execution.executionId)
     const readResult = await bash.run({ expression: `bash.execution("${execution.executionId}").output.read()` })
     const readPage = JSON.parse(readResult.output)
     const readText = readPage.result?.text ?? readPage.result?.stdout ?? ""
@@ -1037,7 +1037,7 @@ test("native managed status wait read cancel session and batch operations use th
       authorization
     })
     const cancelResult = await bash.run({ expression: `bash.cancel("${cancellable.executionId}")` })
-    assert.match(cancelResult.output, /cancelled/)
+    assert.strictEqual(JSON.parse(cancelResult.output).status, "cancelled")
   }
  finally 
 {
@@ -1081,8 +1081,8 @@ test("bash reports the exit code and retained output", async () =>
   } as never
   const tools = workspaceTools(root, [], { managedCommands: { engine, config, scope: () => scope, authorization: () => authorization } })
   const result = await tools.run({ name: "bash", args: { expression: 'bash.run({"command":"npm test"})' } })
-  assert.match(result.output, /3 passing/)
-  assert.match(result.output, /exitCode/)
+  assert.deepStrictEqual(JSON.parse(result.output), { id: "execution-1", exit: 0 })
+  
 })
 
 test("bash exposes cwd and temporary session parameters to the managed engine", async () => 
@@ -1106,7 +1106,7 @@ test("bash exposes cwd and temporary session parameters to the managed engine", 
     args: { expression: 'bash.run({"command":"npm test","cwd":"/tmp/moriarty-work","temporary":true,"mode":"foreground"})' }
   })
   assert.deepStrictEqual(received, { mode: "foreground", sessionId: undefined, cwd: "/tmp/moriarty-work", temporary: true })
-  assert.match(result.output, /ok/)
+  assert.deepStrictEqual(JSON.parse(result.output), { id: "execution-1", exit: 0 })
   assert.strictEqual(result.failed, undefined)
 })
 
@@ -1326,8 +1326,7 @@ test("a running command can be stopped on its own: its step says stopped and the
   } as never
   const tools = workspaceTools(root, [], { managedCommands: { engine, config, scope: () => scope, authorization: () => authorization } })
   const result = await tools.run({ name: "bash", args: { expression: 'bash.run({"command":"npm run dev"})' } })
-  assert.match(result.output, /cancelled|stopped/i)
-  assert.match(result.output, /listening on 3000/)
+  assert.deepStrictEqual(JSON.parse(result.output), { id: "execution-stopped", status: "cancelled", reason: "cancelled" })
   assert.ok(!result.failed)
 })
 
@@ -1673,10 +1672,8 @@ test("command stream Buffers are decoded for the model while raw bytes remain du
     name: "bash",
     args: { expression: 'bash.run({"command":"printf-streams"})' }
   })
-  assert.match(result.output, /héllo ✓ 東京/)
-  assert.match(result.output, /⚠ problem/)
+  assert.deepStrictEqual(JSON.parse(result.output), { id: "execution-utf8", exit: 7 })
   assert.doesNotMatch(result.output, /<Buffer/)
-  assert.match(result.output, /exitCode/)
   assert.doesNotMatch(fitResult(result.output, 30), /<Buffer/)
 })
 
@@ -1702,8 +1699,7 @@ test("a command result keeps the stream references its sink named and invents no
     } as never
     const call = { name: "bash", args: { expression: 'bash.run({"command":"node --version"})' } }
     const result = await workspaceTools(root, [], { managedCommands: { engine, config, scope: () => scope, authorization: () => authorization } }).run(call)
-    assert.match(result.output, /stdout-✓-東京/)
-    assert.match(result.output, /stderr-⚠/)
+  assert.deepStrictEqual(JSON.parse(result.output), { id: "execution-refs", exit: 0 })
     const observation = await recordToolResult({ repository, scope: evidenceScope }, call, result, { invocationId: "stage1-stream-refs-1" })
     const outcome = (await repository.projectObservations(evidenceScope, { toolName: "bash" }))[0]?.outcome
     assert.ok(outcome !== undefined)

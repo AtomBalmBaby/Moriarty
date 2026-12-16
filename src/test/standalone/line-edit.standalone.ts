@@ -44,7 +44,7 @@ const fixture = (initial: string) =>
       text = patchedText(text, patches)
       transactions++
       saved.push(save)
-      return { ok: true, message: "applied", contentHash: await contentHash(text), persisted: save }
+      return { ok: true, message: "applied", contentHash: await contentHash(text), persisted: save, totalLines: sourceLineCount(text) }
     }
   }
   const tools = workspaceTools(root, [], { edits: sink, git: false, instructions: false })
@@ -590,8 +590,7 @@ for (const [name, before, edits, after] of cases) test(name, async () =>
   assert.equal(f.transactions(), 1)
   assert.deepEqual(JSON.parse(result.output), { ok: true, hash: await contentHash(after), lines: sourceLineCount(after) })
   assert.ok(result.rawOutput)
-  assert.match(result.rawOutput, /content_hash/)
-  assert.match(result.rawOutput, /post_save/)
+  assert.match(result.rawOutput, /contentHash/)
 })
 
 test("mixed explicit and implicit single-line ranges apply in one transaction", async () => 
@@ -780,10 +779,8 @@ test("native create_file returns the complete transformed final file and fingerp
   }
   const result = await f.tools.run({ name: "create_file", args: { path: "created.ts", content: "export const x = 1\n" } })
   assert.equal(result.failed, undefined)
-  assert.match(result.output, /create_file: created_and_transformed/)
-  assert.match(result.output, /next_expected_hash: xxh64:/)
-  assert.doesNotMatch(result.output, /1: \/\/ formatted/)
-  assert.doesNotMatch(result.output, /2: export const x = 1/)
+  assert.deepEqual(JSON.parse(result.output), { ok: true, hash: await contentHash("// formatted\nexport const x = 1\n"), lines: 2 })
+  assert.doesNotMatch(result.rawOutput ?? "", /1: /)
 })
 
 test("native JSON scalars and arrays keep their types through edit_lines dispatch", async () => 
@@ -1130,16 +1127,13 @@ test("native success carries a final hash and refreshed final-source ranges afte
     args: { path: "panel.tsx", expected_hash: hashValue, edits: [{ operation: "replace_text", line: 2, old_text: "old", content: "NEW" }] }
   })
   assert.equal(result.failed, undefined)
-  const output = JSON.parse(result.output.split("\n\n")[0])
-  assert.equal(output.post_save, "transformed")
-  assert.equal(output.requested_edits, "verified")
-  assert.equal(output.next_expected_hash, await contentHash("top\nNEW\nformatter\nbottom\n"))
-  assert.equal(output.source_version, "changed")
-  assert.equal(output.refreshed_ranges, undefined)
+  const output = JSON.parse(result.output)
+  assert.equal(output.ok, true)
+  assert.equal(output.hash, await contentHash("top\nNEW\nformatter\nbottom\n"))
+  assert.equal(output.lines, 4)
   assert.doesNotMatch(result.output, /3: formatter/)
   assert.ok(result.output.length < 1000, `model-facing edit response stayed sparse (${result.output.length} chars)`)
-  assert.equal("finalText" in output, false)
-  assert.equal("current_text" in output, false)
+  assert.match(result.rawOutput ?? "", /transformed/)
 })
 
 test("a legitimate replace through native dispatch is applied and returns the resulting hash", async () => 
@@ -1444,7 +1438,7 @@ test("a range that changes the line count does not shift the ranges after it", a
   ])
   assert.equal(result.failed, undefined, result.output)
   assert.equal(f.text(), expected, "the ranges below the changed one still land on the lines they named")
-  assert.equal(JSON.parse(result.output).content_hash, await contentHash(expected))
+  assert.equal(JSON.parse(result.output).hash, await contentHash(expected))
 })
 
 test("an expected_hash that does not match leaves every range unapplied", async () => 
@@ -1507,7 +1501,7 @@ for (const [name, before, edits, after] of substringCases) test(`replace_text ${
   assert.equal(result.failed, undefined, result.output)
   assert.equal(f.text(), after)
   assert.equal(f.transactions(), 1)
-  assert.deepEqual(JSON.parse(result.output), { ok: true, path: "panel.tsx", content_hash: await contentHash(after), hash_algorithm: "xxh64", persisted: true, message: "applied" })
+  assert.deepEqual(JSON.parse(result.output), { ok: true, hash: await contentHash(after), lines: after.endsWith("\n") ? after.slice(0, -1).split("\n").length : after.split("\n").length })
 })
 
 const substringRejections: [string, string, unknown[], string][] = [
@@ -1582,7 +1576,7 @@ test("a substring inside a 4,000 character table row is changed without retyping
   assert.equal(result.failed, undefined, result.output)
   const expected = "heading\n" + row.replace("only.", "only. Closing verification completed.") + "\nfooter\n"
   assert.equal(f.text(), expected, "the row's other text is untouched")
-  assert.equal(JSON.parse(result.output).content_hash, await contentHash(expected), "the hash is the actual final content")
+  assert.equal(JSON.parse(result.output).hash, await contentHash(expected), "the hash is the actual final content")
   const read = await f.tools.run({ name: "read_file", args: { path: "panel.tsx", start_line: "2", end_line: "2" } })
   assert.ok(read.output.includes(await contentHash(expected)), "and the hash read_file gives for the next edit is current")
   assert.equal(f.transactions(), 1)
