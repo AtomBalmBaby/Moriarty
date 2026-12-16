@@ -74,8 +74,8 @@ export interface ToolResultImage {
   description?: string
 }
 export interface ToolResult {
-  /** A separate model-facing behavioural note, not part of stdout, stderr or evidence payload. */
-  advisory?: string
+  /** Internal execution lifecycle metadata, kept out of the provider-facing text unless explicitly requested. */
+  executed?: boolean
   /** One line for the user: what was looked at and what came of it. */
   output: string
   /** One line for the user: what was looked at and what came of it. */

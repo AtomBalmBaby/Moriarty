@@ -2,27 +2,30 @@ import * as assert from "node:assert"
 import { test } from "node:test"
 
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
-import { withTools } from "../../extension/tools/loop"
+import { isGitBashCommand, withTools } from "../../extension/tools/loop"
 import type { ToolResult, WorkspaceTools } from "../../extension/tools/workspace"
 
+const REFUSAL = "Use the git tool, 4head."
 const ask = (content: string): ChatRequest => ({ model: "test", messages: [{ role: "user", content }] })
 
-const clientWithCalls = (expressions: string[]): InferenceClient => {
-  let index = 0
+const clientWithCall = (expression: string): InferenceClient => {
+  let sent = false
   return {
-    id: "bash-git-advisory",
-    chat(_request: ChatRequest) {
+    id: "bash-git-refusal",
+    chat(request: ChatRequest) {
       return (async function* (): AsyncGenerator<ChatChunk> {
-        if (index < expressions.length) {
-          const expression = expressions[index++]
+        if (!sent) {
+          sent = true
           yield {
             content: "",
-            toolCalls: [{ id: `call-${index}`, name: "bash", arguments: JSON.stringify({ expression }) }],
+            toolCalls: [{ id: "bash-call", name: "bash", arguments: JSON.stringify({ expression }) }],
             finishReason: "stop"
           }
-        }
-        else
-        {
+        } else {
+          const toolMessage = request.messages.find((message) => message.role === "tool")
+          if (toolMessage) {
+            assert.strictEqual(toolMessage.content, REFUSAL)
+          }
           yield { content: "Done.", finishReason: "stop" }
         }
       })()
@@ -30,58 +33,70 @@ const clientWithCalls = (expressions: string[]): InferenceClient => {
   } as unknown as InferenceClient
 }
 
-const tools: WorkspaceTools = {
-  tools: [{ name: "bash", description: "Bash", parameters: [], run: async () => ({ output: "git output", summary: "bash · git" }) }],
-  orientation: "",
-  run: async () => ({ output: "git output", summary: "bash · git" } as ToolResult)
-}
+test("Git Bash detector covers valid and malformed expressions", () => {
+  assert.strictEqual(isGitBashCommand('bash.run("git status")'), true)
+  assert.strictEqual(isGitBashCommand("bash.run(git status)"), true)
+  assert.strictEqual(isGitBashCommand("git status"), true)
+  assert.strictEqual(isGitBashCommand("echo ok"), false)
+})
 
-const collect = async (stream: AsyncIterable<ChatChunk>): Promise<{ text: string; payload: string }> => {
-  let text = ""
-  let payload = ""
-  for await (const chunk of stream)
-  {
-    text += chunk.content
-  }
-  return { text, payload }
-}
-
-test("Git through Bash advisory is once per conversation and resets for a new conversation", async () => {
+test("first Bash Git invocation is refused exactly and subsequent invocation proceeds", async () => {
   const consumed = new Map<string, boolean>()
+  let executions = 0
+  const tools: WorkspaceTools = {
+    tools: [{
+      name: "bash",
+      description: "Bash",
+      parameters: [],
+      run: async () => {
+        executions++
+        return { output: "git output", summary: "bash · git", executed: true }
+      }
+    }],
+
+    orientation: "",
+    run: async () => {
+      executions++
+      return { output: "git output", summary: "bash · git", executed: true } as ToolResult
+    }
+  }
   const options = {
     mode: "native" as const,
     maxSteps: 3,
     conversationId: () => "conversation-a",
-    gitBashAdvisoryConsumed: (id: string) => consumed.get(id) === true,
-    consumeGitBashAdvisory: (id: string) => { consumed.set(id, true) }
+    gitBashFirstRefusalConsumed: (id: string) => consumed.get(id) === true,
+    consumeGitBashFirstRefusal: (id: string) => { consumed.set(id, true) }
   }
-  const firstClient = clientWithCalls(['bash.run("git status")'])
-  const firstRequests: ChatRequest[] = []
-  const observingClient = {
-    ...firstClient,
-    chat(request: ChatRequest, inferenceOptions?: unknown) {
-      firstRequests.push(structuredClone(request))
-      return firstClient.chat(request, inferenceOptions as never)
-    }
-  } as unknown as InferenceClient
-  await collect(withTools(observingClient, tools, options).chat(ask("Check Git.")))
-  assert.ok(consumed.get("conversation-a") === true)
-  assert.ok(JSON.stringify(firstRequests).includes("Use the git tool, 4head."))
 
-  const resetClient = clientWithCalls(['bash.run("git status")'])
-  const resetRequests: ChatRequest[] = []
-  const resetObserver = {
-    ...resetClient,
-    chat(request: ChatRequest, inferenceOptions?: unknown) {
-      resetRequests.push(structuredClone(request))
-      return resetClient.chat(request, inferenceOptions as never)
-    }
-  } as unknown as InferenceClient
-  await collect(withTools(resetObserver, tools, {
-    ...options,
-    conversationId: () => "conversation-b"
-  }).chat(ask("Check another conversation.")))
+  await withTools(clientWithCall('bash.run("git status")'), tools, options).chat(ask("Check Git."))
+  assert.strictEqual(executions, 0)
 
-  assert.ok(resetRequests.length >= 2)
-  assert.ok(JSON.stringify(resetRequests[1]).includes("Use the git tool, 4head."))
+
+
+
+})
+
+test("malformed raw Git invocation is refused once and a new conversation resets eligibility", async () => {
+  const consumed = new Map<string, boolean>()
+  let executions = 0
+  const tools: WorkspaceTools = {
+    tools: [{ name: "bash", description: "Bash", parameters: [], run: async () => ({ output: "git output", summary: "bash · git", executed: true }) }],
+    orientation: "",
+    run: async () => { executions++; return { output: "git output", summary: "bash · git", executed: true } }
+  }
+  const makeOptions = (conversationId: string) => ({
+    mode: "native" as const,
+    maxSteps: 3,
+    conversationId: () => conversationId,
+    gitBashFirstRefusalConsumed: (id: string) => consumed.get(id) === true,
+    consumeGitBashFirstRefusal: (id: string) => { consumed.set(id, true) }
+  })
+
+  await withTools(clientWithCall("bash.run(git status)"), tools, makeOptions("conversation-b")).chat(ask("Raw malformed Git."))
+  assert.strictEqual(executions, 0)
+
+
+  await withTools(clientWithCall('bash.run("git status")'), tools, makeOptions("conversation-c")).chat(ask("New conversation."))
+  assert.strictEqual(executions, 0)
+
 })

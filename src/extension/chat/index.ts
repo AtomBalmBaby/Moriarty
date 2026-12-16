@@ -2457,13 +2457,13 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
       }
     }
   }
-  private gitBashAdvisoryOptions(): Pick<ToolLoopOptions, "gitBashAdvisoryConsumed" | "consumeGitBashAdvisory">
+  private gitBashFirstRefusalOptions(): Pick<ToolLoopOptions, "gitBashFirstRefusalConsumed" | "consumeGitBashFirstRefusal">
   {
-    const key = "moriarty.experimental.gitBashAdvisory.consumed"
+    const key = "moriarty.experimental.gitBashFirstRefusal.consumed"
     const read = (): Record<string, true> => this._extensionContext.globalState.get<Record<string, true>>(key) ?? {}
     return {
-      gitBashAdvisoryConsumed: (conversationId) => read()[conversationId] === true,
-      consumeGitBashAdvisory: async (conversationId) =>
+      gitBashFirstRefusalConsumed: (conversationId) => read()[conversationId] === true,
+      consumeGitBashFirstRefusal: async (conversationId) =>
       {
         const next = { ...read(), [conversationId]: true as const }
         await this._extensionContext.globalState.update(key, next)
@@ -3863,7 +3863,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(provider),
-      ...this.repetitionOptions(), ...this.gitBashAdvisoryOptions(),
+      ...this.repetitionOptions(), ...this.gitBashFirstRefusalOptions(),
       reasoningInterruption: () =>
       {
         void this.refreshReasoningInterruptionConfig()
@@ -4296,7 +4296,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(provider),
-      ...this.repetitionOptions(), ...this.gitBashAdvisoryOptions(),
+      ...this.repetitionOptions(), ...this.gitBashFirstRefusalOptions(),
       reasoningInterruption: () =>
       {
         void this.refreshReasoningInterruptionConfig()

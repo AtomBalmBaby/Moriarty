@@ -92,12 +92,9 @@ import { compactGuidanceFor, type GuidanceAction, type GuidanceExecution, type G
 import { toolInstructionService } from "./tool-instructions"
 import { ToolResult, WorkspaceTools } from "./workspace"
 
-const GIT_BASH_ADVISORY = "Use the git tool, 4head."
+const GIT_BASH_FIRST_REFUSAL = "Use the git tool, 4head."
 
-const modelVisibleToolResult = (result: ToolResult): string =>
-  result.advisory
-    ? `${result.output}\n\n<tool_advisory>\n${result.advisory}\n</tool_advisory>`
-    : result.output
+const modelVisibleToolResult = (result: ToolResult): string => result.output
 
 const bashGitCommand = (expression: unknown): string | undefined =>
   {
@@ -136,11 +133,12 @@ const bashGitCommand = (expression: unknown): string | undefined =>
     return undefined
   }
 
-const isGitBashCommand = (command: string | undefined): boolean =>
+export const isGitBashCommand = (expression: unknown): boolean =>
   {
-    if (!command) return false
-    const first = command.trim().split(/\s+/)[0]
-    return first === "git"
+    if (typeof expression !== "string") return false
+    const command = bashGitCommand(expression) ?? expression
+    const compact = command.trim().replace(/\\["']/g, "")
+    return /(?:^|[;&|()]|\s)(?:[^\s]*\/)?git(?:\.exe)?(?=$|\s|[;&|])/i.test(compact)
   }
 
 export const DEFAULT_MAX_STEPS = DEFAULT_AGENT_STEPS
@@ -432,9 +430,9 @@ export interface ToolLoopOptions {
   contextWindow?(): Promise<number | ContextCapacity | undefined> | number | ContextCapacity | undefined
   /** Conversation identity for provider prompt-continuity diagnostics. */
   conversationId?(): string | undefined
-  /** Experimental Git-through-Bash advisory eligibility and consumption, scoped by conversation. */
-  gitBashAdvisoryConsumed?(conversationId: string): boolean
-  consumeGitBashAdvisory?(conversationId: string): void | Promise<void>
+  /** Experimental first Git-through-Bash refusal eligibility and consumption, scoped by conversation. */
+  gitBashFirstRefusalConsumed?(conversationId: string): boolean
+  consumeGitBashFirstRefusal?(conversationId: string): void | Promise<void>
   promptContinuityDiagnostics?: boolean
   /**
    * Whether the reply text carries a `> summary` line per call. On by
@@ -1983,13 +1981,25 @@ class ToolLoop
           : undefined
         if (stored) this._repeats++
         const stopped = this._options.shouldStop?.() === true
-        const ran: ToolResult = stopped
-          ? { output: "This call was not run because execution stopped after a catastrophic edit regression.", summary: name + " not run after catastrophic regression", failed: true }
+        const conversationId = this._options.conversationId?.()
+        const bashName = name === "bash" || name.startsWith("bash.")
+        const bashExpression = pending.call?.args.expression
+          ?? (pending.call ? JSON.stringify(pending.call.args) : undefined)
+        const refuseGitBash = bashName && !!pending.call
+          && !!conversationId
+          && isGitBashCommand(bashExpression)
+          && !this._options.gitBashFirstRefusalConsumed?.(conversationId)
+        if (refuseGitBash && conversationId) await this._options.consumeGitBashFirstRefusal?.(conversationId)
+        const ran: ToolResult = refuseGitBash
+          ? { output: GIT_BASH_FIRST_REFUSAL, summary: GIT_BASH_FIRST_REFUSAL, failed: true, executed: false }
+          : stopped
+          ? { output: "This call was not run because execution stopped after a catastrophic edit regression.", summary: name + " not run after catastrophic regression", failed: true, executed: false }
           : !pending.call
           ? {
               output: unreadableCallMessage(pending, native),
               summary: `tool call not understood · ${pending.error}`,
-              failed: true
+              failed: true,
+              executed: false
             }
           : repeated?.slot?.omitted
           ? {
@@ -1998,25 +2008,15 @@ class ToolLoop
               failed: true
             }
           : stored
-            ? stored
-            : repeated
-              ? {
-                  output:
-                    `You already called ${name} with these same arguments in this reply, and nothing in the workspace has changed since, ` +
-                    "so it was not run again: its result is above. Use that, or try something different.",
-                  summary: `${repeated.summary} · repeated, not run again`
-                }
-              : await this.runCall(pending.call, outer, { operationId, requestId, step: step + 1, invocationId: id })
-        if (!ran.failed && name === "bash" && pending.call)
-        {
-          const conversationId = this._options.conversationId?.()
-          const command = bashGitCommand(pending.call.args.expression)
-          if (conversationId && isGitBashCommand(command) && !this._options.gitBashAdvisoryConsumed?.(conversationId))
-          {
-            await this._options.consumeGitBashAdvisory?.(conversationId)
-            ran.advisory = GIT_BASH_ADVISORY
-          }
-        }
+          ? stored
+          : repeated
+            ? {
+                output:
+                  `You already called ${name} with these same arguments in this reply, and nothing in the workspace has changed since, ` +
+                  "so it was not run again: its result is above. Use that, or try something different.",
+                summary: `${repeated.summary} · repeated, not run again`
+              }
+            : await this.runCall(pending.call, outer, { operationId, requestId, step: step + 1, invocationId: id })
         this._options.contextDiagnostics?.recordToolExecution(Date.now() - startedAt, name === QUERY_EVIDENCE_TOOL_NAME || name === "twinny_evidence_lookup")
         // A read that failed (a search that ran out of time, a language
         // server still starting) is worth trying again, so it is not kept.
