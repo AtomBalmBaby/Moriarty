@@ -2352,10 +2352,6 @@ class ToolLoop
    */
   private async fit(extraChars: number, step: number, forced = false, trigger: CompactionTrigger = "proactive"): Promise<string | undefined>
   {
-    // An explicit `/compact` request is its own trigger; the other forced callers name what forced them.
-    const explicitRequest = this._options.forceCompaction?.() === true
-    forced = forced || explicitRequest
-    const effectiveTrigger: CompactionTrigger = explicitRequest ? "explicit" : trigger
     const fitStartedAt = Date.now()
     let raw: number | ContextCapacity | undefined
     try 
@@ -2402,7 +2398,14 @@ class ToolLoop
         )
       : undefined
     const plan = this._plan
+    // An explicit `/compact` request is its own trigger; the other forced callers name what forced them. The arm belongs
+    // to the first boundary that can act on it: read where there is no capacity there is no plan to compact against, so
+    // it would be spent unread - nothing reclaimed and nothing recorded. It stays armed for the next boundary, where the
+    // compaction the user asked for actually happens.
     if (!capacity || !plan) return undefined
+    const explicitRequest = this._options.forceCompaction?.() === true
+    forced = forced || explicitRequest
+    const effectiveTrigger: CompactionTrigger = explicitRequest ? "explicit" : trigger
     const estimate = () => this._estimator.tokens(charsOf(this._messages) + extraChars)
     const promptTokensBeforeCompaction = estimate()
     const sizeOf = (slot: ResultSlot) => textOf(this._messages[slot.message]?.content).length

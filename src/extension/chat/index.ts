@@ -133,7 +133,7 @@ import { createAccessPreflight } from "../tools/access-preflight"
 import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, DEFAULT_ESTIMATION_MARGIN_PERCENT, FALLBACK_CONTEXT_TOKENS, resolveEstimationMarginPercent, TokenEstimator, usageForDisplay } from "../tools/budget"
 import { formatCompactionDecision, formatContextLog, formatContextStats, formatCountedTokens, formatFullRequestTrace, formatInferencePerformance, formatOperationStatistics, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
 import { evidenceTools, storedResultAnswerer, withEvidenceTools } from "../tools/evidence"
-import { DEFAULT_MAX_STEPS, describeFallback, describeResultBudget, flattenToolHistory, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
+import { DEFAULT_MAX_STEPS, describeFallback, describeResultBudget, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
 import type { McpToolSpec } from "../tools/mcp"
 import { insideGitRepository } from "../tools/more"
 import type { GitHostCallDecision, GitOperationRequest } from "../tools/operation-authorization"
@@ -1476,8 +1476,10 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     const compactCommand = messages.map((message) => message.prompt ?? message.content).filter((entry): entry is string => typeof entry === "string").join("\n").trim().toLowerCase() === "/compact"
     if (compactCommand)
     {
+      // Arming is all this performs: the pipeline decides at the next planning boundary. The conversation stays intact -
+      // rebuilding it here would drop the tool transcript and the notes naming what the tools did, and the next turn is
+      // rebuilt from the conversation the webview holds anyway, so a rebuild here is not what any request would send.
       this._forceContextCompaction = true
-      this._conversation = flattenToolHistory(messages)
       // Nothing has been reclaimed at this point: the compaction is armed for the next planning boundary and is
       // recorded there. Claiming a compaction that has not happened reports a reclamation the host never made.
       const response = "Context compaction is armed for the next request. It runs at the next context-planning boundary, reclaims what it can, and is recorded there with what it reclaimed and why it could not reach the target. Active intent, TODO state, evidence and operation continuity are preserved."

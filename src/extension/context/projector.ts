@@ -331,7 +331,10 @@ export const project = (
         for (const segment of phase.select({ prunable, used, crossing, thresholdTokens: effectiveThresholdTokens, targetTokens: effectiveTargetTokens })) 
         {
           if (phase.stopAt === "target" && used <= effectiveTargetTokens) break
-          if (phase.stopAt === "threshold" && used <= effectiveThresholdTokens) break
+          // A forced compaction zeroes its own trigger, so a tier that stops at the trigger stops at a figure no
+          // reclamation can reach and would run to exhaustion, compacting favourites the room never required. Its stop
+          // is the room the caller supplied instead: favourites are reached only as far as that room requires (Rule 5).
+          if (phase.stopAt === "threshold" && used <= (settings.forcedTargetTokens === undefined ? effectiveThresholdTokens : effectiveTargetTokens)) break
           // A body whose content cannot be recovered is kept, so it is counted as nothing reclaimed.
           if (!prune(segment, phase.reason)) continue
           if (phase.countedAs === "stale") removedStale++

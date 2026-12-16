@@ -18,12 +18,16 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { test } from "node:test"
 
-import { project, type ProjectorSettings } from "../../extension/context/projector"
-import { OperationContextDiagnostics } from "../../extension/context/diagnostics"
+import { ASSISTANT, USER } from "../../common/constants"
+import { CONTINUE_PROMPT } from "../../common/messaging/chat-continuation"
+import type { ChatCompletionMessage } from "../../common/types"
 import { OperationLifecycle } from "../../extension/chat/operation-lifecycle"
+import { buildChatTurn } from "../../extension/chat/turn"
+import { OperationContextDiagnostics } from "../../extension/context/diagnostics"
+import { project, type ProjectedSegment, type ProjectorSettings } from "../../extension/context/projector"
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
-import { planContext, type ContextDiagnostics } from "../../extension/tools/budget"
-import { withTools } from "../../extension/tools/loop"
+import { planContext, type ContextDiagnostics, TokenEstimator } from "../../extension/tools/budget"
+import { flattenToolHistory, withTools } from "../../extension/tools/loop"
 import { workspaceTools } from "../../extension/tools/workspace"
 
 const UUID = "11111111-1111-4111-8111-111111111111"
@@ -332,6 +336,210 @@ test("production: an explicitly armed compaction is recorded under the explicit 
     assert.strictEqual(diagnostics.statistics().compactions.explicit, explicit.length, "the cumulative count agrees with the records")
   }
   finally 
+  {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+/**
+ * 6. What the state transition following `/compact` actually is.
+ *
+ * The incident reported the prompt dropping from 235,838 to 20,003 tokens after `/compact`. `/compact` reclaims nothing at
+ * the moment it is typed: it arms the pipeline and the decision belongs to the next planning boundary. What changes the
+ * size is the turn boundary itself - the tool transcript an earlier reply exchanged is not carried into a new turn's
+ * request, while a Continue carries it in full. `/compact` also rebuilds the conversation with `flattenToolHistory`,
+ * which drops that transcript and the notes naming what the tools did; the next turn is rebuilt from the conversation the
+ * webview holds, so the rebuild is not what any request sends.
+ */
+test("production: the reduction across /compact is the turn boundary, and the conversation rebuild it performs drops the transcript", async () =>
+{
+  const root = workspace({ "a.ts": "x".repeat(20_000) })
+  try
+  {
+    let notes: string | undefined
+    let transcript: ChatCompletionMessage[] | undefined
+    const { client } = scripted([{ calls: [read("1", "a.ts")] }, "I read it." ])
+    await collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      maxResultChars: 200_000,
+      contextWindow: () => 200_000,
+      projectorSettings: settings(),
+      project,
+      registeredTools: ["query_evidence"],
+      projectionFacts: (observationIds) => recoverable(observationIds),
+      onToolResult: async () => UUID,
+      onNotes: (value) => (notes = value),
+      onTranscript: (messages) => (transcript = messages)
+    }).chat(ask("Read a.ts.")))
+
+    // The conversation as the webview holds it: a reply kept with the transcript its tools exchanged.
+    const held: ChatCompletionMessage[] = [
+      { role: USER, content: "Read a.ts.", prompt: "Read a.ts." },
+      {
+        role: ASSISTANT,
+        content: "I read it.",
+        ...(notes === undefined ? {} : { toolNotes: notes }),
+        ...(transcript === undefined || !transcript.length ? {} : { toolTranscript: transcript })
+      }
+    ]
+    const payload = (messages: readonly unknown[]): number => JSON.stringify(messages).length
+    assert.ok(JSON.stringify(held).includes(BODY_MARK), "the reply's tool steps carried the result body")
+
+    const turn = {
+      systemPrompt: async () => "system policy",
+      additionalContext: async () => ""
+    }
+    const fresh = await buildChatTurn([...held, { role: USER, content: "Now do b.ts.", prompt: "Now do b.ts." }], turn)
+    const resumed = await buildChatTurn([...held, { role: USER, content: CONTINUE_PROMPT, prompt: CONTINUE_PROMPT }], turn, { continuing: true })
+
+    assert.ok(!fresh.some((message) => message.role === "tool"), "a new turn carries no tool result message: the earlier reply's transcript is not sent")
+    assert.ok(resumed.some((message) => message.role === "tool"), "a Continue carries the transcript in full")
+    assert.ok(charsOf(resumed) > charsOf(fresh), `the transcript is what the size difference is (${charsOf(resumed)} against ${charsOf(fresh)})`)
+
+    // The rebuild `/compact` performs: not what a request sends, and discarding if it were read.
+    const rebuilt = flattenToolHistory(held)
+    assert.ok(!JSON.stringify(rebuilt).includes(BODY_MARK), "the rebuild no longer carries the result body")
+    assert.ok(!JSON.stringify(rebuilt).includes("read_file"), "nor the notes naming what the tools were asked to do")
+    assert.ok(payload(rebuilt) < payload(held), `so it is smaller by exactly the evidence it discards (${payload(rebuilt)} against ${payload(held)})`)
+  }
+  finally
+  {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+/**
+ * 7. An armed explicit compaction is not spent on a boundary that cannot act on it.
+ *
+ * The arm is consumed when the planning boundary reads it. With no capacity there is no plan to compact against, so
+ * reading it there spends the request unread: nothing is reclaimed and nothing is recorded. The arm belongs to the
+ * first boundary that can act, not to the first one that asks.
+ */
+test("production: an armed explicit compaction survives a boundary that cannot act on it", async () =>
+{
+  const root = workspace({ "a.ts": "x".repeat(20_000) })
+  try
+  {
+    const diagnostics = new OperationContextDiagnostics("op-regression-7", 0, () => 0)
+    let armed = true
+    let probes = 0
+    const { client } = scripted([{ calls: [read("1", "a.ts")] }, "Done." ])
+    await collect(withTools(client, workspaceTools(root), {
+      mode: "native",
+      maxResultChars: 200_000,
+      // Unknown at the first boundary, known at the next: the arm must survive the first.
+      contextWindow: () => (++probes === 1 ? undefined : 20_000),
+      projectorSettings: settings({ thresholdPercent: 20 }),
+      project,
+      registeredTools: ["query_evidence"],
+      projectionFacts: (observationIds) => recoverable(observationIds),
+      forceCompaction: () =>
+      {
+        const forced = armed
+        armed = false
+        return forced
+      },
+      onToolResult: async () => UUID,
+      contextDiagnostics: diagnostics
+    }).chat(ask("Read a.ts.")))
+
+    const recorded = [...diagnostics.recentCompactions()]
+    const explicit = recorded.filter((record) => record.trigger === "explicit")
+    assert.ok(explicit.length > 0, `the armed request fired at the boundary that could act: ${JSON.stringify(recorded.map((record) => record.trigger))}`)
+    assert.strictEqual(diagnostics.statistics().compactions.explicit, explicit.length, "the cumulative count agrees with the records")
+  }
+  finally
+  {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+/**
+ * 8. A forced compaction compacts a favourite only as far as the target requires.
+ *
+ * Rule 5 makes a preference retention priority, and the favourites tier is reached only when the hard limit requires
+ * it. A forced compaction zeroes the trigger, and the favourites tier stops at the trigger - a figure of zero, which no
+ * reclamation can reach - so that tier runs to exhaustion and compacts favourites the room never required.
+ */
+test("production: a forced compaction compacts favourites only as far as the target requires", () =>
+{
+  const plan = planContext(20_000)
+  const estimator = new TokenEstimator()
+  const forced: ProjectorSettings = { enabled: true, thresholdPercent: 0, strategy: "two-tier", hysteresisPoints: 0, forcedTargetTokens: plan.admissionLimit }
+  const evidence = (id: string, chars: number): ProjectedSegment => ({
+    id,
+    kind: "evidence_projection",
+    observationId: UUID,
+    protected: false,
+    favourite: true,
+    ageOrder: 2,
+    relevance: 0,
+    chars,
+    tokens: estimator.tokens(chars),
+    retrievable: true,
+    storedRange: { fromLine: 1, toLine: 400 }
+  })
+  const policy: ProjectedSegment = { id: "turn1", kind: "system_policy", protected: true, favourite: false, ageOrder: 1, relevance: 0, chars: 2000, tokens: estimator.tokens(2000) }
+  const options = { plan, estimator, overheadChars: 0, registeredTools: ["query_evidence"] }
+
+  const quiet = project([policy, evidence("turn2", 6000)], forced, options)
+  assert.ok(quiet.tokensBefore <= plan.admissionLimit, `the request already sits inside the room a forced compaction reclaims to (${quiet.tokensBefore} against ${plan.admissionLimit})`)
+  assert.strictEqual(quiet.compactedFavourites, 0, "so nothing required a favourite to be compacted")
+  assert.strictEqual(quiet.tokensAfter, quiet.tokensBefore, "and the request is left exactly as it was")
+
+  const loud = project([policy, evidence("turn2", 120_000)], forced, options)
+  assert.ok(loud.tokensBefore > plan.admissionLimit, `the request is above the room (${loud.tokensBefore} against ${plan.admissionLimit})`)
+  assert.strictEqual(loud.compactedFavourites, 1, "so the favourite is compacted, because the room requires it")
+  assert.ok(loud.tokensAfter <= plan.admissionLimit, "and it came to rest inside the room")
+  assert.ok(loud.references.some((reference) => reference.observationId === UUID), "the reference names the record retrieval is pointed at")
+})
+
+/**
+ * 9. Every dispatched request passes the context boundary, whatever its origin.
+ *
+ * One planning record per dispatched request: the initial request of an operation, each tool-loop iteration after it,
+ * and a request whose conversation the host handed back after a pause or a reload. A request that reaches the provider
+ * without passing the boundary is how a context the host never measured arrives at the provider.
+ */
+test("production: every dispatched request passes the context boundary - initial, iteration, and after a reload", async () =>
+{
+  const root = workspace({ "a.ts": "x".repeat(20_000) })
+  try
+  {
+    const open = new OperationContextDiagnostics("op-regression-9", 0, () => 0)
+    const dispatched = scripted([{ calls: [read("1", "a.ts")] }, "Done." ])
+    await collect(withTools(dispatched.client, workspaceTools(root), {
+      mode: "native",
+      maxResultChars: 200_000,
+      contextWindow: () => 200_000,
+      projectorSettings: settings(),
+      project,
+      registeredTools: ["query_evidence"],
+      projectionFacts: (observationIds) => recoverable(observationIds),
+      onToolResult: async () => UUID,
+      contextDiagnostics: open
+    }).chat(ask("Read a.ts.")))
+
+    assert.strictEqual(open.statistics().requests, dispatched.requests.length, `the initial request and its iteration were both planned: ${open.statistics().requests} against ${dispatched.requests.length} dispatched`)
+
+    // A request whose conversation the host handed back after a reload: the transcript it persisted.
+    const afterReload = new OperationContextDiagnostics("op-regression-9-resumed", 0, () => 0)
+    const resumed = scripted(["Done." ])
+    await collect(withTools(resumed.client, workspaceTools(root), {
+      mode: "native",
+      maxResultChars: 200_000,
+      contextWindow: () => 20_000,
+      projectorSettings: settings(),
+      project,
+      registeredTools: ["query_evidence"],
+      projectionFacts: (observationIds) => recoverable(observationIds),
+      onToolResult: async () => UUID,
+      contextDiagnostics: afterReload
+    }).chat({ model: "m", messages: dispatched.requests[1]?.messages ?? [] }))
+
+    assert.strictEqual(afterReload.statistics().requests, resumed.requests.length, "the request handed back after a reload was planned before it was sent")
+  }
+  finally
   {
     fs.rmSync(root, { recursive: true, force: true })
   }
