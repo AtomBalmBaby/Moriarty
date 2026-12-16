@@ -32,5 +32,6 @@ Preserve isolated scratch, user-data, extension, workspace, storage and project-
 
 These are unconditional requirements, not preferences. Convenience does not justify exceptions.
 
+When live (bootstrap) testing the extension, always test the full build.
 
 Live inference requires explicit `MORIARTY_LIVE=1`, `MORIARTY_DEV_PROVIDERS_FILE` and `MORIARTY_DEV_PROVIDERS_OVERRIDE=1`.
