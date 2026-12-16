@@ -74,7 +74,9 @@ export interface ToolResultImage {
   description?: string
 }
 export interface ToolResult {
-  /** What the model is sent. */
+  /** A separate model-facing behavioural note, not part of stdout, stderr or evidence payload. */
+  advisory?: string
+  /** One line for the user: what was looked at and what came of it. */
   output: string
   /** One line for the user: what was looked at and what came of it. */
   summary: string

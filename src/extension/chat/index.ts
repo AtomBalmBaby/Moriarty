@@ -2457,7 +2457,19 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
       }
     }
   }
-
+  private gitBashAdvisoryOptions(): Pick<ToolLoopOptions, "gitBashAdvisoryConsumed" | "consumeGitBashAdvisory">
+  {
+    const key = "moriarty.experimental.gitBashAdvisory.consumed"
+    const read = (): Record<string, true> => this._extensionContext.globalState.get<Record<string, true>>(key) ?? {}
+    return {
+      gitBashAdvisoryConsumed: (conversationId) => read()[conversationId] === true,
+      consumeGitBashAdvisory: async (conversationId) =>
+      {
+        const next = { ...read(), [conversationId]: true as const }
+        await this._extensionContext.globalState.update(key, next)
+      }
+    }
+  }
   /**
    * The reasoning allocation `provider` is asked for: the token count its picker
    * chose, and only for the providers that are asked for a count. Undefined means
@@ -3851,7 +3863,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(provider),
-      ...this.repetitionOptions(),
+      ...this.repetitionOptions(), ...this.gitBashAdvisoryOptions(),
       reasoningInterruption: () =>
       {
         void this.refreshReasoningInterruptionConfig()
@@ -4284,7 +4296,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(provider),
-      ...this.repetitionOptions(),
+      ...this.repetitionOptions(), ...this.gitBashAdvisoryOptions(),
       reasoningInterruption: () =>
       {
         void this.refreshReasoningInterruptionConfig()

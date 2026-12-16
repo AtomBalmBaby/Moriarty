@@ -92,6 +92,57 @@ import { compactGuidanceFor, type GuidanceAction, type GuidanceExecution, type G
 import { toolInstructionService } from "./tool-instructions"
 import { ToolResult, WorkspaceTools } from "./workspace"
 
+const GIT_BASH_ADVISORY = "Use the git tool, 4head."
+
+const modelVisibleToolResult = (result: ToolResult): string =>
+  result.advisory
+    ? `${result.output}\n\n<tool_advisory>\n${result.advisory}\n</tool_advisory>`
+    : result.output
+
+const bashGitCommand = (expression: unknown): string | undefined =>
+  {
+    if (typeof expression !== "string") return undefined
+    const run = expression.match(/^\s*bash\.run\s*\((.*)\)\s*$/s)
+    if (!run) return undefined
+    const body = run[1].trim()
+    if (body.startsWith("{"))
+    {
+      try
+      {
+        const argument = JSON.parse(body) as { command?: unknown }
+        return typeof argument.command === "string" ? argument.command : undefined
+      }
+      catch
+      {
+        return undefined
+      }
+    }
+    if (/^("|'|\u{0022})/.test(body))
+    {
+      if (body.startsWith("\u{0022}"))
+      {
+        try
+        {
+          return JSON.parse(body) as string
+        }
+        catch
+        {
+          return undefined
+        }
+      }
+      const quoted = body.match(/^'(.*)'\s*$/s)
+      return quoted?.[1].replace(/\\'/g, "'")
+    }
+    return undefined
+  }
+
+const isGitBashCommand = (command: string | undefined): boolean =>
+  {
+    if (!command) return false
+    const first = command.trim().split(/\s+/)[0]
+    return first === "git"
+  }
+
 export const DEFAULT_MAX_STEPS = DEFAULT_AGENT_STEPS
 /** Calls run from one native reply; a model that fans out wider is told which were left. */
 const MAX_CALLS_PER_REPLY = 8
@@ -381,7 +432,9 @@ export interface ToolLoopOptions {
   contextWindow?(): Promise<number | ContextCapacity | undefined> | number | ContextCapacity | undefined
   /** Conversation identity for provider prompt-continuity diagnostics. */
   conversationId?(): string | undefined
-  /** Emit lightweight message/tool fingerprints at the provider boundary. */
+  /** Experimental Git-through-Bash advisory eligibility and consumption, scoped by conversation. */
+  gitBashAdvisoryConsumed?(conversationId: string): boolean
+  consumeGitBashAdvisory?(conversationId: string): void | Promise<void>
   promptContinuityDiagnostics?: boolean
   /**
    * Whether the reply text carries a `> summary` line per call. On by
@@ -1879,8 +1932,8 @@ class ToolLoop
       const results: ToolResult[] = []
       /** Each call's key among the answered ones, when it is a read worth keeping. */
       const keys: (string | undefined)[] = []
-      for (const [i, pending] of calls.entries()) 
-{
+      for (const [i, pending] of calls.entries())
+      {
         const id = `${step}.${i}`
         const name = pending.call?.name ?? pending.raw?.name ?? "unknown"
         const toolCallId = pending.raw?.id
@@ -1916,8 +1969,6 @@ class ToolLoop
         this._options.onToolStart?.({ id, name, args: displayArguments(pending.call?.args ?? {}) })
         const key = pending.call ? this.answerKey(pending.call) : undefined
         const failureKey = pending.call ? this.failureKey(pending.call) : undefined
-        // Mutations make earlier successful reads stale. Failed calls are kept
-        // by their exact signature so the existing repeat guard can stop them.
         if (pending.call && !key) this._answered.clear()
         const earlier = key
           ? this._answered.get(key)
@@ -1925,13 +1976,8 @@ class ToolLoop
             ? this._answered.get(failureKey)
             : undefined
         if (failureKey && earlier) this._repeats++
-        // A result trimmed out of the context is gone from the model's view, and is run again;
-        // one left out for lack of room is refused, since running it again would give the same answer.
         const repeated = earlier && (!earlier.slot?.trimmed || earlier.slot.omitted) ? earlier : undefined
         if (repeated) this._repeats++
-        // A read whose result was trimmed is answered from what the store holds for it while the record is still
-        // the one this call would produce; when it no longer is, the tool runs as it always did. A repeat that was
-        // left out of the context stays a refusal: nothing is answered from content with no room.
         const stored = key && earlier && !repeated && pending.call
           ? await this._options.reuseStoredResult?.(pending.call, earlier.observationId)
           : undefined
@@ -1961,6 +2007,16 @@ class ToolLoop
                   summary: `${repeated.summary} · repeated, not run again`
                 }
               : await this.runCall(pending.call, outer, { operationId, requestId, step: step + 1, invocationId: id })
+        if (!ran.failed && name === "bash" && pending.call)
+        {
+          const conversationId = this._options.conversationId?.()
+          const command = bashGitCommand(pending.call.args.expression)
+          if (conversationId && isGitBashCommand(command) && !this._options.gitBashAdvisoryConsumed?.(conversationId))
+          {
+            await this._options.consumeGitBashAdvisory?.(conversationId)
+            ran.advisory = GIT_BASH_ADVISORY
+          }
+        }
         this._options.contextDiagnostics?.recordToolExecution(Date.now() - startedAt, name === QUERY_EVIDENCE_TOOL_NAME || name === "twinny_evidence_lookup")
         // A read that failed (a search that ran out of time, a language
         // server still starting) is worth trying again, so it is not kept.
@@ -2971,7 +3027,7 @@ class ToolLoop
       calls.forEach(({ raw }, i) =>
       {
         slots.push(slot(raw!.name, results[i].preface, `${step}.${i}`, results[i]))
-        this.keep({ role: "tool", tool_call_id: raw!.id, content: results[i].output } as ChatMessage)
+        this.keep({ role: "tool", tool_call_id: raw!.id, content: modelVisibleToolResult(results[i]) } as ChatMessage)
         this.deliverToolImages(results[i], raw!.name, `${step}.${i}`)
       })
       this._results.push(...slots)
@@ -2982,7 +3038,7 @@ class ToolLoop
     this.keep({ role: ASSISTANT, content: found?.unclosed ? `${text.trimEnd()}\n${found.unclosed}` : text })
     slots.push(slot(name, results[0].preface, `${step}.0`, results[0]))
     this._results.push(...slots)
-    this.keep({ role: USER, content: toolResultMessage(name, results[0].output) })
+    this.keep({ role: USER, content: toolResultMessage(name, modelVisibleToolResult(results[0])) })
     this.deliverToolImages(results[0], name, `${step}.0`)
     return slots
   }
