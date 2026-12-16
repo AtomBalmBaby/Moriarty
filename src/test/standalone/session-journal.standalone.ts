@@ -181,8 +181,8 @@ test("Stage 5 committed history survives abrupt host termination", () => {
   const root = scratch()
   const script = `
     const fs = require('node:fs')
-    const { UiFrameworkPipeline } = require(process.cwd() + '/out/extension/ui-framework/pipeline.js')
-    const { WidgetZeroSessionJournal } = require(process.cwd() + '/out/extension/ui-framework/session-journal.js')
+    const { UiFrameworkPipeline } = require(process.cwd() + '/out-test/extension/ui-framework/pipeline.js')
+    const { WidgetZeroSessionJournal } = require(process.cwd() + '/out-test/extension/ui-framework/session-journal.js')
     const pipeline = new UiFrameworkPipeline('stage5-abrupt')
     const journal = new WidgetZeroSessionJournal(pipeline, { databaseDirectory: process.argv[1], workSessionId: 'stage5-abrupt', flushIntervalMs: 1 })
     pipeline.publish({ source: 'live', category: 'abrupt.fixture', role: 'fragment', lifecycle: 'created', operationId: 'op-abrupt', payload: { committed: true } })

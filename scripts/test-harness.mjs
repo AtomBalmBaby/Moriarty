@@ -175,11 +175,11 @@ if (cancelRunId || hasOption("cancel")) {
 }
 
 const sourceRevision = getRevision()
-let standaloneFiles = fs.existsSync(path.join(repositoryRoot, "out/test/standalone"))
-  ? fs.readdirSync(path.join(repositoryRoot, "out/test/standalone")).filter((file) => file.endsWith(".standalone.js")).map((file) => path.join(repositoryRoot, "out/test/standalone", file))
+let standaloneFiles = fs.existsSync(path.join(repositoryRoot, "out-test/test/standalone"))
+  ? fs.readdirSync(path.join(repositoryRoot, "out-test/test/standalone")).filter((file) => file.endsWith(".standalone.js")).map((file) => path.join(repositoryRoot, "out-test/test/standalone", file))
   : []
-let suiteFiles = fs.existsSync(path.join(repositoryRoot, "out/test/suite"))
-  ? fs.readdirSync(path.join(repositoryRoot, "out/test/suite")).filter((file) => file.endsWith(".test.js")).map((file) => path.join(repositoryRoot, "out/test/suite", file))
+let suiteFiles = fs.existsSync(path.join(repositoryRoot, "out-test/test/suite"))
+  ? fs.readdirSync(path.join(repositoryRoot, "out-test/test/suite")).filter((file) => file.endsWith(".test.js")).map((file) => path.join(repositoryRoot, "out-test/test/suite", file))
   : []
 
 if (hasOption("list")) {
@@ -455,8 +455,8 @@ const buildIfNeeded = async () => {
     const result = await runProcess("compile-tests", "npm", ["run", "build-tests"], {})
     if (result.exitCode !== 0) throw new Error(`Test compilation failed with exit code ${result.exitCode}`)
   }
-  const standaloneDir = path.join(repositoryRoot, "out/test/standalone")
-  const suiteDir = path.join(repositoryRoot, "out/test/suite")
+  const standaloneDir = path.join(repositoryRoot, "out-test/test/standalone")
+  const suiteDir = path.join(repositoryRoot, "out-test/test/suite")
   standaloneFiles = fs.existsSync(standaloneDir)
     ? fs.readdirSync(standaloneDir).filter((file) => file.endsWith(".standalone.js")).map((file) => path.join(standaloneDir, file))
     : []
@@ -485,7 +485,7 @@ const runStandalone = async () => {
   const selectedFiles = repeatedOption("file")
   if (selectedFiles.length) {
     files = selectedFiles.map((file) => path.resolve(repositoryRoot, file))
-      .map((file) => file.endsWith(".standalone.js") ? file : path.join(repositoryRoot, "out/test/standalone", `${path.basename(file, path.extname(file)).replace(/\.standalone$/, "")}.standalone.js`))
+      .map((file) => file.endsWith(".standalone.js") ? file : path.join(repositoryRoot, "out-test/test/standalone", `${path.basename(file, path.extname(file)).replace(/\.standalone$/, "")}.standalone.js`))
       .filter((file) => fs.existsSync(file))
     if (!files.length) throw new Error("Invalid test file selection: no matching standalone test file.")
   }
@@ -591,7 +591,7 @@ const runVscode = async () => {
     (fs.existsSync(designatedProviderFile) ? designatedProviderFile : legacyProviderFile)
   const deterministicProviderFile = providerFileOption ||
     path.join(repositoryRoot, "src/test/moriarty-providers.json")
-  const result = await runProcess("vscode-integration", process.execPath, [path.join(repositoryRoot, "out/test/runTest.js")], {
+  const result = await runProcess("vscode-integration", process.execPath, [path.join(repositoryRoot, "out-test/test/runTest.js")], {
     MORIARTY_TEST_RUN_ID: runId,
     MORIARTY_TEST_PARENT_RUN: "1",
     MORIARTY_TEST_MODE: mode,

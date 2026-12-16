@@ -121,6 +121,7 @@ import { authoritativeExecutionReport, renderPlanContext } from "../todos/plan-c
 import { createDocumentSource, DocumentSource } from "../todos/project-config"
 import { currentProjectTodoStorage } from "../todos/project-storage"
 import { editDigest, PROJECT_FINGERPRINT, TodoRepository } from "../todos/repository"
+import { legacyToolResultCandidates, registerLegacyToolResult, registerLegacyTranscriptSnapshot, type LegacyToolResultCandidate } from "./legacy-evidence"
 import { toPosixPath } from "../todos/source-roots"
 import { SourceValidityBoundary } from "../todos/source-validity"
 import { SqliteFile } from "../todos/sqlite"
@@ -493,6 +494,7 @@ export class Chat extends Base
   private readonly _extensionContext: ExtensionContext
   private readonly _promptInstructions: PromptInstructionResolver
   private readonly _todoRepository?: TodoRepository
+  private _legacyToolResultCandidates?: Map<string, LegacyToolResultCandidate>
   /** Runs editor commands for file edits; tests substitute it to control the command boundary. */
   private readonly _editCommands?: EditCommandRunner
   /** Identifies the edits this controller dispatches; defaults to the extension host. */
@@ -1661,6 +1663,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
         try 
 {
           this._conversation = await buildChatTurn(messages, {
+            resolveLegacyObservation: (callId, text) => this.resolveLegacyObservation(callId, text),
             systemPrompt: async () => 
 {
               const snapshot = await this._context.systemPromptSnapshot()
@@ -2780,6 +2783,31 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
  catch (error) 
 {
       logger.warn(`[Execution] Could not build the authoritative TODO report: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  private async resolveLegacyObservation(callId: string, text: string): Promise<string | undefined>
+  {
+    if (!this._todoRepository) return undefined
+    if (!this._legacyToolResultCandidates)
+    {
+      const sessionDataRoot = path.resolve(this._extensionContext.globalStorageUri.fsPath, "../../../agentSessionData")
+      this._legacyToolResultCandidates = new Map(
+        legacyToolResultCandidates(sessionDataRoot).map((candidate) => [candidate.callId, candidate])
+      )
+    }
+    const scope = this.activeTodoScope()
+    if (!scope) return undefined
+    try
+    {
+      const candidate = this._legacyToolResultCandidates.get(callId)
+      if (candidate) return await registerLegacyToolResult(this._todoRepository, scope, candidate)
+      if (!text.trim()) return undefined
+      return await registerLegacyTranscriptSnapshot(this._todoRepository, scope, callId, text)
+    }
+    catch
+    {
+      return undefined
     }
   }
 

@@ -14,6 +14,7 @@ import * as cheerio from "cheerio"
 
 import { ASSISTANT, SYSTEM, TOP_LEVEL_MENTIONS, USER } from "../../common/constants"
 import { ChatCompletionMessage } from "../../common/types"
+import { withResultIntegrity } from "../tools/budget"
 
 export type ContextSource = "workspace" | "problems" | "git" | "terminal"
 
@@ -116,6 +117,7 @@ const toApiMessage = (
 /** What a turn needs from the editor and the workspace. */
 export interface TurnContext {
   systemPrompt(): Promise<string>
+  resolveLegacyObservation?(callId: string, text: string): Promise<string | undefined>
   /**
    * Everything besides the user's words: the selection, what the named
    * sources pull in, and attached code. `history` is the conversation so
@@ -165,14 +167,27 @@ export const buildChatTurn = async (
   const asked = `${question}\n\n${extra.trim()}`.trim()
   return [
     { role: SYSTEM, content: await context.systemPrompt() },
-    ...history.flatMap(({ message, text }) => {
+    ...((await Promise.all(history.map(async ({ message, text }) => {
       // The reply's own calls and results, ahead of the reply's text, so the order the work happened in
       // is the order the model reads it in, and each call stays beside the result it produced.
       const transcript = message.toolTranscript
-      if (transcript?.length) return [...transcript, toApiMessage(message, text)]
+      if (transcript?.length)
+      {
+        const recovered = await Promise.all(transcript.map(async (item) => 
+        {
+          if (item.role !== "tool") return item
+          const callId = (item as { tool_call_id?: unknown }).tool_call_id
+          if (typeof callId !== "string" || !callId.trim()) return item
+          const legacyText = typeof item.content === "string" ? item.content : ""
+          const observationId = await context.resolveLegacyObservation?.(callId, legacyText)
+          if (!observationId) return item
+          return { ...item, content: withResultIntegrity(legacyText, { status: "complete", observationId }) }
+        }))
+        return [...recovered, toApiMessage(message, text)]
+      }
       const notes = message.toolNotes?.trim()
       return [toApiMessage(message, notes ? `${SUMMARY_HEADER}\n${notes}\n\n${text}` : text)]
-    }),
+    })))).flat(),
     toApiMessage(last, asked)
   ]
 }

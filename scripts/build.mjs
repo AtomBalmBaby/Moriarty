@@ -29,6 +29,50 @@ const gitRevision = (() => {
     return "unknown"
   }
 })()
+/**
+ * Records the production artifacts with content hashes. Test compilation writes
+ * `out-test`, so nothing recorded here can be compiler output; packaging compares
+ * the archive against these hashes rather than checking that files merely exist.
+ */
+const manifestPath = path.join("out", "build-manifest.json")
+
+const copiedAssets = () => {
+  const found = []
+  for (const name of ["out/ort-wasm-simd.wasm", "out/tree-sitter.wasm"]) {
+    if (fs.existsSync(name)) found.push(name)
+  }
+  const wasmDir = path.join("out", "tree-sitter-wasms")
+  if (fs.existsSync(wasmDir)) {
+    for (const entry of fs.readdirSync(wasmDir)) {
+      if (entry.endsWith(".wasm")) found.push(path.join(wasmDir, entry))
+    }
+  }
+  return found
+}
+
+const writeBuildManifest = (outputs, revision) => {
+  const names = [...new Set([...outputs, ...copiedAssets()])]
+    .filter((name) => !name.endsWith(".map"))
+    .filter((name) => fs.existsSync(name))
+    .sort()
+  const artifacts = names.map((name) => {
+    const bytes = fs.readFileSync(name)
+    return {
+      path: `extension/${name}`,
+      bytes: bytes.byteLength,
+      sha256: crypto.createHash("sha256").update(bytes).digest("hex")
+    }
+  })
+  fs.writeFileSync(manifestPath, `${JSON.stringify({
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    revision,
+    producer: "esbuild",
+    artifacts
+  }, null, 2)}\n`)
+  return artifacts.length
+}
+
 
 const lanceGlibcCheck = {
   name: "lancedb-glibc-check",
@@ -160,10 +204,18 @@ const lanceGlibcCheck = {
     await ectx.watch();
     await nctx.watch();
   } else {
-    await esbuild.build(webConfig);
-    await esbuild.build(labConfig);
-    await esbuild.build(canvasConfig);
-    await esbuild.build(extensionConfig);
-    await esbuild.build(nodeConfig);
+    const outputs = []
+    const metafiles = []
+    for (const config of [webConfig, labConfig, canvasConfig, extensionConfig, nodeConfig]) {
+      const result = await esbuild.build({ ...config, metafile: true })
+      outputs.push(...Object.keys(result.metafile.outputs))
+      metafiles.push(result.metafile)
+    }
+    const recorded = writeBuildManifest(outputs, gitRevision)
+    console.log(`Recorded ${recorded} production artifacts in ${manifestPath}`)
+    // Composition analysis reads this. It is diagnostics, never part of the package.
+    if (process.env.MORIARTY_BUILD_METAFILE) {
+      fs.writeFileSync(process.env.MORIARTY_BUILD_METAFILE, `${JSON.stringify({ outputs: metafiles.map((metafile) => metafile.outputs) }, null, 2)}\n`)
+    }
   }
 })()

@@ -1,0 +1,263 @@
+Architectural Audit Report — core-8-daemon
+1. Executive summary
+[O] core-8-daemon is a single-process Linux daemon (Raspberry Pi deployment, systemd-managed) that acts as an automation and integration engine between an MQTT broker, a relational SQLite database (CORE.db), an external REST "overseer" service, UDP devices, and an MQTT log store. Its total footprint is small (~3,200 lines across 14 source files and 4 headers), but its architecture is remarkably consistent:
+
+One authoritative relational store. The SQLite database is the single source of truth for configuration, device registry, internal variables, timers, scheduled actions, and message-translation rules. Application logic is expressed as guards expressed in SQL (SELECT predicates) plus flag columns (done, enabled, active, online).
+Fork-per-job execution. Every unit of work runs in a freshly forked child process that opens its own DB connection, performs a synchronous scan/mutate/publish cycle, and exits. The parent process is a pure supervisor: it drains a message queue, spawns jobs, gates periodic pollers, and reaps finished children.
+Stateless evaluators over durable state. There are no in-memory state machines. Durable operation state lives entirely in table rows (notably the done flag on timer-action rows), so a daemon restart resumes pending work naturally.
+Purpose-built SQL views (v_inputs_plain, v_outputs_plain, timer views, puzzle view) centralize matching/join logic so that subsystems never duplicate query structure in code.
+Honest assessment [O]: this is a pragmatic, event-driven rule engine with strong isolation properties but deliberately minimal machinery: no transactions, no correlation identifiers, no request/response pairing, no graceful shutdown, and several real bugs (dangling-pointer paths in the linked list, an unchecked DB handle, skip-after-remove traversal). Its value as inspiration lies in where the state lives (the database, with guard predicates and completion flags), not in its C++ mechanisms.
+
+2. Overall architectural model
+[O] The system is a classic supervisor + ephemeral worker topology:
+
+                ┌─────────────────────────────────────────────┐
+                │              core8d (main process)          │
+ MQTT broker ═══╡ mosquitto client (libmosquitto loop thread) │
+   (subscribe)  │        │ copies topic+payload into queue    │
+                │        ▼                                    │
+                │  std::list<msg_t> msgqueue  (transient)     │
+                │        │  main loop @1ms:                    │
+                │        │  - reload config (every 10s)        │
+                │        │  - drain ONE message, fan out to    │
+                │        │    enabled subsystems               │
+                │        │  - harvest child processes          │
+                │        │  - fire periodic pollers (1s/4s)    │
+                └────────┬────────────────────────────────────┘
+                         │ fork() per job
+     ┌───────────────────┼───────────────────────────┐
+     ▼                   ▼                           ▼
+ worker process    worker process               worker process
+ (translator)      (IVS rules)                  (timers)
+     │  open SQLite ──►  CORE.db  (authoritative: config, devices,
+     │  shell out           variables, timers, actions, translations)
+     ├─ mosquitto_pub ─►  broker (publish)
+     ├─ curl (httpget) ─► overseer REST service
+     └─ echo > /dev/udp ► UDP devices
+Key structural facts [O]:
+
+The main process never executes business logic. It only: bootstraps config, connects MQTT, enqueues messages, dispatches, and reaps children.
+All shared state crosses the fork boundary implicitly (via the inherited global config struct) and explicitly via the database. There is no shared-memory coordination between workers.
+The global config_t struct is a derived, periodically refreshed view of the config table (re-read every 10 seconds via an interval gate), which means subsystem enable flags can change at runtime without restart [O].
+The mosquitto connection handle is owned exclusively by main (subscribe path); all publishing is done by shelling out mosquitto_pub from workers — a deliberate decoupling with real downsides (§10) [O].
+Deliberate, consistently applied patterns [O]:
+
+Guard-in-SQL: every subsystem's "does this event apply to me?" test is a SQL SELECT with WHERE predicates; zero event matches = zero work.
+Deferred-write queues: subsystems collect SQL statements into a local list during the read phase, then execute them in a second phase, chaining side-effects (e.g., IVS output evaluation after each variable write).
+Uniform proc_ entry-point convention*: every subsystem exposes pid_t proc_*(...) that checks its enable flag, forks, and follows the identical error/exit template. This is copy-paste-uniform — the same skeleton appears in 8 files [O].
+Column-index enums (CORE_ivs, CORE_device, etc. in COREdb.h) abstract column positions into named constants, avoiding magic indices scattered across subsystems.
+3. Subsystem responsibilities and ownership boundaries
+[O] Ten subsystems plus shared infrastructure, each one file, each owning nothing persistent in memory:
+
+Subsystem	Responsibility	Owns (authoritative writes to)
+main	bootstrap, config reload, MQTT subscription, message queue, dispatch, supervision	message queue (transient only)
+translator	exact topic+payload → replacement topic/payload republish	none (read-only)
+IVS engine	variable input rules (arithmetic ops) and conditional outputs (comparisons → MQTT/UDP/REST)	variable store (value, guarded)
+timer input	message matches → enable/cancel timer rows	timer rows
+timer action (TaT)	1s poller: due actions → dispatch + mark done; optional variable writes with chained output evaluation	action done flags; optionally variables
+prop (RFID)	tag on/off → device lookup, occupancy registry update, translated republish	occupancy rows
+puzzle backgrounds	message match → background change	puzzle rows
+client status	broker $SYS / nanoMQ connect/disconnect events → device online/offline tracking	device online/epoch columns
+system commands	SYS/* admin commands: reset registries, stats, ping-all, log rotation	resets across tables; log config key
+logging	per-message audit insert into a separate log DB with device attribution; rotation via VACUUM INTO	log DB (historical, append-only)
+overseer sync	1s poll of REST status JSON; while game state is "RUNNING", mirror remaining time into a variable and trigger output evaluation; mirrors game state into a small state file	one variable (guarded by game state)
+infrastructure	httpget (curl wrapper), util (interval gates, linked list, publish helpers), threadmanager (child registry/reaping), COREdb.h (schema column enums)	child registry (memory)
+Ownership boundaries [O]: the only pieces of state owned in memory by a component are (a) main's message queue, (b) the child-process registry, and (c) per-worker local lists. Everything else is either derived (config struct, game-state file mirror) or lives in the two SQLite databases. Ownership of DB rows is not exclusive: several subsystems write the variable store and the device table. Coordination is left entirely to SQLite's busy timeout + WAL mode [O].
+
+4. State-machine and execution-control architecture
+This is the section where the audit must be blunt.
+
+4.1 There are no in-memory finite state machines [O]
+The only class bearing the name is LSM ("lite state machine") in util.h, and it is not a state machine at all: it holds an interval, a state byte, and a last-check timestamp; CheckTime() returns 1 when the interval has elapsed. It is a periodic scheduling gate, used six times (config reload 10s, stats 5s, harvest diagnostics 20s, overseer sync 1s, overseer LED status 4s, TaT poll 1s). The State field is never read anywhere. [O]
+
+4.2 The real state machine is database-resident [O]
+The durable stateful operation in this system is the scheduled action (timer/TaT path):
+
+State representation: rows in an action table with columns enabled, timer_target (deadline epoch), done (completion flag), plus cancel.
+Transition trigger: the 1-second poller evaluates the guard enabled = 1 AND done = 0 AND timer_target < now.
+Transition: dispatch the side-effect (MQTT/UDP publish, optional variable write with chained output evaluation), then queue UPDATE ... SET Done = 1.
+Invalid-transition prevention: the guard is embedded in the SELECT predicate — a row that is already done is simply not selected. There is no transition table, no dispatch function, no enum of states; "states" are implicit combinations of flag columns.
+Recovery: because completion is a durable flag, a crash mid-cycle leaves the row pending and the next daemon start reprocesses it. Execution does not "resume from recorded position" — it re-evaluates the guard, which is idempotent by design [I].
+   (event: message enables/cancels timer)
+            │
+            ▼
+   ┌─────────────────┐   guard: enabled=1, done=0, target<now
+   │  PENDING row    │────────────────────────────────►┌──────────────┐
+   │ (timers + action│   [1s poll re-evaluates]        │  DISPATCH     │
+   │  table rows)    │                                │  publish MQTT/ │
+   └─────────────────┘                                │  UDP; queue    │
+            ▲                                         │  var writes    │
+            │  cancel event sets enabled=0            │  done=1        │
+            │                                         └──────┬───────┘
+   (crash before done=1 write → row stays pending,          │
+    reprocessed on restart; may re-fire side effects)       ▼
+                                                    ┌─────────────────┐
+                                                    │    DONE row     │
+                                                    │ (never reselected│
+                                                    │  until reset cmd)│
+                                                    └─────────────────┘
+This is a genuine state machine, but its states are query results, not typed values. It is "status columns plus guard predicates" rather than a dispatch-based FSM — worth naming precisely, per the audit brief's requirement to distinguish real FSM architecture from procedural status variables.
+
+4.3 The variable engine is event-driven rules, not states [O]
+The IVS (internal variable store) subsystem applies arithmetic operators (=, +, -, *, /) from matched input rules to a stored value, then evaluates output rules with comparison operators (=, !=, <, <=, >, >=, inclusive range) and fires MQTT/UDP/REST outputs. This is a classic condition-action rule engine over stored state, with no notion of prior state beyond the stored value itself.
+
+4.4 A thin external-state mirror [O]
+The overseer sync keeps a game-state string in a small file and in a global buffer, mutating the game-time variable only when the mirrored state is "RUNNING". This is the closest thing to "state gating a transition", but it is a single-boolean-style gate, not a machine.
+
+Conclusion for §4 [O]: the application's execution control is (1) periodic gates, (2) event-triggered SQL-guarded rule evaluation, and (3) durable completion flags. There is no transition dispatch table, no state enum, no invalid-transition rejection beyond SQL predicates.
+
+5. Cooperative scheduling and asynchronous coordination
+[O] The concurrency model is not cooperative; it is preemptive process isolation:
+
+Dispatch: the main loop drains exactly one message per iteration (1 ms sleep), then offers it to every enabled subsystem, each of which fork()s. Up to seven forks per message.
+Yielding/resumption: none. Jobs run to completion synchronously inside the child and exit(0). There is no coroutine, no continuation, no yield point anywhere in the codebase.
+Submission vs. completion separation: genuine and clean — registerThread(pid) records {pid, start epoch, alive} into the lList<thread_t> registry; harvestThreads() runs kill(pid, 0) liveness checks plus waitpid(WNOHANG) reaping each cycle, accumulates runtime, and frees registry entries. This is a real producer/consumer split between submitter and reaper, mediated by an OS-level completion channel (process exit) rather than callbacks.
+Non-blocking of unrelated work [O]: because each job is a separate process, a slow job (e.g., an HTTP GET to the overseer with no timeout configured in the curl wrapper) cannot block the main loop or other jobs. This is the architecture's primary anti-blocking mechanism.
+Resource contention [O]: concurrent workers contend only on the SQLite files. Every connection sets busy_timeout (100–1000 ms depending on subsystem; 10 ms for overseer) and the config reader enables WAL. Contention is arbitrated by the database, not by the application. There is no application-level mutex, no queueing of mutations, no deadlock avoidance logic beyond timeouts.
+Backpressure [O]: the message queue is an unbounded std::list. One message dispatched per millisecond caps throughput at roughly 1,000 dispatches/sec; sustained bursts grow the queue without bound and without any drop policy.
+Async responses: there are none in the request/response sense. Asynchronous outputs are fire-and-forget publishes; the only true async inbound is the broker callback, which immediately decouples into the queue.
+Portable vs. threading-dependent [O]: the principles — submit/completion separation, per-job isolation so slow work can't block the loop, DB-mediated contention — are portable to a single-threaded runtime. The mechanism — fork() per job, kill(pid,0) liveness, waitpid reaping, shell-executed publishers — is POSIX/C++-specific. A single-threaded runtime would replace fork with task spawning and liveness checks with promise/task tracking.
+
+6. Generic data structures and object lifecycle
+[O] The codebase contains exactly one generic container template: lList<T>, a doubly-linked list with a cursor (index) and a current-data pointer (data), plus head/tail/total. Operations: push_head/push_tail, pop_head/pop_tail, insert (at cursor), remove (at cursor, cursor advances to next), reset_head/reset_tail, post-increment/decrement traversal, count.
+
+Usage [O]: it is explicitly instantiated (template class lList<thread_t>;) for exactly one purpose — the child-process registry in threadmanager.cpp. The message queue uses std::list<msg_t> by value; deferred SQL write lists use std::list<char*> / std::list<IVS_Write*>. So the "linked-list template architecture" is real but narrow: a cursor-based registry abstraction, not a pervasive container framework.
+
+Ownership semantics [O]:
+
+The list owns the nodes; the caller owns the data pointers. The destructor frees nothing — in threadmanager, the harvester explicitly deletes the thread_t after remove(). Ownership transfer is manual and convention-based, not encapsulated.
+Node identity is positional (cursor), not key-based. There is no find(key) — traversal is linear, which is acceptable for the observed scale (tens of live children).
+The cursor semantics are the interesting design choice: removal-during-traversal is supported by design (remove() advances the cursor), which is exactly what the reaping loop needs.
+Observed defects in this container [O] (relevant because the audit asks what the design actually provides):
+
+pop_head on the last element executes delete head; head=tail=index; — leaving all three pointers to freed memory (pop_tail correctly NULLs them). A later reset_head() would dereference freed memory. Latent because the only user's loop guard usually prevents it.
+The reaping loop captures total before iterating but removes elements inside the loop, and remove() advances the cursor and then the loop's increment advances it again — so after a removal, one registry entry is skipped and the loop bound is stale. Survivable only because harvest runs periodically; it's a slow-leak-style limitation, not a crash.
+LSM constructors never initialize PreviousMillis; global instances work only because static storage zero-initializes.
+Design principles independent of the implementation [I]: the conceptual benefits here — (a) a cursor that makes safe concurrent-iteration mutation possible, (b) explicit caller-owned payloads with documented ownership transfer, (c) one generic template reused across a registry use-case — transfer to any language. The literal node-chaining does not; a Map/array with an explicit iterator in TypeScript delivers the same invariants more safely.
+
+Other reusable abstractions [O]: the column-index enums (COREdb.h namespaces), the BITFIELD/CHARFIELD unions (bit-packing utilities), and the uniform proc_* fork template. The enums are the most transferable: they turn positional DB access into named, compile-checked identifiers.
+
+7. Persistence and database architecture
+[O] Two SQLite databases with clearly separated roles:
+
+CORE.db — authoritative state store. Tables (described abstractly): a key/value config table; a device registry (MQTT pub/sub topics, online flag, online/offline epochs, tracking flag); an internal-variable table storing both current value and initial value (enabling whole-store reset); occupancy/property rows (RFID key, active flag, location = device id, epoch); puzzle rows with a background column; timer rows (enabled, epoch); scheduled-action rows (deadline, done flag, cancel flag, target device/type/topic/message, optional variable write); a translation mapping table. Crucially, seven views pre-join these tables into purpose-built "match surfaces" (inputs, outputs, two timer views, puzzle view) so each subsystem queries one view instead of reimplementing joins.
+Log DB — historical record. Append-only message log with device attribution; rotated by VACUUM INTO a timestamped filename, then DELETE FROM ... ; VACUUM;, with the archive filename recorded back into the config table. Its location is hard-coded into another application's directory — a cross-project coupling [O].
+Record identity and relationships [O]: integer primary keys everywhere; relationships are by id columns (ivs_id, timer_id, device_id, puzzle_id, location = device_id) with no declared foreign keys observed — relational integrity is maintained by convention and by the fact that rows are matched through views rather than ad-hoc joins.
+
+Access abstraction [O]: there is no repository/DAO layer. Each subsystem contains its own inline sqlite3_prepare_v2/step/finalize code with fixed 256-byte statement buffers built by sprintf string concatenation. The duplication is suppressed not by abstraction but by the views (one query surface per concern) and the column enums.
+
+Transaction boundaries [O]: none exist. No BEGIN/COMMIT anywhere. The "deferred write list" pattern is a manual batching device: collect statements during the read phase, execute sequentially in the write phase, chaining side-effects per write. This gives ordering control and slightly shorter lock exposure, but not atomicity. A crash between the read phase and mid-write-phase leaves partially applied multi-row mutations [O].
+
+Concurrency model [O]: WAL journal mode, SQLITE_OPEN_FULLMUTEX per connection, busy timeouts of 10–1000 ms. This is the entire conflict-resolution story: writers serialize at the DB level; losers wait up to the timeout; there is no retry-on-SQLITE_BUSY logic, so a timeout expires the stepret silently (errors print via macros but processing continues; some paths exit(1) on invalid operators).
+
+Loading/reconstruction [O]: at startup the config table is read once, then re-read every 10 s; pending actions are reconstructed implicitly because the poller's guard query naturally re-selects undone rows. There is no explicit "recover in-flight operations" routine — recovery is emergent from durable flags, which is the strongest single recovery design in the codebase.
+
+Note on the schema-sophistication question [O]: the application manages a nontrivial relational schema without duplicating DB logic primarily through views as query abstraction and column enums, plus the discipline that each subsystem touches only its own match surface. It does not use prepared-statement caching, parameter binding, or a schema migration mechanism (none observed).
+
+8. Representative lifecycles (abstract diagrams)
+8.1 Message → rule evaluation → output fan-out (the IVS path)
+ broker message ─► callback copies topic+payload (g_malloc) ─► msgqueue
+      ─► main loop (1 msg/ms) ─► fork worker (IVS engine)
+            │  open CORE.db (read/write, busy_timeout 1s)
+            │  SELECT inputs-view WHERE prefix=topic AND payload=<exact|LIKE>
+            │  for each matched rule:
+            │     resolve operator (=,+,-,*,/) and operand (literal or
+            │     secondary variable lookup when operator marks "V-operand")
+            │     compute new value ─► queue write {statement, variable-id}
+            │  then, per queued write (in order):
+            │     execute UPDATE; call shared output evaluator(id):
+            │        SELECT outputs-view WHERE ivs_id = id
+            │        for each matching comparison: fire MQTT / UDP / REST
+            └─ exit(0)  ─► parent reaps via liveness check + waitpid
+The shared output evaluator is the key reuse point [O]: the same function is invoked from the IVS engine, the timer-action poller, and the overseer sync — one definition of "variable changed → what fires", owned by a single file. That is the codebase's best instance of "don't duplicate logic across components".
+
+8.2 Durable scheduled action (timer path)
+ message matches timer-input view ─► queue UPDATE timers (enabled/epoch) ─► execute
+ (1s poller)  SELECT actions WHERE enabled=1 AND done=0 AND target<now
+      ─► cancel flag? queue timer-disable
+      ─► dispatch MQTT/UDP action            ◄── fires BEFORE done=1 is written
+      ─► optional variable write queued ─► later executed + output evaluator called
+      ─► queue done=1 ─► execute
+ crash between dispatch and done-write ─► row pending ─► re-fired after restart
+8.3 Client presence tracking
+ broker $SYS / nanoMQ connect|disconnect event ─► fork worker
+   ─► parse payload (sscanf/strtok) for client id ─► skip our own id prefix
+   ─► UPDATE device SET online, epoch_online/offline WHERE clientid
+   ─► publish SYS/CONN or SYS/DISC
+ (4s poller) any tracked device offline? ─► REST report to overseer
+8.4 Data-lifecycle summary by category [O]
+Category	Creator	Authoritative owner	Identity	Read/mutators	Derived views
+Configuration	external tooling writes DB	SYSTEM table	name key	main reads every 10 s	in-memory config_t (derived)
+Device registry	external	device table	int id	client-status writer, log attribution, ping-all	log rows carry denormalized name/type
+Variable state	external init value	variable table (value + initial value)	int id	IVS engine, TaT poller, overseer sync	transient computed values
+Scheduled actions	external	action table	int id + done flag	input writer, 1s poller	none
+Occupancy	RFID event worker	occupancy table	RFID key	prop subsystem	none
+Message log	every worker (if logging on)	log DB	implicit rowid	logger, rotator	rotated archive file + config pointer
+Game state	overseer REST	overseer (external)	n/a	1s poller	file mirror + global string
+Single-authoritative-representation verdict [O]: yes for each category — one table is canonical, and every other representation is either transient (queues, computed values) or an explicitly refreshed mirror (config struct, game-state file). There is no case where two components hold divergent authoritative copies.
+
+9. Reliability mechanisms and architectural invariants
+What the implementation actually provides [O]
+Duplicate-processing mitigation: partial. QoS-2 subscriptions with clean_session=true mean no broker-side persistence; each delivered message is processed once. Durable done flags prevent re-firing scheduled actions across polls — except in the crash window between dispatch and the done-write (§8.2). Timer re-enabling is idempotent (a set, not an increment), so repeated messages are harmless there.
+Invalid-transition prevention: SQL guards only (done=0, timer_target<now, online='FALSE'). No enforcement beyond predicate selection.
+Lost operation state: largely prevented for scheduled actions (durable flags) and variables (durable values); not prevented for in-flight messages (queue is memory-only; a restart during a burst loses queued messages).
+Inconsistent persistence: not prevented — no transactions; multi-row mutations can be partially applied across a crash.
+Stale references: effectively impossible — no component holds pointers to others' data; identity is re-resolved by id-keyed queries at use time.
+Resource ownership conflicts: mitigated structurally (one worker per job, one DB handle per worker, always closed before exit); contention arbitrated by busy timeouts.
+Deadlocks / indefinite waits: DB waits are bounded by busy timeouts. However, the HTTP wrapper sets no transfer timeout — a hung overseer can leave a worker process alive indefinitely, lingering in the registry. The main loop itself cannot deadlock (no blocking calls except the queue drain and fork).
+Incorrect completion reporting: none exists — there is no completion acknowledgment to any requester; "completion" is only process exit observed by the reaper, and stats are printed on demand.
+Unbounded consumption: message queue unbounded; registry grows if liveness checks misfire; KillProcByName loops SIGKILL until no match (potentially long under contention).
+Shutdown: effectively nonexistent — the while(1) main loop makes the graceful teardown code unreachable; systemd Restart=on-failure is the actual recovery mechanism. Workers never receive signals; no SIGTERM handling is registered (the SIGCHLD registration is commented out).
+Invariants, classified [O / I]
+Enforced (by the DB or the OS):
+
+Concurrent writers to a store serialize via WAL + busy timeout; the DB is the sole arbiter.
+A finished job cannot corrupt main-process memory (process isolation; children only touch the DB and shell out).
+A scheduled action, once done=1, is unselectable by the guard until an explicit admin reset.
+Convention-based (developer discipline, not enforced): 4. Every worker: check enable flag → fork → open DB → guard-query → mutate → publish → close → exit(0). 5. One authoritative table per data category; derived mirrors are refreshed, never written back as truth. 6. Matching logic lives in views, not in per-subsystem SQL joins. 7. Side effects chained off a variable write must go through the single shared output evaluator. 8. Column access by named enum, never raw integers.
+
+Inferred intent [I]: the developer's organising principle is "the database is the program's memory; processes are disposable; the main loop is a pump." Isolation, durability-by-flag, and view-centralized matching are the load-bearing ideas; everything else (shell publishing, strtok parsing) is expedience.
+
+10. Observed limitations and uncertainties
+Concrete, evidenced defects and gaps:
+
+SQL built by sprintf concatenation everywhere — payloads/topics containing quotes break statements or inject SQL; no parameter binding anywhere. Also fixed 256-byte statement buffers with unbounded %s parsing into fixed char arrays in the client-status parser (overflow risk).
+Publishing via system("mosquitto_pub ... -m \"...\"") — shell quoting/injection exposure; no publish confirmation; a failed publish is undetectable.
+No transactions anywhere; the deferred-write queue orders but does not atomicize.
+Dispatch-before-done ordering in the timer-action path creates a duplicate-fire window on crash.
+Linked-list bugs: dangling head=tail=index after final pop_head; skip-after-remove plus stale total in the reaping loop (§6).
+Unchecked handle in log rotation: after opening the second DB, the code re-tests the first handle (if (db == NULL)), so a failed second open proceeds with a NULL handle.
+No HTTP timeouts in the curl wrapper; wrapper always returns 0 regardless of transfer result; curl_global_init/cleanup per call.
+Copy-paste artifacts: proc_system_cmd is gated by the timers enable flag (almost certainly wrong); several file headers duplicate the wrong module name; the SIGCHLD handler is dead code (early return).
+Odd flag usage: one open call passes SQLITE_OPEN_WAL as an open flag; the config reader (open read-only) issues PRAGMA journal_mode=WAL.
+Unbounded message queue, ~1 msg/ms dispatch ceiling, no backpressure or drop policy.
+Hard-coded external paths (log DB inside another application's directory; per-user runtime state file) — brittle deployment coupling.
+No tests (CTest is wired in CMakeLists.txt but no test targets exist); no CI observable in the repo.
+Uncertainties I could not resolve from source alone: the actual CORE.db schema DDL is not in this repo (only column enums and view names are inferable); the companion Node-RED/overseer components are outside the audit scope; whether WAL is actually active at runtime depends on the config reader's pragmas succeeding on a read-only connection.
+11. Transferable architectural principles
+Portable to a modern asynchronous runtime (TypeScript or similar):
+
+Authoritative external state with durable completion flags. Represent pending operations as records with an explicit completion predicate (done = 0 AND due < now); make the poller a stateless re-evaluator of that guard. Crash recovery becomes emergent, not coded. This is the single most valuable idea in the codebase.
+Guard-as-query transitions. Express "is this event applicable?" and "is this transition legal?" as data predicates, not scattered booleans. An FSM built this way is really "state rows + guard functions" — a legitimate pattern for durable workflow engines.
+Submit/completion separation with a liveness registry. A supervisor that records {id, startedAt} per unit of work and periodically checks liveness/completion is directly portable (task registry + promise settlement or heartbeat checks).
+Per-job isolation so slow work cannot block the pump. In a single-threaded runtime, the analog is: never await slow I/O inline in the dispatch loop; hand it to an independently tracked task; keep the loop non-blocking. The principle transfers; fork() does not.
+Centralized match surfaces (views) instead of duplicated query logic. Schema-level views, or equivalently typed query-builder definitions per concern, prevent the same join/matching logic from being reinvented per subsystem.
+Named column/field constants replacing positional access — trivially portable as typed interfaces/enums.
+Derived-mirror discipline. In-memory config/state as a periodically refreshed projection of the authoritative store, with runtime toggles taking effect without restart — a clean hot-reconfiguration pattern.
+Deferred-write batching with chained side-effects, upgraded to a real transaction: collect mutations during evaluation, commit atomically, then fire side-effects per committed mutation. The codebase's ordering instinct is right; its atomicity is missing — a modern design should fix exactly this.
+Separation of execution / persistence / transport / presentation is already implicit here (workers execute; DB persists; shell/curl transports; file mirror presents), and is worth making explicit in any redesign.
+C++/POSIX-specific techniques that should NOT be carried over: fork-per-job; shell-executed publishers; echo >/dev/udp; strtok-based JSON parsing; sprintf SQL; fixed-size C strings; manual node-chained cursor lists; unset-curl timeouts; unreachable graceful-shutdown code.
+
+Explicitly not recommended as inspiration: the absent request correlation (there is none), the absent transactions, the absent backpressure, and the buggy container implementations.
+
+12. Conclusions about the original developer's engineering approach
+[O/I, assessment] The developer built a small, resilient-by-isolation automation daemon with a coherent philosophy: the database remembers everything; processes are disposable; the main loop is a pump that never does work itself. The consistency of the proc_* template, the view-centralized matching, the single shared output evaluator, and the durable completion flags show deliberate, repeated design decisions rather than accident. The engineering is pragmatic and field-hardened (busy timeouts everywhere, systemd restart, periodic self-statistics), but the code also shows classic solo-developer expedience: heavy copy-paste, string-concatenated SQL, shell-based side effects, dead code, and several latent bugs that survive only because the workload is small and the guard queries are forgiving.
+
+As inspiration for a complex asynchronous agent-execution system, the audit's core takeaway is: the most valuable structure here is not any class or mechanism, but the placement of authority — state, guards, and completion live in durable records; runtime components are stateless evaluators and supervisors; slow work is isolated so the dispatch pump never blocks. A modern single-threaded asynchronous design could adopt nearly all of that while replacing fork/shell/strtok machinery with tasks, parameterized queries, transactions, and explicit correlation identifiers — the latter being precisely what this system lacks and therefore what a successor must add deliberately.
+
+The audit was read-only; no files were modified, no builds or services were run, and no source content was transmitted outside the workspace.
+
+qwen4-35b-a3b-gsq-rco-iq2_s
+3m 2s
+79.8 tok/s
+55k / 524k context

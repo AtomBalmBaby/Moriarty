@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "out-test"
+  },
+  "exclude": [
+    "node_modules",
+    ".vscode-test",
+    "out",
+    "out-test",
+    "dist",
+    "packages",
+    "scripts",
+    "assets",
+    "deploy",
+    "moriarty"
+  ]
+}

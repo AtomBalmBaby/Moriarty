@@ -7,7 +7,7 @@ const userData = process.env.MORIARTY_TEST_USER_DATA_DIR || path.join(extensionR
 const extensions = process.env.MORIARTY_TEST_EXTENSION_DIR || path.join(extensionRoot, '.vscode-test', 'extensions');
 
 module.exports = defineConfig({
-  files: ['out/test/suite/*.test.js'],
+  files: ['out-test/test/suite/*.test.js'],
   extensionDevelopmentPath: extensionRoot,
   workspaceFolder: workspace,
   launchArgs: [

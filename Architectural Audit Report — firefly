@@ -1,0 +1,291 @@
+Architectural Audit Report — firefly
+Scope: read-only architectural audit of the workspace at main/, components/*, include/, spiffs_image/, partition and build configuration. No builds, tests, or services were run. Moriarty's own source was not inspected.
+
+Evidence base: main/main.cpp (1034 lines), components/scripting/scripting.{h,cpp}, components/display/{display,display.cpp,led_driver,led_driver.cpp,effects_bgp,effects_bgp.cpp}, components/mqtt_driver/mqtt.cpp, components/config/config.{h,cpp}, components/filesys/{filesys,nv_kvp}.{h,cpp}, components/web/* (7 translation units), components/modbus/* (+ vendored plasmapper__pl_modbus library), components/dmx/dmx_slave.cpp, components/io_expander/expander.cpp, components/simpleson/json.h, components/util/util.h, components/rmt_extensions/*, partitions.csv, sdkconfig.
+
+1. Executive summary
+firefly is an ESP32-S3 embedded controller firmware for addressable LED strips, built on ESP-IDF/FreeRTOS. It is not a single-threaded asynchronous runtime; it is a multi-task RTOS application in which every subsystem is an independent FreeRTOS task and coordination happens through (a) shared authoritative data structures, (b) event-driven gates (network events, connection callbacks), (c) cooperative yielding between long operations, and (d) a small number of genuinely explicit finite state machines.
+
+The most architecturally interesting parts are:
+
+An explicit enum-based state machine driving flash/partition updates (partition_update_sm.cpp), with a context object that owns all working state, a dedicated progression task, and separate worker tasks for blocking I/O.
+A per-segment effect state machine (EFFECT::run) where each segment is an object owning its own task and a State discriminator, advanced on a timer cadence with rate-limited sub-gates.
+A script engine in which JSON documents on an SD card become first-class objects in a linked list, triggered from five independent input domains (MQTT, UDP, Modbus coils, IO-expander pins, DMX channels), each translated into the same structured identity (script id string) before dispatch.
+A single authoritative configuration document (a global JSON object) with timestamp-arbitrated synchronization between two persistent copies.
+The engineering philosophy is consistent: small explicit state machines embedded in object or task loops, fire-and-forget task spawning for side operations, chunked long operations with yields to protect the RTOS idle task, and identity preserved as structured strings/numbers rather than re-derived from serialized payloads. The implementation is pragmatic and has real limitations — no database, no transactional persistence, no durable operation state across reboots, and several concurrency hazards documented in §10.
+
+Honest scope correction up front: the audit brief asks about SQLite, relational schemas, and structured MQTT request correlation. None of those exist in this codebase. Persistence is file-based (whole-file JSON rewrite) plus NVS key-value scalars plus flash partitions. MQTT is fire-and-forget publish/subscribe with no request/response correlation identifiers. This report describes what is actually there rather than inventing the requested sophistication.
+
+2. Overall architectural model
+The system is a facade-per-subsystem, task-per-concern architecture with a linear, ordered boot sequence and no shutdown sequence (the device runs until power loss or explicit reboot):
+
+app_main → systemDriverInit()  (main/main.cpp:487)
+  1. NVS key-value store init      (boot counter, config timestamp)
+  2. SPIFFS "storage" mount
+  3. SD card init → background sd_driver task (mount/health FSM)
+  4. loadConfig()                  (SD↔NVS arbitration, see §7)
+  5. MQTT interface preference from config
+  6. IO expander init (task: input polling loop)
+  7. Network init + event handler registration
+  8. Ethernet init (W5500 over SPI, shared bus with SD)
+  9. Web server start (httpd task, route registration)
+ 10. Modbus RTU slave (compile-time selected) or DMX slave
+ 11. LED driver init (strip array + RMT channel + transmit task)
+ 12. Effect engine init
+ 13. WiFi init (STA/AP); MQTT starts later via IP-acquired event
+ 14. Scripting init (SD scan → ScriptNode list; optional UDP listener)
+ 15. autoexec task (delayed, runs the "autoexec" script once)
+Key structural observations [observed]:
+
+Dependency direction is one-way and implicit: infrastructure (filesys, config, network) is initialized before application layers (display, scripting), and application layers call downward through C-linkage facade functions (scripting.h uses extern "C"; effects_bgp.h likewise). There is no dependency inversion, no interfaces, no injection — components reference each other's globals (FireflyConfig, stripArray, s_mqtt_client) via extern declarations.
+Two compile-time product variants share one codebase: Modbus-RTU and DMX are selected by Kconfig and land in different flash partitions (partitions.csv: factory + two OTA-able app partitions). The web UI can switch boot partitions at runtime. This is a deliberate deployment pattern: one repo, two role-specialized firmwares.
+Everything long-running is a FreeRTOS task; everything short is a function call from an event handler or an HTTP handler. The "architecture" is essentially the task topology plus the data ownership rules around it.
+3. Subsystem responsibilities and ownership boundaries
+Subsystem	Responsibility	Owns	Borrows / references
+main	Boot ordering, network event handling, deferred MQTT start gated on IP acquisition	netif handles, event handler, MQTT-start latch flags	config, all subsystems via function calls
+config	The authoritative configuration document	global FireflyConfig (JSON object)	NVS KVP (timestamp key), SPIFFS/SD file paths
+filesys	SD mount lifecycle, SPIFFS mount, KVP scalar store, SD health polling	kvp_store, mount state	scripting (scripting_is_ready not used here; config reload on mount)
+display/led_driver	Strip pixel buffers, RMT TX channel, round-robin transmit task	stripArray[], channel_1, per-strip pixels arrays	—
+display/EFFECT (+effects_bgp)	Per-segment animation state machines	EFFECT objects in effectList (a lList<EFFECT>); each EFFECT owns its task stack/TCB	borrows pixel buffers (pwmArray = &strip->pixels[offset]) — explicitly documented as non-owned in the destructor (display.cpp:32-38)
+scripting	Script registry and execution	ScriptNode linked list; each node owns parsed JSON root, id/filename strings, task stack/TCB, stop flag	calls into effects_bgp, io_expander, mqtt publish
+mqtt_driver	Transport adapter only	client handle, base topic	config; dispatches into scripting
+modbus	Fieldbus slave exposing registers/coils	memory-area objects (shared_ptr), shadowRegister mirror array	scripting, effects_bgp, NVS boot counter
+dmx	Fieldbus slave + trigger evaluation	per-slot memory areas, per-script trigger entry table (plain vector/struct, task-local)	scripting readiness/autoexec gates
+io_expander	SPI GPIO expanders, input change detection, pin→script registry	expander instances, script_mappings list, cached pin-state bitmasks	scripting
+web	HTTP surface, config editing, SD file management, firmware update orchestration	update context (single, mutex-guarded), OTA status snapshot	filesys, config, led/mqtt pause-resume hooks
+simpleson	Generic JSON value model with typed proxy access	owns its parsed data	—
+util	Reusable primitives: timing gate (LSM), generic doubly-linked list (lList<T>), bitfield unions	—	—
+Ownership-boundary quality [observed]: the borrow-vs-own distinction in EFFECT is explicit and documented — the strongest ownership discipline in the codebase. Elsewhere ownership is by convention: globals with extern declarations, no encapsulation, no lifetimes enforced beyond manual ordering. The partition-update context has a clean single-owner rule ("state machine now owns the buffer", webupdate.cpp:584) enforced by an is_partition_update_in_progress() guard that also prevents a PSRAM allocation during a flash-write cache-disable window (webupdate.cpp:504-514) — a hardware constraint converted into an ownership invariant.
+
+Communication mechanisms [observed]: (1) direct function calls through C facades; (2) ESP-IDF event loop for network events; (3) MQTT pub/sub for remote commands; (4) poll loops (SD health 10 s, expander inputs 100 ms, DMX frame ~1 ms) instead of interrupts; (5) FreeRTOS mutexes for the update context and OTA status; (6) RAII lock guards inside the vendored Modbus library (PL::LockGuard, taken on every memory area read/write).
+
+4. State-machine and execution-control architecture
+This is the area where the codebase is genuinely interesting, because it contains four real state machines plus one distributed state machine, and it also contains plenty of procedural code with status variables that is not a state machine. Distinguishing them matters.
+
+4.1 EFFECT — per-segment animation FSM (display.cpp:252-545) [observed]
+State is an explicit uint8_t State field over an enum (EFF_STOP/RESET/START/DEFAULT/ON/OFF/FILL/UNFILL/BLENDFILL/FLASHON/FLASHOFF/TRACER). Transitions are set by command methods (Fill(), Flash(), Reset(), ...) and by the run loop itself when a state's work completes (State=EFF_DEFAULT when counter reaches target). Dispatch is a switch(State) inside a do/while(1) loop paced by xTaskDelayUntil at the segment interval. Sub-cadences are gated by LSM timers (fillRate.CheckTime(), JumpTime.CheckTime(), FlashTime.CheckTime()) so a fill advances at fill-rate while the service loop (brightness stepping toward targets, heartbeat, blending) runs every tick.
+
+        command methods set State directly (no transition table, no validity check)
+
+  START ──► ON ──(position≥length)──► (stays ON, counter pinned)      [observed]
+  FILL  ──(counter≥FillTarget)──► DEFAULT
+  UNFILL ──(counter≤FillTarget)──► DEFAULT
+  FLASHON ◄──► FLASHOFF   (Count decrements each half-cycle; Count==0 ──► DEFAULT)
+  TRACER ──(Count exhausted)──► DEFAULT
+  DEFAULT: steady-state service only (lumen→target stepping, blend, heartbeat)
+  RESET: one-shot reinit, ──► DEFAULT
+  any state ── command ── any other state           (transitions are unguarded)
+Assessment: this is a real state machine (explicit state variable, per-state dispatch, completion transitions defined in the loop), but transitions are unchecked — any command overwrites State from any prior state, with parameter re-initialization (position counters, timers) done in the command method. "Invalid transitions" are prevented only by the convention that command methods always fully re-prime the working fields. Execution does not resume from recorded state: if the task is killed, all position/count progress is lost; there is no persistence or reconstruction. [observed]
+
+4.2 Partition update FSM (partition_update_sm.cpp) [observed]
+The most disciplined state machine in the project:
+
+ start (from HTTP/upload path)
+   ├─ sd_file_path given ──► BUFFERING ──read done & complete──┬─► OTA_BEGIN ──► WRITING
+   │        │                                                  ├─► ERASING ──► WRITING   (direct-write path)
+   │        │                                                  └─► WRITING               (factory direct path)
+   │        ├─ read error/EOF ──► BUFFERING_RETRY_WAIT ──(2 s)──► BUFFERING   (≤5 attempts)
+   │        │                              └─(attempts exhausted)──► ERROR
+   │        └─ read worker timeout (10 s) ──► reboot (policy) or ERROR
+   WRITING ──(worker task complete / error)──► FINALIZING ──► FINALIZING_WAIT ──► COMPLETED
+   any step failure ──► ERROR
+   COMPLETED/ERROR: release SD fd, kill read worker, clear streaming flag,
+                    resume LED/MQTT if factory path paused, free buffer, delete context
+Properties worth noting [observed]:
+
+Single context object owns all working state (state enum, offsets, OTA handle, retry counters, worker handles, timestamps). One instance at a time, enforced by mutex-guarded creation with ESP_ERR_INVALID_STATE on concurrent start.
+The state machine advances one step per tick in a dedicated task (10 ms cadence), never doing blocking work inline: SD reads are dispatched to a worker task with timeout tracking; flash writes go to a worker task; the state task merely observes completion (current_offset >= data_size). This is submission/completion separation inside an FSM — the strongest pattern in the codebase.
+Blocking-I/O isolation: mutex acquisition uses timeouts everywhere (50 ms in the step, 100 ms at start, 0 ms for status writes) so no participant waits indefinitely.
+Recovery policy is explicit and configurable (reboot_on_sd_timeout): a stuck SD read triggers a deliberate reboot rather than indefinite waiting — recognizing that the filesystem layer cannot be recovered in-process.
+Retry is bounded (5 attempts, 2 s backoff, offset-preserving resume: "Resuming buffering at offset %u" — the FSM does resume from recorded position within an operation).
+This FSM is not persisted; a reboot loses it, but the design accepts that because the reboot is the recovery.
+
+4.3 SD mount lifecycle FSM (filesys.cpp:276-481) [observed]
+An enum (initialise / megamount / pre_idle / idle_loop / megaunmount) driving a do/while(true) with a switch. Notable: SPI frequency fallback ladder on mount failure (10→4→1 MHz), health polling suppressed while "streaming active" (a contention-avoidance gate shared with the web upload path via sd_set_streaming_active), and unmount/re-init on card removal. Again: state is a local variable owned by the task; nothing persists.
+
+4.4 JSON reader FSM (simpleson/json.h) [observed]
+The parser is a genuine state machine per value type (string_reader_enum, number_reader_enum, array_reader_enum, object_reader_enum — nine string states including unicode escape sequencing). The state is stored as a char in the reader and transitioned by push(). Invalid input is rejected rather than coerced (typed exceptions for invalid key / parse error). This is the clearest "invalid transitions prevented by construction" example in the project: the reader simply has no transition out of the grammar for illegal characters.
+
+4.5 DMX trigger arming — a distributed state machine (dmx_slave.cpp:94-404) [observed]
+Each script-with-DMX-option gets an entry with {armed, match_ms, away_ms, last_value, ...}. The poll loop accumulates elapsed milliseconds per slot and implements a two-condition hysteresis: value must hold at target for match_ms to trigger; must stay away for rearm_ms to re-arm. After triggering, armed=false. Additionally: per-frame deduplication (a script triggered once per frame), and a startup gate — DMX triggers are blocked until the autoexec script completes, with a bounded timeout so a failed autoexec cannot deadlock DMX forever. This is an inferred-intent-rich design: it treats a noisy physical input as a debounced edge detector with re-arm semantics, which is exactly the "prevent duplicate processing" pattern the audit asks about.
+
+4.6 Non-state-machine procedural status code [observed]
+To be honest about the distinction: the script engine's "state" is essentially a loop index plus a boolean stop flag; the LED transmit loop has a round-robin index; the expander poller has bitmask change detection. These are procedural loops with status variables, not FSMs. The codebase does not pretend otherwise.
+
+4.7 LSM — the reusable timing primitive (util.h:110-128) [observed]
+A tiny monotonic-millis gate: CheckTime() returns 1 when the interval elapsed and re-stamps. Used inside EFFECT for per-state cadences. Its design principle — separate the pace of state advancement from the pace of the service loop — is what makes multi-rate animation possible without nested timers.
+
+5. Cooperative scheduling and asynchronous coordination
+The system's core scheduling insight is RTOS-aware cooperation: long operations must yield frequently enough that the idle task (and anything it protects) keeps running. This is observed repeatedly in comments and code [observed]:
+
+Script step loops call taskYIELD() after every step (scripting.cpp:1640).
+Script sleep steps are implemented as chunked delays (≤50 ms) specifically so a stop request can cancel quickly (scripting.cpp:1207-1214).
+Script file loading yields every 16 lines and before parsing, explicitly "so the idle task can run and feed the watchdog" (scripting.cpp:304-322).
+Flash erase is chunked at 4 KB/tick and writes at 1–2 KB chunks with vTaskDelay(1) between chunks, "to avoid starving IDLE/Wi-Fi/HTTP tasks" (partition_update_sm.cpp).
+Progress reporting to the UI is throttled both by bytes and by time (80 ms cadence) so status updates don't become a busy channel.
+SD health polling is suppressed during streaming uploads to avoid SPI contention "between sdmmc_get_status() and sustained file read/write operations" — an explicit deadlock-avoidance decision (filesys.cpp:439-445), with the same sd_set_streaming_active flag raised by an RAII guard in the web upload handler (webfile.cpp:340-344).
+HTTP stack sizes and priorities were tuned against measured high-water marks (webmain.cpp:279-289 comments).
+Yielding/waiting/resuming mechanisms: taskYIELD(), chunked vTaskDelay, xTaskDelayUntil for fixed cadence, mutex timeouts instead of infinite waits, and worker-task dispatch for blocking I/O (submit → poll completion flag). The partition-update FSM is the purest example of "work submission separated from work completion."
+
+Dependency ordering: handled by event gates and readiness flags, not a dependency graph: MQTT starts only when the preferred interface acquires an IP (main.cpp:185-208); DMX waits for scripting readiness (bounded poll) and autoexec completion (bounded timeout); autoexec runs in a delayed task after drivers are up. There is no general scheduler — ordering is encoded per-pairwise in startup code. [observed]
+
+Resource contention and arbitration: mutexes for update context and OTA status (all with timeouts); RAII lock guards in the Modbus library around every memory-area access; the streaming-active flag as a coarse arbitration between upload I/O and health polling; pause/resume hooks that stop MQTT and the LED driver during factory flash writes (cache-disable hazard). [observed]
+
+Thread synchronization is present but shallow: two mutexes total in first-party code plus the vendored library's guards; shared booleans (stop_requested, s_led_driver_paused_for_factory_update, s_autoexec_complete) are plain/volatile flags rather than atomics or protected state. See §10.
+
+Portable vs. native-threading: the principles — chunked blocking work, yield points, submit/poll separation for I/O, timeout-bounded acquisition, contention suppression windows — are directly portable to a single-threaded async runtime (they map onto event-loop friendliness, chunked awaits, and lock-free single-owner state). The mechanisms — vTaskDelete, xTaskCreateStatic with PSRAM stacks, pinning tasks to cores, RTOS tick arithmetic — are FreeRTOS-specific and do not transfer.
+
+6. Generic data structures and object lifecycle
+6.1 lList<T> — generic doubly-linked list with cursor semantics (util.h:151-352) [observed]
+A templated intrusive-external list: dlItem<T> nodes hold T* (the list never owns the pointed-to objects), with head/tail/cursor (index) and a cached current-data pointer (data). Operations: insert (splices before the cursor and moves the cursor onto the new item — surprising semantics), push_head/push_tail (cursor jumps to the pushed end), remove (removes the cursor item, cursor advances), pop_head/pop_tail, pre/post-increment operators for traversal, count(), and cursor resets.
+
+Two instantiations exist: lList<EFFECT> (segment registry, effects_bgp.cpp:32) and lList<script_map_t> (expander pin→script registry, expander.cpp:54 — comment: "one list to rule them all").
+
+Design principles independent of the linked-list implementation:
+
+The container holds non-owning pointers to authoritative objects — the objects' lifecycle is managed by the domain code (EFFECT deletion sequence: stop task → delete object → remove from list, effects_bgp.cpp:221-223). This separation of registry vs. ownership is the transferable idea; an array/map would preserve it.
+A cursor is part of the container's API, and the domain code leans on cursor side effects — gotoSegment() positions the cursor and then all subsequent operations act on effectList.data implicitly (effects_bgp.cpp:106-154, and every facade function relies on the cursor being left at the target segment). This is a deliberate "positioned iterator" style: lookup and subsequent mutation share one traversal state. It avoids duplicating search logic across ~20 facade functions — the registry lookup exists exactly once.
+The same container shape serves two different domains (effects, IO mappings), giving consistent traversal/lookup behavior across subsystems — the audit question about reusable structures contributing to consistent behavior is answered affirmatively here, at the API level.
+Limitations [observed]: the cursor is mutable shared state on the container — traversal is not re-entrant and not thread-safe; insert() semantics (insert-before-cursor) differ from push_* (cursor jumps), which is easy to misuse; and there is latent pointer hygiene debt in pop_head when the list empties (the empty-list branch leaves head/tail/index referring to the freed node). In practice this is guarded because every consumer checks count()==0 before touching the cursor, and the expander list never removes. [observed + inferred]
+
+6.2 simpleson JSON model (json.h) [observed]
+The value model uses a class hierarchy — entry (abstract ref), const_value (owned copy), const_proxy (reference into a source object), proxy (mutable write-through to a sink). operator[] returns a proxy, so assignments through the JSON API mutate the authoritative object directly; there are no detached copies unless as_object()/const_value is explicitly used. Nested access re-parses serialized substrings on demand — values are stored as serialized strings inside the object, and structured access is derived on read. This is a memory-frugal design for a microcontroller, with a cost: repeated re-parse on is_string()/is_number() checks (each check re-parses). It also means the DOM is not a typed tree but a key→serialized-value map with lazy typing.
+
+Authoritative vs. derived distinction here: the jobject is authoritative; const_proxy is a derived view bound to its source; const_value is an explicit snapshot. The library at least names the difference.
+
+6.3 Object lifecycle management [observed]
+EFFECT: constructed by createSegment (which first erases any existing segment of the same id — replace-on-create invariant), task resources allocated per start, freed on stop and in the destructor; pixel buffer explicitly not freed (borrowed).
+ScriptNode: allocated in PSRAM via placement new; strings and chain targets heap-c allocated with careful rollback on partial failure (scripting.cpp:399-423 frees prior allocations before bailing); never freed after registration (registry is append-only for the device's lifetime — scripts are only toggled enabled=false).
+PartitionUpdateContext: allocated at start, deleted in the COMPLETED/ERROR step with an exhaustive resource release list (fd, worker task, streaming flag, buffer). This is the most complete lifecycle closure in the codebase.
+Modbus memory areas: shared_ptr ownership registered into the server; the app-side subclasses override OnRead/OnWrite virtual hooks — a template-method/callback pattern where the library owns the protocol loop and the application owns semantics.
+7. Persistence and database architecture
+There is no database. No SQLite, no relational schema, no transactions, no tables (verified by workspace-wide search: zero matches). Persistence is layered:
+
+NVS key-value store (nv_key_pair, filesys/nv_kvp): scalars only — boot/restart counter, config_ts, last_fw_bin. Authoritative for small counters; used as a coordination token, not data storage.
+SPIFFS "storage" partition: serves as the internal mirror of config.json plus web assets (HTML/CSS/JS for the UI are shipped as a SPIFFS image — presentation assets, not state).
+SD card (FAT): the user-facing store — config.json plus script .json files. Scripts are loaded once at boot into memory; the SD copy is authoritative for scripts, and there is no write-back path (script registry is read-only at runtime).
+Flash app partitions / OTA data: firmware state only.
+The authoritative configuration document and its synchronization (config.cpp:121-175) [observed]:
+
+One global FireflyConfig object is the single authoritative in-memory representation; every subsystem reads it through the global.
+On boot: SD config.json is preferred, unless the NVS-stored config_ts is newer than the SD file's mtime (a timestamp arbitration rule). If SD wins and differs from the recorded timestamp, the config is mirrored to SPIFFS and the timestamp updated. If SD is absent or unparseable, SPIFFS is the fallback.
+Web edits (/config/save) mutate the global object via dot-path updates, write it to SPIFFS, then increment config_ts so the NVS copy is deliberately considered newer than any SD copy — i.e., the timestamp is a version/precedence token, and the write path intentionally wins the arbitration.
+The SD driver re-runs loadConfig() after mount, so config can refresh mid-run. [observed; hazard noted in §10]
+Assessment against the audit questions: database access is not abstracted (there is none); in-memory objects do not correspond to persisted records except config↔file; mutations are whole-file rewrites with chunked writes (webconfig.cpp:43-66) — no atomic replace, no journaling, no rollback: an interrupted write can leave a truncated config.json (the parse-failure fallback then silently switches to the other copy, which is an improvised consistency mechanism, not a transaction). Relational integrity is N/A. Partially completed operations are not recovered from storage: script progress, effect state, and update state are purely in-memory; after reboot everything restarts from config + scripts, and the update path treats reboot itself as the recovery strategy.
+
+Is the persistent store authoritative or historical? For config: authoritative (with a mirrored second copy and precedence token). For scripts: authoritative source-of-truth loaded once, no runtime mutation. For firmware: partition state is authoritative via the OTA data slots; the app deliberately writes OTA slot records directly (skipping bootloader validation) after its own checksum verification during streaming writes (webupdate.cpp:418-447) — a hand-rolled integrity mechanism replacing the platform's validation, documented as a workaround for bootloader mmap exhaustion on large segments. [observed]
+
+8. Representative lifecycles (diagrams)
+8.1 Script trigger → execution → completion [observed]
+input domain           identity normalization        registry              execution
+────────────           ─────────────────────        ─────────             ─────────
+MQTT script/<id>  ─┐
+UDP payload       ─┤   payload truncated to id
+Modbus coil 0-7   ─┤   → "script<N>" for coils   ┌──────────────┐   trigger():
+Expander pin edge ─┤   → look up node by id      │ ScriptNode   │   - enabled? running? (dedup)
+DMX channel hold  ─┘   (structured string id     │ (linked list) │   - stamp trigger time
+                  throughout)                    │ id, JSON root │   - spawn task (static
+                                                │ task res,     │     PSRAM stack, fallback
+                                                │ stop flag     │     dynamic)
+                                                └──────────────┘
+   task loop: execute steps until stop_requested
+             (chunked sleeps; yield per step)
+             then onCompletion: exit | restart | delete(disable) | chain(trigger target)
+   exit: autoexec id ⇒ set autoexec-complete flag (gates DMX)
+         running=false, handle=NULL, vTaskDelete
+Identity is preserved as the script-id string across all five domains; the payload is the identity, never re-derived from a serialized envelope. Completion modes are an explicit enum with parse-time validation (unknown mode → exit; chain without target → exit). [observed]
+
+8.2 MQTT request lifecycle [observed]
+subscribe (on CONNECT): base+"script/", base+"op_code"
+DATA event: topic prefix match → scripting dispatch
+   script/:   payload = id → trigger → publish {"ret":"OK"|"ERROR"} to base+"out"
+   op_code/:  payload parsed as one JSON step → wrapped in a synthetic node
+              → scripting_run_single_step → publish ret
+publish path: mqtt_publish checks client+topic-base non-null; msg_id ≥ 0 → OK
+pause/resume for factory updates bracket flash writes
+No correlation identifiers, no pending-request table, no timeout on responses. Request/response association is implicit (same connection, immediate reply). The msg_id values are ESP-IDF internals, logged but not tracked. This is fire-and-forget transport, not an async request protocol. [observed]
+
+8.3 Configuration mutation lifecycle [observed]
+HTTP form ──► www-form parse ──► dot-path update of global FireflyConfig
+          ──► chunked write to SPIFFS ──► config_ts increment (NVS precedence)
+          ──► (optional) explicit write-to-SD endpoint
+boot:     SD vs NVS timestamp arbitration ──► global object ──► mirrored to SPIFFS if newer
+runtime:  sd_driver re-loadConfig() on mount (refresh path)
+8.4 Firmware update lifecycle [observed]
+HTTP upload ──► size validation (≤7MB) ──► PSRAM buffer alloc (guarded: refuse if update in progress)
+           ──► start_partition_update_statemachine(partition, buffer, path)
+           ──► BUFFERING (worker-task SD reads, 10s timeout, ≤5 retries, offset resume)
+           ──► OTA_BEGIN / ERASING / WRITING (chunked worker, progress to status snapshot)
+           ──► FINALIZING (OTA handle closed without validation; or direct OTA-slot write + boot selection)
+           ──► COMPLETED (resource release; LED/MQTT resume for factory path) or ERROR (or deliberate reboot)
+UI: polls /update/status ← mutex-guarded snapshot, JSON built outside critical section
+9. Reliability mechanisms and architectural invariants
+Mechanisms actually present [observed]
+Duplicate processing prevention: script re-trigger while running is refused (running flag); DMX per-frame dedup list; DMX debounce/re-arm hysteresis; expander edge detection via XOR change mask with per-pin cleared flags; concurrent update start rejected.
+Bounded waits: every mutex acquisition has a timeout; autoexec gate has a 30 s timeout; SD mount retries with frequency ladder; buffering retries capped at 5.
+Watchdog/idle protection: systematic yields and chunking (documented in comments as protecting the idle task); task stacks sized against measured high-water marks.
+Contention arbitration: streaming-active suppression of SD polling; pause/resume of MQTT and LED driver around factory flash writes; PSRAM-alloc guard against cache-disable windows.
+Resource-ownership closure: exhaustive cleanup paths in the update FSM (fd, worker tasks, streaming flag, buffer) and in EFFECT/task resource accounting (static-allocation tracking flags).
+Validation before mutation: script schema validated at registration (id/options/steps required, ranges checked); expander pin encodings bounds-checked; segment geometry clamped against strip capacity (effects_bgp.cpp:249-273); web deletes reject path traversal; expander init verifies hardware addressing by write/read-back of a test pattern before enabling.
+Improvised consistency for config: parse-failure fallback to the alternate copy; timestamp precedence token.
+Invariants — classified [observed vs inferred]
+Explicitly enforced (by code):
+
+One partition update at a time (mutex + single context + rejection).
+One running instance per script id.
+Segment ids are unique in the registry (create = erase-then-insert).
+EFFECT never frees borrowed pixel memory (destructor comment + NULL assignment).
+Writes to expander pins configured as inputs are rejected (direction mask check).
+Only output pins advance in the LED round-robin (ledCount==0 strips skipped).
+PSRAM allocation refused during active flash writes.
+Convention-based (not enforced): 8. Facade functions must leave the list cursor at the target segment before mutating (implicit contract with gotoSegment). 9. Subsystems initialize in the fixed boot order; later subsystems assume earlier globals are populated (led_driver even spins waiting for config, with a bounded warning loop). 10. Script payloads are ids; topic prefixes route domain. 11. Config precedence via config_ts monotonicity.
+
+Inferred developer intent: 12. Long operations must always be chunked and yieldable — the single most consistent philosophy in the codebase, appearing in six independent places with explicit comments. 13. Physical inputs are noise; every input domain gets debounce/gating logic at its edge (DMX hysteresis, expander edge masks, autoexec sequencing). 14. Reboot is an acceptable recovery primitive when in-process recovery is impossible (SD timeout policy; reset endpoint defers restart to a separate task so the HTTP response flushes).
+
+10. Observed limitations and uncertainties
+Stated plainly, because the audit demands honesty rather than flattery:
+
+No durability of operation state. Script position, effect progress, and update progress exist only in RAM. A power loss mid-operation loses everything; for updates, the recovery is "reboot and redo," and the OTA finalization deliberately skips platform validation after its own checksum, weakening the guarantee that a partially written partition is detected at boot.
+Task deletion as a stop mechanism. EFFECT::stop() calls vTaskDelete(xHandle) and then immediately frees the task's static stack/TCB. Task deletion is asynchronous in FreeRTOS; freeing a stack that the deleting task may still be executing on is a known hazard class. eraseSegment then deletes the EFFECT while other tasks may still hold pointers into the shared pixel region. No synchronization covers this. [observed code; risk inferred]
+Unguarded shared config. FireflyConfig is a global read by many tasks with no lock, and sd_driver can replace it via loadConfig() after mount while other tasks are mid-read (e.g., parsing strip_N during driver init). Reads during replacement can observe a partially assigned object.
+Non-atomic cross-task flags. stop_requested, running, pause flags are plain (or volatile) booleans written from other tasks — technically a data race, benign in practice on this target but not a defined mechanism.
+Unbounded task spawning. Every Modbus coil read spawns a new task (triggerCoil::OnRead → activateCoil, modbus_slave.cpp:414-423); a misbehaving master could exhaust resources. No rate limiting or pooling exists. The shadowRegister mirror (written under the library lock, then read without the lock inside the spawned task) is a deliberate "instant access" copy that trades consistency for latency — a race window exists between write and the spawned task's read.
+Latent list-pointer debt in lList (§6.1) — currently guarded by call-site count()==0 checks, but the container itself does not guarantee it.
+threadlist declared but never defined/used (display.h:216 has an extern lList<EFFECT> threadlist with no definition anywhere) — dead declaration; evidence of an abandoned second registry.
+Error-handling inconsistency. FF_ERROR_CHECK logs and continues (deliberately non-aborting, main.cpp:62), while other paths use ESP_ERROR_CHECK (aborting) — e.g., the LED transmit loop aborts on RMT errors. The philosophy is mixed.
+No MQTT correlation, QoS tracking, or offline buffering; QoS 0 throughout; the MQTT_EVENT_SUBSCRIBED handler even publishes an example-broker artifact (/topic/qos0) — leftover example code in a production path. [observed]
+JSON library cost/semantics: values stored as serialized substrings with re-parse-on-check; nested mutation in web config re-parses and re-serializes subtrees per edit. Acceptable at this scale, but it means the "DOM" is not structurally authoritative — authority is the serialized document.
+Stack/heap tuning is empirical, not architectural: numerous comments cite measured high-water marks and observed crashes (MMU panic, tlsf crash). Robustness here comes from field-observed fixes rather than design guarantees.
+Uncertainty: I did not run or test anything; behavior under concurrency (races in items 3–5) is inferred from code structure, not observed at runtime. The testing/ directory contains soak logs I did not analyze.
+11. Transferable architectural principles
+Portable to a modern TypeScript/async runtime [assessment]
+Explicit FSM with single owning context. The partition-update pattern — one context object owning state enum + offsets + retry counters + worker handles, one progression loop taking one step per tick, terminal states performing exhaustive resource release — maps cleanly to an async state machine where each tick awaits one bounded step.
+Submit/completion separation for blocking work. Dispatch I/O to a worker, observe a completion flag with a timeout, never block the progression loop. In a single-threaded runtime this becomes: kick off a promise, record its handle in the context, check/settle on subsequent ticks — the FSM stays deterministic and tick-bounded.
+Bounded everything. Timeouts on every acquisition, retry caps with backoff, gated waits with expiry (the autoexec gate with timeout is a template for "wait for dependency, but never deadlock"). Directly portable.
+Structured identity end-to-end. Scripts are addressed by id string across all five trigger domains; identities are never re-derived from serialized transport payloads. In an agent system: operations carry stable internal ids; transport serialization is an adapter at the edge, never the working representation.
+Authoritative single document + precedence tokens. One in-memory authoritative config, mirrored persistently, with a version/precedence token resolving which copy wins. Portable as "authoritative store + derived snapshots + version arbitration."
+Registry-of-non-owning-objects with a single lookup path. The facade pattern (one positioned lookup, then many small command functions acting on the located object) prevents duplicated search/mutation logic across subsystems. The container choice (linked list) is incidental; the principle — one resolution point, many thin commands — is the transferable part.
+Chunking as a fairness discipline. Even in a cooperative single-threaded runtime, long operations must yield at bounded intervals so unrelated work proceeds; the "chunked sleep so cancellation lands quickly" pattern (cancel flag checked per chunk) is exactly how cancellable async operations should be written.
+Input conditioning at domain edges. Debounce/re-arm/edge semantics per input source, with duplicate suppression (per-frame dedup). Portable as event-conditioning layers before dispatch.
+Reboot/restart as a declared recovery primitive when in-process recovery is impossible — an honest design choice worth carrying over as "process restart is a recovery strategy of last resort, chosen explicitly."
+Status snapshot separation. The OTA status struct: mutex-guarded snapshot, JSON rendered outside the critical section, non-blocking writes that skip-and-retry next tick. Portable as presentation-layer snapshots decoupled from execution state.
+C++/FreeRTOS-specific techniques that do not transfer
+Static task creation with PSRAM stacks; core pinning; vTaskDelete-based lifecycle; tick arithmetic; heap-cap targeting (internal vs PSRAM); cache-disable-window hazards; RAII mutex guards over shared buffers; intrusive linked-list cursor semantics. These solve this platform's problems and should not be mistaken for architecture.
+
+Where the codebase would not inspire an async agent system
+The brief's target (complex asynchronous agent execution) needs durable operation state, correlation, and transactional persistence — precisely the three things absent here (§7, §10.1–2). What transfers is the execution discipline (bounded ticks, chunking, gating, identity hygiene), not the storage model.
+
+12. Conclusions about the original developer's engineering approach
+[Inferred, grounded in the above]
+
+Pragmatic embedded craftsman. The developer optimizes for a constrained device: empirical stack sizing, PSRAM offloading of large structures, chunked I/O to protect the RTOS, and comments recording observed crashes and fixes. Robustness comes from field iteration, not formal design.
+Consistent core philosophy: explicit small state machines inside object/task loops, everything bounded, everything yields. The partition-update FSM is the high point — it shows genuine asynchronous design thinking (context ownership, worker isolation, retry policy, deliberate reboot recovery). The effect FSM and the JSON reader show the same instinct applied earlier and more casually.
+Identity and facade discipline are real and consistent: structured ids across domains, one lookup path per registry, C-facing facades isolating subsystem internals.
+Ownership is mostly conventional, with two bright spots (EFFECT's documented borrow-not-own; the update context's exhaustive release). The rest relies on boot-order discipline and globals.
+Honest verdict: this is a competent, idiosyncratic firmware with pockets of genuinely good asynchronous architecture (notably §4.2) wrapped in a large amount of platform-specific pragmatism, some latent races, and no persistence layer beyond files and counters. It is worth studying as an example of execution discipline under resource constraints and of hand-rolled state machines in embedded C++ — not as a model for durable, transactional, correlated asynchronous systems, which it does not attempt.
+Audit completeness note: every substantive finding above cites inspected implementation (file and line ranges retained locally in this session's evidence). Nothing was transmitted externally; no project files were modified; no builds or tests were run; Moriarty's source was not inspected.
+
+qwen4-35b-a3b-gsq-rco-iq2_s
+5m 4s
+58.3 tok/s
+181k / 524k context

@@ -23,7 +23,7 @@ test("test harness lists standalone and VS Code inventories", () =>
 test("VS Code runner rejects missing and invalid provider fixtures", () => 
 {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-harness-provider-"))
-  const runner = path.join(repositoryRoot, "out/test/runTest.js")
+  const runner = path.join(repositoryRoot, "out-test/test/runTest.js")
   try 
 {
     const missing = spawnSync(process.execPath, [runner], {
@@ -289,7 +289,7 @@ test("test artifact freshness detects changed TypeScript and orphan compiled tes
   try 
 {
     const sourceDir = path.join(root, "src/test/standalone")
-    const outputDir = path.join(root, "out/test/standalone")
+    const outputDir = path.join(root, "out-test/test/standalone")
     fs.mkdirSync(sourceDir, { recursive: true })
     fs.mkdirSync(outputDir, { recursive: true })
 
@@ -329,7 +329,7 @@ test("test artifact freshness detects changed TypeScript and orphan compiled tes
     assert.strictEqual(result.status, 0, result.stderr)
     assert.deepEqual(
       JSON.parse(result.stdout).orphans,
-      ["out/test/standalone/orphan.standalone.js"]
+      ["out-test/test/standalone/orphan.standalone.js"]
     )
   }
  finally 

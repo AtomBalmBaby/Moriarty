@@ -6,7 +6,7 @@ import { createRequire } from "node:module"
 const require = createRequire(import.meta.url)
 let parseAbeDocument
 try {
-  ;({ parseAbeDocument } = require(path.join(process.cwd(), "out", "extension", "tools", "abe.js")))
+  ;({ parseAbeDocument } = require(path.join(process.cwd(), "out-test", "extension", "tools", "abe.js")))
 } catch {
   parseAbeDocument = undefined
 }

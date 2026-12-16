@@ -16,9 +16,10 @@
  * The Marketplace manifest is rendered in place for the duration of its packaging step
  * and restored byte-for-byte afterwards, verified against the original bytes.
  */
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -45,9 +46,38 @@ const rootPackage = JSON.parse(fs.readFileSync(rootPackagePath, "utf8"))
 const base = `${rootPackage.name}-${rootPackage.version}`
 const vsceBin = path.join(root, "node_modules", "@vscode", "vsce", "vsce")
 
-execFileSync("npm", ["run", "hierarchy:gate"], { stdio: "inherit", cwd: root })
-execFileSync("npm", ["run", "clean"], { stdio: "inherit", cwd: root })
-execFileSync("npm", ["run", "build"], { stdio: "inherit", cwd: root })
+/** `--verify=<file>` checks an existing archive against the recorded build without rebuilding. */
+const verifyOnly = flag("--verify")
+
+if (!verifyOnly) {
+  execFileSync("npm", ["run", "hierarchy:gate"], { stdio: "inherit", cwd: root })
+  execFileSync("npm", ["run", "clean:out"], { stdio: "inherit", cwd: root })
+  execFileSync("npm", ["run", "build"], { stdio: "inherit", cwd: root })
+}
+
+/**
+ * Production artifacts are recorded with content hashes by the build, so packaging
+ * can prove the archive carries the bundles it was built from. Test compilation
+ * writes `out-test` and never contributes to this manifest.
+ */
+const manifestPath = path.join(root, "out", "build-manifest.json")
+if (!fs.existsSync(manifestPath)) {
+  throw new Error("Production build did not record out/build-manifest.json; packaging cannot verify production artifacts.")
+}
+const buildManifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"))
+const recordedArtifacts = new Map((buildManifest.artifacts ?? []).map((entry) => [entry.path, entry]))
+const requiredProductionArtifacts = [
+  "extension/out/index.js",
+  "extension/out/node/cli.js",
+  "extension/out/sidebar.js",
+  "extension/out/lab.js",
+  "extension/out/canvas.js"
+]
+for (const required of requiredProductionArtifacts) {
+  if (!recordedArtifacts.has(required)) {
+    throw new Error(`out/build-manifest.json does not record required production artifact ${required}`)
+  }
+}
 
 /**
  * The packaged manifest never re-enters the build: `vscode:prepublish` would run the
@@ -107,6 +137,36 @@ const inspect = (file, forMarketplace) => {
 
   const missing = required.filter((entry) => !listing.includes(entry))
   if (missing.length) throw new Error(`VSIX ${file} is missing required extension entries:\n${missing.join("\n")}`)
+  // Presence proves nothing: a compiler-generated stub satisfies `required`.
+  // The archived bytes must equal the bundles the production build recorded.
+  // Extraction streams to disk, so multi-megabyte bundles and native objects are
+  // never buffered whole.
+  const replaced = []
+  const extraction = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-vsix-verify-"))
+  try {
+    for (const artifact of buildManifest.artifacts ?? []) {
+      if (!listing.includes(artifact.path)) continue
+      const target = path.join(extraction, artifact.path.replace(/\//g, "_"))
+      const descriptor = fs.openSync(target, "w")
+      const result = spawnSync("unzip", ["-p", file, artifact.path], { stdio: ["ignore", descriptor, "ignore"] })
+      fs.closeSync(descriptor)
+      if (result.status !== 0) {
+        replaced.push(`${artifact.path}: could not be read back from the archive (unzip exit ${result.status})`)
+        continue
+      }
+      const bytes = fs.readFileSync(target)
+      const digest = crypto.createHash("sha256").update(bytes).digest("hex")
+      if (digest !== artifact.sha256 || bytes.byteLength !== artifact.bytes) {
+        replaced.push(`${artifact.path}: archived ${bytes.byteLength} bytes (sha256 ${digest.slice(0, 12)}) but the production build recorded ${artifact.bytes} bytes (sha256 ${artifact.sha256.slice(0, 12)})`)
+      }
+      fs.rmSync(target, { force: true })
+    }
+  } finally {
+    fs.rmSync(extraction, { recursive: true, force: true })
+  }
+  if (replaced.length) {
+    throw new Error(`VSIX ${file} does not carry the production build recorded in out/build-manifest.json. Compiler-generated artifacts replaced production bundles:\n${replaced.join("\n")}`)
+  }
 
   const leaked = forbidden.filter((entry) => listing.includes(entry))
   if (leaked.length) throw new Error(`VSIX ${file} contains prohibited Copilot native dependency entries:\n${leaked.join("\n")}`)
@@ -149,6 +209,13 @@ const checksum = (file) => {
   const sidecar = `${file}.sha256`
   fs.writeFileSync(sidecar, `${digest}  ${path.basename(file)}\n`)
   return digest
+}
+
+/** Verifying an existing archive needs no build, gate or packaging step. */
+if (verifyOnly) {
+  const { proposals } = inspect(verifyOnly, variant !== "marketplace")
+  console.log(`Verified ${verifyOnly} against out/build-manifest.json: identity ${rootPackage.publisher}.${rootPackage.name} ${rootPackage.version}, proposed API ${JSON.stringify(proposals)}`)
+  process.exit(0)
 }
 
 const produced = []

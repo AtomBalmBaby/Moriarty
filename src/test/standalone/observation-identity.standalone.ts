@@ -16,12 +16,14 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { test } from "node:test"
+import BetterSqlite from "better-sqlite3"
 
 import { ASSISTANT, USER } from "../../common/constants"
 import { CONTINUE_PROMPT, isResumableReply } from "../../common/messaging/chat-continuation"
 import type { ChatCompletionMessage } from "../../common/types"
 import { recordToolResult } from "../../extension/chat/tool-evidence"
 import { buildChatTurn } from "../../extension/chat/turn"
+import { legacyToolResultCandidates, registerLegacyToolResult, registerLegacyTranscriptSnapshot } from "../../extension/chat/legacy-evidence"
 import { OperationContextDiagnostics } from "../../extension/context/diagnostics"
 import { project, type ProjectorSettings } from "../../extension/context/projector"
 import { ChatChunk, ChatRequest, InferenceClient } from "../../extension/inference"
@@ -155,6 +157,61 @@ const operation = async (store: Store, question: string, file: string) =>
 
 const replyOf = (content: string, transcript: ChatCompletionMessage[] | undefined): ChatCompletionMessage =>
   ({ role: ASSISTANT, content, ...(transcript?.length ? { toolTranscript: transcript } : {}) })
+
+test("legacy: exact terminal/call evidence is registered and unmatched calls stay unassociated", async () =>
+{
+  await withStore("legacy-evidence-", { "src/a.ts": "a" }, async (store) =>
+  {
+    const sessionRoot = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-legacy-session-"))
+    try
+    {
+      const sessionDir = path.join(sessionRoot, "session-one")
+      fs.mkdirSync(sessionDir)
+      const database = new BetterSqlite(path.join(sessionDir, "session.db"))
+      database.exec("CREATE TABLE terminal_outputs(tool_call_id TEXT PRIMARY KEY, turn_id TEXT NOT NULL, output BLOB NOT NULL); CREATE TABLE assistant_response_parts(response_id TEXT PRIMARY KEY, turn_id TEXT NOT NULL, parts TEXT NOT NULL);")
+      database.prepare("INSERT INTO terminal_outputs(tool_call_id, turn_id, output) VALUES (?, ?, ?)").run("call-verified", "turn-one", Buffer.from("verified legacy bytes\n"))
+      database.prepare("INSERT INTO assistant_response_parts(response_id, turn_id, parts) VALUES (?, ?, ?)").run("response-one", "turn-one", JSON.stringify([{ kind: "toolCall", toolCallId: "call-verified" }]))
+      database.close()
+
+      const candidates = legacyToolResultCandidates(sessionRoot)
+      assert.equal(candidates.length, 1)
+      const candidate = candidates[0]!
+      assert.equal(candidate.callId, "call-verified")
+      const observationId = await registerLegacyToolResult(store.repository, store.scope, candidate)
+      assert.ok(observationId.length > 0)
+      const fact = (await store.access.projectionFacts([observationId])).get(observationId)
+      assert.ok(fact?.retrievable, "the registered terminal bytes are verified retrievable")
+      const page = await workspaceTools(store.root, [], { evidence: { access: store.access } }).run({ name: "query_evidence", args: { observation_id: observationId, operation: "range", start_byte: 0, end_byte: 100 } })
+      assert.match(page.output, /verified legacy bytes/)
+      const snapshotId = await registerLegacyTranscriptSnapshot(store.repository, store.scope, "call-snapshot", "persisted transcript snapshot")
+      const snapshotFact = (await store.access.projectionFacts([snapshotId])).get(snapshotId)
+      assert.ok(snapshotFact?.retrievable, "a persisted transcript snapshot is only claimed after its bytes are stored")
+      assert.equal(legacyToolResultCandidates(sessionRoot).some((entry) => entry.callId === snapshotId), false)
+      assert.equal(legacyToolResultCandidates(sessionRoot).some((entry) => entry.callId === "call-unmatched"), false)
+
+      const reconstructed = await buildChatTurn([
+        { role: USER, content: "Continue.", prompt: "Continue." },
+        {
+          role: ASSISTANT,
+          content: "The historical result remains available.",
+          toolTranscript: [{ role: "tool", tool_call_id: "call-snapshot", content: "persisted transcript snapshot" } as ChatCompletionMessage]
+        },
+        { role: USER, content: "Continue exactly.", prompt: "Continue exactly." }
+      ], {
+        resolveLegacyObservation: async (callId, text) => callId === "call-snapshot"
+          ? await registerLegacyTranscriptSnapshot(store.repository, store.scope, callId, text)
+          : undefined,
+        systemPrompt: async () => "system",
+        additionalContext: async () => ""
+      })
+      assert.ok(reconstructed.some((message) => typeof message.content === "string" && observedResultId(message.content) === snapshotId), "reconstructed transcript names the registered snapshot observation")
+    }
+    finally
+    {
+      fs.rmSync(sessionRoot, { recursive: true, force: true })
+    }
+  })
+})
 
 /**
  * The identities a message names for itself, in either form the pipeline produces: the integrity envelope a

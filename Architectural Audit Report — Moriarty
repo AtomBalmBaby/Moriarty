@@ -1,0 +1,437 @@
+Architectural Audit Report — Moriarty
+Scope: read-only architectural audit of the Moriarty VS Code extension at this workspace root. No production code was changed; no builds, tests, packaging, Bootstrap deployments or service modifications were performed; neither reference report was modified; the original proprietary reference projects were not inspected.
+
+Evidence convention: [O] observed in inspected implementation (path and line range cited); [I] inferred intent or architectural risk; [U] unverified concern. Substantive findings are grounded in source actually read during this session.
+
+References: `Architectural Audit Report core-8-d` and `Architectural Audit Report — firefly` (both read completely), against invariants A0–A18.
+
+--------------------------------------------------------------------------------
+1. Executive summary
+--------------------------------------------------------------------------------
+Moriarty is a single-process, cooperatively scheduled VS Code extension whose authoritative conversational state lives in the webview and in a whole-file JSON document, while a growing body of newer Moriarty infrastructure (project SQLite evidence store, TODO repository, managed command engine, host-event delivery queue, operation lifecycle) has durable, well-identified state with structured identities. Two generations coexist: inherited Twinny conversational machinery and newer Moriarty ownership infrastructure, joined by adapters rather than by one authority.
+
+The central architectural facts:
+
+1. There is no authoritative conversation store. The webview holds the message transcript and re-sends the entire transcript on every turn (`src/extension/webview/base.ts:384`, `src/extension/chat/index.ts:1475–1709`); `buildChatTurn` (`src/extension/chat/turn.ts:153–193`) reconstructs the model conversation from presentation messages, parsing composer HTML with cheerio. The persisted transcript (`conversations.json`, `src/extension/chat/conversation-history.ts:54–103`) is a synchronous whole-file rewrite of the webview's data. Presentation is the authority for conversation, and the persisted copy is a mirror of it (A7 violated, A0 violated).
+
+2. There are no genuine state machines for the primary stateful operation (a chat reply). `ToolLoop.steps()` (`src/extension/tools/loop.ts:1086–2250`) is one `for (let step = 0; ; step++)` loop of nested awaits with ~30 callbacks, mutable flags (`settled`, `_stuck`, `_repeats`, `_unreadable`), retry cascades expressed as `step--; continue`, and completion inferred from generator return. `ExecutionReconciliationController` (`src/extension/chat/execution-reconciliation.ts:70–267`) is the closest thing to an FSM — explicit states with bounded transitions — but it is in-memory, not persisted, and its transitions are scattered assignments rather than a dispatch table. `OperationLifecycle` (`src/extension/chat/operation-lifecycle.ts`) tracks one open operation in memory via AsyncLocalStorage; a reload loses it entirely (A1, A6 partially violated).
+
+3. Everything authoritative for execution that does survive interruption is durable and structured: tool observations, evidence blobs, command outcomes (`evidence_outcomes`), edit operations, host events, TODO state all live in the project SQLite database with UUID identities and foreign keys (`src/extension/todos/sqlite.ts:12–474`). This store is architecturally sound and is the strongest asset in the codebase. But the conversation, the active operation, the context projection and the approval queues sit outside it, in memory or in presentation-owned JSON.
+
+4. All SQLite access is synchronous better-sqlite3 inside `database.transaction().immediate()` (`src/extension/todos/sqlite.ts:800–814` — writes explicitly refuse Promises). With WAL and `synchronous=FULL`, every commit fsyncs on the extension-host thread. The documented production incident — evidence eviction stalling the host for roughly 26 minutes of synchronous SQL (`docs/Moriarty_Evidence_Eviction_Stall_Correction.md`) — demonstrates the violation of A16/A18 on the hot path of every recorded tool result. Worker/process isolation exists only in three places (embeddings reranker `src/extension/embeddings/rerank-worker.ts`, regex worker `src/extension/tools/regex-bound.ts`, managed command child processes).
+
+5. Transport serialization has become internal working structure. Tool-call identity is positional (`${step}.${i}`, `loop.ts:1947`); observation identity is embedded as a text envelope inside model-visible output and later re-parsed with `observedResultId(textOf(...))` (`loop.ts:2671`, `turn.ts:182–185`); interrupted replies are recovered by re-serializing clipped "notes" and replayed transcripts through conversation message fields (`conversation-history.ts:413–441`). These are boundary adapters functioning as state authorities (A13 violated).
+
+6. The completion-delivery subsystem (`src/extension/command/completion-delivery.ts`) is the one place where the lifecycle events of A4 are explicitly modeled and persisted: queued → offered → delivered → acknowledged → expired, idempotent by event id, at-least-once, never read as user steering. It demonstrates that Moriarty can implement the reference philosophy; it just has not been generalized.
+
+Verdict: the deficiencies are foundational, not localized. The conversation authority (webview + JSON mirror), the absence of a durable operation state machine, and synchronous blocking execution share one boundary problem: nothing authoritative owns the lifecycle of a running operation, so every other subsystem compensates — notes, transcripts, replays, reload-persist hooks, bootstrap continuations, legacy-evidence resolvers. A future state-driven architecture should replace that boundary, not extend it.
+
+--------------------------------------------------------------------------------
+2. Actual current architectural model
+--------------------------------------------------------------------------------
+Topology [O]: one extension-host process; N webviews (sidebar, fullscreen panel, four canvas hosts, UI Lab — `src/index.ts:911–925`); child processes for managed commands and MCP stdio servers; two worker-thread use sites (reranker, regex bounds). No supervisor process, no job isolation for chat work.
+
+Activation sequence [O] (`src/index.ts:237–949`): content-hash provider → context singleton (`setContext`) → session journal (SQLite) → BootstrapService (running hash computed once, `src/extension/bootstrap/service.ts:159–163`) → provider store + dev bootstrap → ChatGPTPlanSession → GenerationTracker → WorkspaceIntelligenceIndex (starts async) → status bar → P2pRuntime (awaited before providers) → credentials → provider first-run setup → team share/plugins → webview providers → WorkspaceIndex (embeddings, awaited) → sidebar provider (which lazily constructs `Chat` and `ConversationHistory`) → completion provider (model warm-up on a 3 s timer) → command registrations → document/configuration event subscriptions.
+
+Shutdown [O]: `deactivate()` (`src/index.ts:952–958`) closes the session journal and TODO databases only. No graceful cancellation of running operations, no settlement accounting — matching core-8-daemon's absent shutdown, though here the host's own teardown covers most of it.
+
+Runtime execution topology for one user message [O]:
+
+```
+ webview (holds transcript) ──moriartyChatMessage──► ExtensionBridge ──► Chat.completion()
+   Chat.completion (index.ts:1475) → operate(OperationLifecycle.run)
+     → completionReply: agent/MCP/policy prep, Git baseline capture
+     → buildChatTurn: webview messages → model ChatMessage[]   ◄── presentation is input authority
+     → Chat.run (index.ts:3275)
+         → ExecutionReconciliationController (in-memory)
+         → toolsClient: WorkspaceTools + evidence hooks + managed commands
+         → ChatGeneration.generate → InferenceClient wrapped by ToolLoop (withTools, loop.ts:3088)
+             ToolLoop.steps(): per step
+               fit() (capacity probe, planContext, projector, compaction of _messages)
+               client.chat() stream → progress monitor, reasoning-interruption monitor
+               parse calls (native or text protocol, ABE)
+               runCall → WorkspaceTools.run (tools, MCP, managed bash, todo tools)
+               onToolResult → recordToolResult → TodoRepository.recordToolObservation (sync SQLite)
+               fit/trim/rewrite of result slots; notes + transcript re-reported per step
+         → reconcileIntentTurn; possible automatic continuation: run(provider, CONTINUATION_PREFIX, ..., execution) recursive
+     → reply appended to Chat._conversation; ConversationHistory saves via bridge events
+ webview receives: streaming chunks, tool steps, terminal events, notifications
+```
+
+Dependency reality [O]: `Chat` is the dependency hub — it directly constructs or owns TodoRepository clients, GitBaselineStore, GitOwnershipStore, ManagedExecutionEngine, CompletedDelivery, AccessStore, DestructiveApprovalStore, GitApprovalStore, McpHost, PromptCompiler, SafeEditCheckpoints, reply-change stores, two polling intervals (30 s edit-owner heartbeat `index.ts:725–729`; 1 s reasoning-interruption config refresh `index.ts:734–737`). ToolLoop is fed by ~35 option callbacks that Chat supplies. Dependency direction is downward-but-wide; there is no inversion and no interfaces between Chat and its collaborators beyond function injection.
+
+Documented vs implemented: documentation describes stage-by-stage additive architecture (v21 frozen inventory, Stage 6 git tables, Stage 11 consolidated records, hierarchical tools). The implemented production code matches that staging, but the older conversational layer (Twinny-inherited `Chat`, `ConversationHistory`, terminal shell integration in `tool-sinks.ts`) predates and is not conformed to the newer authority model; the corrections documents show adapters bridging them (legacy observation resolution, notes/transcript replay) rather than consolidation.
+
+--------------------------------------------------------------------------------
+3. Subsystem responsibility and dependency diagram
+--------------------------------------------------------------------------------
+```
+                    ┌───────────────────────── extension host ─────────────────────────┐
+ webview ⇄ ExtensionBridge ⇄ Chat (god object, index.ts 4437 lines)
+                          │            │              │                │
+                          │            │              │                ├─ ConversationHistory ⇄ conversations.json (sync whole-file)
+                          │            │              │                │                  ⇄ globalState (legacy) ⇄ ACTIVE_CONVERSATION index
+                          │            │              │                ├─ OperationLifecycle (memory) / OperationNotifier
+                          │            │              │                ├─ ExecutionReconciliationController (memory)
+                          │            │              │                ├─ ToolLoop (per-reply, loop.ts 3099 lines)
+                          │            │              │                │     └─ WorkspaceTools.run → tools/MCP/managed bash/todo tools
+                          │            │              │                ├─ TodoRepository → SqliteFile (project .moriarty DB, sync)
+                          │            │              │                │     ├─ evidence store (blobs/chunks/lines/outcomes)
+                          │            │              │                │     ├─ context segments/projections tables
+                          │            │              │                │     └─ workspace index tables (documents/symbols/FTS5)
+                          │            │              │                ├─ ManagedExecutionEngine → ExecutionRegistry (memory) + child processes
+                          │            │              │                ├─ CompletedDelivery → host_events table (durable)
+                          │            │              │                ├─ AccessStore / DestructiveApprovalStore / GitApprovalStore → globalState
+                          │            │              │                └─ GitBaseline/Ownership stores, BootstrapService → globalState
+                          │            │              └─ ProviderStore → globalState/secret storage
+ GenerationTracker (spinner/stop) ← Chat, ChatGeneration, InlineEditService, CompletionProvider
+ WorkspaceIntelligenceIndex / WorkspaceIndex (embeddings) ← status bar, tools, chat search
+ Worker isolation: rerank worker, regex worker only.
+```
+
+Ownership boundaries quality [O]: the SQLite-backed subsystems have clean single-DB authority with foreign keys and additive migrations with backup verification (`sqlite.ts:624–677`). The conversational subsystems have three competing representations of the same conversation (webview array, `conversations.json`, `globalState` active-conversation key with a message-stripped index variant, `conversation-history.ts:266–297`). Approval state lives in at least four separate globalState-backed stores. Execution state lives in memory registries with partial durable mirrors.
+
+--------------------------------------------------------------------------------
+4. Authoritative state ownership matrix
+--------------------------------------------------------------------------------
+| Category | Origin | Authoritative representation | Identity | Owner/mutators | Consumers | Duplicates | Sync contract | Reconstructable? |
+|---|---|---|---|---|---|---|---|---|
+| User instructions | webview composer | webview message array (composer HTML) | none (positional) | webview; Chat re-parses via cheerio | model (turn.ts:61–72), ConversationHistory | conversations.json, globalState | none; whole-file rewrite | Partially — HTML is lossy; `prompt` field retained separately |
+| Assistant responses | ToolLoop/ChatGeneration stream | webview message; persisted into conversation on save | none | Chat (`index.ts:3559`), ConversationHistory.saveConversation | model, UI | streaming buffer (`generation.ts:123`), `persistBeforeReload` synthesized message with `meta.stopped` | event-driven save, no transaction | Partially; interrupted reply kept only as text+steps+notes+transcript fields |
+| Reasoning/commentary | inference chunks | in-memory stream + diagnostic events (`loop.ts:1444–1461`) | requestId | ToolLoop local `reply.reasoning` | UI (ephemeral); interruption path re-injects as messages (loop.ts:1525–1533) | diagnostics logs | none | No — reasoning is not persisted as conversation state |
+| Tool invocations | model output | PendingCall local objects; native `tool_calls` in `_messages` | `${step}.${i}` positional; native server id | ToolLoop | workspace.run, steps UI, evidence | toolSteps view, `_record` notes | callback ordering | No across reload; transcript replay is a serialization, not a record |
+| Tool results / evidence | tool execution | `todo_tool_observations` + evidence blobs (project DB) | observation UUID; invocation UUID as request_id | TodoRepository.recordToolObservation (`tool-evidence.ts:163–184`) | model context, projector, query_evidence | `todo_tool_evidence` presentation copy; model-visible envelope text | durable transaction; eviction policy | Yes — this is the strongest category |
+| Evidence observations lifecycle | tool + command execution | `evidence_outcomes` rows with terminal status enum | outcome UUID FK observation | evidence store / CommandEvidenceAdapter | delivery, retrieval | in-memory ExecutionRegistry | durable | Yes for commands; retrieval validity classes exist |
+| Active operation | Chat message entry | OperationLifecycle in memory (`operation-lifecycle.ts`) | `op-<ts>-<count>` | Chat via lifecycle.run | terminal notifier, diagnostics | webview busy flag, GenerationTracker | none (memory only) | No — lost on reload; recovery is the bootstrap/notes path |
+| Execution sessions (commands) | bash tool | ExecutionRegistry (memory) + evidence_outcomes (durable) | ExecutionId UUID | ManagedExecutionEngine (`managed-execution.ts:53–333`) | waiters, delivery | registry vs outcomes rows | lifecycle events | Partially — outcomes durable, session/cwd state not |
+| Context projections | loop planning | `context_segments` / `context_projections` tables (durable record of decisions) | projection UUID | projector invoked inside fit() | diagnostics | in-loop `_messages` rewrites (the actual mutation is in transport arrays) | durable decision record; applied mutations not transactional with it | Decisions yes; applied state no |
+| Compaction state | fit()/forceCompaction flag | `_forceContextCompaction` flag + armed state | none | Chat (`index.ts:1483–1495`) | loop | — | none | No; arming is memory-only across turns |
+| TODO assignments/completion | model tools, user | `todo_items` + `todo_intent_tasks` (project DB) | item UUID, version column (optimistic concurrency) | TodoRepository | tools, plan context, reconciliation | webview snapshot events (`TODO_EVENT_NAME.changed`) | durable transactions, revision counters | Yes |
+| Approval requests | tool gates | pending promises + ToolSteps view; grants in globalState stores | approvalRequestId | Chat `_steps`, AccessStore, DestructiveApprovalStore, GitApprovalStore | user answers | four stores, no shared contract | globalState updates | Partially — pending approvals are memory promises; grants durable |
+| Cancellation/suspension | user stop | AbortControllers + `_interrupted` flag | operationId | Chat.interrupt/pause (`index.ts:848–872`) | lifecycle, generation | managedLifecycleState string | callbacks | No — pause state is memory |
+| Provider configuration | user/settings | ProviderStore (globalState/secret storage) | provider label/keys | ProviderStore, manager | chat, completion, embeddings, tools | dev-bootstrap overrides | globalState | Yes |
+| Bootstrap deployment/continuation | bootstrap tool | `BOOTSTRAP_PENDING_STORAGE_KEY` in globalState | conversationId+operationId+armedAt | BootstrapService.arm/takePending (`service.ts:194–219`) | next activation | conversation `meta.stopped` message | durable one-shot record | Yes — clean, small |
+| UI presentation state | extension events | webview memory + `retainContextWhenHidden` | none | webview providers | user | payload diagnostics counters | fire-and-forget postMessage | Not required to be |
+
+Competing authorities [O]: conversation (webview vs JSON mirror vs globalState index); command execution (memory registry vs durable outcome rows); execution completion (function return vs lifecycle terminal vs host-event acknowledgement — three different completion notions in one system); context usage (provider-reported tokens vs host token estimates vs plan limits); approval identity (id vs name+args matching for "always run").
+
+Derived-treated-as-authoritative [O]: observation identity re-parsed from delivered text (`observedResultId`, `loop.ts:2671`); tool history flattened into plain text and kept as the conversation (`flattenToolHistory`, `loop.ts:807–849`, applied destructively at 1628–1632); notes (clipped summaries) treated as the recoverable history of an interrupted reply (`turn.ts:188–190`).
+
+Heuristic reconstruction [O]: `resolveLegacyObservation(callId, text)` (`turn.ts:182`) re-associates old tool results with stored observations heuristically; git-bash detection re-derives "is this a git command" by regex over the serialized expression string (`loop.ts:99–142`); failure/repeat deduplication keys are JSON.stringify of sorted args (`loop.ts:2253–2270`).
+
+Mutations outside ownership boundaries [O]: compaction rewrites `_messages` (transport) inside `fit()`/`trim()`/`rewrite()` rather than through a conversation authority; `Chat._conversation` is reassigned wholesale at `index.ts:1665/1754/1758/1780/3559`; the webview can trigger `saveConversation` with arbitrary payloads through the bridge.
+
+--------------------------------------------------------------------------------
+5. Persistent storage and identity relationship model
+--------------------------------------------------------------------------------
+Stores inventoried [O]:
+
+1. Project SQLite DB (`.moriarty/`, `todos/sqlite.ts`): TODO tables, intent plans/tasks, tool observations + tool evidence, accepted evidence with supersession chains, symbol aliases, requirement activations, edit operations with digests and owner heartbeat columns, evidence usage, source roots, observation→source links, workspace index (documents, symbols, FTS5), v21 evidence family (outcomes, blobs, chunks, io events, lines, dependencies, favourites, favourite requests, access events), context segments/projections, storage policy, v22 git tables, host_events. WAL + `synchronous=FULL` + busy timeout; foreign keys ON; additive migrations with VACUUM INTO backup and integrity checks; per-path quick_check once per process. This is a genuine authoritative relational store — closest analogue to core-8-d's CORE.db, with transactions and correlations it lacks.
+2. `conversations.json` (globalStorage): whole-conversation JSON, synchronous write via tmp+rename (`conversation-history.ts:91–103`); legacy globalState migration path.
+3. globalState/Memento: active conversation (with stripped-messages index variant), providers, approvals (always-run lists, access grants, destructive approvals, git approvals), bootstrap pending record, agent selection, context-window memory, UI Lab layout.
+4. Secret storage: gateway/team credentials (`providers/credentials.ts`).
+5. Git project home stores: baselines, ownership facts, command config (`git/baseline.ts`, `git/ownership.ts`, `command/config.ts`) — file-backed JSON.
+6. UI framework session journal DB (`ui-framework/session-journal.ts`): WAL SQLite journal for widgets/bench.
+7. Embeddings index DB (`embeddings/database.ts` + manifest) — separate database, distinct responsibility (vector index), justified.
+8. Diagnostics JSONL (`diagnostics.ts`) — append-only event log, distinct responsibility.
+9. Safe-edit checkpoints (globalStorage, byte-capped), reply-change records (JSON files per record), legacy workspace-index.sqlite (explicitly retired, `index.ts:344–345`), legacy TODO database retirement path (`sqlite.ts:833+`).
+
+Identity and correlation [O]: observation UUID ↔ evidence_outcomes (UNIQUE observation_id) ↔ blobs (FK) ↔ chunks (FK outcome) ↔ lines (FK blob) ↔ dependencies (FK both observations) — a fully correlated graph. Invocation UUID persists as `request_id` with UNIQUE(project_id, request_id) replay deduplication. Host events idempotent by event_id. Git operations carry invocation_id UNIQUE per project. These are exactly the structured relational identities core-8-daemon lacks.
+
+Relationship gaps [O/I]:
+- Conversation records have no relationship to observations: `todo_tool_observations.list_id`/`item_id` are nullable and conversation_id appears only in todo_lists and context_segments — a conversation cannot be deterministically reconstructed from the DB, and its tool activity is correlated to it only through in-memory scope plumbing.
+- `evidence_outcomes.session_id/execution_ref` are free text, not FK to any session table; managed sessions are memory-only.
+- `host_events` rows exist but the offered→delivered→acknowledged transitions are updated in separate non-transactional writes per event batch (`completion-delivery.ts:326–355`).
+- Evidence eviction (`evicted_at`, storage_policy) can invalidate the recoverability contract that compaction references rely on: a reference in the model context names an observation whose blob may have been evicted; `recoverableOf()` (`loop.ts:2893–2898`) checks projection facts at plan time, but facts are read per request and eviction can race with them. The eviction-stall document shows eviction is inline on the write path.
+- Duplicate storage: `todo_tool_evidence` (redacted presentation copy) beside the authoritative blob — deliberate and documented (sqlite.ts:250–252), acceptable; conversation exists in three representations — not deliberate.
+
+Partial persistence and crash windows [O]: conversation save is synchronous but non-transactional across stores (disk + globalState active key are separate writes); `persistBeforeReload` awaits outstanding saves then appends a synthesized stopped-reply message then saves again (`conversation-history.ts:398–441`) — a crash between the two saves loses the synthesized activity; edit operations have durable rows with `owner_id` heartbeat, which is the one execution-adjacent durable state with crash semantics; host events persist before announcement (correct ordering, `completion-delivery.ts:6–8`).
+
+Historical retrieval: `query_evidence` reads ranges/searches from stored bytes without re-running tools — good. But follow-up turns cannot retrieve chat tool results that were dropped in `buildChatTurn` because no id is ever shown to the model (`docs/Moriarty_Conversational_Context_Continuity.md` §3: `observation: false` on every non-continuation path).
+
+Justification per store [I]: the project DB consolidates TODO, evidence, index, git and host events — a deliberate unification plan, defensible because all are project-scoped and correlated. The embeddings DB is separately justified (different lifecycle, rebuildable). The session journal is widget-scoped. conversations.json exists primarily because the conversational subsystem predates the DB and has no relational owner — it compensates for a missing authority, not a distinct responsibility.
+
+--------------------------------------------------------------------------------
+6. Actual execution lifecycle and state-machine analysis
+--------------------------------------------------------------------------------
+Genuine state machines found [O]:
+- `ExecutionState` in `execution-reconciliation.ts:6` with guarded transitions (iteration caps, no-progress caps, evidence-only budgets, provider-failure caps, cancelled checks on every transition). This is a real, bounded machine — but in-memory, per request, and its "states" are mutated by direct assignment in seven methods with no dispatch table and no persistence.
+- `evidence_outcomes.status` enum (sqlite.ts:261) — durable status columns with terminal transitions driven by transport completion; this is core-8-d's "durable flag" pattern done properly, including `termination_reason`, `cleanup_state`, `captured_complete`, `gap_reason`.
+- `host_events.state` lifecycle (queued/offered/delivered/acknowledged/expired) — durable, idempotent, explicitly ordered.
+- Managed command states accepted→queued→starting→running→{exited|timed_out|cancelled|lost|failed_to_start} (`managed-execution.ts:140–333`) — real lifecycle with pre-dispatch cancellation settlement (`settleBeforeDispatch`), settled-once guard (`settledExecutions`), and terminal resource release (session close/idle).
+
+Procedural control masquerading as state [O]:
+- `ToolLoop.steps()`: the primary operation. State representation = ~20 local variables plus class fields; "transitions" = `step--; continue` after every recovery branch (reasoning interruption 1557, effort fallback 1586, native-tools fallback 1607/1634, repetition recovery 1707, context exhaustion 1735, Strata recovery 1770, provider retry 1798). Guards are inline boolean conjunctions. Entry/exit actions are `yield show()` and callback invocations. There is no place to inspect the operation's state; completion is the generator returning (line 1933), stopped paths `return` after `stopped()`, failures `throw`. Cancellation is AbortSignal racing (`runCall` 2301–2327); suspension (pause) is Chat-side only.
+- `OperationLifecycle.run()`: depth-counted nesting over AsyncLocalStorage; completion from `finally` depth==0 — completion inferred from control-flow termination, not an authoritative terminal record (A17 partially violated). `cancel()` announces terminal immediately without waiting for abandoned work — good anti-blocking property (matches A3 partially), but the terminal is an event, not persisted state.
+- Completion is established three different ways in one system: generator return (ToolLoop), `finally` depth (OperationLifecycle), and durable outcome rows (commands). Nothing reconciles them.
+
+Persistence checkpoints inside the operation [O]: per-step notes/transcript re-reporting (`loop.ts:2226–2231`), evidence recording per result (`index.ts:3393–3440`), durable edit-operation rows, host events. None checkpoint the operation state itself, so a reload cannot resume a mid-operation position; the resume mechanism is "re-send the transcript as notes + a synthesized stopped message and hope the model continues" (A6, A10 partially violated).
+
+Resource acquisition/release per transition [O]: managed engine closes sessions on lost/temporary (`managed-execution.ts:303–325`); step AbortControllers are removed in `finally` (`loop.ts:1805–1811`); generation watch interval cleared in finally. Reasonably disciplined inside the command subsystem; ad hoc elsewhere.
+
+--------------------------------------------------------------------------------
+7. Detailed tool-loop responsibility assessment
+--------------------------------------------------------------------------------
+`src/extension/tools/loop.ts` (3099 lines) accumulates, at minimum, these logically independent responsibilities:
+
+1. Provider capability negotiation: native-vs-text tool mode selection and fallback cascade (322–345, 1575–1637), reasoning-effort fallback, repetition fallback reporting, history flattening for servers that refuse tool history.
+2. Conversation assembly and mutation: system prompt sections, closing prompts, steering injection, message keep/replace/rewrite (615–647, 2279–2298, 2788–2802) — mutating the transport array in place.
+3. Argument parsing and repair: ABE parsing, lenient/strict JSON, name normalization, repair reporting (727–752, 2983–3005).
+4. Streaming orchestration: chunk consumption, progress tracking, reasoning-interruption monitoring, usage accounting (1327–1514).
+5. Generation limiting: duration/no-progress/output monitors with 1 s polling (167–312, 1317–1323).
+6. Tool execution dispatch: read-only answer caching, stored-result reuse, repeat detection, git-bash refusal policy, catastrophic-regression stop gate, failure logging (1945–2225).
+7. Evidence identity attachment: awaiting observation recording, envelope embedding into output text (2131–2155).
+8. Context planning and compaction: capacity probing, planContext, projector invocation, projection application, trim/cut/leaveOut with recoverability contract, diagnostics records (2364–2927) — the single largest internal responsibility (~560 lines).
+9. Result budgeting and integrity accounting (ResultBudget, fitResult paths, 2058–2201).
+10. Presentation emission: step lines, show-spacing, stop notices (639, 2221–2224, 2976–2981).
+11. Notes/transcript serialization for reload recovery (2954–2968).
+12. Diagnostic event emission across five categories (~40 diagnosticEvent call sites).
+
+Assessment [O/I]: responsibilities 2, 3, 8 belong to a conversation authority, an argument-boundary adapter, and a context-projection subsystem respectively; 5, 6 belong to workers or an execution authority; 10 belongs to a presentation adapter; 7 belongs to an evidence authority. What remains proper to an execution controller is: step progression, guard evaluation, retry policy, terminal accounting. The loop is therefore dominated by borrowed responsibilities.
+
+Can it become a bounded state-driven controller by restructuring? [I] Partially: the recovery cascade is already enumerable (each branch names a reason and a next action in `inferenceEvent` records), and the projector is already a pure function. But the conversation mutation (trim/rewrite/flatten of `_messages`), the notes serialization and the callback surface are entangled with every branch; restructuring would preserve the entanglement. Replacement — a controller that owns an operation record and delegates planning, evidence, execution and presentation to authorities — offers a cleaner boundary. This audit does not propose either; it records that the entanglement, not the size, is the reason replacement is architecturally cleaner.
+
+Historical layers inside the loop [O]: Twinny-inherited notes mechanism (documented in `docs/Moriarty_Conversational_Context_Continuity.md` §1, commits `6f1d58d0` upstream vs `6fd33eca` continuation repair) coexists with Stage 3 stored-result reuse, Stage 8 projection, repetition recovery, Strata recovery — deliberate infrastructure layered over compatibility mechanisms (`flattenToolHistory`, native-mode text-call carry `call_text_${step}` at 3017–3022) and workarounds (qwen3-coder prose-call reading at 1495–1500, per-provider refusal regexes at 689–699).
+
+--------------------------------------------------------------------------------
+8. Cooperative scheduling and blocking analysis
+--------------------------------------------------------------------------------
+The runtime is a cooperative single-threaded event loop. Asynchronous I/O is genuine for network streaming and child processes. But [O]:
+
+- All SQLite operations are synchronous native calls; `SqliteFile.write` explicitly throws if the operation returns a Promise (`sqlite.ts:805–814`). Every observation record, every eviction, every host-event update blocks the host thread.
+- Eviction runs inline on the tool-record hot path; measured 44.7 s per candidate selection on a 342 MB production database, ~26 minutes for one 20 KB result (`docs/Moriarty_Evidence_Eviction_Stall_Correction.md`). Demonstrated A16/A18 violation with production consequences.
+- Conversation persistence serializes and writes the entire conversation store synchronously on every save (`conversation-history.ts:91–103`) — O(total history) blocking per message, growing without bound.
+- Synchronous fs across tool-sinks (`readFileSync` at 175, 304), edit service (548, 627, 762), git hierarchical service (1519–1520, reading whole files), reply-changes (writeFileSync per record), managed-execution start (statSync/realpathSync at 88–95), child-process-transport (spawnSync mkfifo at 59).
+- Per-turn cheerio HTML parsing and full-transcript re-send through the bridge; payload diagnostics JSON.stringify when debug enabled (`bridge.ts:129–139`).
+- Polling intervals inside Chat: 1 s config refresh and 30 s heartbeat (`index.ts:725–737`) — small but permanent host timers.
+
+Genuine isolation exists only for: reranker ONNX worker, regex-bounded worker (with timeout kill), managed command child processes with capture files, MCP stdio servers. Completion of unrelated work is not obstructed by command children (good), but is obstructed by every SQLite write, conversation save, and file read on the chat path.
+
+Submission vs completion separation [O/I]: the managed engine separates them correctly (dispatch, fire-and-forget settle, wait budget, claim ticket — `managed-execution.ts:235–266`). The tool loop does not: `onToolResult` is awaited inline before the result is sent to the model (`loop.ts:2131–2148`) — persistence holds the operation open, though failures are tolerated (comment at 435–438 of tool-evidence path). `fit()` awaits capacity probing and projection facts before every request (`loop.ts:1152, 2364–2430`). Delivery, persistence and UI emission all sit on the critical path of the next inference request.
+
+Contrast with references: core-8-daemon's fork-per-job is the extreme of isolation; Firefly's chunked yielding with per-step `taskYIELD()` is the cooperative analogue. Moriarty has neither discipline: no chunking of long synchronous work, no yield points in eviction, serialization, or indexing.
+
+--------------------------------------------------------------------------------
+9. Event and dependency coordination analysis
+--------------------------------------------------------------------------------
+Producers/consumers [O]: ExtensionBridge is a typed message bus with one-owner-per-channel discipline (duplicate registration logs an error, `bridge.ts:71–79`) — sound. GenerationTracker fans stop events to all listeners. OperationNotifier and terminal callbacks are direct callback wiring, not events with identity. Diagnostic events are append-only with structured categories — good observability, but they are logs, not coordination.
+
+The coherent event-driven transition mechanism is `CompletedDelivery` [O]: events persisted before announcement, stable event ids per execution (`evt:kind:executionId`), separate user/host queues so host facts cannot masquerade as steering, acknowledgement only after provider dispatch, replay without duplicate envelopes, lifecycle gating (paused/stopped/closed block delivery). Late/stale handling exists (`expired` on close; `supersededWaits` on stop). Re-entrancy is guarded by idempotency. This subsystem satisfies A4 and much of A12.
+
+Weak coordination [O/I]:
+- Tool steps reach the UI through a callback that emits the whole step array each time (`index.ts:663–674`) — no event identity, no ordering guarantees beyond array order, webview reconciliation is client-side.
+- Approvals are promise-resolution waits with no persistence: an interruption cancels the waiting step (`_steps.cancelWaiting()`), and the approval request is lost; only grants survive.
+- The same logical completion is processed through three pathways (lifecycle terminal callback, generation tracker listeners, host-event queue) with no correlation — a command's completion emits lifecycle events to the registry and separately enqueues a host event.
+- Polling substitutes for completion events in places: managed engine `pollingBackoff` map, reasoning-config 1 s polling, edit-owner 30 s heartbeat, provider capability re-probing.
+- Cancellation propagation is signal-based (sound) but terminal announcement races with in-flight work by design (`operation-lifecycle.ts:97–110`) — deliberate and good for A3, bad for A6 (no durable record that work was abandoned mid-effect).
+
+--------------------------------------------------------------------------------
+10. Conversation, context and evidence architecture
+--------------------------------------------------------------------------------
+Five things the audit asks to distinguish are conflated [O]:
+
+1. Complete retained conversation history — `conversations.json` (mirror of webview), unbounded, synchronous whole-file rewrites.
+2. Active operation state — memory only (OperationLifecycle, reconciliation controller, ToolLoop locals).
+3. Model-facing context projection — rebuilt per turn from the webview transcript inside `buildChatTurn`, then mutated in-place inside ToolLoop (`_messages`, trim/rewrite/flatten). No deterministic reconstruction from authoritative data: the projection IS the working structure.
+4. Historical evidence — the SQLite observation/evidence graph, which the projection references only where observation ids were attached to delivered output (envelope text), and which follow-up turns cannot reference at all (continuity document §3).
+5. Presentation history — toolSteps view, streaming text, notifications; also the source of saved conversation messages (webview sends `saveConversation`).
+
+Why oversized conversations become unrecoverable despite extensive persistence [O/I — the architecture that permits it]:
+- The transcript grows without bound in the webview and in conversations.json; every turn re-sends and re-parses it (cheerio per user turn, spread per history message).
+- Admission refusal (`loop.ts:1152–1160, 2639–2648`) ends the reply without dispatching; the persisted conversation still contains the oversized history, so the next turn repeats the refusal. Compaction operates only on the per-reply `_messages` copy — it reclaims the request, not the stored conversation. Nothing ever trims the authority.
+- Compaction that reclaims nothing is possible: preserved-unrecoverable bodies are deliberately kept whole (loop.ts:2449–2500), so the request stays outside the admission boundary by design when evidence cannot be proven recoverable — an honest failure, but it demonstrates that the recovery path depends on the evidence store's ability to answer, which eviction can silently withdraw.
+- The follow-up path drops transcripts and clips notes before the projector ever sees them (continuity document §2, §4: `compactions: 0`, no segment created) — context reduction happens outside any recorded decision surface.
+- Recent corrections (compaction state transition, evidence identity delivery, observation identity) fix symptoms at the projection boundary; they do not create an authoritative conversation record. They compensate for the missing structure (A13, A7).
+
+Whether a context projection can be reconstructed deterministically without mutating the conversation: [O] No — `trim`/`rewrite`/`applyProjection`/`flattenToolHistory` mutate the message array that is simultaneously the transcript the webview and persistence consume; `replace()` also patches `_turn` by object identity (2796–2802). The projection and the retained history are the same objects.
+
+--------------------------------------------------------------------------------
+11. Interruption and recovery analysis
+--------------------------------------------------------------------------------
+Per interruption point [O]:
+
+- User pause: `_interrupted` flag + lifecycle terminal "paused" + managed lifecycle state; reply kept as continuable task via meta.task. Memory-only. Resume = user sends Continue; reconstruction from transcript fields.
+- User cancellation: abort + immediate terminal, work abandoned without settlement record (operation-lifecycle.ts:102–110). A tool whose effect completed but whose record failed is flagged `markUnrecordedTool` (execution-reconciliation.ts:112–120) — awareness exists, durable handling does not.
+- Extension-host reload: `persistBeforeReload` (bootstrap.ts injected at index.ts:300–302) awaits outstanding saves, synthesizes a stopped assistant message with text/steps/notes/transcript, saves, then reloads. Recovery after reload = conversation + bootstrap pending record. Distinguishes nothing about mid-effect states of running tools; a command whose child process survived the reload is `lost` by design (termination_reason enum includes it).
+- Bootstrap deployment: pending record is durable and one-shot (take clears before inference) — clean. The reload loop risk is mitigated by hash comparison (running vs installed), [O service.ts:176–186].
+- Provider disconnect / inference failure: bounded retry cascade inside the loop; exhaustion suspends as `RepetitionRecoverySuspended` → operation "paused" (operation-lifecycle.ts:86). Recoverable in-session only.
+- Context admission refusal: reported as operation failure via `refuse()` (operation-lifecycle.ts:116–123) — the documented defect class "admission refusals reported as completed operations" is addressed here [O].
+- Tool execution failure: result stands, evidence failure recorded separately (tool-evidence.ts:187–198); no retry policy for effects.
+- Evidence persistence failure: reported, result delivered anyway; `markUnrecordedTool` prevents resending unrecorded results within a request (execution-reconciliation.ts:83–84) — in-memory guarantee only.
+- Database contention: busy_timeout; synchronous transactions mean contention stalls the host rather than queueing off-thread.
+- Process termination: only TODO DBs and journal closed at deactivate (index.ts:952–958); no operation settlement, no claim reconciliation.
+
+Can recovery distinguish never-submitted / submitted-not-started / running / completed / failed / uncertain / settled-not-persisted / persisted-not-delivered / delivered-not-incorporated? [O] Partially: the command subsystem distinguishes pre-dispatch cancel, lost, exited, timed_out durably (managed-execution + outcomes rows). Host events distinguish queued/offered/delivered/acknowledged. But the chat operation as a whole distinguishes almost none of these durably: "settled but not persisted" and "delivered but not incorporated into context" are exactly the states that notes/transcript replay improvises. Completion inferred from normal function return (generator end, finally depth) is pervasive (A17).
+
+Recovery as intrinsic property vs exceptional paths [O/I]: exceptional paths. The durable stores make command and TODO recovery intrinsic; conversation and operation recovery is a collection of hooks (persistBeforeReload, bootstrap continuation, legacy observation resolution, notes replay, safe-edit recovery host with owner heartbeats and edit-operation reconciliation — itself a well-built compensating mechanism, `edit/operation-recovery.ts` + `todo_edit_operations` rows).
+
+--------------------------------------------------------------------------------
+12. Resource ownership assessment
+--------------------------------------------------------------------------------
+| Resource | Creation authority | Owner | Lifetime | Cleanup | Cancellation | Contention |
+|---|---|---|---|---|---|---|
+| Generation runs | GenerationTracker | tracker set | until finish() | finish idempotent | stopAll aborts all | none |
+| Operation AbortControllers | OperationLifecycle.open | lifecycle.current | until finish | finish clears current | cancel aborts immediately | one open operation per Chat |
+| Step AbortControllers + listeners | ToolLoop step | loop locals | per request | finally removal (1805–1811) | signal forward | none |
+| Child processes | ManagedExecutionEngine/transport | registry + session | until settle | settleExecution releases session; lost/temporary close session | cancel via signal + registry | busy-session rejection (ManagedSessionBusyError), per-project concurrency cap |
+| Capture files | transport dispatch | capture dir | until settled | cleanup_state recorded ("unresolved" default) | cancel | disk-bound |
+| SQLite connections | SqliteFile lazy open | openSqliteFiles set | until close() | closeTodoDatabases at deactivate | n/a | busy_timeout; single connection per DB; synchronous writes serialize |
+| DB transactions | SqliteFile.write | caller callback | statement scope | transaction immediate rollback | n/a | WAL single writer |
+| Timers | Chat (1 s, 30 s), bridge payload timer, warm-up 3 s | Chat/bridge | host lifetime | some unref'd; edit/reasoning intervals not disposed on Chat dispose [O/U — disposal path not verified] | none | none |
+| Event subscriptions | bridge/lifecycle/tracker | various | host lifetime | disposables pushed to subscriptions | none | none |
+| Inference streams | adapters | loop/generation | per request | abort + finally | user stop | none |
+| Pending approvals | ToolSteps | Chat `_steps` | until answered/cancelled | cancelWaiting on stop | interruption drops them | none |
+| Webview resources | providers | VS Code | view lifetime | retainContextWhenHidden keeps state | none | none |
+| Safe-edit checkpoints | createSafeEditCheckpoints | run-local | until clear() | cleared on success; recovered by recovery host | cancellation | byte cap |
+| Bootstrap pending record | BootstrapService.arm | globalState | until take/cancel | takePending clears | cancel | one per instance |
+
+Lifetime-dependent-on-callback-order risks [O/I]: session idle-state updates happen in a `void currentSession.then(...)` chain after settle (managed-execution.ts:303–325) — ordering is guarded by activeExecutionId checks, acceptable. The 1 s reasoning-config interval and 30 s heartbeat are constructed in the Chat constructor and their disposal was not verified in the inspected ranges [U]. Approval promises held across interruption leak nothing durable but silently abandon the request (A9 partial).
+
+--------------------------------------------------------------------------------
+13. Historical defects grouped by architectural cause
+--------------------------------------------------------------------------------
+Grouped by the condition that permits them (not by subsystem):
+
+A. Presentation/transport as internal state (A7, A13):
+- Shell-integration completion misreport: readiness decided from presence, not delivery; ~122 s hang and false "still running" (`bug-report.md`, tool-sinks). Root condition: completion inferred from an external event channel's existence rather than an authoritative outcome record.
+- Follow-up transcript loss with no recoverable identity (continuity document §3): notes/transcript serialization treated as history.
+- Tool-result identity loss and legacy observation heuristic re-association (`resolveLegacyObservation`).
+- flattenToolHistory destructively rewriting the conversation for one server's refusal.
+
+B. Missing authoritative operation state (A1, A6):
+- Oversized conversations that cannot continue: admission refusal repeats because the authority is never trimmed; compaction reclaims only the request copy.
+- Compaction that reclaims nothing / shortfall reporting (explicit state-transition document exists because arming without capacity reclaimed nothing).
+- Bootstrap continuation and reload loops (mitigated by hash comparison; the underlying need is durable operation state that reload does not destroy).
+- TODO resurrection: mitigated by version columns, optimistic concurrency and "review-held tasks reopened as in_progress" migration (sqlite.ts:784–787) — a migration correcting a lifecycle-classification defect.
+
+C. Unbounded blocking / inline expensive work (A16, A18):
+- Evidence eviction stall (P0, measured 26 minutes synchronous).
+- Synchronous whole-conversation serialization per save.
+- Synchronous reads of whole files in edit/git/workspace paths.
+
+D. Multiple ownership authorities (A0):
+- Provider configurations requiring deletion and recreation despite identical settings (provider store + active keys + team overrides — multiple representations of provider selection; test suite `provider-deletion.test.ts` exists).
+- Approval state in four stores with no shared identity contract.
+- Command completion tri-pathway processing (registry events vs host events vs lifecycle callback).
+
+E. Completion inferred from function termination (A17):
+- Admission refusals reported as completed operations (fixed by `refuse()`/`onContextRefusal`, demonstrating the class).
+- Activation/settlement paths where success = no throw.
+
+F. Resource lifetime violations (A9):
+- Build artifact contamination (component installer / optional builds — [U] not inspected here; classified from the audit brief's list, unverified in source).
+- Abandoned tool effects after cancellation with only in-memory awareness (`markUnrecordedTool`).
+
+Demonstrated root causes vs plausible relationships: A and C are demonstrated with production evidence. B, D, E are demonstrated structurally (code paths inspected). F's build-artifact item is plausible-but-unverified in this audit.
+
+--------------------------------------------------------------------------------
+14. Comparative architectural analysis
+--------------------------------------------------------------------------------
+Against core-8-daemon (durable authority, supervisor/worker, guard-driven selection):
+- Moriarty already exceeds it: real transactions, declared foreign keys, correlation identifiers (request_id UNIQUE, execution ids, event ids), idempotent host events, version counters on TODO items, bounded retries. The evidence graph is what core-8-d aspires to be.
+- Moriarty lacks what core-8-d has: placement of authority. core-8-d puts pending work in durable rows with guard predicates so recovery is emergent; Moriarty keeps the primary operation (a reply) in memory and recovers it by serialization replay. core-8-d's supervisor never does work inline; Moriarty's host does SQLite, serialization and file IO inline.
+- Transferable: durable completion flags + guard re-evaluation; stateless evaluator over durable state; centralized match surfaces (Moriarty's projector is the analogue of the SQL views — and it is one of the better components).
+
+Against Firefly (explicit FSMs, single-owner contexts, bounded progression, cooperative yielding):
+- Moriarty lacks what Firefly has: a partition-update-shaped context object owning all working state for one operation, one progression loop taking one bounded step per tick, exhaustive terminal release, chunked yielding discipline, timeout-bounded acquisition everywhere.
+- Moriarty exceeds Firefly: durability, identity structure, typed event queues, bounded reconciliation limits (Firefly's script state is loop-index + boolean; its config races across tasks).
+- Transferable: single owning context per operation; submit/poll separation for blocking work (Moriarty's managed engine already does this for commands — the pattern should generalize); chunk-and-yield for synchronous work; reboot/restart as declared recovery primitive (bootstrap already gestures at this); status-snapshot separation (diagnostics records already do this).
+
+Combined principle most applicable to Moriarty: core-8-d's "the database is the program's memory; runtime components are stateless evaluators" fused with Firefly's "one context object owns one operation's state machine, advances one bounded step per tick, releases exhaustively at terminal." Moriarty's evidence store and host-event queue are already fragments of that fusion; the conversation, operation and projection layers are not.
+
+--------------------------------------------------------------------------------
+15. Architectural invariant conformance matrix
+--------------------------------------------------------------------------------
+| Inv | Classification | Evidence | Consequence | Scope |
+|---|---|---|---|---|
+| A0 single owner per state | **Violated (foundational)** | Conversation: webview + JSON + globalState index (conversation-history.ts:23–103, 266–297); completion: 3 pathways; approvals: 4 stores | Divergent authorities; replay/heuristic re-association | Foundational |
+| A1 explicit state machines | **Partially conforming** | execution-reconciliation.ts, evidence_outcomes.status, host_events.state are real; ToolLoop/OperationLifecycle are procedural (loop.ts:1126–2250) | Primary operation not inspectable; retry logic scattered | Foundational for chat op; conforming for commands/events |
+| A2 controller/worker split | **Partially conforming** | Managed engine supervises child processes; ToolLoop is controller and worker combined; tools run inline | Command path good; chat path conflated | Localized fixable, foundational in loop |
+| A3 unrelated work not obstructed | **Violated** | Synchronous SQLite/eviction/serialization block host (eviction-stall doc; sqlite.ts:805–814; conversation-history.ts:91–103); awaited evidence recording on critical path (loop.ts:2131) | Whole extension stalls; cancellation can't interrupt synchronous work | Foundational |
+| A4 distinct lifecycle events | **Partially conforming** | host_events models queued/offered/delivered/acknowledged durably; conversation conflates submit/execute/settle/persist/deliver | Command path exemplary; chat path collapsed | Split verdict |
+| A5 structured identities | **Mostly conforming** | UUIDs for observations/executions/invocations/events; positional tool-call ids (`${step}.${i}`); conversation ids webview-supplied | Identity loss across serialization boundaries | Localized |
+| A6 durable reconstruction | **Partially conforming** | Commands/TODO/evidence durable; operation/conversation not; reload path is a hook (conversation-history.ts:413–441) | Interrupted replies recover as summaries, not state | Foundational |
+| A7 presentation never authority | **Violated** | buildChatTurn rebuilds conversation from webview messages incl. HTML parse (turn.ts:61–72, 153–193); webview initiates saves | Transcript is the conversation | Foundational |
+| A8 bounded waits/retries | **Mostly conforming** | MAX_PROVIDER_RETRIES=2, strata 3, exhaustion 2, reconciliation caps, busy_timeout, generation limits, waiter timeouts | Good; some permanent polling intervals | Localized |
+| A9 terminal accounts resources | **Partially conforming** | settleExecution releases sessions; OperationLifecycle.finish announces terminal; abandoned work unrecorded; some interval disposal unverified (U) | Cancelled operations leave effect ambiguity | Split |
+| A10 recovery not model-memory-dependent | **Partially conforming** | TODO/evidence/host-events durable and model-independent; reply continuation depends on notes replay the model reads | Partial | Foundational for op continuity |
+| A11 common behaviour once | **Partially conforming** | Bridge/tracker/diagnostics shared; conversation logic duplicated across turn.ts/loop.ts/history/webview | Divergent transcript handling paths | Localized |
+| A12 explicit dependency ordering | **Partially conforming** | host-event step-boundary ordering explicit; chat ordering implicit in nested awaits | Ordering fragile under interruption | Localized |
+| A13 transport not internal structure | **Violated** | observedResultId re-parse (loop.ts:2671), flattenToolHistory, notes serialization, envelope-in-text identity | Serialization is state | Foundational |
+| A14 capability complexity not growing controller | **Violated** | ~35 ToolLoopOptions callbacks; loop.ts 3099 lines with per-provider regex workarounds | Every capability edits the loop | Foundational |
+| A15 transactional ownership mutations | **Partially conforming** | SQLite transactions real; conversation JSON non-transactional across stores; projection application not transactional with decision records | Partial-write windows | Localized-to-foundational |
+| A16 isolated/yielding long work | **Violated** | Sync SQLite, sync fs, sync whole-file serialization; only 2 worker sites + child processes | Host stalls | Foundational |
+| A17 completion from authoritative outcomes | **Partially conforming** | Commands and host events yes; chat completion from generator return / finally depth | False completions historically; refuse() added for one class | Split |
+| A18 (non-blocking execution) | **Violated** | Same evidence as A16 plus inline persistence/notification on the operation critical path | See A3 | Foundational |
+
+Violations that must be addressed together (same boundary): A0-conversation + A7 + A13 + A17 are one boundary problem (who owns the conversation and its lifecycle). A3 + A16 + A18 are one boundary problem (what runs on the host thread). A1 + A6 + A10 are one boundary problem (durable operation state). Fixing any one alone reproduces the others.
+
+--------------------------------------------------------------------------------
+16. Subsystem reuse and replacement assessment
+--------------------------------------------------------------------------------
+Retain:
+- Project SQLite schema + SqliteFile (`todos/sqlite.ts`) — authoritative, correlated, migration-safe. Strength: transactions, FKs, idempotency keys. Risk of retaining: synchronous execution model (see below).
+- Evidence store graph (outcomes/blobs/chunks/lines/dependencies/favourites/access events) — the best-modeled state in the codebase.
+- CompletedDelivery + sqliteHostEventStore (`command/completion-delivery.ts`) — the reference-conformant event subsystem.
+- ExtensionBridge, GenerationTracker, OperationNotifier, diagnostics system.
+- context/projector.ts (pure projection decisions) and budget planning — sound separation of decision from mutation, except the mutation side.
+- inference adapters and trace/progress machinery.
+- OperationLifecycle concept (sound anti-blocking cancel semantics).
+
+Retain with isolation:
+- SQLite access: keep schema and connections, move execution off the host thread (worker or bounded queue). The eviction-stall incident proves the current placement is unsafe.
+- conversation-history disk IO: functionality useful (reload persistence), execution synchronous and whole-store; isolate.
+- tool-sinks terminal shell integration: valuable functionality, presence-vs-delivery defect class shows completion authority belongs elsewhere; isolate behind an outcome record.
+- Managed command engine: sound submit/completion separation; isolation needed only for its memory-only registry vs durable outcomes reconciliation.
+
+Restructure:
+- Chat (index.ts, 4437 lines): valuable orchestration whose internal organization violates A0/A2/A14 — it is simultaneously conversation authority, evidence hook host, approval host, policy host, and lifecycle announcer. Its collaborators are mostly sound; the hub is the defect.
+- ExecutionReconciliationController: real machine, wrong placement (memory, per-request); restructure into a persisted operation machine.
+
+Replace:
+- The conversation authority (webview-held transcript + JSON mirror + turn reconstruction): replacement is preferable because every correction document in this repo is an adapter compensating this boundary (notes, transcripts, legacy resolvers, reload hooks). Continued incremental correction preserves the inversion.
+- ToolLoop as execution controller: replacement offers a cleaner boundary than restructuring (entanglement of conversation mutation, projection, presentation, and recovery inside one generator — §7). Not proposed here; classified on boundary cleanliness, not code age or effort.
+
+Retire:
+- Legacy workspace-index.sqlite (already declared deletable, index.ts:344–345).
+- Legacy TODO database retirement machinery once migrations complete.
+- The TOOL_NOTES-as-history mechanism, if and when an authoritative transcript exists — it is a serialization standing in for a record.
+
+Unresolved (insufficient evidence in this audit):
+- p2p/team subsystems (gateway, pairing, sharing).
+- chatgpt-plan session, UI framework/lab, canvas providers.
+- Build/deployment artifact handling (component-installer) — the brief's "build artefact contamination" item was not source-verified here.
+- Embeddings indexing pipeline's blocking profile (partially inspected).
+
+Explicitly not equated: none of the above classifications rests on code age, size, test count or invested effort. The inherited Twinny conversational layer is classified by its ownership inversions, not its origin; the newer infrastructure is classified by its demonstrated conformance, not its youth.
+
+--------------------------------------------------------------------------------
+17. Fundamental architectural deficiencies
+--------------------------------------------------------------------------------
+1. No authoritative conversation. The transcript's owner is the presentation layer; persistence is a synchronous mirror; the model-facing projection mutates the same objects. Every documented conversational failure traces here.
+2. No durable operation state machine. The reply's lifecycle exists as stack position, flags and callbacks. Reload recovery is a serialization hook, not reconstruction from records.
+3. Synchronous authority execution. All durable-state mutation and most expensive computation runs on the host thread inside the operation's critical path; cancellation cannot interrupt it.
+4. Transport serialization as working structure. Identities embedded in output text and re-parsed; histories flattened, clipped and replayed as text.
+5. Completion authority fragmentation. Three completion notions (generator return, lifecycle finally, durable outcome rows) with no reconciliation.
+6. Controller complexity accumulation. Every capability (ABE, Strata, repetition, Strata-prefix, projections, facts, images, steering, git-bash policy) extended the loop's callback surface and branch count instead of a capability boundary.
+
+What is genuinely strong and should anchor any redesign: the correlated evidence/TODO/host-event database; the pure projector; the managed command engine's submit/completion separation; the bridge's one-owner channel discipline; the bounded-retry culture; the diagnostics-as-records habit.
+
+--------------------------------------------------------------------------------
+18. Uncertainties and limitations
+--------------------------------------------------------------------------------
+- Runtime behaviour under concurrency (races between save paths, webview reload timing, eviction vs projection facts) was inferred from code structure, not observed at runtime. No tests or builds were run in this audit.
+- Interval/timer disposal in Chat was not fully traced [U].
+- The webview's internal conversation handling (React side) was not inspected; claims about webview authority rest on the extension-side handlers and protocol payloads.
+- Team/p2p, UI framework, chatgpt-plan, canvas, embeddings and component-installer subsystems were inventoried but not audited in depth.
+- Some historical incidents (build artefact contamination, provider deletion/recreation) were classified from documentation/test-suite existence, not from inspected root-cause code.
+- The reference reports' own defects (linked-list bugs, absent transactions, unbounded queues) were treated as anti-inspiration, per their audits.
+
+--------------------------------------------------------------------------------
+19. Conclusions
+--------------------------------------------------------------------------------
+Moriarty's existing implementation is evidence, not authority — and the evidence divides cleanly. Its newer durable infrastructure demonstrates that the reference philosophy is achievable here: authoritative relational state, structured identities surviving every lifecycle, bounded retries, explicit delivery lifecycles, idempotent events. Its older conversational core demonstrates the opposite: presentation-owned state, serialization-as-record, completion-by-return, and synchronous blocking work on the critical path.
+
+The deficiencies are foundational and interlocking: they arise from three shared boundaries (conversation authority, operation state durability, host-thread execution). Any future state-driven architecture must establish one authoritative conversation store from which model-facing projections and presentation are derived views; one durable, inspectable operation state machine per running operation, in the Firefly context-object shape with core-8-d guard-driven selection over durable rows; and execution isolation for every synchronous cost so the controller never blocks. The existing evidence store, host-event queue, projector, managed engine and bridge are suitable for reuse as-is or with isolation; the conversation authority and the tool loop are the two components where continued incremental correction has already produced the compensating mechanisms this audit documents.
+
+Audit completeness: investigation preceded this report; representative execution, persistence and recovery lifecycles were traced across subsystem boundaries (activation → chat message → turn construction → tool loop → tool execution → evidence recording → compaction → save → reload persistence → bootstrap continuation → command settlement → host-event delivery). No defects encountered were corrected. No new state machines, refactors, implementation plans or persistence proposals are made here.

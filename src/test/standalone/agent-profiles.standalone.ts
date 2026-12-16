@@ -215,7 +215,7 @@ test("missing, disabled and invalid MCP servers do not produce invented tools", 
 
 test("compiled webview exposes one interactive agent selector and its management UI", () => 
 {
-  const bundlePath = path.resolve(__dirname, "../../sidebar.js")
+  const bundlePath = path.resolve(__dirname, "../../../out/sidebar.js")
   const bundle = fs.readFileSync(bundlePath, "utf8")
   const controlIndex = bundle.indexOf("\"aria-label\": \"Select chat agent\"")
   assert.notStrictEqual(controlIndex, -1)
@@ -242,7 +242,7 @@ test("compiled webview exposes one interactive agent selector and its management
 
 test("reasoning effort uses the same compact selector pattern as agents", () => 
 {
-  const bundlePath = path.resolve(__dirname, "../../sidebar.js")
+  const bundlePath = path.resolve(__dirname, "../../../out/sidebar.js")
   const bundle = fs.readFileSync(bundlePath, "utf8")
   // The picker names what it holds: a token budget where the provider is asked for
   // a count, an effort word everywhere else. The binding is what proves it is the

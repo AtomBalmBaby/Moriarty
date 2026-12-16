@@ -42,6 +42,8 @@ Moriarty_Custom_Agents_Spec.md
 .twinny/**
 .vscode-test.js
 moriarty.gateway.json
+out-test/**
+tsconfig.test.json
 out/test/**
 *.vsix
 *.tgz

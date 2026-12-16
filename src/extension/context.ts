@@ -19,8 +19,8 @@ let root: string | undefined
 /**
  * The folder holding package.json: the extension's install directory, or
  * the repository when running from source. Found by walking up from this
- * file, so the esbuild bundle (`out/index.js`) and the tsc tree used by the
- * tests (`out/extension/...`) agree on where assets are.
+  * file, so the esbuild bundle (`out/index.js`) and the separately compiled test
+  * tree (`out-test/extension/...`) agree on where assets are.
  */
 export function extensionRoot(): string 
 {
