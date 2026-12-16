@@ -617,25 +617,59 @@ export class ProjectEvidenceStore implements EvidenceStore
    * not immunity from the cap, it decides no validity and it grants no permission - so an eviction that had to
    * reach past a preferred record reports itself as what it was. Inline bytes are what the database holds; byte
    * objects on disk are not deleted by this path.
+   *
+   * The pass reads what it needs and no more: bounded pages of candidates in retention order, the preference
+   * counts read once for the whole pass, and one read of the records that name the blobs. That is the same
+   * sequence a per-row count produced, without re-evaluating a count for every candidate row the project holds.
    */
-  private evictForRoom(database: Database, projectId: string, policy: EvidenceStoragePolicy, needed: number): number 
-{
+  private evictForRoom(database: Database, projectId: string, policy: EvidenceStoragePolicy, needed: number): number
+  {
     if (!policy.enabled) return 0
+    const preferences = preferenceCounts(database, projectId)
+    let naming: Map<string, OutcomeReference[]> | undefined
+    const namesOf = (): Map<string, OutcomeReference[]> =>
+    {
+      if (naming === undefined) naming = outcomesNamingBlobs(database, projectId)
+      return naming
+    }
     let freed = 0
-    while (freed < needed) 
-{
-      const candidate = rows<{ id: string; stored_bytes: number; preferred: number }>(database,
-        "SELECT b.id, b.stored_bytes, (SELECT COUNT(*) AS n FROM evidence_favourites AS f JOIN evidence_outcomes AS o ON o.observation_id = f.observation_id WHERE o.project_id = b.project_id AND (o.stdout_blob_id = b.id OR o.stderr_blob_id = b.id OR o.terminal_blob_id = b.id OR o.payload_blob_id = b.id)) AS preferred FROM evidence_blobs AS b WHERE b.project_id = ? AND b.evicted_at IS NULL AND b.storage_kind = 'inline' ORDER BY preferred, b.created_at, b.id LIMIT 1", [projectId])[0]
-      if (!candidate) break
+    const evict = (candidate: EvictionCandidate): void =>
+    {
       execute(database, "UPDATE evidence_blobs SET inline_bytes = NULL, evicted_at = ? WHERE id = ?", [nowIso(), candidate.id])
-      for (const owner of rows<OutcomeRow>(database, "SELECT * FROM evidence_outcomes WHERE ? IN (stdout_blob_id, stderr_blob_id, terminal_blob_id, payload_blob_id)", [candidate.id])) 
-{
-        const stream = STREAMS.find((name) => blobColumnOf(owner, name) === candidate.id)
-        if (!stream) continue
-        this.recordGap(database, owner.id, stream, "eviction", 0, candidate.stored_bytes, 0, { evictedBlob: candidate.id, retained: 0, capturedComplete: "complete", ...(candidate.preferred > 0 ? { despitePreference: true } : {}) })
-        execute(database, "UPDATE evidence_outcomes SET storage_complete = 0, gap_reason = 'eviction' WHERE id = ?", [owner.id])
+      for (const reference of namesOf().get(candidate.id) ?? [])
+      {
+        this.recordGap(database, reference.outcomeId, reference.stream, "eviction", 0, candidate.stored_bytes, 0, { evictedBlob: candidate.id, retained: 0, capturedComplete: "complete", ...((candidate.preferred ?? 0) > 0 ? { despitePreference: true } : {}) })
+        execute(database, "UPDATE evidence_outcomes SET storage_complete = 0, gap_reason = 'eviction' WHERE id = ?", [reference.outcomeId])
       }
       freed += candidate.stored_bytes
+    }
+    // A candidate with a preference is set aside: it is reached only when the age-ordered candidates cannot
+    // cover what is needed, and then it reports that the cap had to reach past it.
+    const setAside: EvictionCandidate[] = []
+    let scanned: { created_at: string; id: string } | undefined
+    while (freed < needed)
+    {
+      const page = rows<EvictionCandidate>(database, EVICTION_CANDIDATES, [projectId, scanned?.created_at ?? null, scanned?.created_at ?? null, scanned?.created_at ?? null, scanned?.id ?? null, EVICTION_CANDIDATE_PAGE])
+      if (page.length === 0) break
+      for (const candidate of page)
+      {
+        scanned = { created_at: candidate.created_at, id: candidate.id }
+        const preferred = preferences.get(candidate.id) ?? 0
+        if (preferred > 0)
+        {
+          setAside.push({ ...candidate, preferred })
+          continue
+        }
+        evict(candidate)
+        if (freed >= needed) break
+      }
+      if (page.length < EVICTION_CANDIDATE_PAGE) break
+    }
+    setAside.sort((left, right) => (left.preferred ?? 0) - (right.preferred ?? 0) || beforeInRetention(left, right))
+    for (const candidate of setAside)
+    {
+      if (freed >= needed) break
+      evict(candidate)
     }
     return freed
   }
@@ -768,7 +802,7 @@ const reasonOfName = (value: string | null | undefined): StorageGapReason =>
 const capturedCompletenessOf = (value: string | undefined, capturedBytes: number): CaptureCompleteness =>
   value === "excluded" ? "excluded" : value === "not_captured" ? "not_captured" : value === "partial" ? "partial" : capturedBytes > 0 ? "complete" : "not_captured"
 
-const blobColumnOf = (row: OutcomeRow, stream: EvidenceStream): string | null => 
+const blobColumnOf = (row: OutcomeColumns, stream: EvidenceStream): string | null =>
 {
   if (stream === "stdout") return row.stdout_blob_id
   if (stream === "stderr") return row.stderr_blob_id
@@ -782,6 +816,66 @@ const projectRoom = (database: Database, projectId: string, policy: EvidenceStor
   if (!policy.enabled) return -1
   const held = (rows<CountRow>(database, "SELECT COALESCE(SUM(stored_bytes), 0) AS n FROM evidence_blobs WHERE project_id = ? AND evicted_at IS NULL", [projectId])[0]?.n ?? 0)
   return policy.maxProjectBytes - held
+}
+
+/** A bounded page of candidates: a pass costs what it needs, not every row the project holds. */
+const EVICTION_CANDIDATE_PAGE = 64
+
+/**
+ * Candidates in retention order, seeking past the last candidate the pass has already scanned. An evicted row
+ * leaves the filter, so a page always answers with what the project still holds, oldest first.
+ */
+const EVICTION_CANDIDATES = "SELECT id, stored_bytes, created_at FROM evidence_blobs WHERE project_id = ? AND evicted_at IS NULL AND storage_kind = 'inline' AND (? IS NULL OR created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at, id LIMIT ?"
+
+interface EvictionCandidate { id: string; stored_bytes: number; created_at: string; preferred?: number }
+interface OutcomeReference { outcomeId: string; stream: EvidenceStream }
+/** The columns that name a blob, whichever row carries them. */
+interface OutcomeColumns { stdout_blob_id: string | null; stderr_blob_id: string | null; terminal_blob_id: string | null; payload_blob_id: string | null }
+
+/** How many favourited records name each blob, counted once per record however many streams point at it. */
+const preferenceCounts = (database: Database, projectId: string): Map<string, number> =>
+{
+  const counts = new Map<string, number>()
+  for (const outcome of rows<OutcomeColumns>(database,
+    "SELECT o.stdout_blob_id, o.stderr_blob_id, o.terminal_blob_id, o.payload_blob_id FROM evidence_favourites AS f JOIN evidence_outcomes AS o ON o.observation_id = f.observation_id WHERE o.project_id = ?", [projectId]))
+  {
+    const named = new Set<string>()
+    for (const stream of STREAMS)
+    {
+      const blobId = blobColumnOf(outcome, stream)
+      if (blobId !== null) named.add(blobId)
+    }
+    for (const blobId of named) counts.set(blobId, (counts.get(blobId) ?? 0) + 1)
+  }
+  return counts
+}
+
+/** Which record and stream name each blob, read once for the whole pass. */
+const outcomesNamingBlobs = (database: Database, projectId: string): Map<string, OutcomeReference[]> =>
+{
+  const naming = new Map<string, OutcomeReference[]>()
+  for (const outcome of rows<{ id: string } & OutcomeColumns>(database, "SELECT id, stdout_blob_id, stderr_blob_id, terminal_blob_id, payload_blob_id FROM evidence_outcomes WHERE project_id = ?", [projectId]))
+  {
+    for (const stream of STREAMS)
+    {
+      const blobId = blobColumnOf(outcome, stream)
+      if (blobId === null) continue
+      const references = naming.get(blobId)
+      if (references === undefined) naming.set(blobId, [{ outcomeId: outcome.id, stream }])
+      else references.push({ outcomeId: outcome.id, stream })
+      // A record names a blob through its first stream in order, exactly as the store has always reported it.
+      break
+    }
+  }
+  return naming
+}
+
+/** Retention order between two candidates: the older first, then the identifier, as SQLite orders text. */
+const beforeInRetention = (left: EvictionCandidate, right: EvictionCandidate): number =>
+{
+  if (left.created_at !== right.created_at) return left.created_at < right.created_at ? -1 : 1
+  if (left.id === right.id) return 0
+  return left.id < right.id ? -1 : 1
 }
 
 /**
