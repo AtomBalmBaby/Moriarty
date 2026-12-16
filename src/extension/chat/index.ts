@@ -3404,11 +3404,11 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
             return undefined
           }
         }
-          // Tool evidence is provenance, never a prerequisite for delivering the model-visible
-          // result. Persist it asynchronously so lookup/edit/search/command operations can
-          // all continue independently and preserve their own ordering.
-          void persist()
-          return undefined
+          // Tool evidence is provenance, never a prerequisite for delivering the result: a record failure is
+          // reported and the result stands as the host saw it. The identity is reported back so the delivered
+          // result names the observation it is an account of, and a later turn that carries it from history can
+          // be pointed at the store instead of being read as unrecoverable content.
+          return persist()
       }
     }
     const todoScope = this.activeTodoScope()

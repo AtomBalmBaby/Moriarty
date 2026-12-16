@@ -2147,11 +2147,10 @@ class ToolLoop
             result.observationId = recorded
           }
         }
-        /** §4.7: an envelope the model reads carries the real id; a complete plain result stays plain text. */
-        if (result.observationId && result.integrity && result.integrity.status !== "complete") 
-{
-          const envelope = { ...result.integrity, observationId: result.observationId }
-          result.integrity = envelope
+        /** §4.7: a recorded result names the observation it is an account of, complete or trimmed alike: the identity is part of what was recorded, not a qualification of a shortfall. */
+        if (result.observationId !== undefined)
+        {
+          const envelope = { ...(result.integrity ?? { status: "complete" as const }), observationId: result.observationId }
           result.output = withResultIntegrity(result.output, envelope)
         }
         result.output = `${result.output}${note}`.trim() || "(no output)"
@@ -2672,7 +2671,9 @@ class ToolLoop
       const observationId = slot?.observationId ?? observedResultId(textOf(message.content))
       const factsFor = observationId === undefined ? undefined : facts?.get(observationId)
       return {
-        id: slot?.id ?? `turn${index}`,
+        // A message the reply did not produce is named by its position, counted the way the projection counts
+        // positions - one past the array index - so a reference lands on the message it belongs to, not the one before it.
+        id: slot?.id ?? `turn${index + 1}`,
         kind,
         ...(observationId === undefined ? {} : { observationId }),
         ...(factsFor === undefined ? {} : factsFor),
