@@ -17,3 +17,13 @@ moriarty.gateway.json
 test-results/
 .vscode/settings.json
 .twinny/
+.twinny/
+
+# Moriarty native engine — independent C++ subproject build artifacts
+engine/build/
+engine/out/
+engine/CMakeCache.txt
+engine/CMakeFiles/
+engine/*.o
+engine/testing/
+engine/CTestTestfile.cmake
