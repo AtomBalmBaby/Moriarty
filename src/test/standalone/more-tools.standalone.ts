@@ -194,7 +194,7 @@ const fileOpsTools = (root: string, ops: FileOpsSink) =>
 const failureNote = (reason: string) =>
   ` Saved, but the search index could not be refreshed (${reason}); the change is complete and must not be repeated.`
 
-test("move_file prints the moved file's hash only when the sink gives one", async () => 
+test("move_file returns only path and optional content hash", async () =>
 {
   const root = repo()
   const hash = await fingerprintContent(fs.readFileSync(path.join(root, "src", "a.ts"), "utf8"))
@@ -202,43 +202,33 @@ test("move_file prints the moved file's hash only when the sink gives one", asyn
     remove: async () => ({ ok: true, message: "" }),
     move: async () => ({ ok: true, message: "Moved src/a.ts to src/b.ts.", ...extra })
   }).run({ name: "move_file", args: { from: "src/a.ts", to: "src/b.ts" } }))
-  assert.strictEqual((await run({ contentHash: hash })).output, `Moved src/a.ts to src/b.ts.\ncontent_hash: ${hash} (unchanged by the move)`)
-  assert.strictEqual((await run({})).output, "Moved src/a.ts to src/b.ts.", "a sink that read nothing back leaves the line out")
+  assert.strictEqual((await run({ contentHash: hash })).output, JSON.stringify({ ok: true, path: "src/b.ts", hash }))
+  assert.strictEqual((await run({})).output, JSON.stringify({ ok: true, path: "src/b.ts" }))
 })
 
-test("delete_file reports a failed index refresh as a completed change and tells the model not to repeat it", async () => 
+test("delete_file and move_file keep index refresh failures in evidence only", async () =>
 {
   const root = repo()
   const reason = "src/a.ts: could not be indexed"
   const tools = fileOpsTools(root, {
     remove: async () => ({ ok: true, message: "Deleted src/a.ts.", indexRefresh: { status: "failed", reason } }),
-    move: async () => ({ ok: true, message: "" })
-  })
-  const deleted = await tools.run({ name: "delete_file", args: { path: "src/a.ts" } })
-  assert.strictEqual(deleted.failed, undefined, "the change itself is still reported as a success")
-  assert.strictEqual(deleted.output, `Deleted src/a.ts.${failureNote(reason)}`)
-  assert.strictEqual(deleted.summary, "deleted `src/a.ts`", "the step line does not claim the index agreed")
-})
-
-test("move_file reports a failed index refresh the same way", async () => 
-{
-  const root = repo()
-  const reason = "the database is busy"
-  const tools = fileOpsTools(root, {
-    remove: async () => ({ ok: true, message: "" }),
     move: async () => ({ ok: true, message: "Moved src/a.ts to src/b.ts.", indexRefresh: { status: "failed", reason } })
   })
+  const deleted = await tools.run({ name: "delete_file", args: { path: "src/a.ts" } })
+  assert.strictEqual(deleted.failed, undefined)
+  assert.strictEqual(deleted.output, JSON.stringify({ ok: true, path: "src/a.ts" }))
+  assert.match(deleted.rawOutput ?? "", /could not be indexed/, "complete evidence retains the index refresh failure")
   const moved = await tools.run({ name: "move_file", args: { from: "src/a.ts", to: "src/b.ts" } })
-  assert.strictEqual(moved.failed, undefined, "the change itself is still reported as a success")
-  assert.strictEqual(moved.output, `Moved src/a.ts to src/b.ts.${failureNote(reason)}`)
-  assert.strictEqual(moved.summary, "moved `src/a.ts` → `src/b.ts`", "the step line does not claim the index agreed")
+  assert.strictEqual(moved.failed, undefined)
+  assert.strictEqual(moved.output, JSON.stringify({ ok: true, path: "src/b.ts" }))
+  assert.match(moved.rawOutput ?? "", /could not be indexed/, "complete evidence retains the index refresh failure")
 })
 
-test("a synced or skipped refresh leaves delete_file and move_file output as it was", async () => 
+test("synced or skipped index refresh does not change delete_file or move_file output", async () =>
 {
   const root = repo()
-  const run = async (indexRefresh?: IndexRefreshOutcome) => 
-{
+  const run = async (indexRefresh?: IndexRefreshOutcome) =>
+  {
     const tools = fileOpsTools(root, {
       remove: async () => ({ ok: true, message: "Deleted src/a.ts.", indexRefresh }),
       move: async () => ({ ok: true, message: "Moved src/a.ts to src/b.ts.", indexRefresh })
@@ -249,13 +239,10 @@ test("a synced or skipped refresh leaves delete_file and move_file output as it 
     ]
   }
   const plain = await run(undefined)
-  assert.deepStrictEqual(plain, [
-    { output: "Deleted src/a.ts.", summary: "deleted `src/a.ts`" },
-    { output: "Moved src/a.ts to src/b.ts.", summary: "moved `src/a.ts` → `src/b.ts`" }
-  ], "a success with nothing to say about the index is byte for byte as it was")
-  assert.deepStrictEqual(await run({ status: "synced" }), plain)
-  assert.deepStrictEqual(await run({ status: "skipped", reason: "excluded from the index" }), plain)
-  assert.strictEqual((await run({ status: "skipped", reason: "indexing is disabled" }))[1].summary, plain[1].summary)
+  assert.strictEqual(plain[0].output, JSON.stringify({ ok: true, path: "src/a.ts" }))
+  assert.strictEqual(plain[1].output, JSON.stringify({ ok: true, path: "src/b.ts" }))
+  assert.strictEqual((await run({ status: "synced" }))[0].output, plain[0].output)
+  assert.strictEqual((await run({ status: "skipped", reason: "excluded from the index" }))[1].output, plain[1].output)
 })
 
 /** The rename tool with a sink answering with the outcome under test; the tool layer only formats what the sink was given. */
@@ -280,7 +267,7 @@ const renameTools = (
 
 const renamedMessage = "Renamed to b: 3 changes in src/a.ts, src/b.ts, saved."
 
-test("rename_symbol prints the whole-file hash of every file the rename reached", async () => 
+test("rename_symbol uses a sparse result and keeps hashes in evidence", async () =>
 {
   const root = repo()
   const hashA = await fingerprintContent(fs.readFileSync(path.join(root, "src", "a.ts"), "utf8"))
@@ -292,35 +279,28 @@ test("rename_symbol prints the whole-file hash of every file the rename reached"
     fileHashes: { "src/a.ts": hashA, "src/b.ts": hashB }
   }).run({ name: "rename_symbol", args: { path: "src/a.ts", symbol: "a", new_name: "b" } })
   assert.strictEqual(renamed.failed, undefined)
-  assert.strictEqual(
-    renamed.output,
-    `${renamedMessage}\ncontent_hash(src/a.ts): ${hashA}\ncontent_hash(src/b.ts): ${hashB}`
-  )
-  assert.strictEqual(renamed.summary, "renamed `a` → `b` · 2 files", "the step line is as it was")
+  assert.strictEqual(renamed.output, JSON.stringify({ ok: true, files: 2 }))
+  assert.match(renamed.rawOutput ?? "", /src\/a\.ts/, "complete evidence retains reached-file hashes")
 })
 
-test("the rename hash lines stop at 20 files and say how many more there are", async () => 
+test("rename_symbol does not paginate or echo every file hash", async () =>
 {
   const root = repo()
   const hash = await fingerprintContent("renamed\n")
   const files: string[] = []
   const fileHashes: Record<string, string> = {}
-  for (let i = 0; i < 25; i++) 
-{
+  for (let i = 0; i < 25; i++)
+  {
     const name = `src/f${i}.ts`
     files.push(name)
     fileHashes[name] = hash
   }
   const renamed = await renameTools(root, { ok: true, message: "Renamed to b: 25 changes.", files, fileHashes })
     .run({ name: "rename_symbol", args: { path: "src/a.ts", symbol: "a", new_name: "b" } })
-  const lines = renamed.output.split("\n")
-  assert.strictEqual(lines.length, 22, "the message, 20 hashes and the count of the rest")
-  assert.strictEqual(lines[1], `content_hash(src/f0.ts): ${hash}`)
-  assert.strictEqual(lines[20], `content_hash(src/f19.ts): ${hash}`)
-  assert.strictEqual(lines[21], "… and 5 more files")
+  assert.strictEqual(renamed.output, JSON.stringify({ ok: true, files: 25 }))
 })
 
-test("a rename whose refresh failed is still the change, with the failure sentence after its hashes", async () => 
+test("a rename refresh failure remains a sparse success and complete evidence", async () =>
 {
   const root = repo()
   const hash = await fingerprintContent("renamed\n")
@@ -332,25 +312,28 @@ test("a rename whose refresh failed is still the change, with the failure senten
     fileHashes: { "src/a.ts": hash },
     indexRefresh: { status: "failed", reason }
   }).run({ name: "rename_symbol", args: { path: "src/a.ts", symbol: "a", new_name: "b" } })
-  assert.strictEqual(renamed.failed, undefined, "the change itself is still reported as a success")
-  assert.strictEqual(renamed.output, `${renamedMessage}\ncontent_hash(src/a.ts): ${hash}${failureNote(reason)}`)
+  assert.strictEqual(renamed.failed, undefined)
+  assert.strictEqual(renamed.output, JSON.stringify({ ok: true, files: 1, hash }))
+  assert.match(renamed.rawOutput ?? "", /could not be indexed/, "complete evidence retains the refresh failure")
 })
 
-test("a rename with no hashes and no failed refresh answers exactly as it did before", async () => 
+test("rename_symbol omits refresh and hash metadata from the success output", async () =>
 {
   const root = repo()
   const run = async (extra: Partial<EditOutcome & { files?: string[]; fileHashes?: Record<string, string> }>) =>
     (await renameTools(root, { ok: true, message: renamedMessage, ...extra })
       .run({ name: "rename_symbol", args: { path: "src/a.ts", symbol: "a", new_name: "b" } }))
   const plain = await run({ files: ["src/a.ts"] })
-  assert.strictEqual(plain.output, renamedMessage, "no hash lines, no note")
-  assert.strictEqual(plain.summary, "renamed `a` → `b` · 1 file")
-  assert.strictEqual((await run({ files: ["src/a.ts"], indexRefresh: { status: "synced" } })).output, renamedMessage)
+  assert.strictEqual(plain.output, JSON.stringify({ ok: true, files: 1 }))
+  assert.strictEqual((await run({ files: ["src/a.ts"], indexRefresh: { status: "synced" } })).output, plain.output)
   assert.strictEqual(
     (await run({ files: ["src/a.ts"], indexRefresh: { status: "skipped", reason: "excluded from the index" } })).output,
-    renamedMessage
+    plain.output
   )
   const refused = await run({ ok: false, message: "The editor refused the rename." })
   assert.strictEqual(refused.failed, true)
-  assert.strictEqual(refused.output, "The editor refused the rename.", "a failure is the message alone")
+  assert.deepStrictEqual(JSON.parse(refused.output), {
+    ok: false,
+    error: { code: "rename_failed", message: "The editor refused the rename." }
+  })
 })

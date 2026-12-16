@@ -19,6 +19,40 @@ const scratch = (prefix: string) => fs.mkdtempSync(path.join(os.tmpdir(), prefix
 
 const git = (cwd: string, args: string[]) => execFileSync("git", ["-c", "user.name=Moriarty Test", "-c", "user.email=moriarty@example.invalid", ...args], { cwd, encoding: "utf8" })
 
+test("Bash sessions are directly addressable while legacy sessionId syntax remains accepted", async () => {
+  const executionId = "exec-session-selected" as never
+  let startedSessionId: string | undefined
+  let closedSessionId: string | undefined
+  const record = {
+    executionId, invocationId: "inv-selected", sessionId: "sess-selected", scope: { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: ["/tmp"] },
+    command: "pwd", cwd: "/tmp", state: "exited", exitCode: 0, captureMode: "pipes", capturedComplete: "complete", capturedBytes: { stdout: 0, stderr: 0, terminal: 0 }
+  }
+  const engine = {
+    start: async (request: { sessionId?: string }) => {
+      startedSessionId = request.sessionId
+      return { ...record, sessionId: request.sessionId ?? record.sessionId }
+    },
+    sessions: {
+      list: async () => [],
+      create: async () => ({ sessionId: "sess-created", scope: record.scope, cwd: "/tmp", state: "idle", shell: undefined, temporary: false, createdAt: "2026-12-15T00:00:00.000Z", updatedAt: "2026-12-15T00:00:00.000Z" }),
+      close: async (sessionId: string) => { closedSessionId = sessionId },
+      get: async (sessionId: string) => ({ sessionId, state: "closed" })
+    }
+  } as never
+  const tool = bashTool({
+    engine, config: {} as never, scope: () => record.scope as never, authorization: () => ({}) as never
+  })
+  const selected = await tool.run({ expression: 'bash(sess-selected).run("pwd")' })
+  assert.strictEqual(startedSessionId, "sess-selected")
+  assert.strictEqual(JSON.parse(selected.output).exit, 0)
+  const legacy = await tool.run({ expression: 'bash.run("pwd", sessionId="session-legacy")' })
+  assert.strictEqual(startedSessionId, "session-legacy")
+  assert.strictEqual(JSON.parse(legacy.output).exit, 0)
+  await tool.run({ expression: "bash(sess-selected).close()" })
+  assert.strictEqual(closedSessionId, "sess-selected")
+  const created = await tool.run({ expression: 'bash.sessions("create",cwd="/tmp")' })
+  assert.strictEqual(JSON.parse(created.output).result.sessionId, "sess-created")
+})
 test("Bash model-facing execution output contains text and signed positions", async () => {
  const executionId = "execution-text" as never
  const page = {
@@ -77,14 +111,12 @@ test("Bash model-facing execution output contains text and signed positions", as
    scope: () => ({ projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [root] }),
    authorization: () => ({}) as never
  })
- const result = await tool.run({ expression: 'bash.run({"command":"ls","cwd":"/tmp"})' })
- assert.match(result.output, /α界 moriarty/)
- assert.doesNotMatch(result.output, /"bytes"|"type":"Buffer"|[[]0,/)
- const payload = JSON.parse(result.output)
- assert.strictEqual(payload.result.position.stdout, 15)
- assert.strictEqual(payload.result.captureComplete, "complete")
- assert.strictEqual(payload.result.deliveryComplete, true)
-  const search = await tool.run({ expression: `bash.execution("${executionId}").output.grep({"literal":"moriarty"})` })
+  const result = await tool.run({ expression: 'bash.run({"command":"ls","cwd":"/tmp"})' })
+  assert.doesNotMatch(result.output, /α界 moriarty/)
+  const payload = JSON.parse(result.output)
+  assert.strictEqual(payload.id, executionId)
+  assert.strictEqual(payload.exit, 0)
+  const search = await tool.run({ expression: `bash.exec("${executionId}").stdout.grep({"literal":"moriarty"})` })
   const searchPayload = JSON.parse(search.output)
   assert.deepStrictEqual(searchPayload.result, ["moriarty-one", "moriarty-two"])
   assert.doesNotMatch(search.output, /matchCount|hasMore|line/)
@@ -107,7 +139,8 @@ test("seek, tell and read use signed byte positions with independent reader posi
   } as never)
   const bytes = Buffer.from("abc\ndefghi\n")
   registry.appendChunk({ executionId, sessionId: "session-position" as never, stream: "stdout", sequence: 0, byteOffset: 0, byteLength: bytes.length, bytes, text: bytes.toString("utf8"), receivedAt: "2026-12-15T00:00:00.000Z" })
-
+  const stderr = Buffer.from("ERR\n")
+  registry.appendChunk({ executionId, sessionId: "session-position" as never, stream: "stderr", sequence: 1, byteOffset: 0, byteLength: stderr.length, bytes: stderr, text: stderr.toString("utf8"), receivedAt: "2026-12-15T00:00:01.000Z" })
   assert.strictEqual(registry.seek(executionId, "stdout", 4, "SEEK_SET", "reader-a"), 4, "SEEK_SET")
   assert.strictEqual(registry.tell(executionId, "stdout", "reader-a"), 4, "tell after SEEK_SET")
   const read = registry.readPosition(executionId, "stdout", 3, "reader-a")
@@ -117,6 +150,11 @@ test("seek, tell and read use signed byte positions with independent reader posi
   assert.strictEqual(typeof registry.tell(executionId, "stdout", "reader-a"), "number")
   assert.strictEqual(registry.seek(executionId, "stdout", 2, "SEEK_SET", "reader-b"), 2, "independent reader seek")
   assert.strictEqual(registry.tell(executionId, "stdout", "reader-b"), 2)
+  assert.strictEqual(registry.seek(executionId, "stderr", 0, "SEEK_SET", "stderr-reader"), 0)
+  assert.strictEqual(registry.readPosition(executionId, "stderr", 4, "stderr-reader").text, "ERR\n")
+  assert.strictEqual(registry.readPosition(executionId, "terminal", 20, "combined-reader").text, "abc\ndefghi\nERR\n")
+  assert.strictEqual(registry.tell(executionId, "stderr", "stderr-reader"), 4, "stderr cursor is independent")
+  assert.strictEqual(registry.tell(executionId, "stdout", "reader-b"), 2, "stdout cursor remains independent")
 })
 
 test("grep returns complete lines once with absolute line numbers across chunks", () => {

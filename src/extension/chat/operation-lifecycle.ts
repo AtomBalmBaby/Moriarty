@@ -109,6 +109,19 @@ export class OperationLifecycle
     return true
   }
 
+  /**
+   * Records a boundary the operation cannot cross: it ends as a failure carrying its reason, without throwing and
+   * without abandoning the work that reported it. A request the context boundary refused is not a completed turn.
+   */
+  refuse(reason: string): void
+  {
+    const operation = this.current
+    if (!operation || operation.ended) return
+    operation.reason = reason
+    operation.failed = true
+    this.trace("operation.refused", operation.id, reason)
+  }
+
   /** Re-announce an open operation to a webview that has just connected. */
   reannounce(): void 
 {

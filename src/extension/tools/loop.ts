@@ -68,7 +68,7 @@ import { QUERY_EVIDENCE_TOOL_NAME } from "../todos/types"
 
 import { AbeParseSuccess, AbePolicy, AbeProfile, DEFAULT_ABE_POLICY, parseAbeDocument } from "./abe"
 import { displayArguments } from "./arguments"
-import { ContextCapacity, ContextDiagnostics, ContextPlan, fitFileResult, fitResult, fitResultDelivered, OUTPUT_TOKENS_SETTING, planContext, stripResultIntegrity, TokenEstimator, trimmedResult, withResultIntegrity } from "./budget"
+import { ContextCapacity, ContextDiagnostics, ContextPlan, fitFileResult, fitResult, fitResultDelivered, observedResultId, OUTPUT_TOKENS_SETTING, planContext, stripResultIntegrity, TokenEstimator, trimmedResult, withResultIntegrity } from "./budget"
 import { buildBreakdown, FullRequestPayload, RequestBreakdown, RowChars } from "./context-breakdown"
 import type { StoredResultReader } from "./evidence"
 import { logToolFailure } from "./failure-log"
@@ -524,6 +524,8 @@ export interface ToolLoopOptions {
   deliverToolImages?: boolean
   /** Wait before re-sending a provider call that failed; tests shorten it. */
   providerRetryDelayMs?: number
+  /** Reports a request the admission boundary refused, so the host can classify the operation as the boundary it reached rather than as a completed turn. */
+  onContextRefusal?(detail: string): void
   /** Forces an existing context projection to compact immediately, for `/compact` or exhaustion recovery. */
   forceCompaction?(): boolean
   /**
@@ -1151,6 +1153,9 @@ class ToolLoop
       if (admissionLimit)
       {
         yield this.show(admissionLimit)
+        // A request the boundary will not admit is not a completed turn: the host is told, so it can classify the
+        // operation as the boundary it actually reached rather than as a success.
+        this._options.onContextRefusal?.(admissionLimit)
         return
       }
       if (outer?.aborted)
@@ -1611,7 +1616,14 @@ class ToolLoop
               request_id: requestId,
               tool_loop_step: step + 1,
               reason: "native-tool-history-unsupported",
-              next_action: "new-request-with-flattened-history"
+              // What the transformation did to the conversation, reported where it happens: the provider
+              // needs the history said in plain messages, and a caller reading this can see what was
+              // reshaped and how much of it there was, instead of the request simply arriving smaller.
+              next_action: "new-request-with-flattened-history",
+              history_messages: this._messages.length,
+              history_chars: this._messages.reduce((sum, message) => sum + textOf(message.content).length, 0),
+              tool_calls_carried: this._messages.reduce((sum, message) => sum + callsOf(message).length, 0),
+              tool_results_carried: this._messages.filter((message) => message.role === "tool").length
             })
             this._flattened = true
             this._messages = flattenToolHistory(this._messages)
@@ -1984,8 +1996,8 @@ class ToolLoop
         const conversationId = this._options.conversationId?.()
         const bashName = name === "bash" || name.startsWith("bash.")
         const bashExpression = pending.call?.args.expression
-          ?? (pending.call ? JSON.stringify(pending.call.args) : undefined)
-        const refuseGitBash = bashName && !!pending.call
+          ?? (typeof rawArguments === "string" ? rawArguments : JSON.stringify(pending.call?.args ?? {}))
+        const refuseGitBash = bashName
           && !!conversationId
           && isGitBashCommand(bashExpression)
           && !this._options.gitBashFirstRefusalConsumed?.(conversationId)
@@ -2135,11 +2147,10 @@ class ToolLoop
             result.observationId = recorded
           }
         }
-        /** §4.7: an envelope the model reads carries the real id; a complete plain result stays plain text. */
-        if (result.observationId && result.integrity && result.integrity.status !== "complete") 
-{
-          const envelope = { ...result.integrity, observationId: result.observationId }
-          result.integrity = envelope
+        /** §4.7: a recorded result names the observation it is an account of, complete or trimmed alike: the identity is part of what was recorded, not a qualification of a shortfall. */
+        if (result.observationId !== undefined)
+        {
+          const envelope = { ...(result.integrity ?? { status: "complete" as const }), observationId: result.observationId }
           result.output = withResultIntegrity(result.output, envelope)
         }
         result.output = `${result.output}${note}`.trim() || "(no output)"
@@ -2212,6 +2223,11 @@ class ToolLoop
           yield this.show(`${gapAfter(this._shown)}${stepLine(result.summary)}`)
         }
       }
+        // The working history is reported as it grows, not only when the reply ends: a reply a reload or a
+        // stop interrupts never reaches that ending, and the calls and results it already exchanged must
+        // survive it, so a resumed reply goes on from its own history rather than from a summary of it.
+        this._options.onNotes?.(this.notes())
+        this._options.onTranscript?.(this._turn)
       const slots = this.remember(calls, results, reply.text, found, step, reply.reasoning || undefined)
       keys.forEach((key, i) => 
 {
@@ -2347,10 +2363,6 @@ class ToolLoop
    */
   private async fit(extraChars: number, step: number, forced = false, trigger: CompactionTrigger = "proactive"): Promise<string | undefined>
   {
-    // An explicit `/compact` request is its own trigger; the other forced callers name what forced them.
-    const explicitRequest = this._options.forceCompaction?.() === true
-    forced = forced || explicitRequest
-    const effectiveTrigger: CompactionTrigger = explicitRequest ? "explicit" : trigger
     const fitStartedAt = Date.now()
     let raw: number | ContextCapacity | undefined
     try 
@@ -2397,7 +2409,14 @@ class ToolLoop
         )
       : undefined
     const plan = this._plan
+    // An explicit `/compact` request is its own trigger; the other forced callers name what forced them. The arm belongs
+    // to the first boundary that can act on it: read where there is no capacity there is no plan to compact against, so
+    // it would be spent unread - nothing reclaimed and nothing recorded. It stays armed for the next boundary, where the
+    // compaction the user asked for actually happens.
     if (!capacity || !plan) return undefined
+    const explicitRequest = this._options.forceCompaction?.() === true
+    forced = forced || explicitRequest
+    const effectiveTrigger: CompactionTrigger = explicitRequest ? "explicit" : trigger
     const estimate = () => this._estimator.tokens(charsOf(this._messages) + extraChars)
     const promptTokensBeforeCompaction = estimate()
     const sizeOf = (slot: ResultSlot) => textOf(this._messages[slot.message]?.content).length
@@ -2588,10 +2607,15 @@ class ToolLoop
       outputCapped: plan.outputCapped,
       outputAllowanceExplicit: plan.reservation.explicit === true
     })
-    // A compaction actually happened when the projection replaced bodies or the hard-capacity path removed some.
+    // A compaction ran when the machinery acted, or when it decided above the trigger and reclaimed nothing. Recording
+    // only what was reclaimed hides the fact an operator most needs: a compaction that reclaimed nothing is why the
+    // request stayed at the boundary, and its shortfall is the only honest account of that.
     const projectionCounts = projection === undefined ? 0 : projection.removedStale + projection.removedValid + projection.compactedFavourites
     const removedBodies = olderResults.results + freshResults.results
-    if (this._options.contextDiagnostics !== undefined && (projectionCounts > 0 || (projection !== undefined && projection.references.length > 0) || removedBodies > 0))
+    const compactionRan =
+      removedBodies > 0 ||
+      (projection !== undefined && (projectionCounts > 0 || projection.references.length > 0 || projection.crossed || forced))
+    if (this._options.contextDiagnostics !== undefined && compactionRan)
     {
       this._options.contextDiagnostics.recordCompaction({
         strategy: projectorSettings?.strategy ?? "not-configured",
@@ -2631,16 +2655,27 @@ class ToolLoop
     return this._messages.map((message, index) => 
 {
       const slot = this._results.find((result) => result.message === index)
-      const kind: SegmentKind = slot !== undefined
+      // A tool message this reply did not produce is history an earlier reply exchanged, carried into this
+      // conversation by construction. It is evidence the pipeline decides about, not a user instruction the
+      // reply is answering: reading it as a user turn would make it protected by what it is and hide it from
+      // every tier, which is silent reduction wearing the dress of protection.
+      const historical = slot === undefined && message.role === "tool"
+      const kind: SegmentKind = slot !== undefined || historical
         ? "evidence_projection"
         : message.role === SYSTEM ? "system_policy" : message.role === ASSISTANT ? "assistant_reply" : "user_instruction"
       const chars = textOf(message.content).length
       const callId = (message as { tool_call_id?: string }).tool_call_id
-      const factsFor = slot?.observationId === undefined ? undefined : facts?.get(slot.observationId)
+      // The identity the delivered result names for itself, read as found. Where none is named the id stays
+      // unknown, so the projector cannot read the body as recoverable and keeps it rather than replacing it
+      // with a notice the store cannot answer.
+      const observationId = slot?.observationId ?? observedResultId(textOf(message.content))
+      const factsFor = observationId === undefined ? undefined : facts?.get(observationId)
       return {
-        id: slot?.id ?? `turn${index}`,
+        // A message the reply did not produce is named by its position, counted the way the projection counts
+        // positions - one past the array index - so a reference lands on the message it belongs to, not the one before it.
+        id: slot?.id ?? `turn${index + 1}`,
         kind,
-        ...(slot?.observationId === undefined ? {} : { observationId: slot.observationId }),
+        ...(observationId === undefined ? {} : { observationId }),
         ...(factsFor === undefined ? {} : factsFor),
         protected: !prunableOf(kind),
         favourite: factsFor?.favourite ?? false,
@@ -2657,7 +2692,12 @@ class ToolLoop
  */
   private async projectionFacts(): Promise<Map<string, EvidenceProjectionFacts> | undefined> 
 {
-    const ids = this._results.map((slot) => slot.observationId).filter((id): id is string => id !== undefined)
+    // Every id this request carries, including the identity a historical result names for itself: a fact is
+    // asked for what the request holds, not only for what this reply produced.
+    const ids = this._messages.map((message, index) => {
+      const slot = this._results.find((result) => result.message === index)
+      return slot?.observationId ?? observedResultId(textOf(message.content))
+    }).filter((id): id is string => id !== undefined)
     if (this._options.projectionFacts === undefined || ids.length === 0) return undefined
     try 
 {

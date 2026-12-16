@@ -40,12 +40,29 @@ export class ExecutionRegistry
     return `${executionId}:${stream}:${readerId}`
   }
 
+  private combinedChunks(executionId: ExecutionId): OutputChunk[] {
+    const streams = this.chunks.get(executionId)
+    if (!streams) return []
+    const combined = [...(streams.get("stdout") ?? []), ...(streams.get("stderr") ?? [])]
+      .sort((left, right) => {
+        const at = Date.parse(left.receivedAt) - Date.parse(right.receivedAt)
+        return at !== 0 ? at : left.sequence - right.sequence
+      })
+    let offset = 0
+    return combined.map(chunk => {
+      const virtual = { ...chunk, stream: "terminal" as const, byteOffset: offset, byteLength: chunk.byteLength }
+      offset += chunk.byteLength
+      return virtual
+    })
+  }
+  
+
   seek(executionId: ExecutionId, stream: OutputStream, offset: number, origin: "SEEK_SET" | "SEEK_CUR" | "SEEK_END", readerId = "default"): number {
     const record = this.records.get(executionId)
     if (!record) throw new Error(`Unknown execution ${executionId}`)
     if (!Number.isInteger(offset)) throw new Error("SEEK offset must be an integer byte position")
     const key = this.positionKey(executionId, stream, readerId)
-    const size = record.capturedBytes[stream]
+    const size = stream === "terminal" ? this.combinedChunks(executionId).reduce((sum, chunk) => sum + chunk.byteLength, 0) : Math.max(record.capturedBytes[stream], (this.chunks.get(executionId)?.get(stream) ?? []).reduce((end, chunk) => Math.max(end, chunk.byteOffset + chunk.byteLength), 0))
     const current = this.streamPositions.get(key) ?? 0
     const next = origin === "SEEK_SET" ? offset
       : origin === "SEEK_CUR" ? current + offset
@@ -74,9 +91,10 @@ export class ExecutionRegistry
     if (!record) throw new Error(`Unknown execution ${executionId}`)
     const key = this.positionKey(executionId, stream, readerId)
     const position = this.streamPositions.get(key) ?? 0
-    const available = record.capturedBytes[stream]
+    const available = stream === "terminal"
+      ? this.combinedChunks(executionId).reduce((sum, chunk) => sum + chunk.byteLength, 0)
+      : Math.max(record.capturedBytes[stream], (this.chunks.get(executionId)?.get(stream) ?? []).reduce((end, chunk) => Math.max(end, chunk.byteOffset + chunk.byteLength), 0))
     const limit = Math.max(0, Math.min(Math.trunc(byteLimit), 64 * 1024))
-    const chunks = this.chunks.get(executionId)?.get(stream) ?? []
     const remaining = Math.max(0, available - position)
     const take = Math.min(limit, remaining)
     const data = this.readBytesAt(executionId, stream, position, take)
@@ -86,7 +104,7 @@ export class ExecutionRegistry
       executionId,
       state: record.state,
       stream,
-      text: utf8Prefix(data).toString("utf8"),
+      text: data.toString("utf8"),
       bytesRead: data.length,
       position: next,
       captureComplete: record.capturedComplete,
@@ -97,7 +115,9 @@ export class ExecutionRegistry
 
   private readBytesAt(executionId: ExecutionId, stream: OutputStream, position: number, limit: number): Buffer {
     if (limit <= 0) return Buffer.alloc(0)
-    const chunks = this.chunks.get(executionId)?.get(stream) ?? []
+    const chunks = stream === "terminal"
+      ? this.combinedChunks(executionId)
+      : this.chunks.get(executionId)?.get(stream) ?? []
     const selected: Buffer[] = []
     let remaining = limit
     for (const chunk of chunks) {
@@ -293,65 +313,56 @@ export class ExecutionRegistry
     matchCount: number
     deliveredComplete: boolean
     hasMore: boolean
-  }
-{
+  } {
     const record = this.records.get(executionId)
     if (!record) throw new Error(`Unknown execution ${executionId}`)
-    const streamChunks = (this.chunks.get(executionId)?.get(stream) ?? [])
-      .sort((left, right) => left.byteOffset - right.byteOffset)
+    const streamChunks = stream === "terminal"
+      ? this.combinedChunks(executionId)
+      : (this.chunks.get(executionId)?.get(stream) ?? []).sort((left, right) => left.byteOffset - right.byteOffset)
     const streamEnd = streamChunks.reduce((end, chunk) => Math.max(end, chunk.byteOffset + chunk.byteLength), 0)
     const bytes = Buffer.alloc(streamEnd)
     for (const chunk of streamChunks)
       Buffer.from(chunk.bytes).copy(bytes, chunk.byteOffset)
     const text = bytes.toString("utf8")
-    const baseLine = 1
     const pattern = mode === "regex" ? new RegExp(query, "g") : undefined
     const matches: Array<{ stream: "stdout" | "stderr" | "terminal"; byteOffset: number; byteLength: number; text: string; line?: number }> = []
     const maxMatches = Math.max(1, Math.min(limit, 1000))
     let lineStart = 0
     let relativeLine = 0
-    for (const rawLine of text.split("\n"))
-{
+    for (const rawLine of text.split("\n")) {
       if (matches.length >= maxMatches) break
       const lineText = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine
       let matched = false
       if (mode === "literal")
         matched = lineText.includes(query)
-      else
-{
+      else {
         pattern!.lastIndex = 0
         matched = pattern!.test(lineText)
       }
-      if (matched)
-{
-        const absoluteLine = baseLine + relativeLine
+      if (matched) {
         matches.push({
           stream,
           byteOffset: lineStart,
           byteLength: Buffer.byteLength(lineText, "utf8"),
           text: lineText,
-          line: absoluteLine
+          line: relativeLine + 1
         })
       }
-      const segmentBytes = Buffer.byteLength(rawLine, "utf8") + (lineStart + Buffer.byteLength(rawLine, "utf8") < bytes.length ? 1 : 0)
-      lineStart += segmentBytes
+      lineStart += Buffer.byteLength(rawLine, "utf8") + (lineStart + Buffer.byteLength(rawLine, "utf8") < bytes.length ? 1 : 0)
       relativeLine++
     }
     let totalMatches = matches.length
     if (mode === "literal")
       totalMatches = text.split("\n").filter((line) => line.includes(query)).length
-    else
-{
+    else {
       pattern!.lastIndex = 0
-      totalMatches = text.split("\n").filter((line) =>
-      {
+      totalMatches = text.split("\n").filter((line) => {
         pattern!.lastIndex = 0
         return pattern!.test(line)
       }).length
     }
     const deliveredComplete = totalMatches <= maxMatches
-    const hasMore = !deliveredComplete
-    return { executionId, state: record.state, matches, matchCount: matches.length, deliveredComplete, hasMore }
+    return { executionId, state: record.state, matches, matchCount: matches.length, deliveredComplete, hasMore: !deliveredComplete }
   }
 
   nextEventSequence(executionId: ExecutionId): number 

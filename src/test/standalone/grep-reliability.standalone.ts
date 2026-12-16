@@ -196,17 +196,27 @@ test("a file larger than the shared read bound is searched when a call names it"
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-test("a file beyond the bounded-memory bound is reported, never answered with no matches", async () =>
+test("a file beyond an arbitrary 512 KB or 8 MB threshold is searched at its end", async () =>
 {
   const root = fixture()
-  write(root, "enormous.txt", `${"x".repeat(8 * 1024 * 1024 + 1024)}needle\n`)
+  write(root, "enormous.txt", `${"x".repeat(8 * 1024 * 1024 + 1024)}needle-at-end\n`)
   const tools = workspaceTools(root)
-  const { result } = await search(tools, { pattern: "needle", path: "enormous.txt" })
-  assert.strictEqual(result.failed, true)
-  assert.doesNotMatch(result.output, /No matches\./)
-  assert.match(result.output, /searched nothing/)
-  assert.match(result.output, /8192 KB read bound/)
-  assert.match(result.output, /No statement about the searched content can be drawn/)
+  const { result } = await search(tools, { pattern: "needle-at-end", path: "enormous.txt" })
+  assert.ok(!result.failed, `the enormous named file is searched: ${result.output}`)
+  assert.match(result.output, /needle-at-end/)
+  assert.match(result.summary, /1 match in 1 file/)
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+test("a match spanning the incremental read chunk boundary is found", async () =>
+{
+  const root = fixture()
+  const prefix = "x".repeat(64 * 1024 - 4)
+  write(root, "chunked.txt", `${prefix}acrossBOUNDARY\n`)
+  const tools = workspaceTools(root)
+  const { result } = await search(tools, { pattern: "acrossBOUNDARY", path: "chunked.txt" })
+  assert.ok(!result.failed, `the chunk-boundary match is searched: ${result.output}`)
+  assert.match(result.output, /acrossBOUNDARY/)
   fs.rmSync(root, { recursive: true, force: true })
 })
 

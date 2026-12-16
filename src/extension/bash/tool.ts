@@ -60,64 +60,20 @@ const handlersFor = (options: BashToolManagedOptions): Record<string, (args: Rec
       throw error
     }
     if ("executionId" in outcome && !("state" in outcome))
-      return envelope("bash_execution", outcome)
+      return envelope("bash_execution", sparseExecution(outcome))
     const record = outcome as EngineExecutionRecord
-    let page: { text: string; bytesRead: number; position: number; deliveredComplete: boolean; availableBytes: number }
-    let stderrPage: { text: string; bytesRead: number; position: number; deliveredComplete: boolean; availableBytes: number }
-    if (typeof (options.engine as unknown as { readOutputPosition?: unknown }).readOutputPosition === "function")
-    {
-      page = await options.engine.readOutputPosition(record.executionId, "stdout", 5000)
-      stderrPage = await options.engine.readOutputPosition(record.executionId, "stderr", 5000)
-    }
-    else
-    {
-      const legacy = await options.engine.readOutputBytes(record.executionId, undefined, 5000)
-      page = {
-        text: legacy.chunks.filter((chunk) => chunk.stream === "stdout").map((chunk) => chunk.text ?? Buffer.from(chunk.bytes).toString("utf8")).join(""),
-        bytesRead: legacy.chunks.filter((chunk) => chunk.stream === "stdout").reduce((sum, chunk) => sum + chunk.byteLength, 0),
-        position: legacy.nextCursor.stdout,
-        deliveredComplete: legacy.deliveredComplete === true,
-        availableBytes: legacy.availableBytes ?? legacy.nextCursor.stdout
-      }
-      stderrPage = {
-        text: legacy.chunks.filter((chunk) => chunk.stream === "stderr").map((chunk) => chunk.text ?? Buffer.from(chunk.bytes).toString("utf8")).join(""),
-        bytesRead: legacy.chunks.filter((chunk) => chunk.stream === "stderr").reduce((sum, chunk) => sum + chunk.byteLength, 0),
-        position: legacy.nextCursor.stderr,
-        deliveredComplete: legacy.deliveredComplete === true,
-        availableBytes: legacy.availableBytes ?? legacy.nextCursor.stderr
-      }
-    }
-    return envelope("bash_execution", {
-      executionId: record.executionId,
-      sessionId: record.sessionId,
-      state: record.state,
-      exitCode: record.exitCode,
-      terminationReason: record.terminationReason,
-      stdout: page.text,
-      stderr: stderrPage.text,
-      captureComplete: record.capturedComplete,
-      deliveryComplete: page.deliveredComplete && stderrPage.deliveredComplete,
-      deliveredBytes: page.bytesRead + stderrPage.bytesRead,
-      availableBytes: page.availableBytes + stderrPage.availableBytes,
-      position: { stdout: page.position, stderr: stderrPage.position }
-    })
+    return envelope("bash_execution", sparseExecution(record))
   },
   status: async (args) => {
     const executionId = text(args, ["executionId", "execution_id"])
-    if (!executionId) return failure("MISSING_ARGUMENT", "bash.status needs executionId", "Use bash.status(\"execution-id\").")
+    if (!executionId) return failure("MISSING_ARGUMENT", "bash.status needs executionId", "Use bash.status(\"exec-id\").")
     const status = await options.engine.status(executionId as ExecutionId)
-    return envelope("bash_status", {
-      executionId: status.executionId,
-      state: status.state,
-      exitCode: status.exitCode,
-      terminationReason: status.terminationReason,
-      captureComplete: status.capturedComplete, command: status.command, startedAt: status.startedAt, finishedAt: status.finishedAt, durationMs: status.finishedAt && status.startedAt ? Math.max(0, Date.parse(status.finishedAt) - Date.parse(status.startedAt)) : undefined
-    })
+    return envelope("bash_status", sparseExecution(status))
   },
   wait: async (args) => {
     const ids = args.executionIds
     if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string"))
-      return failure("MISSING_ARGUMENT", "bash.wait needs executionIds", "Use bash.wait(\"execution-id\") or bash.wait(id1,id2).")
+      return failure("MISSING_ARGUMENT", "bash.wait needs executionIds", "Use bash.wait(\"exec-id\") or bash.wait(id1,id2).")
     const condition = args.condition === "all" ? "all" : args.condition === "any" ? "any" : "one"
     const result = await options.engine.wait({
       invocationId: `inv-bash-wait-${Date.now()}` as never,
@@ -127,13 +83,14 @@ const handlersFor = (options: BashToolManagedOptions): Record<string, (args: Rec
       hostWaitTimeoutMs: options.config.hostWaitTimeoutMs
     })
     options.onWait?.({ executionIds: ids as ExecutionId[], condition, hostWaitTimeoutMs: options.config.hostWaitTimeoutMs })
-    return envelope("bash_wait", result)
+    return envelope("bash_wait", sparseWait(result))
   },
   cancel: async (args) => {
     const executionId = text(args, ["executionId", "execution_id"])
     if (!executionId) return failure("MISSING_ARGUMENT", "bash.cancel needs executionId", "Send an executionId.")
     options.onCancel?.([executionId as ExecutionId])
-    return envelope("bash_status", await options.engine.cancel(executionId as ExecutionId))
+    const record = await options.engine.cancel(executionId as ExecutionId)
+    return envelope("bash_status", sparseExecution(record))
   },
   sessions: async (args) => {
     const action = text(args, ["action"]) ?? "list"
@@ -164,11 +121,12 @@ const registerOutputHandlers = (options: BashToolManagedOptions): void => {
   const validOrigin = (value: unknown): "SEEK_SET" | "SEEK_CUR" | "SEEK_END" | undefined =>
     value === "SEEK_SET" || value === "SEEK_CUR" || value === "SEEK_END" ? value : undefined
 
-  for (const receiver of ["output", "executions.output", "execution.output"]) {
+  for (const receiver of ["output", "executions.output", "execution.output", "exec.output", "exec.stdout", "exec.stderr"]) {
+    const fixedStream = receiver.endsWith(".stdout") ? "stdout" : receiver.endsWith(".stderr") ? "stderr" : receiver.endsWith(".output") ? "terminal" : undefined
     moriartyHierarchy.registerReceiverHandler("bash", `${receiver}.seek`, async (args) => {
       const executionId = text(args, ["executionId", "execution_id"])
       const sessionId = text(args, ["sessionId", "session_id"])
-      const stream = streamName(args.stream)
+      const stream = fixedStream ?? streamName(args.stream)
       const offset = integer(args, "offset")
       const origin = validOrigin(args.origin)
       const readerId = readerName(args)
@@ -187,7 +145,7 @@ const registerOutputHandlers = (options: BashToolManagedOptions): void => {
     moriartyHierarchy.registerReceiverHandler("bash", `${receiver}.tell`, async (args) => {
       const executionId = text(args, ["executionId", "execution_id"])
       const sessionId = text(args, ["sessionId", "session_id"])
-      const stream = streamName(args.stream)
+      const stream = fixedStream ?? streamName(args.stream)
       const readerId = readerName(args)
       if (executionId)
         return envelope("bash_output_position", { executionId, stream, readerId, position: options.engine.tellOutput(executionId as ExecutionId, stream, readerId) })
@@ -198,7 +156,7 @@ const registerOutputHandlers = (options: BashToolManagedOptions): void => {
     moriartyHierarchy.registerReceiverHandler("bash", `${receiver}.read`, async (args) => {
       const executionId = text(args, ["executionId", "execution_id"])
       const sessionId = text(args, ["sessionId", "session_id"])
-      const stream = streamName(args.stream)
+      const stream = fixedStream ?? streamName(args.stream)
       const limit = integer(args, "limit") ?? 5000
       const readerId = readerName(args)
       if (limit < 0) return failure("INVALID_ARGUMENT", "read limit must be a non-negative integer", "Send a bounded limit.")
@@ -261,7 +219,7 @@ const registerOutputHandlers = (options: BashToolManagedOptions): void => {
     moriartyHierarchy.registerReceiverHandler("bash", `${receiver}.grep`, async (args) => {
       const executionId = text(args, ["executionId", "execution_id"])
       const sessionId = text(args, ["sessionId", "session_id"])
-      const stream = streamName(args.stream)
+      const stream = fixedStream ?? streamName(args.stream)
       const regex = text(args, ["regex"])
       const literal = text(args, ["literal"])
       if (regex && literal) return failure("INVALID_ARGUMENT", "grep accepts only one of regex or literal", "Send regex or literal, not both.")
@@ -302,6 +260,23 @@ const booleanArgument = (args: Record<string, unknown>, name: string): boolean |
   return typeof args[name] === "boolean" ? args[name] as boolean : "invalid"
 }
 
+const sparseExecution = (record: { executionId?: ExecutionId; state?: string; exitCode?: number; terminationReason?: string }): { id: ExecutionId | string; exit?: number; status?: string; reason?: string } => {
+  const id = record.executionId ?? ""
+  if (record.exitCode !== undefined) return { id, exit: record.exitCode }
+  if (record.state === "exited") return { id, status: "exited", ...(record.terminationReason ? { reason: record.terminationReason } : {}) }
+  if (record.state === "running" || record.state === "accepted" || record.state === "queued" || record.state === "starting")
+    return { id, status: "running" }
+  if (record.state) return { id, status: record.state, ...(record.terminationReason ? { reason: record.terminationReason } : {}) }
+  return { id, status: "running" }
+}
+
+const sparseWait = (result: { state: string; executions?: readonly { executionId: ExecutionId; state?: string; exitCode?: number; terminationReason?: string }[] }): unknown => {
+  const entries = (result.executions ?? []).map(record => sparseExecution(record))
+  if (entries.length === 1) return entries[0]
+  return { executions: entries }
+}
+
+
 const failure = (code: string, message: string, recovery: string, executed = false): {
   ok: false
   error: { code: string; message: string; recovery: string; executed: boolean }
@@ -319,7 +294,7 @@ const prohibited = (command: string): string | undefined => {
 }
 
 const streamName = (value: unknown): "stdout" | "stderr" | "terminal" =>
-  value === "stderr" || value === "terminal" ? value : "stdout"
+  value === "stderr" || value === "terminal" || value === "output" ? (value === "output" ? "terminal" : value) : "stdout"
 
 const readerName = (args: Record<string, unknown>): string =>
   text(args, ["readerId", "reader_id"]) ?? "default"
@@ -342,7 +317,7 @@ export const registerBashHierarchy = (options: BashToolManagedOptions): void => 
   hierarchy.registerNamespace({
     name: "bash",
     purpose: "Authoritative managed Bash execution, persistent sessions, status, waits, retained output and retained-output search.",
-    manual: "Use bash.run() for one command. Use bash.status(), bash.wait(), bash.cancel(), bash.sessions(), bash.close(), and bash(sessionId).output/read().",
+    manual: "Use bash.run() for one command or bash(sessId).run(command) for a selected persistent session. Use bash.sessions() to discover or create session IDs, bash.status() for execution state, and bash.exec(execId).stdout/stderr/output for retained output.",
     selectors: [{ segment: "bash", parameter: "sessionId", type: "string" }],
     resources: [
       {
@@ -353,6 +328,8 @@ export const registerBashHierarchy = (options: BashToolManagedOptions): void => 
           { name: "seek", purpose: "Position a session output reader.", parameters: [{ name: "stream", optional: true, type: "string" }, { name: "offset", optional: false, type: "integer", positional: true }, { name: "origin", optional: false, type: "string", positional: true }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash(sessionId).output.seek(0,SEEK_SET) positions the reader; name stream= and readerId= when needed." },
           { name: "tell", purpose: "Return a session output reader position.", parameters: [{ name: "stream", optional: true, type: "string" }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash(sessionId).output.tell() returns the current byte position." },
           { name: "read", purpose: "Read and advance a session output reader.", parameters: [{ name: "stream", optional: true, type: "string" }, { name: "limit", optional: true, type: "integer", positional: true, default: 5000 }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_page", manual: "bash(sessionId).output.read(5000) reads a bounded page and advances the reader." },
+
+
           { name: "grep", purpose: "Search the entire session output without moving reader positions.", parameters: [{ name: "stream", optional: true, type: "string" }, { name: "regex", optional: true, type: "string" }, { name: "literal", optional: true, type: "string", positional: true }, { name: "limit", optional: true, type: "integer", positional: true, default: 1000 }], resultType: "bash_output_search", manual: "bash(sessionId).output.grep(\"needle\") searches literally; grep(regex=\"moriarty\") searches by regular expression and returns a JSON array of complete matching lines." },
         ],
         manual: "Session-wide view over existing execution records."
@@ -368,43 +345,87 @@ export const registerBashHierarchy = (options: BashToolManagedOptions): void => 
       {
         name: "execution",
         parent: "bash",
-        purpose: "Direct execution resource.",
+        purpose: "Compatibility direct execution resource.",
         selector: { segment: "execution", parameter: "executionId", type: "string" },
         methods: [],
-        manual: "Direct execution addressing."
+        manual: "Compatibility syntax; prefer bash.exec(execId)."
+      },
+      {
+        name: "exec",
+        parent: "bash",
+        purpose: "Preferred direct execution resource.",
+        selector: { segment: "exec", parameter: "executionId", type: "string" },
+        methods: [],
+        manual: "Use bash.exec(execId).stdout, stderr or output for retained execution streams."
       },
       {
         name: "output",
         parent: "bash.executions",
-        purpose: "Execution retained output.",
+        purpose: "Compatibility execution retained combined output.",
         methods: [
-          { name: "seek", purpose: "Position an execution output reader.", parameters: [{ name: "stream", optional: true, type: "string" }, { name: "offset", optional: false, type: "integer", positional: true }, { name: "origin", optional: false, type: "string", positional: true }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash(sessionId).executions(executionId).output.seek(0,SEEK_SET) positions the reader; name stream= when needed." },
-          { name: "tell", purpose: "Return an execution output reader position.", parameters: [{ name: "stream", optional: true, type: "string" }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash(sessionId).executions(executionId).output.tell() returns the current byte position." },
-          { name: "read", purpose: "Read execution output and advance the reader.", parameters: [{ name: "stream", optional: true, type: "string" }, { name: "limit", optional: true, type: "integer", positional: true, default: 5000 }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_page", manual: "bash(sessionId).executions(executionId).output.read(5000) reads a bounded page and advances the reader." },
-          { name: "grep", purpose: "Search the entire execution output independently of reader position.", parameters: [{ name: "stream", optional: true, type: "string" }, { name: "regex", optional: true, type: "string" }, { name: "literal", optional: true, type: "string", positional: true }, { name: "limit", optional: true, type: "integer", positional: true, default: 1000 }], resultType: "bash_output_search", manual: "bash(sessionId).executions(executionId).output.grep(\"needle\") searches literally; grep(regex=\"error\") searches by regular expression and returns a JSON array of complete matching lines." },
+          { name: "seek", purpose: "Position execution combined output reader.", parameters: [{ name: "offset", optional: false, type: "integer", positional: true }, { name: "origin", optional: false, type: "string", positional: true }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash(sessionId).executions(execId).output.seek(0,SEEK_SET)" },
+          { name: "tell", purpose: "Return execution combined output reader position.", parameters: [{ name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash(sessionId).executions(execId).output.tell()" },
+          { name: "read", purpose: "Read execution combined output.", parameters: [{ name: "limit", optional: true, type: "integer", positional: true, default: 5000 }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_page", manual: "bash(sessionId).executions(execId).output.read(5000)" },
+          { name: "grep", purpose: "Search execution combined output.", parameters: [{ name: "regex", optional: true, type: "string" }, { name: "literal", optional: true, type: "string", positional: true }, { name: "limit", optional: true, type: "integer", positional: true, default: 1000 }], resultType: "bash_output_search", manual: "bash(sessionId).executions(execId).output.grep(\"needle\")" }
         ],
-        manual: "Execution-specific retained output."
+        manual: "Compatibility execution combined output."
       },
       {
         name: "output",
         parent: "bash.execution",
-        purpose: "Direct execution retained output.",
+        purpose: "Compatibility direct execution retained combined output.",
         methods: [
-          { name: "seek", purpose: "Position a direct execution output reader.", parameters: [{ name: "stream", optional: true, type: "string" }, { name: "offset", optional: false, type: "integer", positional: true }, { name: "origin", optional: false, type: "string", positional: true }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash.execution(executionId).output.seek(0,SEEK_SET) positions the reader; name stream= when needed." },
-          { name: "tell", purpose: "Return a direct execution output reader position.", parameters: [{ name: "stream", optional: true, type: "string" }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash.execution(executionId).output.tell() returns the current byte position." },
-          { name: "read", purpose: "Read direct execution output and advance the reader.", parameters: [{ name: "stream", optional: true, type: "string" }, { name: "limit", optional: true, type: "integer", positional: true, default: 5000 }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_page", manual: "bash.execution(executionId).output.read(5000) reads a bounded page and advances the reader." },
-          { name: "grep", purpose: "Search the entire direct execution output independently of reader position.", parameters: [{ name: "stream", optional: true, type: "string" }, { name: "regex", optional: true, type: "string" }, { name: "literal", optional: true, type: "string", positional: true }, { name: "limit", optional: true, type: "integer", positional: true, default: 1000 }], resultType: "bash_output_search", manual: "bash.execution(executionId).output.grep(\"needle\") searches literally; grep(regex=\"error\") searches by regular expression and returns a JSON array of complete matching lines." },
+          { name: "seek", purpose: "Position direct execution combined output reader.", parameters: [{ name: "offset", optional: false, type: "integer", positional: true }, { name: "origin", optional: false, type: "string", positional: true }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash.execution(execId).output.seek(0,SEEK_SET)" },
+          { name: "tell", purpose: "Return direct execution combined output reader position.", parameters: [{ name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash.execution(execId).output.tell()" },
+          { name: "read", purpose: "Read direct execution combined output.", parameters: [{ name: "limit", optional: true, type: "integer", positional: true, default: 5000 }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_page", manual: "bash.execution(execId).output.read(5000)" },
+          { name: "grep", purpose: "Search direct execution combined output.", parameters: [{ name: "regex", optional: true, type: "string" }, { name: "literal", optional: true, type: "string", positional: true }, { name: "limit", optional: true, type: "integer", positional: true, default: 1000 }], resultType: "bash_output_search", manual: "bash.execution(execId).output.grep(\"needle\")" }
         ],
-        manual: "Direct execution-specific retained output."
+        manual: "Compatibility syntax; prefer bash.exec(execId).output."
+      },
+      {
+        name: "stdout",
+        parent: "bash.exec",
+        purpose: "Standard output for one execution.",
+        methods: [
+          { name: "seek", purpose: "Position stdout reader.", parameters: [{ name: "offset", optional: false, type: "integer", positional: true }, { name: "origin", optional: false, type: "string", positional: true }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash.exec(execId).stdout.seek(0,SEEK_SET)" },
+          { name: "tell", purpose: "Return stdout reader position.", parameters: [{ name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash.exec(execId).stdout.tell()" },
+          { name: "read", purpose: "Read stdout.", parameters: [{ name: "limit", optional: true, type: "integer", positional: true, default: 5000 }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_page", manual: "bash.exec(execId).stdout.read(5000)" },
+          { name: "grep", purpose: "Search stdout.", parameters: [{ name: "regex", optional: true, type: "string" }, { name: "literal", optional: true, type: "string", positional: true }, { name: "limit", optional: true, type: "integer", positional: true, default: 1000 }], resultType: "bash_output_search", manual: "bash.exec(execId).stdout.grep(regex=\"error\")" }
+        ],
+        manual: "Independent stdout cursor and search."
+      },
+      {
+        name: "stderr",
+        parent: "bash.exec",
+        purpose: "Standard error for one execution.",
+        methods: [
+          { name: "seek", purpose: "Position stderr reader.", parameters: [{ name: "offset", optional: false, type: "integer", positional: true }, { name: "origin", optional: false, type: "string", positional: true }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash.exec(execId).stderr.seek(0,SEEK_SET)" },
+          { name: "tell", purpose: "Return stderr reader position.", parameters: [{ name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash.exec(execId).stderr.tell()" },
+          { name: "read", purpose: "Read stderr.", parameters: [{ name: "limit", optional: true, type: "integer", positional: true, default: 5000 }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_page", manual: "bash.exec(execId).stderr.read(5000)" },
+          { name: "grep", purpose: "Search stderr.", parameters: [{ name: "regex", optional: true, type: "string" }, { name: "literal", optional: true, type: "string", positional: true }, { name: "limit", optional: true, type: "integer", positional: true, default: 1000 }], resultType: "bash_output_search", manual: "bash.exec(execId).stderr.grep(regex=\"error\")" }
+        ],
+        manual: "Independent stderr cursor and search."
+      },
+      {
+        name: "output",
+        parent: "bash.exec",
+        purpose: "Combined retained output in recorded chronology.",
+        methods: [
+          { name: "seek", purpose: "Position combined output reader.", parameters: [{ name: "offset", optional: false, type: "integer", positional: true }, { name: "origin", optional: false, type: "string", positional: true }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash.exec(execId).output.seek(0,SEEK_SET)" },
+          { name: "tell", purpose: "Return combined output reader position.", parameters: [{ name: "readerId", optional: true, type: "string" }], resultType: "bash_output_position", manual: "bash.exec(execId).output.tell()" },
+          { name: "read", purpose: "Read combined output.", parameters: [{ name: "limit", optional: true, type: "integer", positional: true, default: 5000 }, { name: "readerId", optional: true, type: "string" }], resultType: "bash_output_page", manual: "bash.exec(execId).output.read(5000)" },
+          { name: "grep", purpose: "Search combined output.", parameters: [{ name: "regex", optional: true, type: "string" }, { name: "literal", optional: true, type: "string", positional: true }, { name: "limit", optional: true, type: "integer", positional: true, default: 1000 }], resultType: "bash_output_search", manual: "bash.exec(execId).output.grep(\"error\")" }
+        ],
+        manual: "Combined stdout and stderr in available chronology."
       }
     ],
     methods: [
-      { name: "run", purpose: "Execute one Bash command.", parameters: [{ name: "command", optional: false, type: "string", shorthandIndex: 0, positional: true }, { name: "cwd", optional: true, type: "string" }, { name: "sessionId", optional: true, type: "string" }, { name: "temporary", optional: true, type: "boolean" }, { name: "mode", optional: true, type: "string" }], resultType: "bash_execution", manual: "bash.run(\"ls -l\") runs one command; bash.run(\"ls -1 test-results\",sessionId=\"session-id\") runs it in the session returned earlier." },
+      { name: "run", purpose: "Execute one Bash command.", parameters: [{ name: "command", optional: false, type: "string", shorthandIndex: 0, positional: true }, { name: "cwd", optional: true, type: "string" }, { name: "sessionId", optional: true, type: "string" }, { name: "temporary", optional: true, type: "boolean" }, { name: "mode", optional: true, type: "string" }], resultType: "bash_execution", manual: "bash.run(\"ls -l\") uses the default session; bash(sessId).run(\"ls -l\") runs in a selected session. bash.run(...,sessionId=\"session-id\") remains accepted for compatibility." },
       { name: "status", purpose: "Inspect authoritative execution state.", parameters: [{ name: "executionId", optional: false, type: "string", shorthandIndex: 0 }], resultType: "bash_status", manual: "bash.status(\"execution-id\") never reruns the command." },
       { name: "wait", purpose: "Wait asynchronously for executions.", parameters: [{ name: "executionIds", optional: false, type: "array", shorthandIndex: 0, positional: true, variadic: true }, { name: "condition", optional: true, type: "string", default: "one" }], resultType: "bash_wait", manual: "bash.wait(\"execution-id\"), bash.wait(id1,id2), or bash.wait(\"execution-id\",condition=\"all\") waits for managed completion." },
       { name: "cancel", purpose: "Cancel one execution.", parameters: [{ name: "executionId", optional: false, type: "string", shorthandIndex: 0 }], resultType: "bash_status", manual: "bash.cancel(\"execution-id\") cancels the execution." },
       { name: "sessions", purpose: "List or create persistent sessions.", parameters: [{ name: "action", optional: true, type: "string", shorthandIndex: 0, default: "list" }, { name: "cwd", optional: true, type: "string" }, { name: "temporary", optional: true, type: "boolean" }], resultType: "bash_sessions", manual: "bash.sessions() lists sessions; bash.sessions(\"create\",cwd=\"/tmp\") creates one." },
-      { name: "close", purpose: "Close a persistent session.", parameters: [{ name: "sessionId", optional: false, type: "string", shorthandIndex: 0 }], resultType: "bash_session", manual: "bash.close(\"session-id\") closes the session." },
+      { name: "close", purpose: "Close a persistent session.", parameters: [{ name: "sessionId", optional: false, type: "string", shorthandIndex: 0 }], resultType: "bash_session", manual: "bash(sessId).close() closes the selected session; bash.close(\"session-id\") remains accepted for compatibility." },
       { name: "man", purpose: "Retrieve scoped Bash usage instructions.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "moriarty_manual", manual: "bash.man()." }
     ]
   }, handlersFor(options))
@@ -450,14 +471,14 @@ export const bashTool = (options: BashToolManagedOptions): Tool => {
     if (!expression)
       return {
         failed: true,
-        output: JSON.stringify({ ok: false, error: { code: "MISSING_ARGUMENT", message: "Bash needs the hierarchical expression parameter", recovery: "Send expression such as bash.run(\"ls -l\") or bash.execution(\"execution-id\").output.read(5000).", executed: false } }),
+        output: JSON.stringify({ ok: false, error: { code: "MISSING_ARGUMENT", message: "Bash needs the hierarchical expression parameter", recovery: "Send expression such as bash.run(\"ls -l\") or bash.exec(\"exec-id\").stdout.read(5000).", executed: false } }),
         summary: "bash · missing expression"
       }
     const chain = moriartyHierarchy.parseChain(expression)
     if (!chain)
       return {
         failed: true,
-        output: JSON.stringify({ ok: false, error: { code: "INVALID_INVOCATION", message: "Invalid Bash hierarchical invocation", recovery: "Use bash.run(), bash.status(), bash.output.seek(), bash.output.tell(), bash.output.read(), bash.output.grep(), or bash.man().", executed: false } }),
+        output: JSON.stringify({ ok: false, error: { code: "INVALID_INVOCATION", message: "Invalid Bash hierarchical invocation", recovery: "Use bash.run(), bash.status(), bash.exec(\"exec-id\").stdout.read(), bash.exec(\"exec-id\").stderr.grep(), bash.exec(\"exec-id\").output.read(), or bash.man().", executed: false } }),
         summary: `bash · invalid invocation · ${expression}`
       }
     const delivered = await moriartyHierarchy.invokeChain(chain) as
@@ -466,29 +487,20 @@ export const bashTool = (options: BashToolManagedOptions): Tool => {
     if ("ok" in delivered && delivered.ok === false)
       return { failed: true, output: JSON.stringify(delivered), summary: `${hierarchicalToolActivity("bash", expression)} · ${delivered.error.code}${delivered.error.message ? ` · ${delivered.error.message}` : ""}` }
     const resultEnvelope = delivered as { resultType?: string; result?: unknown }
-    const body = resultEnvelope.result as { stdout?: string; stderr?: string; executionId?: string; exitCode?: number } | undefined
-    const rawStreams = resultEnvelope.resultType === "bash_execution" && body
-      ? {
-          ...(typeof body.stdout === "string" ? { stdout: Buffer.from(body.stdout, "utf8") } : {}),
-          ...(typeof body.stderr === "string" ? { stderr: Buffer.from(body.stderr, "utf8") } : {})
-        }
-      : undefined
+    const body = resultEnvelope.result as { id?: string; exit?: number; status?: string } | undefined
     const execution = resultEnvelope.resultType === "bash_execution" && body
       ? {
           command: "",
-          exitCode: body.exitCode,
-          output: typeof body.stdout === "string" ? body.stdout : "",
+          exitCode: body.exit,
+          output: "",
           captureMode: "pipes" as const,
-          streams: {
-            ...(typeof body.stdout === "string" ? { stdout: body.stdout } : {}),
-            ...(typeof body.stderr === "string" ? { stderr: body.stderr } : {})
-          }
+          streams: {}
         }
       : undefined
+    const direct = resultEnvelope.resultType === "bash_execution" || resultEnvelope.resultType === "bash_status" || resultEnvelope.resultType === "bash_wait"
     return {
-      output: JSON.stringify(delivered),
-      summary: (() => { const executionContext = executionActivity(resultEnvelope.resultType, resultEnvelope.result); const base = hierarchicalToolActivity("bash", expression, executionContext); if (resultEnvelope.resultType === "bash_output_search" && Array.isArray(resultEnvelope.result)) return `${base} · ${resultEnvelope.result.length} matching line${resultEnvelope.result.length === 1 ? "" : "s"}`; if (resultEnvelope.resultType === "bash_execution" && body?.exitCode !== undefined) return `${base} · exit ${body.exitCode}`; return base })(),
-      ...(rawStreams ? { rawStreams } : {}),
+      output: direct ? JSON.stringify(resultEnvelope.result) : JSON.stringify(delivered),
+      summary: (() => { const executionContext = executionActivity(resultEnvelope.resultType, resultEnvelope.result); const base = hierarchicalToolActivity("bash", expression, executionContext); if (resultEnvelope.resultType === "bash_output_search" && Array.isArray(resultEnvelope.result)) return `${base} · ${resultEnvelope.result.length} matching line${resultEnvelope.result.length === 1 ? "" : "s"}`; if (resultEnvelope.resultType === "bash_execution" && body?.exit !== undefined) return `${base} · exit ${body.exit}`; return base })(),
       ...(execution ? { execution } : {})
     }
   }
@@ -496,7 +508,7 @@ export const bashTool = (options: BashToolManagedOptions): Tool => {
   return {
     name: "bash",
     description: "Hierarchical managed Bash authority using signed byte seek/tell/read positions and whole-resource grep.",
-    guidance: "Use only the expression parameter. Run dependent commands in the session returned by bash.run(). Search that execution directly with bash.execution(\"executionId\").output.grep(\"needle\"); grep returns a JSON array and does not use seek, cursors or pagination.",
+    guidance: "Use only the expression parameter. Discover or create sessions with bash.sessions(); run in a selected session with bash(sessId).run(\"command\"). Run dependent commands in one persistent session. Search stdout, stderr or combined output with bash.exec(\"execId\").stdout.grep(\"needle\"), bash.exec(\"execId\").stderr.grep(\"needle\") or bash.exec(\"execId\").output.grep(\"needle\"); grep does not use cursors.",
     readOnly: false,
     parameters: [
       { name: "expression", description: "One hierarchical Bash invocation expression.", optional: false, type: "string" }
