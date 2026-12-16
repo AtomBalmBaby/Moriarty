@@ -206,6 +206,29 @@ export const Chat = (props: ChatProps): JSX.Element =>
   const completionRef = useRef<ChatCompletionMessage | null | undefined>()
   completionRef.current = completion
   const replyText = () => getThinkingMessage(String(completionRef.current?.content ?? "")).message
+  // The live reply body, accumulated from what the host states: an event
+  // saying "delta" appends, one saying "snapshot" replaces. Nothing here
+  // infers what an incoming string means.
+  const liveBodyRef = useRef<{ operationId?: string; content: string }>({ content: "" })
+  const completionFlushRef = useRef<ReturnType<typeof setTimeout>>()
+  useEffect(() => () => 
+{
+    if (completionFlushRef.current !== undefined) clearTimeout(completionFlushRef.current)
+  }, [])
+  const clearLiveCompletion = () => 
+{
+    if (completionFlushRef.current !== undefined) clearTimeout(completionFlushRef.current)
+    completionFlushRef.current = undefined
+    liveBodyRef.current = { content: "" }
+    setCompletion(null)
+  }
+  const flushLiveCompletion = () => 
+{
+    if (completionFlushRef.current !== undefined) clearTimeout(completionFlushRef.current)
+    completionFlushRef.current = undefined
+    const body = liveBodyRef.current
+    setCompletion({ role: ASSISTANT, content: body.content, operationId: body.operationId })
+  }
   const { steps: toolSteps, clear: clearToolSteps, take: takeToolSteps } = useToolSteps(replyText)
   const viewport = useViewportAnchor()
   const [agentProfiles, setAgentProfiles] = useState<AgentProfileSummary[]>([])
@@ -643,7 +666,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
     // A reply message does not end the operation; the host's terminal event does.
     if (!added) 
 {
-      setCompletion(null)
+      clearLiveCompletion()
       return
     }
 
@@ -707,7 +730,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
       stopRef.current = false
     }, 200)
 
-    setCompletion(null)
+    clearLiveCompletion()
   }
 
   useServerEvent(EVENT_NAME.moriartyAddMessage, (incoming) => 
@@ -717,19 +740,45 @@ export const Chat = (props: ChatProps): JSX.Element =>
 
   useServerEvent(EVENT_NAME.moriartyOnCompletion, (incoming) => 
 {
-    const previous = String(completionRef.current?.content ?? "")
-    completionRef.current = incoming
-    // The content is the whole reply so far, repeated on every reasoning delta. Only visible
-    // text that is new ends the reasoning round; repeats must not, or each later round closes on its first token.
     const visible = typeof incoming?.content === "string"
       ? incoming.content
       : ""
-    if (visible && visible !== previous) reasoningRounds.close(true)
+    const body = liveBodyRef.current
+    const previousBody = body.content
+    // What the event states decides how its content lands: a delta appends to
+    // the body in progress; a snapshot — or an event from before the contract,
+    // or one from a newer operation — replaces it. Nothing is inferred here.
+    if (incoming?.streamSemantics === "delta" && incoming?.operationId === body.operationId) 
+    {
+      body.content += visible
+    } 
+    else 
+    {
+      body.content = visible
+      body.operationId = incoming?.operationId
+    }
+    completionRef.current = { role: ASSISTANT, content: body.content, operationId: body.operationId }
+    // Only visible text that is new ends the reasoning round; repeats must not,
+    // or each later round closes on its first token.
+    if (visible && body.content !== previousBody) reasoningRounds.close(true)
     if (activeOperationIdRef.current && activeOperationEndedAtRef.current === undefined) 
-{
+    {
       activeOperationEndedAtRef.current = Date.now()
     }
-    setCompletion(incoming)
+    // The transcript state lands at a steady pace so a fast stream does not
+    // rebuild every row on every fragment. Events stating a snapshot — and
+    // events from before the contract — land at once, as they always did.
+    if (incoming?.streamSemantics === "delta") 
+    {
+      if (completionFlushRef.current === undefined) 
+      {
+        completionFlushRef.current = setTimeout(flushLiveCompletion, 120)
+      }
+    } 
+    else 
+    {
+      flushLiveCompletion()
+    }
   })
 
   useServerEvent(EVENT_NAME.moriartyOnLoading, (turn) => 
@@ -784,7 +833,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
 {
     updateQueue([])
     setMessages([])
-    setCompletion(null)
+      clearLiveCompletion()
     activeOperationIdRef.current = undefined
     activeOperationStartedAtRef.current = undefined
     activeOperationEndedAtRef.current = undefined
@@ -825,7 +874,7 @@ export const Chat = (props: ChatProps): JSX.Element =>
     setInferenceProgress(undefined)
     // Reasoning that was cut short by a pause or cancel is not finished, and says so.
     reasoningRounds.close(!(stop?.paused === true || stop?.cancelled === true))
-    setCompletion(null)
+      clearLiveCompletion()
     stopRef.current = false
     const stoppedByUser = userStoppedRef.current
     userStoppedRef.current = false

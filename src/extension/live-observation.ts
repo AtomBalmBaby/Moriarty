@@ -228,6 +228,14 @@ export const redactLiveObservationPayload = (value: unknown): unknown =>
   return value
 }
 
+/** What a streaming event's payload states its content to be, when it states it. */
+const streamSemanticsOf = (data: unknown): "delta" | "snapshot" | undefined => 
+{
+  if (!data || typeof data !== "object") return undefined
+  const semantics = (data as Record<string, unknown>).streamSemantics
+  return semantics === "delta" || semantics === "snapshot" ? semantics : undefined
+}
+
 export class LiveObservationHub 
 {
   private readonly _observers = new Set<ExtensionBridge>()
@@ -411,7 +419,10 @@ export class LiveObservationHub
     const operationId = this.operationIdOf(data)
     const logicalKey = this.logicalKey(type, data, operationId)
     const previousFull = this._lastFullReplayData.get(logicalKey)
-    if (previousFull && JSON.stringify(previousFull) === JSON.stringify(data)) return
+    const semantics = streamSemanticsOf(data)
+    // An identical event says nothing new — except a stated delta, where the
+    // model may legitimately produce the same fragment twice.
+    if (semantics !== "delta" && previousFull && JSON.stringify(previousFull) === JSON.stringify(data)) return
 
     const previous = [...this._replayEvents].reverse().find((event) => 
 {
@@ -426,10 +437,24 @@ export class LiveObservationHub
     let textChange: UiLabReplayEvent["textChange"]
     let patch: UiLabReplayEvent["patch"]
 
-    if (previous && previousFull && previousFull !== data) 
-{
+    // An event that states its semantics is recorded as it states: a delta is
+    // recorded as the delta it is, a snapshot anchors reconstruction exactly.
+    // Only events from before the contract are differenced, never guessed.
+    if (semantics === "delta") 
+    {
+      recordingKind = "delta"
+      baseSequence = previous?.sequence
+      replayData = data
+    } 
+    else if (semantics === "snapshot") 
+    {
+      recordingKind = "checkpoint"
+      replayData = data
+    } 
+    else if (previous && previousFull && previousFull !== data) 
+    {
       for (const field of ["text", "content"]) 
-{
+      {
         const change = this.textChange(previousFull, data, field)
         if (!change) continue
         const before = (previousFull as Record<string, unknown>)[field] as string
@@ -443,23 +468,23 @@ export class LiveObservationHub
           typeof after === "string" &&
           !after.startsWith(before)
         if (replacement) 
-{
+        {
           replayData = data
           recordingKind = "delta"
           replacement = true
         }
       }
       if (!textChange && previousFull && typeof previousFull === "object" && data && typeof data === "object") 
-{
+      {
         const before = previousFull as Record<string, unknown>
         const after = data as Record<string, unknown>
         const changed: Record<string, unknown> = {}
         for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) 
-{
+        {
           if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) changed[key] = after[key]
         }
         if (Object.keys(changed).length) 
-{
+        {
           patch = changed
           replayData = changed
           recordingKind = "delta"
@@ -468,8 +493,10 @@ export class LiveObservationHub
       }
     }
 
-    if (sequence % this._checkpointEvery === 0) 
-{
+    // A stated delta keeps its kind at every position: a periodic checkpoint
+    // would otherwise anchor the reconstruction on a fragment.
+    if (sequence % this._checkpointEvery === 0 && semantics !== "delta") 
+    {
       replayData = data
       recordingKind = "checkpoint"
       baseSequence = undefined
@@ -558,17 +585,28 @@ export class LiveObservationHub
     const previousValue = previous as Record<string, unknown>
     const nextValue = data as Record<string, unknown>
     const complete = { ...nextValue }
+    const semantics = streamSemanticsOf(data)
     for (const field of ["text", "content"]) 
-{
+    {
       const previousText = previousValue[field]
       const nextText = nextValue[field]
       if (typeof previousText !== "string" || typeof nextText !== "string") continue
-      if (nextText.startsWith(previousText)) 
-{
+      // A stated delta is appended as it is; a stated snapshot replaces. The
+      // text itself never decides what it means.
+      if (semantics === "delta") 
+      {
+        complete[field] = `${previousText}${nextText}`
+      } 
+      else if (semantics === "snapshot") 
+      {
         complete[field] = nextText
-      }
- else if (type === "moriarty-on-reasoning") 
-{
+      } 
+      else if (nextText.startsWith(previousText)) 
+      {
+        complete[field] = nextText
+      } 
+      else if (type === "moriarty-on-reasoning") 
+      {
         complete[field] = `${previousText}${nextText}`
       }
     }
@@ -816,7 +854,7 @@ export class LiveObservationHub
       existing.observedAt = recordedAt
       existing.sequence = unfilteredSequence
       const textChange = ["text", "content"].map((field) => this.textChange(existing.data, completePayload, field)).find((change) => !!change)
-      const replacement = !!textChange && (() => 
+      const replacement = streamSemanticsOf(presentationData) !== "delta" && !!textChange && (() => 
 {
         const before = existing.data as Record<string, unknown>
         const after = completePayload as Record<string, unknown>
