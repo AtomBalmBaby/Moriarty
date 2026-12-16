@@ -22,9 +22,41 @@ import { canonicalPath, GrantScope, isFilesystemRoot, isWithin } from "./access-
 import { authorizedRootOf, normalizeAuthorizedRoots } from "./authorized-paths"
 
 export const MAX_LINE_CHARS = 200
-const MAX_FILE_BYTES = 512 * 1024
+export const MAX_FILE_BYTES = 512 * 1024
+/** The read bound for a file a call names explicitly: bounded memory, not a refusal. */
+export const MAX_GREP_FILE_BYTES = 8 * 1024 * 1024
+/** How much a chunked read holds at a time, so the memory it uses stays bounded. */
+const READ_CHUNK_BYTES = 64 * 1024
+
+/** The bounds one read may take: how large it may become, and when it was cancelled. */
+export interface SourceBounds
+{
+  /** The largest number of bytes a read accumulates before it stops. */
+  maxBytes?: number
+  signal?: AbortSignal
+}
+
+/** What a read produced, or why it produced nothing. */
+export type SourceRead =
+  | { text: string; bytes: number }
+  | { unavailable: "oversized" | "binary" | "unreadable"; bytes?: number }
 /** How many files one walk under an authorized folder takes before it stops and says so. */
 export const MAX_SEARCH_FILES = 5000
+/** Bounds one search's walk: how long it may run, when it was cancelled, and how many files it may collect. */
+export interface WalkBounds
+{
+  signal?: AbortSignal
+  budgetMs?: number
+  limit?: number
+}
+
+/** What a walk reached, and what stopped it before the scope ran out. */
+export interface WalkCoverage
+{
+  files: string[]
+/** `cancelled` when the signal fired, `budget` when the deadline passed, `limit` when the file count stopped it. */
+  stopped?: "cancelled" | "budget" | "limit"
+}
 
 export const clip = (line: string) =>
   line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}…` : line
@@ -223,6 +255,13 @@ export class WorkspaceView
     if (external) return this.externalDenied(external, absolute, isDirectory) !== undefined
     return this.ignored(path.relative(this.root, absolute), isDirectory)
   }
+  /** Moriarty's internal Git and project database paths are protected even on an exact-addressed call. */
+  protectedRelative(relative: string): boolean
+  {
+    const parts = relative.replace(/\\/g, "/").replace(/^\.\/+/, "")
+    return parts === ".git" || parts.startsWith(".git/") ||
+      /^\.moriarty\/project\.sqlite(?:-(?:wal|shm|journal))?$/.test(parts)
+  }
 
   visible(absolute: string): boolean 
 {
@@ -350,22 +389,12 @@ export class WorkspaceView
     }
     const stat = fs.statSync(real)
     const realRel = path.relative(this._realRoot, real)
-    if (realRel && realRel !== rel && this.ignored(realRel, stat.isDirectory())) 
-{
-      throw new ToolInputError(
-        this.blocked(realRel, stat.isDirectory())
-          ? `${cleaned} leads to a path the team's rules keep from the agent, and cannot be read.`
-          : `${cleaned} leads to a path ignored by .gitignore and cannot be read.`
-      )
-    }
-    if (rel && this.ignored(rel, stat.isDirectory())) 
-{
-      throw new ToolInputError(
-        this.blocked(rel, stat.isDirectory())
-          ? `${cleaned} is kept from the agent by the team's rules and cannot be read.`
-          : `${cleaned} is ignored by .gitignore and cannot be read.`
-      )
-    }
+    if (this.protectedRelative(realRel) || this.protectedRelative(rel))
+      throw new ToolInputError(`${cleaned} is an internal protected resource and cannot be read or changed.`)
+    if (realRel && realRel !== rel && this.blocked(realRel, stat.isDirectory()))
+      throw new ToolInputError(`${cleaned} leads to a path the team's rules keep from the agent, and cannot be read.`)
+    if (rel && this.blocked(rel, stat.isDirectory()))
+      throw new ToolInputError(`${cleaned} is kept from the agent by the team's rules and cannot be read.`)
     if (kind === "file" && !stat.isFile()) throw new ToolInputError(`${cleaned} is not a file.`)
     if (kind === "dir" && !stat.isDirectory()) throw new ToolInputError(`${cleaned} is not a directory.`)
     return absolute
@@ -400,6 +429,7 @@ export class WorkspaceView
     if (!this.inside(real) || rel.startsWith("..") || path.isAbsolute(rel)) throw new ToolInputError(`${cleaned} is outside the workspace.`)
     const stat = fs.statSync(real)
     const realRel = path.relative(this._realRoot, real)
+    if (this.protectedRelative(realRel) || this.protectedRelative(rel)) throw new ToolInputError(`${cleaned} is an internal protected resource and cannot be read or changed.`)
     if (realRel && realRel !== rel && this.blocked(realRel, stat.isDirectory())) throw new ToolInputError(`${cleaned} leads to a path the team's rules keep from the agent, and cannot be read.`)
     if (rel && this.blocked(rel, stat.isDirectory())) throw new ToolInputError(`${cleaned} is kept from the agent by the team's rules and cannot be read.`)
     if (kind === "file" && !stat.isFile()) throw new ToolInputError(`${cleaned} is not a file.`)
@@ -438,7 +468,7 @@ export class WorkspaceView
 {
         throw new ToolInputError(`${cleaned} already exists and is not a regular file.`)
       }
-      return this.resolve(relative, "file")
+      return this.resolveExplicit(relative, "file")
     }
     let parent = path.dirname(absolute)
     while (!present(parent)) parent = path.dirname(parent)
@@ -477,14 +507,10 @@ export class WorkspaceView
 {
       throw new ToolInputError(`${cleaned} is outside the workspace.`)
     }
-    if (this.ignored(rel)) 
-{
-      throw new ToolInputError(
-        this.blocked(rel)
-          ? `${cleaned} is kept from the agent by the team's rules; moriarty does not write there.`
-          : `${cleaned} is ignored by .gitignore; moriarty does not write there.`
-      )
-    }
+    if (this.protectedRelative(rel))
+      throw new ToolInputError(`${cleaned} is an internal protected resource and cannot be changed.`)
+    if (this.blocked(rel))
+      throw new ToolInputError(`${cleaned} is kept from the agent by the team's rules; moriarty does not write there.`)
     return absolute
   }
 
@@ -546,6 +572,80 @@ export class WorkspaceView
     return this._files
   }
 
+/** Whether `absolute` is a regular file that exists. */
+  isFile(absolute: string): boolean
+{
+    try
+{
+      return fs.statSync(absolute, { throwIfNoEntry: false })?.isFile() === true
+    }
+    catch
+{
+      return false
+    }
+  }
+
+/**
+ * The workspace's searchable files, with what bounded the walk. With no bound this
+ * is the view's own cached walk, so repeated searches do not read the tree again;
+ * with a bound it is a fresh walk that stops at the first bound and says which one.
+ * Nothing here waits on any other indexing operation: no database, no embeddings
+ * store and no repository read is consulted or awaited.
+ */
+  async filesWithin(bounds: WalkBounds = {}): Promise<WalkCoverage>
+{
+    if (!bounds.signal && bounds.budgetMs === undefined && bounds.limit === undefined)
+{
+      return { files: await this.files() }
+    }
+    const deadline = bounds.budgetMs === undefined ? undefined : Date.now() + bounds.budgetMs
+    const files: string[] = []
+    let stopped: WalkCoverage["stopped"]
+    const visit = async (dir: string): Promise<void> =>
+{
+      if (stopped) return
+      if (bounds.signal?.aborted)
+{
+        stopped = "cancelled"
+        return
+      }
+      if (deadline !== undefined && Date.now() >= deadline)
+{
+        stopped = "budget"
+        return
+      }
+      if (bounds.limit !== undefined && files.length >= bounds.limit)
+{
+        stopped = "limit"
+        return
+      }
+      let dirents: fs.Dirent[]
+      try
+{
+        dirents = await fs.promises.readdir(dir, { withFileTypes: true })
+      }
+      catch
+{
+        return
+      }
+      for (const dirent of dirents)
+{
+        if (stopped) return
+        if (bounds.limit !== undefined && files.length >= bounds.limit)
+{
+          stopped = "limit"
+          return
+        }
+        const entry = path.join(dir, dirent.name)
+        if (this.ignored(path.relative(this.root, entry), dirent.isDirectory())) continue
+        if (dirent.isDirectory()) await visit(entry)
+        else if (dirent.isFile() && isIndexablePath(entry)) files.push(entry)
+      }
+    }
+    await visit(this.root)
+    return { files: files.sort(), ...(stopped ? { stopped } : {}) }
+  }
+
   /** Every file that is not ignored, binary or not, for finding by name. */
   allFiles(): Promise<string[]> 
 {
@@ -558,49 +658,84 @@ export class WorkspaceView
     return this.tree().then(({ dirs }) => dirs)
   }
 
-  /**
-   * The files under `target`, an absolute path `resolve()` has already checked.
-   * A file is its own entry; a folder is walked depth-first. Gitignore applies only
-   * to broad discovery, while explicit scoped searches keep filesystem authorization.
-   */
-  async filesUnder(target: string, limit = MAX_SEARCH_FILES): Promise<string[]> 
+/**
+ * The files under `target`, an absolute path `resolve()` has already checked.
+ * A file is its own entry; a folder is walked depth-first. Gitignore applies only
+ * to broad discovery, while explicit scoped searches keep filesystem authorization.
+ */
+  async filesUnder(target: string, limit = MAX_SEARCH_FILES): Promise<string[]>
+{
+    return (await this.filesUnderWithin(target, { limit })).files
+  }
+
+/**
+ * The same walk with a bound and a coverage account: what it reached, and what
+ * stopped it. `cancelled` when the signal fired, `budget` when the deadline passed,
+ * `limit` when the file count stopped it. A named file is its own entry and is
+ * never walked, so an explicit single-file search enumerates nothing else and no
+ * wider workspace is read at all.
+ */
+  async filesUnderWithin(target: string, bounds: WalkBounds = {}): Promise<WalkCoverage>
 {
     const absolute = path.resolve(target)
     let stat: fs.Stats
-    try 
+    try
 {
       stat = await fs.promises.lstat(absolute)
     }
- catch 
+    catch
 {
-      return []
+      return { files: [] }
     }
-    if (stat.isFile()) return [absolute]
-    if (!stat.isDirectory()) return []
+    if (stat.isFile()) return { files: [absolute] }
+    if (!stat.isDirectory()) return { files: [] }
     const external = this.externalRoot(absolute) !== undefined
+    const limit = bounds.limit ?? MAX_SEARCH_FILES
+    const deadline = bounds.budgetMs === undefined ? undefined : Date.now() + bounds.budgetMs
     const files: string[] = []
-    const visit = async (dir: string) => 
+    let stopped: WalkCoverage["stopped"]
+    const visit = async (dir: string): Promise<void> =>
 {
-      if (files.length >= limit) return
+      if (stopped) return
+      if (bounds.signal?.aborted)
+{
+        stopped = "cancelled"
+        return
+      }
+      if (deadline !== undefined && Date.now() >= deadline)
+{
+        stopped = "budget"
+        return
+      }
+      if (files.length >= limit)
+{
+        stopped = "limit"
+        return
+      }
       let dirents: fs.Dirent[]
-      try 
+      try
 {
         dirents = await fs.promises.readdir(dir, { withFileTypes: true })
       }
- catch 
+      catch
 {
         return
       }
-      for (const dirent of dirents) 
+      for (const dirent of dirents)
 {
-        if (files.length >= limit) return
+        if (stopped) return
+        if (files.length >= limit)
+{
+          stopped = "limit"
+          return
+        }
         const entry = path.join(dir, dirent.name)
         if (dirent.isSymbolicLink()) continue
-        if (external) 
+        if (external)
 {
           if (this.ignoredAt(entry, dirent.isDirectory())) continue
         }
- else 
+        else
 {
           const relative = path.relative(this.root, entry).split(path.sep).join("/")
           if (this.blocked(relative, dirent.isDirectory())) continue
@@ -611,7 +746,7 @@ export class WorkspaceView
       }
     }
     await visit(absolute)
-    return files.sort()
+    return { files: files.sort(), ...(stopped ? { stopped } : {}) }
   }
 
   private tree() 
@@ -692,5 +827,88 @@ export class WorkspaceView
 {
       return undefined
     }
+  }
+
+  /**
+   * A file's text under an explicit bound, read in bounded chunks so a large file
+   * costs bounded memory instead of being refused. A file a call names explicitly
+   * is searched at whatever size it has up to `maxBytes`; the editor's buffer wins
+   * when the document is open there, as it does for every other read.
+   */
+  async sourceOf(file: string, bounds: SourceBounds = {}): Promise<SourceRead>
+  {
+    const open = await this._read?.(file)
+    if (open !== undefined) return { text: open, bytes: Buffer.byteLength(open) }
+    const maxBytes = bounds.maxBytes ?? MAX_FILE_BYTES
+    let stat: fs.Stats
+    try
+    {
+      stat = await fs.promises.stat(file)
+    }
+    catch
+    {
+      return { unavailable: "unreadable" }
+    }
+    if (stat.size > maxBytes) return { unavailable: "oversized", bytes: stat.size }
+    // A stream with a bounded high-water mark: at any moment only one chunk and
+    // the bytes read so far are held, so a large file does not cost its own size.
+    const chunks: Buffer[] = []
+    let bytesRead = 0
+    try
+    {
+      await new Promise<void>((resolve, reject) =>
+      {
+        const stream = fs.createReadStream(file, { highWaterMark: READ_CHUNK_BYTES })
+        stream.on("data", (chunk: Buffer) =>
+        {
+          bytesRead += chunk.byteLength
+          chunks.push(chunk)
+          if (bytesRead > maxBytes)
+          {
+            stream.destroy()
+            reject(new ToolInputError(`the file passed the ${maxBytes} byte read bound while it was read`))
+          }
+          else if (bounds.signal?.aborted)
+          {
+            stream.destroy()
+            reject(new ToolInputError("the read was cancelled"))
+          }
+        })
+        stream.on("error", reject)
+        stream.on("end", resolve)
+      })
+    }
+    catch (error)
+    {
+      // A cancellation and a growth past the bound are the caller's to report;
+      // anything else is a file that cannot be read.
+      if (bounds.signal?.aborted) throw error
+      return { unavailable: "unreadable" }
+    }
+    const buffer = Buffer.concat(chunks)
+    if (looksBinary(buffer)) return { unavailable: "binary", bytes: bytesRead }
+    // The editor never shows a byte-order mark, so neither do the tools.
+    const text = buffer.toString("utf8")
+    return { text: text.charCodeAt(0) === 0xfeff ? text.slice(1) : text, bytes: bytesRead }
+  }
+}
+
+/**
+ * Why a file has no searchable text: it is larger than the read bound, it is
+ * binary, or it could not be read at all. Undefined when the file has text.
+ * `maxBytes` is the bound the caller searches under, so an explicitly named file
+ * is judged against its own bound rather than the shared read bound.
+ */
+export async function textUnavailableReason(file: string, maxBytes: number = MAX_FILE_BYTES): Promise<"oversized" | "binary" | "unreadable" | undefined>
+{
+  try
+  {
+    const stat = await fs.promises.stat(file)
+    if (stat.size > maxBytes) return "oversized"
+    return looksBinary(await fs.promises.readFile(file)) ? "binary" : undefined
+  }
+  catch
+  {
+    return "unreadable"
   }
 }

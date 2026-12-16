@@ -55,12 +55,38 @@ const OBSERVABLE_TYPES = new Set<ServerEventName>([
   "moriarty-notification"
 ])
 
+/**
+ * Protocol event names a recording may carry from before the identity migration.
+ * Migration §4 renamed every `twinny-*` webview channel to its `moriarty-*`
+ * counterpart, so a recording made under the previous identity still holds the
+ * old names. They are read as their current counterparts instead of rejected,
+ * and the retained record itself is never rewritten.
+ */
+const LEGACY_OBSERVABLE_EVENT_NAMES: ReadonlyArray<readonly [string, ServerEventName]> = [
+  ["twinny-add-message", "moriarty-add-message"],
+  ["twinny-on-completion", "moriarty-on-completion"],
+  ["twinny-on-loading", "moriarty-on-loading"],
+  ["twinny-inference-progress", "moriarty-inference-progress"],
+  ["twinny-on-reasoning", "moriarty-on-reasoning"],
+  ["twinny-stop-generation", "moriarty-stop-generation"],
+  ["twinny-tool-steps", "moriarty-tool-steps"],
+  ["twinny-reply-steps", "moriarty-reply-steps"],
+  ["twinny.todo.changed", "moriarty.todo.changed"],
+  ["twinny-notification", "moriarty-notification"]
+]
+
+/** The channel name for a recorded event name, whether current or legacy. */
+export const normalizeObservationEventName = (name: string): ServerEventName | undefined =>
+{
+  if (OBSERVABLE_TYPES.has(name as ServerEventName)) return name as ServerEventName
+  return LEGACY_OBSERVABLE_EVENT_NAMES.find(([recorded]) => recorded === name)?.[1]
+}
+
 const CREDENTIAL_FIELD =
   /^(?:api[_-]?key|apikey|authorization|auth[_-]?token|access[_-]?token|bearer|client[_-]?secret|credential(?:s)?|password|passwd|private[_-]?key|secret|token)$/i
 
 export const UI_LAB_RECORDING_FORMAT = "moriarty-agent-bench-recording"
 export const UI_LAB_RECORDING_FORMAT_VERSION = 1
-export const UI_LAB_RECORDING_MAX_BYTES = 25 * 1024 * 1024
 export const UI_LAB_RECORDING_MAX_EVENTS = 2000
 
 export class UiLabRecordingValidationError extends Error 
@@ -68,11 +94,6 @@ export class UiLabRecordingValidationError extends Error
 
 export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPackage => 
 {
-  const json = JSON.stringify(value)
-  if (!json || Buffer.byteLength(json, "utf8") > UI_LAB_RECORDING_MAX_BYTES) 
-{
-    throw new UiLabRecordingValidationError("Recording is too large.")
-  }
   if (!value || typeof value !== "object") throw new UiLabRecordingValidationError("Recording must be a JSON object.")
   const pkg = value as Record<string, unknown>
   if (pkg.format !== UI_LAB_RECORDING_FORMAT) throw new UiLabRecordingValidationError("Unsupported recording format.")
@@ -96,7 +117,7 @@ export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPac
       typeof event.recordedAt !== "number" ||
       !Number.isFinite(event.recordedAt) ||
       typeof event.type !== "string" ||
-      !isUiLabObservableType(event.type as ServerEventName) ||
+      !normalizeObservationEventName(String(event.type)) ||
       !["recorded", "reconstructed"].includes(String(event.fidelity)) ||
       !["recorded", "unavailable"].includes(String(event.timingFidelity)) ||
       !["event", "delta", "checkpoint"].includes(String(event.recordingKind))
@@ -110,7 +131,7 @@ export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPac
       id: event.id,
       sequence: event.sequence,
       recordedAt: event.recordedAt,
-      type: event.type,
+      type: normalizeObservationEventName(String(event.type)) as ServerEventName,
       data: redactLiveObservationPayload(event.data),
       fidelity: event.fidelity as UiLabReplayEvent["fidelity"],
       timingFidelity: event.timingFidelity as UiLabReplayEvent["timingFidelity"],
@@ -187,7 +208,7 @@ export const validateUiLabRecordingPackage = (value: unknown): UiLabRecordingPac
 }
 
 export const isUiLabObservableType = (type: ServerEventName): boolean =>
-  OBSERVABLE_TYPES.has(type)
+  OBSERVABLE_TYPES.has(type) || normalizeObservationEventName(type) !== undefined
 
 export const redactLiveObservationPayload = (value: unknown): unknown => 
 {
@@ -205,6 +226,14 @@ export const redactLiveObservationPayload = (value: unknown): unknown =>
     return result
   }
   return value
+}
+
+/** What a streaming event's payload states its content to be, when it states it. */
+const streamSemanticsOf = (data: unknown): "delta" | "snapshot" | undefined => 
+{
+  if (!data || typeof data !== "object") return undefined
+  const semantics = (data as Record<string, unknown>).streamSemantics
+  return semantics === "delta" || semantics === "snapshot" ? semantics : undefined
 }
 
 export class LiveObservationHub 
@@ -301,7 +330,10 @@ export class LiveObservationHub
   }
 
   public exportRecording(): UiLabRecordingPackage 
-{
+  {
+    // A recording export exists to preserve evidence, so it emits every retained
+    // event unmodified and unbounded: no byte limit stands between what was recorded
+    // and what the operator can inspect. The importer accepts it as it arrives.
     const events = this._replayEvents.map((event) => ({
       ...event,
       data: redactLiveObservationPayload(event.data),
@@ -387,7 +419,10 @@ export class LiveObservationHub
     const operationId = this.operationIdOf(data)
     const logicalKey = this.logicalKey(type, data, operationId)
     const previousFull = this._lastFullReplayData.get(logicalKey)
-    if (previousFull && JSON.stringify(previousFull) === JSON.stringify(data)) return
+    const semantics = streamSemanticsOf(data)
+    // An identical event says nothing new — except a stated delta, where the
+    // model may legitimately produce the same fragment twice.
+    if (semantics !== "delta" && previousFull && JSON.stringify(previousFull) === JSON.stringify(data)) return
 
     const previous = [...this._replayEvents].reverse().find((event) => 
 {
@@ -402,10 +437,24 @@ export class LiveObservationHub
     let textChange: UiLabReplayEvent["textChange"]
     let patch: UiLabReplayEvent["patch"]
 
-    if (previous && previousFull && previousFull !== data) 
-{
+    // An event that states its semantics is recorded as it states: a delta is
+    // recorded as the delta it is, a snapshot anchors reconstruction exactly.
+    // Only events from before the contract are differenced, never guessed.
+    if (semantics === "delta") 
+    {
+      recordingKind = "delta"
+      baseSequence = previous?.sequence
+      replayData = data
+    } 
+    else if (semantics === "snapshot") 
+    {
+      recordingKind = "checkpoint"
+      replayData = data
+    } 
+    else if (previous && previousFull && previousFull !== data) 
+    {
       for (const field of ["text", "content"]) 
-{
+      {
         const change = this.textChange(previousFull, data, field)
         if (!change) continue
         const before = (previousFull as Record<string, unknown>)[field] as string
@@ -419,23 +468,23 @@ export class LiveObservationHub
           typeof after === "string" &&
           !after.startsWith(before)
         if (replacement) 
-{
+        {
           replayData = data
           recordingKind = "delta"
           replacement = true
         }
       }
       if (!textChange && previousFull && typeof previousFull === "object" && data && typeof data === "object") 
-{
+      {
         const before = previousFull as Record<string, unknown>
         const after = data as Record<string, unknown>
         const changed: Record<string, unknown> = {}
         for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) 
-{
+        {
           if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) changed[key] = after[key]
         }
         if (Object.keys(changed).length) 
-{
+        {
           patch = changed
           replayData = changed
           recordingKind = "delta"
@@ -444,8 +493,10 @@ export class LiveObservationHub
       }
     }
 
-    if (sequence % this._checkpointEvery === 0) 
-{
+    // A stated delta keeps its kind at every position: a periodic checkpoint
+    // would otherwise anchor the reconstruction on a fragment.
+    if (sequence % this._checkpointEvery === 0 && semantics !== "delta") 
+    {
       replayData = data
       recordingKind = "checkpoint"
       baseSequence = undefined
@@ -534,17 +585,28 @@ export class LiveObservationHub
     const previousValue = previous as Record<string, unknown>
     const nextValue = data as Record<string, unknown>
     const complete = { ...nextValue }
+    const semantics = streamSemanticsOf(data)
     for (const field of ["text", "content"]) 
-{
+    {
       const previousText = previousValue[field]
       const nextText = nextValue[field]
       if (typeof previousText !== "string" || typeof nextText !== "string") continue
-      if (nextText.startsWith(previousText)) 
-{
+      // A stated delta is appended as it is; a stated snapshot replaces. The
+      // text itself never decides what it means.
+      if (semantics === "delta") 
+      {
+        complete[field] = `${previousText}${nextText}`
+      } 
+      else if (semantics === "snapshot") 
+      {
         complete[field] = nextText
-      }
- else if (type === "moriarty-on-reasoning") 
-{
+      } 
+      else if (nextText.startsWith(previousText)) 
+      {
+        complete[field] = nextText
+      } 
+      else if (type === "moriarty-on-reasoning") 
+      {
         complete[field] = `${previousText}${nextText}`
       }
     }
@@ -792,7 +854,7 @@ export class LiveObservationHub
       existing.observedAt = recordedAt
       existing.sequence = unfilteredSequence
       const textChange = ["text", "content"].map((field) => this.textChange(existing.data, completePayload, field)).find((change) => !!change)
-      const replacement = !!textChange && (() => 
+      const replacement = streamSemanticsOf(presentationData) !== "delta" && !!textChange && (() => 
 {
         const before = existing.data as Record<string, unknown>
         const after = completePayload as Record<string, unknown>

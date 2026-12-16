@@ -440,15 +440,13 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
       const parsed = readOnlyGitArgs(line)
       if (typeof parsed === "string") throw new ToolInputError(`${parsed}.`)
       const at = await service.prefix(view.root)
-      // What .gitignore keeps from read_file, git does not hand over either.
-      const named = gitNamedPaths(parsed).find((p) => (p.inRepo ? service.hiddenIn(p.path, at) : service.hiddenHere(p.path)))
-      if (named) throw new ToolInputError(`${named.path} is outside the workspace or ignored by .gitignore and cannot be read.`)
+      // Gitignore affects broad output and discovery; an explicitly named path is checked only by filesystem authorization.
       const refusal = await service.refuseBareArguments(parsed, context?.signal)
       if (refusal) throw new ToolInputError(refusal)
       const { output: stdout, exitCode } = await service.runGit(view.root, parsed, context?.signal)
       // ls-files names what git tracks, ignored or not; the hidden ones are left out.
       const listed = parsed[0] === "ls-files" ? withoutHiddenLines(stdout, service.hiddenHere) : { text: stdout, dropped: 0 }
-      const diffs = withoutHiddenDiffs(listed.text, (file) => service.hiddenIn(file, at))
+      const diffs = withoutHiddenDiffs(listed.text, (file) => service.hiddenHere(file) || service.hiddenIn(file, at))
       const text = diffs.text
       const dropped = diffs.dropped + listed.dropped
       const shown =
@@ -520,7 +518,7 @@ const symbolAt = async (view: WorkspaceView, file: string | undefined, symbol: s
   if (!file) throw new ToolInputError("A path is needed.")
   const wanted = symbol?.trim()
   if (!wanted) throw new ToolInputError("A symbol name is needed.")
-  const absolute = view.resolve(file, "file")
+  const absolute = view.resolveExplicit(file, "file")
   const text = await view.text(absolute)
   if (text === undefined) throw new ToolInputError(`${view.relative(absolute)} is binary or too large.`)
   const at = locateSymbol(text.replace(/\r\n/g, "\n"), wanted, line && line > 0 ? line : undefined)
@@ -539,7 +537,7 @@ export const diagnostics = (view: WorkspaceView, editor: EditorSink): Tool => ({
 {
       const a = argumentReader("diagnostics", raw)
       const file = a.text("path")
-    const absolute = file ? view.resolve(file, "file") : undefined
+    const absolute = file ? view.resolveExplicit(file, "file") : undefined
     const found = (await editor.diagnostics(absolute)).filter(
       (d) => d.severity !== "info" && view.visible(d.file)
     )
@@ -686,7 +684,7 @@ export const deleteFile = (view: WorkspaceView, ops: FileOpsSink): Tool => ({
     const a = argumentReader("delete_file", raw)
     const file = a.text("path")
     if (!file) throw new ToolInputError("delete_file needs a path.")
-    const absolute = view.resolve(file, "file")
+    const absolute = view.resolveExplicit(file, "file")
     const rel = view.relative(absolute)
     const outcome = await ops.remove(absolute, context?.write)
     view.forgetFiles()
@@ -707,7 +705,7 @@ export const moveFile = (view: WorkspaceView, ops: FileOpsSink): Tool => ({
     const from = a.text("from")
     const to = a.text("to")
     if (!from || !to) throw new ToolInputError("move_file needs from and to.")
-    const source = view.resolve(from, "file")
+    const source = view.resolveExplicit(from, "file")
     const target = view.resolveNew(to)
     const outcome = await ops.move(source, target, context?.write)
     view.forgetFiles()

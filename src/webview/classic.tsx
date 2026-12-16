@@ -42,6 +42,9 @@ export const ClassicChat = ({ fullScreen, active = true, onFallback }: ClassicCh
   const replyText = () => String(completionRef.current?.content ?? "")
   const reasoningRounds = useReasoningRounds(replyText)
   const toolSteps = useToolSteps(replyText)
+  // The live reply body, accumulated from what the host states: deltas append,
+  // snapshots replace. The event's stated semantics decide, never a guess.
+  const liveBodyRef = useRef<{ operationId?: string; content: string }>({ content: "" })
 
   useEffect(() => {
     if (!conversationLoaded) return
@@ -61,12 +64,24 @@ export const ClassicChat = ({ fullScreen, active = true, onFallback }: ClassicCh
       toolSteps.take()
       reasoningRounds.take(incoming.meta?.stopped !== true)
     }
+    liveBodyRef.current = { content: "" }
     setCompletion(null)
   })
 
-  useServerEvent(EVENT_NAME.moriartyOnCompletion, (incoming: ChatCompletionMessage | null) => {
-    completionRef.current = incoming
-    setCompletion(incoming)
+  useServerEvent(EVENT_NAME.moriartyOnCompletion, (incoming) => {
+    // The event states what its content is: deltas append to the body in
+    // progress, snapshots replace it. Nothing is inferred here.
+    const visible = typeof incoming?.content === "string" ? incoming.content : ""
+    const body = liveBodyRef.current
+    if (incoming?.streamSemantics === "delta" && incoming?.operationId === body.operationId) {
+      body.content += visible
+    } else {
+      body.content = visible
+      body.operationId = incoming?.operationId
+    }
+    const accumulated: ChatCompletionMessage = { role: ASSISTANT, content: body.content, operationId: body.operationId }
+    completionRef.current = accumulated
+    setCompletion(accumulated)
   })
 
   useServerEvent(EVENT_NAME.moriartyOnLoading, () => setLoading(true))
@@ -79,6 +94,7 @@ export const ClassicChat = ({ fullScreen, active = true, onFallback }: ClassicCh
   })
   useServerEvent(EVENT_NAME.moriartyNewConversation, () => {
     setMessages([])
+    liveBodyRef.current = { content: "" }
     setCompletion(null)
     setDraft("")
     setLoading(false)

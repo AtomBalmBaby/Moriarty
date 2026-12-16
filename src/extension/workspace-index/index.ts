@@ -10,7 +10,7 @@ import { currentProjectTodoStorage } from "../todos/project-storage"
 import { toPosixPath } from "../todos/source-roots"
 import { type Database, SqliteFile, type SqliteLocation } from "../todos/sqlite"
 import { ContentHashAlgorithm, fingerprintContent } from "../tools/fingerprint"
-import type { IndexChange, IndexRefreshOutcome } from "../tools/workspace"
+import type { GrepRow, GrepRows, IndexChange, IndexRefreshOutcome } from "../tools/workspace"
 
 import { eachRow, get, rows, run, type SqlValue, transaction } from "./sql"
 
@@ -1326,6 +1326,65 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
     }
     this.throwIfSignalAborted(signal)
     return { results: hits, total }
+  }
+
+  /**
+   * What this index already holds for a search scope, so a native grep over a
+   * directory or the workspace need not read every file from disk. It reuses the
+   * rows this index already keeps: no second index, no second walk, and no matching
+   * of its own, so grep keeps its exact literal and expression semantics.
+   *
+   * `complete` is claimed only when this index's own coverage says every eligible
+   * record is current, so a scope the index may not hold in full is never claimed
+   * as complete; the caller then searches the filesystem instead.
+   */
+  async grepRows(scope: { kind: "workspace" | "directory"; absolute: string }, signal?: AbortSignal): Promise<GrepRows>
+  {
+    const held = new Map<string, GrepRow>()
+    if (this.disposed) return { complete: false, reason: "the workspace index has been disposed", rows: held }
+    const config = vscode.workspace.getConfiguration("moriarty")
+    if (!config.get<boolean>("indexing.enabled", true)) return { complete: false, reason: "workspace indexing is disabled", rows: held }
+    if (!this.projectAvailable()) return { complete: false, reason: "there is no project database", rows: held }
+    await this.initialize()
+    this.throwIfSignalAborted(signal)
+    const database = this.database!
+    const folderUris = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.toString())
+    if (!folderUris.length) return { complete: false, reason: "no active project workspace is available", rows: held }
+    const documents = await rows<DocRow>(
+      database,
+      `SELECT uri,workspace_uri,size,mtime_ms,text,skip_reason FROM documents WHERE workspace_uri IN (${folderUris.map(() => "?").join(",")})`,
+      folderUris
+    )
+    const coverage = await this.coverage([])
+    const target = scope.kind === "directory" ? scope.absolute : undefined
+    for (const document of documents)
+    {
+      this.throwIfSignalAborted(signal)
+      let uri: vscode.Uri
+      try
+      {
+        uri = vscode.Uri.parse(document.uri)
+      }
+      catch
+      {
+        // A malformed historical URI cannot contribute to a search.
+        continue
+      }
+      const absolute = uri.fsPath
+      if (target && absolute !== target && !absolute.startsWith(target + path.sep)) continue
+      held.set(absolute, {
+        text: document.text || undefined,
+        size: document.size ?? undefined,
+        mtimeMs: document.mtime_ms ?? null,
+        dirty: this.dirtyUris.has(document.uri),
+        ...(document.skip_reason ? { skipReason: document.skip_reason } : {})
+      })
+    }
+    return {
+      complete: coverage.complete,
+      ...(coverage.reason ? { reason: coverage.reason } : {}),
+      rows: held
+    }
   }
 
   async openHit(hit: WorkspaceSearchHit): Promise<void> 

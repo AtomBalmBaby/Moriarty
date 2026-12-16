@@ -231,10 +231,36 @@ export const startInferenceAttempt = (
   }
 }
 
+/** Who stopped an inference request, and why. An internally initiated stop keeps its own name. */
+export type CancellationInitiator = "user" | "host" | "agent-harness" | "unspecified"
+
+/**
+ * What ended an aborted request. The abort reason carries it: a repetition is
+ * the harness's own interruption, a tool call ends the stream on purpose, and a
+ * timeout is the transport's. Anything else keeps the initiator it was given,
+ * and only a reason with no attribution at all reports as unspecified.
+ */
+export const cancellationAttribution = (
+  reason: unknown,
+  initiator?: "user" | "host"
+): { initiator: CancellationInitiator; reason: string } =>
+{
+  const message = reason instanceof Error ? reason.message : typeof reason === "string" ? reason : ""
+  const name = reason instanceof Error ? reason.name : ""
+  if (name === "RepetitionDetected" || /repetition/i.test(message)) return { initiator: "agent-harness", reason: "repetition-detected" }
+  if (name === "GenerationStopped" || /Moriarty tool call detected/i.test(message)) return { initiator: "agent-harness", reason: "tool-call-detected" }
+  if (name === "TimeoutError" || /timed? ?out/i.test(message)) return { initiator: "host", reason: "timeout" }
+  if (/Moriarty host cancellation/i.test(message)) return { initiator: initiator ?? "host", reason: "cancelled" }
+  if (/Moriarty user stop/i.test(message)) return { initiator: initiator ?? "user", reason: "cancelled" }
+  if (initiator) return { initiator, reason: "cancelled" }
+  return { initiator: "unspecified", reason: name || "abort-signal" }
+}
+
 export const cancelInferenceOperation = (
   trace: InferenceTraceContext,
-  initiator: "user" | "host" | "unspecified" = trace.cancellationInitiator ??
+  initiator: CancellationInitiator = trace.cancellationInitiator ??
     "unspecified",
+
   reason = "abort-signal"
 ) => 
 {
@@ -301,35 +327,22 @@ export const startInferenceRequest = (
   let terminal = false
   const onAbort = () =>
   {
-    const reason = signal?.reason instanceof Error ? signal.reason.message : ""
-    if (signal?.reason instanceof Error && signal.reason.name === "RepetitionDetected")
+    const attribution = cancellationAttribution(signal?.reason, trace.cancellationInitiator)
+    // A stream the harness stopped on purpose is not an operation cancellation.
+    if (attribution.reason === "repetition-detected" || attribution.reason === "tool-call-detected") 
     {
       inferenceEvent("request.stream_stopped", {
         operation_id: trace.operationId,
         request_id: trace.requestId,
-        reason: "repetition-detected",
-        active_requests: activeInferenceRequestSnapshot(trace.operationId)
-      })
-      return
-    }
-    if (reason === "Moriarty tool call detected")
-    {
-      inferenceEvent("request.stream_stopped", {
-        operation_id: trace.operationId,
-        request_id: trace.requestId,
-        reason: "tool-call-detected",
+        reason: attribution.reason,
+        initiator: attribution.initiator,
         active_requests: activeInferenceRequestSnapshot(trace.operationId)
       })
       return
     }
     cancelInferenceOperation(
       trace,
-      trace.cancellationInitiator ??
-        (reason.includes("Moriarty host cancellation")
-          ? "host"
-          : reason.includes("Moriarty user stop")
-            ? "user"
-            : "unspecified"),
+      attribution.initiator,
       signal?.reason instanceof Error ? signal.reason.name : "abort-signal"
     )
   }

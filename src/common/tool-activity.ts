@@ -111,7 +111,7 @@ const parseHierarchicalArgs = (body: string): Record<string, unknown> =>
       }
     }
     const extracted: Record<string, unknown> = {}
-    for (const match of trimmed.matchAll(/(?:^|[,\s])([A-Za-z_$][\w$]*)\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|-?\d+(?:\.\d+)?|true|false|null)/g))
+    for (const match of trimmed.matchAll(/(?:^|[,\s])([A-Za-z_$][\w$]*)\s*[:=]\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|-?\d+(?:\.\d+)?|true|false|null)/g))
     {
       try
       {

@@ -58,6 +58,8 @@
     "onView:moriarty.canvas.primary",
     "onView:moriarty.canvas.secondary",
     "onView:moriarty.canvas.panel",
+    "onView:moriarty.agentBench",
+    "onCommand:moriarty.agentBench.status",
     "onCommand:moriarty.canvas.primary",
     "onCommand:moriarty.canvas.secondary",
     "onCommand:moriarty.canvas.editor",
@@ -365,6 +367,10 @@
         "shortTitle": "Open Moriarty UI Lab",
         "title": "Moriarty: Open UI Lab",
         "icon": "$(beaker)"
+      },
+      {
+        "command": "moriarty.agentBench.status",
+        "title": "Moriarty: Report Agent Bench Initialization"
       },
       {
         "command": "moriarty.exportConversation",
@@ -882,14 +888,14 @@
           "type": "integer",
           "minimum": 2,
           "maximum": 4096,
-          "default": 8,
+          "default": 128,
           "markdownDescription": "Identical consecutive units before a continuation is called pathological."
         },
         "moriarty.repetition.minCodeLikeRepeatedUnits": {
           "type": "integer",
           "minimum": 2,
           "maximum": 4096,
-          "default": 24,
+          "default": 128,
           "markdownDescription": "The same for content that looks like source code, where structural repetition is ordinary."
         },
         "moriarty.repetition.minToolArgumentRepeatedUnits": {
@@ -903,7 +909,7 @@
           "type": "integer",
           "minimum": 2,
           "maximum": 4096,
-          "default": 12,
+          "default": 30,
           "markdownDescription": "Occurrences of the same word before reasoning or prose is called pathological."
         },
         "moriarty.repetition.minRepeatedChars": {
@@ -917,7 +923,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 16,
-          "default": 2,
+          "default": 4,
           "markdownDescription": "How many times the tool loop retries after stopping a pathological continuation before it reports and suspends."
         },
         "moriarty.repetition.fuzzyEnabled": {
@@ -963,7 +969,7 @@
           "type": "integer",
           "minimum": 2,
           "maximum": 4096,
-          "default": 3,
+          "default": 30,
           "markdownDescription": "Repeated discourse pivots required for the supporting discourse signal."
         },
         "moriarty.repetition.automaticRecoveryEnabled": {
@@ -1409,9 +1415,9 @@
         "moriarty.hierarchicalToolsEnabled": {
           "order": 19,
           "type": "boolean",
-          "default": false,
+          "default": true,
           "scope": "machine",
-          "markdownDescription": "Enable Moriarty's opt-in hierarchical tool language and registered Git implementation. Public tool identity remains git. Disabled by default; existing tools and the original Git implementation remain in use."
+          "markdownDescription": "Enable Moriarty's hierarchical tool language and registered Git implementation. Public tool identity remains git. Enabled by default."
         },
         "moriarty.bootstrap.enabled": {
           "order": 19,

@@ -16,6 +16,20 @@ export interface AgentBenchPlaybackMetrics {
   driftMs: number
 }
 
+/**
+ * What the Agent Bench surfaces have initialised, so a blank canvas can be told
+ * apart from a surface that never acquired its host.
+ */
+export interface AgentBenchInitializationStatus {
+  /** Surface names that hold a bench host, such as "panel" and "view". */
+  surfaces: string[]
+  hosts: number
+  panelOpen: boolean
+  retainedEvents: number
+  journalRevision: number
+  benchAvailable: boolean
+}
+
 export class UiFrameworkAgentBench {
   private readonly subscriptions = new Set<() => void>()
   private activeHostCount = 0
@@ -35,10 +49,15 @@ export class UiFrameworkAgentBench {
       if (!(error instanceof Error) || !/already mounted/.test(error.message)) throw error
     }
     let released = false
-    return () => {
+    return () => 
+    {
       if (released) return
       released = true
       this.activeHostCount = Math.max(0, this.activeHostCount - 1)
+      // A surface leaving must not unmount the widget another surface still
+      // reads: relocating the Bench from panel to view would otherwise drop the
+      // live view's widget and leave its canvas uninitialised.
+      if (this.activeHostCount > 0) return
       this.unsubscribeWidget()
       this.runtime.unmount(instanceId)
     }

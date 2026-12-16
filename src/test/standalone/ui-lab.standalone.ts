@@ -7,7 +7,13 @@ import { test } from "node:test"
 import { registerProviderCredential } from "../../common/secret-shield"
 import type { MoriartyProvider } from "../../common/types"
 import { type SecretShieldMode,shouldShield } from "../../extension/inference/shield"
-import { LiveObservationHub, redactLiveObservationPayload } from "../../extension/live-observation"
+import {
+  LiveObservationHub,
+  isUiLabObservableType,
+  normalizeObservationEventName,
+  redactLiveObservationPayload,
+  validateUiLabRecordingPackage
+} from "../../extension/live-observation"
 import type { ExtensionBridge } from "../../extension/messaging/bridge"
 import { redactEvidence } from "../../extension/todos/evidence"
 import { UI_LAB_REPLAY_LEGACY_KEY,UiLabReplayStore } from "../../extension/ui-lab-replay-store"
@@ -545,4 +551,122 @@ test("UI Lab persistence audit keeps replay data disk-backed and conversation pe
   assert.match(store, /replay\.jsonl/)
   assert.match(conversation, /conversations\.json/)
   assert.doesNotMatch(lab, /CONVERSATION_STORAGE_KEY.*uiLab|uiLab.*CONVERSATION_STORAGE_KEY/i)
+})
+
+test("every Agent Bench surface answers the recording channels, so export is never left unanswered", () =>
+{
+  const lab = fs.readFileSync(path.join(process.cwd(), "src/extension/webview/lab.ts"), "utf8")
+  const view = lab.slice(lab.indexOf("public resolveWebviewView"), lab.indexOf("private registerRecordingHandlers"))
+  const panel = lab.slice(lab.indexOf("public createOrShow"), lab.indexOf("public resolveWebviewView"))
+  const shared = lab.slice(lab.indexOf("private registerRecordingHandlers"))
+
+  assert.ok(view.includes("this.registerRecordingHandlers(bridge)"), "the Agent Bench view registers the recording channels")
+  assert.ok(panel.includes("this.registerRecordingHandlers(this._bridge)"), "the panel registers the same channels")
+  for (const channel of [
+    "moriartyUiLabExportRecording",
+    "moriartyUiLabCopyRecording",
+    "moriartyUiLabImportRecording",
+    "moriartyUiLabGetHistory",
+    "moriartyUiLabGetHistoryConversation",
+    "moriartyUiLabGetReplayFixtures",
+    "moriartyUiLabGetReplayFixture"
+  ])
+    assert.ok(shared.includes(`EVENT_NAME.${channel}`), `${channel} is registered on every surface`)
+  // One owner per channel: registering it twice would answer the same question twice.
+  for (const channel of ["moriartyUiLabExportRecording", "moriartyUiLabCopyRecording", "moriartyUiLabImportRecording"])
+    assert.equal((lab.match(new RegExp(`EVENT_NAME\\.${channel}`, "g")) ?? []).length, 1, `${channel} has one registration`)
+})
+
+test("a single large retained payload exports whole and survives serialization unchanged", () =>
+{
+  const hub = new LiveObservationHub(2000)
+  const payload = "x".repeat(6 * 1024 * 1024)
+  hub.publish("moriarty-on-reasoning", { operationId: "op-large", round: "r-1", text: payload } as never)
+  const packageValue = hub.exportRecording()
+  assert.equal(packageValue.events.length, 1)
+  assert.equal(packageValue.counts.events, 1)
+  const json = JSON.stringify(packageValue)
+  assert.ok(json.length > 6 * 1024 * 1024, "the whole retained payload is exported")
+  assert.equal(JSON.parse(json).events[0].data.text, payload, "the payload survives serialization unchanged")
+})
+
+test("a pre-migration recording with legacy channel names imports as current channels", () =>
+{
+  // Migration §4 renamed every twinny-* webview channel; a recording made under
+  // the previous identity still holds the old names and must stay readable.
+  const legacyEvent = (sequence: number, type: string, text: unknown) => ({
+    id: `replay-${sequence}`,
+    sequence,
+    recordedAt: sequence,
+    type,
+    data: { operationId: "op-legacy", round: `r-${sequence}`, text },
+    fidelity: "recorded",
+    timingFidelity: "recorded",
+    recordingKind: "event"
+  })
+  const packageWith = (events: Array<ReturnType<typeof legacyEvent>>) => ({
+    format: "moriarty-agent-bench-recording",
+    formatVersion: 1,
+    metadata: { id: "live-capture", title: "Live capture", source: "live", createdAt: 1, exportedAt: 2, timingFidelity: "recorded", rawPayloadFidelity: "recorded" },
+    retention: { limit: 2000, capturedEventCount: events.length, retainedEventCount: events.length, truncated: false, droppedEventCount: 0 },
+    counts: { events: events.length, deltas: 0, checkpoints: 0, byType: {} },
+    events
+  })
+
+  assert.equal(normalizeObservationEventName("twinny-on-reasoning"), "moriarty-on-reasoning")
+  assert.equal(normalizeObservationEventName("moriarty-tool-steps"), "moriarty-tool-steps")
+  assert.equal(isUiLabObservableType("twinny-tool-steps" as never), true, "a legacy channel is observable")
+  assert.equal(isUiLabObservableType("twinny-unknown" as never), false, "an unknown channel is not")
+
+  const hub = new LiveObservationHub(2000)
+  const result = hub.importRecordingPackage(packageWith([
+    legacyEvent(1, "twinny-on-reasoning", "thinking"),
+    legacyEvent(2, "twinny-on-reasoning", "thinking further"),
+    legacyEvent(3, "twinny-tool-steps", [{ id: "tool-1" }])
+  ]))
+  assert.equal(result.imported, true, result.error)
+  const fixture = hub.replayFixtureById(result.fixtureId!)
+  assert.deepEqual(
+    fixture?.events.map((event) => event.type),
+    ["moriarty-on-reasoning", "moriarty-on-reasoning", "moriarty-tool-steps"],
+    "legacy names were read as their current counterparts"
+  )
+  assert.equal(fixture?.events[0].data && typeof fixture.events[0].data === "object"
+    ? (fixture.events[0].data as { text?: string }).text
+    : undefined,
+    "thinking"
+  )
+  assert.equal(fixture?.events.length, 3, "no recorded event was dropped")
+
+  // A channel that is not a renamed counterpart is still rejected.
+  const unknown = hub.importRecordingPackage(packageWith([legacyEvent(1, "twinny-something-else", "x")]))
+  assert.equal(unknown.imported, false)
+  assert.match(unknown.error ?? "", /invalid event/i)
+})
+
+test("a recording export keeps every retained event, and the importer accepts it", () =>
+{
+  const hub = new LiveObservationHub(2000)
+  // Enough retained payload that the byte bound this package used to be measured
+  // against would have rejected it.
+  const text = "x".repeat(14 * 1024)
+  for (let index = 0; index < 2000; index++)
+    hub.publish("moriarty-on-reasoning", { operationId: "op-limit", round: `r-${index}`, text: `${text}${index}` } as never)
+
+  const packageValue = hub.exportRecording()
+  assert.equal(packageValue.events.length, 2000, "no retained event was dropped at export")
+  assert.equal(packageValue.counts.events, 2000)
+  assert.equal(packageValue.retention.truncated, false, "exporting itself drops nothing")
+  assert.equal(packageValue.retention.droppedEventCount, 0)
+  const compact = Buffer.byteLength(JSON.stringify(packageValue), "utf8")
+  assert.ok(compact > 25 * 1024 * 1024, `the export is ${compact} bytes, over the bound that used to exist`)
+
+  // The file form is pretty-printed, so it is larger still; the importer reads the
+  // parsed package, not the whitespace on disk.
+  const pretty = JSON.stringify(packageValue, null, 2)
+  assert.ok(Buffer.byteLength(pretty, "utf8") > compact, "the file form carries whitespace")
+  const other = new LiveObservationHub(2000)
+  const imported = other.importRecordingPackage(JSON.parse(pretty))
+  assert.equal(imported.imported, true, imported.error)
+  assert.equal(other.replayFixtureById(imported.fixtureId!)?.events.length, 2000, "the whole recording round-trips")
 })

@@ -1,7 +1,16 @@
 export {
+  type EncodedRegion,
+  type EncodedRegionKind,
+  IncrementalEncodedContentScanner,
+  MIN_BASE64_RUN_CHARS,
+  type StreamScan,
+  type StreamSegment
+} from "./encoded-content"
+export {
   collectMessages,
+  type ErrorSource,
   InferenceError,
-  type InferenceErrorKind, type ErrorSource,
+  type InferenceErrorKind,
   isAbortError,
   isCancelled,
   isInferenceError,
@@ -37,15 +46,20 @@ export {
 } from "./registry"
 export {
   DEFAULT_REPETITION_CONFIG,
+  describeRecovery,
   IncrementalRepetitionDetector,
   type RepetitionChannel,
   type RepetitionConfig,
-  repetitionConfigFrom, repetitionDiagnostic,
+  repetitionConfigFrom,
+  repetitionDiagnostic,
   RepetitionDetected,
   RepetitionRecoverySuspended,
-  type RepetitionDetection, type RepetitionDiagnostic, type RepetitionDiagnosticId,
+  type RepetitionDetection,
+  type RepetitionDiagnostic,
+  type RepetitionDiagnosticId,
   type RepetitionQuarantine,
-  type RepetitionReport,
+  type RepetitionRecoveryPhase,
+  type RepetitionReport
 } from "./repetition"
 export { leavesMachine, type SecretShieldMode, shieldClient, shouldShield } from "./shield"
 export type { ChatReply } from "./stream"
@@ -58,6 +72,7 @@ export type {
 export {
   activeInferenceRequestSnapshot,
   cancelInferenceOperation,
+  cancellationAttribution,
   createInferenceAttemptId,
   createInferenceTrace,
   defaultInferenceEventLevel,

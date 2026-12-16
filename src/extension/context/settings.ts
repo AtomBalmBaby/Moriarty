@@ -75,6 +75,10 @@ export const validateProjectorSettings = (settings: ProjectorSettings): string[]
       problems.push(`moriarty.${PROJECTOR_SETTING_KEYS.targetPercent} is ${target}, outside the ${TARGET_RANGE.min}-${TARGET_RANGE.max} range, so no target is planned`)
     }
   }
+  // The room a forced compaction reclaims to is the caller's figure, not a setting, but a value it handed
+  // over must still be a count of tokens rather than something the phases cannot stop at.
+  if (settings.forcedTargetTokens !== undefined && (!Number.isInteger(settings.forcedTargetTokens) || settings.forcedTargetTokens < 0))
+    problems.push("a forced reclamation target must be a whole number of tokens, 0 or more")
   return problems
 }
 /** The settings as the host's reader gives them, with whatever this reader could not accept. */

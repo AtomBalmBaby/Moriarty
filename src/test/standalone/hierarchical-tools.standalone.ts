@@ -248,7 +248,7 @@ test("hierarchical addresses resolve approved Bash resource forms and Git merge 
     authorization: () => ({} as never)
   })
   const nested = registry.parseChain('bash(sessionId).executions(executionId).output.grep({"regex":"error","limit":100})')
-  assert.ok(nested)
+  assert.ok(nested && !("ok" in nested))
   assert.strictEqual(nested!.invocations[0].namespace, "bash")
   assert.strictEqual(nested!.invocations[0].method, "grep")
   assert.deepStrictEqual(nested!.invocations[0].arguments, {
@@ -258,7 +258,7 @@ test("hierarchical addresses resolve approved Bash resource forms and Git merge 
     executionId: "executionId"
   })
   const directExecution = registry.parseChain('bash.execution(executionId).output.grep({"literal":"needle","limit":100})')
-  assert.ok(directExecution)
+  assert.ok(directExecution && !("ok" in directExecution))
   assert.strictEqual(directExecution!.invocations[0].selectors?.executionId, "executionId")
   assert.strictEqual(directExecution!.invocations[0].arguments.literal, "needle")
   for (const expression of ["git.merge.continue()", "git.merge.abort()", "git.merge.status()"]) {
@@ -297,7 +297,7 @@ test("hierarchical availability is read from the root configuration; the extensi
   const declared = manifest.contributes.configuration.properties[HIERARCHICAL_TOOLS_SETTING]
   assert.ok(declared, "package.json declares the setting under the key the code reads")
   assert.strictEqual(declared.type, "boolean")
-  assert.strictEqual(declared.default, false, "hierarchical tools are off by default")
+  assert.strictEqual(declared.default, true, "hierarchical tools are on by default")
 })
 
 test("Git V2 accepts structured JSON arrays and rejects unauthorized subcommands", async () => {
@@ -477,7 +477,7 @@ test("the delivered provider contract advertises hierarchical git when the setti
 
   // What the tool loop does before a provider sees the tool (its constructor).
   const delivered = { ...tool, ...toolInstructionCatalog.applyToTool(tool) }
-  assert.match(delivered.description, /hierarchical expressions/, "the hierarchical description survives instruction application")
+  assert.match(delivered.description, /hierarchical dotted invocations/, "the hierarchical description survives instruction application")
   assert.match(delivered.guidance ?? "", /git\.man\(\)/, "the hierarchical guidance survives instruction application")
   const definition = toolDefinition(delivered)
   assert.ok(!JSON.stringify(definition).includes("Run useful repository-inspection commands"), "the legacy description is not delivered")
@@ -543,12 +543,12 @@ test("the tool loop delivers the hierarchical git contract in the provider reque
   }
 
   const enabled = await deliveredGit(true)
-  assert.match(enabled.description, /hierarchical expressions/, "the loop delivers the hierarchical description to the provider")
+  assert.match(enabled.description, /hierarchical dotted invocations/, "the loop delivers the hierarchical description to the provider")
   assert.ok(!enabled.description.includes("Run useful repository-inspection commands"), "the legacy description does not reach the provider while enabled")
 
   const disabled = await deliveredGit(false)
   assert.match(disabled.description, /Run useful repository-inspection commands/, "the loop delivers the legacy description while disabled")
-  assert.ok(!disabled.description.includes("hierarchical expressions"), "the hierarchical description does not reach the provider while disabled")
+  assert.ok(!disabled.description.includes("hierarchical dotted invocations"), "the hierarchical description does not reach the provider while disabled")
 })
 
 test("the resolved setting value selects the hierarchical Git implementation", () => {
@@ -575,7 +575,7 @@ test("the resolved setting value selects the hierarchical Git implementation", (
   }
 
   const on = delivered(true)
-  assert.match(on.description, /hierarchical expressions/, "the resolved setting selects the hierarchical implementation")
+  assert.match(on.description, /hierarchical dotted invocations/, "the resolved setting selects the hierarchical implementation")
   assert.strictEqual(on.ownContract, true, "the selected tool is the one carrying its own contract")
   assert.ok(on.expression, "the hierarchical parameter set is delivered when the setting is on")
 

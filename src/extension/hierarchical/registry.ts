@@ -15,6 +15,12 @@ export interface MoriartyParameterContract {
   optional?: boolean
   type?: MoriartyParameterType
   shorthandIndex?: number
+  /** Explicitly registered as accepting a positional argument at this parameter's registered position. */
+  positional?: boolean
+  /** Explicitly registered to absorb multiple positional arguments into its typed collection. */
+  variadic?: boolean
+  /** The registered default, applied when the model omits the parameter and discoverable through man(). */
+  default?: unknown
   schema?: Record<string, unknown>
 }
 
@@ -71,6 +77,13 @@ export interface MoriartyInvocation {
 export interface MoriartyInvocationChain {
   invocations: MoriartyInvocation[]
   composition: Array<{ method: "query" | "grep" | "man"; arguments: Record<string, unknown> }>
+}
+
+/** A parse refusal: the grammar read the invocation and refused it with an actionable cause, so the
+ *  concise recovery names the fault instead of reporting an unreadable invocation. */
+export interface MoriartyInvocationParseFailure {
+  ok: false
+  error: { code: string; message: string; recovery: string; retryable: boolean }
 }
 
 export interface MoriartyQueryResult<T = unknown> {
@@ -266,10 +279,10 @@ export class MoriartyHierarchyRegistry {
         result: {
           address: "root",
           conventions: {
-            syntax: "namespace.resource(selector).method(arguments)",
-            arguments: "Native JSON values",
+            syntax: "namespace.method(value, name=value): positional values in registered order, named assignments, quoted text preserved exactly",
+            arguments: "The shortest unambiguous invocation; optional quoting is supported for unambiguous identifiers, execution identities, branches, refs and paths",
             discovery: "Use man() for scoped instructions",
-            grep: "Use regex or literal with resource-addressed grep",
+            grep: "Use regex= for a regular expression; an unnamed search argument is literal"
           },
           namespaces
         }
@@ -305,7 +318,10 @@ export class MoriartyHierarchyRegistry {
             parameters: method.parameters.map((parameter) => ({
               name: parameter.name,
               type: parameter.type,
-              required: parameter.optional !== true
+              required: parameter.optional !== true,
+              ...(parameter.positional === true || parameter.shorthandIndex === 0 ? { positional: true } : {}),
+              ...(parameter.variadic === true ? { variadic: true } : {}),
+              ...(parameter.default !== undefined ? { default: parameter.default } : {})
             })),
             returns: this.resultContracts.get(method.resultType)?.fields ?? []
           })),
@@ -335,7 +351,10 @@ export class MoriartyHierarchyRegistry {
               .map((parameter) => ({
                 name: parameter.name,
                 type: parameter.type,
-                required: parameter.optional !== true
+                required: parameter.optional !== true,
+                ...(parameter.positional === true || parameter.shorthandIndex === 0 ? { positional: true } : {}),
+                ...(parameter.variadic === true ? { variadic: true } : {}),
+                ...(parameter.default !== undefined ? { default: parameter.default } : {})
               })),
             returns: this.resultContracts.get(resourceMethod.resultType)?.fields ?? [],
             usage: resourceMethod.manual
@@ -354,7 +373,10 @@ export class MoriartyHierarchyRegistry {
         parameters: method.parameters.map((parameter) => ({
           name: parameter.name,
           type: parameter.type,
-          required: parameter.optional !== true
+          required: parameter.optional !== true,
+          ...(parameter.positional === true || parameter.shorthandIndex === 0 ? { positional: true } : {}),
+          ...(parameter.variadic === true ? { variadic: true } : {}),
+          ...(parameter.default !== undefined ? { default: parameter.default } : {})
         })),
         returns: this.resultContracts.get(method.resultType)?.fields ?? [],
         usage: method.manual
@@ -455,28 +477,159 @@ export class MoriartyHierarchyRegistry {
     return normalized
   }
 
-  private parseBody(body: string, namespace: string, method: string, methodContract?: MoriartyMethodContract): Record<string, unknown> | undefined {
-    const trimmed = body.trim()
-    if (!trimmed) return {}
-    const normalized = this.normalizeArguments(trimmed)
-    try {
-      if (normalized.startsWith("{")) {
-        const parsed = JSON.parse(normalized)
-        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined
+  /** The bare-value character set for unquoted identifiers, execution identities, branch names, refs,
+   *  revisions, paths and resource identities. Commas, whitespace, braces, brackets, parentheses and
+   *  `=` are never bare; a value holding them is quoted so its content is preserved exactly. */
+  private static readonly BARE_VALUE = /^[A-Za-z0-9_$./+@:%~#^-]+$/
+
+  /** Splits an argument body on top-level commas. Quoted strings, braces, brackets and parentheses
+   *  protect their contents, so a comma inside a command, path or pattern stays part of one argument. */
+  private static splitArguments(body: string): string[] {
+    const parts: string[] = []
+    let current = ""
+    let depth = 0
+    let quote = ""
+    for (let index = 0; index < body.length; index++) {
+      const char = body[index]
+      if (quote) {
+        current += char
+        if (char === "\\") { index++; if (index < body.length) current += body[index] }
+        else if (char === quote) quote = ""
+        continue
       }
-      const primitive = JSON.parse(normalized) as unknown
-      const contract = methodContract ?? this.namespaces.get(namespace)?.methods.find((entry) => entry.name === method)
-      const shorthand = contract?.parameters.find((entry) => entry.shorthandIndex === 0)
-      if (!shorthand) return { value: primitive }
-      return { [shorthand.name]: primitive }
-    } catch {
-      return undefined
+      if (char === "\"" || char === "'") { quote = char; current += char; continue }
+      if (char === "(" || char === "[" || char === "{") { depth++; current += char; continue }
+      if (char === ")" || char === "]" || char === "}") { depth = Math.max(0, depth - 1); current += char; continue }
+      if (char === "," && depth === 0) { parts.push(current); current = ""; continue }
+      current += char
     }
+    if (current.trim()) parts.push(current)
+    return parts.map((part) => part.trim()).filter((part) => part !== "")
+  }
+
+  /** Reads one argument token as a value: quoted text, integers, booleans, bare identifiers, and the
+   *  accepted JSON array and object spellings. Quoted content keeps its intended characters exactly,
+   *  including whitespace, punctuation and escapes. */
+  private parseArgumentValue(token: string): { value: unknown } | { error: string } {
+    const trimmed = token.trim()
+    if (!trimmed) return { error: "an argument is empty" }
+    if (trimmed === "true") return { value: true }
+    if (trimmed === "false") return { value: false }
+    if (/^[+-]?\d+$/.test(trimmed)) return { value: Number(trimmed) }
+    if (trimmed.startsWith("\"") || trimmed.startsWith("'")) {
+      const end = MoriartyHierarchyRegistry.closingQuote(trimmed, 0)
+      if (end !== trimmed.length - 1) return { error: `the string ${trimmed} is never closed` }
+      if (trimmed.startsWith("\"")) {
+        try { return { value: JSON.parse(trimmed) } }
+        catch { return { error: `the quoted string ${trimmed} is not valid JSON string spelling` } }
+      }
+      return { value: trimmed.slice(1, end) }
+    }
+    if (trimmed.startsWith("{")) {
+      const normalized = this.normalizeArguments(trimmed)
+      try {
+        const parsed = JSON.parse(normalized)
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return { value: parsed }
+        return { error: `the object argument ${trimmed} is not an object` }
+      } catch { return { error: `the object argument ${trimmed} is not valid` } }
+    }
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed)
+        if (Array.isArray(parsed)) return { value: parsed }
+        return { error: `the array argument ${trimmed} is not an array` }
+      } catch { return { error: `the array argument ${trimmed} is not valid` } }
+    }
+    if (MoriartyHierarchyRegistry.BARE_VALUE.test(trimmed)) return { value: trimmed }
+    return { error: `${trimmed} is ambiguous: quote any value holding spaces, commas, braces or =` }
+  }
+
+  /** The concise argument grammar: a comma-separated list of positional values and `parameter=value`
+   *  named assignments, normalized against the registered positional ordering of the method contract.
+   *  A JSON object body remains an accepted compatibility representation. Duplicated, conflicting or
+   *  unmappable arguments are refused with an actionable recovery instead of being silently resolved.
+   *  A registered default is applied when the model omits its parameter. */
+  private parseArguments(body: string, namespace: string, method: string, contract?: MoriartyMethodContract): Record<string, unknown> | MoriartyInvocationParseFailure {
+    const trimmed = body.trim()
+    const methodContract = contract ?? this.namespaces.get(namespace)?.methods.find((entry) => entry.name === method)
+    const withDefaults = (result: Record<string, unknown>): Record<string, unknown> => {
+      if (!methodContract) return result
+      for (const parameter of methodContract.parameters)
+        if (parameter.default !== undefined && !(parameter.name in result)) result[parameter.name] = parameter.default
+      return result
+    }
+    if (!trimmed) return withDefaults({})
+    const invalid = (message: string): MoriartyInvocationParseFailure => ({
+      ok: false,
+      error: { code: "INVALID_ARGUMENT", message, recovery: `Send ${namespace}.${method} arguments as name=value pairs, or call ${namespace}.man() to inspect its contract.`, retryable: true }
+    })
+    if (trimmed.startsWith("{")) {
+      const parsed = this.parseArgumentValue(trimmed)
+      if ("error" in parsed) return invalid(parsed.error)
+      return withDefaults(parsed.value as Record<string, unknown>)
+    }
+    const tokens = MoriartyHierarchyRegistry.splitArguments(trimmed)
+    if (!tokens.length) return withDefaults({})
+    const named: Record<string, unknown> = {}
+    const positional: unknown[] = []
+    for (const token of tokens) {
+      const assignment = /^([A-Za-z_$][\w$]*)\s*=\s*([\s\S]+)$/.exec(token)
+      if (assignment) {
+        const value = this.parseArgumentValue(assignment[2])
+        if ("error" in value) return invalid(value.error)
+        if (assignment[1] in named) return invalid(`argument ${assignment[1]} is given twice`)
+        named[assignment[1]] = value.value
+        continue
+      }
+      const value = this.parseArgumentValue(token)
+      if ("error" in value) return invalid(value.error)
+      positional.push(value.value)
+    }
+    const result: Record<string, unknown> = { ...named }
+    if (!positional.length) return withDefaults(result)
+    const eligible = (methodContract?.parameters ?? []).filter((parameter) => parameter.positional === true || parameter.shorthandIndex === 0)
+    if (!eligible.length) {
+      // The contract registers no positional ordering, so no parameter is guessed; validation
+      // reports the unassigned value with its own actionable error.
+      if (positional.length === 1) return withDefaults({ value: positional[0] })
+      return invalid(`${namespace}.${method} accepts no positional arguments`)
+    }
+    const consumed = new Set<string>()
+    let cursor = 0
+    while (cursor < positional.length) {
+      const value = positional[cursor]
+      const actual = Array.isArray(value) ? "array" : typeof value
+      let target: MoriartyParameterContract | undefined
+      for (const parameter of eligible) {
+        if (consumed.has(parameter.name) || parameter.name in named) continue
+        if (parameter.variadic === true) { target = parameter; break }
+        const expected = parameter.type ?? this.vocabulary.get(parameter.name)?.type
+        const matches = expected === actual || (expected === "integer" && actual === "number" && Number.isInteger(value as number))
+        if (!expected || matches) { target = parameter; break }
+      }
+      if (!target) return invalid(`${namespace}.${method} has no registered positional parameter for ${JSON.stringify(value)}`)
+      consumed.add(target.name)
+      if (target.variadic === true) {
+        const collected: unknown[] = []
+        while (cursor < positional.length) {
+          const item = positional[cursor]
+          if (Array.isArray(item) && target.type === "array") collected.push(...item)
+          else collected.push(item)
+          cursor++
+        }
+        result[target.name] = collected
+        break
+      }
+      result[target.name] = value
+      cursor++
+    }
+    return withDefaults(result)
   }
 
   parseExpression(expression: string): MoriartyInvocation | undefined {
     const chain = this.parseChain(expression)
-    return chain?.invocations[0]
+    if (!chain || MoriartyHierarchyRegistry.isFailure(chain)) return undefined
+    return chain.invocations[0]
   }
 
   private normalizeSelectorValue(value: string): string {
@@ -486,7 +639,11 @@ export class MoriartyHierarchyRegistry {
     return trimmed
   }
 
-  parseChain(expression: string): MoriartyInvocationChain | undefined {
+  /** Narrows a parse refusal so a negative branch is typed instead of guessed. */
+  private static isFailure(value: unknown): value is MoriartyInvocationParseFailure {
+    return !!value && typeof value === "object" && "ok" in value && (value as MoriartyInvocationParseFailure).ok === false
+  }
+  parseChain(expression: string): MoriartyInvocationChain | MoriartyInvocationParseFailure | undefined {
     const trimmed = expression.trim().replace(/;\s*$/, "")
     const descriptorMatch = /^([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)\.(man|query|grep)\s*\(\s*\)$/.exec(trimmed)
     if (descriptorMatch)
@@ -498,9 +655,10 @@ export class MoriartyHierarchyRegistry {
       const common = /^([A-Za-z_$][\w$]*)\s*\(([^]*)\)$/.exec(suffix)
       if (common && ["man", "query", "grep"].includes(common[1])) {
         const chain = this.parseChain(first)
-        if (!chain) return undefined
+        if (!chain || MoriartyHierarchyRegistry.isFailure(chain)) return chain
         const body = common[2].trim()
-        const args = body ? { pattern: this.parseBody(body, chain.invocations[0]?.namespace ?? "", common[1])?.pattern ?? body.replace(/^['"]|['"]$/g, "") } : {}
+        const parsed = body ? this.parseArgumentValue(body) : undefined
+        const args = parsed && !("error" in parsed) ? { pattern: typeof parsed.value === "string" ? parsed.value : body } : (body ? { pattern: body.replace(/^['"]|['"]$/g, "") } : {})
         chain.composition.push({ method: common[1] as "man" | "query" | "grep", arguments: args })
         return chain
       }
@@ -573,8 +731,8 @@ export class MoriartyHierarchyRegistry {
         : namespace.methods.find((entry) => entry.name === methodName)
       if (!contract) return undefined
       const body = trimmed.slice(open + 1, close).trim()
-      const bodyArgs = this.parseBody(body, namespaceName, methodName, contract)
-      if (!bodyArgs) return undefined
+      const bodyArgs = this.parseArguments(body, namespaceName, methodName, contract)
+      if (MoriartyHierarchyRegistry.isFailure(bodyArgs)) return bodyArgs
       Object.assign(args, bodyArgs)
       return {
         invocations: [{
@@ -597,7 +755,9 @@ export class MoriartyHierarchyRegistry {
       if (!callMatch) {
         const common = /^\.([A-Za-z_$][\w$]*)\s*\(([^]*)\)/.exec(trimmed.slice(cursor))
         if (common && ["query", "grep", "man"].includes(common[1]) && invocations.length) {
-          composition.push({ method: common[1] as "query" | "grep" | "man", arguments: common[2].trim() ? { pattern: common[2].replace(/^['"]|['"]$/g, "") } : {} })
+          const body = common[2].trim()
+          const parsed = body ? this.parseArgumentValue(body) : undefined
+          composition.push({ method: common[1] as "query" | "grep" | "man", arguments: parsed && !("error" in parsed) && typeof parsed.value === "string" ? { pattern: parsed.value } : (body ? { pattern: body.replace(/^['"]|['"]$/g, "") } : {}) })
           break
         }
         return undefined
@@ -620,8 +780,9 @@ export class MoriartyHierarchyRegistry {
       const parts = address.split(".")
       if (parts.length !== 2) return undefined
       const body = trimmed.slice(open + 1, close).trim()
-      const args = this.parseBody(body, parts[0], parts[1])
-      if (!args) return undefined
+      const contract = this.namespaces.get(parts[0])?.methods.find((entry) => entry.name === parts[1])
+      const args = this.parseArguments(body, parts[0], parts[1], contract)
+      if (MoriartyHierarchyRegistry.isFailure(args)) return args
       invocations.push({ expression: `${address}(${body})`, namespace: parts[0], method: parts[1], arguments: args })
       cursor = close + 1
       if (cursor >= trimmed.length) break
@@ -640,7 +801,9 @@ export class MoriartyHierarchyRegistry {
     return handler(invocation.arguments)
   }
 
-  async invokeChain(chain: MoriartyInvocationChain): Promise<unknown> {
+  async invokeChain(chain: MoriartyInvocationChain | MoriartyInvocationParseFailure): Promise<unknown> {
+    if (!chain) return { ok: false, error: { code: "INVALID_INVOCATION", message: "the invocation could not be read", recovery: "Send one registered hierarchical invocation, or call man() to inspect the catalog.", retryable: true } }
+    if (MoriartyHierarchyRegistry.isFailure(chain)) return { ok: false, error: chain.error }
     if (!chain.invocations.length && chain.composition.length) {
       const operation = chain.composition[0]
       if (operation.method === "man")

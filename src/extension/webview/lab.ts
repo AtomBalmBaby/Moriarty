@@ -8,7 +8,10 @@ import { logger } from "../../common/logger"
 import type { UiLabPresentationState } from "../../common/messaging/protocol"
 import type { UiFrameworkSource } from "../../common/ui-framework/pipeline"
 import type { Conversation } from "../../common/types"
-import { UiFrameworkAgentBench } from "../ui-framework/agent-bench"
+import {
+  type AgentBenchInitializationStatus,
+  UiFrameworkAgentBench
+} from "../ui-framework/agent-bench"
 import type { UiFrameworkWidgetManager } from "../ui-framework/widget-manager"
 import { redactLiveObservationPayload } from "../live-observation"
 import { liveObservationHub } from "../live-observation-hub"
@@ -27,7 +30,11 @@ export class UiLabProvider
   private _panel?: vscode.WebviewPanel
   private _bridge?: ExtensionBridge
   private _unsubscribe?: () => void
-  private _benchHostRelease?: () => void
+  /**
+   * One bench host per surface, so a panel disposing never unmounts the widget a
+   * live view still reads. Keyed by surface name.
+   */
+  private readonly _benchHosts = new Map<string, () => void>()
   private readonly _benchInstanceId = "moriarty-agent-bench"
   private readonly _bench?: UiFrameworkAgentBench
   private readonly _manager?: UiFrameworkWidgetManager
@@ -63,133 +70,14 @@ export class UiLabProvider
     )
 
     this._panel.webview.html = this.getHtml(this._panel.webview)
-    this.acquireBenchHost()
+    this.acquireBenchHost("panel")
     this._bridge = new ExtensionBridge(this._panel.webview)
     this._bridge.handle(EVENT_NAME.moriartyUiLabReady, () => liveObservationHub.snapshot())
     this._bridge.handle(EVENT_NAME.moriartyUiLabGetUnfiltered, () =>
       liveObservationHub.unfilteredSnapshot()
     )
-    this._bridge.handle(EVENT_NAME.moriartyUiLabSetObservationFilter, (config) => 
-{
-      liveObservationHub.setFilterConfig(config)
-    })
-    this._bridge.handle(EVENT_NAME.moriartyUiLabGetObservationMetrics, () =>
-      liveObservationHub.metrics()
-    )
-    this._bridge.handle(EVENT_NAME.moriartyUiLabGetHistory, () => this.getHistorySummaries())
-    this._bridge.handle(EVENT_NAME.moriartyUiLabGetHistoryConversation, (id) =>
-      this.getHistoryConversation(id)
-    )
-    this._bridge.handle(EVENT_NAME.moriartyUiLabGetReplayFixtures, () =>
-      liveObservationHub.replayFixtureSummaries()
-    )
-    this._bridge.handle(EVENT_NAME.moriartyUiLabGetReplayFixture, (id) =>
-      liveObservationHub.replayFixtureById(id)
-    )
-    this._bridge.handle(EVENT_NAME.moriartyUiLabExportRecording, async () => 
-{
-      const packageValue = liveObservationHub.exportRecording()
-      const fileUri = await vscode.window.showSaveDialog({
-        defaultUri: vscode.Uri.file("moriarty-agent-bench-recording.json"),
-        filters: { "Moriarty Agent Bench recording": ["json"] },
-        saveLabel: "Export Recording"
-      })
-      if (!fileUri) return
-      try 
-{
-        await vscode.workspace.fs.writeFile(
-          fileUri,
-          new TextEncoder().encode(JSON.stringify(packageValue, null, 2))
-        )
-        await vscode.window.showInformationMessage(
-          `Exported ${packageValue.events.length} retained Agent Bench events.`
-        )
-      }
- catch (error) 
-{
-        await vscode.window.showErrorMessage(
-          `Could not export the recording: ${error instanceof Error ? error.message : String(error)}`
-        )
-      }
-    })
-    this._bridge.handle(EVENT_NAME.moriartyUiLabCopyRecording, async () => 
-{
-      const packageValue = liveObservationHub.exportRecording()
-      try 
-{
-        await vscode.env.clipboard.writeText(JSON.stringify(packageValue, null, 2))
-        await vscode.window.showInformationMessage(
-          `Copied ${packageValue.events.length} retained Agent Bench events to the clipboard.`
-        )
-        return { copied: true, eventCount: packageValue.events.length }
-      }
- catch (error) 
-{
-        const message = error instanceof Error ? error.message : String(error)
-        await vscode.window.showErrorMessage(`Could not copy the recording: ${message}`)
-        return { copied: false, eventCount: packageValue.events.length, error: message }
-      }
-    })
-    this._bridge.handle(EVENT_NAME.moriartyUiLabImportRecording, async () => 
-{
-      const debugImport = vscode.workspace
-        .getConfiguration("moriarty")
-        .get<boolean>("debug.playground.import", false)
-      const diagnostics: string[] = []
-      const trace = (message: string) => 
-{
-        if (!debugImport) return
-        diagnostics.push(message)
-        logger.debug(`Moriarty playground import: ${message}`)
-      }
-
-      trace("native file dialog opened")
-      const fileUris = await vscode.window.showOpenDialog({
-        canSelectMany: false,
-        filters: { "Moriarty Agent Bench recording": ["json"] },
-        openLabel: "Import Recording"
-      })
-      if (!fileUris?.length) 
-{
-        trace("native file dialog cancelled")
-        return { imported: false, error: "Import cancelled.", ...(debugImport ? { diagnostics } : {}) }
-      }
-      trace(`selected uri: ${fileUris[0].toString(false)}`)
-      try 
-{
-        const data = await vscode.workspace.fs.readFile(fileUris[0])
-        trace(`file read: ${data.byteLength} bytes`)
-        if (data.byteLength > 25 * 1024 * 1024) 
-{
-          trace("file rejected: too large")
-          return { imported: false, error: "Recording is too large.", ...(debugImport ? { diagnostics } : {}) }
-        }
-        const parsed = JSON.parse(new TextDecoder().decode(data))
-        trace("JSON parsed")
-        trace(`top-level format: ${typeof parsed === "object" && parsed ? String((parsed as Record<string, unknown>).format) : "missing"}`)
-        const result = liveObservationHub.importRecordingPackage(parsed)
-        if (result.imported) 
-{
-          trace(`import accepted: ${result.title}`)
-          await vscode.window.showInformationMessage(`Imported recording: ${result.title}.`)
-        }
- else 
-{
-          trace(`import rejected: ${result.error}`)
-          await vscode.window.showErrorMessage(`Could not import recording: ${result.error}`)
-        }
-        return { ...result, ...(debugImport ? { diagnostics } : {}) }
-      }
- catch (error) 
-{
-        const message = error instanceof SyntaxError
-          ? "The selected file is not valid JSON."
-          : error instanceof Error ? error.message : "The selected file could not be read."
-        trace(`import failed: ${message}`)
-        await vscode.window.showErrorMessage(`Could not import recording: ${message}`)
-        return { imported: false, error: message, ...(debugImport ? { diagnostics } : {}) }
-      }
-    })
+    // Every surface answers the same recording and history channels.
+    this.registerRecordingHandlers(this._bridge)
     this._unsubscribe = liveObservationHub.subscribe(this._bridge)
 
     this._bridge.handle(EVENT_NAME.moriartyUiLabGetSyntheticScenarios, () =>
@@ -232,7 +120,7 @@ export class UiLabProvider
         this._bridge?.dispose()
         this._bridge = undefined
         this._panel = undefined
-        this.releaseBenchHost()
+        this.releaseBenchHost("panel")
       },
       null,
       this._context.subscriptions
@@ -246,7 +134,7 @@ export class UiLabProvider
     }
     view.webview.html = this.getHtml(view.webview)
     const bridge = new ExtensionBridge(view.webview)
-    this.acquireBenchHost()
+    this.acquireBenchHost("view")
     bridge.handle(EVENT_NAME.moriartyUiLabReady, () => liveObservationHub.snapshot())
     bridge.handle(EVENT_NAME.moriartyUiLabGetUnfiltered, () => liveObservationHub.unfilteredSnapshot())
     bridge.handle(EVENT_NAME.moriartyUiLabGetSyntheticScenarios, () => syntheticWorkloadGenerator.scenarios())
@@ -259,11 +147,140 @@ export class UiLabProvider
     bridge.handle(EVENT_NAME.moriartyUiLabSetPresentationState, (state) => this.setPresentationState(state))
     bridge.handle(EVENT_NAME.moriartyUiFrameworkGetSnapshot, (request) =>
       this.getFrameworkSnapshot(request?.source))
+    this.registerRecordingHandlers(bridge)
     const unsubscribe = liveObservationHub.subscribe(bridge)
     view.onDidDispose(() => {
       unsubscribe()
       bridge.dispose()
-      this.releaseBenchHost()
+      this.releaseBenchHost("view")
+    })
+  }
+
+  /**
+   * The recording and history channels, registered the same way on every
+   * surface. A surface that answers some of them and not the others leaves the
+   * rest unanswered: the caller waits for a reply that never comes.
+   */
+  private registerRecordingHandlers(bridge: ExtensionBridge): void 
+  {
+    bridge.handle(EVENT_NAME.moriartyUiLabSetObservationFilter, (config) => 
+    {
+      liveObservationHub.setFilterConfig(config)
+    })
+    bridge.handle(EVENT_NAME.moriartyUiLabGetObservationMetrics, () =>
+      liveObservationHub.metrics()
+    )
+    bridge.handle(EVENT_NAME.moriartyUiLabGetHistory, () => this.getHistorySummaries())
+    bridge.handle(EVENT_NAME.moriartyUiLabGetHistoryConversation, (id) =>
+      this.getHistoryConversation(id)
+    )
+    bridge.handle(EVENT_NAME.moriartyUiLabGetReplayFixtures, () =>
+      liveObservationHub.replayFixtureSummaries()
+    )
+    bridge.handle(EVENT_NAME.moriartyUiLabGetReplayFixture, (id) =>
+      liveObservationHub.replayFixtureById(id)
+    )
+    bridge.handle(EVENT_NAME.moriartyUiLabExportRecording, async () => 
+    {
+      const packageValue = liveObservationHub.exportRecording()
+      const fileUri = await vscode.window.showSaveDialog({
+        defaultUri: vscode.Uri.file("moriarty-agent-bench-recording.json"),
+        filters: { "Moriarty Agent Bench recording": ["json"] },
+        saveLabel: "Export Recording"
+      })
+      if (!fileUri) return
+      try 
+      {
+        await vscode.workspace.fs.writeFile(
+          fileUri,
+          new TextEncoder().encode(JSON.stringify(packageValue, null, 2))
+        )
+        await vscode.window.showInformationMessage(
+          `Exported ${packageValue.events.length} retained Agent Bench events.`
+        )
+      }
+      catch (error) 
+      {
+        await vscode.window.showErrorMessage(
+          `Could not export the recording: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+    })
+    bridge.handle(EVENT_NAME.moriartyUiLabCopyRecording, async () => 
+    {
+      const packageValue = liveObservationHub.exportRecording()
+      try 
+      {
+        await vscode.env.clipboard.writeText(JSON.stringify(packageValue, null, 2))
+        await vscode.window.showInformationMessage(
+          `Copied ${packageValue.events.length} retained Agent Bench events to the clipboard.`
+        )
+        return { copied: true, eventCount: packageValue.events.length }
+      }
+      catch (error) 
+      {
+        const message = error instanceof Error ? error.message : String(error)
+        await vscode.window.showErrorMessage(`Could not copy the recording: ${message}`)
+        return { copied: false, eventCount: packageValue.events.length, error: message }
+      }
+    })
+    bridge.handle(EVENT_NAME.moriartyUiLabImportRecording, async () => 
+    {
+      const debugImport = vscode.workspace
+        .getConfiguration("moriarty")
+        .get<boolean>("debug.playground.import", false)
+      const diagnostics: string[] = []
+      const trace = (message: string) => 
+      {
+        if (!debugImport) return
+        diagnostics.push(message)
+        logger.debug(`Moriarty playground import: ${message}`)
+      }
+
+      trace("native file dialog opened")
+      const fileUris = await vscode.window.showOpenDialog({
+        canSelectMany: false,
+        filters: { "Moriarty Agent Bench recording": ["json"] },
+        openLabel: "Import Recording"
+      })
+      if (!fileUris?.length) 
+      {
+        trace("native file dialog cancelled")
+        return { imported: false, error: "Import cancelled.", ...(debugImport ? { diagnostics } : {}) }
+      }
+      trace(`selected uri: ${fileUris[0].toString(false)}`)
+      try 
+      {
+        const data = await vscode.workspace.fs.readFile(fileUris[0])
+        trace(`file read: ${data.byteLength} bytes`)
+        // The file is read and parsed as it arrives. Export emits every retained
+        // event and import places no byte bound, so a recording of any size stays
+        // readable and only its structure is validated.
+        const parsed = JSON.parse(new TextDecoder().decode(data))
+        trace("JSON parsed")
+        trace(`top-level format: ${typeof parsed === "object" && parsed ? String((parsed as Record<string, unknown>).format) : "missing"}`)
+        const result = liveObservationHub.importRecordingPackage(parsed)
+        if (result.imported) 
+        {
+          trace(`import accepted: ${result.title}`)
+          await vscode.window.showInformationMessage(`Imported recording: ${result.title}.`)
+        }
+        else 
+        {
+          trace(`import rejected: ${result.error}`)
+          await vscode.window.showErrorMessage(`Could not import recording: ${result.error}`)
+        }
+        return { ...result, ...(debugImport ? { diagnostics } : {}) }
+      }
+      catch (error) 
+      {
+        const message = error instanceof SyntaxError
+          ? "The selected file is not valid JSON."
+          : error instanceof Error ? error.message : "The selected file could not be read."
+        trace(`import failed: ${message}`)
+        await vscode.window.showErrorMessage(`Could not import recording: ${message}`)
+        return { imported: false, error: message, ...(debugImport ? { diagnostics } : {}) }
+      }
     })
   }
 
@@ -277,16 +294,30 @@ export class UiLabProvider
     void this._context.globalState.update(
       "moriarty.uiLab.presentationState", next)
   }
-  private acquireBenchHost(): void {
-    if (!this._bench || this._benchHostRelease) return
-    this._benchHostRelease = this._bench.acquireHost(this._benchInstanceId)
+  private acquireBenchHost(surface: string): void 
+  {
+    if (!this._bench || this._benchHosts.has(surface)) return
+    this._benchHosts.set(surface, this._bench.acquireHost(this._benchInstanceId))
+  }
+  /** What each Agent Bench surface has initialised, for diagnosis. */
+  public agentBenchStatus(): AgentBenchInitializationStatus 
+  {
+    return {
+      surfaces: [...this._benchHosts.keys()],
+      hosts: this._benchHosts.size,
+      panelOpen: this._panel !== undefined,
+      retainedEvents: liveObservationHub.metrics().replayEvents,
+      journalRevision: this._bench?.view("live", 1).revision ?? 0,
+      benchAvailable: this._bench !== undefined
+    }
   }
   private getFrameworkSnapshot(source: UiFrameworkSource = "live") {
     return this._bench?.view(source, 10_000).events ?? []
   }
-  private releaseBenchHost(): void {
-    this._benchHostRelease?.()
-    this._benchHostRelease = undefined
+  private releaseBenchHost(surface: string): void 
+  {
+    this._benchHosts.get(surface)?.()
+    this._benchHosts.delete(surface)
   }
 
   private getConversations(): Record<string, Conversation> 

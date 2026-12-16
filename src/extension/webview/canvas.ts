@@ -23,6 +23,8 @@ export function canvasLocationFor(location: MoriartyCanvasLocation): UiFramework
 }
 export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
   private readonly panels = new Map<string, vscode.WebviewPanel>()
+  /** Open webviews, each with the layout observation that keeps it current. */
+  private readonly liveWebviews = new Map<vscode.Webview, () => void>()
 
   public constructor(
     private readonly context: vscode.ExtensionContext,
@@ -37,6 +39,7 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     }
     view.webview.html = this.getHtml(view.webview)
     view.webview.onDidReceiveMessage((message: unknown) => this.receive(view.webview, message), undefined, this.context.subscriptions)
+    this.observeLayouts(view.webview)
   }
 
   public openPrimary(): void {
@@ -73,7 +76,12 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     this.panels.set("editor-area", panel)
     panel.webview.html = this.getHtml(panel.webview)
     panel.webview.onDidReceiveMessage((message: unknown) => this.receive(panel.webview, message), undefined, this.context.subscriptions)
-    panel.onDidDispose(() => this.panels.delete("editor-area"), undefined, this.context.subscriptions)
+    panel.onDidDispose(() => 
+    {
+      this.panels.delete("editor-area")
+      this.forgetWebview(panel.webview)
+    }, undefined, this.context.subscriptions)
+    this.observeLayouts(panel.webview)
     return panel
   }
 
@@ -81,7 +89,34 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     this.panels.get("editor-area")?.dispose()
   }
 
-  private receive(webview: vscode.Webview, message: unknown): void {
+  /**
+   * Keeps an open canvas current: a layout changed underneath it — by another
+   * canvas, by the Agent Bench host relocating a widget, or by a removal — is
+   * posted to it instead of leaving a stale canvas on screen.
+   */
+  private observeLayouts(webview: vscode.Webview): void 
+  {
+    if (!this.manager) return
+    this.forgetWebview(webview)
+    const release = this.manager.onDidChange(() => 
+    {
+      if (this.liveWebviews.has(webview)) this.postState(webview)
+    })
+    this.liveWebviews.set(webview, release)
+    this.context.subscriptions.push({
+      dispose: () => this.forgetWebview(webview)
+    })
+  }
+
+  private forgetWebview(webview: vscode.Webview): void 
+  {
+    const release = this.liveWebviews.get(webview)
+    this.liveWebviews.delete(webview)
+    release?.()
+  }
+
+  private receive(webview: vscode.Webview, message: unknown): void 
+  {
     if (!message || typeof message !== "object") return
     const envelope = message as { type?: string; instanceId?: string; typeId?: string }
     if (envelope.type === "moriarty-canvas-ready") {

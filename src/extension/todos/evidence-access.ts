@@ -36,7 +36,7 @@ import { type ConsolidationComponent, EvidenceConsolidator, gapsOf, heldBy, runs
 import { MAX_INDEXED_LINES, type StoredOutcome, storedOutcomeForObservation, type StoredStreamState } from "./evidence-store"
 import { PROJECT_TODO_DIRECTORY } from "./project-home"
 import { toPosixPath } from "./source-roots"
-import { type SourceValidityBoundary, type StaleReason, staleReasonOf, type ValidityClass } from "./source-validity"
+import { type ClassifiedAssessment, type SourceValidityBoundary, type StaleReason, staleReasonOf, type ValidityClass } from "./source-validity"
 import { type Database, SqliteFile } from "./sqlite"
 import type {
   ByteRange, ConsolidatedRecord, ConsolidationExclusion, ConsolidationRefusal, ConsolidationRequest, DerivedRangeRequest, DerivedReference, DerivedSpan,
@@ -611,7 +611,7 @@ export class ProjectEvidenceAccess implements EvidenceAccess
 {
     const result = new Map<string, EvidenceProjectionFacts>()
     const ids = [...new Set(observationIds.map((id) => id.trim()).filter(Boolean))]
-    if (!ids.length || this.boundary === undefined) return result
+    if (!ids.length) return result
     const policy = await this.policySource.effective()
     if (policy.state !== "effective" || !policy.reading.policy.enabled) return result
     const favourites = new Set(await this.sqlite.read((database) => rows<{ observation_id: string }>(
@@ -622,20 +622,33 @@ export class ProjectEvidenceAccess implements EvidenceAccess
     for (const id of ids) 
 {
       const snapshot = await this.snapshot(id)
-      if (!snapshot.observation || !this.decide(snapshot).ok || !snapshot.outcome || snapshot.outcome.pending || snapshot.outcome.state !== "recorded") continue
+      // An observation the access boundary refuses is not answered at all. An observation whose outcome is not yet
+      // recorded still gets its facts: whether its content is recoverable is decided by the bytes the store holds,
+      // not by the freshness boundary, and withholding them would leave the caller believing retrieval is unknown.
+      if (!snapshot.observation || !this.decide(snapshot).ok) continue
       const references = snapshot.references.filter((reference) => this.mayRead(reference.root_id))
-      const assessment = await this.boundary.classifyRecord(references.map((reference) => ({
-        path: this.canonicalOf(reference),
-        role: reference.role as SourceRole,
-        ...(reference.content_hash === null ? {} : { contentHash: reference.content_hash }),
-        observedVersion: reference.observed_version as ObservedVersion
-      })), snapshot.observation.id)
+      // Freshness is the repository's judgment when it can answer. Without it freshness stays unknown (Rule 4), and
+      // the bytes the store holds still decide whether the content is recoverable.
+      const assessment: ClassifiedAssessment = this.boundary === undefined
+        ? { references: [] }
+        : await this.boundary.classifyRecord(references.map((reference) => ({
+            path: this.canonicalOf(reference),
+            role: reference.role as SourceRole,
+            ...(reference.content_hash === null ? {} : { contentHash: reference.content_hash }),
+            observedVersion: reference.observed_version as ObservedVersion
+          })), snapshot.observation.id)
       const available = [...snapshot.streams.values()].filter((view) =>
         view.bytes !== undefined && view.bytes.length > 0 && view.state.coverage.some((range) => range.toByte > range.fromByte) &&
         view.state.storageComplete !== "evicted" && view.state.storageComplete !== "inaccessible"
       )
       const soleStream = available.length === 1 && snapshot.streams.size === 1 ? available[0] : undefined
-      const storedRange = soleStream && snapshot.outcome.lineIndex.lines > 0 && !snapshot.outcome.lineIndex.bounded
+      const storedRange =
+        soleStream &&
+        snapshot.outcome !== undefined &&
+        !snapshot.outcome.pending &&
+        snapshot.outcome.state === "recorded" &&
+        snapshot.outcome.lineIndex.lines > 0 &&
+        !snapshot.outcome.lineIndex.bounded
         ? { fromLine: 1, toLine: snapshot.outcome.lineIndex.lines }
         : undefined
       const stale = assessment.references.find((reference) => reference.notice !== undefined)

@@ -76,6 +76,35 @@ const recordedWorkspace = async (files: Record<string, string>, conversationId: 
   return { root, repository, scope }
 }
 
+/**
+ * The production wiring a recorded result carries: the hook that names its observation, and the boundary's answer
+ * for it. Without both, compaction cannot prove the content can be recovered afterwards, so bodies are preserved
+ * rather than compacted; a test of compaction must therefore supply what the production path supplies.
+ */
+const recordedTools = async (root: string, conversationId: string) =>
+{
+  const projectHome = resolveProjectTodoStorage([{ scheme: "file", fsPath: root }])
+  const database = await prepareProjectTodoStorage(projectHome)
+  const repository = new TodoRepository(database, DEFAULT_EVIDENCE_STORAGE_LIMITS, () => [root])
+  const scope = { projectFingerprint: workspaceProjectFingerprint([`file://${root}`]), conversationId, writer: conversationId }
+  await repository.initialize()
+  await repository.getList(scope)
+  const access = await repository.evidenceAccess(scope)
+  let taken = 0
+  return {
+    repository,
+    access,
+    hooks: {
+      onToolResult: async (call: Parameters<typeof recordToolResult>[1], result: Parameters<typeof recordToolResult>[2]) =>
+      {
+        const observation = await recordToolResult({ repository, scope }, call, result, { invocationId: `${conversationId}-${taken++}` })
+        return observation.id
+      },
+      projectionFacts: (ids: readonly string[]) => access.projectionFacts(ids)
+    }
+  }
+}
+
 const preTrimOf = (entry: ContextDiagnostics) =>
   entry.estimatedPromptTokens + entry.removed.olderResults.tokens + entry.removed.freshResults.tokens
 
@@ -292,15 +321,17 @@ test("the projector trims against the budget left after reserve and margin, not 
   // Sized so the request is over its budget but nowhere near the raw window.
   const historyChars = Math.round((plan.admissionLimit + 4000) * DEFAULT_CHARS_PER_TOKEN) - 2 * 85_000
   const root = workspace({ "a.ts": sourceFile(85_000), "b.ts": sourceFile(85_000) })
+    const recorded = await recordedTools(root, "stage7-trim-budget")
   try 
 {
     const entries: ContextDiagnostics[] = []
     await collect(
-      withTools(scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, "Done."]), workspaceTools(root), {
+      withTools(scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, "Done."]), workspaceTools(root, [], { evidence: { access: recorded.access } }), {
         mode: "native",
         contextWindow: () => window,
         generationLimits: limitsFor(6144),
-        onContext: (entry) => entries.push(entry)
+        onContext: (entry) => entries.push(entry),
+        ...recorded.hooks
       }).chat({ model: "m", messages: [...historyOf(historyChars), { role: "user", content: "Read both." }] })
     )
     const last = entries[entries.length - 1]
@@ -313,6 +344,7 @@ test("the projector trims against the budget left after reserve and margin, not 
   }
  finally 
 {
+    recorded.repository.close()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
@@ -466,6 +498,7 @@ test("a compacted result stays answerable from stored evidence without executing
         contextWindow: () => 8192,
         maxSteps: 6,
         reuseStoredResult: storedResultAnswerer(access),
+        projectionFacts: (observationIds) => access.projectionFacts(observationIds),
         registeredTools: ["read_file", "query_evidence"],
         onBudget: (entry) => budgets.push(entry),
         onStep: (step) => steps.push(step),
@@ -522,6 +555,8 @@ test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the 
           contextWindow: () => 8192,
           maxSteps: 6,
           reuseStoredResult: storedResultAnswerer(access),
+          // The production path asks the real boundary whether each recorded result can still be recovered.
+          projectionFacts: (observationIds) => access.projectionFacts(observationIds),
           registeredTools,
           onBudget: (entry) => budgets.push(entry),
           onStep: (step) => steps.push(step),
@@ -625,16 +660,18 @@ test("exhausted means still over budget after trimming, not the estimate before 
   const root = workspace(
     Object.fromEntries(["a", "b", "c", "d", "e"].map((name) => [`${name}.ts`, sourceFile(85_000)]))
   )
+    const recorded = await recordedTools(root, "stage7-exhausted")
   try 
 {
     const entries: ContextDiagnostics[] = []
     const replies: Reply[] = [{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, { calls: [read("3", "c.ts")] }, { calls: [read("4", "d.ts")] }, { calls: [read("5", "e.ts")] }, "Done."]
     await collect(
-      withTools(scripted(replies), workspaceTools(root), {
+      withTools(scripted(replies), workspaceTools(root, [], { evidence: { access: recorded.access } }), {
         mode: "native",
         contextWindow: () => window,
         generationLimits: limitsFor(6144),
-        onContext: (entry) => entries.push(entry)
+        onContext: (entry) => entries.push(entry),
+        ...recorded.hooks
       }).chat({ model: "m", messages: [...historyOf(10_000), { role: "user", content: "Read all five." }] })
     )
     const trimmed = entries.filter((entry) => entry.removed.olderResults.results > 0)
@@ -659,6 +696,7 @@ test("exhausted means still over budget after trimming, not the estimate before 
   }
  finally 
 {
+    recorded.repository.close()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })

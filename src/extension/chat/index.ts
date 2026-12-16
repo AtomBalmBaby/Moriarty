@@ -92,7 +92,7 @@ import {
 import { decideGitCall, gitProblemDisplay, gitStatusDisplay, readTaskRestrictions } from "../git/policy"
 import type { GitServiceOptions } from "../git/service"
 import type { ChatRequest } from "../inference"
-import { inferenceProgressSignature, isCancelled, isRetryableProviderFailure, readReply, readText, repetitionConfigFrom, resolveAgentInferenceProvider, resolveInferenceProvider } from "../inference"
+import { describeRecovery, inferenceProgressSignature, isCancelled, isRetryableProviderFailure, readReply, readText, repetitionConfigFrom, resolveAgentInferenceProvider, resolveInferenceProvider } from "../inference"
 import { isStrataProvider } from "../inference/adapters/fluency"
 import {
   CHAT_CONTEXT_FALLBACK_SETTING,
@@ -133,7 +133,7 @@ import { createAccessPreflight } from "../tools/access-preflight"
 import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, DEFAULT_ESTIMATION_MARGIN_PERCENT, FALLBACK_CONTEXT_TOKENS, resolveEstimationMarginPercent, TokenEstimator, usageForDisplay } from "../tools/budget"
 import { formatCompactionDecision, formatContextLog, formatContextStats, formatCountedTokens, formatFullRequestTrace, formatInferencePerformance, formatOperationStatistics, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
 import { evidenceTools, storedResultAnswerer, withEvidenceTools } from "../tools/evidence"
-import { DEFAULT_MAX_STEPS, describeResultBudget, flattenToolHistory, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
+import { DEFAULT_MAX_STEPS, describeFallback, describeResultBudget, flattenToolHistory, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
 import type { McpToolSpec } from "../tools/mcp"
 import { insideGitRepository } from "../tools/more"
 import type { GitHostCallDecision, GitOperationRequest } from "../tools/operation-authorization"
@@ -2452,12 +2452,24 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
           if (operationId) this._interrupted = operationId
         }
         logger.warn(
-          `Repetition ${report.recovered ? "recovered" : "reported"} · attempt ${report.attempt} of ${report.maxAttempts} · ${report.detection?.channel ?? "generated output"} ${report.detection?.pattern ?? "pattern"} ×${report.detection?.repetitions ?? 0} · ${report.metrics?.unitsCompared ?? 0} incremental comparisons over a ${report.metrics?.windowChars ?? 0}-character window`
+          `Repetition ${describeRecovery(report)} · ${report.detection?.channel ?? "generated output"} ${report.detection?.pattern ?? "pattern"} ×${report.detection?.repetitions ?? 0} · event ${report.occurrence} · ${report.metrics?.unitsCompared ?? 0} incremental comparisons over a ${report.metrics?.windowChars ?? 0}-character window · ${report.metrics?.encodedRegions ?? 0} encoded regions (${report.metrics?.encodedChars ?? 0} characters) set aside`
         )
       }
     }
   }
-
+  private gitBashFirstRefusalOptions(): Pick<ToolLoopOptions, "gitBashFirstRefusalConsumed" | "consumeGitBashFirstRefusal">
+  {
+    const key = "moriarty.experimental.gitBashFirstRefusal.consumed"
+    const read = (): Record<string, true> => this._extensionContext.globalState.get<Record<string, true>>(key) ?? {}
+    return {
+      gitBashFirstRefusalConsumed: (conversationId) => read()[conversationId] === true,
+      consumeGitBashFirstRefusal: async (conversationId) =>
+      {
+        const next = { ...read(), [conversationId]: true as const }
+        await this._extensionContext.globalState.update(key, next)
+      }
+    }
+  }
   /**
    * The reasoning allocation `provider` is asked for: the token count its picker
    * chose, and only for the providers that are asked for a count. Undefined means
@@ -3851,7 +3863,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(provider),
-      ...this.repetitionOptions(),
+      ...this.repetitionOptions(), ...this.gitBashFirstRefusalOptions(),
       reasoningInterruption: () =>
       {
         void this.refreshReasoningInterruptionConfig()
@@ -3905,7 +3917,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
       },
       onTrim: (results, tokens) => logger.debug(`Chat TODO tools · trimmed ${results} older result${results === 1 ? "" : "s"} (now about ${formatCount(tokens)} tokens)`),
       onBudget: (entry) => logger.debug(`Chat TODO tools · ${describeResultBudget(entry)}`),
-      onFallback: (reason) => logger.warn(`Chat TODO tools · provider fell back to text tool calls: ${reason}`),
+      onFallback: (reason, what) => logger.warn(`Chat TODO tools · provider ${describeFallback(what, reason)}`),
       onEnd: () => 
 {
         void this.acknowledgeManagedHostEvents()
@@ -4284,7 +4296,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
       maxSteps: this.agentStepsForReply(),
       maxNoProgressSteps: this.clampedNoProgressSteps(),
       ...this.generationOptions(provider),
-      ...this.repetitionOptions(),
+      ...this.repetitionOptions(), ...this.gitBashFirstRefusalOptions(),
       reasoningInterruption: () =>
       {
         void this.refreshReasoningInterruptionConfig()
@@ -4331,11 +4343,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
         ),
       onBudget: (entry) => logger.debug(`Chat tools · ${describeResultBudget(entry)}`),
       onFallback: (reason, what) =>
-        logger.warn(
-          what === "tools"
-            ? `Chat tools · ${provider.modelName} refused native tool calls, using the text protocol: ${reason}`
-            : `Chat tools · ${provider.modelName} does not take a reasoning effort, carrying on without: ${reason}`
-        ),
+        logger.warn(`Chat tools · ${provider.modelName} ${describeFallback(what, reason)}`),
       // A step cut off by a stop or a failure is marked so before the
       // reply (and its steps) are saved.
       onEnd: () => 

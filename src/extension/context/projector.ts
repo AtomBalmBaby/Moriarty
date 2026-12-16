@@ -16,7 +16,7 @@
 import { prunableOf } from "../todos/protected-intent"
 import type { StaleReason, ValidityClass } from "../todos/source-validity"
 import type { SegmentKind } from "../todos/types"
-import type { ContextPlan, TokenEstimator } from "../tools/budget"
+import { reconcilePolicyPair, type ContextPlan, type TokenEstimator } from "../tools/budget"
 
 import { validateProjectorSettings } from "./settings"
 import { resolveCompactionStrategy, targetPercentFor, type CompactionStrategyId } from "./strategies"
@@ -33,6 +33,7 @@ export type SegmentReason =
   | "favourite_compacted_to_reference"
   | "not_carried_in_this_request"
   | "pruning_not_allowed"
+  | "evidence_not_recoverable"
 
 /** §4.6's settings as written. `two-tier` is the default control group; `stale-first` prunes stale bodies regardless of the threshold; `aggressive` reclaims deeply to a configured target. */
 export interface ProjectorSettings {
@@ -43,6 +44,8 @@ export interface ProjectorSettings {
   /** How far below the threshold the projection stops, so it is not needed again a step later. */
   hysteresisPoints: number
   /** The post-compaction target utilization in percent, read by strategies that use it. Absent takes the strategy's default. */
+  /** Room a forced compaction reclaims down to, in tokens of the context capacity, supplied by the caller that forced it. Absent means the strategy's own target. */
+  forcedTargetTokens?: number
   targetPercent?: number
 }
 
@@ -143,6 +146,14 @@ export interface ProjectionResult {
   targetAchieved: boolean
   /** Why the target could not be reached, when it was not: protected content, exhaustion of prunable bodies, or no compaction needed. */
   shortfallReason?: string
+  /** The trigger compaction actually acts at, reconciled into the admission boundary. */
+  effectiveThresholdTokens: number
+  /** Where compaction actually stops, reconciled into the admission boundary. */
+  effectiveTargetTokens: number
+  /** Bodies kept rather than compacted because their content cannot be recovered afterwards. */
+  preservedUnrecoverable: number
+  /** When a configured figure sat above the admission boundary and was reconciled into it, naming both figures. */
+  policyReconciliation?: string
 }
 
 /** A reference is held to this, so pruning cannot be replaced by a notice larger than the body it freed. */
@@ -152,6 +163,12 @@ const percentOf = (tokens: number, capacity: number): number => (capacity > 0 ? 
 
 /** A kind that is protected by what it is, or protection the record already holds, keeps a segment out of every tier. */
 const prunableBy = (segment: ProjectedSegment): boolean => prunableOf(segment.kind) && !segment.protected
+/**
+ * Whether this body's content can still be recovered after it is compacted: an observation the store can answer,
+ * or a derived record that is one. Unknown is not read as yes (Rule 6), so an unproven identity is not recovered.
+ */
+const recoverableOf = (segment: ProjectedSegment): boolean =>
+  segment.retrievable === true || segment.derivedRecordId !== undefined
 
 const bounded = (value: string, max: number): string => (value.length > max ? value.slice(0, max) : value)
 
@@ -211,9 +228,28 @@ export const project = (
 
   const strategy = resolveCompactionStrategy(settings.strategy)
   const thresholdTokens = problems.length === 0 && capacity > 0 ? Math.floor((capacity * settings.thresholdPercent) / 100) : 0
+  // A forced compaction reclaims to the room the caller actually has. A zero target cannot stop a phase whose
+  // stop point is the target, so the phases would exhaust and compact every prunable body, including bodies
+  // that were never over any trigger. The caller supplies that room; without it the strategy's own target rules.
+  const forcedTarget = settings.forcedTargetTokens
   const targetTokens = problems.length === 0 && capacity > 0 && strategy !== undefined
-    ? strategy.targetTokens(capacity, settings)
+    ? forcedTarget !== undefined ? Math.max(0, Math.floor(forcedTarget)) : strategy.targetTokens(capacity, settings)
     : 0
+  // The configured figures are percents of the context capacity, as written. Where either sits above the admission
+  // boundary the reservations and margin leave, compaction can never reach it, so the configured percent is applied
+  // to that boundary instead: the trigger and its stop keep their intended gap and stay inside the room. This is
+  // reported as a reconciliation, never a substituted setting.
+  const admissionLimit = options.plan.admissionLimit
+  const configuredTargetTokens = targetTokens
+  // A forced compaction reclaims to the room the caller supplied, which is already inside the boundary, so the
+  // pair is not reconciled again. Otherwise the configured trigger and the strategy's stop are reconciled together,
+  // so a stop cannot end up above the trigger it reclaims down to.
+  const reconciliation = forcedTarget === undefined && problems.length === 0 && strategy !== undefined
+    ? reconcilePolicyPair(capacity, admissionLimit, settings.thresholdPercent, targetPercentFor(strategy, settings))
+    : { thresholdTokens, targetTokens: configuredTargetTokens, effectiveThresholdTokens: thresholdTokens, effectiveTargetTokens: configuredTargetTokens, reconciled: false }
+  const effectiveThresholdTokens = problems.length === 0 ? reconciliation.effectiveThresholdTokens : 0
+  const effectiveTargetTokens = problems.length === 0 ? reconciliation.effectiveTargetTokens : 0
+  const policyReconciliation = reconciliation.reason
 
   const tokensBefore = work.reduce((sum, segment) => sum + carriedTokens(segment), 0) + tokensOf(options.overheadChars)
   let used = tokensBefore
@@ -221,6 +257,7 @@ export const project = (
   let removedStale = 0
   let removedValid = 0
   let compactedFavourites = 0
+  let preservedUnrecoverable = 0
 
   const decide = (segment: ProjectedSegment, decision: SegmentDecision, reason: SegmentReason): void => 
 {
@@ -228,14 +265,23 @@ export const project = (
     segment.reason = reason
   }
 
-  const prune = (segment: ProjectedSegment, reason: SegmentReason): void => 
+  const prune = (segment: ProjectedSegment, reason: SegmentReason): boolean => 
 {
     if (segment.carriedInRequest === false) 
 {
       decide(segment, "removed", reason)
       used -= bodyTokens(segment)
       segment.tokens = 0
-      return
+      return true
+    }
+    // A body whose content cannot be recovered afterwards is not compacted. Replacing it with a notice that carries
+    // no identity the store can answer destroys the evidence for good; keeping it and saying why is the truthful
+    // alternative, and the report names the capacity cost of that choice.
+    if (!recoverableOf(segment)) 
+    {
+      decide(segment, "kept", "evidence_not_recoverable")
+      preservedUnrecoverable++
+      return false
     }
     const base: Omit<ProjectionReference, "text"> = {
       segmentId: segment.id,
@@ -256,9 +302,10 @@ export const project = (
     used -= bodyTokens(segment) - cost
     // What this segment now costs the request is the reference, not the body it was.
     segment.tokens = cost
+    return true
   }
 
-  const crossing = problems.length === 0 && capacity > 0 && tokensBefore >= thresholdTokens
+  const crossing = problems.length === 0 && capacity > 0 && tokensBefore >= effectiveThresholdTokens
 
   if (problems.length > 0 || !settings.enabled) 
 {
@@ -279,10 +326,12 @@ export const project = (
     if (strategy !== undefined) {
       for (const phase of strategy.phases()) {
         if (phase.onlyWhenCrossing && !crossing) continue
-        for (const segment of phase.select({ prunable, used, crossing, thresholdTokens, targetTokens })) {
-          if (phase.stopAt === "target" && used <= targetTokens) break
-          if (phase.stopAt === "threshold" && used <= thresholdTokens) break
-          prune(segment, phase.reason)
+        for (const segment of phase.select({ prunable, used, crossing, thresholdTokens: effectiveThresholdTokens, targetTokens: effectiveTargetTokens })) 
+        {
+          if (phase.stopAt === "target" && used <= effectiveTargetTokens) break
+          if (phase.stopAt === "threshold" && used <= effectiveThresholdTokens) break
+          // A body whose content cannot be recovered is kept, so it is counted as nothing reclaimed.
+          if (!prune(segment, phase.reason)) continue
           if (phase.countedAs === "stale") removedStale++
           else if (phase.countedAs === "valid") removedValid++
           else compactedFavourites++
@@ -309,8 +358,10 @@ export const project = (
     ? problems.join("; ")
     : !settings.enabled
       ? `pruning is off; the request comes to ${used} tokens against the ${capacity}-token context capacity and nothing was pruned`
-      : counted === 0
-        ? `at or under the ${settings.thresholdPercent}% threshold (${used} tokens against the ${capacity}-token context capacity); every body kept in chronological order, each with the class the boundary gave it, so a stale one is never rendered as current`
+      : counted === 0 && preservedUnrecoverable > 0
+        ? `the request stands at ${used} tokens against the ${capacity}-token context capacity; ${preservedUnrecoverable} prunable body(ies) were kept rather than compacted because their content cannot be recovered, so nothing was reclaimed and the capacity cost is reported as it stands`
+        : counted === 0
+          ? `at or under the ${settings.thresholdPercent}% threshold (${used} tokens against the ${capacity}-token context capacity); every body kept in chronological order, each with the class the boundary gave it, so a stale one is never rendered as current`
         : [
             `crossed the ${settings.thresholdPercent}% threshold${
               settings.strategy === "stale-first"
@@ -349,10 +400,16 @@ export const project = (
     pairsPreserved,
     duplicateExecutionPrevented,
     targetTokens,
+    effectiveThresholdTokens,
+    effectiveTargetTokens,
+    preservedUnrecoverable,
+    ...(policyReconciliation === undefined ? {} : { policyReconciliation }),
     references,
     problems,
     strategy: settings.strategy,
-    targetPercent: strategy !== undefined ? targetPercentFor(strategy, settings) : 0,
+    targetPercent: strategy !== undefined
+      ? forcedTarget !== undefined ? percentOf(targetTokens, capacity) : targetPercentFor(strategy, settings)
+      : 0,
     targetAchieved,
     ...(shortfallReason === undefined ? {} : { shortfallReason })
   }

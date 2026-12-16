@@ -115,7 +115,7 @@ export const formatContextLog = (model: string, entry: ContextDiagnostics): stri
     `estimated ${groupDigits(entry.estimatedPromptTokens)} tokens, ${groupDigits(entry.remainingTokens)} left inside the admission boundary`,
     `utilization against the ${groupDigits(capacity.tokens)}-token context capacity ${entry.utilizationPercent}% (a prompt-token estimate, not what the server holds in memory)`,
     pruning,
-    `fresh ${fresh.retained}/${fresh.total} cut=${fresh.cut} omitted=${fresh.omitted} removedOlder=${removed.olderResults.results} removedFresh=${removed.freshResults.results} exhausted=${entry.exhausted}; reason=${entry.reason}`
+    `fresh ${fresh.retained}/${fresh.total} cut=${fresh.cut} omitted=${fresh.omitted} preserved_unrecoverable=${entry.preservedUnrecoverable ?? 0} removedOlder=${removed.olderResults.results} removedFresh=${removed.freshResults.results} exhausted=${entry.exhausted}; reason=${entry.reason}`
   ].join(" · ")
 }
 
@@ -139,7 +139,12 @@ export const formatContextStats = (model: string, usage: ContextUsage): string =
   const strategy = usage.strategy === undefined || usage.strategy === ""
     ? ""
     : ` · strategy ${usage.strategy} · trigger ${usage.thresholdPercent ?? 0}% (${groupDigits(usage.projectedThreshold ?? 0)} tokens) · target ${usage.targetPercent ?? 0}% (${groupDigits(usage.targetTokens ?? 0)} tokens)`
-  return `[Context] ${model} · capacity ${groupDigits(capacity)} (${source}) · planning budget ${groupDigits(budget)}${reservations} · prompt used ${groupDigits(usage.tokens)} (${counted}) · ${physical}% of the context capacity · admission boundary ${groupDigits(admission)} · headroom ${groupDigits(headroom)}${strategy}`
+  // The configured figures are percents of the context capacity as written; the effective ones are what compaction
+  // actually acts at inside the admission boundary. They are shown apart and never substituted for each other.
+  const reconciled = usage.policyReconciliation === undefined || usage.policyReconciliation === ""
+    ? ""
+    : ` · effective trigger ${groupDigits(usage.effectiveThresholdTokens ?? usage.projectedThreshold ?? 0)} tokens · effective target ${groupDigits(usage.effectiveTargetTokens ?? usage.targetTokens ?? 0)} tokens · reconciled into the admission boundary`
+  return `[Context] ${model} · capacity ${groupDigits(capacity)} (${source}) · planning budget ${groupDigits(budget)}${reservations} · prompt used ${groupDigits(usage.tokens)} (${counted}) · ${physical}% of the context capacity · admission boundary ${groupDigits(admission)} · headroom ${groupDigits(headroom)}${strategy}${reconciled}`
 }
 
 /** One compaction as it happened: what the strategy decided, what the shared machinery did, and whether the target was met. */

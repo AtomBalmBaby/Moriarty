@@ -50,4 +50,25 @@
 - Reconciliation wiring lives only in the hierarchical implementation; the original implementation keeps its pre-branch unconditional refusal, as required.
 - Live VS Code integration discovery did not discover standalone files; it was not counted as a pass.
 - Live inference/provider calls require explicit live credentials and remain outside the offline harness.
+
+## Revision 3.4 concise invocation increment
+
+**Branch:** `feature/hierarchical-invocation-rework` (base: integrated `origin/week51`)
+**Authority:** `docs/Moriarty_Hierarchical_Design.md` revision 3.4 remains the sole design authority.
+
+### Implemented
+
+- `src/extension/hierarchical/registry.ts` carries one deterministic grammar: bare identifiers and references, quoted strings, integers, booleans, arrays, accepted JSON objects, positional arguments, `parameter=value` named assignments, mixed lists, resource selectors and method chaining.
+- Positional ordering comes only from explicitly registered `positional`/`shorthandIndex` markers, and variadic collection requires an explicitly variadic registered parameter; no ordering is inferred from internal property order.
+- Scalars normalize into registered collections, so `bash.wait(id)` and `bash.wait(id1,id2)` reach one typed execution identity collection.
+- Registered defaults are applied when a parameter is omitted; an unnamed resource search is literal and `regex=...` is the explicit regular-expression form.
+- Duplicate, conflicting, unmappable or wrongly typed arguments are refused with a concise recovery that names the concise form instead of being silently resolved.
+- JSON object argument bodies remain accepted as a compatibility representation and are never advertised in catalogs, manuals, examples or recovery guidance.
+- Namespace contracts in `bash/tool.ts`, `git/v2.ts` and `browser/tool.ts` register positional ordering, variadic collection and defaults, and their manuals teach only concise invocations.
+- The bundled instruction catalog teaches `bash.run("ls -l")`, `bash.run("ls -1 test-results", sessionId="sess-1")` and `bash.execution("execution-id").output.grep("moriarty")` with the shortest invocation first.
+- Provider transport keeps only the serialization a provider mandates: the model-facing invocation stays `bash.wait(execution-id)` rather than a doubly encoded JSON expression, and logging-side escaping is not treated as model serialization.
+
+### Verification
+
+- `src/test/standalone/hierarchical-invocation.standalone.ts` verifies equivalence across positional, named and compatibility spellings, scalar and collection normalization, mixed arguments and defaults, exact preservation of quoted arbitrary text, refusal of ambiguous arguments, resource addressing and chained methods, and agreement between the production registry and the instruction catalog.
 - Additional production domains are intentionally not migrated.

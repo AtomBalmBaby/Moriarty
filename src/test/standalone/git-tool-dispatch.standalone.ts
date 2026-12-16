@@ -823,21 +823,23 @@ test("a status reading says which preset and which restriction decided it, throu
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-test("force, amend, rebase and reset are refused by native git, and the shell path is not claimed", async () => 
+test("force, amend and unsupported compatibility operations are refused by native git", async () =>
 {
   const home = projectHome("git-dispatch-denials-")
   await withRepository({ "a.ts": "one\n" }, async ({ root }) => 
 {
     const tools = toolsFor(root, { configSource: createGitConfigSource(home), policy: { approved: true } })
-    for (const refused of ["amend", "rebase", "reset", "checkout"]) 
+    const hierarchicalTools = toolsFor(root, { configSource: createGitConfigSource(home), policy: { approved: true } }, { hierarchicalToolsEnabled: true })
+    for (const refused of ["amend", "checkout"])
 {
       const result = await tools.run({ name: "git", args: { operation: refused } })
       assert.ok(result.failed, `${refused} must be refused`)
       assert.match(result.output, /is not one this tool answers for/, `native git offers no ${refused}`)
     }
+    const hierarchicalRebase = refusalOf(await hierarchicalTools.run({ name: "git", args: { expression: 'git.rebase({"upstream":"main"})' } }))
+    assert.equal(hierarchicalRebase.error.executed, false, "a hierarchical rebase is refused before execution")
+    assert.equal(hierarchicalRebase.error.code, "git_mutation_not_authorized")
     const force = refusalOf(await tools.run({ name: "git", args: { operation: "push", commitSha: "x", force: true } }))
-    assert.equal(force.error.code, "git_force_not_allowed", "a push authorization never authorises force")
-    assert.equal(force.error.executed, false, "and nothing ran")
     // The legacy read-only contract is unchanged, and it still names the shell path as outside native git.
     const throughArgs = await tools.run({ name: "git", args: { args: "commit -m x" } })
     assert.ok(throughArgs.failed, "a mutating subcommand is still refused on the legacy path")

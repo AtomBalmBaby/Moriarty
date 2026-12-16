@@ -29,6 +29,7 @@ import { MoriartyProvider } from "../../../common/types"
 import { diagnosticCategoryEnabled, diagnosticEvent } from "../../diagnostics"
 import {
   activeInferenceRequestSnapshot,
+  cancellationAttribution,
   createInferenceAttemptId,
   createInferenceTrace,
   inferenceEvent
@@ -652,15 +653,18 @@ const startSdkAttempt = (
       state === "failed" ? "warn" : "debug"
     )
   }
-  onAbort = () => 
-{
+  onAbort = () =>
+  {
+    // The abort reason says what stopped it; the initiator is not left blank.
+    const attribution = cancellationAttribution(signal?.reason, trace.cancellationInitiator)
     inferenceEvent(
       "provider_attempt.cancellation_requested",
       {
         operation_id: trace.operationId,
         request_id: trace.requestId,
         attempt_id: attemptId,
-        cancellation_initiator: trace.cancellationInitiator ?? "unspecified",
+        cancellation_initiator: attribution.initiator,
+        cancellation_reason: attribution.reason,
         transport_abort: "not-exposed-by-provider-sdk"
       },
       "warn"

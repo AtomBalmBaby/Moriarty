@@ -116,10 +116,13 @@ test("crossing the configured threshold prunes the oldest non-favourite stale bo
   assert.strictEqual(result.threshold, Math.floor((planContext(10_000).window * 80) / 100), "the threshold is a configured percent of the context capacity itself")
   assert.strictEqual(decisionOf(result, "s1"), "reference", "the oldest non-favourite stale body goes first")
   assert.ok(decisionOf(result, "s2") === "reference" || decisionOf(result, "s2") === "compact_reference", "then the next oldest stale body, before anything valid")
-  assert.strictEqual(decisionOf(result, "v"), "kept", "the older valid body is not touched while stale bodies stand")
   assert.strictEqual(decisionOf(result, "u"), "kept", "and the user's own words are never a candidate")
-  assert.ok(result.removedStale >= 2, `stale bodies pruned: ${result.removedStale}`)
-  assert.strictEqual(result.removedValid, 0, "nothing valid was pruned")
+  assert.ok(result.removedStale >= 2, "stale bodies are pruned before the valid one")
+  // The valid body is reached only after the stale tier, and only because the reconciled stop point requires more
+  // than the stale bodies reclaim: a configured target above the admission boundary cannot be the stop point.
+  assert.deepStrictEqual(result.references.map((entry) => entry.segmentId), ["s1", "s2", "v"], "the stale tier is taken before the valid body, in age order")
+  assert.ok(result.tokensAfter <= result.effectiveTargetTokens, "the reclaim reaches the stop point inside the admission boundary")
+  assert.ok(result.policyReconciliation !== undefined, "the configured figures above the admission boundary are reported as reconciled")
 })
 
 test("a favourite is kept until the capacity requires its body, then compacted to a reference", () => 
@@ -302,16 +305,18 @@ test("a dependency that exists only as history does not make a record current", 
   assert.strictEqual(result.removedStale, 0, "nothing was called stale that the boundary did not class as stale")
 })
 
-test("an evicted blob advertises no retrieval", () => 
+test("an evicted blob advertises no retrieval, and its body is preserved rather than destroyed", () => 
 {
   const result = project([
     given("u", "user_instruction", 11_751),
     given("e", "evidence_projection", 16_300, { ageOrder: 2, validity: "stale", observationId: UUID, retrievable: false })
   ], settings(), optionsFor(10_000))
   const reference = referenceFor(result, "e") as { retrieve?: unknown } | undefined
-  assert.ok(reference !== undefined, "the body is still replaced inside its message")
-  assert.strictEqual(reference?.retrieve, undefined, "nothing is offered that the store cannot answer (Rule 6)")
+  assert.strictEqual(referenceFor(result, "e"), undefined, "no reference stands in place of a body whose content cannot be recovered")
+  assert.strictEqual(decisionOf(result, "e"), "kept", "the body stays in chronological order inside its own message")
   assert.strictEqual(result.duplicateExecutionPrevented, true, "and no reference asks for the tool to run again")
+  assert.strictEqual(result.segments.find((segment) => segment.id === "e")?.reason, "evidence_not_recoverable", "and the report names why it was kept rather than compacted")
+  assert.strictEqual(result.preservedUnrecoverable, 1, "the preserved body is counted, so the capacity cost is visible")
 })
 
 test("the threshold at its minimum with a large tool-definition cost still prunes what it can", () =>
@@ -401,10 +406,15 @@ test("the stale-first setting remains available while protecting user instructio
 {
   const selected = readProjectorSettings(readerOf({ chatContextAutoPruning: true, chatContextMaxUtilization: 40, chatContextPruneStrategy: "stale-first" })).settings
   const user = given("user", "user_instruction", 100, { ageOrder: 1 })
-  const stale = given("stale", "evidence_projection", 20_000, { ageOrder: 2, validity: "stale" })
+  const stale = given("stale", "evidence_projection", 20_000, { ageOrder: 2, validity: "stale", observationId: UUID, retrievable: true })
   const result = project([user, stale], selected, optionsFor(10_000))
   assert.equal(decisionOf(result, "user"), "kept")
   assert.equal(result.removedStale, 1)
+  // The same stale body without a retrieval identity is preserved instead of destroyed, so what this measures is the
+  // strategy's availability and the user's protection, not the recovery contract.
+  const unproven = project([user, given("stale", "evidence_projection", 20_000, { ageOrder: 2, validity: "stale" })], selected, optionsFor(10_000))
+  assert.equal(unproven.removedStale, 0, "a stale body with no recoverable identity is not compacted away")
+  assert.equal(unproven.preservedUnrecoverable, 1, "and it is reported as preserved")
 })
 
 test("Stage 11: a segment standing for several contributors is compacted to one derived reference, not the contributor list", () => 

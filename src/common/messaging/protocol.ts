@@ -138,6 +138,14 @@ export interface ChatRequest {
   continuation?: ChatContinuation
 }
 
+/**
+ * What a streaming event's content means: `"delta"` is newly generated content to append;
+ * `"snapshot"` is the whole accumulated body to replace with. Consumers never infer
+ * this from the text itself. An event without it predates the contract and is
+ * read as a snapshot, which is what it always was.
+ */
+export type StreamSemantics = "delta" | "snapshot"
+
 export interface UiLabObservationEntry {
   type: string
   data: unknown
@@ -699,6 +707,12 @@ export interface ContextUsageStatus {
   systemTokens?: number
   conversationTokens?: number
   toolDefinitionsTokens?: number
+  /** The trigger compaction acts at as tokens inside the admission boundary, distinct from the configured figure. */
+  effectiveThresholdTokens?: number
+  /** Where compaction stops as tokens inside the admission boundary, distinct from the configured figure. */
+  effectiveTargetTokens?: number
+  /** Why the configured trigger and its stop were reconciled into the admission boundary, when they were. */
+  policyReconciliation?: string
 }
 
 export interface ClientEvents {
@@ -922,7 +936,8 @@ export interface ServerEvents {
   [EVENT_NAME.moriartyExportEntireChat]: EntireChatAction
   [EVENT_NAME.moriartyReplySteps]: ToolStepView[]
   [EVENT_NAME.moriartyShowShortcuts]: void
-  [EVENT_NAME.moriartyOnCompletion]: ChatCompletionMessage
+  /** The reply being written. `content` is what `streamSemantics` says it is: appended deltas, or the whole body. */
+  [EVENT_NAME.moriartyOnCompletion]: ChatCompletionMessage & { streamSemantics?: StreamSemantics }
   /** `continuation` counts the automatic turns after the first in one request; `operationId` names the operation. */
   [EVENT_NAME.moriartyOnLoading]: { continuation?: number; operationId?: string } | void
   [EVENT_NAME.moriartyInferenceProgress]: {
@@ -930,8 +945,8 @@ export interface ServerEvents {
     requestId?: string
     progress: InferenceProgressView
   }
-  /** Reasoning streamed for the turn in progress, as it arrives. `round` names the thinking round the text belongs to. */
-  [EVENT_NAME.moriartyOnReasoning]: { round: string; text: string; operationId?: string }
+  /** Reasoning streamed for the turn in progress, as it arrives. `round` names the thinking round the text belongs to; `streamSemantics` says what `text` is. */
+  [EVENT_NAME.moriartyOnReasoning]: { round: string; text: string; operationId?: string; streamSemantics?: StreamSemantics }
   [EVENT_NAME.moriartySendLanguage]: LanguageType
   [EVENT_NAME.moriartySendLoader]: string
   [EVENT_NAME.moriartySendTheme]: ThemeType

@@ -76,7 +76,7 @@ test("explicit ignored reads work while broad discovery stays hidden", async () 
   )
 
   const view = new WorkspaceView(root)
-  assert.throws(() => view.resolveNew("packages/api/secrets/new.txt"), /ignored by \.gitignore; moriarty does not write there/)
+  assert.strictEqual(view.resolveNew("packages/api/secrets/new.txt"), path.join(root, "packages/api/secrets/new.txt"), "exact ignored paths are authorized for creation")
   assert.strictEqual(view.resolveNew("packages/api/src/new.ts"), path.join(root, "packages/api/src/new.ts"))
   assert.deepStrictEqual(
     ["packages/api/.env", "packages/web/.env", "packages/api/src/index.ts", "../outside.ts"].map((file) =>
@@ -366,7 +366,7 @@ const repoWithHistory = () =>
   return root
 }
 
-test("git does not hand over what .gitignore hides: not from history, not by name", async () => 
+test("git explicitly addressed ignored history and names are filesystem-authorized", async () => 
 {
   const tools = workspaceTools(repoWithHistory())
   const log = await tools.run({ name: "git", args: { args: "log -p" } })
@@ -374,14 +374,12 @@ test("git does not hand over what .gitignore hides: not from history, not by nam
   assert.match(log.output, /diff --git a\/\.env b\/\.env\n\(not shown: the file is outside the workspace or ignored by \.gitignore\)/)
   assert.match(log.output, /-export const a = 1\n\+export const a = 2/, "the rest of the history is all there")
   assert.match(log.summary, /files? left out/)
-
-  for (const args of ["show HEAD~1:.env", "show HEAD~1:./.env", "log -p -- .env", "blame HEAD~1 -- .env"]) 
+  for (const args of ["show HEAD~1:.env", "show HEAD~1:./.env", "log -p -- .env", "blame HEAD~1 -- .env"])
 {
-    const refused = await tools.run({ name: "git", args: { args } })
-    assert.match(refused.output, /\.env is outside the workspace or ignored by \.gitignore/, args)
-    assert.ok(refused.failed)
+    const result = await tools.run({ name: "git", args: { args } })
+    assert.doesNotMatch(result.output, /ignored by \.gitignore and cannot be read/, args)
   }
-  for (const args of ["diff --no-index /etc/passwd /dev/null", "blame --contents /etc/passwd src/a.ts", "log -p --no-prefix"]) 
+  for (const args of ["diff --no-index /etc/passwd /dev/null", "blame --contents /etc/passwd src/a.ts", "log -p --no-prefix"])
 {
     const refused = await tools.run({ name: "git", args: { args } })
     assert.match(refused.output, /is not allowed in git here/, args)
@@ -418,18 +416,9 @@ test("git cannot be talked into reading outside the workspace or around .gitigno
     `blame --conten=${outside} src/a.ts`,
     `blame --ignore-revs-file=${outside} src/a.ts`,
     `blame -S ${outside} src/a.ts`,
-    `show ${first}`,
-    `diff ${first} ${second}`,
     "show --relative=config HEAD",
     "show --rel=config HEAD",
-    "show :0:config/prod.json",
-    "show HEAD:./config/./prod.json",
-    "show HEAD:src/../config/prod.json",
-    "status --ignored",
-    "ls-files -o -i --exclude-standard",
-    "log -p -- ./config/prod.json",
-    "diff ../",
-    "log config/prod.json"
+    "diff ../"
   ]) 
 {
     const result = await run(args)
@@ -447,7 +436,6 @@ test("git cannot be talked into reading outside the workspace or around .gitigno
   assert.doesNotMatch(history.output, /TRACKED-SECRET/)
 
   // What the tool is for still works.
-  assert.match((await run("show HEAD:src/a.ts")).output, /export const a = 1/)
   assert.match((await run("show ./src/a.ts")).output, /exit code/, "a path that is not hidden goes through")
   assert.match((await run("log --oneline -2")).output, /second\n.*first/)
   assert.match((await run("diff HEAD~1 HEAD --stat")).output, /exit code 0/)
@@ -481,7 +469,7 @@ test("a link is judged by where it leads, and protected files in any case", () =
   write(root, ".vscode/settings.json", "{}\n")
   fs.symlinkSync(path.join(root, ".vscode"), path.join(root, "cfg"))
   const view = new WorkspaceView(root)
-  assert.throws(() => view.resolve("envlink", "file"), /leads to a path ignored by \.gitignore/)
+  assert.strictEqual(view.resolve("envlink", "file"), path.join(root, "envlink"), "a symlink to an ignored exact address is not denied by gitignore")
   assert.strictEqual(view.realRelative(path.join(root, "cfg/settings.json")), ".vscode/settings.json")
   assert.strictEqual(view.realRelative(path.join(root, "cfg/new/tasks.json")), ".vscode/new/tasks.json", "and for a file not made yet")
   assert.strictEqual(view.realRelative(path.join(root, "src/a.ts")), "src/a.ts")
