@@ -13,7 +13,6 @@
 import * as cheerio from "cheerio"
 
 import { ASSISTANT, SYSTEM, TOP_LEVEL_MENTIONS, USER } from "../../common/constants"
-import { isContinuationText } from "../../common/messaging/chat-continuation"
 import { ChatCompletionMessage } from "../../common/types"
 
 export type ContextSource = "workspace" | "problems" | "git" | "terminal"
@@ -130,50 +129,30 @@ export interface TurnContext {
 }
 
 /**
- * What the previous reply's tools were asked and returned comes with the
- * new question, once: as context from the user's side, and not in the
- * reply itself. A model shown a transcript in its own earlier turn writes
- * the next one the same way, tool results and all, without calling a tool
- * (qwen3-coder did, one follow-up in three). Older replies carry only
- * their answers, which already say what they found.
+ * What the previous reply's tools were asked and returned, when a reply is held without its own transcript:
+ * the notes are then the only record of what those tools did, so they go with the reply rather than being
+ * dropped. This follows from what a reply holds, never from what kind of turn started.
  */
-const TOOL_NOTES_HEADER =
-  "[For reference: the tool calls and results behind your previous reply. The user did not see them.]"
-const NEW_MESSAGE_HEADER = "[The user's new message:]"
+const SUMMARY_HEADER =
+  "[For reference: the tool calls and results behind this reply. The user did not see them.]"
 
 /**
- * The replies a Continue carries on: the assistant replies after the latest real request, joined by the continuation
- * messages between them. Returns their indexes, not counting the last message, which is the continuation itself.
- */
-const continuedIndexes = (messages: ChatCompletionMessage[]): Set<number> => 
-{
-  const indexes = new Set<number>()
-  for (let i = messages.length - 2; i >= 0; i--) 
-{
-    const message = messages[i]
-    if (message.role === ASSISTANT) indexes.add(i)
-    else if (message.role === USER && isContinuationText(message.prompt ?? userText(message))) continue
-    else break
-  }
-  return indexes
-}
-
-/**
- * The messages to send for the webview's conversation, whose last message
- * is the user's new question. When `continuing`, the replies the question
- * carries on from are sent with the tool steps they exchanged, as the
- * model saw them, so it resumes with its own calls and results.
+ * What the model is sent for the webview's conversation, whose last message is the user's new question.
+ *
+ * Conversation construction rebuilds the conversation faithfully: every reply carries the tool calls and
+ * results it exchanged, in the order they were exchanged, with the roles the provider gave them. The whole
+ * conversation is therefore available to the context management pipeline, which decides what a request
+ * carries - the body, a bounded reference, or an exclusion - against the configured policy and reports it.
+ *
+ * Construction pre-decides none of that. An ordinary follow-up is not a lesser kind of turn than a
+ * Continue: no reply's history is left out because of which kind of turn the user started, and no reply's
+ * history is replaced by a summary of it when the reply's own record is available.
  */
 export const buildChatTurn = async (
   messages: ChatCompletionMessage[],
-  context: TurnContext,
-  options: { continuing?: boolean } = {}
-): Promise<ChatCompletionMessage[]> => 
-{
-  const continued = options.continuing ? continuedIndexes(messages) : new Set<number>()
-  const history = messages
-    .slice(0, -1)
-    .map((message) => ({ message, text: modelText(message) }))
+  context: TurnContext
+): Promise<ChatCompletionMessage[]> => {
+  const history = messages.slice(0, -1).map((message) => ({ message, text: modelText(message) }))
   const last = messages[messages.length - 1]
   const said = last.prompt ?? userText(last)
   const question = withoutSources(said)
@@ -182,27 +161,18 @@ export const buildChatTurn = async (
     contextSources(said),
     history.map(({ message, text }) => ({ ...message, content: text }) as ChatCompletionMessage)
   )
-  // The reply the question carries on from keeps its tool steps in the
-  // transcript, so its notes would say the same twice.
-  const resumed = messages.length - 2
-  const transcribed = continued.has(resumed) && !!messages[resumed].toolTranscript?.length
-  // The last reply's notes; when it failed after its tools ran, the error
-  // message came after it, and the notes are on the reply before that.
-  let notes: string | undefined
-  for (let i = resumed; i >= 0 && messages[i].role === ASSISTANT && !notes && !transcribed; i--) 
-{
-    notes = messages[i].toolNotes?.trim() || undefined
-  }
-  // The notes go before the question and the question's own context after
-  // it: what the user is asking now is what the message should end on.
+  // The question's own context comes after the question, so the message ends on what the user asks now.
   const asked = `${question}\n\n${extra.trim()}`.trim()
   return [
     { role: SYSTEM, content: await context.systemPrompt() },
-    ...history.flatMap(({ message, text }, index) => 
-{
-      const transcript = continued.has(index) ? message.toolTranscript : undefined
-      return transcript?.length ? [...transcript, toApiMessage(message, text)] : [toApiMessage(message, text)]
+    ...history.flatMap(({ message, text }) => {
+      // The reply's own calls and results, ahead of the reply's text, so the order the work happened in
+      // is the order the model reads it in, and each call stays beside the result it produced.
+      const transcript = message.toolTranscript
+      if (transcript?.length) return [...transcript, toApiMessage(message, text)]
+      const notes = message.toolNotes?.trim()
+      return [toApiMessage(message, notes ? `${SUMMARY_HEADER}\n${notes}\n\n${text}` : text)]
     }),
-    toApiMessage(last, notes ? `${TOOL_NOTES_HEADER}\n${notes}\n\n${NEW_MESSAGE_HEADER}\n${asked}` : asked)
+    toApiMessage(last, asked)
   ]
 }

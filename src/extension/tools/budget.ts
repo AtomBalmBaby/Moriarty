@@ -493,6 +493,27 @@ export const stripResultIntegrity = (output: string): string =>
 export const withResultIntegrity = (output: string, integrity: ToolResultIntegrity): string =>
   `${stripResultIntegrity(output).replace(/\n$/, "")}\n${formatResultIntegrity(integrity)}`
 
+/**
+ * The observation id a delivered result names for itself, read as found from the integrity envelope the
+ * existing compaction already emitted beside it. This is how a body the conversation carries from an earlier
+ * reply keeps the identity the store can be pointed at later, without a second record of it: nothing here
+ * writes an id, and an envelope that names none leaves the id unknown rather than assumed.
+ */
+export const observedResultId = (output: string): string | undefined => {
+  for (const line of output.split("\n")) {
+    if (!line.startsWith(RESULT_INTEGRITY_PREFIX)) continue
+    try {
+      const parsed: unknown = JSON.parse(line.slice(RESULT_INTEGRITY_PREFIX.length))
+      const id = typeof parsed === "object" && parsed !== null ? (parsed as { observationId?: unknown }).observationId : undefined
+      return typeof id === "string" && id !== "" ? id : undefined
+    }
+    catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
 /** Fit a file read without cutting inside a source line and update the same integrity object passed to the model. */
 export const fitFileResult = (
   output: string,

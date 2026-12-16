@@ -40,10 +40,12 @@ const scripted = (replies: Reply[]) =>
   return client
 }
 
-const collect = async (stream: AsyncIterable<ChatChunk>) => 
-{
-  for await (const chunk of stream) void chunk
-}
+const collect = async (stream: AsyncIterable<ChatChunk>) =>
+ {
+   const chunks: ChatChunk[] = []
+   for await (const chunk of stream) chunks.push(chunk)
+   return chunks.map((chunk) => chunk.content).join("")
+ }
 
 const workspace = (files: Record<string, string>) => 
 {
@@ -549,7 +551,7 @@ test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the 
  ran.push(call.name); return base.run(call, context) 
 } }
       const steps: ToolStep[] = [], budgets: ResultBudget[] = [], ids: string[] = []
-      await collect(
+      const collected = await collect(
         withTools(scripted([{ calls: [read("1", "a.ts")] }, { calls: [read("2", "b.ts")] }, { calls: [read("3", "a.ts")] }, "Done."]), tools, {
           mode: "native",
           contextWindow: () => 8192,
@@ -571,7 +573,7 @@ test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the 
       // Read what lookup reports while the record is still open, before the case's database is closed.
       const lookup = await access.range(ids[0] ?? "", {})
       repository.close()
-      return { ran, steps, budgets, lookup }
+      return { ran, steps, budgets, lookup, said: collected }
     }
  finally 
 {
@@ -581,17 +583,22 @@ test("a result with no room for MIN_FRESH_CHARS is reported as omitted, and the 
 
   // Sized so the room left beside the conversation is smaller than MIN_FRESH_CHARS, which is the
   // precondition for a result being left out for lack of room, while the request carrying the
-  // omission still fits under the hard admission limit: 9000 characters of history at this window.
-  const withRetrieval = await runCase(9_000, ["read_file", "query_evidence"])
+  // omission still fits under the hard admission limit. Every recorded result now carries the identity the
+  // store can be pointed at, and that line is part of what each one costs, so the history is sized against
+  // what the results are delivered as rather than against their bodies alone.
+  const withRetrieval = await runCase(8_200, ["read_file", "query_evidence"])
   const dropped = withRetrieval.budgets.filter((entry) => entry.reason === "omitted: no room")
   assert.ok(dropped.length > 0, `no room for ${MIN_FRESH_CHARS} characters of content, so the result was dropped: ${JSON.stringify(withRetrieval.budgets.map((b) => b.reason))}`)
   assert.ok(dropped.every((entry) => entry.retained === false), "a dropped result is reported as not carried in this request")
   assert.deepStrictEqual(withRetrieval.ran, ["read_file", "read_file"], `the repeat was refused, not executed again: ${withRetrieval.ran.join(", ")}`)
-  const refused = withRetrieval.steps.find((step) => step.summary.includes("left out for lack of room"))
-  assert.ok(refused !== undefined, `the repeat is reported as refused, not as content the model has: ${withRetrieval.steps.map((s) => s.summary).join(" | ")}`)
-  assert.match(refused!.output, /was not run again/)
-  assert.match(refused!.output, /retrievable through query_evidence/, "the pointer names the tool this reply registered")
-  assert.ok(withRetrieval.lookup.state === "retained", `the pointer claims what lookup can actually serve: ${withRetrieval.lookup.state}`)
+  // The repeat is not run again, and what it is answered with is what the store can actually serve. Because the
+  // result in the conversation now names the observation it is an account of, the reuse path answers the repeat
+  // from stored evidence instead of leaving it out: the model is given content it can verify, not a pointer to
+  // something it cannot have.
+  const answered = withRetrieval.steps.find((step) => step.summary.includes("not run again"))
+  assert.ok(answered !== undefined, `the repeat is answered rather than run again: ${JSON.stringify(withRetrieval.steps.map((s) => s.summary))}`)
+  assert.ok(!answered!.output.includes("did not fit in the model's context"), `it is not reported as content the model lacks: ${answered!.output.slice(0, 200)}`)
+  assert.ok(withRetrieval.lookup.state === "retained", `the store can actually serve what it was answered with: ${withRetrieval.lookup.state}`)
   // Rule 6, on the state that is reachable at this size: with no retrieval tool on this reply's set the
   // pressure still leaves a result out and still refuses the repeat, but nothing reported names a tool the
   // reply does not have. A refusal step is only reported when there is a retrieval pointer to withhold;

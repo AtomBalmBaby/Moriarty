@@ -133,7 +133,7 @@ import { createAccessPreflight } from "../tools/access-preflight"
 import { type ContextCapacity, type ContextDiagnostics, type ContextUsage, ContextUsageStore, DEFAULT_ESTIMATION_MARGIN_PERCENT, FALLBACK_CONTEXT_TOKENS, resolveEstimationMarginPercent, TokenEstimator, usageForDisplay } from "../tools/budget"
 import { formatCompactionDecision, formatContextLog, formatContextStats, formatCountedTokens, formatFullRequestTrace, formatInferencePerformance, formatOperationStatistics, formatRequestBreakdown, type FullRequestPayload, type RequestBreakdown } from "../tools/context-breakdown"
 import { evidenceTools, storedResultAnswerer, withEvidenceTools } from "../tools/evidence"
-import { DEFAULT_MAX_STEPS, describeFallback, describeResultBudget, flattenToolHistory, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
+import { DEFAULT_MAX_STEPS, describeFallback, describeResultBudget, GENERATION_LIMIT_DEFAULTS, generationLimitsFrom, GenerationStopped, pause, type ToolLoopOptions,ToolLoopUsage, toolModeFor, withTools } from "../tools/loop"
 import type { McpToolSpec } from "../tools/mcp"
 import { insideGitRepository } from "../tools/more"
 import type { GitHostCallDecision, GitOperationRequest } from "../tools/operation-authorization"
@@ -926,14 +926,19 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     return this._generation.running || this._preparing
   }
 
+  /** What the reply being written has reported of its tools so far, so an interrupted reply keeps its working history. */
+  private _activeToolNotes?: string
+  private _activeToolTranscript?: ChatCompletionMessage[]
+
   /**
-   * What the reply being written has accumulated so far: its streamed text and the tool
-   * steps it has taken. A reload persists this through the established save routine, so the
-   * activity gathered since the last user message survives the reload.
+   * What the reply being written has accumulated so far: its streamed text, the tool steps it has taken, and
+   * the working history it has reported - its calls and results. A reload persists this through the established
+   * save routine, so the activity gathered since the last user message survives the reload with the history a
+   * resumed reply needs to go on from it, rather than arriving with only its steps and its streamed text.
    */
   public replyActivity()
   {
-    return { text: this._generation.streaming, steps: this._steps.steps }
+    return { text: this._generation.streaming, steps: this._steps.steps, notes: this._activeToolNotes, transcript: this._activeToolTranscript }
   }
 
   /**
@@ -1476,9 +1481,13 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     const compactCommand = messages.map((message) => message.prompt ?? message.content).filter((entry): entry is string => typeof entry === "string").join("\n").trim().toLowerCase() === "/compact"
     if (compactCommand)
     {
+      // Arming is all this performs: the pipeline decides at the next planning boundary. The conversation stays intact -
+      // rebuilding it here would drop the tool transcript and the notes naming what the tools did, and the next turn is
+      // rebuilt from the conversation the webview holds anyway, so a rebuild here is not what any request would send.
       this._forceContextCompaction = true
-      this._conversation = flattenToolHistory(messages)
-      const response = "Context compacted locally. Active intent, TODO state, evidence and operation continuity were preserved; the next inference request will use the rebuilt context."
+      // Nothing has been reclaimed at this point: the compaction is armed for the next planning boundary and is
+      // recorded there. Claiming a compaction that has not happened reports a reclamation the host never made.
+      const response = "Context compaction is armed for the next request. It runs at the next context-planning boundary, reclaims what it can, and is recorded there with what it reclaimed and why it could not reach the target. Active intent, TODO state, evidence and operation continuity are preserved."
       this._bridge.emit(EVENT_NAME.moriartyAddMessage, { role: ASSISTANT, content: response })
       return response
     }
@@ -1684,7 +1693,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
               const hint = view ? editorHint(view) : ""
               return hint ? `${hint}\n\n${context}` : context
             }
-          }, { continuing })
+          })
         }
  finally 
 {
@@ -3274,6 +3283,9 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     // Asked now, so the reply can say how much of the context it used.
     void this.contextCapacity(provider)
     this._steering = []
+    // The working history belongs to the reply being written; none is carried in from an earlier one.
+    this._activeToolNotes = undefined
+    this._activeToolTranscript = undefined
     this._steerable = !!view
     // Every model turn, including an automatic continuation,
     // is generating from here on; the chat shows its tool steps while it does.
@@ -3283,8 +3295,15 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
       operationId: this._lifecycle.contextOperationId ?? this._lifecycle.operationId
     })
     const hooks = {
-      onNotes: (notes: string | undefined) => (toolNotes = notes),
-      onTranscript: (messages: ChatCompletionMessage[]) => (toolTranscript = messages.length ? messages.map((message) => ({ ...message })) : undefined),
+      // Held beside the reply too, so a reload or a stop that interrupts it still has its working history.
+      onNotes: (notes: string | undefined) => {
+        toolNotes = notes
+        this._activeToolNotes = notes
+      },
+      onTranscript: (messages: ChatCompletionMessage[]) => {
+        toolTranscript = messages.length ? messages.map((message) => ({ ...message })) : undefined
+        this._activeToolTranscript = toolTranscript
+      },
       onUsage: (counted: ToolLoopUsage) => 
 {
         Object.assign(usage, counted)
@@ -3385,11 +3404,11 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
             return undefined
           }
         }
-          // Tool evidence is provenance, never a prerequisite for delivering the model-visible
-          // result. Persist it asynchronously so lookup/edit/search/command operations can
-          // all continue independently and preserve their own ordering.
-          void persist()
-          return undefined
+          // Tool evidence is provenance, never a prerequisite for delivering the result: a record failure is
+          // reported and the result stands as the host saw it. The identity is reported back so the delivered
+          // result names the observation it is an account of, and a later turn that carries it from history can
+          // be pointed at the store instead of being read as unrecoverable content.
+          return persist()
       }
     }
     const todoScope = this.activeTodoScope()
@@ -3883,6 +3902,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
         this._forceContextCompaction = false
         return forced
       },
+      onContextRefusal: (detail) => this._lifecycle.refuse(`context admission refused: ${detail}`),
       contextDiagnostics: contextDiagnosticsSink,
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
       estimationMarginPercent: this.estimationMarginPercent(),
@@ -4279,6 +4299,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
         this._forceContextCompaction = false
         return forced
       },
+      onContextRefusal: (detail) => this._lifecycle.refuse(`context admission refused: ${detail}`),
       contextDiagnostics: contextDiagnosticsSinkTools,
       projectorSettings: () => readProjectorSettings((key, fallback) => this.config.get(key, fallback)).settings,
       estimationMarginPercent: this.estimationMarginPercent(),

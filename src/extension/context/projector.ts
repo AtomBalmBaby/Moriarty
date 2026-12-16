@@ -152,6 +152,8 @@ export interface ProjectionResult {
   effectiveTargetTokens: number
   /** Bodies kept rather than compacted because their content cannot be recovered afterwards. */
   preservedUnrecoverable: number
+  /** Whether the request crossed the trigger this projection acted on, so a decision that reclaimed nothing stays distinguishable from one that never ran. */
+  crossed: boolean
   /** When a configured figure sat above the admission boundary and was reconciled into it, naming both figures. */
   policyReconciliation?: string
 }
@@ -329,7 +331,10 @@ export const project = (
         for (const segment of phase.select({ prunable, used, crossing, thresholdTokens: effectiveThresholdTokens, targetTokens: effectiveTargetTokens })) 
         {
           if (phase.stopAt === "target" && used <= effectiveTargetTokens) break
-          if (phase.stopAt === "threshold" && used <= effectiveThresholdTokens) break
+          // A forced compaction zeroes its own trigger, so a tier that stops at the trigger stops at a figure no
+          // reclamation can reach and would run to exhaustion, compacting favourites the room never required. Its stop
+          // is the room the caller supplied instead: favourites are reached only as far as that room requires (Rule 5).
+          if (phase.stopAt === "threshold" && used <= (settings.forcedTargetTokens === undefined ? effectiveThresholdTokens : effectiveTargetTokens)) break
           // A body whose content cannot be recovered is kept, so it is counted as nothing reclaimed.
           if (!prune(segment, phase.reason)) continue
           if (phase.countedAs === "stale") removedStale++
@@ -403,6 +408,7 @@ export const project = (
     effectiveThresholdTokens,
     effectiveTargetTokens,
     preservedUnrecoverable,
+    crossed: crossing,
     ...(policyReconciliation === undefined ? {} : { policyReconciliation }),
     references,
     problems,

@@ -420,12 +420,19 @@ export class ConversationHistory extends Base
     const activity = this._chatService.replyActivity()
     const text = activity.text.trim()
     const steps = activity.steps
+    const notes = activity.notes?.trim()
+    const transcript = activity.transcript
     const messages = [...stored.messages]
-    if (text || steps.length) {
+    if (text || steps.length || notes || transcript?.length) {
       messages.push({
         role: ASSISTANT,
         content: text,
         ...(steps.length ? { toolSteps: steps } : {}),
+        // The working history a resumed reply goes on from: its own calls and results, and the notes that
+        // stand in for them when no transcript is held. An interrupted reply must not arrive with its steps
+        // and its streamed text alone, because that discards the history it was working with.
+        ...(notes ? { toolNotes: notes } : {}),
+        ...(transcript?.length ? { toolTranscript: transcript } : {}),
         meta: { stopped: true }
       })
     }
