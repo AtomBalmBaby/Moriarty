@@ -1984,8 +1984,8 @@ class ToolLoop
         const conversationId = this._options.conversationId?.()
         const bashName = name === "bash" || name.startsWith("bash.")
         const bashExpression = pending.call?.args.expression
-          ?? (pending.call ? JSON.stringify(pending.call.args) : undefined)
-        const refuseGitBash = bashName && !!pending.call
+          ?? (typeof rawArguments === "string" ? rawArguments : JSON.stringify(pending.call?.args ?? {}))
+        const refuseGitBash = bashName
           && !!conversationId
           && isGitBashCommand(bashExpression)
           && !this._options.gitBashFirstRefusalConsumed?.(conversationId)
