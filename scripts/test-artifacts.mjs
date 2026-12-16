@@ -24,9 +24,9 @@ const walkFiles = (root, predicate) => {
   return found
 }
 
-export const findStaleCompiledArtifacts = (repositoryRoot) => {
+export const findStaleCompiledArtifacts = (repositoryRoot, compiledRoot = path.join(repositoryRoot, "out")) => {
   const sourceRoot = path.join(repositoryRoot, "src")
-  const outputRoot = path.join(repositoryRoot, "out")
+  const outputRoot = compiledRoot
   const stale = []
 
   for (const source of walkFiles(sourceRoot, (file) => {
@@ -54,9 +54,9 @@ export const findStaleCompiledArtifacts = (repositoryRoot) => {
   return stale
 }
 
-export const findOrphanTestArtifacts = (repositoryRoot) => {
+export const findOrphanTestArtifacts = (repositoryRoot, compiledRoot = path.join(repositoryRoot, "out")) => {
   const testSourceRoot = path.join(repositoryRoot, "src/test")
-  const testOutputRoot = path.join(repositoryRoot, "out/test")
+  const testOutputRoot = path.join(compiledRoot, "test")
   const expected = new Set(
     walkFiles(testSourceRoot, (file) => SOURCE_EXTENSIONS.includes(path.extname(file)))
       .map((source) => sourceOutputPath(testSourceRoot, testOutputRoot, source))
@@ -64,5 +64,5 @@ export const findOrphanTestArtifacts = (repositoryRoot) => {
   )
   return walkFiles(testOutputRoot, (file) => file.endsWith(".standalone.js") || file.endsWith(".test.js"))
     .filter((artifact) => !expected.has(artifact))
-    .map((artifact) => path.relative(repositoryRoot, artifact))
+    .map((artifact) => path.relative(compiledRoot, artifact))
 }

@@ -175,11 +175,12 @@ if (cancelRunId || hasOption("cancel")) {
 }
 
 const sourceRevision = getRevision()
-let standaloneFiles = fs.existsSync(path.join(repositoryRoot, "out/test/standalone"))
-  ? fs.readdirSync(path.join(repositoryRoot, "out/test/standalone")).filter((file) => file.endsWith(".standalone.js")).map((file) => path.join(repositoryRoot, "out/test/standalone", file))
+const compiledRoot = path.join(runScratch, "test-build")
+let standaloneFiles = fs.existsSync(path.join(compiledRoot, "test/standalone"))
+  ? fs.readdirSync(path.join(compiledRoot, "test/standalone")).filter((file) => file.endsWith(".standalone.js")).map((file) => path.join(compiledRoot, "test/standalone", file))
   : []
-let suiteFiles = fs.existsSync(path.join(repositoryRoot, "out/test/suite"))
-  ? fs.readdirSync(path.join(repositoryRoot, "out/test/suite")).filter((file) => file.endsWith(".test.js")).map((file) => path.join(repositoryRoot, "out/test/suite", file))
+let suiteFiles = fs.existsSync(path.join(compiledRoot, "test/suite"))
+  ? fs.readdirSync(path.join(compiledRoot, "test/suite")).filter((file) => file.endsWith(".test.js")).map((file) => path.join(compiledRoot, "test/suite", file))
   : []
 
 if (hasOption("list")) {
@@ -439,33 +440,35 @@ const runProcess = (label, command, commandArgs, env = {}) => new Promise((resol
 })
 
 
-
 const buildIfNeeded = async () => {
   const buildStartedAt = Date.now()
-  const stale = findStaleCompiledArtifacts(repositoryRoot)
-  const orphans = findOrphanTestArtifacts(repositoryRoot)
+  fs.mkdirSync(compiledRoot, { recursive: true })
+  const compiledNodeModules = path.join(compiledRoot, "node_modules")
+  if (!fs.existsSync(compiledNodeModules)) fs.symlinkSync(path.join(repositoryRoot, "node_modules"), compiledNodeModules, "dir")
+  const stale = findStaleCompiledArtifacts(repositoryRoot, compiledRoot)
+  const orphans = findOrphanTestArtifacts(repositoryRoot, compiledRoot)
   if (stale.length || orphans.length) {
     if (orphans.length) {
       for (const relative of orphans) {
-        const artifact = path.join(repositoryRoot, relative)
+        const artifact = path.join(compiledRoot, relative)
         fs.rmSync(artifact, { force: true })
         fs.rmSync(`${artifact}.map`, { force: true })
       }
     }
-    const result = await runProcess("compile-tests", "npm", ["run", "build-tests"], {})
+    const tsc = path.join(repositoryRoot, "node_modules", ".bin", process.platform === "win32" ? "tsc.cmd" : "tsc")
+    const result = await runProcess("compile-tests", tsc, ["-p", ".", "--outDir", compiledRoot], {})
     if (result.exitCode !== 0) throw new Error(`Test compilation failed with exit code ${result.exitCode}`)
   }
-  const standaloneDir = path.join(repositoryRoot, "out/test/standalone")
-  const suiteDir = path.join(repositoryRoot, "out/test/suite")
+  const standaloneDir = path.join(compiledRoot, "test/standalone")
+  const suiteDir = path.join(compiledRoot, "test/suite")
   standaloneFiles = fs.existsSync(standaloneDir)
     ? fs.readdirSync(standaloneDir).filter((file) => file.endsWith(".standalone.js")).map((file) => path.join(standaloneDir, file))
     : []
   suiteFiles = fs.existsSync(suiteDir)
     ? fs.readdirSync(suiteDir).filter((file) => file.endsWith(".test.js")).map((file) => path.join(suiteDir, file))
     : []
-
-  const remainingStale = findStaleCompiledArtifacts(repositoryRoot)
-  const remainingOrphans = findOrphanTestArtifacts(repositoryRoot)
+  const remainingStale = findStaleCompiledArtifacts(repositoryRoot, compiledRoot)
+  const remainingOrphans = findOrphanTestArtifacts(repositoryRoot, compiledRoot)
   if (remainingStale.length || remainingOrphans.length) {
     const staleSummary = remainingStale.slice(0, 10).map((entry) => `${entry.source} -> ${entry.artifact}`).join(", ")
     const orphanSummary = remainingOrphans.slice(0, 10).join(", ")
@@ -485,7 +488,7 @@ const runStandalone = async () => {
   const selectedFiles = repeatedOption("file")
   if (selectedFiles.length) {
     files = selectedFiles.map((file) => path.resolve(repositoryRoot, file))
-      .map((file) => file.endsWith(".standalone.js") ? file : path.join(repositoryRoot, "out/test/standalone", `${path.basename(file, path.extname(file)).replace(/\.standalone$/, "")}.standalone.js`))
+      .map((file) => file.endsWith(".standalone.js") ? file : path.join(compiledRoot, "test/standalone", `${path.basename(file, path.extname(file)).replace(/\.standalone$/, "")}.standalone.js`))
       .filter((file) => fs.existsSync(file))
     if (!files.length) throw new Error("Invalid test file selection: no matching standalone test file.")
   }
@@ -591,7 +594,7 @@ const runVscode = async () => {
     (fs.existsSync(designatedProviderFile) ? designatedProviderFile : legacyProviderFile)
   const deterministicProviderFile = providerFileOption ||
     path.join(repositoryRoot, "src/test/moriarty-providers.json")
-  const result = await runProcess("vscode-integration", process.execPath, [path.join(repositoryRoot, "out/test/runTest.js")], {
+  const result = await runProcess("vscode-integration", process.execPath, [path.join(compiledRoot, "test/runTest.js")], {
     MORIARTY_TEST_RUN_ID: runId,
     MORIARTY_TEST_PARENT_RUN: "1",
     MORIARTY_TEST_MODE: mode,
@@ -600,6 +603,9 @@ const runVscode = async () => {
     MORIARTY_LIVE: live ? "1" : "0",
     MORIARTY_TEST_DETERMINISTIC: live ? "0" : "1",
     MORIARTY_DEV_PROVIDERS_FILE: live ? liveProviderFile : deterministicProviderFile,
+    MORIARTY_TEST_EXTENSION_ROOT: repositoryRoot,
+    MORIARTY_TEST_COMPILED_ROOT: compiledRoot,
+    NODE_PATH: path.join(repositoryRoot, "node_modules"),
     MORIARTY_DEV_PROVIDERS_OVERRIDE: live
       ? (process.env.MORIARTY_DEV_PROVIDERS_OVERRIDE || "1")
       : "1"
