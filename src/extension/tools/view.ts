@@ -255,6 +255,13 @@ export class WorkspaceView
     if (external) return this.externalDenied(external, absolute, isDirectory) !== undefined
     return this.ignored(path.relative(this.root, absolute), isDirectory)
   }
+  /** Moriarty's internal Git and project database paths are protected even on an exact-addressed call. */
+  protectedRelative(relative: string): boolean
+  {
+    const parts = relative.replace(/\\/g, "/").replace(/^\.\/+/, "")
+    return parts === ".git" || parts.startsWith(".git/") ||
+      /^\.moriarty\/project\.sqlite(?:-(?:wal|shm|journal))?$/.test(parts)
+  }
 
   visible(absolute: string): boolean 
 {
@@ -382,22 +389,12 @@ export class WorkspaceView
     }
     const stat = fs.statSync(real)
     const realRel = path.relative(this._realRoot, real)
-    if (realRel && realRel !== rel && this.ignored(realRel, stat.isDirectory())) 
-{
-      throw new ToolInputError(
-        this.blocked(realRel, stat.isDirectory())
-          ? `${cleaned} leads to a path the team's rules keep from the agent, and cannot be read.`
-          : `${cleaned} leads to a path ignored by .gitignore and cannot be read.`
-      )
-    }
-    if (rel && this.ignored(rel, stat.isDirectory())) 
-{
-      throw new ToolInputError(
-        this.blocked(rel, stat.isDirectory())
-          ? `${cleaned} is kept from the agent by the team's rules and cannot be read.`
-          : `${cleaned} is ignored by .gitignore and cannot be read.`
-      )
-    }
+    if (this.protectedRelative(realRel) || this.protectedRelative(rel))
+      throw new ToolInputError(`${cleaned} is an internal protected resource and cannot be read or changed.`)
+    if (realRel && realRel !== rel && this.blocked(realRel, stat.isDirectory()))
+      throw new ToolInputError(`${cleaned} leads to a path the team's rules keep from the agent, and cannot be read.`)
+    if (rel && this.blocked(rel, stat.isDirectory()))
+      throw new ToolInputError(`${cleaned} is kept from the agent by the team's rules and cannot be read.`)
     if (kind === "file" && !stat.isFile()) throw new ToolInputError(`${cleaned} is not a file.`)
     if (kind === "dir" && !stat.isDirectory()) throw new ToolInputError(`${cleaned} is not a directory.`)
     return absolute
@@ -432,6 +429,7 @@ export class WorkspaceView
     if (!this.inside(real) || rel.startsWith("..") || path.isAbsolute(rel)) throw new ToolInputError(`${cleaned} is outside the workspace.`)
     const stat = fs.statSync(real)
     const realRel = path.relative(this._realRoot, real)
+    if (this.protectedRelative(realRel) || this.protectedRelative(rel)) throw new ToolInputError(`${cleaned} is an internal protected resource and cannot be read or changed.`)
     if (realRel && realRel !== rel && this.blocked(realRel, stat.isDirectory())) throw new ToolInputError(`${cleaned} leads to a path the team's rules keep from the agent, and cannot be read.`)
     if (rel && this.blocked(rel, stat.isDirectory())) throw new ToolInputError(`${cleaned} is kept from the agent by the team's rules and cannot be read.`)
     if (kind === "file" && !stat.isFile()) throw new ToolInputError(`${cleaned} is not a file.`)
@@ -509,14 +507,10 @@ export class WorkspaceView
 {
       throw new ToolInputError(`${cleaned} is outside the workspace.`)
     }
-    if (this.ignored(rel)) 
-{
-      throw new ToolInputError(
-        this.blocked(rel)
-          ? `${cleaned} is kept from the agent by the team's rules; moriarty does not write there.`
-          : `${cleaned} is ignored by .gitignore; moriarty does not write there.`
-      )
-    }
+    if (this.protectedRelative(rel))
+      throw new ToolInputError(`${cleaned} is an internal protected resource and cannot be changed.`)
+    if (this.blocked(rel))
+      throw new ToolInputError(`${cleaned} is kept from the agent by the team's rules; moriarty does not write there.`)
     return absolute
   }
 

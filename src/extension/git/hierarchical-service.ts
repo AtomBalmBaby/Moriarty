@@ -636,9 +636,9 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
       : view.ignored(relative, isDirectory)
   }
 
-  /** Whether a path as the repository names it is one the tools may not show: ignored, or in a part of the repository outside the open folder. */
+  /** Whether a repository path lies outside the open workspace or team-blocked scope; gitignore is discovery policy, not exact-address authorization. */
   const hiddenIn = (inRepo: string, at: string): boolean =>
-    inRepo.startsWith(at) ? ignoredHere(inRepo.slice(at.length)) : at !== ""
+    inRepo.startsWith(at) ? view.blocked(inRepo.slice(at.length)) : at !== ""
 
   /** The same for a path given from the workspace root, where git runs. Pathspec magic is refused with the rest. */
   const hiddenHere = (relative: string): boolean =>
@@ -718,6 +718,7 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
   const refuseBareArguments = async (args: string[], signal?: AbortSignal): Promise<string | undefined> => 
 {
     const [subcommand, ...rest] = args
+    const at = await prefixOf(view.root)
     for (const arg of rest) 
 {
       if (arg === "--no-prefix" ||
@@ -730,21 +731,24 @@ export const createHierarchicalGitExecutionService = (options: GitServiceOptions
 {
         return `${arg} is not allowed in git here.`
       }
+    for (const arg of rest) if (arg.includes(":(") || arg.includes(":") && arg.startsWith(":"))
+    {
+      return `${arg} is outside the workspace and cannot be read.`
+    }
     }
     const split = rest.indexOf("--")
     for (const arg of split === -1 ? rest : rest.slice(0, split)) 
 {
-      if (arg.startsWith("-") || /^[^:]*:/.test(arg)) continue
-      const tidied = tidyGitPath(arg)
-      if (path.isAbsolute(arg) || /^\.\.(\/|$)/.test(tidied)) return `${arg} is outside the workspace and cannot be read.`
-      if (tidied && fs.existsSync(path.join(view.root, tidied)) && ignoredHere(tidied)) 
-{
-        return `${arg} is outside the workspace or ignored by .gitignore and cannot be read.`
-      }
+      if (arg.startsWith("-")) continue
+      if (arg.includes(":(") || arg.includes(":") && arg.startsWith(":")) return `${arg} is outside the workspace and cannot be read.`
+      const colon = arg.indexOf(":")
+      const tidied = tidyGitPath(colon >= 0 ? arg.slice(colon + 1) : arg)
+      if (path.isAbsolute(arg) || /^\.\.(?:\/|$)/.test(tidied)) return `${arg} is outside the workspace and cannot be read.`
+      if (at && (arg.includes(":") ? !(tidied === at.replace(/\/$/, "") || tidied.startsWith(at)) : !`${at}${tidied}`.startsWith(at))) return `${arg} is outside the workspace and cannot be read.`
       if (subcommand === "show" || subcommand === "diff") 
 {
         const answer = await runGit(view.root, ["cat-file", "-t", arg], signal)
-        if (answer.exitCode === 0 && answer.output.trim() === "blob") 
+        if (!arg.includes(":") && answer.exitCode === 0 && answer.output.trim() === "blob") 
 {
           return `${arg} is a file's contents by id, which git here does not show; name the file instead, e.g. show HEAD:path/to/file.`
         }

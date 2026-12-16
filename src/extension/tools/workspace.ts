@@ -5,9 +5,9 @@
  * the extension and in a headless eval; what needs the editor (edits,
  * the terminal, language servers) comes in as a sink.
  *
- * Everything stays inside the root and out of what `.gitignore` ignores
- * (see `view.ts`). Every result is capped, and says so, because a small
- * model's context fills after a couple of whole files.
+ * Everything stays inside the workspace boundary and respects team-blocked
+ * and protected resources. Gitignore controls broad discovery and indexing,
+ * not authorization for exactly addressed paths. Every result is capped.
  */
 import fs from "fs"
 import { logger } from "../../common/logger"

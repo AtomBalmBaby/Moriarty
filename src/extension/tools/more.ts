@@ -440,15 +440,13 @@ export const git = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"
       const parsed = readOnlyGitArgs(line)
       if (typeof parsed === "string") throw new ToolInputError(`${parsed}.`)
       const at = await service.prefix(view.root)
-      // What .gitignore keeps from read_file, git does not hand over either.
-      const named = gitNamedPaths(parsed).find((p) => (p.inRepo ? service.hiddenIn(p.path, at) : service.hiddenHere(p.path)))
-      if (named) throw new ToolInputError(`${named.path} is outside the workspace or ignored by .gitignore and cannot be read.`)
+      // Gitignore affects broad output and discovery; an explicitly named path is checked only by filesystem authorization.
       const refusal = await service.refuseBareArguments(parsed, context?.signal)
       if (refusal) throw new ToolInputError(refusal)
       const { output: stdout, exitCode } = await service.runGit(view.root, parsed, context?.signal)
       // ls-files names what git tracks, ignored or not; the hidden ones are left out.
       const listed = parsed[0] === "ls-files" ? withoutHiddenLines(stdout, service.hiddenHere) : { text: stdout, dropped: 0 }
-      const diffs = withoutHiddenDiffs(listed.text, (file) => service.hiddenIn(file, at))
+      const diffs = withoutHiddenDiffs(listed.text, (file) => service.hiddenHere(file) || service.hiddenIn(file, at))
       const text = diffs.text
       const dropped = diffs.dropped + listed.dropped
       const shown =
