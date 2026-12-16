@@ -1,9 +1,9 @@
 # Moriarty 0.2.0
 ## Native Engine Architectural Specification and Implementation Guide
 
-**Revision:** 1.0, consolidated maintainer design review  
-**Date:** 2026-12-16  
-**Status:** Architectural baseline for maintainer approval and staged implementation  
+**Revision:** 1.1 — consolidated maintainer design review, plus maintainer supplementary requirements of 16 December 2026 (§19)
+**Date:** 2026-12-16
+**Status:** Approved architectural baseline; Stage 0 accepted, staged implementation authorized
 **Audience:** Maintainer, implementation agents, reviewers and future integration developers
 
 > The database defines reality. The scheduler distributes opportunities. State machines manage their own progression. Drivers conceal implementation details. Moriarty supplies facts; the agent reasons about them.
@@ -30,6 +30,7 @@ This specification consolidates the design review of 16 December 2026. It supers
 16. Verification and architectural acceptance
 17. Consolidated invariant register
 18. Reference evidence and unresolved implementation decisions
+19. Operator supplementary requirements (2026-12-16)
 
 # 1. Purpose and scope
 
@@ -696,3 +697,196 @@ Do not treat these open implementation details as permission to revisit the gove
 Present this document for maintainer acceptance, then authorize **Stage 0: contract and inventory review** as a bounded assignment. Establish the smallest common contracts needed for the first native foundation, database and communication milestones. Keep all existing production paths working. Begin dashboard integration with the first engine process. The first complete demonstration uses Intent/Skynet and an existing read-only TypeScript tool through the universal JSON bridge.
 
 The goal is not another elaborate architecture. The goal is a small, functioning native engine whose behavior follows naturally from authoritative records, independent state machines and simple abstractions.
+
+# 19. Operator supplementary requirements (2026-12-16)
+
+The following requirements were issued by the maintainer after the Stage 0 contract review. They supplement this specification and take precedence where they refine an earlier proposal. They do not alter the architectural principles of §§1–18, the invariant register of §17, or the explicitly rejected designs of §17.1. Items still open are marked as such and remain governed by §18.2.
+
+## 19.1 Repository integration
+
+Integration of the current remote `week51` into the native engine development branch is authorized, with unrelated local modifications preserved. Incoming changes are reviewed before integration, and any genuine architectural conflict is reported rather than silently compensated. The integrated changes were confined to the sparse tool-result contract and its tests; no architectural conflict arose.
+
+## 19.2 Native subproject organization
+
+The approved layout places the native engine inside the repository as an independently buildable subproject:
+
+```text
+engine/
+  CMakeLists.txt
+  include/moriarty/engine/
+  src/
+  tests/
+  protocol/
+docs/native-engine/
+```
+
+Native protocol specifications belong within the engine subproject. The existing `src/protocol/` — the TypeScript gateway, P2P and remote-inference protocol — remains independent and untouched. The engine remains independently buildable without requiring the TypeScript extension build or VS Code.
+
+## 19.3 State machine architecture
+
+### 19.3.1 State representation
+
+Each state machine owns its internal state. State identifiers are represented using namespaced enums. The first 256 state values, `0x0000` through `0x00FF`, are reserved for common system-defined states reused across state machine implementations. Subsystem-specific states begin at `0x0100`. A common vocabulary for system states — including initialization, reinitialization, error handling, shutdown and finished states — is established during the native foundation assignment. The reserved range must not be prematurely populated. Individual state machines may define additional internal initialization, operational, error-handling and shutdown states as required.
+
+This refines §11's "typed enums or equivalent clear representation" and supersedes any proposal of an opaque numeric state identifier.
+
+### 19.3.2 State progression
+
+Each individual state is responsible for determining its own progression. A state may remain in its current state, advance to another operational state, enter an error-handling state, enter a reinitialization state, enter a shutdown state, or reach a finished state after settling its responsibilities. There is no prescribed universal progression sequence.
+
+Ordinary C++ switch statements are used for state-specific execution. Handler registration, dispatch tables, transition maps and a centralized state transition controller are prohibited. Each scheduling opportunity allows the state machine to execute a bounded amount of work and return, consistent with A25.
+
+### 19.3.3 Public state access
+
+Every state machine's actual current state must be publicly readable through the common base interface. The common base also provides a public method for changing the state, because external state changes are legitimate operations: another subsystem or the operator may request reinitialization or shutdown by changing the state. Within its own implementation a state machine may assign its internal state variable directly and is not required to call the public setter for its own transitions.
+
+The common infrastructure accounts for state-entry timing and safe state publication without imposing unnecessary complexity on individual implementations. External state changes occurring concurrently with state execution must be addressed so that no transition is accidentally lost and no data race arises. The base provides infrastructure, not execution policy.
+
+### 19.3.4 Instance independence
+
+Multiple instances of the same state machine implementation may coexist. Five independent Bash sessions may have five independent state machine objects, each with its own identity, current state, runtime resources, timing information and operational responsibilities. Independent state machine instances must not be replaced by a centralized subsystem maintaining an array of instance states. This reaffirms A26.
+
+## 19.4 Mandatory native C++ coding conventions
+
+The switch statement formatting convention below is mandatory throughout the native C++ project.
+
+```cpp
+switch (state)
+{
+    case bash::WAIT:
+    {
+        if (completed())
+            state = bash::RESOLVE;
+        else if (timedOut())
+            state = system::ERROR;
+    }
+
+        break;
+
+    case bash::RESOLVE:
+    {
+        resolve();
+        state = bash::PERSIST;
+    }
+
+        break;
+
+    default:
+    {
+        state = system::ERROR;
+    }
+
+        break;
+}
+```
+
+Requirements:
+
+- Every `case` and `default` body has an explicit scope block.
+- Opening and closing braces occupy separate lines.
+- The normal terminating `break;` lies outside the case's scope block.
+- A blank line separates the closing brace from the terminating `break;`.
+- Switch-exiting `break;` statements are not buried within state execution bodies without explicit justification.
+- Implicit fallthrough is prohibited.
+- Appropriate compiler warnings are enabled, including `-Wimplicit-fallthrough` where supported.
+
+This is a correctness-oriented convention, not a cosmetic preference. It establishes a clear distinction between a state's execution body and the switch statement's control flow, reducing accidental skipped execution and unintended fallthrough. These conventions are recorded in durable native-engine coding instructions applicable to future implementation agents, without overwriting unrelated existing repository instructions.
+
+## 19.5 State machine list processing
+
+The operating system is responsible for scheduling actual thread and process execution. Moriarty's logical scheduler remains deliberately simple: it maintains and processes registered state machine instances.
+
+A standard-library linked list, such as `std::list`, is used for the registered collection. A custom linked list must not be implemented. The list processor:
+
+1. admits newly registered state machine instances;
+2. traverses registered instances in order;
+3. provides each unfinished instance an execution opportunity;
+4. garbage-collects finished instances and releases their associated ownership.
+
+A waiting state machine receives an execution opportunity, checks its conditions and returns promptly when it cannot progress. The list processor does not need to know why an instance is waiting.
+
+The following must not be introduced: ready-state eligibility calculations, dependency scheduling graphs, domain-specific timeout policies, priority queues, centralized resource arbitration, mandatory per-instance reentrancy guards, full collection copies on every traversal, or hardware-specific execution topology.
+
+Safe collection ownership and registration mechanisms are chosen appropriate to the actual implementation. The number of execution threads or processes is an implementation decision; no topology is prescribed without a demonstrated requirement. "Garbage collection" here means ordinary retirement and destruction of finished C++ objects, not a tracing garbage collector. This reaffirms A27, A28, A32 and A33, and §5's rejection of eligibility bureaucracy.
+
+## 19.6 Diagnostic observation
+
+A mandatory `TransitionObserver` callback is not accepted as a required state machine interface. Diagnostic observation is not part of execution control.
+
+The current state of registered state machines is publicly readable, so diagnostic facilities can consume safely published state information and independent diagnostic records. Where historical state transitions are useful, an appropriate common diagnostic output mechanism is provided.
+
+The producer must not synchronously execute arbitrary diagnostic consumers or depend on their responsiveness. Diagnostic consumers may include the Moriarty dashboard, logs, external monitoring clients and other Moriarty instances. The state machine must not need to know which consumers exist.
+
+Mandatory observer registration and synchronous callbacks are not introduced merely to support dashboard observation. The detailed diagnostic implementation is deferred to the appropriate assignment. This reaffirms A19 and A37.
+
+## 19.7 Dependency decisions
+
+Approved technical direction:
+
+- C++20.
+- CMake.
+- Standard C++ containers, ownership, timing and concurrency mechanisms.
+- Independent CTest verification.
+- System SQLite library for future persistence work.
+- POSIX sockets for the initial Linux networking implementation.
+
+GLib is not required unless a concrete need emerges. Bart's Lib remains an architectural reference rather than a source dependency.
+
+### 19.7.1 JSON
+
+Simpleson remains the preferred initial parser candidate. Its Unicode decoding deficiency must be investigated and corrected, or otherwise satisfactorily resolved, before adoption. Escaped Unicode, file contents and tool output must never be silently corrupted.
+
+The following architectural decisions are retained: JSON is a communication encoding rather than the internal operational data model; parser-specific types remain inside the codec; known message structures are preferentially serialized directly using standard C++ facilities; a common, properly tested JSON string escaping mechanism is provided; and `nlohmann/json` is not selected as the default alternative. Parser implementation and dependency integration are deferred to the JSON codec assignment.
+
+## 19.8 TypeScript bridge
+
+The production-bound hierarchical registry singleton represents an instance-isolation problem. Reusable registry functionality must be separated from its bound service environment.
+
+A manually maintained duplicate capability registry must not be created, and an unnecessary native security architecture must not be introduced. The bridge exposes explicitly registered functionality against the appropriate service instances and operational identities.
+
+Experimental engine operations must not accidentally use the development agent's production conversations, evidence, TODOs or managed execution state. The existing TypeScript agentic loop must not become a second execution authority. Bridge implementation is deferred until its designated assignment. This reaffirms A0, A20 and §10.2.
+
+## 19.9 Embedded reranker
+
+The existing bundled reranker remains an intentionally retained functional asset and demonstrated performance baseline. The removal experiment is not to be repeated.
+
+The reranking capability must remain independent of its particular model and implementation. Future implementations may evaluate alternative models or native inference runtimes without changing consumers of the capability. This reaffirms A20 and A47.
+
+Model provenance and licensing require separate investigation before further redistribution decisions. This does not obstruct native engine foundation development.
+
+## 19.10 Resolved and remaining decisions
+
+The following §18.2 items are resolved by the maintainer:
+
+| Decision | Resolution |
+|---|---|
+| Subproject paths and build/test output isolation | Resolved: `engine/` with `engine/protocol/`; `src/protocol/` independent (§19.2) |
+| Dependency selections | Resolved: C++20, CMake, standard library, CTest, system SQLite, POSIX sockets (§19.7) |
+| Generic state identifier representation | Resolved: namespaced enums with reserved system range (§19.3.1) |
+| State progression mechanism | Resolved: per-state switch statements, no dispatch machinery (§19.3.2) |
+| Public state access and concurrent external change | Resolved: public reader plus public setter, base handles timing and publication (§19.3.3) |
+| Registered collection and traversal discipline | Resolved: `std::list`, no copies, no mandatory reentrancy guards (§19.5) |
+| Diagnostic observation mechanism | Resolved in direction: published state plus common diagnostic output; detailed implementation deferred (§19.6) |
+| Bridge registry entanglement | Resolved in direction: separate reusable registry from bound service environment (§19.8) |
+
+The following §18.2 items remain open and are not decided here:
+
+- Generic C++ class contracts, ownership model, thread arrangement and scheduling cadence (before the native foundation assignment).
+- Commit visibility across connections, notification mechanism and recovery of missed hints (before the persistence assignment).
+- JSON socket and codec specifics: frame header, limits, version, correlation, reconnect and backpressure (before the communications assignment).
+- Local host credential bootstrap and host-death detection (before exposing engine control).
+- Logical record placement, schema version, ordering and identity keys, DDL and retention; existing schema reuse map (before DDL).
+- Intent configuration path, Skynet endpoint and model, and the inference invocation contract (before the first inference).
+- NOW chunk and snapshot ordering, interrupted data policy, bounds and logical resolution rules (before NOW/WAS).
+- Agentic event order, projection contract and provider tool-result ordering (before the first agentic cycle).
+- Multi-result steering, shutdown deadlines and restart or missing-outcome semantics (before controls).
+- Legacy history and evidence migration, portability, archive and retention policy (before production migration).
+- Remote connection and authentication mechanisms, external integration and multi-agent policies (before corresponding exposure).
+- Performance thresholds, platform support, packaging and release acceptance (before production release).
+- Reranker model provenance and licensing (before further redistribution decisions).
+
+Do not treat these open items as permission to revisit the governing architecture without maintainer review.
+
+## 19.11 Documentation checkpoint
+
+The Stage 0 implementation review, this specification and the native-engine coding conventions are committed as a documentation checkpoint distinct from the Assignment 1 implementation checkpoint. Architectural principles are preserved, and approved decisions are distinguished from remaining implementation questions throughout.
