@@ -913,10 +913,12 @@ test("a stopped reply still keeps what its tools did, for the next turn", async 
       } as InferenceOptions)
     )
   )
-  assert.deepStrictEqual(notes, [
+  const expected =
     "read_file {\"path\":\"a.ts\"}\na.ts (lines 1–1 of 1)\n" +
     `content_hash: ${await contentHash("export const a = 1\n")}; total_lines: 1\n1: export const a = 1`
-  ])
+  assert.ok(notes.length > 1, "the working history is reported while the reply runs, not only when it ends")
+  assert.strictEqual(notes[0], expected, "the history is already reported while the reply was running")
+  assert.strictEqual(notes[notes.length - 1], expected, "what the tools did is still kept for the next turn")
 })
 
 test("calls beyond what one reply may run are named to the model, not dropped in silence", async () => 
@@ -1107,7 +1109,7 @@ const textOf = (message: ChatCompletionMessage) =>
     ? message.content
     : (message.content as Array<{ text: string }>).map((part) => part.text).join("")
 
-test("a Continue sends the reply it carries on with its tool steps, once, and without the notes that repeat them", async () => 
+test("every turn sends a reply's own tool steps once, paired with its calls, and not a summary of them", async () =>
 {
   const context = { systemPrompt: async () => "s", additionalContext: async () => "" }
   const replied = [
@@ -1115,19 +1117,22 @@ test("a Continue sends the reply it carries on with its tool steps, once, and wi
     { role: "assistant", content: "I read it.", toolNotes: "read_file {\"path\":\"a.ts\"}\n1: x", toolTranscript: toolStep("call-1", "a.ts", "1: x") },
     { role: "user", content: "continue" }
   ] as ChatCompletionMessage[]
-  const turn = await buildChatTurn(replied, context, { continuing: true })
+  const turn = await buildChatTurn(replied, context)
   assert.deepStrictEqual(roles(turn), ["system", "user", "assistant", "tool", "assistant", "user"])
   assert.strictEqual(turn[3].tool_call_id, "call-1", "the result is paired with its call")
   assert.strictEqual(turn.filter((message) => textOf(message) === "I read it.").length, 1, "the reply's text is sent once")
   assert.strictEqual(textOf(turn[turn.length - 1]), "continue", "the question is the continuation itself, with no notes ahead of it")
   assert.ok(!JSON.stringify(turn).includes("[For reference"), "the transcript replaces the notes")
 
-  const notContinued = await buildChatTurn(replied, context)
-  assert.deepStrictEqual(roles(notContinued), ["system", "user", "assistant", "user"], "without Continue the tool steps are not sent")
-  assert.match(textOf(notContinued[notContinued.length - 1]), /^\[For reference: [^\n]*\]\nread_file \{"path":"a\.ts"\}\n1: x/)
+  // The same history is carried for an ordinary follow-up: the turn kind decides nothing.
+  const asked = [replied[0], replied[1], { role: "user", content: "What did it find?" }] as ChatCompletionMessage[]
+  const fresh = await buildChatTurn(asked, context)
+  assert.deepStrictEqual(roles(fresh), ["system", "user", "assistant", "tool", "assistant", "user"])
+  assert.strictEqual(fresh[3].tool_call_id, "call-1", "a follow-up keeps the call and its result paired")
+  assert.strictEqual(textOf(fresh[3]), textOf(turn[3]), "an ordinary follow-up carries the same history as a Continue")
 })
 
-test("chained Continues each send their own tool steps once, in order, with the continuations between them", async () => 
+test("chained replies each send their own tool steps once, in order, with the turns between them", async () =>
 {
   const turn = await buildChatTurn(
     [
@@ -1137,8 +1142,7 @@ test("chained Continues each send their own tool steps once, in order, with the 
       { role: "assistant", content: "Second.", toolNotes: "read_file b", toolTranscript: toolStep("call-2", "b.ts", "1: b") },
       { role: "user", content: "resume" }
     ] as ChatCompletionMessage[],
-    { systemPrompt: async () => "s", additionalContext: async () => "" },
-    { continuing: true }
+    { systemPrompt: async () => "s", additionalContext: async () => "" }
   )
   assert.deepStrictEqual(roles(turn), ["system", "user", "assistant", "tool", "assistant", "user", "assistant", "tool", "assistant", "user"])
   assert.deepStrictEqual(
@@ -1148,7 +1152,9 @@ test("chained Continues each send their own tool steps once, in order, with the 
   assert.strictEqual(textOf(turn[turn.length - 1]), "resume")
 })
 
-test("the previous reply's tool notes travel with the next question, once", async () => 
+const SUMMARY = "[For reference: the tool calls and results behind this reply. The user did not see them.]"
+
+test("each reply carries its own tool record with itself, and the question carries only the question", async () =>
 {
   const turn = await buildChatTurn(
     [
@@ -1165,13 +1171,13 @@ test("the previous reply's tool notes travel with the next question, once", asyn
       ? message.content
       : (message.content as Array<{ text: string }>).map((part) => part.text).join("")
   )
-  assert.deepStrictEqual(texts.slice(1, 5), ["first", "Old answer.", "second", "It is in a.ts."], "replies go back as they were shown")
-  assert.strictEqual(
-    texts[5],
-    "[For reference: the tool calls and results behind your previous reply. The user did not see them.]\nread_file {\"path\":\"a.ts\"}\n1: x\n\n[The user's new message:]\nand b?\n\nSelected Code:\nfoo",
-    "the notes come first, so the message ends on what the user is asking now"
-  )
-  assert.ok(!texts.join("\n").includes("old result"), "an older reply's notes are not carried any further")
+  // Each reply carries its own record with itself, in the order the conversation happened.
+  assert.strictEqual(texts[1], "first", "the user turn goes back as written")
+  assert.strictEqual(texts[2], SUMMARY + "\ngrep {\"pattern\":\"old\"}\nold result\n\nOld answer.", "the reply's own record travels with that reply")
+  assert.strictEqual(texts[3], "second")
+  assert.strictEqual(texts[4], SUMMARY + "\nread_file {\"path\":\"a.ts\"}\n1: x\n\nIt is in a.ts.", "the later reply carries its own record too")
+  assert.strictEqual(texts[5], "and b?\n\nSelected Code:\nfoo", "the question carries the question and its context, not another reply's record")
+  assert.ok(texts.join("\n").includes("old result"), "an earlier reply's work is carried, not dropped")
   for (const message of turn) assert.deepStrictEqual(Object.keys(message).sort(), ["content", "role"])
 })
 
@@ -1186,11 +1192,11 @@ test("a reply that failed after its tools ran still hands its notes on, past the
     ] as ChatCompletionMessage[],
     { systemPrompt: async () => "s", additionalContext: async () => "" }
   )
-  const last = turn[turn.length - 1].content as Array<{ text: string }>
-  assert.match(last.map((part) => part.text).join(""), /^\[For reference: [^\n]*\]\nread_file \{"path":"a\.ts"\}\n1: x\n\n\[The user's new message:\]\ntry again$/)
+  assert.ok(textOf(turn[2]).startsWith(SUMMARY))
+  assert.strictEqual(textOf(turn[4]), "try again", "the question carries only the question")
 })
 
-test("a reply stopped before any text still takes its turn, and its tools' notes still travel", async () => 
+test("a reply stopped before any text still takes its turn, and keeps its own record", async () =>
 {
   const turn = await buildChatTurn(
     [
@@ -1203,8 +1209,8 @@ test("a reply stopped before any text still takes its turn, and its tools' notes
   const text = (message: ChatCompletionMessage) =>
     typeof message.content === "string" ? message.content : (message.content as Array<{ text: string }>)[0].text
   assert.deepStrictEqual(turn.map((m) => m.role), ["system", "user", "assistant", "user"])
-  assert.strictEqual(text(turn[2]), "(This reply was stopped before any text was written.)")
-  assert.match(text(turn[3]), /Applied and saved\.\n\n\[The user's new message:\]\ncontinue$/)
+  assert.ok(text(turn[2]).startsWith(SUMMARY))
+  assert.strictEqual(text(turn[3]), "continue", "the question carries only the question")
 })
 
 test("a reply saved with a tool transcript by an earlier build goes back as it was shown", async () => 

@@ -926,14 +926,19 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     return this._generation.running || this._preparing
   }
 
+  /** What the reply being written has reported of its tools so far, so an interrupted reply keeps its working history. */
+  private _activeToolNotes?: string
+  private _activeToolTranscript?: ChatCompletionMessage[]
+
   /**
-   * What the reply being written has accumulated so far: its streamed text and the tool
-   * steps it has taken. A reload persists this through the established save routine, so the
-   * activity gathered since the last user message survives the reload.
+   * What the reply being written has accumulated so far: its streamed text, the tool steps it has taken, and
+   * the working history it has reported - its calls and results. A reload persists this through the established
+   * save routine, so the activity gathered since the last user message survives the reload with the history a
+   * resumed reply needs to go on from it, rather than arriving with only its steps and its streamed text.
    */
   public replyActivity()
   {
-    return { text: this._generation.streaming, steps: this._steps.steps }
+    return { text: this._generation.streaming, steps: this._steps.steps, notes: this._activeToolNotes, transcript: this._activeToolTranscript }
   }
 
   /**
@@ -1688,7 +1693,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
               const hint = view ? editorHint(view) : ""
               return hint ? `${hint}\n\n${context}` : context
             }
-          }, { continuing })
+          })
         }
  finally 
 {
@@ -3278,6 +3283,9 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     // Asked now, so the reply can say how much of the context it used.
     void this.contextCapacity(provider)
     this._steering = []
+    // The working history belongs to the reply being written; none is carried in from an earlier one.
+    this._activeToolNotes = undefined
+    this._activeToolTranscript = undefined
     this._steerable = !!view
     // Every model turn, including an automatic continuation,
     // is generating from here on; the chat shows its tool steps while it does.
@@ -3287,8 +3295,15 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
       operationId: this._lifecycle.contextOperationId ?? this._lifecycle.operationId
     })
     const hooks = {
-      onNotes: (notes: string | undefined) => (toolNotes = notes),
-      onTranscript: (messages: ChatCompletionMessage[]) => (toolTranscript = messages.length ? messages.map((message) => ({ ...message })) : undefined),
+      // Held beside the reply too, so a reload or a stop that interrupts it still has its working history.
+      onNotes: (notes: string | undefined) => {
+        toolNotes = notes
+        this._activeToolNotes = notes
+      },
+      onTranscript: (messages: ChatCompletionMessage[]) => {
+        toolTranscript = messages.length ? messages.map((message) => ({ ...message })) : undefined
+        this._activeToolTranscript = toolTranscript
+      },
       onUsage: (counted: ToolLoopUsage) => 
 {
         Object.assign(usage, counted)

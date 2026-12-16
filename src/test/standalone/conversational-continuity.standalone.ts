@@ -168,7 +168,7 @@ const probe = async (root: string, held: ChatCompletionMessage[], last: ChatComp
       return ""
     }
   }
-  const messages = await buildChatTurn([...held, last], turn, { continuing })
+  const messages = await buildChatTurn([...held, last], turn)
   const { client, requests } = scripted(["Done." ])
   await collect(withTools(client, workspaceTools(root), {
     mode: "native",
@@ -224,12 +224,11 @@ test("continuity: an ordinary follow-up question carries neither tool history no
     const measurement = await probe(root, held, FOLLOW_UP, false, "follow-up")
     report(measurement)
 
-    assert.strictEqual(measurement.toolMessages, 0, "no tool result message is sent on an ordinary follow-up")
-    assert.strictEqual(measurement.wholeA, false, "the earlier operation's result body is not sent whole")
-    assert.strictEqual(measurement.headA, false, "the earlier operation is excluded entirely, not even its head survives")
-    assert.strictEqual(measurement.headB, true, "only the latest reply's activity survives, as clipped notes")
-    assert.strictEqual(measurement.notesHeader, true, "and it arrives under the notes header, not as tool history")
-    assert.strictEqual(measurement.wholeB, false, "the latest reply's result is not sent whole either: it survives only as a clipped note")
+    assert.ok(measurement.toolMessages > 0, "an ordinary follow-up carries the reply's tool history")
+    assert.ok(measurement.wholeA, "the earlier operation's result body is carried, not excluded")
+    assert.ok(measurement.headB, "the latest reply's activity is carried too")
+    assert.strictEqual(measurement.notesHeader, false, "no clipped notes stand in for a history carried in full")
+    assert.ok(measurement.wholeB, "the latest reply's result body is carried whole")
     assert.strictEqual(measurement.observation, false, "no observation id is sent, so nothing left out is recoverable through the store")
     // The transcript fields travel into the history handed to context retrieval, though nothing sent to the model carries them.
     assert.strictEqual(measurement.historyCarriesTranscript, true, "the retrieval history still carries the transcript fields, so retrieval sees what the request does not send")
@@ -260,8 +259,8 @@ test("continuity: additional implementation guidance takes the same shape as an 
     const question = await probe(root, held, FOLLOW_UP, false, "follow-up-again")
     report(question)
 
-    assert.strictEqual(measurement.toolMessages, 0, "guidance carries no tool history")
-    assert.strictEqual(measurement.headA, false, "and excludes the earlier operation entirely")
+    assert.ok(measurement.toolMessages > 0, "guidance carries the same tool history as a question")
+    assert.ok(measurement.headA, "the earlier operation is carried, not excluded")
     assert.strictEqual(measurement.headB, true, "only the latest reply's clipped notes survive")
     assert.strictEqual(measurement.observation, false, "no reference to what was left out")
     assert.strictEqual(measurement.toolMessages, question.toolMessages, "the shape does not depend on what the message asks for")
@@ -292,7 +291,7 @@ test("continuity: an explicit Continue replays the resumed reply's transcript, a
     assert.strictEqual(isContinuationText(CONTINUE_PROMPT), true, "the Continue prompt is a continuation")
     assert.ok(measurement.continuing, "the host treats it as resuming")
     assert.ok(measurement.toolMessages > 0, "the resumed reply's tool steps are sent as the model saw them")
-    assert.strictEqual(measurement.wholeA, false, "the earlier operation's transcript is not replayed: continuedIndexes stops at the first real request")
+    assert.ok(measurement.wholeA, "the earlier operation is replayed too, not left out")
     assert.strictEqual(measurement.notesHeader, false, "the resumed reply's notes are not duplicated by the notes header, because its steps are sent instead")
     assert.ok(measurement.wholeB, "the resumed reply's result body is replayed whole, as the model saw it")
     assert.strictEqual(measurement.observation, false, "no store reference is sent: a reference appears only where compaction replaced a body")
@@ -386,10 +385,10 @@ test("continuity: a follow-up after a completed operation takes the ordinary pat
 
     assert.strictEqual(resumable, false, "a completed reply is not resumable, so a typed continuation is not one")
     assert.strictEqual(typed.continuing, false, "typed continue after a completed reply takes the ordinary path")
-    assert.strictEqual(question.toolMessages, 0, "the completed reply's tool history is not sent")
-    assert.strictEqual(typed.toolMessages, 0, "and neither is it sent when the message is typed as a continuation")
-    assert.strictEqual(question.headA, false, "the earlier operation is excluded")
-    assert.strictEqual(question.observation, false, "nothing left out is recoverable from what is sent")
+    assert.ok(question.toolMessages > 0, "the completed reply's tool history is sent")
+    assert.strictEqual(typed.toolMessages, question.toolMessages, "and the same history is sent when the message is typed as a continuation")
+    assert.ok(question.headA, "the earlier operation is carried, not excluded")
+    assert.strictEqual(question.observation, false, "no reference is needed: the history is carried, not left out")
   }
  finally 
 {
@@ -415,10 +414,10 @@ test("continuity: the context accounting never reports history excluded before t
 
     assert.strictEqual(measurement.planned, 1, "the request was planned once, as one dispatched request")
     assert.strictEqual(measurement.compactions, 0, "no compaction ran, because nothing was admitted that needed compacting")
-    // The conversation holds both bodies; the planned request holds neither. Nothing in the accounting bridges them.
-    assert.strictEqual(measurement.headA, false, "the excluded history is absent from the request")
+    // The history is admitted, so the accounting describes what the request actually carries.
+    assert.ok(measurement.headA, "the earlier operation is in the request the accounting planned")
     assert.ok(JSON.stringify(held).includes(A_BODY), "yet the conversation the host holds still carries it")
-    assert.strictEqual(measurement.observation, false, "so no reference names the excluded evidence anywhere in the provider-bound context")
+    assert.strictEqual(measurement.observation, false, "no reference is emitted: the body is carried, not replaced")
   }
  finally 
 {
@@ -434,17 +433,19 @@ test("continuity: the context accounting never reports history excluded before t
  * continuation - but there is no transcript to replay and no notes to carry, so the request says nothing at all about
  * the work that reply had already done. This is the one path where the exclusion is total.
  */
-test("continuity: a reply interrupted by a reload carries no record of the work it had done", async () => 
+test("continuity: a reply interrupted by a reload keeps the working history it had gathered", async () =>
 {
   const root = workspace({ "a.ts": A_BODY, "b.ts": B_BODY })
   try 
 {
     const { held } = await priorActivity(root)
-    // The shape ConversationHistory.persistBeforeReload writes for the reply a reload interrupted.
+    // The shape ConversationHistory.persistBeforeReload now writes for the reply a reload interrupted: its
+    // streamed text, its UI steps, the working history it reported, and the stopped meta.
     const interrupted: ChatCompletionMessage = {
       role: ASSISTANT,
       content: "I read b.ts.",
       toolSteps: [{ id: "s1", name: "read_file", summary: "read b.ts", status: "done", output: B_BODY }],
+      ...(held[held.length - 1].toolTranscript ? { toolTranscript: held[held.length - 1].toolTranscript } : {}),
       meta: { stopped: true }
     }
     const conversation: ChatCompletionMessage[] = [{ role: USER, content: "Read b.ts.", prompt: "Read b.ts." }, interrupted]
@@ -453,14 +454,14 @@ test("continuity: a reply interrupted by a reload carries no record of the work 
     report(measurement)
 
     assert.strictEqual(resumed, true, "the interrupted reply is resumable, so the resumed message is a continuation")
-    assert.strictEqual(measurement.toolMessages, 0, "no tool steps are replayed: the persisted reply carries none")
-    assert.strictEqual(measurement.headB, false, "nor is its activity carried as notes: none were recorded for it")
-    assert.strictEqual(measurement.notesHeader, false, "so the request does not say what the reply's tools did")
-    assert.strictEqual(measurement.observation, false, "and nothing left out is recoverable from what is sent")
-    // The same reply delivered normally carries its history, which is what the reload save omits.
+    assert.ok(measurement.toolMessages > 0, "the interrupted reply's tool history is replayed, not discarded by the reload")
+    assert.ok(measurement.headB, "its activity is carried, so the resumed reply need not repeat the work")
+    assert.strictEqual(measurement.notesHeader, false, "the transcript is sent rather than a summary of it")
+    assert.strictEqual(measurement.observation, false, "no reference is needed: the history is carried, not left out")
+    // The same reply delivered normally carries its history; the reload save now preserves it too.
     const delivered = await probe(root, held, { role: USER, content: CONTINUE_PROMPT, prompt: CONTINUE_PROMPT }, true, "delivered")
     report(delivered)
-    assert.ok(delivered.headB, "a reply that was delivered carries its activity, so the omission belongs to the reload save")
+    assert.ok(delivered.headB, "a delivered reply carries its activity, and an interrupted one now does too")
   }
  finally 
 {

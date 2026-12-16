@@ -390,11 +390,14 @@ test("production: the reduction across /compact is the turn boundary, and the co
       additionalContext: async () => ""
     }
     const fresh = await buildChatTurn([...held, { role: USER, content: "Now do b.ts.", prompt: "Now do b.ts." }], turn)
-    const resumed = await buildChatTurn([...held, { role: USER, content: CONTINUE_PROMPT, prompt: CONTINUE_PROMPT }], turn, { continuing: true })
+    const resumed = await buildChatTurn([...held, { role: USER, content: CONTINUE_PROMPT, prompt: CONTINUE_PROMPT }], turn)
 
-    assert.ok(!fresh.some((message) => message.role === "tool"), "a new turn carries no tool result message: the earlier reply's transcript is not sent")
-    assert.ok(resumed.some((message) => message.role === "tool"), "a Continue carries the transcript in full")
-    assert.ok(charsOf(resumed) > charsOf(fresh), `the transcript is what the size difference is (${charsOf(resumed)} against ${charsOf(fresh)})`)
+    // Conversation construction no longer decides by turn kind: an ordinary follow-up carries the same history
+    const tools = (messages: ChatCompletionMessage[]) => messages.filter((message) => message.role === "tool")
+    assert.ok(tools(fresh).length > 0, "an ordinary follow-up carries the reply history, not a summary of it")
+    assert.strictEqual(JSON.stringify(tools(fresh)), JSON.stringify(tools(resumed)), "both turns carry the same history")
+    assert.ok(JSON.stringify(fresh).includes(BODY_MARK), "the history a follow-up carries is the body itself")
+    // a Continue does, so nothing is dropped merely because the user asked another question.
 
     // The rebuild `/compact` performs: not what a request sends, and discarding if it were read.
     const rebuilt = flattenToolHistory(held)
