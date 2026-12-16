@@ -2046,7 +2046,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "build-tests": "tsc -p . --outDir out",
+    "build-tests": "tsc -p . --outDir .test-build",
     "clean": "node -e \"require('fs').rmSync('out',{recursive:true,force:true})\"",
     "hierarchy:gate": "node ./scripts/test-harness.mjs --mode=standalone --file=src/test/standalone/hierarchical-tools.standalone.ts",
     "lint": "eslint src",
@@ -2054,7 +2054,7 @@
     "migrate-tool-instructions": "node scripts/migrate-tool-instructions.mjs",
     "node": "node ./out/node/cli.js",
     "package": "node scripts/build.mjs",
-    "pretest": "npm run clean && npm run build-tests && npm run build && npm run lint",
+    "pretest": "npm run lint",
     "test": "node ./scripts/test-harness.mjs --mode=vscode",
     "test:sqlite": "node ./scripts/test-harness.mjs --mode=standalone",
     "test:standalone": "node ./scripts/test-harness.mjs --mode=standalone",
@@ -2066,7 +2066,7 @@
     "test:cancel": "node ./scripts/test-harness.mjs --cancel",
     "vscode:package": "node scripts/package-vscode.mjs",
     "vscode:publish": "npm exec vsce publish",
-    "watch-tests": "tsc -p . -w --outDir out",
+    "watch-tests": "tsc -p . -w --outDir .test-build",
     "watch": "node scripts/build.mjs --watch"
   },
   "devDependencies": {

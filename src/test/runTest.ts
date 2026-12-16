@@ -7,8 +7,12 @@ import path from "path"
 async function main() 
 {
   const startTime = new Date()
-  const extensionDevelopmentPath = path.resolve(__dirname, "../../")
-  const suiteIndexPath = path.resolve(__dirname, "./suite/index")
+  const extensionDevelopmentPath = process.env.MORIARTY_TEST_EXTENSION_ROOT
+    ? path.resolve(process.env.MORIARTY_TEST_EXTENSION_ROOT)
+    : path.resolve(__dirname, "../../")
+  const suiteIndexPath = process.env.MORIARTY_TEST_COMPILED_ROOT
+    ? path.resolve(process.env.MORIARTY_TEST_COMPILED_ROOT, "test/suite/index")
+    : path.resolve(__dirname, "./suite/index")
   const runId =
     process.env.MORIARTY_TEST_RUN_ID ||
     `moriarty-${startTime.toISOString().replace(/[:.]/g, "-")}-${process.pid}`

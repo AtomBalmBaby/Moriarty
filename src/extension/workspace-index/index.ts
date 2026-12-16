@@ -1039,7 +1039,13 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
         eligible.push(item.uri)
       }
       const indexed = await this.indexedUris(folder.uri.toString())
-      this.scheduleUris(eligible.filter((target) => !indexed.has(target.toString())), "gitignore-change")
+      const algorithm = config.get<ContentHashAlgorithm>("contentHash.algorithm", "xxh64")
+      for (const target of eligible)
+      {
+        if (indexed.has(target.toString())) continue
+        await this.indexFile(target, algorithm, controller.signal)
+      }
+      await this.refreshCounts()
       const removed = await this.reconcileIgnoredDocuments(controller.signal)
       this.workspaceIndexDebug(`[WorkspaceIndex] gitignore reconciled folder=${folder.uri.toString()} eligible=${eligible.length} removed_ignored=${removed}`)
     }
@@ -1503,10 +1509,14 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
     signal: AbortSignal
   ): AsyncGenerator<{ uri: vscode.Uri; ignored: boolean; skipReason?: string }>
   {
-    const collected: GitIgnoreRule[] = []
+    // One entry per declaring directory, rebuilt by every walk, so a .gitignore that shrinks
+    // takes its rules with it instead of leaving them behind.
+    const byDirectory: Map<string, GitIgnoreRule[]> = new Map()
     const publish = (): void =>
     {
-      this.ignoredRules.set(folder.uri.toString(), sortGitIgnoreRules(collected))
+      const rules: GitIgnoreRule[] = []
+      for (const own of byDirectory.values()) rules.push(...own)
+      this.ignoredRules.set(folder.uri.toString(), sortGitIgnoreRules(rules))
     }
     const directories: Array<{ uri: vscode.Uri; base: string; rules: GitIgnoreRule[] }> = [{ uri: folder.uri, base: "", rules: [] }]
     while (directories.length && !this.isCancelled(signal))
@@ -1521,13 +1531,10 @@ export class WorkspaceIntelligenceIndex implements vscode.Disposable
         const text = new TextDecoder("utf-8").decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(directory.uri, ".gitignore")))
         this.throwIfCancelled(signal)
         const own = parseGitIgnore(text, directory.base)
-        if (own.length)
-        {
-          collected.push(...own)
-          publish()
-          // A copy keeps the inherited rules intact for the siblings of this directory.
-          rules = [...directory.rules, ...own]
-        }
+        byDirectory.set(directory.base, own)
+        publish()
+        // A copy keeps the inherited rules intact for the siblings of this directory.
+        rules = [...directory.rules, ...own]
       }
       for (const [name, type] of entries)
       {
