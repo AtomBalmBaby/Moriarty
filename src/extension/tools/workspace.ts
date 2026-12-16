@@ -11,6 +11,7 @@
  */
 import fs from "fs"
 import { logger } from "../../common/logger"
+import { sourceLineCount } from "../../common/source-lines"
 import type { AuthorizationSnapshot, BatchId,EngineExecutionRecord, ExecutionId, InvocationId, ManagedCommandConfig, ManagedCommandScope, SessionId } from "../../common/managed-command-contract"
 import type { CaptureMode, ToolResultIntegrity, ToolResultSeverity } from "../../common/types"
 import { BatchCoordinator } from "../command/batch-coordinator"
@@ -1690,10 +1691,13 @@ const editLines = (view: WorkspaceView, apply: NonNullable<EditSink["editLines"]
         { outcome, indexRefresh: outcome.indexRefresh, message: outcome.message + indexRefreshNote(outcome) }
       )
     }
+    const finalText = outcome.finalText ?? await view.text(absolute)
+    const lines = outcome.totalLines ?? (finalText !== undefined ? sourceLineCount(finalText) : undefined)
     return sparseMutationSuccess(
       {
         ok: true,
         hash: outcome.contentHash,
+        ...(lines !== undefined ? { lines } : {}),
         ...(outcome.persisted === false ? { saved: false } : {})
       },
       `edited \`${view.relative(absolute)}\` by lines${errorsNote(outcome)}`,
@@ -1723,17 +1727,17 @@ const editFile = (view: WorkspaceView, sink: EditSink): Tool => ({
     const absolute = view.resolveExplicit(file, "file")
     const rel = view.relative(absolute)
     const text = await view.text(absolute)
-    if (text === undefined) throw new ToolInputError(`\${rel} is binary or too large to edit.`)
+    if (text === undefined) throw new ToolInputError(`${rel} is binary or too large to edit.`)
     const plan = planReplacement(text, find, replace)
-    if (typeof plan === "string") throw new ToolInputError(`\${rel}: \${plan}\${/[.\n]$/.test(plan) ? "" : "."}`)
+    if (typeof plan === "string") throw new ToolInputError(`${rel}: ${plan}${/[.\n]$/.test(plan) ? "" : "."}`)
     const lines =
-      plan.startLine === plan.endLine ? `\${plan.startLine + 1}` : `\${plan.startLine + 1}-\${plan.endLine + 1}`
+      plan.startLine === plan.endLine ? `${plan.startLine + 1}` : `${plan.startLine + 1}-${plan.endLine + 1}`
     const outcome = await sink.edit(absolute, plan, context?.write)
     if (!outcome.ok)
     {
       return sparseMutationFailure(
         { ok: false, error: { code: "edit_failed", message: outcome.message } },
-        `\${rel}\` not changed · \${outcome.message}`,
+        `${rel} not changed · ${outcome.message}`,
         { outcome }
       )
     }
@@ -1743,7 +1747,7 @@ const editFile = (view: WorkspaceView, sink: EditSink): Tool => ({
         ...(outcome.contentHash ? { hash: outcome.contentHash } : {}),
         ...(outcome.persisted === false ? { saved: false } : {})
       },
-      `\${outcome.pending ? "proposed an edit to" : "edited"} \${rel}:\${lines}\${errorsNote(outcome)}`,
+      `${outcome.pending ? "proposed an edit to" : "edited"} ${rel}:${lines}${errorsNote(outcome)}`,
       { outcome, message: outcome.message + indexRefreshNote(outcome) },
       { final: outcome.pending }
     )
