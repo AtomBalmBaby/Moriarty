@@ -126,7 +126,7 @@ export class ManagedExecutionEngine implements ExecutionEngine
 {
       throw new Error("Project concurrent execution limit reached")
     }
-    const executionId = `execution-${cryptoId()}` as ExecutionId
+    const executionId = `exec-${cryptoId()}` as ExecutionId
     const cwd = request.cwd ? path.resolve(request.cwd) : session.cwd
     const record: EngineExecutionRecord = {
       executionId,
@@ -225,7 +225,7 @@ export class ManagedExecutionEngine implements ExecutionEngine
           capturedBytes: {
             stdout: stream === "stdout" ? offset + bytes.length : this.registry.get(executionId)?.capturedBytes.stdout ?? 0,
             stderr: stream === "stderr" ? offset + bytes.length : this.registry.get(executionId)?.capturedBytes.stderr ?? 0,
-            terminal: 0
+            terminal: (this.registry.get(executionId)?.capturedBytes.terminal ?? 0) + bytes.length
           }
         })
         this.emitOutputLifecycle(executionId, session.sessionId, request.scope, chunk)
@@ -898,7 +898,7 @@ readOutputPosition(executionId: ExecutionId, stream: "stdout" | "stderr" | "term
 
 function cryptoId(): string 
 {
-  return `${process.pid.toString(36)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+  return `${process.pid.toString(36)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 function shellQuote(value: string): string 

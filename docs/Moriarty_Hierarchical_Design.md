@@ -48,15 +48,15 @@ The following expressions illustrate the intended public language.
 man()
 bash.man()
 git.man()
-bash(sessionId).run({"command":"ls -l"})
-bash(sessionId).output.read()
-bash(sessionId).output.grep({"regex":"error"})
+bash(sessId).run("ls -l")
+bash(sessId).output.read()
+bash(sessId).output.grep({"regex":"error"})
 bash(sessionId).executions(executionId).output.grep({"literal":"needle","limit":100})
 ```
 
 A hierarchy address selects a namespace, optional selected instance and zero or more subordinate resources. A selector at an address selects an instance; a method invocation at an address executes an operation on that receiver. The registry must distinguish selectors, resources and methods without guessing. A JSON object supplies named arguments.
 
-In these examples, `bash(sessionId)` identifies a persistent Bash session. `.run()` operates within that session. `.output` addresses session-wide retained output, while a selected execution addresses only that execution's output. The hierarchy, not unrelated repeated arguments, carries ownership and address identity. The approved Bash contract supports both `bash(sessionId).executions(executionId)` and `bash.execution(executionId)`; both resolve to the same authoritative execution record and preserve authorization and retained-output access after a session closes.
+In these examples, `bash(sessId)` identifies a persistent Bash session. Newly created sessions use the concise `sess-` prefix; existing `session-` identifiers remain valid. `.run()` operates within that session. `.output` addresses session-wide retained output, while a selected execution addresses only that execution's output. The hierarchy, not unrelated repeated arguments, carries ownership and address identity. The approved Bash contract supports both `bash(sessionId).executions(executionId)` and `bash.execution(executionId)`; both resolve to the same authoritative execution record and preserve authorization and retained-output access after a session closes.
 
 The preferred spelling uses JSON objects for named parameters and familiar shorthand for simple arguments where the method contract makes the mapping unambiguous. A shorthand is a documented part of the public contract, not a second semantic parameter name. The contract names which parameter a shorthand maps to (H11), and both forms must reach identical validation, authorization and execution: shorthand never bypasses either check.
 
