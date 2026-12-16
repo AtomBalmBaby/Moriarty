@@ -17,50 +17,91 @@ export const REGEX_EVALUATION_MS = 5000
 
 const SCRIPT = `
 "use strict"
-const fs = require("node:fs"); const { parentPort } = require("node:worker_threads")
-parentPort.on("message", (request) => {
+const fs = require("node:fs"); const { StringDecoder } = require("node:string_decoder"); const { parentPort } = require("node:worker_threads")
+parentPort.on("message", async (request) => {
   const results = []
   const unreadable = []
   try {
     const regex = new RegExp(request.pattern, request.flags)
     for (const file of request.files) {
-      let stat
+      if (typeof file.text === "string") {
+        let count = 0
+        const hits = []
+        let lineIndex = 0
+        const lines = file.text.split(String.fromCharCode(10))
+        for (const rawLine of lines) {
+          const line = rawLine.endsWith(String.fromCharCode(13)) ? rawLine.slice(0, -1) : rawLine
+          regex.lastIndex = 0
+          if (regex.test(line)) {
+            count++
+            if (hits.length < request.maxLinesPerFile) hits.push({ line: lineIndex, text: line })
+          }
+          lineIndex++
+        }
+        results.push({ path: file.path, count, hits })
+        continue
+      }
+      let stream
       try {
-        stat = fs.statSync(file.path)
+        stream = fs.createReadStream(file.path, { highWaterMark: 64 * 1024 })
       } catch {
         unreadable.push(file.path)
         continue
       }
-      if (stat.size > request.maxBytes) {
+      let carried = ""
+      let lineIndex = 0
+      let count = 0
+      const hits = []
+      let binary = false
+      const decoder = new StringDecoder("utf8")
+      const probeLine = (line) => {
+        regex.lastIndex = 0
+        if (regex.test(line)) {
+          count++
+          if (hits.length < request.maxLinesPerFile) hits.push({ line: lineIndex, text: line })
+        }
+      }
+      try {
+        for await (const chunk of stream) {
+          if (chunk.includes(0)) { binary = true; break }
+          const decoded = decoder.write(chunk)
+          const combined = carried + decoded
+          let start = 0
+          while (true) {
+            const newline = combined.indexOf(String.fromCharCode(10), start)
+            if (newline < 0) break
+            let line = combined.slice(start, newline)
+            if (line.endsWith(String.fromCharCode(13))) line = line.slice(0, -1)
+            probeLine(line)
+            lineIndex++
+            start = newline + 1
+          }
+          carried = combined.slice(start)
+        }
+        if (!binary) {
+          const decoded = decoder.end()
+          const combined = carried + decoded
+          if (combined.length) probeLine(combined.endsWith(String.fromCharCode(13)) ? combined.slice(0, -1) : combined)
+        }
+      } catch {
         unreadable.push(file.path)
         continue
       }
-      const text = fs.readFileSync(file.path, "utf8")
-      const lines = text.split(/\\r?\\n/)
-      let count = 0
-      const hits = []
-      for (let index = 0; index < lines.length; index++) {
-        const line = lines[index]
-        const probe = line.length > request.maxLineChars ? line.slice(0, request.maxLineChars) : line
-        regex.lastIndex = 0
-        if (regex.test(probe)) {
-          count++
-          if (hits.length < request.maxLinesPerFile) hits.push({ line: index, text: lines[index] })
-        }
-      }
-      results.push({ path: file.path, count, hits })
+      if (binary) unreadable.push(file.path)
+      else results.push({ path: file.path, count, hits })
     }
     parentPort.postMessage({ ok: true, results, unreadable })
   } catch (error) {
-    parentPort.postMessage({ ok: false, error: String((error && error.message) || error) })
+    parentPort.postMessage({ ok: false, error: String(error && error.message ? error.message : error) })
   }
 })
 `
-
 export interface BoundedFile
 {
   /** An absolute path the caller has already resolved and authorized. */
   path: string
+  /** Provably current indexed text, when it is available. */
+  text?: string
 }
 
 export interface BoundedRequest

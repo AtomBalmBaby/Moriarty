@@ -56,7 +56,7 @@ import { type TodoToolOptions,todoTools } from "./todos"
 import { evaluateBounded, REGEX_EVALUATION_MS } from "./regex-bound"
 import { ToolCallRepairOptions, ToolCallRepairRegistry } from "./tool-call-repair"
 import { toolInstructionCatalog } from "./tool-instructions"
-import { clip, linesOf, MAX_FILE_BYTES, MAX_GREP_FILE_BYTES, plural, type SourceRead, type WalkBounds, type WalkCoverage, ToolInputError, WorkspaceView } from "./view"
+import { clip, linesOf, MAX_FILE_BYTES, MAX_GREP_FILE_BYTES, MAX_LINE_CHARS, plural, type SourceRead, type WalkBounds, type WalkCoverage, ToolInputError, WorkspaceView } from "./view"
 
 /**
  * An image a tool produced, as ordinary image evidence in the shape the existing
@@ -231,6 +231,19 @@ const indexRefreshNote = (outcome: EditOutcome) =>
 }
 
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+const clipAroundMatch = (text: string, regex: RegExp, limit = MAX_LINE_CHARS): string =>
+{
+  if (text.length <= limit) return text
+  regex.lastIndex = 0
+  const match = regex.exec(text)
+  if (!match) return clip(text)
+  const index = match.index
+  const start = Math.max(0, Math.min(index - Math.floor(limit / 2), text.length - limit))
+  const end = Math.min(text.length, start + limit)
+  return `${start ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`
+}
+
 
 /** The text itself as a pattern; lowercase means any case. */
 const literalPattern = (pattern: string) =>
@@ -1001,10 +1014,9 @@ const grep = (view: WorkspaceView, index?: WorkspaceSearchProvider): Tool => ({
     const started = Date.now()
     const deadline = started + SEARCH_BUDGET_MS
     const bounds = { signal: context?.signal, budgetMs: SEARCH_BUDGET_MS }
-    // An explicitly named file is read under the larger bounded-memory bound; a
-    // wider search keeps the shared read bound, since it reads many files.
-    const maxBytes = scope.kind === "file" ? MAX_GREP_FILE_BYTES : MAX_FILE_BYTES
-
+    // Native grep has no file-size exclusion. The bounded worker streams eligible
+    // text incrementally and keeps delivery and input limits separate.
+    const maxBytes = Number.MAX_SAFE_INTEGER
     let walk: WalkCoverage
     let indexed: GrepRows | undefined
     let fromIndex = false
@@ -1032,11 +1044,10 @@ const grep = (view: WorkspaceView, index?: WorkspaceSearchProvider): Tool => ({
       if (row && !row.dirty && row.text !== undefined && (await rowIsCurrent(file, row))) return { text: row.text, bytes: Buffer.byteLength(row.text) }
       if (row?.skipReason && (await rowIsCurrent(file, row)))
       {
-        return { unavailable: /binary/i.test(row.skipReason) ? "binary" : /size/i.test(row.skipReason) ? "oversized" : "unreadable" }
+        if (/binary/i.test(row.skipReason)) return { unavailable: "binary" }
       }
       return view.sourceOf(file, { maxBytes, signal: context?.signal })
     }
-
     /** Files whose matches are shown: their lines, and which of them matched (0-based). */
     const scan = async (regex: RegExp) =>
     {
@@ -1085,8 +1096,8 @@ const grep = (view: WorkspaceView, index?: WorkspaceSearchProvider): Tool => ({
             break
           }
           const line = lines[i]
-          const probe = line.length > MAX_MATCHED_LINE_CHARS ? line.slice(0, MAX_MATCHED_LINE_CHARS) : line
-          if (!regex.test(probe)) continue
+          
+          if (!regex.test(line)) continue
           count++
           if (hits.length < MAX_GREP_PER_FILE && shown + hits.length < MAX_GREP_MATCHES) hits.push(i)
         }
@@ -1125,7 +1136,7 @@ const grep = (view: WorkspaceView, index?: WorkspaceSearchProvider): Tool => ({
             // A later match inside this one's context is printed as a match when its turn comes.
             if (i > hit && hits.includes(i)) break
             // With context the indentation stays, so the lines read as the code they are.
-            rows.push(`${i + 1}${i === hit ? ":" : "-"} ${clip(around ? lines[i].trimEnd() : lines[i].trim())}`)
+            rows.push(`${i + 1}${i === hit ? ":" : "-"} ${i === hit ? clipAroundMatch(lines[i].trimEnd(), regex) : clip(around ? lines[i].trimEnd() : lines[i].trim())}`)
             printed = i
           }
         }
@@ -1139,12 +1150,19 @@ const grep = (view: WorkspaceView, index?: WorkspaceSearchProvider): Tool => ({
      * the call may stop, so the search reaches a truthful terminal state instead of
      * running past every bound. The matched lines come back with the worker.
      */
-    const boundedScan = async (source: string) =>
+    const boundedScan = async (source: string, flags = "g") =>
     {
       const coverage: SearchCoverage = { enumerated: walk.files.length, searched: 0, unreadable: [], unsearched: 0, candidates: fromIndex ? "index" : "filesystem" }
+      const boundedFiles = await Promise.all(walk.files.map(async (file) =>
+      {
+        const row = indexed?.rows.get(file)
+        const text = row && !row.dirty && row.text !== undefined && (await rowIsCurrent(file, row)) ? row.text : undefined
+        return { path: file, ...(text !== undefined ? { text } : {}) }
+      }))
       const outcome = await evaluateBounded({
-        files: walk.files.map((file) => ({ path: file })),
+        files: boundedFiles,
         pattern: source,
+        flags,
         deadlineMs: REGEX_EVALUATION_MS,
         signal: context?.signal,
         maxBytes,
@@ -1154,7 +1172,7 @@ const grep = (view: WorkspaceView, index?: WorkspaceSearchProvider): Tool => ({
       if (outcome.stopped)
       {
         coverage.stop = outcome.stopped === "timed_out" ? "timed_out" : outcome.stopped === "cancelled" ? "cancelled" : "failed"
-        coverage.stopReason = outcome.detail ?? "the evaluation could not be completed"
+        coverage.stopReason = "detail" in outcome ? outcome.detail : "the evaluation could not be completed"
         coverage.unsearched = walk.files.length
         return { blocks: [], others: [], total: 0, coverage }
       }
@@ -1180,14 +1198,13 @@ const grep = (view: WorkspaceView, index?: WorkspaceSearchProvider): Tool => ({
     }
 
     // A pattern is tried as written, then as the models tend to mean it, until
-    // something matches. A search that already stopped is not read again. The
-    // expression this host cannot interrupt is the one run under the worker's bound.
-    let found = risky ? await boundedScan(pattern) : await scan(compiled.attempts[0].regex)
+    // something matches. Incremental bounded evaluation is used for every attempt.
+    let found = risky ? await boundedScan(compiled.attempts[0].regex.source, compiled.attempts[0].regex.flags) : await scan(compiled.attempts[0].regex)
     let note: string | undefined
     for (const attempt of compiled.attempts.slice(1))
     {
       if (found.total || found.coverage.stop) break
-      const again = await scan(attempt.regex)
+      const again = risky ? await boundedScan(attempt.regex.source, attempt.regex.flags) : await scan(attempt.regex)
       if (again.total)
       {
         found = again

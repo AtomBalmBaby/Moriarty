@@ -23,8 +23,8 @@ import { authorizedRootOf, normalizeAuthorizedRoots } from "./authorized-paths"
 
 export const MAX_LINE_CHARS = 200
 export const MAX_FILE_BYTES = 512 * 1024
-/** The read bound for a file a call names explicitly: bounded memory, not a refusal. */
-export const MAX_GREP_FILE_BYTES = 8 * 1024 * 1024
+/** Native grep may search text of any size; this is retained for ordinary reads. */
+export const MAX_GREP_FILE_BYTES = Number.MAX_SAFE_INTEGER
 /** How much a chunked read holds at a time, so the memory it uses stays bounded. */
 const READ_CHUNK_BYTES = 64 * 1024
 
