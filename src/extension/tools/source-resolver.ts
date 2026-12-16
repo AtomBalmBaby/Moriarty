@@ -242,7 +242,7 @@ export const resolveSourceTarget = async (options: SourceResolverOptions, reques
     let absolute: string
     try 
 {
-      absolute = options.view.resolve(named, "file")
+      absolute = options.view.resolveExplicit(named, "file")
     }
  catch (error) 
 {

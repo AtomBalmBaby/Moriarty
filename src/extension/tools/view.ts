@@ -468,7 +468,7 @@ export class WorkspaceView
 {
         throw new ToolInputError(`${cleaned} already exists and is not a regular file.`)
       }
-      return this.resolve(relative, "file")
+      return this.resolveExplicit(relative, "file")
     }
     let parent = path.dirname(absolute)
     while (!present(parent)) parent = path.dirname(parent)

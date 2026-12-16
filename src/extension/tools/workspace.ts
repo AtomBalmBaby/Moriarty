@@ -1686,7 +1686,7 @@ const editFile = (view: WorkspaceView, sink: EditSink): Tool => ({
 {
       throw new ToolInputError("edit_file needs find and replace.")
     }
-    const absolute = view.resolve(file, "file")
+    const absolute = view.resolveExplicit(file, "file")
     const rel = view.relative(absolute)
     const text = await view.text(absolute)
     if (text === undefined) throw new ToolInputError(`${rel} is binary or too large to edit.`)
