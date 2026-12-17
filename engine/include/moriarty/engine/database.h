@@ -46,10 +46,12 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <set>
 #include <thread>
 #include <unordered_map>
 #include <vector>
 
+#include "moriarty/engine/change_notification.h"
 #include "moriarty/engine/configuration.h"
 #include "moriarty/engine/configuration_loader.h"
 #include "moriarty/engine/sqlite.h"
@@ -130,14 +132,24 @@ enum class OperationStatus
     Cancelled
 };
 
-// One completed operation record, observed by the submitter. This is
+// One completed operation record, observed by its submitter. This is
 // observation, not a callback: nothing invokes the requester.
+//
+// `owner` attributes the completion to the submitter that requested it. Several
+// independent subsystems legitimately share one scope's execution boundary, and
+// without attribution one consumer's polling would destroy another consumer's
+// completion. Attribution is a routing label supplied by the submitter; it is not
+// a resource claim, a dependency or an execution policy.
 struct CompletedOperation
 {
     std::uint64_t id = 0;
     OperationStatus status = OperationStatus::Failed;
     int sqliteCode = 0;
     std::string message;
+
+    // The submitter identity this operation was submitted under. Empty when the
+    // submitter named none.
+    std::string owner;
 };
 
 // Why a submission was refused.
@@ -169,10 +181,12 @@ class DatabaseScope
 public:
     static constexpr std::size_t defaultSubmissionCapacity = 64;
     static constexpr std::size_t completedRecordCapacity = 256;
+    static constexpr std::size_t defaultStagedChangeCapacity = 1024;
 
     DatabaseScope(std::string scopeName, std::string databasePath,
                   sqlite::ConnectionSettings settings,
-                  std::size_t submissionCapacity = defaultSubmissionCapacity);
+                  std::size_t submissionCapacity = defaultSubmissionCapacity,
+                  notifications::ChangeDispatcher* changeNotifications = nullptr);
     ~DatabaseScope();
 
     DatabaseScope(const DatabaseScope&) = delete;
@@ -183,13 +197,23 @@ public:
 
     // Submit one operation. Returns false with a report when the queue is full
     // or the scope is stopped. Submission never blocks and never waits.
+    //
+    // `owner` names the submitter so its completion can be observed addressed to
+    // itself. It may be empty; an unnamed submission is observable through
+    // takeCompleted() like any other.
     bool submit(DatabaseOperation operation, std::uint64_t& handleId,
-                SubmissionFailure& failure);
+                SubmissionFailure& failure, const std::string& owner = std::string());
 
     // Observe one completed operation, non-blocking. Returns false when no
     // completion is retained. The submitter observes completion through its
     // own states; nothing calls back into it.
     bool takeCompleted(CompletedOperation& record);
+
+    // Observe the completion addressed to one submitter, non-blocking. A record
+    // belonging to another submitter is left retained for that submitter, so one
+    // consumer's observation cannot consume another consumer's completion. The
+    // scan is bounded by the retained-record bound and never blocks.
+    bool takeCompletedFor(const std::string& owner, CompletedOperation& record);
 
     std::size_t pendingCount() const;
     std::size_t completedCount() const;
@@ -207,12 +231,51 @@ public:
     // neither queued nor yet completed.
     bool isActive() const;
 
+    // Committed-change tracking for this scope.
+    //
+    // Publication happens only after a successful commit, on this scope's own
+    // worker thread, through SQLite's own hooks; no second connection manager and
+    // no reproduced transaction bookkeeping. These observations are diagnostic
+    // accounting only and never carry database record contents.
+    notifications::ChangeDispatcher* changeDispatcher() const;
+    const std::string& hookFailure() const;
+    bool hooksInstalled() const;
+    std::size_t publishedChangeCount() const;
+    std::size_t discardedChangeCount() const;
+    std::size_t stagedChangeCount() const;
+    std::size_t stagedOverflowCount() const;
+
 private:
     struct QueuedOperation
     {
         std::uint64_t id = 0;
         DatabaseOperation operation;
+        std::string owner;
     };
+
+    // One staged row change awaiting the commit of its transaction. It carries
+    // no database record contents: only the information category and the record
+    // identity SQLite reported.
+    struct StagedChange
+    {
+        std::string category;
+        std::int64_t recordId = 0;
+        notifications::ChangeNature nature = notifications::ChangeNature::Inserted;
+    };
+
+    // Install SQLite's own change and transaction hooks on this scope's
+    // connection. Called on the worker thread once the connection is open.
+    void installChangeHooks();
+
+    // Stage, publish and discard staged indications. All are called on the
+    // scope's worker thread, which is the only context in which SQLite's hooks
+    // fire. The staging buffer and its accounting are guarded by the scope's own
+    // mutex so every public observation is race-free. That mutex is never held
+    // across any other work, and the only nesting is scope mutex -> notification
+    // dispatcher, which no other path in the engine inverts.
+    void stageChange(const sqlite::RowChange& change);
+    void publishStagedChanges();
+    void discardStagedChanges();
 
     void runWorker();
     void retainCompleted(const CompletedOperation& record);
@@ -235,6 +298,21 @@ private:
 
     // Owned exclusively by the worker thread.
     sqlite::Connection connection_;
+
+    // Committed-change tracking targets and accounting.
+    // The publication target is fixed at construction and only read afterwards.
+    // The staging buffer is written by the scope's worker thread and guarded by
+    // the scope's own mutex.
+    notifications::ChangeDispatcher* changeNotifications_ = nullptr;
+    bool hooksInstalled_ = false;
+    std::string hookFailure_;
+
+    std::vector<StagedChange> stagedChanges_;
+    std::set<std::string> overflowCategories_;
+    std::size_t stagedChangeCapacity_ = defaultStagedChangeCapacity;
+    std::size_t stagedOverflowCount_ = 0;
+    std::size_t publishedChangeCount_ = 0;
+    std::size_t discardedChangeCount_ = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -385,7 +463,8 @@ public:
                        DatabaseReadinessStore& readinessStore,
                        std::vector<std::string> scopeNames,
                        std::size_t submissionCapacity = DatabaseScope::defaultSubmissionCapacity,
-                       std::string storageRootOverride = std::string());
+                        std::string storageRootOverride = std::string(),
+                        notifications::ChangeDispatcher* changeNotifications = nullptr);
 
     ~DatabaseSubsystem() override;
 
@@ -421,6 +500,10 @@ private:
     std::unordered_map<std::uint64_t, std::string> initializationHandles_;
 
     std::string failureReason_;
+
+    // Optional committed-change publication target. Null means this subsystem
+    // does not publish committed-change indications.
+    notifications::ChangeDispatcher* changeNotifications_ = nullptr;
 };
 
 }

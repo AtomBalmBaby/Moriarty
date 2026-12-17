@@ -33,15 +33,24 @@
 // the native coding conventions.
 //
 
+#include <functional>
 #include <cstdint>
 #include <string>
 #include <string_view>
 
 namespace moriarty::engine::sqlite
 {
+// SQLite's own 64-bit integer type as it appears in SQLite's callback
+// signatures. Declared here so this header never includes sqlite3.h and the C
+// library types stay inside engine/src/sqlite.cpp. On every platform the engine
+// targets, SQLite's sqlite3_int64 is a 64-bit signed integer of this type.
+using SqliteRowId = long long;
 
 // Defined below; forward-declared here so Connection can prepare statements.
 class Statement;
+
+// Defined below; forward-declared here so ChangeHooks can be installed on it.
+class Connection;
 
 // Library version reported by SQLite itself, e.g. "3.51.2". Retrieved at runtime.
 // Library version reported by SQLite itself, e.g. "3.51.2". Retrieved at runtime.
@@ -96,6 +105,131 @@ struct ConnectionSettings
 
     // Enforce foreign key constraints for this connection.
     bool foreignKeys = true;
+};
+// ---------------------------------------------------------------------------
+// Change and transaction observation facilities SQLite itself provides.
+// ---------------------------------------------------------------------------
+
+// One row change indication, reported by SQLite's own update hook.
+//
+// This fires as rows change, while a transaction may still be open. A row-change
+// indication therefore does NOT establish that the corresponding transaction
+// committed successfully. Consumers of this indication must not treat it as
+// committed information.
+//
+// It carries no database record contents: only the database (attached schema)
+// name, the table name, the changed row identity and the kind of change.
+//
+// The operation code is SQLite's own: SQLITE_INSERT, SQLITE_UPDATE,
+// SQLITE_DELETE. It is reported alongside the engine's own reading of it.
+//
+// The hook is invoked on the connection's own execution context. A handler must
+// not block, must not perform work and must not call into any consumer.
+//
+struct RowChange
+{
+    enum class Operation
+    {
+        Insert,
+        Update,
+        Delete
+    };
+
+    // SQLite's own operation code for the change.
+    int sqliteOperation = 0;
+
+    Operation operation = Operation::Insert;
+
+    // The attached database (schema) name the change belongs to.
+    std::string database;
+
+    // The table name.
+    std::string table;
+
+    // Identity of the changed row. Zero when SQLite reports no row identity.
+    std::int64_t rowId = 0;
+
+    // Human-readable rendering of SQLite's operation code.
+    std::string describeOperation() const;
+};
+
+// Registration of the three hooks SQLite provides on one connection.
+//
+// Why these three hooks are sufficient, and what each guarantees:
+//
+//  - The update hook fires for every row change, immediately, inside the
+//    transaction. It is used only to stage the change; it is not publication.
+//  - The commit hook fires only when a commit succeeds. SQLite does not invoke
+//    it for a rollback, and does not invoke it when a commit fails (a failing
+//    commit leaves the transaction open and reports the failure). This is the
+//    point at which staged changes become eligible for notification, so a
+//    rolled-back change and a failed commit produce no committed-change
+//    notification, and multiple changes within one transaction become eligible
+//    together after the commit.
+//  - The rollback hook fires when a transaction is rolled back, including when
+//    an abandoned transaction is rolled back by connection close. It is the
+//    point at which staged changes are discarded.
+//
+// Using these facilities means SQLite's own transaction tracking is not
+// reproduced: the engine does not count transactions, maintain its own commit
+// bookkeeping or infer commit success. It observes what SQLite reports.
+//
+// Known limitation, stated honestly: a connection-local hook observes changes
+// made through that connection. It cannot observe writes made directly by
+// another connection or another process outside this boundary. Correctness does
+// not depend on it, because every consumer discovers relevant outstanding
+// information through ordinary database examination. Direct external SQL mutation
+// is therefore not assumed to be observable.
+//
+// Threading: handlers are invoked on the connection's own execution context, and
+// a connection is owned by exactly one execution context, so a handler needs no
+// synchronization against the connection itself.
+//
+class ChangeHooks
+{
+public:
+    using RowChangeHandler = std::function<void(const RowChange&)>;
+    using CommitHandler = std::function<void()>;
+    using RollbackHandler = std::function<void()>;
+
+    ChangeHooks() = default;
+
+    ChangeHooks(const ChangeHooks&) = delete;
+    ChangeHooks& operator=(const ChangeHooks&) = delete;
+
+    void setRowChangeHandler(RowChangeHandler handler);
+    void setCommitHandler(CommitHandler handler);
+    void setRollbackHandler(RollbackHandler handler);
+
+    // Install the registered handlers on an open connection. Installing replaces
+    // any previously installed handlers and is idempotent. A closed connection is
+    // refused with a report rather than silently accepted.
+    bool install(Connection& connection, ErrorInfo& error);
+
+    // True when handlers are currently installed on an open connection.
+    bool installed() const;
+
+    // Mark the handlers as no longer installed. Called when the connection is
+    // closed, because closing removes them; a reopened connection needs a new
+    // installation.
+    void markNotInstalled();
+
+private:
+    friend class Connection;
+
+// The C trampolines SQLite calls. They are private static members because they
+// touch the registered handlers and are installed on the raw handle by
+// install(). They must never block, never perform work and never call into a
+// consumer; they only hand the reported change to a registered handler.
+static void rowTrampoline(void* context, int operation, const char* database,
+                         const char* table, SqliteRowId rowid);
+static int commitTrampoline(void* context);
+static void rollbackTrampoline(void* context);
+
+    RowChangeHandler rowChange_;
+    CommitHandler commit_;
+    RollbackHandler rollback_;
+    bool installed_ = false;
 };
 
 //
@@ -153,13 +287,21 @@ public:
     // Rowid assigned by the most recent successful INSERT.
     std::int64_t lastInsertRowid() const;
 
+    // The change and transaction hooks SQLite provides on this connection.
+    ChangeHooks& changeHooks();
+
 private:
+    friend class ChangeHooks;
     friend class Statement;
     friend class Transaction;
 
     // The raw handle. Null until a successful open.
     void* handle_ = nullptr;
     std::string path_;
+
+    // Owned by this connection. Its handlers are installed on the raw handle;
+    // closing the connection removes them.
+    ChangeHooks changeHooks_;
 };
 
 //

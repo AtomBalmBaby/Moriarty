@@ -175,11 +175,13 @@ bool resolveScopePath(const std::string& storageRoot, std::string_view scopeName
 
 DatabaseScope::DatabaseScope(std::string scopeName, std::string databasePath,
                              sqlite::ConnectionSettings settings,
-                             std::size_t submissionCapacity)
+                             std::size_t submissionCapacity,
+                             notifications::ChangeDispatcher* changeNotifications)
     : scopeName_(std::move(scopeName)),
       databasePath_(std::move(databasePath)),
       settings_(settings),
-      capacity_(submissionCapacity == 0 ? defaultSubmissionCapacity : submissionCapacity)
+      capacity_(submissionCapacity == 0 ? defaultSubmissionCapacity : submissionCapacity),
+      changeNotifications_(changeNotifications)
 {
     worker_ = std::thread([this] { runWorker(); });
 }
@@ -200,7 +202,7 @@ const std::string& DatabaseScope::databasePath() const
 }
 
 bool DatabaseScope::submit(DatabaseOperation operation, std::uint64_t& handleId,
-                           SubmissionFailure& failure)
+                            SubmissionFailure& failure, const std::string& owner)
 {
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -219,7 +221,7 @@ bool DatabaseScope::submit(DatabaseOperation operation, std::uint64_t& handleId,
         }
 
         handleId = nextId_++;
-        queue_.push_back(QueuedOperation{ handleId, std::move(operation) });
+        queue_.push_back(QueuedOperation{ handleId, std::move(operation), owner });
     }
 
     condition_.notify_one();
@@ -236,6 +238,26 @@ bool DatabaseScope::takeCompleted(CompletedOperation& record)
     record = completed_.front();
     completed_.pop_front();
     return true;
+}
+// Observe the completion addressed to one submitter. A record belonging to
+// another submitter is left retained for that submitter, so one consumer's
+// observation cannot consume another consumer's completion. The retained-record
+// bound keeps the scan bounded and nothing blocks.
+bool DatabaseScope::takeCompletedFor(const std::string& owner, CompletedOperation& record)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    for (auto position = completed_.begin(); position != completed_.end(); ++position)
+    {
+        if (position->owner != owner)
+            continue;
+
+        record = *position;
+        completed_.erase(position);
+        return true;
+    }
+
+    return false;
 }
 
 std::size_t DatabaseScope::pendingCount() const
@@ -268,6 +290,46 @@ bool DatabaseScope::isActive() const
     return running_;
 }
 
+notifications::ChangeDispatcher* DatabaseScope::changeDispatcher() const
+{
+    return changeNotifications_;
+}
+
+const std::string& DatabaseScope::hookFailure() const
+{
+    return hookFailure_;
+}
+
+bool DatabaseScope::hooksInstalled() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return hooksInstalled_;
+}
+
+std::size_t DatabaseScope::publishedChangeCount() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return publishedChangeCount_;
+}
+
+std::size_t DatabaseScope::discardedChangeCount() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return discardedChangeCount_;
+}
+
+std::size_t DatabaseScope::stagedChangeCount() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return stagedChanges_.size();
+}
+
+std::size_t DatabaseScope::stagedOverflowCount() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return stagedOverflowCount_;
+}
+
 void DatabaseScope::shutdown()
 {
     {
@@ -281,6 +343,135 @@ void DatabaseScope::shutdown()
         worker_.join();
 }
 
+namespace
+{
+
+// SQLite's reported row-change kind, read as the notification contract's nature.
+notifications::ChangeNature natureOf(sqlite::RowChange::Operation operation)
+{
+    if (operation == sqlite::RowChange::Operation::Update)
+        return notifications::ChangeNature::Updated;
+
+    if (operation == sqlite::RowChange::Operation::Delete)
+        return notifications::ChangeNature::Deleted;
+
+    return notifications::ChangeNature::Inserted;
+}
+
+}
+
+// Committed-change tracking. SQLite's own hooks are used; no transaction
+// bookkeeping is reproduced and no second connection manager is introduced.
+void DatabaseScope::installChangeHooks()
+{
+    sqlite::ChangeHooks& hooks = connection_.changeHooks();
+
+    hooks.setRowChangeHandler([this](const sqlite::RowChange& change)
+    {
+        // Staging only. A row change does not establish that its transaction
+        // committed, so nothing is published here.
+        std::lock_guard<std::mutex> lock(mutex_);
+        stageChange(change);
+    });
+
+    hooks.setCommitHandler([this]
+    {
+        // SQLite invokes this only when a commit succeeds: not for a rollback,
+        // and not for a failed commit. This is the point at which staged changes
+        // become eligible for notification, so persisting precedes notifying and
+        // publication cannot expose partially committed information.
+        std::lock_guard<std::mutex> lock(mutex_);
+        publishStagedChanges();
+    });
+
+    hooks.setRollbackHandler([this]
+    {
+        // A rolled back or abandoned transaction produces no committed-change
+        // notification.
+        std::lock_guard<std::mutex> lock(mutex_);
+        discardStagedChanges();
+    });
+
+    sqlite::ErrorInfo error;
+
+    if (!hooks.install(connection_, error))
+    {
+        // Reported through this scope's own observation rather than silently
+        // accepted. Publication then simply does not happen, which cannot make
+        // the engine incorrect: consumers discover relevant information through
+        // ordinary database examination.
+        hookFailure_ = "change hooks could not be installed: " + error.describe();
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    hooksInstalled_ = true;
+}
+
+void DatabaseScope::stageChange(const sqlite::RowChange& change)
+{
+    // Called with the scope mutex held, on the scope's worker thread.
+    if (stagedChanges_.size() >= stagedChangeCapacity_)
+    {
+        // Bounded staging. When the bound is reached the remaining changes of
+        // this transaction cannot be enumerated individually, so the commit
+        // publishes one indication per affected category with no record identity:
+        // information changed, and the consumer discovers the records through its
+        // own relevance query. Nothing is silently dropped.
+        overflowCategories_.insert(change.table);
+        ++stagedOverflowCount_;
+        return;
+    }
+
+    StagedChange staged;
+    staged.category = change.table;
+    staged.recordId = change.rowId;
+    staged.nature = natureOf(change.operation);
+
+    stagedChanges_.push_back(staged);
+}
+
+void DatabaseScope::publishStagedChanges()
+{
+    // Called with the scope mutex held, from SQLite's commit hook only.
+    if (changeNotifications_ == nullptr)
+        return;
+
+    for (const auto& staged : stagedChanges_)
+    {
+        notifications::ChangeNotification notification;
+        notification.scopeName = scopeName_;
+        notification.category = staged.category;
+        notification.recordId = staged.recordId;
+        notification.nature = staged.nature;
+
+        changeNotifications_->publish(notification);
+        ++publishedChangeCount_;
+    }
+
+    for (const auto& category : overflowCategories_)
+    {
+        notifications::ChangeNotification notification;
+        notification.scopeName = scopeName_;
+        notification.category = category;
+        notification.recordId = 0;
+        notification.nature = notifications::ChangeNature::Inserted;
+
+        changeNotifications_->publish(notification);
+        ++publishedChangeCount_;
+    }
+
+    stagedChanges_.clear();
+    overflowCategories_.clear();
+}
+
+void DatabaseScope::discardStagedChanges()
+{
+    // Called with the scope mutex held, from SQLite's rollback hook only.
+    discardedChangeCount_ += stagedChanges_.size();
+    stagedChanges_.clear();
+    overflowCategories_.clear();
+}
 void DatabaseScope::runWorker()
 {
     for (;;)
@@ -310,12 +501,19 @@ void DatabaseScope::runWorker()
             result.message = std::string("operation raised: ") + exception.what();
         }
 
+        // Committed-change tracking begins once this scope's connection is open.
+        // Installation is idempotent and happens on this scope's own worker thread,
+        // so it never obstructs the common processing context or any other scope.
+        if (changeNotifications_ != nullptr && !hooksInstalled_ && connection_.isOpen())
+            installChangeHooks();
+
         retainCompleted(CompletedOperation
         {
             task.id,
             result.succeeded ? OperationStatus::Succeeded : OperationStatus::Failed,
             result.sqliteCode,
-            result.message
+            result.message,
+            task.owner
         });
     }
 
@@ -336,7 +534,8 @@ void DatabaseScope::runWorker()
             task.id,
             OperationStatus::Cancelled,
             0,
-            "cancelled during scope shutdown"
+            "cancelled during scope shutdown",
+            task.owner
         });
     }
 
@@ -530,13 +729,15 @@ DatabaseSubsystem::DatabaseSubsystem(const configuration::ConfigurationStore& co
                                       DatabaseReadinessStore& readinessStore,
                                       std::vector<std::string> scopeNames,
                                       std::size_t submissionCapacity,
-                                      std::string storageRootOverride)
+                                       std::string storageRootOverride,
+                                       notifications::ChangeDispatcher* changeNotifications)
     : StateMachine(db::AWAIT_CONFIGURATION),
       configurationStore_(configurationStore),
       readinessStore_(readinessStore),
       scopeNames_(std::move(scopeNames)),
       submissionCapacity_(submissionCapacity),
-      storageRootOverride_(std::move(storageRootOverride))
+      storageRootOverride_(std::move(storageRootOverride)),
+      changeNotifications_(changeNotifications)
 {
 }
 
@@ -669,7 +870,8 @@ void DatabaseSubsystem::execute()
             for (const auto& scopeName : scopeNames_)
             {
                 auto scope = std::make_shared<DatabaseScope>(
-                    scopeName, scopePaths_[scopeName], settings_.connection, submissionCapacity_);
+                    scopeName, scopePaths_[scopeName], settings_.connection,
+                    submissionCapacity_, changeNotifications_);
 
                 std::string path = scopePaths_[scopeName];
                 const auto settings = settings_.connection;

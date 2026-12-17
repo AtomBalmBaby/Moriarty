@@ -19,9 +19,13 @@
 # state machine and the database demonstration mode, plus their focused
 # verification.
 #
-# There is deliberately still no database change notification, communication
-# protocol, TCP transport, bridge, inference or reranker code here; those
-# belong to later assignments.
+# Assignment 5 added the database change notification contract, SQLite change and
+# transaction hook integration, the bounded notification dispatcher, the
+# notification state machine, the notification demonstration mode and their
+# focused verification.
+#
+# There is deliberately still no communication protocol, TCP transport, bridge,
+# inference or reranker code here; those belong to later assignments.
 
 cmake_minimum_required(VERSION 3.16)
 
@@ -96,7 +100,8 @@ add_library(moriarty_engine_core
     third_party/simpleson/json.cpp
     src/configuration_loader.cpp
     src/sqlite.cpp
-    src/database.cpp)
+    src/database.cpp
+    src/change_notification.cpp)
 target_include_directories(moriarty_engine_core PUBLIC include)
 target_include_directories(moriarty_engine_core SYSTEM PUBLIC ${MORIARTY_SQLITE3_INCLUDE_DIRS})
 target_link_libraries(moriarty_engine_core PUBLIC ${MORIARTY_SQLITE3_LIBRARIES})
@@ -105,7 +110,8 @@ add_executable(moriarty-engine
     src/main.cpp
     src/demo_state_machines.cpp
     src/configuration_demo.cpp
-    src/database_demo.cpp)
+    src/database_demo.cpp
+    src/notification_demo.cpp)
 target_link_libraries(moriarty-engine PRIVATE moriarty_engine_core)
 target_compile_definitions(moriarty-engine PRIVATE
     MORIARTY_ENGINE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
@@ -283,4 +289,34 @@ set(DATABASE_CHECKS
 
 foreach(check IN LISTS DATABASE_CHECKS)
     add_test(NAME ${check} COMMAND engine_database_test ${check})
+endforeach()
+
+# Focused database change notification verification. Each check gets its own real
+# exit code. Every database lives in an isolated scratch directory created by the
+# test itself; no production database is touched.
+add_executable(engine_change_notification_test tests/change_notification_test.cpp)
+target_link_libraries(engine_change_notification_test PRIVATE moriarty_engine_core)
+
+set(CHANGE_NOTIFICATION_CHECKS
+    notification-commit-publishes
+    notification-rollback-suppression
+    notification-failed-commit-suppression
+    notification-multiple-changes-one-transaction
+    notification-scope-isolation
+    notification-relevance-filtering
+    notification-multiple-subscribers
+    notification-subscription-registration-retirement
+    notification-consolidation
+    notification-bounded-buffering-overflow
+    notification-slow-consumer-isolation
+    notification-independent-progression
+    notification-duplicate-indications
+    notification-outstanding-work-revalidation
+    notification-initialization-with-committed-information
+    notification-recovery-after-process-restart
+    notification-graceful-shutdown-cleanup
+    notification-diagnostic-visibility)
+
+foreach(check IN LISTS CHANGE_NOTIFICATION_CHECKS)
+    add_test(NAME ${check} COMMAND engine_change_notification_test ${check})
 endforeach()

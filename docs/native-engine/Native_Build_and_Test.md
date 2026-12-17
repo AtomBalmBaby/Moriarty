@@ -8,7 +8,8 @@
 The native engine is an independently buildable C++ subproject. It does not
 require the TypeScript extension build, VS Code, a network or an inference
 provider. It uses the system SQLite C library for its durable relational
-storage infrastructure (Assignment 4).
+storage infrastructure (Assignment 4) and its committed-change notification
+infrastructure (Assignment 5).
 
 It does use one vendored third-party source: the Simpleson JSON parser under
 `engine/third_party/simpleson/`, with its MIT licence retained and every local
@@ -96,13 +97,35 @@ execution, all isolated from production data under an isolated storage root
 with status 0 on success. Running it twice recovers committed rows across an
 actual process restart.
 
+The Assignment 5 database change notification demonstration:
+
+```text
+engine/build/moriarty-engine --notification-demo
+engine/build/moriarty-engine --notification-demo --database-storage-root=<dir>
+```
+
+It registers a producer that commits information and also rolls a transaction back,
+a refresh consumer (Pattern A), an outstanding work consumer (Pattern B), a second
+independent consumer of the same information, a consumer interested in a different
+information category, a slow consumer with a tiny bounded queue, a consumer of an
+unrelated database scope and an unrelated progressing state machine, alongside the
+notification state machine and the database subsystem.
+
+It uses actual SQLite transactions and actual native state machine execution, all
+isolated from production data under an isolated storage root (a temporary directory
+by default, or `--database-storage-root=`), with a minimal demonstration schema. It
+exits with status 0 on success. Running it twice over the same storage root shows
+committed outstanding information surviving an actual process restart and being
+discovered through ordinary database examination, with no notification stream
+replayed.
+
 ## Test
 
 ```text
 ctest --test-dir engine/build --output-on-failure
 ```
 
-Eighty-one CTest entries are registered:
+Ninety-nine CTest entries are registered:
 
 - the Assignment 1 `engine_smoke` executable test, which runs the engine binary
   the build actually produced and requires a successful exit code;
@@ -118,9 +141,17 @@ Eighty-one CTest entries are registered:
 - five named `loader_*` checks (Assignment 3.1 configuration lifecycle).
 - nineteen named `database_*` checks (Assignment 4 SQLite infrastructure and
   database scopes).
+- eighteen named `notification_*` checks (Assignment 5 database change
+  notification: commit publication, rollback and failed-commit suppression,
+  multiple changes in one transaction, scope isolation, relevance filtering,
+  multiple subscribers, registration and retirement, consolidation, bounded
+  buffering and overflow, slow-consumer isolation, independent progression,
+  duplicate indications, outstanding work revalidation, initialization with
+  committed information, recovery after a process restart, graceful shutdown and
+  diagnostic visibility).
 
 Each executable serves all of its checks, dispatched by check name, so each area
-keeps its own real exit code. The sixty-two entries through Assignment 3.1 are
+keeps its own real exit code. The eighty-one entries through Assignment 4 are
 unchanged in count and coverage.
 
 The configuration checks read sanitized fixtures from `engine/tests/fixtures/`.
@@ -130,6 +161,10 @@ production values.
 
 The database checks create isolated scratch databases under the temporary
 directory, one per process, and never touch a production database.
+
+The notification checks create isolated scratch databases under the temporary
+directory, one per process. The process-restart check starts a genuinely new process
+over the same isolated database and never touches a production database.
 
 ## Warning configuration
 
@@ -173,11 +208,11 @@ engine/
   protocol/
 ```
 
-Current state after Assignment 4:
+Current state after Assignment 5:
 
 | Path | State |
 |---|---|
-| `engine/CMakeLists.txt` | C++20, warnings, out-of-source guard, system SQLite via pkg-config, `moriarty_engine_core` including the vendored parser, the development executable, the smoke test, twenty state machine checks, twelve diagnostic checks, eight JSON checks, seven configuration checks, nine provider checks, five loader checks, nineteen database checks and an optional sanitizer selection. |
+| `engine/CMakeLists.txt` | C++20, warnings, out-of-source guard, system SQLite via pkg-config, `moriarty_engine_core` including the vendored parser, the development executable, the smoke test, twenty state machine checks, twelve diagnostic checks, eight JSON checks, seven configuration checks, nine provider checks, five loader checks, nineteen database checks, eighteen notification checks and an optional sanitizer selection. |
 | `engine/include/moriarty/engine/state_machine.h` | Common system state vocabulary, `StateValue`, `PendingState`, `StateSnapshot`, `StateCell`, the common base with per-implementation naming hooks and restricted processing-claim manipulation. |
 | `engine/include/moriarty/engine/state_machine_list.h` | Registered collection and list processor; diagnostic snapshot carries implementation name and resolved state name. |
 | `engine/include/moriarty/engine/diagnostic.h` | Diagnostic record contract, sink contract, bounded publisher, bounded transition recorder and the diagnostic state machine. JSON escaping is declared by the JSON boundary so one escaping implementation exists. |
@@ -186,12 +221,14 @@ Current state after Assignment 4:
 | `engine/include/moriarty/engine/provider_configuration.h` | Interpretation of the existing Moriarty provider configuration: roles, provider identities and kinds, endpoint and generation fields, preserved provider-specific properties, credential references and the parsing-versus-communication distinction. |
 | `engine/include/moriarty/engine/configuration_loader.h` | The configuration state machine (`config` namespace), the readiness store and the configuration request vocabulary. |
 | `engine/src/state_machine.cpp`, `engine/src/state_machine_list.cpp`, `engine/src/diagnostic.cpp`, `engine/src/json.cpp`, `engine/src/configuration.cpp`, `engine/src/provider_configuration.cpp`, `engine/src/configuration_loader.cpp` | Common infrastructure, diagnostics and Assignment 3.1 subsystems, built as `moriarty_engine_core`. |
-| `engine/include/moriarty/engine/sqlite.h`, `engine/src/sqlite.cpp` | The SQLite RAII boundary: connections, prepared statements, parameter binding, result consumption, transactions and error reporting over the system SQLite C library. |
-| `engine/include/moriarty/engine/database.h`, `engine/src/database.cpp` | Named database scopes, configuration-driven settings, the per-scope database execution boundary, transactional schema initialization and versioning, the readiness store and the `database` subsystem state machine. |
+| `engine/include/moriarty/engine/sqlite.h`, `engine/src/sqlite.cpp` | The SQLite RAII boundary: connections, prepared statements, parameter binding, result consumption, transactions and error reporting over the system SQLite C library, plus `RowChange` and `ChangeHooks` exposing SQLite's own update, commit and rollback hooks. |
+| `engine/include/moriarty/engine/database.h`, `engine/src/database.cpp` | Named database scopes, configuration-driven settings, the per-scope database execution boundary with submitter-attributed completion observation, transactional schema initialization and versioning, optional committed-change tracking through SQLite's hooks, the readiness store and the `database` subsystem state machine. |
+| `engine/include/moriarty/engine/change_notification.h`, `engine/src/change_notification.cpp` | The notification contract (`ChangeNotification`, `SubscriptionInterest`), the bounded `ChangeDispatcher` with consolidation, overflow reporting and refresh-required signalling, and the `notification` subsystem state machine (`notify::DISPATCH`). |
 | `engine/third_party/simpleson/` | Vendored Simpleson (`json.h`, `json.cpp`, `LICENSE.md`) plus `PROVENANCE.md` recording upstream revision, licence, remaining limitations and every local modification. `json.h` is unmodified. |
-| `engine/src/main.cpp` | Runs the synthetic demonstration; `--diagnostics-demo` runs the sustained diagnostics demonstration; `--configuration-demo` runs the configuration demonstration; `--database-demo` runs the database demonstration. |
+| `engine/src/main.cpp` | Runs the synthetic demonstration; `--diagnostics-demo` runs the sustained diagnostics demonstration; `--configuration-demo` runs the configuration demonstration; `--database-demo` runs the database demonstration; `--notification-demo` runs the database change notification demonstration. |
 | `engine/src/configuration_demo.h`, `engine/src/configuration_demo.cpp` | The Assignment 3.1 configuration demonstration, labelled as reading sanitized fixtures. |
 | `engine/src/database_demo.h`, `engine/src/database_demo.cpp` | The Assignment 4 database demonstration using actual SQLite databases and actual native state machine execution, isolated from production data. |
+| `engine/src/notification_demo.h`, `engine/src/notification_demo.cpp` | The Assignment 5 notification demonstration using actual SQLite transactions and actual independent native state machines, with a minimal demonstration schema isolated from production data. |
 | `engine/src/demo_state_machines.h`, `engine/src/demo_state_machines.cpp` | Synthetic demonstration state machines including the sustained demo supervisor, clearly labelled as synthetic. |
 | `engine/tests/smoke_test.cpp` | Unchanged from Assignment 1. |
 | `engine/tests/state_machine_test.cpp` | Focused verification: eleven behavioural checks and nine foundation regression checks. |
@@ -201,6 +238,7 @@ Current state after Assignment 4:
 | `engine/tests/provider_configuration_test.cpp` | Focused provider configuration verification: nine checks. |
 | `engine/tests/configuration_loader_test.cpp` | Focused configuration lifecycle verification: five checks. Its progress counter is a verification fixture, not a capability. |
 | `engine/tests/database_test.cpp` | Focused database infrastructure verification: nineteen checks. Isolated scratch databases under the temporary directory; no production database is opened, migrated, modified or assumed. |
+| `engine/tests/change_notification_test.cpp` | Focused database change notification verification: eighteen checks. Isolated scratch databases under the temporary directory; the process-restart check starts a genuinely new process. No production database is opened, migrated, modified or assumed. |
 | `engine/tests/fixtures/` | Sanitized configuration fixtures: `engine.json`, `providers.json`, `providers-array.json`, `providers-invalid.json`, `engine-invalid-types.json`, `malformed.json`. |
 | `engine/protocol/` | **Not yet created.** Reserved for native protocol specifications: the logical message contract, framing, correlation, discovery and stream semantics. These belong here, inside the engine subproject. |
 
@@ -218,11 +256,13 @@ JSON processing boundary, native configuration loading, existing provider
 configuration interpretation and the configuration state machine, and
 Assignment 4 added the native SQLite infrastructure, named database scopes,
 the per-scope database execution boundary and the database subsystem
-state machine.
+state machine, and Assignment 5 added the database change notification
+contract, SQLite change and transaction hook integration, the bounded
+notification dispatcher and the notification subsystem state machine.
 
-There is intentionally still no database change notification, TCP transport,
-universal invocation protocol, TypeScript capability bridge, inference
-communication, NOW/WAS processing, agentic execution loop,
+There is intentionally still no TCP transport, universal invocation protocol,
+TypeScript capability bridge, inference communication, NOW/WAS processing,
+agentic execution loop,
 provider configuration editing, dashboard framework redesign, configuration
 watching or automatic reload, and no credential resolution or secret storage of
 any kind on the native side. There are also no speculative utility classes,

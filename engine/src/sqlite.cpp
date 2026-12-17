@@ -88,6 +88,132 @@ std::string libraryVersion()
 }
 
 // ---------------------------------------------------------------------------
+// Change and transaction hooks
+// ---------------------------------------------------------------------------
+
+std::string RowChange::describeOperation() const
+{
+    if (operation == Operation::Insert)
+        return "insert";
+
+    if (operation == Operation::Update)
+        return "update";
+
+    if (operation == Operation::Delete)
+        return "delete";
+
+    return "unrecognized";
+}
+
+// SQLite's own C callbacks. They hand the reported change to a registered
+// handler on the connection's own execution context. They never block, never
+// perform work and never call into a consumer.
+void ChangeHooks::rowTrampoline(void* context, int operation, const char* database,
+                                const char* table, SqliteRowId rowid)
+{
+    ChangeHooks* hooks = static_cast<ChangeHooks*>(context);
+
+    if (hooks == nullptr || !hooks->rowChange_)
+        return;
+
+    RowChange change;
+    change.sqliteOperation = operation;
+    change.database = (database != nullptr) ? database : std::string();
+    change.table = (table != nullptr) ? table : std::string();
+    change.rowId = static_cast<std::int64_t>(rowid);
+
+    if (operation == SQLITE_INSERT)
+        change.operation = RowChange::Operation::Insert;
+    else if (operation == SQLITE_UPDATE)
+        change.operation = RowChange::Operation::Update;
+    else if (operation == SQLITE_DELETE)
+        change.operation = RowChange::Operation::Delete;
+    else
+        // An operation code this boundary does not recognize is not reported.
+        return;
+
+    hooks->rowChange_(change);
+}
+
+int ChangeHooks::commitTrampoline(void* context)
+{
+    ChangeHooks* hooks = static_cast<ChangeHooks*>(context);
+
+    if (hooks != nullptr && hooks->commit_)
+        hooks->commit_();
+
+    // Always zero. The notification facility never converts a commit into a
+    // rollback, so publishing an indication can never make a transaction fail.
+    return 0;
+}
+
+void ChangeHooks::rollbackTrampoline(void* context)
+{
+    ChangeHooks* hooks = static_cast<ChangeHooks*>(context);
+
+    if (hooks != nullptr && hooks->rollback_)
+        hooks->rollback_();
+}
+
+
+void ChangeHooks::setRowChangeHandler(RowChangeHandler handler)
+{
+    rowChange_ = std::move(handler);
+}
+
+void ChangeHooks::setCommitHandler(CommitHandler handler)
+{
+    commit_ = std::move(handler);
+}
+
+void ChangeHooks::setRollbackHandler(RollbackHandler handler)
+{
+    rollback_ = std::move(handler);
+}
+
+bool ChangeHooks::install(Connection& connection, ErrorInfo& error)
+{
+    if (connection.handle_ == nullptr)
+    {
+        error.code = 0;
+        error.message = "change hooks cannot be installed on a closed connection";
+        return false;
+    }
+
+    sqlite3* handle = rawHandle(connection.handle_);
+
+    // Installing replaces any previously installed handlers. A handler that is
+    // not registered leaves the corresponding hook absent.
+    if (rowChange_)
+        sqlite3_update_hook(handle, &rowTrampoline, this);
+    else
+        sqlite3_update_hook(handle, nullptr, nullptr);
+
+    if (commit_)
+        sqlite3_commit_hook(handle, &commitTrampoline, this);
+    else
+        sqlite3_commit_hook(handle, nullptr, nullptr);
+
+    if (rollback_)
+        sqlite3_rollback_hook(handle, &rollbackTrampoline, this);
+    else
+        sqlite3_rollback_hook(handle, nullptr, nullptr);
+
+    installed_ = true;
+    return true;
+}
+
+bool ChangeHooks::installed() const
+{
+    return installed_;
+}
+
+void ChangeHooks::markNotInstalled()
+{
+    installed_ = false;
+}
+
+// ---------------------------------------------------------------------------
 // Connection
 // ---------------------------------------------------------------------------
 
@@ -147,6 +273,10 @@ void Connection::close()
         sqlite3_close_v2(rawHandle(handle_));
         handle_ = nullptr;
     }
+
+    // Closing removes the hooks SQLite held for this connection, so a
+    // reopened connection requires a new installation.
+    changeHooks_.markNotInstalled();
 }
 
 bool Connection::isOpen() const
@@ -157,6 +287,12 @@ bool Connection::isOpen() const
 const std::string& Connection::path() const
 {
     return path_;
+}
+
+// The change and transaction hooks owned by this connection.
+ChangeHooks& Connection::changeHooks()
+{
+    return changeHooks_;
 }
 
 bool Connection::applySettings(const ConnectionSettings& settings, ErrorInfo& error)

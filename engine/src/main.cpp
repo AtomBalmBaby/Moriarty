@@ -34,6 +34,15 @@
  * execution, all isolated from production data under an isolated storage root
  * (temporary directory by default, or --database-storage-root=).
  *
+ * --notification-demo: the Assignment 5 database change notification demonstration.
+ * It commits information through actual SQLite transactions, rolls a transaction back,
+ * notifies interested consumers only after commits succeed, and demonstrates the refresh
+ * pattern and outstanding work discovery through independent native state machines,
+ * relevance filtering, multiple scopes, multiple consumers of the same information,
+ * consolidation, bounded buffering overflow, duplicate indications, initialization
+ * discovery, graceful shutdown and recovery after a process restart. All demonstration
+ * databases are isolated from production data under an isolated storage root.
+ *
  * --demo-duration-ms=N: stop the diagnostics demonstration gracefully after
  * fixtures unless --engine-config= or --providers-config= names a file, contacts
  * no inference endpoint and discloses no credential.
@@ -63,6 +72,7 @@
 #include "moriarty/engine/state_machine_list.h"
 #include "configuration_demo.h"
 #include "database_demo.h"
+#include "notification_demo.h"
 
 namespace
 {
@@ -424,10 +434,12 @@ int main(int argc, char** argv)
     bool diagnosticsDemo = false;
     bool configurationDemo = false;
     bool databaseDemo = false;
+    bool notificationDemo = false;
     long long durationMs = 0;
 
     moriarty::engine::ConfigurationDemoPaths paths;
     moriarty::engine::DatabaseDemoPaths databasePaths;
+    moriarty::engine::NotificationDemoPaths notificationPaths;
 
     for (int index = 1; index < argc; ++index)
     {
@@ -439,6 +451,8 @@ int main(int argc, char** argv)
             configurationDemo = true;
         else if (argument == "--database-demo")
             databaseDemo = true;
+        else if (argument == "--notification-demo")
+            notificationDemo = true;
         else if (argument.starts_with("--demo-duration-ms="))
             durationMs = std::strtoll(argument.c_str() + 19, nullptr, 10);
         else if (argument.starts_with("--engine-config="))
@@ -449,7 +463,10 @@ int main(int argc, char** argv)
         else if (argument.starts_with("--providers-config="))
             paths.providerConfiguration = argument.substr(18);
         else if (argument.starts_with("--database-storage-root="))
+        {
             databasePaths.storageRoot = argument.substr(23);
+            notificationPaths.storageRoot = databasePaths.storageRoot;
+        }
     }
 
     if (diagnosticsDemo)
@@ -460,6 +477,8 @@ int main(int argc, char** argv)
 
     if (databaseDemo)
         return moriarty::engine::runDatabaseDemonstration(databasePaths);
+    if (notificationDemo)
+        return moriarty::engine::runNotificationDemonstration(notificationPaths);
 
     return runSyntheticDemonstration();
 }
