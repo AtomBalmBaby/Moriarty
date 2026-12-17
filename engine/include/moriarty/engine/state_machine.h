@@ -11,13 +11,14 @@
 // owns its own state values and determines its own progression through
 // ordinary switch statements.
 //
-// Governing requirements: specification §§4, 6, 9, 11, 19.3 and the native
-// coding conventions §§2–6.
+// Governing requirements: specification §§4, 6, 9, 11, 19.3, the Assignment 2.1
+// corrective requirements and the native coding conventions.
 //
 
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <mutex>
 
 namespace moriarty::engine
 {
@@ -32,12 +33,24 @@ using StateValue = std::uint32_t;
 using InstanceId = std::uint64_t;
 
 //
+// Representation of one recorded external request.
+//
+// Every valid state identifier is a StateValue, and every StateValue is below
+// 2^32. The no-request sentinel therefore cannot conflict with any valid state
+// identifier, whatever an implementation chooses its own state values to be.
+//
+using PendingState = std::uint64_t;
+
+// No external request is pending.
+constexpr PendingState pendingStateNone = ~std::uint64_t{ 0 };
+
+//
 // Common system-defined states. These occupy the reserved range
 // 0x0000 through 0x00FF and are reused across implementations.
 //
 // Only the states presently justified by the foundation are defined here.
 // The reserved range is not populated speculatively: implementation-specific
-// states begin at kImplementationRangeStart.
+// states begin at implementationRangeStart.
 //
 namespace system
 {
@@ -63,10 +76,10 @@ enum State : StateValue
 };
 
 // Last value of the reserved common system range.
-constexpr StateValue kReservedRangeEnd = 0x00FF;
+constexpr StateValue reservedRangeEnd = 0x00FF;
 
 // First value available to implementation-specific state enums.
-constexpr StateValue kImplementationRangeStart = 0x0100;
+constexpr StateValue implementationRangeStart = 0x0100;
 }
 
 //
@@ -75,7 +88,7 @@ constexpr StateValue kImplementationRangeStart = 0x0100;
 struct StateSnapshot
 {
     StateValue state = system::INITIALIZING;
-    std::chrono::steady_clock::time_point entered_at{};
+    std::chrono::steady_clock::time_point enteredAt{};
 };
 
 //
@@ -88,14 +101,31 @@ struct StateSnapshot
 //
 // Assignment performs two things inside the common infrastructure:
 //
-//  1. It publishes the new value safely to external readers. The value is
-//     held in an atomic so a diagnostic reader on another thread never races
-//     with the executing thread.
+//  1. It publishes the new value together with its entry timestamp.
 //  2. It accounts for state-entry timing. Assigning a different value is a
 //     state entry and stamps a new monotonic entry time. Assigning the value
 //     the machine already holds is a stay, not a re-entry, and does not
 //     restamp the entry time. This keeps state-owned elapsed measurement
 //     independent of scheduling pass count (A29, A31).
+//
+// Synchronization guarantee:
+//
+//   The state value and its entry timestamp are covered by one mutex, and both
+//   are read and written inside a single short critical section. A snapshot is
+//   therefore always a matching pair: a reader can never observe one state's
+//   value together with another state's entry timestamp. Ordering between two
+//   separate atomics does not provide that guarantee, which is why a plain
+//   pair under one mutex is used.
+//
+//   The implementation makes no assumption about lock-free atomic behaviour.
+//   Correctness rests on the critical section, not on any particular atomic
+//   representation.
+//
+//   The mutex is held only for the value read or the value-and-stamp update.
+//   It is never held across a state body, across an execution opportunity or
+//   across any other work, so a diagnostic reader cannot obstruct progression
+//   beyond a negligible critical section. No general-purpose synchronization
+//   framework is involved.
 //
 // It also converts implicitly to StateValue, which is what allows the
 // conventional `switch (state)` with namespaced enum case labels.
@@ -111,11 +141,11 @@ public:
     // Implicit conversion used by `switch (state)` and by enum comparison.
     operator StateValue() const;
 
-    // A consistent state and entry-time reading.
+    // A snapshot that always contains a matching state and entry timestamp.
     StateSnapshot snapshot() const;
 
     // Monotonic time at which the current state was entered.
-    std::chrono::steady_clock::time_point entered_at() const;
+    std::chrono::steady_clock::time_point enteredAt() const;
 
     // Assign a new state value. This is the ordinary form used inside a
     // state body: `state = worker::RESOLVE;`
@@ -125,13 +155,9 @@ public:
     StateCell& assign(StateValue next);
 
 private:
-    using Rep = std::chrono::steady_clock::duration::rep;
-
-    // Raw monotonic count used for lock-free entry-time storage.
-    static Rep monotonic_count();
-
-    std::atomic<StateValue> value_;
-    std::atomic<Rep> entered_at_;
+    mutable std::mutex mutex_;
+    StateValue value_;
+    std::chrono::steady_clock::time_point enteredAt_;
 };
 
 //
@@ -139,18 +165,22 @@ private:
 //
 // Public surface:
 //
-//  - id():               unique runtime instance identity.
-//  - current_state():    publicly readable actual current state.
-//  - state_snapshot():   state together with its entry time.
-//  - state_elapsed():    monotonic elapsed time in the current state.
-//  - is_finished():      explicit finished-state recognition.
-//  - request_state():    public external state change request.
-//  - advance():          one bounded execution opportunity.
+//  - id():                 unique runtime instance identity.
+//  - currentState():       publicly readable actual current state.
+//  - stateSnapshot():      state together with its entry time.
+//  - stateEnteredAt(),
+//    stateElapsed():       monotonic state-entry time and elapsed time.
+//  - isFinished():         explicit finished-state recognition.
+//  - requestState():       public external state change request.
+//  - advance():            one bounded execution opportunity.
+//  - tryClaimProcessing(),
+//    releaseClaim(),
+//    isClaimed():          per-instance processing ownership.
 //
 // Protected surface:
 //
-//  - state:              the state variable, directly assignable internally.
-//  - execute():          the implementation-owned progression hook.
+//  - state:                the state variable, directly assignable internally.
+//  - execute():            the implementation-owned progression hook.
 //
 // There is no handler registration, dispatch table, transition map, observer
 // registration or centralized transition policy here. The base provides
@@ -173,16 +203,16 @@ public:
     // Publicly readable actual current state. Diagnostic facilities consume
     // this published state; they are never called synchronously during
     // progression and the machine does not know which consumers exist.
-    StateValue current_state() const;
+    StateValue currentState() const;
 
-    StateSnapshot state_snapshot() const;
+    StateSnapshot stateSnapshot() const;
 
-    std::chrono::steady_clock::time_point state_entered_at() const;
+    std::chrono::steady_clock::time_point stateEnteredAt() const;
 
-    std::chrono::milliseconds state_elapsed() const;
+    std::chrono::milliseconds stateElapsed() const;
 
     // Explicit finished-state recognition.
-    bool is_finished() const;
+    bool isFinished() const;
 
     //
     // Public external state change.
@@ -195,28 +225,55 @@ public:
     // before that opportunity's state switch runs. Consequences:
     //
     //  - An ongoing opportunity is not interrupted mid-body, so no partially
-    //    executed state body observes a changed state and no transition is
-    //    silently overwritten by the request arriving during the pass.
-    //  - The request is not lost: it is applied at the next opportunity
-    //    boundary and then handled by the machine's own states.
+    //    executed state body observes a changed state.
     //  - A request that names a state the implementation does not handle is
     //    handled by that implementation's `default:` case.
-    //  - Several concurrent requests within one opportunity mean the last
-    //    recorded request wins.
+    //  - Several requests recorded before consumption mean the last recorded
+    //    request wins.
+    //  - A request recorded after consumption remains pending for the next
+    //    opportunity and is not lost.
     //  - An externally requested shutdown, reinitialization or error state
     //    does not relieve the machine of its responsibility to perform
     //    appropriate cleanup and progression.
     //
-    void request_state(StateValue requested);
+    // Synchronization guarantee:
+    //
+    //   One atomic holds the pending request, with pendingStateNone meaning
+    //   that nothing is pending. Consumption is a single atomic exchange, so
+    //   reading the pending value and clearing it cannot be separated. There
+    //   is no window in which a request is overwritten without being consumed,
+    //   and no second flag whose clearing could discard a newer request. A
+    //   request arriving after the exchange stays pending and is applied at the
+    //   next opportunity. One pending value is sufficient; no request queue is
+    //   required.
+    //
+    void requestState(StateValue requested);
 
     // One bounded execution opportunity: apply any pending external request,
-    // then execute the implementation's own progression. A finished machine
-    // performs no work.
+    // then execute the implementation's own progression.
+    //
+    // Lifecycle semantics: a finished machine performs no work. If an
+    // externally applied request is the finished state, the state body is not
+    // executed, so a finished state cannot fall into the implementation's
+    // `default:` case and be resurrected into error handling. A finished
+    // instance is not resurrected by any later opportunity either.
     virtual void advance() final;
+
+    //
+    // Per-instance processing ownership.
+    //
+    // A state machine is not non-reentrant. The same object must not be
+    // registered twice, and must not be advanced by two processors at once.
+    // The claim is held per instance rather than in any global registry, so no
+    // global resource arbitration is introduced.
+    //
+    bool tryClaimProcessing();
+    void releaseClaim();
+    bool isClaimed() const;
 
 protected:
     // Direct internal state assignment. Implementations may assign this
-    // variable directly; they are not required to call request_state() for
+    // variable directly; they are not required to call requestState() for
     // their own transitions.
     StateCell state;
 
@@ -225,13 +282,15 @@ protected:
     virtual void execute() = 0;
 
 private:
-    static InstanceId allocate_instance_id();
-    // Applies a recorded external request at an opportunity boundary.
-    void apply_requested_state();
+    static InstanceId allocateInstanceId();
+
+    // Consumes the pending request atomically and publishes it if it is a new
+    // state value.
+    void applyRequestedState();
 
     InstanceId id_;
-    std::atomic<StateValue> requested_state_;
-    std::atomic<bool> request_pending_;
+    std::atomic<PendingState> pendingRequest_;
+    std::atomic<bool> claimHeld_;
 };
 
 }

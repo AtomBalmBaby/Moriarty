@@ -4,11 +4,12 @@
 # build artifacts stay inside this subproject's own build tree, disjoint from
 # the extension's out/, .test-build/, moriarty/ and any VSIX path.
 #
-# Assignment 1 established the build foundation. Assignment 2 adds the common
+# Assignment 1 established the build foundation. Assignment 2 added the common
 # state machine infrastructure and the registered-instance list processor, plus
-# focused native verification. There is deliberately still no database,
-# communication, codec, bridge, inference or reranker code here; those belong to
-# later assignments.
+# focused native verification. Assignment 2.1 corrected foundation concurrency
+# and ownership defects and standardized native naming. There is deliberately
+# still no database, communication, codec, bridge, inference or reranker code
+# here; those belong to later assignments.
 
 cmake_minimum_required(VERSION 3.16)
 
@@ -37,6 +38,28 @@ else()
     endif()
 endif()
 
+# Optional sanitizer verification for the concurrency-sensitive checks. This is
+# a build configuration choice only; it adds no dependency and does not change
+# the default build. Accepted values: thread, address, undefined, or empty.
+set(MORIARTY_ENGINE_SANITIZER "" CACHE STRING
+    "Optional native sanitizer: thread, address, undefined or empty.")
+
+if(NOT MORIARTY_ENGINE_SANITIZER STREQUAL "" AND NOT MSVC)
+    if(MORIARTY_ENGINE_SANITIZER STREQUAL "thread")
+        add_compile_options(-fsanitize=thread -g)
+        add_link_options(-fsanitize=thread)
+    elseif(MORIARTY_ENGINE_SANITIZER STREQUAL "address")
+        add_compile_options(-fsanitize=address,undefined -g)
+        add_link_options(-fsanitize=address,undefined)
+    elseif(MORIARTY_ENGINE_SANITIZER STREQUAL "undefined")
+        add_compile_options(-fsanitize=undefined -g)
+        add_link_options(-fsanitize=undefined)
+    else()
+        message(FATAL_ERROR
+            "MORIARTY_ENGINE_SANITIZER must be thread, address, undefined or empty.")
+    endif()
+endif()
+
 enable_testing()
 
 # Common infrastructure, shared by the development executable and the tests so
@@ -62,7 +85,9 @@ target_compile_definitions(engine_smoke_test PRIVATE
 add_test(NAME engine_smoke COMMAND engine_smoke_test)
 
 # Focused state machine verification. One executable, one named CTest per
-# verification area, so each area has its own real exit code.
+# verification area, so each area has its own real exit code. The first eleven
+# checks are the Assignment 2 behavioural coverage; the remaining nine are the
+# Assignment 2.1 regression coverage.
 add_executable(state_machine_test tests/state_machine_test.cpp)
 target_link_libraries(state_machine_test PRIVATE moriarty_engine_core)
 
@@ -77,7 +102,16 @@ set(STATE_MACHINE_CHECKS
     dynamic-registration
     garbage-collection
     shutdown
-    diagnostic-independence)
+    diagnostic-independence
+    coherent-snapshot
+    request-last-wins
+    request-after-consumption
+    request-concurrency
+    destruction-outside-mutex
+    accounting-concurrency
+    duplicate-registration
+    processor-ownership
+    external-finished-handling)
 
 foreach(check IN LISTS STATE_MACHINE_CHECKS)
     add_test(NAME state_machine_${check}

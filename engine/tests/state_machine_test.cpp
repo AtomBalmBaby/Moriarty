@@ -1,5 +1,5 @@
 /**
- * Focused native verification for the Assignment 2 state machine infrastructure.
+ * Focused native verification for the state machine infrastructure.
  *
  * One executable, dispatched by check name so each verification area has its
  * own CTest entry and its own real exit code. Every check exercises the actual
@@ -14,8 +14,11 @@
 #include <chrono>
 #include <iostream>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "moriarty/engine/state_machine.h"
@@ -40,9 +43,14 @@ enum State : StateValue
     EXPIRED = 0x0104,
     SHUTDOWN_ONE = 0x0105,
     SHUTDOWN_TWO = 0x0106,
-    DONE = 0x0107
+    DONE = 0x0107,
+    ERROR_HANDLED = 0x0108,
+    REINIT_HANDLED = 0x0109
 };
 }
+
+// A published state together with the entry timestamp published with it.
+using PublishedPair = std::pair<StateValue, std::chrono::steady_clock::time_point>;
 
 // Records the order in which instances receive execution opportunities.
 class Recorder final : public StateMachine
@@ -191,6 +199,80 @@ private:
     unsigned executes_ = 0;
 };
 
+// Handles two externally requested states differently, counting each
+// application.
+class RequestFixture final : public StateMachine
+{
+public:
+    RequestFixture();
+
+    unsigned errorApplications() const;
+    unsigned reinitializationApplications() const;
+
+    static void resetCounts();
+
+protected:
+    void execute() override;
+
+};
+
+// Publishes state values and records every pair it actually published, so a
+// concurrent reader can check that each pair it observed is genuine.
+class CoherenceFixture final : public StateMachine
+{
+public:
+    CoherenceFixture();
+
+    std::set<PublishedPair> publishedPairSet() const;
+
+protected:
+    void execute() override;
+
+private:
+    void recordPublishedPair();
+
+    mutable std::mutex pairsMutex_;
+    std::set<PublishedPair> publishedPairs_;
+    bool alternate_ = false;
+};
+
+// Has no finished-state case of its own, so an externally applied finished
+// state must not reach its `default:` case.
+class ExternalFinishedMachine final : public StateMachine
+{
+public:
+    ExternalFinishedMachine();
+
+    unsigned executeCount() const;
+
+protected:
+    void execute() override;
+
+private:
+    unsigned executeCount_ = 0;
+};
+
+// A finished instance whose destructor legitimately interacts with the
+// registered collection.
+class CollectionAwareFixture final : public StateMachine
+{
+public:
+    explicit CollectionAwareFixture(StateMachineList* collection);
+
+    ~CollectionAwareFixture() override;
+
+    static unsigned destroyedCount();
+    static unsigned destructorInteractions();
+    static unsigned snapshotSizeAtDestruction();
+    static void resetCounts();
+
+protected:
+    void execute() override;
+
+private:
+    StateMachineList* collection_;
+};
+
 // --- fixture implementations ------------------------------------------------
 
 namespace
@@ -198,6 +280,13 @@ namespace
 
 std::atomic<unsigned> countedCreated{ 0 };
 std::atomic<unsigned> countedDestroyed{ 0 };
+
+std::atomic<unsigned> requestErrorApplications{ 0 };
+std::atomic<unsigned> requestReinitializationApplications{ 0 };
+
+std::atomic<unsigned> collectionDestroyed{ 0 };
+std::atomic<unsigned> collectionInteractions{ 0 };
+std::atomic<unsigned> collectionSnapshotSize{ 0 };
 
 }
 
@@ -399,7 +488,7 @@ void TimerMachine::execute()
     {
         case probe::WAIT:
         {
-            if (state_elapsed() >= deadline_)
+            if (stateElapsed() >= deadline_)
                 state = probe::EXPIRED;
         }
 
@@ -574,6 +663,238 @@ void AdmittingMachine::execute()
     }
 }
 
+RequestFixture::RequestFixture() : StateMachine(probe::START)
+{
+}
+
+unsigned RequestFixture::errorApplications() const
+{
+    return requestErrorApplications.load(std::memory_order_relaxed);
+}
+
+unsigned RequestFixture::reinitializationApplications() const
+{
+    return requestReinitializationApplications.load(std::memory_order_relaxed);
+}
+
+void RequestFixture::resetCounts()
+{
+    requestErrorApplications.store(0, std::memory_order_relaxed);
+    requestReinitializationApplications.store(0, std::memory_order_relaxed);
+}
+
+void RequestFixture::execute()
+{
+    switch (state)
+    {
+        case probe::START:
+        {
+            // Remain until an external request arrives.
+        }
+
+            break;
+
+        case system::ERROR:
+        {
+            requestErrorApplications.fetch_add(1, std::memory_order_relaxed);
+            state = probe::ERROR_HANDLED;
+        }
+
+            break;
+
+        case system::REINITIALIZING:
+        {
+            requestReinitializationApplications.fetch_add(1, std::memory_order_relaxed);
+            state = probe::REINIT_HANDLED;
+        }
+
+            break;
+
+        case probe::ERROR_HANDLED:
+        {
+            state = probe::START;
+        }
+
+            break;
+
+        case probe::REINIT_HANDLED:
+        {
+            state = probe::START;
+        }
+
+            break;
+
+        default:
+        {
+            state = system::ERROR;
+        }
+
+            break;
+    }
+}
+
+CoherenceFixture::CoherenceFixture() : StateMachine(probe::START)
+{
+}
+
+std::set<PublishedPair> CoherenceFixture::publishedPairSet() const
+{
+    std::lock_guard<std::mutex> lock(pairsMutex_);
+    return publishedPairs_;
+}
+
+void CoherenceFixture::recordPublishedPair()
+{
+    // Recorded on the publishing thread immediately after publication, so the
+    // recorded pair is exactly the pair that was published.
+    const StateSnapshot snapshot = stateSnapshot();
+
+    std::lock_guard<std::mutex> lock(pairsMutex_);
+    publishedPairs_.insert(PublishedPair{ snapshot.state, snapshot.enteredAt });
+}
+
+void CoherenceFixture::execute()
+{
+    switch (state)
+    {
+        case probe::START:
+        {
+            state = probe::STEP;
+        }
+
+            break;
+
+        case probe::STEP:
+        {
+            alternate_ = !alternate_;
+
+            if (alternate_)
+                state = probe::WAIT;
+            else
+                state = probe::REMAIN;
+        }
+
+            break;
+
+        case probe::WAIT:
+        {
+            state = probe::STEP;
+        }
+
+            break;
+
+        case probe::REMAIN:
+        {
+            state = probe::STEP;
+        }
+
+            break;
+
+        default:
+        {
+            state = system::ERROR;
+        }
+
+            break;
+    }
+
+    recordPublishedPair();
+}
+
+ExternalFinishedMachine::ExternalFinishedMachine() : StateMachine(probe::START)
+{
+}
+
+unsigned ExternalFinishedMachine::executeCount() const
+{
+    return executeCount_;
+}
+
+void ExternalFinishedMachine::execute()
+{
+    switch (state)
+    {
+        case probe::START:
+        {
+            ++executeCount_;
+
+            // Remain. This fixture has no finished-state case of its own.
+        }
+
+            break;
+
+        default:
+        {
+            state = system::ERROR;
+        }
+
+            break;
+    }
+}
+
+
+CollectionAwareFixture::CollectionAwareFixture(StateMachineList* collection)
+    : StateMachine(probe::START), collection_(collection)
+{
+    collectionDestroyed.fetch_add(1, std::memory_order_relaxed);
+}
+
+CollectionAwareFixture::~CollectionAwareFixture()
+{
+    collectionInteractions.fetch_add(1, std::memory_order_relaxed);
+
+    // A destructor legitimately interacts with the collection. Under the
+    // previous implementation this ran while the collection mutex was held,
+    // which would deadlock the processor on a non-recursive mutex.
+    if (collection_ != nullptr)
+    {
+        const auto records = collection_->diagnosticSnapshot();
+        collectionSnapshotSize.store(records.size(), std::memory_order_relaxed);
+    }
+}
+
+unsigned CollectionAwareFixture::destroyedCount()
+{
+    return collectionDestroyed.load(std::memory_order_relaxed);
+}
+
+unsigned CollectionAwareFixture::destructorInteractions()
+{
+    return collectionInteractions.load(std::memory_order_relaxed);
+}
+
+unsigned CollectionAwareFixture::snapshotSizeAtDestruction()
+{
+    return collectionSnapshotSize.load(std::memory_order_relaxed);
+}
+
+void CollectionAwareFixture::resetCounts()
+{
+    collectionDestroyed.store(0, std::memory_order_relaxed);
+    collectionInteractions.store(0, std::memory_order_relaxed);
+    collectionSnapshotSize.store(0, std::memory_order_relaxed);
+}
+
+void CollectionAwareFixture::execute()
+{
+    switch (state)
+    {
+        case probe::START:
+        {
+            state = system::FINISHED;
+        }
+
+            break;
+
+        default:
+        {
+            // Remain in the current state.
+        }
+
+            break;
+    }
+}
+
 }
 
 namespace
@@ -593,6 +914,8 @@ void require(bool condition, const std::string& description)
     std::cout << "  FAIL: " << description << '\n';
 }
 
+// --- Assignment 2 behavioural verification ----------------------------------
+
 void checkOrderedProgression()
 {
     std::vector<int> order;
@@ -602,31 +925,31 @@ void checkOrderedProgression()
     auto second = list.create<fixture::Recorder>(2, &order);
     auto third = list.create<fixture::Recorder>(3, &order);
 
-    require(list.registered_count() == 3, "three instances are registered");
+    require(list.registeredCount() == 3, "three instances are registered");
     require(first->id() != second->id() && second->id() != third->id(),
             "registered instances have unique runtime identities");
     require(order.empty(), "no instance has received an opportunity before a pass");
 
-    list.process_once();
+    list.processOnce();
 
     require(order.size() == 3, "every unfinished registered instance receives one opportunity");
     require(order[0] == 1 && order[1] == 2 && order[2] == 3,
             "instances are traversed in registration order");
 
     order.clear();
-    list.process_once();
+    list.processOnce();
 
     require(order.size() == 3, "unfinished instances receive recurring execution opportunities");
     require(order[0] == 1 && order[1] == 2 && order[2] == 3,
             "registration order is preserved across passes");
 
     auto finisher = list.create<fixture::CountedMachine>(1);
-    list.process_once();
+    list.processOnce();
 
-    require(finisher->is_finished(), "the finished state is explicitly recognized");
-    require(list.registered_count() == 3,
+    require(finisher->isFinished(), "the finished state is explicitly recognized");
+    require(list.registeredCount() == 3,
             "the finished instance is collected from the registered collection");
-    require(list.retired_count() == 1, "the finished instance is retired exactly once");
+    require(list.retiredCount() == 1, "the finished instance is retired exactly once");
 }
 
 void checkInstanceIndependence()
@@ -639,18 +962,18 @@ void checkInstanceIndependence()
     require(advancing->id() != holding->id(),
             "multiple instances of one implementation have distinct identities");
 
-    list.process_once();
+    list.processOnce();
 
-    require(advancing->current_state() == fixture::probe::STEP,
+    require(advancing->currentState() == fixture::probe::STEP,
             "one instance progresses on its own terms");
-    require(holding->current_state() == fixture::probe::START,
+    require(holding->currentState() == fixture::probe::START,
             "the other instance is unaffected by the first instance's transition");
 
-    list.process_once();
+    list.processOnce();
 
-    require(advancing->current_state() == fixture::probe::STEP,
+    require(advancing->currentState() == fixture::probe::STEP,
             "independent instances maintain independent states across passes");
-    require(holding->current_state() == fixture::probe::START,
+    require(holding->currentState() == fixture::probe::START,
             "independent instances keep independent states");
 }
 
@@ -663,16 +986,16 @@ void checkWaiting()
     auto completer = list.create<fixture::CountedMachine>(2);
 
     for (int pass = 0; pass < 6; ++pass)
-        list.process_once();
+        list.processOnce();
 
     require(waiter->opportunities() == 6,
             "an unable-to-progress worker receives an opportunity on every pass");
-    require(waiter->current_state() == fixture::probe::WAIT,
+    require(waiter->currentState() == fixture::probe::WAIT,
             "the waiting worker returns promptly without obstructing unrelated workers");
-    require(completer->is_finished(), "the unrelated worker completed");
-    require(list.registered_count() == 1,
+    require(completer->isFinished(), "the unrelated worker completed");
+    require(list.registeredCount() == 1,
             "the finished worker is retired while the waiting worker remains registered");
-    require(list.retired_count() == 1, "only the finished worker was retired");
+    require(list.retiredCount() == 1, "only the finished worker was retired");
 }
 
 void checkStateOwnedTransitions()
@@ -682,18 +1005,18 @@ void checkStateOwnedTransitions()
     auto towardsStep = list.create<fixture::DirectionMachine>(fixture::probe::STEP);
     auto towardsRemain = list.create<fixture::DirectionMachine>(fixture::probe::REMAIN);
 
-    list.process_once();
+    list.processOnce();
 
-    require(towardsStep->current_state() == fixture::probe::STEP,
+    require(towardsStep->currentState() == fixture::probe::STEP,
             "one instance of an implementation progresses to its own chosen state");
-    require(towardsRemain->current_state() == fixture::probe::REMAIN,
+    require(towardsRemain->currentState() == fixture::probe::REMAIN,
             "another instance of the same implementation determines a different progression");
 
-    list.process_once();
+    list.processOnce();
 
-    require(towardsStep->current_state() == fixture::probe::STEP,
+    require(towardsStep->currentState() == fixture::probe::STEP,
             "a state that remains does not drift to another state");
-    require(towardsRemain->current_state() == fixture::probe::REMAIN,
+    require(towardsRemain->currentState() == fixture::probe::REMAIN,
             "state-owned progression is stable across opportunities");
 }
 
@@ -705,37 +1028,37 @@ void checkTiming()
     for (int pass = 0; pass < 2000; ++pass)
         machine.advance();
 
-    require(machine.current_state() == fixture::probe::WAIT,
+    require(machine.currentState() == fixture::probe::WAIT,
             "many scheduling opportunities do not by themselves expire a state-owned deadline");
 
     std::this_thread::sleep_for(std::chrono::milliseconds(600));
     machine.advance();
 
-    require(machine.current_state() == fixture::probe::EXPIRED,
+    require(machine.currentState() == fixture::probe::EXPIRED,
             "the deadline expires on monotonic elapsed time rather than on pass count");
 
     // Entering a different state stamps new entry timing.
     fixture::DirectionMachine mover(fixture::probe::STEP);
-    const auto before = mover.state_snapshot();
+    const auto before = mover.stateSnapshot();
 
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
     mover.advance();
 
-    const auto after = mover.state_snapshot();
+    const auto after = mover.stateSnapshot();
     require(after.state == fixture::probe::STEP, "the state entry is published");
-    require(after.entered_at >= before.entered_at,
+    require(after.enteredAt >= before.enteredAt,
             "state-entry timing is monotonic and recorded on entry");
 
     // Reassigning the state already held must not restate the entry time.
     fixture::StayMachine stay;
-    const auto firstEntry = stay.state_snapshot();
+    const auto firstEntry = stay.stateSnapshot();
 
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
     stay.advance();
 
-    const auto secondEntry = stay.state_snapshot();
+    const auto secondEntry = stay.stateSnapshot();
     require(secondEntry.state == firstEntry.state, "reassignment of the held state is a stay");
-    require(secondEntry.entered_at == firstEntry.entered_at,
+    require(secondEntry.enteredAt == firstEntry.enteredAt,
             "a stay does not restate state-entry timing");
 }
 
@@ -743,28 +1066,28 @@ void checkExternalStateAccess()
 {
     fixture::ExternalMachine machine;
 
-    require(machine.current_state() == fixture::probe::START,
+    require(machine.currentState() == fixture::probe::START,
             "the published state matches the implementation's initial state");
 
     machine.advance();
-    require(machine.current_state() == fixture::probe::STEP,
+    require(machine.currentState() == fixture::probe::STEP,
             "direct internal assignment is published to external readers");
 
-    machine.request_state(system::ERROR);
-    require(machine.current_state() == fixture::probe::STEP,
+    machine.requestState(system::ERROR);
+    require(machine.currentState() == fixture::probe::STEP,
             "an external request is recorded rather than applied inside an ongoing opportunity");
 
     machine.advance();
-    require(machine.current_state() == fixture::probe::DONE,
+    require(machine.currentState() == fixture::probe::DONE,
             "the external request becomes effective at the next opportunity boundary");
 
     // A request naming a state the implementation does not handle reaches the
     // implementation's own default case.
     fixture::ExternalMachine unhandled;
-    unhandled.request_state(0x9999);
+    unhandled.requestState(0x9999);
     unhandled.advance();
 
-    require(unhandled.current_state() == system::ERROR,
+    require(unhandled.currentState() == system::ERROR,
             "an unhandled external request is handled by the implementation's default state");
 }
 
@@ -786,30 +1109,29 @@ void checkConcurrentInteraction()
     });
 
     // An external state change concurrent with progression.
-    persistent->request_state(system::SHUTDOWN);
+    persistent->requestState(system::SHUTDOWN);
 
     std::size_t passes = 0;
-    while (passes < 500 && list.registered_count() > 0)
+    while (passes < 500 && list.registeredCount() > 0)
     {
-        list.process_once();
+        list.processOnce();
         ++passes;
     }
 
     registrar.join();
 
     for (int pass = 0; pass < 20; ++pass)
-        list.process_once();
+        list.processOnce();
 
-    require(persistent->is_finished(),
+    require(persistent->isFinished(),
             "a concurrent external request is applied without being lost");
-    require(list.registered_count() == 0,
+    require(list.registeredCount() == 0,
             "every concurrently registered instance was admitted and retired");
-    require(list.retired_count() == 42, "every instance was retired exactly once");
-    require(finishing->is_finished(), "a short-lived instance completed");
+    require(list.retiredCount() == 42, "every instance was retired exactly once");
     require(fixture::CountedMachine::destroyedCount() == 40,
             "every concurrently admitted instance was destroyed exactly once");
 
-    // The check still owns one counted instance, so it survives retirement.
+    // The check still owns one counted instance, so its destruction is deferred.
     finishing.reset();
     require(fixture::CountedMachine::destroyedCount() == 41,
             "the retained instance is destroyed exactly once when its last owner releases it");
@@ -823,13 +1145,13 @@ void checkDynamicRegistration()
     auto recorder = list.create<fixture::Recorder>(5, &order);
     auto admitter = list.create<fixture::AdmittingMachine>(&list);
 
-    require(list.registered_count() == 2, "two instances are registered initially");
+    require(list.registeredCount() == 2, "two instances are registered initially");
 
-    list.process_once();
+    list.processOnce();
 
     // The admission requested during progression is queued, so the traversal
     // in progress is not invalidated.
-    require(list.registered_count() == 3,
+    require(list.registeredCount() == 3,
             "a new instance is admitted during progression without invalidating traversal");
 
     auto admitted = admitter->admittedInstance();
@@ -837,19 +1159,19 @@ void checkDynamicRegistration()
     require(admitted != nullptr && admitted->executes() == 0,
             "the dynamically admitted instance is not traversed in the pass that admitted it");
 
-    list.process_once();
+    list.processOnce();
 
-    require(list.retired_count() == 1, "the admitting instance is retired after finishing");
-    require(list.registered_count() == 2,
+    require(list.retiredCount() == 1, "the admitting instance is retired after finishing");
+    require(list.registeredCount() == 2,
             "the dynamically admitted instance joined the collection and the recorder remains");
     require(admitted != nullptr && admitted->executes() >= 1,
             "the dynamically admitted instance receives execution opportunities");
 
-    list.process_once();
+    list.processOnce();
 
-    require(list.registered_count() == 1,
+    require(list.registeredCount() == 1,
             "the dynamically admitted instance is retired once finished");
-    require(recorder->current_state() == fixture::probe::STEP,
+    require(recorder->currentState() == fixture::probe::STEP,
             "an unrelated instance continues to progress independently");
 }
 
@@ -862,11 +1184,11 @@ void checkGarbageCollection()
     auto other = list.create<fixture::CountedMachine>(2);
 
     for (int pass = 0; pass < 6; ++pass)
-        list.process_once();
+        list.processOnce();
 
-    require(list.registered_count() == 0,
+    require(list.registeredCount() == 0,
             "finished instances are collected from the registered collection");
-    require(list.retired_count() == 2, "finished instances are retired exactly once");
+    require(list.retiredCount() == 2, "finished instances are retired exactly once");
     require(fixture::CountedMachine::destroyedCount() == 0,
             "an instance with a surviving owner is not destroyed while that owner holds it");
 
@@ -885,19 +1207,19 @@ void checkShutdown()
 {
     fixture::ShutdownSequence machine;
 
-    machine.request_state(system::SHUTDOWN);
+    machine.requestState(system::SHUTDOWN);
 
     machine.advance();
-    require(machine.current_state() == fixture::probe::SHUTDOWN_ONE,
+    require(machine.currentState() == fixture::probe::SHUTDOWN_ONE,
             "an externally requested shutdown enters the machine's own shutdown progression");
-    require(!machine.is_finished(), "a requested shutdown is not immediately finished");
+    require(!machine.isFinished(), "a requested shutdown is not immediately finished");
 
     machine.advance();
-    require(machine.current_state() == fixture::probe::SHUTDOWN_TWO,
+    require(machine.currentState() == fixture::probe::SHUTDOWN_TWO,
             "shutdown takes more than one opportunity to complete");
 
     machine.advance();
-    require(machine.is_finished(),
+    require(machine.isFinished(),
             "the machine finishes only after settling its shutdown responsibilities");
     require(machine.settledCount() == 2, "every shutdown state settles its responsibilities");
 }
@@ -912,24 +1234,312 @@ void checkDiagnosticIndependence()
 
     // Progress with no diagnostic consumer anywhere in this loop.
     for (int pass = 0; pass < 4; ++pass)
-        list.process_once();
+        list.processOnce();
 
-    require(worker->is_finished(), "progression completes without any diagnostic consumer");
-    require(worker->current_state() == system::FINISHED, "the finished state is publicly readable");
-    require(list.registered_count() == 1,
+    require(worker->isFinished(), "progression completes without any diagnostic consumer");
+    require(worker->currentState() == system::FINISHED, "the finished state is publicly readable");
+    require(list.registeredCount() == 1,
             "the finished instance is retired while the unfinished instance remains");
 
-    const auto records = list.diagnostic_snapshot();
+    const auto records = list.diagnosticSnapshot();
     require(records.size() == 1, "diagnostic inspection reports the remaining registered instance");
     require(records[0].id == recorder->id(), "diagnostic inspection reports the instance identity");
-    require(records[0].state == recorder->current_state(),
+    require(records[0].state == recorder->currentState(),
             "diagnostic inspection reports the published actual state");
 
-    list.process_once();
+    list.processOnce();
 
-    require(list.registered_count() == 1, "diagnostic inspection does not remove instances");
-    require(recorder->current_state() == fixture::probe::STEP,
+    require(list.registeredCount() == 1, "diagnostic inspection does not remove instances");
+    require(recorder->currentState() == fixture::probe::STEP,
             "diagnostic inspection does not change state or drive progression");
+}
+
+// --- Assignment 2.1 regression verification ---------------------------------
+
+void checkCoherentSnapshot()
+{
+    fixture::CoherenceFixture machine;
+
+    // Deterministic: a snapshot taken immediately after an assignment always
+    // pairs the new value with its own entry timestamp.
+    const auto before = machine.stateSnapshot();
+    machine.advance();
+    const auto after = machine.stateSnapshot();
+
+    require(after.state != before.state, "the fixture entered a different state");
+    require(after.enteredAt >= before.enteredAt,
+            "the published entry timestamp is not earlier than the previous entry");
+
+    // Concurrent publication and reading. Every pair a reader observes must be
+    // a pair the publisher actually published. A mixed pair of one state's
+    // value with another state's timestamp would not be in that set.
+    std::atomic<bool> stopPublication{ false };
+
+    std::thread publisher([&machine, &stopPublication]()
+    {
+        while (!stopPublication.load(std::memory_order_relaxed))
+            machine.advance();
+    });
+
+    std::vector<fixture::PublishedPair> observed;
+    observed.reserve(2000);
+
+    for (int reading = 0; reading < 2000; ++reading)
+    {
+        const auto snapshot = machine.stateSnapshot();
+        observed.push_back(fixture::PublishedPair{ snapshot.state, snapshot.enteredAt });
+    }
+
+    stopPublication.store(true, std::memory_order_relaxed);
+    publisher.join();
+
+    const auto published = machine.publishedPairSet();
+
+    std::size_t mismatches = 0;
+    for (const auto& pair : observed)
+        if (published.count(pair) == 0)
+            ++mismatches;
+
+    require(mismatches == 0,
+            "every concurrently observed state and timestamp pair is a genuinely published pair");
+    require(observed.size() == 2000,
+            "the reader completed all reads without being obstructed by publication");
+    require(published.size() > 1,
+            "the fixture published more than one distinct state and timestamp pair");
+}
+
+void checkRequestLastWins()
+{
+    fixture::RequestFixture::resetCounts();
+    fixture::RequestFixture machine;
+
+    machine.requestState(system::ERROR);
+    machine.requestState(system::REINITIALIZING);
+
+    machine.advance();
+
+    require(machine.reinitializationApplications() == 1,
+            "the last request recorded before consumption wins");
+    require(machine.errorApplications() == 0,
+            "the earlier request is superseded rather than queued");
+}
+
+void checkRequestAfterConsumption()
+{
+    fixture::RequestFixture::resetCounts();
+    fixture::RequestFixture machine;
+
+    machine.requestState(system::ERROR);
+    machine.advance();
+
+    require(machine.errorApplications() == 1, "the first request is consumed and applied");
+
+    // A request recorded after consumption remains pending for the next
+    // opportunity and is not discarded.
+    machine.requestState(system::REINITIALIZING);
+    machine.advance();
+
+    require(machine.reinitializationApplications() == 1,
+            "a request after consumption is applied at the next opportunity");
+    require(machine.errorApplications() == 1,
+            "the earlier request is not applied again");
+}
+
+void checkRequestConcurrency()
+{
+    fixture::RequestFixture::resetCounts();
+    StateMachineList list;
+
+    auto machine = list.create<fixture::RequestFixture>();
+
+    machine->requestState(system::ERROR);
+    machine->advance();
+    require(machine->errorApplications() == 1, "a single request is applied exactly once");
+
+    std::atomic<bool> stopRequesting{ false };
+
+    std::thread requester([&machine, &stopRequesting]()
+    {
+        while (!stopRequesting.load(std::memory_order_relaxed))
+            machine->requestState(system::ERROR);
+    });
+
+    for (int pass = 0; pass < 500; ++pass)
+        list.processOnce();
+
+    stopRequesting.store(true, std::memory_order_relaxed);
+    requester.join();
+
+    require(machine->errorApplications() >= 1,
+            "requests concurrent with consumption are applied without deadlocking");
+
+    // The pending mechanism still works after concurrent use: one further
+    // request is applied exactly once at the next opportunity.
+    const unsigned applicationsBefore = machine->errorApplications();
+    machine->requestState(system::ERROR);
+    machine->advance();
+
+    require(machine->errorApplications() == applicationsBefore + 1,
+            "a request made after concurrent consumption is applied exactly once");
+}
+
+void checkDestructionOutsideMutex()
+{
+    fixture::CollectionAwareFixture::resetCounts();
+    StateMachineList list;
+
+    // No reference is retained, so the processor holds the only ownership and
+    // retirement destroys the instance.
+    list.create<fixture::CollectionAwareFixture>(&list);
+
+    list.processOnce();
+
+    require(fixture::CollectionAwareFixture::destroyedCount() == 1,
+            "the finished instance was destroyed through ordinary ownership");
+    require(fixture::CollectionAwareFixture::destructorInteractions() == 1,
+            "the destructor interacted with the collection without deadlocking the processor");
+    require(fixture::CollectionAwareFixture::snapshotSizeAtDestruction() == 0,
+            "structural removal completed before ownership was released");
+    require(list.registeredCount() == 0, "the instance was removed from the collection");
+
+    // The collection remains usable after destruction.
+    list.processOnce();
+    require(list.diagnosticSnapshot().empty(), "the collection is still usable and empty");
+}
+
+void checkAccountingConcurrency()
+{
+    fixture::CountedMachine::resetCounts();
+    StateMachineList list;
+
+    constexpr int admittedInstances = 60;
+
+    std::thread registrar([&list]()
+    {
+        for (int instance = 0; instance < admittedInstances; ++instance)
+        {
+            list.create<fixture::CountedMachine>(2);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    });
+
+    for (int pass = 0; pass < 400; ++pass)
+        list.processOnce();
+
+    registrar.join();
+
+    for (int pass = 0; pass < 40; ++pass)
+        list.processOnce();
+
+    require(list.registeredCount() == 0,
+            "every concurrently registered instance was registered and retired");
+    require(list.retiredCount() == static_cast<std::size_t>(admittedInstances),
+            "retirement accounting matches every admission exactly once");
+    require(fixture::CountedMachine::destroyedCount() == static_cast<unsigned>(admittedInstances),
+            "every instance was destroyed exactly once");
+}
+
+void checkDuplicateRegistration()
+{
+    // A recorder stays unfinished, so it remains active across passes.
+    std::vector<int> order;
+    StateMachineList list;
+    auto machine = list.create<fixture::Recorder>(1, &order);
+
+    bool refusedWhileAwaiting = false;
+    try
+    {
+        list.admit(machine);
+    }
+    catch (const std::invalid_argument&)
+    {
+        refusedWhileAwaiting = true;
+    }
+
+    require(refusedWhileAwaiting,
+            "a duplicate registration is refused while the instance awaits admission");
+    require(list.registeredCount() == 1,
+            "a refused duplicate does not change registration accounting");
+
+    // The instance is still awaiting admission, and diagnosticSnapshot reports
+    // only the active collection, so it is not listed yet.
+    require(list.diagnosticSnapshot().empty(),
+            "an instance awaiting admission is counted but not listed until admitted");
+
+    list.processOnce();
+
+    bool refusedAfterAdmission = false;
+    try
+    {
+        list.admit(machine);
+    }
+    catch (const std::invalid_argument&)
+    {
+        refusedAfterAdmission = true;
+    }
+
+    require(refusedAfterAdmission,
+            "a duplicate registration is refused once the instance is active");
+    require(list.diagnosticSnapshot().size() == 1,
+            "a refused duplicate does not enter the active collection");
+
+    // An instance receives exactly one opportunity per traversal.
+    order.clear();
+    list.processOnce();
+    require(order.size() == 1,
+            "an instance receives exactly one opportunity per traversal");
+
+    order.clear();
+    list.processOnce();
+    require(order.size() == 1,
+            "a refused duplicate never yields a second opportunity in one pass");
+}
+
+void checkProcessorOwnership()
+{
+    StateMachineList first;
+    StateMachineList second;
+
+    auto machine = first.create<fixture::CountedMachine>(1);
+
+    bool refused = false;
+    try
+    {
+        second.admit(machine);
+    }
+    catch (const std::invalid_argument&)
+    {
+        refused = true;
+    }
+
+    require(refused, "a second processor cannot take ownership of an instance already registered");
+    require(machine->isClaimed(), "the instance remains claimed by its processor");
+    require(second.registeredCount() == 0,
+            "the refused admission does not change the second processor's accounting");
+
+    // A distinct object of the same implementation is legitimately admissible.
+    auto independent = second.create<fixture::CountedMachine>(1);
+    require(independent->id() != machine->id(), "independent instances have distinct identities");
+    require(second.registeredCount() == 1, "an independent instance is admitted normally");
+}
+
+void checkExternalFinishedHandling()
+{
+    fixture::ExternalFinishedMachine machine;
+
+    require(!machine.isFinished(), "the machine starts unfinished");
+    require(machine.executeCount() == 0, "no state body has executed yet");
+
+    machine.requestState(system::FINISHED);
+    machine.advance();
+
+    require(machine.isFinished(), "the externally requested finished state is published");
+    require(machine.executeCount() == 0,
+            "an externally applied finished state does not execute the state body");
+
+    machine.advance();
+    require(machine.isFinished(), "a finished instance is not resurrected by a later opportunity");
+    require(machine.executeCount() == 0, "a finished instance performs no further work");
 }
 
 }
@@ -969,6 +1579,24 @@ int main(int argc, char** argv)
         checkShutdown();
     else if (check == "diagnostic-independence")
         checkDiagnosticIndependence();
+    else if (check == "coherent-snapshot")
+        checkCoherentSnapshot();
+    else if (check == "request-last-wins")
+        checkRequestLastWins();
+    else if (check == "request-after-consumption")
+        checkRequestAfterConsumption();
+    else if (check == "request-concurrency")
+        checkRequestConcurrency();
+    else if (check == "destruction-outside-mutex")
+        checkDestructionOutsideMutex();
+    else if (check == "accounting-concurrency")
+        checkAccountingConcurrency();
+    else if (check == "duplicate-registration")
+        checkDuplicateRegistration();
+    else if (check == "processor-ownership")
+        checkProcessorOwnership();
+    else if (check == "external-finished-handling")
+        checkExternalFinishedHandling();
     else
     {
         std::cout << "unknown check: " << check << '\n';

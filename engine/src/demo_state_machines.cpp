@@ -20,23 +20,23 @@ std::atomic<unsigned> workerDestroyed{ 0 };
 // an explicit schema-failure path.
 //
 PersistentSubsystem::PersistentSubsystem(bool simulateSchemaFailure)
-    : StateMachine(system::INITIALIZING), schema_failure_(simulateSchemaFailure)
+    : StateMachine(system::INITIALIZING), schemaFailure_(simulateSchemaFailure)
 {
 }
 
 unsigned PersistentSubsystem::initializationPasses() const
 {
-    return construction_passes_;
+    return constructionPasses_;
 }
 
 unsigned PersistentSubsystem::drainingPasses() const
 {
-    return draining_passes_;
+    return drainingPasses_;
 }
 
 bool PersistentSubsystem::schemaFailed() const
 {
-    return schema_failure_;
+    return schemaFailure_;
 }
 
 void PersistentSubsystem::execute()
@@ -56,9 +56,9 @@ void PersistentSubsystem::execute()
         {
             // Initialization is a phase, not a single state. This synthetic
             // subsystem takes three opportunities to come up.
-            ++construction_passes_;
+            ++constructionPasses_;
 
-            if (construction_passes_ >= 3)
+            if (constructionPasses_ >= 3)
                 state = subsystem::SCHEMA_READY;
         }
 
@@ -66,7 +66,7 @@ void PersistentSubsystem::execute()
 
         case subsystem::SCHEMA_READY:
         {
-            if (schema_failure_)
+            if (schemaFailure_)
                 state = subsystem::SCHEMA_FAILED;
             else
                 state = subsystem::REGISTER_WORKERS;
@@ -91,9 +91,9 @@ void PersistentSubsystem::execute()
 
         case subsystem::DRAINING:
         {
-            ++draining_passes_;
+            ++drainingPasses_;
 
-            if (draining_passes_ >= 2)
+            if (drainingPasses_ >= 2)
                 state = system::FINISHED;
         }
 
@@ -116,8 +116,8 @@ void PersistentSubsystem::execute()
 
         case system::REINITIALIZING:
         {
-            construction_passes_ = 0;
-            draining_passes_ = 0;
+            constructionPasses_ = 0;
+            drainingPasses_ = 0;
             state = subsystem::CONSTRUCT;
         }
 
@@ -201,7 +201,7 @@ bool Worker::timedOut() const
 
     // State-owned timing: the worker owns its own deadline, measured
     // monotonically from its own state entry. No scheduler involvement.
-    return state_elapsed() >= waitTimeout_;
+    return stateElapsed() >= waitTimeout_;
 }
 
 void Worker::admitSibling()

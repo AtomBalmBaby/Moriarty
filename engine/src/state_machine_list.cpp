@@ -6,30 +6,48 @@ namespace moriarty::engine
 {
 
 StateMachineList::StateMachineList()
-    : registered_count_(0), retired_count_(0)
+    : registeredCount_(0), retiredCount_(0)
 {
 }
 
-StateMachineList::~StateMachineList() = default;
+StateMachineList::~StateMachineList()
+{
+    // Release processing ownership so instances are not permanently claimed by
+    // a processor that no longer exists.
+    for (const std::shared_ptr<StateMachine>& machine : active_)
+        machine->releaseClaim();
+
+    for (const std::shared_ptr<StateMachine>& machine : awaitingAdmission_)
+        machine->releaseClaim();
+}
 
 std::shared_ptr<StateMachine> StateMachineList::admit(const std::shared_ptr<StateMachine>& machine)
 {
     if (!machine)
         throw std::invalid_argument("a null state machine cannot be admitted");
 
-    {
-        std::lock_guard<std::mutex> lock(list_mutex_);
-        awaiting_admission_.push_back(machine);
-    }
+    // Claim before touching the collection. The claim is per instance, so this
+    // refuses a duplicate registration of the same object, including an object
+    // still awaiting admission and an object another processor already owns.
+    if (!machine->tryClaimProcessing())
+        throw std::invalid_argument("the state machine is already registered for processing");
 
-    registered_count_.fetch_add(1, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(listMutex_);
+
+        awaitingAdmission_.push_back(machine);
+
+        // Accounting inside the same critical section as the successful
+        // admission, so the count can never lag behind the collection.
+        registeredCount_.fetch_add(1, std::memory_order_relaxed);
+    }
 
     return machine;
 }
 
-std::size_t StateMachineList::process_once()
+std::size_t StateMachineList::processOnce()
 {
-    admit_queued();
+    admitQueued();
 
     // Traverse in registration order. No copy of the collection is made. The
     // list structure is not modified during this traversal, so an instance
@@ -38,71 +56,84 @@ std::size_t StateMachineList::process_once()
 
     for (const std::shared_ptr<StateMachine>& machine : active_)
     {
-        if (!machine->is_finished())
+        if (!machine->isFinished())
         {
             machine->advance();
             ++opportunities;
         }
     }
 
-    retire_finished();
+    retireFinished();
 
     return opportunities;
 }
 
-std::size_t StateMachineList::registered_count() const
+std::size_t StateMachineList::registeredCount() const
 {
-    return registered_count_.load(std::memory_order_relaxed);
+    return registeredCount_.load(std::memory_order_relaxed);
 }
 
-std::size_t StateMachineList::retired_count() const
+std::size_t StateMachineList::retiredCount() const
 {
-    return retired_count_.load(std::memory_order_relaxed);
+    return retiredCount_.load(std::memory_order_relaxed);
 }
 
-std::vector<InstanceDiagnostic> StateMachineList::diagnostic_snapshot() const
+std::vector<InstanceDiagnostic> StateMachineList::diagnosticSnapshot() const
 {
     std::vector<InstanceDiagnostic> records;
 
-    std::lock_guard<std::mutex> lock(list_mutex_);
+    std::lock_guard<std::mutex> lock(listMutex_);
 
     records.reserve(active_.size());
 
     for (const std::shared_ptr<StateMachine>& machine : active_)
     {
-        const StateSnapshot snapshot = machine->state_snapshot();
-        records.push_back(InstanceDiagnostic{ machine->id(), snapshot.state, snapshot.entered_at });
+        const StateSnapshot snapshot = machine->stateSnapshot();
+        records.push_back(InstanceDiagnostic{ machine->id(), snapshot.state, snapshot.enteredAt });
     }
 
     return records;
 }
 
-void StateMachineList::admit_queued()
+void StateMachineList::admitQueued()
 {
-    std::lock_guard<std::mutex> lock(list_mutex_);
+    std::lock_guard<std::mutex> lock(listMutex_);
 
-    if (!awaiting_admission_.empty())
-        active_.splice(active_.end(), awaiting_admission_);
+    if (!awaitingAdmission_.empty())
+        active_.splice(active_.end(), awaitingAdmission_);
 }
 
-void StateMachineList::retire_finished()
+void StateMachineList::retireFinished()
 {
-    std::lock_guard<std::mutex> lock(list_mutex_);
+    std::vector<std::shared_ptr<StateMachine>> retiring;
 
-    for (auto it = active_.begin(); it != active_.end();)
     {
-        if ((*it)->is_finished())
+        std::lock_guard<std::mutex> lock(listMutex_);
+
+        // Structural removal and accounting happen together under the mutex.
+        for (auto it = active_.begin(); it != active_.end();)
         {
-            // Release this processor's ownership reference. Destruction occurs
-            // through ordinary ownership semantics when the last owner
-            // releases the instance.
-            it->reset();
-            it = active_.erase(it);
-            retired_count_.fetch_add(1, std::memory_order_relaxed);
-            registered_count_.fetch_sub(1, std::memory_order_relaxed);
+            if ((*it)->isFinished())
+            {
+                retiring.push_back(*it);
+                it = active_.erase(it);
+
+                registeredCount_.fetch_sub(1, std::memory_order_relaxed);
+                retiredCount_.fetch_add(1, std::memory_order_relaxed);
+            }
+            else
+                ++it;
         }
-        else
-            ++it;
+    }
+
+    // Ownership is released outside the collection mutex. Releasing the last
+    // reference here runs the derived destructor without the mutex held, so a
+    // destructor that legitimately interacts with the collection cannot
+    // deadlock the processor.
+    for (std::shared_ptr<StateMachine>& machine : retiring)
+    {
+        machine->releaseClaim();
+        machine.reset();
     }
 }
 

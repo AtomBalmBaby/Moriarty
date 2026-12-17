@@ -86,14 +86,14 @@ protected:
     void execute() override;
 
 private:
-    unsigned construction_passes_ = 0;
-    unsigned draining_passes_ = 0;
-    bool schema_failure_;
+    unsigned constructionPasses_ = 0;
+    unsigned drainingPasses_ = 0;
+    bool schemaFailure_;
 };
 
 //
 // A temporary worker. Multiple independent instances of this one
-// implementation coexist, each with its own identity, state, timing and
+// implementation coexist with independent identity, state, timing and
 // responsibilities.
 //
 class Worker final : public moriarty::engine::StateMachine
@@ -104,6 +104,7 @@ public:
            moriarty::engine::StateMachineList* admissionTarget,
            std::chrono::milliseconds waitTimeout,
            unsigned waitDelayPasses);
+
     ~Worker() override;
 
     int label() const;

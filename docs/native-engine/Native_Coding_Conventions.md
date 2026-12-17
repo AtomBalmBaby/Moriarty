@@ -17,6 +17,34 @@ These conventions apply to future native-engine implementation agents. They do n
 - No general-purpose utility library introduced merely to reproduce functionality the standard library already provides.
 - Bart's Lib is an architectural reference, not a source dependency.
 
+## 1.1 Native C++ naming
+
+Naming is standardized across the whole native subproject and applies to future
+implementation work. It is mandatory, like the conventions above.
+
+| Category | Convention | Example |
+|---|---|---|
+| Classes and types | PascalCase | `StateMachineList` |
+| Functions and methods | camelCase | `currentState()` |
+| Local variables and parameters | camelCase | `requestedState` |
+| Private data members | camelCase with trailing underscore | `registeredCount_` |
+| Protected data members | camelCase | `state` |
+| Ordinary named constants | camelCase | `reservedRangeEnd` |
+| State enum constants | UPPER_CASE | `REINITIALIZING` |
+| Namespaces | lowercase | `moriarty::engine` |
+| Source and header filenames | snake_case | `state_machine.cpp` |
+
+Requirements:
+
+1. Apply the convention consistently to the common infrastructure, every state
+   machine implementation, the demonstration and the native tests.
+2. Do not retain compatibility aliases for superseded names. There are no
+   established external consumers requiring them.
+3. Standard-library and third-party identifiers retain their original names.
+4. The mandatory switch/case scope and break placement convention of §2 is
+   unchanged by naming. It applies exactly as written.
+
+The conventions of §2 through §10 are unaffected by this section.
 ## 2. Mandatory switch statement convention
 
 Every state-specific `switch` statement is written exactly as below.
