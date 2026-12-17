@@ -32,6 +32,7 @@ std::shared_ptr<StateMachine> StateMachineList::admit(const std::shared_ptr<Stat
     if (!machine->tryClaimProcessing())
         throw std::invalid_argument("the state machine is already registered for processing");
 
+    try
     {
         std::lock_guard<std::mutex> lock(listMutex_);
 
@@ -40,6 +41,13 @@ std::shared_ptr<StateMachine> StateMachineList::admit(const std::shared_ptr<Stat
         // Accounting inside the same critical section as the successful
         // admission, so the count can never lag behind the collection.
         registeredCount_.fetch_add(1, std::memory_order_relaxed);
+    }
+    catch (...)
+    {
+        // Admission failed after the claim was acquired. Release the claim
+        // so the instance is not permanently claimed by a failed admission.
+        machine->releaseClaim();
+        throw;
     }
 
     return machine;
@@ -89,7 +97,13 @@ std::vector<InstanceDiagnostic> StateMachineList::diagnosticSnapshot() const
     for (const std::shared_ptr<StateMachine>& machine : active_)
     {
         const StateSnapshot snapshot = machine->stateSnapshot();
-        records.push_back(InstanceDiagnostic{ machine->id(), snapshot.state, snapshot.enteredAt });
+        records.push_back(InstanceDiagnostic{
+            machine->id(),
+            machine->implementationName(),
+            snapshot.state,
+            machine->describeState(snapshot.state),
+            snapshot.enteredAt
+        });
     }
 
     return records;

@@ -363,6 +363,14 @@
         "title": "Moriarty: Open Canvas in Bottom Panel"
       },
       {
+        "command": "moriarty.nativeEngine.demo.start",
+        "title": "Moriarty: Start Native Engine Diagnostics Demonstration"
+      },
+      {
+        "command": "moriarty.nativeEngine.demo.stop",
+        "title": "Moriarty: Stop Native Engine Diagnostics Demonstration"
+      },
+      {
         "command": "moriarty.openUiLab",
         "shortTitle": "Open Moriarty UI Lab",
         "title": "Moriarty: Open UI Lab",

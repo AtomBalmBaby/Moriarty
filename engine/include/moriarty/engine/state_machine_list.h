@@ -53,6 +53,8 @@
 #include <memory>
 #include <mutex>
 #include <vector>
+#include <string>
+#include <utility>
 
 #include "moriarty/engine/state_machine.h"
 
@@ -65,7 +67,16 @@ namespace moriarty::engine
 struct InstanceDiagnostic
 {
     InstanceId id = 0;
+
+    // The implementation or subsystem name, so instances of different
+    // implementations remain individually identifiable.
+    std::string implementation;
+
     StateValue state = system::INITIALIZING;
+
+    // Human-readable state name resolved by the instance's own namespace.
+    std::string stateName;
+
     std::chrono::steady_clock::time_point enteredAt{};
 };
 
@@ -85,7 +96,7 @@ public:
     //
     // The instance is claimed for processing before it enters the collection.
     // Admitting the same object twice, or admitting it to a second processor,
-    // is refused: a state machine is not non-reentrant and must not receive
+    // is refused: a state machine is non-reentrant and must not receive
     // several opportunities in one traversal or be advanced by two processors.
     //
     // Registration accounting is updated inside the same critical section as
@@ -99,7 +110,7 @@ public:
     template <typename Machine, typename... Arguments>
     std::shared_ptr<Machine> create(Arguments&&... arguments)
     {
-        std::shared_ptr<Machine> machine = std::make_shared<Machine>(arguments...);
+        std::shared_ptr<Machine> machine = std::make_shared<Machine>(std::forward<Arguments>(arguments)...);;
         admit(machine);
         return machine;
     }

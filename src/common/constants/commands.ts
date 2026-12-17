@@ -35,6 +35,10 @@ export const MORIARTY_COMMAND_NAME = {
   openCanvasSecondary: "moriarty.canvas.secondary",
   openCanvasEditor: "moriarty.canvas.editor",
   openCanvasPanel: "moriarty.canvas.panel",
+  /** Starts the native engine diagnostics demonstration. */
+  nativeEngineDemoStart: "moriarty.nativeEngine.demo.start",
+  /** Stops the native engine diagnostics demonstration gracefully. */
+  nativeEngineDemoStop: "moriarty.nativeEngine.demo.stop",
   openChat: "moriarty.openChat",
   openTeamPlugins: "moriarty.openTeamPlugins",
   refactor: "moriarty.refactor",

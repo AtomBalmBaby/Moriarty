@@ -1,6 +1,7 @@
 import type { ReactElement } from "react"
 
 import { ClockWidget } from "./widgets/clock"
+import { NativeEngineDiagnosticsWidget } from "./widgets/native-engine-diagnostics"
 
 export interface WidgetRendererProps {
   instanceId: string
@@ -17,7 +18,8 @@ export type WidgetRenderer = (props: WidgetRendererProps) => ReactElement
  * canvas implementations.
  */
 export const widgetRenderers: Record<string, WidgetRenderer> = {
-  clock: ({ instanceId }) => <ClockWidget instanceId={instanceId} />
+  clock: ({ instanceId }) => <ClockWidget instanceId={instanceId} />,
+  "native-engine-diagnostics": ({ instanceId }) => <NativeEngineDiagnosticsWidget instanceId={instanceId} />
 }
 
 export const widgetRendererFor = (typeId: string): WidgetRenderer | undefined => widgetRenderers[typeId]

@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cstdint>
 #include <mutex>
+#include <string>
 
 namespace moriarty::engine
 {
@@ -214,11 +215,29 @@ public:
     // Explicit finished-state recognition.
     bool isFinished() const;
 
+    // The implementation or subsystem name of this instance. Diagnostic
+    // records carry it so instances of different implementations remain
+    // individually identifiable.
+    virtual std::string implementationName() const;
+
+    // Human-readable name of a state value, resolved according to this
+    // implementation's own namespace. Implementation-specific numeric state
+    // values are not globally unique, so state naming must be per
+    // implementation.
+    virtual std::string describeState(StateValue value) const;
+
     //
     // Public external state change.
     //
     // Another subsystem or the operator may legitimately request
     // reinitialization, error handling or shutdown by changing the state.
+    //
+    // Forcing the finished state externally ends the machine immediately:
+    // its state body is not executed and no settlement takes place. That is
+    // distinct from requesting the shutdown state, which asks the machine to
+    // settle its responsibilities gracefully through its own shutdown
+    // handling before finishing. Graceful shutdown is the operator-facing
+    // operation; the diagnostic widget exposes no force-finish control.
     //
     // Chosen semantics: the request is recorded, not applied in place. It
     // becomes effective at the beginning of the next execution opportunity,
@@ -262,13 +281,15 @@ public:
     //
     // Per-instance processing ownership.
     //
-    // A state machine is not non-reentrant. The same object must not be
-    // registered twice, and must not be advanced by two processors at once.
-    // The claim is held per instance rather than in any global registry, so no
-    // global resource arbitration is introduced.
+    // A state machine is non-reentrant: the same object must not be registered
+    // twice, and must not be advanced by two processors at once. The claim is
+    // held per instance rather than in any global registry, so no global
+    // resource arbitration is introduced.
     //
-    bool tryClaimProcessing();
-    void releaseClaim();
+    // Only the read-only observation is public. Claim manipulation is
+    // restricted to the common infrastructure that owns registration, so no
+    // external code can take or release a processing claim directly.
+    //
     bool isClaimed() const;
 
 protected:
@@ -282,11 +303,16 @@ protected:
     virtual void execute() = 0;
 
 private:
+    friend class StateMachineList;
+
     static InstanceId allocateInstanceId();
 
     // Consumes the pending request atomically and publishes it if it is a new
     // state value.
     void applyRequestedState();
+
+    bool tryClaimProcessing();
+    void releaseClaim();
 
     InstanceId id_;
     std::atomic<PendingState> pendingRequest_;

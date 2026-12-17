@@ -57,4 +57,25 @@ export const MORIARTY_CANVAS_STYLES = `
     .moriarty-canvas-widget-remove { align-self: flex-end; margin-top: auto; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border: 0; padding: 4px 8px; cursor: pointer; }
     .moriarty-clock { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; overflow: hidden; }
     .moriarty-clock-time { font-variant-numeric: tabular-nums; font-weight: 600; font-size: clamp(1.25rem, 22cqi, 3rem); letter-spacing: 0.02em; }
+    .moriarty-native-engine { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; font-size: 12px; }
+    .moriarty-native-engine-header { display: flex; align-items: baseline; gap: 8px; }
+    .moriarty-native-engine-title { font-weight: 600; }
+    .moriarty-native-engine-badge { font-size: 10px; letter-spacing: 0.06em; padding: 1px 6px; border: 1px solid var(--vscode-panel-border); border-radius: 3px; color: var(--vscode-descriptionForeground); }
+    .moriarty-native-engine-status { font-weight: 600; }
+    .moriarty-native-engine[data-connection="connected"] .moriarty-native-engine-status { color: var(--vscode-charts-green); }
+    .moriarty-native-engine[data-connection="disconnected"] .moriarty-native-engine-status,
+    .moriarty-native-engine[data-connection="spawn-failed"] .moriarty-native-engine-status { color: var(--vscode-errorForeground); }
+    .moriarty-native-engine-stale { opacity: 0.6; }
+    .moriarty-native-engine-stale-note { color: var(--vscode-descriptionForeground); font-style: italic; }
+    .moriarty-native-engine-note { color: var(--vscode-descriptionForeground); }
+    .moriarty-native-engine-overview { display: flex; flex-wrap: wrap; gap: 12px; color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
+    .moriarty-native-engine-list-title { font-weight: 600; }
+    .moriarty-native-engine-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    .moriarty-native-engine-table th { text-align: left; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--vscode-descriptionForeground); border-bottom: 1px solid var(--vscode-panel-border); padding: 2px 6px; }
+    .moriarty-native-engine-table td { padding: 3px 6px; border-bottom: 1px solid var(--vscode-panel-border); }
+    .moriarty-native-engine-state-initializing { color: var(--vscode-charts-yellow); }
+    .moriarty-native-engine-state-error { color: var(--vscode-errorForeground); font-weight: 600; }
+    .moriarty-native-engine-state-shutdown { color: var(--vscode-charts-purple); }
+    .moriarty-native-engine-state-finished { color: var(--vscode-charts-green); }
+    @container (max-width: 380px) { .moriarty-native-engine-narrow-hide { display: none; } }
 `

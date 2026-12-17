@@ -36,18 +36,33 @@ infrastructure and the registered-instance list processor, and exits with status
 Every line it prints is labelled `SYNTHETIC`; the synthetic state machines are not
 capability implementations.
 
+The sustained Assignment 3 diagnostics demonstration:
+
+```text
+engine/build/moriarty-engine --diagnostics-demo
+engine/build/moriarty-engine --diagnostics-demo --demo-duration-ms=5000
+```
+
+It registers the diagnostic state machine, a persistent subsystem and a demo
+supervisor admitting worker batches on its own interval, and emits framed
+diagnostic records (the `MORIARTY-DIAG ` prefix) on standard output. Stop it
+gracefully with SIGINT/SIGTERM or the duration limit. Records carry
+`syntheticWorkload`; the workload is synthetic and is not capability activity.
+
 ## Test
 
 ```text
 ctest --test-dir engine/build --output-on-failure
 ```
 
-Twenty-one CTest entries are registered: the Assignment 1 `engine_smoke`
+Thirty-three CTest entries are registered: the Assignment 1 `engine_smoke`
 executable test, which runs the engine binary the build actually produced and
-requires a successful exit code, and twenty named `state_machine_*` checks.
-One executable serves all twenty checks, dispatched by check name, so each area
-keeps its own real exit code. Eleven are the Assignment 2 behavioural checks and
-nine are the Assignment 2.1 foundation regression checks.
+requires a successful exit code; twenty named `state_machine_*` checks (the
+Assignment 2 behavioural coverage and the Assignment 2.1 foundation regression
+coverage); and twelve named `diagnostics_*` checks (the Assignment 3 diagnostic
+coverage and the foundation maintenance regression coverage). Each executable
+serves all of its checks, dispatched by check name, so each area keeps its own
+real exit code.
 
 ## Warning configuration
 
@@ -91,18 +106,20 @@ engine/
   protocol/
 ```
 
-Current state after Assignment 2.1:
+Current state after Assignment 3:
 
 | Path | State |
 |---|---|
-| `engine/CMakeLists.txt` | C++20, warnings, out-of-source guard, `moriarty_engine_core`, the development executable, the smoke test, twenty named checks and an optional sanitizer selection. |
-| `engine/include/moriarty/engine/state_machine.h` | Common system state vocabulary, `StateValue`, `PendingState`, `StateSnapshot`, `StateCell` and the common base. |
-| `engine/include/moriarty/engine/state_machine_list.h` | Registered collection and list processor. |
-| `engine/src/state_machine.cpp`, `engine/src/state_machine_list.cpp` | Common infrastructure, built as `moriarty_engine_core`. |
-| `engine/src/main.cpp` | Runs the synthetic demonstration. |
-| `engine/src/demo_state_machines.h`, `engine/src/demo_state_machines.cpp` | Synthetic demonstration state machines, clearly labelled as synthetic. |
+| `engine/CMakeLists.txt` | C++20, warnings, out-of-source guard, `moriarty_engine_core`, the development executable, the smoke test, twenty named state machine checks, twelve named diagnostic checks and an optional sanitizer selection. |
+| `engine/include/moriarty/engine/state_machine.h` | Common system state vocabulary, `StateValue`, `PendingState`, `StateSnapshot`, `StateCell`, the common base with per-implementation naming hooks and restricted processing-claim manipulation. |
+| `engine/include/moriarty/engine/state_machine_list.h` | Registered collection and list processor; diagnostic snapshot carries implementation name and resolved state name. |
+| `engine/include/moriarty/engine/diagnostic.h` | Diagnostic record contract, sink contract, bounded publisher, bounded transition recorder and the diagnostic state machine. |
+| `engine/src/state_machine.cpp`, `engine/src/state_machine_list.cpp`, `engine/src/diagnostic.cpp` | Common infrastructure and diagnostic subsystem, built as `moriarty_engine_core`. |
+| `engine/src/main.cpp` | Runs the synthetic demonstration; `--diagnostics-demo` runs the sustained diagnostics demonstration. |
+| `engine/src/demo_state_machines.h`, `engine/src/demo_state_machines.cpp` | Synthetic demonstration state machines including the sustained demo supervisor, clearly labelled as synthetic. |
 | `engine/tests/smoke_test.cpp` | Unchanged from Assignment 1. |
 | `engine/tests/state_machine_test.cpp` | Focused verification: eleven behavioural checks and nine foundation regression checks. |
+| `engine/tests/diagnostics_test.cpp` | Focused diagnostic verification: twelve checks. |
 | `engine/protocol/` | **Not yet created.** Reserved for native protocol specifications: the logical message contract, framing, correlation, discovery and stream semantics. These belong here, inside the engine subproject. |
 
 The existing `src/protocol/` — the TypeScript gateway, P2P and remote-inference
@@ -112,10 +129,15 @@ protocol — remains independent and untouched.
 
 Assignment 1 established the build foundation, Assignment 2 established the
 common state machine infrastructure and the registered-instance list processor,
-and Assignment 2.1 corrected foundation concurrency and ownership defects and
-standardized native naming.
+Assignment 2.1 corrected foundation concurrency and ownership defects and
+standardized native naming, and Assignment 3 added the native diagnostic
+subsystem and the sustained diagnostics demonstration mode.
 
-There is intentionally still no SQLite persistence, database change notification,
-TCP communication, JSON codec, dashboard widget, TypeScript bridge, inference
-integration or reranker integration code, and no speculative utility classes,
-abstraction layers or placeholder subsystems. Those belong to later assignments.
+There is intentionally still no SQLite persistence, database change
+notification, TCP communication, general-purpose JSON codec, inference
+integration or reranker integration code on the native side, and no
+speculative utility classes, abstraction layers or placeholder subsystems.
+Those belong to later assignments. The Assignment 3 diagnostic transport is a
+temporary framed standard-output mechanism, isolated from the diagnostic data
+contract and replaced by the production engine transport without redesigning
+records, consumers or the dashboard widget.

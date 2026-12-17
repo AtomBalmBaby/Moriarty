@@ -1,16 +1,29 @@
 /**
  * The native engine development executable.
  *
- * Assignment 2 extends this executable with a synthetic demonstration of the
+ * Default (no arguments): the Assignment 2 synthetic demonstration of the
  * common state machine infrastructure and the registered-instance list
- * processor. The demonstration exercises the production common infrastructure,
- * not a simulated substitute, and every line it prints is labelled synthetic.
+ * processor. Every line it prints is labelled SYNTHETIC.
+ *
+ * --diagnostics-demo: the sustained Assignment 3 demonstration. It registers
+ * the diagnostic state machine, a persistent subsystem and a demo supervisor
+ * that admits temporary worker batches on its own interval, and emits framed
+ * diagnostic records on standard output. The workload is driven by real state
+ * machine instances, not by synthetic values generated in any widget, and the
+ * records carry the synthetic workload identity so real engine diagnostics and
+ * synthetic workload remain distinguishable.
+ *
+ * --demo-duration-ms=N: stop the diagnostics demonstration gracefully after
+ * N milliseconds. SIGINT and SIGTERM also request graceful shutdown.
  *
  * The synthetic state machines are NOT implementations of Bash, SQLite,
  * inference, TCP, JSON, a dashboard or a bridge.
  */
 
+#include <atomic>
 #include <chrono>
+#include <csignal>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -18,7 +31,10 @@
 #include <unordered_map>
 #include <vector>
 
+#include <unistd.h>
+
 #include "demo_state_machines.h"
+#include "moriarty/engine/diagnostic.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
 
@@ -28,24 +44,28 @@ namespace
 using moriarty::engine::InstanceId;
 using moriarty::engine::StateValue;
 using moriarty::engine::StateMachine;
+using moriarty::engine::DiagnosticPublisher;
 using moriarty::engine::StateMachineList;
 
-// Per-instance state naming. Implementation-specific state values begin at the
-// same value in every implementation, so a state name must be resolved by the
-// implementation that produced it, never by the bare value.
-using StateDescriber = std::string (*)(StateValue);
-
-constexpr const char* buildIdentity = "Moriarty native engine development build";
-constexpr int exitSuccess = 0;
-
-// Synthetic demonstration cadence. This exists only so the demonstration
-// terminates promptly. It is not an architectural scheduling policy: state-owned
-// timing is measured from monotonic state entry and does not depend on it.
+// Synthetic demonstration cadence. This exists only so the default
+// demonstration terminates promptly. It is not an architectural scheduling
+// policy: state-owned timing is measured from monotonic state entry.
 constexpr std::chrono::milliseconds passCadence{ 4 };
+constexpr std::chrono::milliseconds demoPassCadence{ 50 };
 
 constexpr std::size_t progressPasses = 40;
 constexpr std::size_t reinitializationPasses = 6;
 constexpr std::size_t settlementPassLimit = 120;
+
+// Bounded settlement window for the diagnostics demonstration's graceful stop.
+constexpr std::size_t demoStopPassLimit = 400;
+
+std::atomic<bool> shutdownRequested{ false };
+
+void requestShutdown(int)
+{
+    shutdownRequested.store(true);
+}
 
 std::string labelFor(const std::unordered_map<InstanceId, std::string>& labels, InstanceId id)
 {
@@ -55,7 +75,7 @@ std::string labelFor(const std::unordered_map<InstanceId, std::string>& labels, 
 
 void printHeader()
 {
-    std::cout << buildIdentity << '\n';
+    std::cout << "Moriarty native engine development build" << '\n';
     std::cout << "Assignment 2: common state machine infrastructure and registered-instance list processor\n";
     std::cout << '\n';
     std::cout << "SYNTHETIC DEMONSTRATION. The state machines below are synthetic fixtures.\n";
@@ -64,20 +84,8 @@ void printHeader()
     std::cout << '\n';
 }
 
-std::string stateName(const std::unordered_map<InstanceId, StateDescriber>& describers,
-                      InstanceId id, StateValue value)
-{
-    const auto found = describers.find(id);
-
-    if (found == describers.end())
-        return synthetic::Worker::describeState(value);
-
-    return found->second(value);
-}
-
 void printSnapshot(std::size_t pass, const StateMachineList& list,
-                   const std::unordered_map<InstanceId, std::string>& labels,
-                   const std::unordered_map<InstanceId, StateDescriber>& describers)
+                   const std::unordered_map<InstanceId, std::string>& labels)
 {
     const auto records = list.diagnosticSnapshot();
 
@@ -97,7 +105,7 @@ void printSnapshot(std::size_t pass, const StateMachineList& list,
         first = false;
 
         std::cout << "instance " << record.id << " [" << labelFor(labels, record.id) << "] = "
-                  << stateName(describers, record.id, record.state);
+                  << record.stateName;
     }
 
     std::cout << '\n';
@@ -105,26 +113,24 @@ void printSnapshot(std::size_t pass, const StateMachineList& list,
 
 void traceChanges(std::size_t pass, const StateMachineList& list,
                   const std::unordered_map<InstanceId, std::string>& labels,
-                  const std::unordered_map<InstanceId, StateDescriber>& describers,
-                  std::unordered_map<InstanceId, StateValue>& previous)
+                  std::unordered_map<InstanceId, std::string>& previous)
 {
     for (const auto& record : list.diagnosticSnapshot())
     {
         const auto found = previous.find(record.id);
         const bool observed = found != previous.end();
 
-        if (observed && found->second == record.state)
+        if (observed && found->second == record.stateName)
             continue;
 
-        const std::string before = observed
-            ? stateName(describers, record.id, found->second)
-            : std::string("(first observation)");
+        const std::string before =
+            observed ? found->second : std::string("(first observation)");
 
         std::cout << "  pass " << pass << " | instance " << record.id << " ["
                   << labelFor(labels, record.id) << "] " << before << " -> "
-                  << stateName(describers, record.id, record.state) << '\n';
+                  << record.stateName << '\n';
 
-        previous[record.id] = record.state;
+        previous[record.id] = record.stateName;
     }
 }
 
@@ -140,33 +146,28 @@ std::shared_ptr<StateMachine> findWaitingWorker(
 
 void settlePass(StateMachineList& list, std::size_t pass,
                 const std::unordered_map<InstanceId, std::string>& labels,
-                const std::unordered_map<InstanceId, StateDescriber>& describers,
-                std::unordered_map<InstanceId, StateValue>& previous)
+                std::unordered_map<InstanceId, std::string>& previous)
 {
     list.processOnce();
-    traceChanges(pass, list, labels, describers, previous);
+    traceChanges(pass, list, labels, previous);
 
     // Yield to the operating system rather than busy-spinning.
     std::this_thread::yield();
     std::this_thread::sleep_for(passCadence);
 }
 
-}
-
-int main()
+int runSyntheticDemonstration()
 {
     printHeader();
 
     StateMachineList list;
     std::unordered_map<InstanceId, std::string> labels;
-    std::unordered_map<InstanceId, StateDescriber> describers;
-    std::unordered_map<InstanceId, StateValue> previous;
+    std::unordered_map<InstanceId, std::string> previous;
     std::vector<std::shared_ptr<synthetic::Worker>> workers;
 
     // --- Registration -------------------------------------------------------
     auto subsystem = list.create<synthetic::PersistentSubsystem>();
     labels[subsystem->id()] = "persistent-subsystem";
-    describers[subsystem->id()] = &synthetic::PersistentSubsystem::describeState;
 
     // Five simultaneously registered instances of one temporary worker
     // implementation. Each holds its own identity, state, timing and
@@ -188,18 +189,15 @@ int main()
                                        std::chrono::milliseconds(5000), 2));
 
     for (const auto& worker : workers)
-    {
         labels[worker->id()] = "worker#" + std::to_string(worker->label());
-        describers[worker->id()] = &synthetic::Worker::describeState;
-    }
 
     std::cout << "--- registration ---\n";
     std::cout << "SYNTHETIC: admitted persistent subsystem instance " << subsystem->id()
-              << " in state " << synthetic::PersistentSubsystem::describeState(subsystem->currentState()) << '\n';
+              << " in state " << subsystem->describeState(subsystem->currentState()) << '\n';
     std::cout << "SYNTHETIC: admitted five temporary worker instances of one implementation:\n";
     for (const auto& worker : workers)
         std::cout << "  instance " << worker->id() << " [" << labelFor(labels, worker->id())
-                  << "] initial state " << synthetic::Worker::describeState(worker->currentState()) << '\n';
+                  << "] initial state " << worker->describeState(worker->currentState()) << '\n';
     std::cout << "SYNTHETIC: registered count after admission: " << list.registeredCount() << '\n';
     std::cout << '\n';
 
@@ -209,12 +207,12 @@ int main()
 
     for (std::size_t pass = 1; pass <= progressPasses; ++pass)
     {
-        settlePass(list, pass, labels, describers, previous);
+        settlePass(list, pass, labels, previous);
 
         // Passes at which several instances are registered at once, each in a
         // different state, are printed explicitly.
         if (pass == 3 || pass == 5 || pass == 8)
-            printSnapshot(pass, list, labels, describers);
+            printSnapshot(pass, list, labels);
     }
 
     std::cout << '\n';
@@ -229,11 +227,11 @@ int main()
         const auto snapshot = waitingWorker->stateSnapshot();
         std::cout << "SYNTHETIC: instance " << waitingWorker->id() << " ["
                   << labelFor(labels, waitingWorker->id()) << "] is publicly readable in state "
-                  << synthetic::Worker::describeState(snapshot.state) << " after "
+                  << waitingWorker->describeState(snapshot.state) << " after "
                   << std::chrono::duration_cast<std::chrono::milliseconds>(
-                     std::chrono::steady_clock::now() - snapshot.enteredAt).count()
+                      std::chrono::steady_clock::now() - snapshot.enteredAt).count()
                   << " ms of state-owned elapsed time. It returns promptly each opportunity "
-                     "without obstructing the other instances.\n";
+                      "without obstructing the other instances.\n";
     }
     else
     {
@@ -252,7 +250,7 @@ int main()
         waitingWorker->requestState(moriarty::engine::system::REINITIALIZING);
 
         for (std::size_t pass = 1; pass <= reinitializationPasses; ++pass)
-            settlePass(list, progressPasses + pass, labels, describers, previous);
+            settlePass(list, progressPasses + pass, labels, previous);
     }
 
     std::cout << '\n';
@@ -278,12 +276,10 @@ int main()
     while (list.registeredCount() > 0 && settlementPasses < settlementPassLimit)
     {
         ++settlementPasses;
-        settlePass(list, progressPasses + reinitializationPasses + settlementPasses,
-                   labels, describers, previous);
+        settlePass(list, progressPasses + reinitializationPasses + settlementPasses, labels, previous);
     }
 
-    printSnapshot(progressPasses + reinitializationPasses + settlementPasses,
-                  list, labels, describers);
+    printSnapshot(progressPasses + reinitializationPasses + settlementPasses, list, labels);
 
     std::cout << '\n';
 
@@ -297,7 +293,7 @@ int main()
     std::cout << "SYNTHETIC: synthetic worker instances destroyed: "
               << synthetic::Worker::destroyedCount() << '\n';
     std::cout << "SYNTHETIC: subsystem final published state: "
-              << synthetic::PersistentSubsystem::describeState(subsystem->currentState()) << '\n';
+              << subsystem->describeState(subsystem->currentState()) << '\n';
     std::cout << "SYNTHETIC: subsystem initialization passes taken: "
               << subsystem->initializationPasses() << '\n';
     std::cout << "SYNTHETIC: subsystem draining passes taken: " << subsystem->drainingPasses() << '\n';
@@ -307,5 +303,113 @@ int main()
     std::cout << '\n';
     std::cout << "Demonstration complete.\n";
 
-    return exitSuccess;
+    return 0;
+}
+
+void printDemoHeader()
+{
+    std::cout << "Moriarty native engine development build" << '\n';
+    std::cout << "Assignment 3: live engine diagnostics and the sustained synthetic demonstration\n";
+    std::cout << '\n';
+    std::cout << "SYNTHETIC DEMONSTRATION (diagnostics mode). The workload state machines are\n";
+    std::cout << "synthetic fixtures driven by the real registered-instance infrastructure.\n";
+    std::cout << "Lines beginning with the diagnostic prefix are structured engine diagnostic\n";
+    std::cout << "records of that synthetic workload; they are labelled syntheticWorkload and are\n";
+    std::cout << "not production capability activity.\n";
+    std::cout << '\n';
+}
+
+int runDiagnosticsDemonstration(long long durationMs)
+{
+    printDemoHeader();
+
+    StateMachineList machines;
+    DiagnosticPublisher publisher(256);
+
+    moriarty::engine::EngineIdentity identity;
+    identity.id = "moriarty-native-engine";
+    identity.build = "Moriarty native engine development build";
+    identity.processId = static_cast<int>(getpid());
+    identity.startedAt = std::chrono::steady_clock::now();
+    identity.syntheticWorkload = true;
+
+    auto diagnostics = machines.create<moriarty::engine::diagnostics::EngineDiagnostics>(
+        machines, identity, &publisher, std::chrono::milliseconds(250));
+    auto subsystem = machines.create<synthetic::PersistentSubsystem>();
+    auto supervisor = machines.create<synthetic::demo::DemoSupervisor>(
+        &machines, std::chrono::milliseconds(2500));
+
+    std::signal(SIGINT, requestShutdown);
+    std::signal(SIGTERM, requestShutdown);
+
+    std::cout << "SYNTHETIC: admitted engine-diagnostics, persistent subsystem and demo supervisor.\n";
+    std::cout << "SYNTHETIC: stop with SIGINT/SIGTERM, or the demo-duration-ms limit; shutdown is graceful.\n";
+    std::cout << '\n';
+
+    const auto startedAt = std::chrono::steady_clock::now();
+    std::size_t stoppingPasses = 0;
+    bool stopping = false;
+
+    while (machines.registeredCount() > 0)
+    {
+        const long long elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - startedAt).count();
+
+        if (!stopping && (shutdownRequested.load() || (durationMs > 0 && elapsedMs >= durationMs)))
+        {
+            stopping = true;
+            std::cout << "SYNTHETIC: graceful shutdown requested; instances settle through their own states.\n";
+            diagnostics->requestState(moriarty::engine::system::SHUTDOWN);
+            subsystem->requestState(moriarty::engine::system::SHUTDOWN);
+            supervisor->requestState(moriarty::engine::system::SHUTDOWN);
+        }
+
+        machines.processOnce();
+
+        if (stopping && ++stoppingPasses >= demoStopPassLimit)
+        {
+            std::cout << "SYNTHETIC: settlement window exhausted; exiting.\n";
+            break;
+        }
+
+        std::this_thread::yield();
+        std::this_thread::sleep_for(demoPassCadence);
+    }
+
+    publisher.stop();
+
+    std::cout << '\n';
+    std::cout << "SYNTHETIC: demonstration finished.\n";
+    std::cout << "SYNTHETIC: diagnostic records emitted: " << diagnostics->emittedCount() << '\n';
+    std::cout << "SYNTHETIC: observed transitions recorded: " << diagnostics->observedTransitionCount() << '\n';
+    std::cout << "SYNTHETIC: instances retired: " << machines.retiredCount() << '\n';
+    std::cout << "SYNTHETIC: registered count remaining: " << machines.registeredCount() << '\n';
+    std::cout << "SYNTHETIC: worker batches spawned: " << supervisor->batchesSpawned() << '\n';
+    std::cout << "SYNTHETIC: diagnostic records dropped by bounded buffering: "
+              << publisher.droppedCount() << '\n';
+
+    return 0;
+}
+
+}
+
+int main(int argc, char** argv)
+{
+    bool diagnosticsDemo = false;
+    long long durationMs = 0;
+
+    for (int index = 1; index < argc; ++index)
+    {
+        const std::string argument = argv[index];
+
+        if (argument == "--diagnostics-demo")
+            diagnosticsDemo = true;
+        else if (argument.starts_with("--demo-duration-ms="))
+            durationMs = std::strtoll(argument.c_str() + 19, nullptr, 10);
+    }
+
+    if (diagnosticsDemo)
+        return runDiagnosticsDemonstration(durationMs);
+
+    return runSyntheticDemonstration();
 }

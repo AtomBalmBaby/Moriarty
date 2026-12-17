@@ -7,9 +7,10 @@
 # Assignment 1 established the build foundation. Assignment 2 added the common
 # state machine infrastructure and the registered-instance list processor, plus
 # focused native verification. Assignment 2.1 corrected foundation concurrency
-# and ownership defects and standardized native naming. There is deliberately
-# still no database, communication, codec, bridge, inference or reranker code
-# here; those belong to later assignments.
+# Assignment 3 added the native diagnostic subsystem, the interim stdout
+# diagnostic transport and the sustained diagnostics demonstration mode. There
+# is deliberately still no database, communication, codec, bridge, inference
+# or reranker code here; those belong to later assignments.
 
 cmake_minimum_required(VERSION 3.16)
 
@@ -66,7 +67,8 @@ enable_testing()
 # verification exercises the production interfaces rather than a copy.
 add_library(moriarty_engine_core
     src/state_machine.cpp
-    src/state_machine_list.cpp)
+    src/state_machine_list.cpp
+    src/diagnostic.cpp)
 target_include_directories(moriarty_engine_core PUBLIC include)
 
 add_executable(moriarty-engine
@@ -116,4 +118,28 @@ set(STATE_MACHINE_CHECKS
 foreach(check IN LISTS STATE_MACHINE_CHECKS)
     add_test(NAME state_machine_${check}
              COMMAND state_machine_test ${check})
+endforeach()
+
+# Focused diagnostic verification. One executable, one named CTest per area,
+# so each area has its own real exit code.
+add_executable(engine_diagnostics_test tests/diagnostics_test.cpp)
+target_link_libraries(engine_diagnostics_test PRIVATE moriarty_engine_core)
+
+set(DIAGNOSTIC_CHECKS
+    diagnostic-instance-identity
+    implementation-state-naming
+    coherent-state-timing
+    registration-retirement-visibility
+    diagnostics-without-consumer
+    slow-consumer-isolation
+    bounded-diagnostic-buffering
+    diagnostic-record-serialization
+    foundation-perfect-forwarding
+    foundation-claim-restriction
+    finished-versus-graceful-shutdown
+    diagnostic-machine-lifecycle)
+
+foreach(check IN LISTS DIAGNOSTIC_CHECKS)
+    add_test(NAME diagnostics_${check}
+             COMMAND engine_diagnostics_test ${check})
 endforeach()

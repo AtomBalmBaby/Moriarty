@@ -22,5 +22,5 @@
       "src/common/types.ts"
     ]
   },
-  "exclude": ["node_modules", ".vscode-test", "out", "dist", "packages", "scripts", "assets", "deploy", "moriarty"]
+    "exclude": ["node_modules", ".vscode-test", "out", "dist", "packages", "scripts", "assets", "deploy", "moriarty", "engine"]
 }

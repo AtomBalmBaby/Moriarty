@@ -3,6 +3,23 @@
 namespace moriarty::engine
 {
 
+namespace
+{
+
+// Hexadecimal rendering used for state values no implementation recognises.
+std::string formatStateValue(StateValue value)
+{
+    static const char* digits = "0123456789abcdef";
+    std::string text;
+
+    for (int shift = 28; shift >= 0; shift -= 4)
+        text.push_back(digits[(value >> shift) & 0xF]);
+
+    return text;
+}
+
+}
+
 StateCell::StateCell(StateValue initial)
     : value_(initial), enteredAt_(std::chrono::steady_clock::now())
 {
@@ -104,6 +121,34 @@ std::chrono::milliseconds StateMachine::stateElapsed() const
 bool StateMachine::isFinished() const
 {
     return currentState() == system::FINISHED;
+}
+
+std::string StateMachine::implementationName() const
+{
+    return "unnamed";
+}
+
+std::string StateMachine::describeState(StateValue value) const
+{
+    // Common system states are named once here. Implementation-specific
+    // states are resolved by each implementation's own override, because a
+    // bare numeric value does not identify its implementation.
+    if (value == system::INITIALIZING)
+        return "system:INITIALIZING";
+
+    if (value == system::REINITIALIZING)
+        return "system:REINITIALIZING";
+
+    if (value == system::ERROR)
+        return "system:ERROR";
+
+    if (value == system::SHUTDOWN)
+        return "system:SHUTDOWN";
+
+    if (value == system::FINISHED)
+        return "system:FINISHED";
+
+    return "unrecognized:0x" + formatStateValue(value);
 }
 
 void StateMachine::requestState(StateValue requested)

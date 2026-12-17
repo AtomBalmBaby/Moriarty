@@ -1,6 +1,9 @@
 #include "demo_state_machines.h"
 
 #include <atomic>
+#include <algorithm>
+#include <memory>
+#include <vector>
 
 namespace synthetic
 {
@@ -311,7 +314,7 @@ void Worker::execute()
 // Implementation-specific state names. Each implementation names only its own
 // states, because implementation-specific values begin at the same value in
 // every implementation and a bare value does not identify its implementation.
-std::string PersistentSubsystem::describeState(StateValue value)
+std::string PersistentSubsystem::describeState(StateValue value) const
 {
     if (value == system::INITIALIZING)
         return "system:INITIALIZING";
@@ -346,10 +349,10 @@ std::string PersistentSubsystem::describeState(StateValue value)
     if (value == subsystem::SCHEMA_FAILED)
         return "subsystem:SCHEMA_FAILED";
 
-    return "unrecognized:" + std::to_string(value);
+    return moriarty::engine::StateMachine::describeState(value);
 }
 
-std::string Worker::describeState(StateValue value)
+std::string Worker::describeState(StateValue value) const
 {
     if (value == system::INITIALIZING)
         return "system:INITIALIZING";
@@ -384,7 +387,168 @@ std::string Worker::describeState(StateValue value)
     if (value == worker::SETTLE)
         return "worker:SETTLE";
 
-    return "unrecognized:" + std::to_string(value);
+    return moriarty::engine::StateMachine::describeState(value);
+}
+
+std::string PersistentSubsystem::implementationName() const
+{
+    return "subsystem";
+}
+
+std::string Worker::implementationName() const
+{
+    return "worker";
+}
+
+//
+// SYNTHETIC demonstration supervisor: periodic batch admission, waiting,
+// reinitialization steering and graceful shutdown, all driven by its own
+// state machine progression on the real registered-instance infrastructure.
+//
+demo::DemoSupervisor::DemoSupervisor(StateMachineList* admissionTarget,
+                                std::chrono::milliseconds batchInterval)
+    : StateMachine(demo::SPAWN),
+      admissionTarget_(admissionTarget),
+      batchInterval_(batchInterval),
+      nextBatchAt_(std::chrono::steady_clock::now())
+{
+}
+
+demo::DemoSupervisor::~DemoSupervisor() = default;
+
+unsigned demo::DemoSupervisor::batchesSpawned() const
+{
+    return batchesSpawned_;
+}
+
+std::string demo::DemoSupervisor::describeState(StateValue value) const
+{
+    if (value == demo::SPAWN)
+        return "demo:SPAWN";
+
+    if (value == demo::OBSERVE)
+        return "demo:OBSERVE";
+
+    return moriarty::engine::StateMachine::describeState(value);
+}
+
+std::string demo::DemoSupervisor::implementationName() const
+{
+    return "demo-supervisor";
+}
+
+void demo::DemoSupervisor::spawnBatch()
+{
+    if (admissionTarget_ == nullptr)
+        return;
+
+    ++batchesSpawned_;
+    const int batch = static_cast<int>(batchesSpawned_);
+
+    // Workers at different rates, one error-path timeout and one persistent
+    // or sibling-admitting worker, alternating between batches.
+    handles_.push_back(admissionTarget_->create<Worker>(batch * 10 + 1, WorkerIntent::COMPLETE,
+                                   admissionTarget_, std::chrono::milliseconds(5000), 1));
+    handles_.push_back(admissionTarget_->create<Worker>(batch * 10 + 2, WorkerIntent::COMPLETE,
+                                   admissionTarget_, std::chrono::milliseconds(5000), 4));
+    handles_.push_back(admissionTarget_->create<Worker>(batch * 10 + 3, WorkerIntent::TIME_OUT,
+                                   admissionTarget_, std::chrono::milliseconds(900), 0));
+
+    if (batch % 2 == 0)
+        handles_.push_back(admissionTarget_->create<Worker>(batch * 10 + 4, WorkerIntent::WAIT_INDEFINITELY,
+                                   admissionTarget_, std::chrono::milliseconds(60000), 0));
+    else
+        handles_.push_back(admissionTarget_->create<Worker>(batch * 10 + 5, WorkerIntent::ADMIT_SIBLING,
+                                   admissionTarget_, std::chrono::milliseconds(5000), 2));
+
+    dropSettledHandles();
+}
+
+void demo::DemoSupervisor::dropSettledHandles()
+{
+    // Settled workers are retired by the processor; the supervisor only drops
+    // its own extra references so its collection stays bounded.
+    handles_.erase(std::remove_if(handles_.begin(), handles_.end(),
+                                  [](const std::shared_ptr<Worker>& handle) { return handle->isFinished(); }),
+                   handles_.end());
+}
+
+void demo::DemoSupervisor::execute()
+{
+    switch (state)
+    {
+        case demo::SPAWN:
+        {
+            spawnBatch();
+            state = demo::OBSERVE;
+        }
+
+            break;
+
+        case demo::OBSERVE:
+        {
+            dropSettledHandles();
+
+            // Periodic steering: every third batch reinitializes one waiting
+            // worker, demonstrating an external state change on a live instance.
+            if (batchesSpawned_ % 3 == 0)
+            {
+                for (const std::shared_ptr<Worker>& handle : handles_)
+                {
+                    if (handle->currentState() == worker::WAIT)
+                    {
+                        handle->requestState(moriarty::engine::system::REINITIALIZING);
+                        break;
+                    }
+                }
+            }
+
+            const auto now = std::chrono::steady_clock::now();
+
+            if (now >= nextBatchAt_)
+            {
+                nextBatchAt_ = now + batchInterval_;
+                state = demo::SPAWN;
+            }
+        }
+
+            break;
+
+        case system::SHUTDOWN:
+        {
+            // Graceful shutdown: request settlement on every retained worker
+            // handle and finish. The workers settle independently.
+            for (std::shared_ptr<Worker>& handle : handles_)
+                handle->requestState(moriarty::engine::system::SHUTDOWN);
+
+            handles_.clear();
+            state = system::FINISHED;
+        }
+
+            break;
+
+        case system::ERROR:
+        {
+            state = system::SHUTDOWN;
+        }
+
+            break;
+
+        case system::REINITIALIZING:
+        {
+            nextBatchAt_ = std::chrono::steady_clock::now();
+            state = demo::OBSERVE;
+        }
+
+            break;
+
+        default:
+        {
+            state = system::ERROR;
+        }
+
+            break;
+    }
 }
 
 }

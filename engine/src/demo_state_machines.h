@@ -17,6 +17,8 @@
 
 #include <chrono>
 #include <string>
+#include <memory>
+#include <vector>
 
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
@@ -76,11 +78,14 @@ public:
     unsigned drainingPasses() const;
     bool schemaFailed() const;
 
-    // Names of this implementation's own states. Naming must be per
-    // implementation because implementation-specific state values begin at the
-    // same value in every implementation, so a value alone does not identify
-    // which implementation produced it.
-    static std::string describeState(moriarty::engine::StateValue value);
+    // Names of this implementation's own states, resolved through the common
+    // base's per-implementation naming hook. Naming must be per implementation
+    // because implementation-specific state values begin at the same value in
+    // every implementation, so a value alone does not identify which
+    // implementation produced it.
+    std::string describeState(moriarty::engine::StateValue value) const override;
+
+    std::string implementationName() const override;
 
 protected:
     void execute() override;
@@ -115,7 +120,9 @@ public:
     static void resetCounts();
 
     // Names of this implementation's own states; see PersistentSubsystem.
-    static std::string describeState(moriarty::engine::StateValue value);
+    std::string describeState(moriarty::engine::StateValue value) const override;
+
+    std::string implementationName() const override;
 
 protected:
     void execute() override;
@@ -134,6 +141,53 @@ private:
     unsigned waitDelayPasses_;
     bool siblingAdmitted_ = false;
 };
+
+//
+// SYNTHETIC demonstration supervisor. It admits a fresh batch of temporary
+// workers on its own monotonic interval, steers waiting workers through
+// reinitialization and settles gracefully on shutdown. The sustained
+// demonstration workload is driven by this real state machine instance,
+// not by synthetic values generated in any widget.
+//
+namespace demo
+{
+enum State : moriarty::engine::StateValue
+{
+    // Admit a fresh batch of temporary workers.
+    SPAWN = 0x0100,
+
+    // Wait between batches on its own interval; steer waiting workers.
+    OBSERVE = 0x0101
+};
+
+class DemoSupervisor final : public moriarty::engine::StateMachine
+{
+public:
+    DemoSupervisor(moriarty::engine::StateMachineList* admissionTarget,
+                   std::chrono::milliseconds batchInterval);
+
+    ~DemoSupervisor() override;
+
+    unsigned batchesSpawned() const;
+
+    std::string describeState(moriarty::engine::StateValue value) const override;
+
+    std::string implementationName() const override;
+
+protected:
+    void execute() override;
+
+private:
+    void spawnBatch();
+    void dropSettledHandles();
+
+    moriarty::engine::StateMachineList* admissionTarget_;
+    std::chrono::milliseconds batchInterval_;
+    std::chrono::steady_clock::time_point nextBatchAt_;
+    unsigned batchesSpawned_ = 0;
+    std::vector<std::shared_ptr<Worker>> handles_;
+};
+}
 
 }
 

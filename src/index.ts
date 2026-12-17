@@ -81,6 +81,7 @@ import { UiFrameworkWidgetRuntime } from "./extension/ui-framework/widget-runtim
 import { delayExecution } from "./extension/utils"
 import { shouldAutoloadMoriartyUiLab, UiLabProvider } from "./extension/webview/lab"
 import { applyMoriartyCanvasLocations, MoriartyCanvasProvider } from "./extension/webview/canvas"
+import { NATIVE_ENGINE_DIAGNOSTICS_DEMO_ARGUMENT, NativeEngineDiagnosticHost } from "./extension/native-engine/native-engine-host"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
 import { WorkspaceIntelligenceIndex } from "./extension/workspace-index"
@@ -419,10 +420,19 @@ async function activateInner(context: ExtensionContext)
     teamPlugins,
     workspaceSearchIndex
   )
-  const canvasPrimaryProvider = new MoriartyCanvasProvider(context, agentBenchManager, "primary-sidebar")
-  const canvasSecondaryProvider = new MoriartyCanvasProvider(context, agentBenchManager, "secondary-sidebar")
-  const canvasEditorProvider = new MoriartyCanvasProvider(context, agentBenchManager, "editor-area")
-  const canvasPanelProvider = new MoriartyCanvasProvider(context, agentBenchManager, "lower-panel")
+  // Interim native engine diagnostic host: hosts the native development
+  // executable and consumes its framed diagnostic stream. Closing or removing
+  // a diagnostic widget never stops the engine; the start/stop commands own
+  // its lifecycle.
+  const nativeEngineHost = new NativeEngineDiagnosticHost({
+    executablePath: path.join(context.extensionPath, "engine", "build", "moriarty-engine"),
+    arguments: [NATIVE_ENGINE_DIAGNOSTICS_DEMO_ARGUMENT]
+  })
+  context.subscriptions.push(nativeEngineHost)
+  const canvasPrimaryProvider = new MoriartyCanvasProvider(context, agentBenchManager, "primary-sidebar", nativeEngineHost)
+  const canvasSecondaryProvider = new MoriartyCanvasProvider(context, agentBenchManager, "secondary-sidebar", nativeEngineHost)
+  const canvasEditorProvider = new MoriartyCanvasProvider(context, agentBenchManager, "editor-area", nativeEngineHost)
+  const canvasPanelProvider = new MoriartyCanvasProvider(context, agentBenchManager, "lower-panel", nativeEngineHost)
   const canvasHosts = {
     primary: canvasPrimaryProvider,
     secondary: canvasSecondaryProvider,
@@ -789,6 +799,13 @@ async function activateInner(context: ExtensionContext)
     commands.registerCommand(MORIARTY_COMMAND_NAME.openCanvasSecondary, () => canvasSecondaryProvider.openSecondary()),
     commands.registerCommand(MORIARTY_COMMAND_NAME.openCanvasEditor, () => canvasEditorProvider.openEditor()),
     commands.registerCommand(MORIARTY_COMMAND_NAME.openCanvasPanel, () => canvasPanelProvider.openPanel()),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.nativeEngineDemoStart, () => {
+      if (nativeEngineHost.start()) logger.info("Native engine diagnostics demonstration started.")
+      else logger.warn("Native engine diagnostics demonstration is already running or unavailable.")
+    }),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.nativeEngineDemoStop, () => {
+      nativeEngineHost.stop()
+    }),
     commands.registerCommand(MORIARTY_COMMAND_NAME.openUiLab, () => 
 {
       uiLabProvider.createOrShow()

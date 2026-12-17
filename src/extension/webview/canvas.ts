@@ -2,6 +2,7 @@ import * as vscode from "vscode"
 
 import { ACTIVE_CONVERSATION_STORAGE_KEY } from "../../common/constants"
 import type { UiFrameworkCanvas, UiFrameworkWidgetManager } from "../ui-framework/widget-manager"
+import type { NativeEngineDiagnosticHost } from "../native-engine/native-engine-host"
 import { getNonce } from "../utils"
 import { MORIARTY_CANVAS_STYLES } from "./canvas-styles"
 
@@ -25,12 +26,19 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
   private readonly panels = new Map<string, vscode.WebviewPanel>()
   /** Open webviews, each with the layout observation that keeps it current. */
   private readonly liveWebviews = new Map<vscode.Webview, () => void>()
+  /** Webviews currently watching the native engine diagnostic stream. */
+  private readonly nativeWatchers = new Map<vscode.Webview, string>()
 
   public constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly manager: UiFrameworkWidgetManager | undefined,
-    private readonly location: MoriartyCanvasLocation
-  ) {}
+    private readonly location: MoriartyCanvasLocation,
+    private readonly nativeEngineHost?: NativeEngineDiagnosticHost
+  ) {
+    // Diagnostic pushes reach watching webviews. Removing a widget only
+    // removes its subscription and never stops the engine.
+    this.nativeEngineHost?.subscribe(() => this.postNativeStateToWatchers())
+  }
 
   public resolveWebviewView(view: vscode.WebviewView): void {
     view.webview.options = {
@@ -112,6 +120,7 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
   {
     const release = this.liveWebviews.get(webview)
     this.liveWebviews.delete(webview)
+    this.nativeWatchers.delete(webview)
     release?.()
   }
 
@@ -121,6 +130,15 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     const envelope = message as { type?: string; instanceId?: string; typeId?: string }
     if (envelope.type === "moriarty-canvas-ready") {
       this.postState(webview)
+      return
+    }
+    if (envelope.type === "moriarty-native-engine-watch" && envelope.instanceId) {
+      this.nativeWatchers.set(webview, envelope.instanceId)
+      this.postNativeState(webview)
+      return
+    }
+    if (envelope.type === "moriarty-native-engine-unwatch") {
+      this.nativeWatchers.delete(webview)
       return
     }
     if (!this.manager) {
@@ -166,6 +184,19 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
         }))
       }
     })
+  }
+
+  /** Push the current diagnostic view to one watching webview. */
+  private postNativeState(webview: vscode.Webview): void {
+    if (!this.nativeEngineHost || !this.nativeWatchers.has(webview)) return
+    void webview.postMessage({
+      type: "moriarty-native-engine-state",
+      data: this.nativeEngineHost.view()
+    })
+  }
+
+  private postNativeStateToWatchers(): void {
+    for (const webview of this.nativeWatchers.keys()) this.postNativeState(webview)
   }
 
   private getHtml(webview: vscode.Webview): string {
