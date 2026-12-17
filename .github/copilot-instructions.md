@@ -24,3 +24,9 @@ Preserve isolated scratch, user-data, extension, workspace, storage and project-
 When live (bootstrap) testing the extension, always test the full build.
 
 Live inference requires explicit `MORIARTY_LIVE=1`, `MORIARTY_DEV_PROVIDERS_FILE` and `MORIARTY_DEV_PROVIDERS_OVERRIDE=1`.
+
+Use Bash for all Git operations.
+
+When creating commits, apply the configured Moriarty author and committer identity through environment variables for that invocation only. Do not modify persistent Git identity configuration.
+
+Respect operator authorization for commits and pushes. Do not force-push, rewrite history, discard existing work or perform destructive repository operations without explicit authorization.
