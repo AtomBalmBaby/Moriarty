@@ -21,17 +21,6 @@ Report actual exit codes and test counts. Timeouts, interrupted runs and zero-te
 
 Preserve isolated scratch, user-data, extension, workspace, storage and project-home paths. Do not modify development databases, provider fixtures or credentials.
 
-## Mandatory command execution rules
-
-- NEVER use `sleep` in `run_command`. EVER.
-- NEVER use output redirection in `run_command`. This includes `>`, `>>`, `2>`, `2>&1`, and redirection to `/dev/null`.  run_comand already preserves stdout, stderr and exit codes.
-- NEVER chain commands within an individual `run_command`. This includes chaining using `;`, `&&`, `||`, pipes, or multiline command sequences. Execute individual commands sequentially within a persistent shell session.
-- NEVER circumvent these restrictions using shell wrappers, subshells, scripts or equivalent artificial waiting mechanisms.
-- Execute dependent commands only after the preceding command's result has been received and evaluated.
-- Use managed execution facilities for long-running operations. Do not manufacture waiting periods or polling loops.
-
-These are unconditional requirements, not preferences. Convenience does not justify exceptions.
-
 When live (bootstrap) testing the extension, always test the full build.
 
 Live inference requires explicit `MORIARTY_LIVE=1`, `MORIARTY_DEV_PROVIDERS_FILE` and `MORIARTY_DEV_PROVIDERS_OVERRIDE=1`.
