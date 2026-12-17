@@ -31,7 +31,10 @@ cmake --build engine/build
 engine/build/moriarty-engine
 ```
 
-It prints `Moriarty native engine development build` and exits with status 0.
+It runs the synthetic Assignment 2 demonstration of the common state machine
+infrastructure and the registered-instance list processor, and exits with status 0.
+Every line it prints is labelled `SYNTHETIC`; the synthetic state machines are not
+capability implementations.
 
 ## Test
 
@@ -39,9 +42,11 @@ It prints `Moriarty native engine development build` and exits with status 0.
 ctest --test-dir engine/build --output-on-failure
 ```
 
-The single registered test, `engine_smoke`, runs the engine binary the build
-actually produced and requires a successful exit code. Its path arrives as a
-compile definition, so the test exercises the real artifact rather than a copy.
+Twelve CTest entries are registered: the Assignment 1 `engine_smoke` executable
+test, which runs the engine binary the build actually produced and requires a
+successful exit code, and eleven named `state_machine_*` checks that each verify
+one architectural area of the common infrastructure. One executable serves all
+eleven checks, dispatched by check name, so each area keeps its own real exit code.
 
 ## Warning configuration
 
@@ -69,26 +74,29 @@ engine/
   protocol/
 ```
 
-Current state after Assignment 1:
+Current state after Assignment 2:
 
 | Path | State |
 |---|---|
-| `engine/CMakeLists.txt` | Present. C++20, warnings, out-of-source guard, CTest integration. |
-| `engine/src/main.cpp` | Present. Minimal engine executable identifying the development build. |
-| `engine/tests/smoke_test.cpp` | Present. Minimal executable smoke test. |
-| `engine/include/moriarty/engine/` | **Not yet created.** Reserved for shared public headers as the engine grows. No placeholder header exists, because an empty directory cannot be committed and a placeholder file would be meaningless. |
+| `engine/CMakeLists.txt` | C++20, warnings, out-of-source guard, `moriarty_engine_core`, the development executable, the smoke test and eleven named checks. |
+| `engine/include/moriarty/engine/state_machine.h` | Common system state vocabulary, `StateValue`, `StateSnapshot`, `StateCell` and the common base. |
+| `engine/include/moriarty/engine/state_machine_list.h` | Registered collection and list processor. |
+| `engine/src/state_machine.cpp`, `engine/src/state_machine_list.cpp` | Common infrastructure, built as `moriarty_engine_core`. |
+| `engine/src/main.cpp` | Runs the synthetic demonstration. |
+| `engine/src/demo_state_machines.h`, `engine/src/demo_state_machines.cpp` | Synthetic demonstration state machines, clearly labelled as synthetic. |
+| `engine/tests/smoke_test.cpp` | Unchanged from Assignment 1. |
+| `engine/tests/state_machine_test.cpp` | Focused verification, one check per architectural area. |
 | `engine/protocol/` | **Not yet created.** Reserved for native protocol specifications: the logical message contract, framing, correlation, discovery and stream semantics. These belong here, inside the engine subproject. |
-
-`include/` is already referenced by the CMake targets, so the directory is
-created when the first shared header is added; nothing else needs to change.
 
 The existing `src/protocol/` — the TypeScript gateway, P2P and remote-inference
 protocol — remains independent and untouched.
 
 ## Deliberately absent
 
-Assignment 1 establishes the build foundation only. There is intentionally no
-state machine, scheduler, SQLite persistence, database change notification, TCP
-communication, JSON codec, dashboard widget, TypeScript bridge, inference
+Assignment 1 established the build foundation and Assignment 2 established the
+common state machine infrastructure and the registered-instance list processor.
+
+There is intentionally still no SQLite persistence, database change notification,
+TCP communication, JSON codec, dashboard widget, TypeScript bridge, inference
 integration or reranker integration code, and no speculative utility classes,
 abstraction layers or placeholder subsystems. Those belong to later assignments.
