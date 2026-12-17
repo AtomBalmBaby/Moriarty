@@ -4,7 +4,10 @@ import "./styles/theme.css"
 
 import { CanvasWidgetMenu, type CanvasWidgetType } from "./canvas-menu"
 import { widgetRendererFor } from "./widget-renderers"
+import { acquireVsCodeApiOnce } from "./vscode-api"
+import { CanvasWidgetBoundary } from "./canvas-widget-boundary"
 
+export { CanvasWidgetBoundary } from "./canvas-widget-boundary"
 interface CanvasLayout {
   instanceId: string
   canvas: string
@@ -16,13 +19,13 @@ interface CanvasVsCodeApi {
   postMessage: (message: unknown) => void
 }
 
+
 export const MoriartyCanvas = () => {
   const [layouts, setLayouts] = useState<CanvasLayout[]>([])
   const [types, setTypes] = useState<CanvasWidgetType[]>([])
   const [vscode, setVscode] = useState<CanvasVsCodeApi | undefined>()
-
   useEffect(() => {
-    const api = (window as unknown as { acquireVsCodeApi?: () => CanvasVsCodeApi }).acquireVsCodeApi?.()
+    const api = acquireVsCodeApiOnce()
     setVscode(api)
     api?.postMessage({ type: "moriarty-canvas-ready" })
     const onMessage = (event: MessageEvent) => {
@@ -57,14 +60,16 @@ export const MoriartyCanvas = () => {
             const renderer = widgetRendererFor(typeId)
             return (
               <article key={layout.instanceId} className="moriarty-canvas-widget">
-                {renderer ? (
-                  renderer({ instanceId: layout.instanceId, typeId })
-                ) : (
-                  <div className="moriarty-canvas-widget-placeholder">
-                    <strong>{layout.instanceId}</strong>
-                    <div>{typeId}</div>
-                  </div>
-                )}
+                <CanvasWidgetBoundary instanceId={layout.instanceId}>
+                  {renderer ? (
+                    renderer({ instanceId: layout.instanceId, typeId })
+                  ) : (
+                    <div className="moriarty-canvas-widget-placeholder">
+                      <strong>{layout.instanceId}</strong>
+                      <div>{typeId}</div>
+                    </div>
+                  )}
+                </CanvasWidgetBoundary>
                 <button
                   type="button"
                   className="moriarty-canvas-widget-remove"

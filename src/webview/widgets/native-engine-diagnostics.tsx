@@ -1,14 +1,13 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 
 import type { NativeEngineDiagnosticView, NativeDiagnosticRecord } from "../../common/native-engine-diagnostics"
+import { acquireVsCodeApiOnce } from "../vscode-api"
 
 export interface NativeEngineDiagnosticsWidgetProps {
   instanceId: string
 }
 
-interface CanvasVsCodeApi {
-  postMessage: (message: unknown) => void
-}
+
 
 export type NativeStateCategory = "initializing" | "operational" | "error" | "shutdown" | "finished"
 
@@ -17,6 +16,7 @@ export type NativeStateCategory = "initializing" | "operational" | "error" | "sh
  * decimal, then minutes. Diagnostic instrument, not decoration.
  */
 export const formatNativeElapsed = (milliseconds: number): string => {
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) return "unknown"
   if (milliseconds < 1_000) return `${Math.max(0, Math.round(milliseconds))} ms`
   if (milliseconds < 60_000) return `${(milliseconds / 1_000).toFixed(1)} s`
 
@@ -31,6 +31,7 @@ export const formatNativeElapsed = (milliseconds: number): string => {
  * initialization, error, shutdown and finished distinctly.
  */
 export const nativeStateCategory = (stateName: string): NativeStateCategory => {
+  if (typeof stateName !== "string") return "operational"
   if (stateName.startsWith("system:INITIALIZING") || stateName.startsWith("system:REINITIALIZING")) return "initializing"
   if (stateName.startsWith("system:ERROR")) return "error"
   if (stateName.startsWith("system:SHUTDOWN")) return "shutdown"
@@ -52,7 +53,49 @@ export const describeNativeConnection = (view: NativeEngineDiagnosticView): stri
 }
 
 const formatClock = (milliseconds: number): string =>
-  new Date(milliseconds).toLocaleTimeString()
+  Number.isFinite(milliseconds) && milliseconds > 0
+    ? new Date(milliseconds).toLocaleTimeString()
+    : "unknown"
+
+export const isNativeEngineDiagnosticView = (value: unknown): value is NativeEngineDiagnosticView => {
+  if (!value || typeof value !== "object") return false
+  const view = value as Partial<NativeEngineDiagnosticView>
+  if (!["not-started", "connected", "disconnected", "spawn-failed"].includes(view.connection ?? "")) return false
+  if (view.lastRecord !== null && view.lastRecord !== undefined) {
+    const record = view.lastRecord as Partial<NativeDiagnosticRecord>
+    if (
+      record.type !== "moriarty-diagnostic" ||
+      typeof record.version !== "number" ||
+      typeof record.sequence !== "number" ||
+      !Array.isArray(record.instances) ||
+      !record.engine || typeof record.engine !== "object" ||
+      typeof record.engine.id !== "string" ||
+      typeof record.engine.build !== "string" ||
+      typeof record.engine.pid !== "number" ||
+      typeof record.engine.uptimeMs !== "number" ||
+      typeof record.engine.syntheticWorkload !== "boolean" ||
+      !record.counts || typeof record.counts !== "object" ||
+      typeof record.counts.registered !== "number" ||
+      typeof record.counts.active !== "number" ||
+      typeof record.counts.retired !== "number"
+    ) return false
+    if (!record.instances.every((instance) =>
+      !!instance && typeof instance === "object" &&
+      typeof instance.id === "number" &&
+      typeof instance.implementation === "string" &&
+      typeof instance.state === "number" &&
+      typeof instance.stateName === "string" &&
+      typeof instance.elapsedMs === "number" &&
+      typeof instance.finished === "boolean"
+    )) return false
+  }
+  return typeof view.receivedAtMs === "number" &&
+    typeof view.disconnectedAtMs === "number" &&
+    typeof view.parsedRecordCount === "number" &&
+    typeof view.malformedRecordCount === "number" &&
+    typeof view.oversizedLineCount === "number" &&
+    Array.isArray(view.recentOutput)
+}
 
 /**
  * The native engine diagnostics widget: a concise engine overview and a live
@@ -66,15 +109,17 @@ const formatClock = (milliseconds: number): string =>
  */
 export const NativeEngineDiagnosticsWidget = ({ instanceId }: NativeEngineDiagnosticsWidgetProps) => {
   const [view, setView] = useState<NativeEngineDiagnosticView | undefined>(undefined)
-  const apiRef = useRef<CanvasVsCodeApi | undefined>(undefined)
+
 
   useEffect(() => {
-    const api = (window as unknown as { acquireVsCodeApi?: () => CanvasVsCodeApi }).acquireVsCodeApi?.()
-    apiRef.current = api
+    const api = acquireVsCodeApiOnce()
+
 
     const onMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: string; data?: NativeEngineDiagnosticView } | undefined
-      if (data?.type === "moriarty-native-engine-state") setView(data.data)
+      const data = event.data as { type?: string; data?: unknown } | undefined
+      if (data?.type === "moriarty-native-engine-state" && isNativeEngineDiagnosticView(data.data)) {
+        setView(data.data)
+      }
     }
 
     window.addEventListener("message", onMessage)
