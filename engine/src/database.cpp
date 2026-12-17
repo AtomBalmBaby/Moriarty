@@ -1,0 +1,856 @@
+#include "moriarty/engine/database.h"
+
+#include <filesystem>
+#include <utility>
+
+namespace moriarty::engine::database
+{
+
+namespace
+{
+
+// Sanitize a logical scope identity so it can never smuggle a path.
+// Allowed characters: letters, digits, '.', '-', '_'. Reserved directory
+// names and separators are refused.
+bool sanitizeScopeName(std::string_view scopeName, std::string& message)
+{
+    if (scopeName.empty())
+    {
+        message = "database scope name is empty";
+        return false;
+    }
+
+    if (scopeName == "." || scopeName == "..")
+    {
+        message = "database scope name '" + std::string(scopeName) + "' is reserved";
+        return false;
+    }
+
+    for (const char character : scopeName)
+    {
+        const bool allowed = (character >= 'a' && character <= 'z') ||
+                            (character >= 'A' && character <= 'Z') ||
+                            (character >= '0' && character <= '9') ||
+                            character == '.' || character == '-' || character == '_';
+
+        if (!allowed)
+        {
+            message = "database scope name '" + std::string(scopeName) +
+                      "' contains a character that cannot form a storage identity";
+            return false;
+        }
+    }
+
+    return true;
+}
+
+}
+
+std::string OperationResult::describe() const
+{
+    if (succeeded)
+        return "operation succeeded";
+
+    std::string description = "operation failed";
+    if (sqliteCode != 0)
+        description += " (SQLite error " + std::to_string(sqliteCode) + ")";
+    if (!message.empty())
+        description += ": " + message;
+    return description;
+}
+
+std::string SubmissionFailure::describe() const
+{
+    return "submission refused: " + message;
+}
+
+bool SchemaOutcome::succeeded() const
+{
+    return message.empty();
+}
+
+// ---------------------------------------------------------------------------
+// DatabaseSettings
+// ---------------------------------------------------------------------------
+
+bool DatabaseSettings::loadFromConfiguration(const configuration::Configuration& engineConfiguration,
+                                             DatabaseSettings& output, std::string& message)
+{
+    sqlite::ConnectionSettings connection;
+
+    std::string storageRoot;
+    if (!engineConfiguration.optionalString("database.storageRoot",
+                                            std::string(defaultStorageRoot), storageRoot, message))
+    {
+        message = "database.storageRoot: " + message;
+        return false;
+    }
+    output.storageRoot = storageRoot;
+
+    std::string journalMode;
+    if (!engineConfiguration.optionalString("database.journalMode", connection.journalMode,
+                                            journalMode, message))
+    {
+        message = "database.journalMode: " + message;
+        return false;
+    }
+    connection.journalMode = journalMode;
+
+    std::string synchronous;
+    if (!engineConfiguration.optionalString("database.synchronous", "full", synchronous, message))
+    {
+        message = "database.synchronous: " + message;
+        return false;
+    }
+    if (synchronous == "off")
+        connection.synchronous = sqlite::SynchronousLevel::Off;
+    else if (synchronous == "normal")
+        connection.synchronous = sqlite::SynchronousLevel::Normal;
+    else if (synchronous == "full")
+        connection.synchronous = sqlite::SynchronousLevel::Full;
+    else if (synchronous == "extra")
+        connection.synchronous = sqlite::SynchronousLevel::Extra;
+    else
+    {
+        message = "database.synchronous is '" + synchronous +
+                  "' where off, normal, full or extra is required";
+        return false;
+    }
+
+    std::int64_t busyTimeoutMs = 0;
+    if (!engineConfiguration.optionalInteger("database.busyTimeoutMs",
+                                             connection.busyTimeoutMs, busyTimeoutMs, message))
+    {
+        message = "database.busyTimeoutMs: " + message;
+        return false;
+    }
+    if (busyTimeoutMs < 0)
+    {
+        message = "database.busyTimeoutMs must not be negative";
+        return false;
+    }
+    connection.busyTimeoutMs = static_cast<int>(busyTimeoutMs);
+
+    bool foreignKeys = connection.foreignKeys;
+    if (!engineConfiguration.optionalBoolean("database.foreignKeys", foreignKeys,
+                                             foreignKeys, message))
+    {
+        message = "database.foreignKeys: " + message;
+        return false;
+    }
+    connection.foreignKeys = foreignKeys;
+
+    output.connection = connection;
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Scope resolution
+// ---------------------------------------------------------------------------
+
+bool resolveScopePath(const std::string& storageRoot, std::string_view scopeName,
+                      std::string& path, std::string& message)
+{
+    if (!sanitizeScopeName(scopeName, message))
+        return false;
+
+    if (storageRoot.empty())
+    {
+        message = "database storage root is empty";
+        return false;
+    }
+
+    // Physical layout is an implementation detail. The engine scope occupies a
+    // top-level file; every other named scope occupies its own file beside it.
+    // Logical identity is the name, never the path.
+    const std::filesystem::path root(storageRoot);
+    const std::filesystem::path file(root / (std::string(scopeName) + ".db"));
+    path = file.string();
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// DatabaseScope
+// ---------------------------------------------------------------------------
+
+DatabaseScope::DatabaseScope(std::string scopeName, std::string databasePath,
+                             sqlite::ConnectionSettings settings,
+                             std::size_t submissionCapacity)
+    : scopeName_(std::move(scopeName)),
+      databasePath_(std::move(databasePath)),
+      settings_(settings),
+      capacity_(submissionCapacity == 0 ? defaultSubmissionCapacity : submissionCapacity)
+{
+    worker_ = std::thread([this] { runWorker(); });
+}
+
+DatabaseScope::~DatabaseScope()
+{
+    shutdown();
+}
+
+const std::string& DatabaseScope::scopeName() const
+{
+    return scopeName_;
+}
+
+const std::string& DatabaseScope::databasePath() const
+{
+    return databasePath_;
+}
+
+bool DatabaseScope::submit(DatabaseOperation operation, std::uint64_t& handleId,
+                           SubmissionFailure& failure)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+
+        if (stopping_)
+        {
+            failure.message = "scope '" + scopeName_ + "' is stopped and accepts no submissions";
+            return false;
+        }
+
+        if (queue_.size() >= capacity_)
+        {
+            failure.message = "scope '" + scopeName_ + "' submission queue is at its bound (" +
+                              std::to_string(capacity_) + ")";
+            return false;
+        }
+
+        handleId = nextId_++;
+        queue_.push_back(QueuedOperation{ handleId, std::move(operation) });
+    }
+
+    condition_.notify_one();
+    return true;
+}
+
+bool DatabaseScope::takeCompleted(CompletedOperation& record)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    if (completed_.empty())
+        return false;
+
+    record = completed_.front();
+    completed_.pop_front();
+    return true;
+}
+
+std::size_t DatabaseScope::pendingCount() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return queue_.size();
+}
+
+std::size_t DatabaseScope::completedCount() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return completed_.size();
+}
+
+std::size_t DatabaseScope::droppedCompletedCount() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return droppedCompleted_;
+}
+
+bool DatabaseScope::isStopped() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return stopping_;
+}
+
+bool DatabaseScope::isActive() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return running_;
+}
+
+void DatabaseScope::shutdown()
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stopping_ = true;
+    }
+
+    condition_.notify_all();
+
+    if (worker_.joinable())
+        worker_.join();
+}
+
+void DatabaseScope::runWorker()
+{
+    for (;;)
+    {
+        QueuedOperation task;
+
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            condition_.wait(lock, [this] { return !queue_.empty() || stopping_; });
+
+            if (stopping_)
+                break;
+
+            task = queue_.front();
+            queue_.pop_front();
+            running_ = true;
+        }
+
+        OperationResult result;
+        try
+        {
+            task.operation(connection_, result);
+        }
+        catch (const std::exception& exception)
+        {
+            result.succeeded = false;
+            result.message = std::string("operation raised: ") + exception.what();
+        }
+
+        retainCompleted(CompletedOperation
+        {
+            task.id,
+            result.succeeded ? OperationStatus::Succeeded : OperationStatus::Failed,
+            result.sqliteCode,
+            result.message
+        });
+    }
+
+    // Shutdown settles outstanding work explicitly: queued operations are
+    // never silently dropped; each is explicitly failed as cancelled. The
+    // queue is collected under the mutex and retained outside it, so the
+    // mutex is never held across retainCompleted.
+    std::deque<QueuedOperation> cancelled;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        cancelled.swap(queue_);
+    }
+
+    for (const auto& task : cancelled)
+    {
+        retainCompleted(CompletedOperation
+        {
+            task.id,
+            OperationStatus::Cancelled,
+            0,
+            "cancelled during scope shutdown"
+        });
+    }
+
+    // The connection is closed on the worker thread, so closing checkpoints
+    // the WAL and resources are released deterministically.
+    connection_.close();
+}
+
+void DatabaseScope::retainCompleted(const CompletedOperation& record)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    running_ = false;
+    completed_.push_back(record);
+
+    if (completed_.size() > completedRecordCapacity)
+    {
+        completed_.pop_front();
+        ++droppedCompleted_;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Schema initialization and versioning
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// The minimal demonstration schema. Production application schemas for
+// conversations, tool operations, inference, context management, agent
+// ownership and other later assignments are deliberately not defined here.
+const char* demonstrationSchemaSql =
+    "CREATE TABLE IF NOT EXISTS demo_records ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "scope_name TEXT NOT NULL,"
+    "label TEXT NOT NULL,"
+    "value INTEGER NOT NULL,"
+    "recorded_at TEXT NOT NULL)";
+
+}
+
+bool initializeSchema(sqlite::Connection& connection, std::int64_t supportedVersion,
+                       SchemaOutcome& outcome)
+{
+    sqlite::ErrorInfo error;
+
+    // Read the version the database holds.
+    sqlite::Statement statement;
+    if (!connection.prepare("PRAGMA user_version", statement, error))
+    {
+        outcome.message = error.describe();
+        return false;
+    }
+
+    if (!statement.step(error))
+    {
+        outcome.message = "user_version could not be read: " + error.describe();
+        return false;
+    }
+
+    outcome.observedVersion = statement.columnInteger(0);
+
+    if (outcome.observedVersion > supportedVersion)
+    {
+        outcome.message = "database schema version " + std::to_string(outcome.observedVersion) +
+                          " is newer than the supported version " +
+                          std::to_string(supportedVersion) +
+                          "; an unsupported newer schema is recognized and refused";
+        return false;
+    }
+
+    if (outcome.observedVersion > 0 && outcome.observedVersion < supportedVersion)
+    {
+        outcome.message = "database schema version " + std::to_string(outcome.observedVersion) +
+                          " is older than the supported version " +
+                          std::to_string(supportedVersion) +
+                          "; migrations are not implemented before a demonstrated need exists";
+        return false;
+    }
+
+    statement.reset();
+
+    if (outcome.observedVersion == 0)
+    {
+        // Fresh database: create the tables and stamp the version transactionally.
+        sqlite::Transaction transaction(connection);
+
+        if (!transaction.begin(error))
+        {
+            outcome.message = "schema initialization transaction could not begin: " +
+                              error.describe();
+            return false;
+        }
+
+        if (!connection.execute(demonstrationSchemaSql, error))
+        {
+            outcome.message = "schema creation failed: " + error.describe();
+            return false;
+        }
+
+        if (!connection.execute("PRAGMA user_version = " + std::to_string(supportedVersion), error))
+        {
+            outcome.message = "schema version stamping failed: " + error.describe();
+            return false;
+        }
+
+        if (!transaction.commit(error))
+        {
+            outcome.message = "schema initialization commit failed: " + error.describe();
+            return false;
+        }
+
+        return true;
+    }
+
+    // Version already supported: repeatable verification. Ensure the tables
+    // exist without changing the version or touching committed information.
+    if (!connection.execute(demonstrationSchemaSql, error))
+    {
+        outcome.message = "schema verification failed: " + error.describe();
+        return false;
+    }
+
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// DatabaseReadinessStore
+// ---------------------------------------------------------------------------
+
+void DatabaseReadinessStore::publishReady(const std::string& scopeName,
+                                          std::shared_ptr<DatabaseScope> scope)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    ScopeEntry& entry = scopes_[scopeName];
+    entry.readiness = ScopeReadiness::Ready;
+    entry.scope = std::move(scope);
+    entry.failureReason.clear();
+}
+
+void DatabaseReadinessStore::publishFailed(const std::string& scopeName, const std::string& reason)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    ScopeEntry& entry = scopes_[scopeName];
+    entry.readiness = ScopeReadiness::Failed;
+    entry.scope.reset();
+    entry.failureReason = reason;
+}
+
+void DatabaseReadinessStore::removeScope(const std::string& scopeName)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    scopes_.erase(scopeName);
+}
+
+ScopeReadiness DatabaseReadinessStore::scopeReadiness(const std::string& scopeName) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = scopes_.find(scopeName);
+    return (found != scopes_.end()) ? found->second.readiness : ScopeReadiness::NotReady;
+}
+
+std::shared_ptr<DatabaseScope> DatabaseReadinessStore::tryAcquireScope(const std::string& scopeName) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = scopes_.find(scopeName);
+    if (found == scopes_.end() || found->second.readiness != ScopeReadiness::Ready)
+        return std::shared_ptr<DatabaseScope>();
+    return found->second.scope;
+}
+
+std::string DatabaseReadinessStore::failureReason(const std::string& scopeName) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = scopes_.find(scopeName);
+    return (found != scopes_.end()) ? found->second.failureReason : std::string();
+}
+
+std::size_t DatabaseReadinessStore::publishedCount() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return scopes_.size();
+}
+
+// ---------------------------------------------------------------------------
+// DatabaseSubsystem
+// ---------------------------------------------------------------------------
+
+DatabaseSubsystem::DatabaseSubsystem(const configuration::ConfigurationStore& configurationStore,
+                                      DatabaseReadinessStore& readinessStore,
+                                      std::vector<std::string> scopeNames,
+                                      std::size_t submissionCapacity,
+                                      std::string storageRootOverride)
+    : StateMachine(db::AWAIT_CONFIGURATION),
+      configurationStore_(configurationStore),
+      readinessStore_(readinessStore),
+      scopeNames_(std::move(scopeNames)),
+      submissionCapacity_(submissionCapacity),
+      storageRootOverride_(std::move(storageRootOverride))
+{
+}
+
+DatabaseSubsystem::~DatabaseSubsystem()
+{
+    settleScopes();
+}
+
+std::string DatabaseSubsystem::implementationName() const
+{
+    return "database";
+}
+
+std::string DatabaseSubsystem::describeState(StateValue value) const
+{
+    switch (static_cast<StateValue>(value))
+    {
+        case db::AWAIT_CONFIGURATION:
+            return "database:AWAIT_CONFIGURATION";
+
+        case db::OPEN:
+            return "database:OPEN";
+
+        case db::AWAIT_OPEN:
+            return "database:AWAIT_OPEN";
+
+        case db::READY:
+            return "database:READY";
+
+        case db::FAILED:
+            return "database:FAILED";
+
+        case db::SHUTDOWN:
+            return "database:SHUTDOWN";
+
+        default:
+            return StateMachine::describeState(value);
+    }
+}
+
+const std::string& DatabaseSubsystem::failureReason() const
+{
+    return failureReason_;
+}
+
+void DatabaseSubsystem::execute()
+{
+    switch (state)
+    {
+        case system::INITIALIZING:
+        {
+            state = db::AWAIT_CONFIGURATION;
+        }
+
+            break;
+
+        case db::AWAIT_CONFIGURATION:
+        {
+            // Observe configuration readiness locally. This is an ordinary
+            // condition: check, return, check again. There is no dependency
+            // manager and no sequenced startup await.
+            const auto readiness = configurationStore_.readiness();
+
+            if (readiness == configuration::Readiness::Failed)
+            {
+                failureReason_ = "configuration initialization failed: " +
+                                configurationStore_.failureReason();
+                state = db::FAILED;
+            }
+            else if (readiness == configuration::Readiness::Ready)
+            {
+                const auto configuration = configurationStore_.tryAcquireEngine();
+
+                if (configuration == nullptr)
+                {
+                    failureReason_ = "engine configuration is not published";
+                    state = db::FAILED;
+                }
+                else
+                {
+                    DatabaseSettings settings;
+                    std::string message;
+
+                    if (!DatabaseSettings::loadFromConfiguration(*configuration, settings, message))
+                    {
+                        failureReason_ = "database settings could not be loaded: " + message;
+                        state = db::FAILED;
+                    }
+                    else
+                    {
+                        settings_ = settings;
+
+                        // An explicitly named storage root governs isolated
+                        // development and testing; the configured root is the
+                        // default when none is named.
+                        if (!storageRootOverride_.empty())
+                            settings_.storageRoot = storageRootOverride_;
+
+                        scopePaths_.clear();
+
+                        for (const auto& scopeName : scopeNames_)
+                        {
+                            std::string path;
+                            if (!resolveScopePath(settings_.storageRoot, scopeName, path, message))
+                            {
+                                failureReason_ = "database scope resolution failed: " + message;
+                                state = db::FAILED;
+                                return;
+                            }
+                            scopePaths_[scopeName] = path;
+                        }
+
+                        state = db::OPEN;
+                    }
+                }
+            }
+            // NotReady: remain and return promptly. The machine owns its own
+            // waiting; nothing busy-waits.
+        }
+
+            break;
+
+        case db::OPEN:
+        {
+            // Construct each scope's execution boundary and submit its
+            // initialization operation. Submission never blocks.
+            scopes_.clear();
+            initializationHandles_.clear();
+
+            for (const auto& scopeName : scopeNames_)
+            {
+                auto scope = std::make_shared<DatabaseScope>(
+                    scopeName, scopePaths_[scopeName], settings_.connection, submissionCapacity_);
+
+                std::string path = scopePaths_[scopeName];
+                const auto settings = settings_.connection;
+
+                std::uint64_t handleId = 0;
+                SubmissionFailure failure;
+
+                const bool submitted = scope->submit(
+                    [path, settings](sqlite::Connection& connection, OperationResult& result)
+                    {
+                        std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+
+                        sqlite::ErrorInfo error;
+
+                        if (!connection.open(path, error))
+                        {
+                            result.succeeded = false;
+                            result.sqliteCode = error.code;
+                            result.message = error.describe();
+                            return;
+                        }
+
+                        if (!connection.applySettings(settings, error))
+                        {
+                            result.succeeded = false;
+                            result.sqliteCode = error.code;
+                            result.message = error.describe();
+                            return;
+                        }
+
+                        SchemaOutcome outcome;
+                        if (!initializeSchema(connection, demonstrationSchemaVersion, outcome))
+                        {
+                            result.succeeded = false;
+                            result.message = outcome.message;
+                            return;
+                        }
+                    },
+                    handleId, failure);
+
+                if (!submitted)
+                {
+                    failureReason_ = "initialization submission refused for scope '" +
+                                    scopeName + "': " + failure.describe();
+                    state = db::FAILED;
+                    return;
+                }
+
+                initializationHandles_[handleId] = scopeName;
+                scopes_.push_back(std::move(scope));
+            }
+
+            state = db::AWAIT_OPEN;
+        }
+
+            break;
+
+        case db::AWAIT_OPEN:
+        {
+            // Observe initialization completions. Return promptly while waiting.
+            CompletedOperation record;
+
+            while (takeCompletedRecord(record))
+            {
+                const auto found = initializationHandles_.find(record.id);
+                if (found == initializationHandles_.end())
+                    continue; // a completion of an operation outside initialization
+
+                if (record.status != OperationStatus::Succeeded)
+                {
+                    failureReason_ = "initialization of scope '" + found->second +
+                                    "' failed: " + record.message;
+                    state = db::FAILED;
+                    return;
+                }
+
+                initializationHandles_.erase(found);
+            }
+
+            if (initializationHandles_.empty())
+            {
+                for (const auto& scope : scopes_)
+                    readinessStore_.publishReady(scope->scopeName(), scope);
+
+                state = db::READY;
+            }
+        }
+
+            break;
+
+        case db::READY:
+        {
+            // Operational. External requests (shutdown, reinitialization) are
+            // applied at this opportunity boundary by the common base.
+        }
+
+            break;
+
+        case db::FAILED:
+        {
+            // Report the failure and settle.
+            for (const auto& scopeName : scopeNames_)
+            {
+                if (readinessStore_.scopeReadiness(scopeName) == ScopeReadiness::NotReady)
+                    readinessStore_.publishFailed(scopeName, failureReason_);
+            }
+
+            settleScopes();
+            state = system::FINISHED;
+        }
+
+            break;
+
+        case system::REINITIALIZING:
+        {
+            // Bring the machine up again: settle the old boundaries, remove
+            // their stale publications and wait for configuration readiness
+            // anew.
+            settleScopes();
+
+            for (const auto& scopeName : scopeNames_)
+                readinessStore_.removeScope(scopeName);
+
+            initializationHandles_.clear();
+            failureReason_.clear();
+            state = db::AWAIT_CONFIGURATION;
+        }
+
+            break;
+
+        case system::ERROR:
+        {
+            settleScopes();
+            state = db::SHUTDOWN;
+        }
+
+            break;
+
+        case system::SHUTDOWN:
+        {
+            // Graceful shutdown: settle outstanding operations, release
+            // resources before finishing.
+            settleScopes();
+
+            for (const auto& scopeName : scopeNames_)
+                readinessStore_.removeScope(scopeName);
+
+            state = system::FINISHED;
+        }
+
+            break;
+
+        default:
+        {
+            state = system::ERROR;
+        }
+
+            break;
+    }
+}
+
+bool DatabaseSubsystem::takeCompletedRecord(CompletedOperation& record)
+{
+    // Poll each scope's retained completions, non-blocking. During
+    // initialization every completion is an initialization completion;
+    // after readiness consumers drain their own scopes directly.
+    for (const auto& scope : scopes_)
+    {
+        if (scope->takeCompleted(record))
+            return true;
+    }
+
+    return false;
+}
+
+void DatabaseSubsystem::settleScopes()
+{
+    for (const auto& scope : scopes_)
+        scope->shutdown();
+
+    scopes_.clear();
+}
+
+}

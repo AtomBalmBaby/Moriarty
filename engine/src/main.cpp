@@ -25,6 +25,19 @@
  * fixtures unless --engine-config= or --providers-config= names a file, contacts
  * no inference endpoint and discloses no credential.
  *
+ * --database-demo: the Assignment 4 database demonstration. It initializes
+ * independent database scopes, submits and completes database operations,
+ * performs parameterized insertion and retrieval, commits and rolls back
+ * transactions, demonstrates independent progress during delayed operations,
+ * project scope isolation, graceful shutdown and recovery of committed
+ * information. It uses actual SQLite databases and actual native state machine
+ * execution, all isolated from production data under an isolated storage root
+ * (temporary directory by default, or --database-storage-root=).
+ *
+ * --demo-duration-ms=N: stop the diagnostics demonstration gracefully after
+ * fixtures unless --engine-config= or --providers-config= names a file, contacts
+ * no inference endpoint and discloses no credential.
+ *
  * The synthetic state machines are NOT implementations of Bash, SQLite,
  * inference, TCP, a dashboard or a bridge. JSON handling is the vendored parser
  * behind the engine's JSON processing boundary, described in
@@ -49,6 +62,7 @@
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
 #include "configuration_demo.h"
+#include "database_demo.h"
 
 namespace
 {
@@ -409,9 +423,11 @@ int main(int argc, char** argv)
 {
     bool diagnosticsDemo = false;
     bool configurationDemo = false;
+    bool databaseDemo = false;
     long long durationMs = 0;
 
     moriarty::engine::ConfigurationDemoPaths paths;
+    moriarty::engine::DatabaseDemoPaths databasePaths;
 
     for (int index = 1; index < argc; ++index)
     {
@@ -421,12 +437,19 @@ int main(int argc, char** argv)
             diagnosticsDemo = true;
         else if (argument == "--configuration-demo")
             configurationDemo = true;
+        else if (argument == "--database-demo")
+            databaseDemo = true;
         else if (argument.starts_with("--demo-duration-ms="))
             durationMs = std::strtoll(argument.c_str() + 19, nullptr, 10);
         else if (argument.starts_with("--engine-config="))
+        {
             paths.engineConfiguration = argument.substr(16);
+            databasePaths.engineConfiguration = paths.engineConfiguration;
+        }
         else if (argument.starts_with("--providers-config="))
             paths.providerConfiguration = argument.substr(18);
+        else if (argument.starts_with("--database-storage-root="))
+            databasePaths.storageRoot = argument.substr(23);
     }
 
     if (diagnosticsDemo)
@@ -434,6 +457,9 @@ int main(int argc, char** argv)
 
     if (configurationDemo)
         return moriarty::engine::runConfigurationDemonstration(paths);
+
+    if (databaseDemo)
+        return moriarty::engine::runDatabaseDemonstration(databasePaths);
 
     return runSyntheticDemonstration();
 }

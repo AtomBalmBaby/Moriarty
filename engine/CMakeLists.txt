@@ -13,9 +13,15 @@
 # parser, native configuration loading, existing provider configuration
 # interpretation and the configuration state machine, plus their focused
 # verification and the configuration demonstration mode.
+# Assignment 4 added the native SQLite infrastructure over the system SQLite
+# C library, named database scopes, the per-scope database execution boundary,
+# transactional schema initialization and versioning, the database subsystem
+# state machine and the database demonstration mode, plus their focused
+# verification.
 #
-# There is deliberately still no database, communication protocol, TCP transport,
-# bridge, inference or reranker code here; those belong to later assignments.
+# There is deliberately still no database change notification, communication
+# protocol, TCP transport, bridge, inference or reranker code here; those
+# belong to later assignments.
 
 cmake_minimum_required(VERSION 3.16)
 
@@ -68,6 +74,12 @@ endif()
 
 enable_testing()
 
+# The system SQLite C library. Found through pkg-config; the engine links the
+# system library rather than vendoring an amalgamation or a second embedded
+# database implementation.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(MORIARTY_SQLITE3 REQUIRED sqlite3)
+
 # Common infrastructure, shared by the development executable and the tests so
 # verification exercises the production interfaces rather than a copy.
 #
@@ -82,13 +94,18 @@ add_library(moriarty_engine_core
     src/configuration.cpp
     src/provider_configuration.cpp
     third_party/simpleson/json.cpp
-    src/configuration_loader.cpp)
+    src/configuration_loader.cpp
+    src/sqlite.cpp
+    src/database.cpp)
 target_include_directories(moriarty_engine_core PUBLIC include)
+target_include_directories(moriarty_engine_core SYSTEM PUBLIC ${MORIARTY_SQLITE3_INCLUDE_DIRS})
+target_link_libraries(moriarty_engine_core PUBLIC ${MORIARTY_SQLITE3_LIBRARIES})
 
 add_executable(moriarty-engine
     src/main.cpp
     src/demo_state_machines.cpp
-    src/configuration_demo.cpp)
+    src/configuration_demo.cpp
+    src/database_demo.cpp)
 target_link_libraries(moriarty-engine PRIVATE moriarty_engine_core)
 target_compile_definitions(moriarty-engine PRIVATE
     MORIARTY_ENGINE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
@@ -233,4 +250,37 @@ set(CONFIGURATION_LOADER_CHECKS
 
 foreach(check IN LISTS CONFIGURATION_LOADER_CHECKS)
     add_test(NAME ${check} COMMAND engine_configuration_loader_test ${check})
+endforeach()
+
+# Focused database infrastructure verification. Each check gets its own real
+# exit code. Database fixtures live in isolated scratch directories created by
+# the test itself; no production database is touched.
+add_executable(engine_database_test tests/database_test.cpp)
+target_link_libraries(engine_database_test PRIVATE moriarty_engine_core)
+target_compile_definitions(engine_database_test PRIVATE
+    MORIARTY_ENGINE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+
+set(DATABASE_CHECKS
+    database-create-and-reopen
+    database-statement-lifecycle
+    database-parameter-binding-and-results
+    database-transaction-commit-and-rollback
+    database-error-propagation
+    database-schema-initialization
+    database-schema-version-recognition
+    database-settings-from-configuration
+    database-scope-resolution-isolation
+    database-configuration-readiness-gating
+    database-subsystem-lifecycle
+    database-concurrent-submission
+    database-write-contention
+    database-independent-progress
+    database-bounded-submission
+    database-shutdown-with-outstanding-work
+    database-durable-recovery
+    database-resource-cleanup
+    database-diagnostic-visibility)
+
+foreach(check IN LISTS DATABASE_CHECKS)
+    add_test(NAME ${check} COMMAND engine_database_test ${check})
 endforeach()
