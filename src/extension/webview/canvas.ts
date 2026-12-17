@@ -27,7 +27,7 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
   /** Open webviews, each with the layout observation that keeps it current. */
   private readonly liveWebviews = new Map<vscode.Webview, () => void>()
   /** Webviews currently watching the native engine diagnostic stream. */
-  private readonly nativeWatchers = new Map<vscode.Webview, string>()
+  private readonly nativeWatchers = new Map<vscode.Webview, Set<string>>()
 
   public constructor(
     private readonly context: vscode.ExtensionContext,
@@ -120,7 +120,7 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
   {
     const release = this.liveWebviews.get(webview)
     this.liveWebviews.delete(webview)
-    this.nativeWatchers.delete(webview)
+      this.nativeWatchers.delete(webview)
     release?.()
   }
 
@@ -133,12 +133,18 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
       return
     }
     if (envelope.type === "moriarty-native-engine-watch" && envelope.instanceId) {
-      this.nativeWatchers.set(webview, envelope.instanceId)
+      let instanceIds = this.nativeWatchers.get(webview)
+      if (!instanceIds) {
+        instanceIds = new Set<string>()
+        this.nativeWatchers.set(webview, instanceIds)
+      }
+      instanceIds.add(envelope.instanceId)
       this.postNativeState(webview)
       return
     }
-    if (envelope.type === "moriarty-native-engine-unwatch") {
-      this.nativeWatchers.delete(webview)
+    if (envelope.type === "moriarty-native-engine-unwatch" && envelope.instanceId) {
+      this.nativeWatchers.get(webview)?.delete(envelope.instanceId)
+      if (this.nativeWatchers.get(webview)?.size === 0) this.nativeWatchers.delete(webview)
       return
     }
     if (!this.manager) {
@@ -160,8 +166,11 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
         : "widget-one"
       this.manager.create(instanceId, typeId, canvasLocationFor(this.location))
     }
-    if (envelope.type === "moriarty-canvas-remove" && envelope.instanceId)
+    if (envelope.type === "moriarty-canvas-remove" && envelope.instanceId) {
       this.manager.remove(envelope.instanceId)
+      this.nativeWatchers.get(webview)?.delete(envelope.instanceId)
+      if (this.nativeWatchers.get(webview)?.size === 0) this.nativeWatchers.delete(webview)
+    }
     if (envelope.type === "moriarty-canvas-reopen" && envelope.instanceId)
       this.manager.reopen(envelope.instanceId)
     this.postState(webview)

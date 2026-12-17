@@ -81,14 +81,30 @@ const DEFAULT_MAX_RECENT_OUTPUT = 64
 const isRecord = (value: unknown): value is NativeDiagnosticRecord => {
   if (!value || typeof value !== "object") return false
   const candidate = value as Partial<NativeDiagnosticRecord>
-  return (
-    candidate.type === "moriarty-diagnostic" &&
-    typeof candidate.sequence === "number" &&
-    !!candidate.engine &&
-    typeof candidate.engine === "object" &&
-    !!candidate.counts &&
-    typeof candidate.counts === "object" &&
-    Array.isArray(candidate.instances)
+  if (
+    candidate.type !== "moriarty-diagnostic" ||
+    typeof candidate.version !== "number" ||
+    typeof candidate.sequence !== "number" ||
+    !candidate.engine || typeof candidate.engine !== "object" ||
+    typeof candidate.engine.id !== "string" ||
+    typeof candidate.engine.build !== "string" ||
+    typeof candidate.engine.pid !== "number" ||
+    typeof candidate.engine.uptimeMs !== "number" ||
+    typeof candidate.engine.syntheticWorkload !== "boolean" ||
+    !candidate.counts || typeof candidate.counts !== "object" ||
+    typeof candidate.counts.registered !== "number" ||
+    typeof candidate.counts.active !== "number" ||
+    typeof candidate.counts.retired !== "number" ||
+    !Array.isArray(candidate.instances)
+  ) return false
+  return candidate.instances.every((instance) =>
+    !!instance && typeof instance === "object" &&
+    typeof instance.id === "number" &&
+    typeof instance.implementation === "string" &&
+    typeof instance.state === "number" &&
+    typeof instance.stateName === "string" &&
+    typeof instance.elapsedMs === "number" &&
+    typeof instance.finished === "boolean"
   )
 }
 

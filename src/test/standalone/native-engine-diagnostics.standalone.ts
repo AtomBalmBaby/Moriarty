@@ -38,8 +38,11 @@ import {
   NativeEngineDiagnosticsWidget,
   describeNativeConnection,
   formatNativeElapsed,
+  isNativeEngineDiagnosticView,
   nativeStateCategory
 } from "../../webview/widgets/native-engine-diagnostics"
+import { CanvasWidgetBoundary } from "../../webview/canvas-widget-boundary"
+import { acquireVsCodeApiOnce } from "../../webview/vscode-api"
 
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-native-diag-"))
 const settle = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -136,6 +139,7 @@ const startDom = async () => {
     pretendToBeVisual: true
   })
   const { window } = dom
+  Object.defineProperty(globalThis, "window", { value: window, configurable: true, writable: true })
   for (const name of Object.getOwnPropertyNames(window)) {
     if (!(name in globalThis)) {
       Object.defineProperty(globalThis, name, { value: Reflect.get(window, name), configurable: true, writable: true })
@@ -365,6 +369,104 @@ test("the diagnostics widget renders the overview, multiple same-implementation 
   dispatch(sampleView("disconnected", null))
   await settle()
   assert.ok(container.querySelector('[data-role="no-records"]'), "disconnection without records renders its own notice")
+
+  root.unmount()
+  await settle()
+  window.close()
+})
+
+test("canvas and multiple diagnostics widgets share a one-shot VS Code API and removal keeps siblings subscribed", async () => {
+  const { window, createElement, createRoot } = await startDom()
+  const { useEffect } = await import("react")
+  const container = window.document.createElement("div")
+  window.document.body.append(container)
+  const root = createRoot(container)
+
+  const messages: unknown[] = []
+  let acquisitionCount = 0
+  ;(window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => {
+    acquisitionCount += 1
+    if (acquisitionCount > 1) throw new Error("acquireVsCodeApi may only be called once")
+    return { postMessage: (message: unknown) => messages.push(message) }
+  }
+
+  const CanvasHarness = ({ instanceIds }: { instanceIds: string[] }) => {
+    useEffect(() => {
+      acquireVsCodeApiOnce()?.postMessage({ type: "moriarty-canvas-ready" })
+    }, [])
+    return createElement("main", null,
+      ...instanceIds.map((instanceId) =>
+        createElement(CanvasWidgetBoundary, { key: instanceId, instanceId },
+          createElement(NativeEngineDiagnosticsWidget, { instanceId })
+        )
+      )
+    )
+  }
+
+  root.render(createElement(CanvasHarness, { instanceIds: ["diag-a", "diag-b"] }))
+  await settle()
+
+  assert.equal(acquisitionCount, 1, "canvas and both diagnostics widgets acquire the VS Code API only once")
+  assert.equal(container.querySelectorAll('[data-instance-id^="diag-"]').length, 2)
+  const watches = messages.filter((message) =>
+    !!message && typeof message === "object" && (message as { type?: string }).type === "moriarty-native-engine-watch"
+  )
+  assert.equal(watches.length, 2, "both diagnostics widgets establish independent subscriptions")
+
+  root.render(createElement(CanvasHarness, { instanceIds: ["diag-b"] }))
+  await settle()
+
+  assert.equal(container.querySelectorAll('[data-instance-id^="diag-"]').length, 1)
+  assert.equal(container.querySelector('[data-instance-id="diag-a"]'), null)
+  assert.ok(container.querySelector('[data-instance-id="diag-b"]'), "removing one widget leaves the sibling mounted")
+  const unwatches = messages.filter((message) =>
+    !!message && typeof message === "object" && (message as { type?: string }).type === "moriarty-native-engine-unwatch"
+  )
+  assert.equal(unwatches.length, 1)
+  assert.equal((unwatches[0] as { instanceId?: string }).instanceId, "diag-a")
+
+  root.unmount()
+  await settle()
+  window.close()
+})
+
+
+
+test("malformed diagnostic views and partial records are rejected instead of reaching React rendering", () => {
+  assert.equal(isNativeEngineDiagnosticView({ connection: "connected", lastRecord: {} }), false)
+  assert.equal(isNativeEngineDiagnosticView(sampleView("connected", sampleRecord(1))), true)
+
+
+  const malformed = {
+    ...sampleRecord(2),
+    instances: [{ id: 1, implementation: "worker", elapsedMs: 1 }]
+  }
+  const parser = new NativeDiagnosticStreamParser()
+  parser.feed(NATIVE_DIAGNOSTIC_LINE_PREFIX + JSON.stringify(malformed) + "\n")
+  assert.equal(parser.view().lastRecord, null)
+  assert.equal(parser.view().malformedRecordCount, 1)
+})
+
+test("a failed canvas widget stays isolated and leaves removal/recovery available", async () => {
+  const { window, createElement, createRoot } = await startDom()
+  const container = window.document.createElement("div")
+  window.document.body.append(container)
+  const root = createRoot(container)
+
+  const ThrowingWidget = () => {
+    throw new Error("intentional rendering failure")
+  }
+
+  root.render(createElement("main", null,
+    createElement(CanvasWidgetBoundary, { instanceId: "broken-widget" }, createElement(ThrowingWidget)),
+    createElement("div", { "data-role": "canvas-sibling" }, "Canvas remains usable")
+  ))
+  await settle()
+
+  assert.ok(container.querySelector('[data-instance-id="broken-widget"]'), "the failed widget renders a contained fallback")
+  assert.ok(container.querySelector('[data-role="canvas-sibling"]'), "a sibling remains usable outside the failed widget")
+  assert.ok(container.textContent?.includes("Widget could not be rendered."))
+  assert.ok(container.textContent?.includes("Canvas remains usable") === true)
 
   root.unmount()
   await settle()
