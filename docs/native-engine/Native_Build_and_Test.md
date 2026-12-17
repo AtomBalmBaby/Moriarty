@@ -119,13 +119,55 @@ committed outstanding information surviving an actual process restart and being
 discovered through ordinary database examination, with no notification stream
 replayed.
 
+The Assignment 6 TCP transport demonstration:
+
+```text
+engine/build/moriarty-engine --transport-demo
+engine/build/moriarty-engine --transport-demo --transport-port=1701
+engine/build/moriarty-engine --transport-peer=127.0.0.1:1701
+```
+
+It binds a listening state machine to an isolated loopback endpoint, admits multiple
+independent client connections, transfers binary payloads across partial reads and
+writes, demonstrates backpressure and slow-consumer isolation, independent progress,
+closure and retirement, admission afterwards, and graceful listener and engine
+shutdown. `--transport-port=` names the isolated listening port; port 0 (the default)
+requests an operating-system-assigned ephemeral port, and `1701` is Moriarty's
+documented default listening port on deliberate configuration. A port conflict is
+reported explicitly rather than silently reselected.
+
+`--transport-peer=host:port` runs a genuinely separate operating-system process that
+connects, transmits a binary payload and verifies the echoed bytes exactly. The
+demonstration starts that process itself, so one verification path involves a separate
+process communicating over real TCP.
+
+It uses real TCP sockets on loopback with isolated ports and never simulates the
+transport with in-memory queues. It exposes no functional invocation, no filesystem
+access, no inference operation and no database mutation, and implements no application
+protocol. It never modifies the operator's firewall, production configuration or
+existing network services. It exits with status 0 when every demonstrated behaviour
+was observed, and 1 otherwise.
+
 ## Test
 
 ```text
 ctest --test-dir engine/build --output-on-failure
 ```
 
-One hundred and three CTest entries are registered:
+One hundred and twenty-eight CTest entries are registered:
+
+- the twenty-five Assignment 6 `engine_transport_test` checks, each with its own
+  named entry and its own real exit code, covering socket resource lifecycle, listener
+  initialization, bind failure and error propagation, outbound establishment success
+  and failure, multiple independent connections, bidirectional transfer, exact binary
+  preservation, partial reads and writes, temporary unavailability, establishment
+  timeout, bounded send and receive buffering, slow-peer isolation, backpressure,
+  orderly and unexpected peer closure, connection identity and stale-reference
+  handling, dynamic admission and retirement, independent state machine progression,
+  graceful shutdown with pending network activity, communication with a separate
+  operating-system process, operation without connected clients, configuration-driven
+  settings and diagnostic visibility. All use loopback networking on isolated
+  operating-system-assigned ports and never touch a production network service.
 
 - the Assignment 1 `engine_smoke` executable test, which runs the engine binary
   the build actually produced and requires a successful exit code;
@@ -178,6 +220,15 @@ The notification checks create isolated scratch databases under the temporary
 directory, one per process. The process-restart check starts a genuinely new process
 over the same isolated database and never touches a production database.
 
+The transport checks bind loopback endpoints on isolated operating-system-assigned
+ports. The separate-process check starts a genuinely new process over real TCP and
+never binds an interface other than loopback. No check contacts an inference endpoint,
+modifies a firewall or alters production network configuration.
+
+The complete native suite is one hundred and twenty-eight entries: the one hundred and
+three pre-existing checks plus the twenty-five Assignment 6 transport checks. The
+pre-existing checks are unchanged in count and coverage.
+
 ## Warning configuration
 
 - GCC and Clang: `-Wall -Wextra -Wpedantic -Werror` plus `-Wimplicit-fallthrough=3`.
@@ -220,11 +271,11 @@ engine/
   protocol/
 ```
 
-Current state after Assignment 5:
+Current state after Assignment 6:
 
 | Path | State |
 |---|---|
-| `engine/CMakeLists.txt` | C++20, warnings, out-of-source guard, system SQLite via pkg-config, `moriarty_engine_core` including the vendored parser, the development executable, the smoke test, twenty state machine checks, twelve diagnostic checks, eight JSON checks, seven configuration checks, nine provider checks, five loader checks, nineteen database checks, twenty-two notification checks and an optional sanitizer selection. |
+| `engine/CMakeLists.txt` | C++20, warnings, out-of-source guard, system SQLite via pkg-config, `moriarty_engine_core` including the vendored parser, the native socket boundary and the TCP transport, the development executable, the smoke test, twenty state machine checks, twelve diagnostic checks, eight JSON checks, seven configuration checks, nine provider checks, five loader checks, nineteen database checks, twenty-two notification checks, twenty-five transport checks and an optional sanitizer selection. |
 | `engine/include/moriarty/engine/state_machine.h` | Common system state vocabulary, `StateValue`, `PendingState`, `StateSnapshot`, `StateCell`, the common base with per-implementation naming hooks and restricted processing-claim manipulation. |
 | `engine/include/moriarty/engine/state_machine_list.h` | Registered collection and list processor; diagnostic snapshot carries implementation name and resolved state name. |
 | `engine/include/moriarty/engine/diagnostic.h` | Diagnostic record contract, sink contract, bounded publisher, bounded transition recorder and the diagnostic state machine. JSON escaping is declared by the JSON boundary so one escaping implementation exists. |
@@ -236,11 +287,14 @@ Current state after Assignment 5:
 | `engine/include/moriarty/engine/sqlite.h`, `engine/src/sqlite.cpp` | The SQLite RAII boundary: connections, prepared statements, parameter binding, result consumption, transactions and error reporting over the system SQLite C library, plus `RowChange`, `ChangeHooks` and `Connection::isAutoCommit()`, exposing SQLite's own update, commit and rollback hooks together with SQLite's own transaction state. The commit hook reports attempted commitment, not successful commitment. |
 | `engine/include/moriarty/engine/database.h`, `engine/src/database.cpp` | Named database scopes, configuration-driven settings, the per-scope database execution boundary with submitter-attributed completion observation, transactional schema initialization and versioning, optional committed-change tracking whose publication happens at this execution boundary once successful transaction completion is established, rather than from SQLite's commit hook, the readiness store and the `database` subsystem state machine. |
 | `engine/include/moriarty/engine/change_notification.h`, `engine/src/change_notification.cpp` | The notification contract (`ChangeNotification`, `SubscriptionInterest`), the bounded `ChangeDispatcher` with consolidation, overflow reporting and refresh-required signalling, and the `notification` subsystem state machine (`notify::DISPATCH`). |
+| `engine/include/moriarty/engine/transport.h`, `engine/src/transport.cpp` | The native socket RAII boundary: socket creation, ownership and release, nonblocking mode, TCP_NODELAY, SO_REUSEADDR, operating-system buffer bounds, address resolution (synchronous and off-context asynchronous), bind and listen, accept, nonblocking connect and establishment completion, partial send and receive, orderly shutdown, zero-timeout readiness probing and meaningful network error classification. Platform details are confined to the implementation file. |
+| `engine/include/moriarty/engine/tcp_transport.h`, `engine/src/tcp_transport.cpp` | Configuration-driven `TcpTransportSettings` with documented defaults (loopback `127.0.0.1`, port `1701`), bidirectional `TcpConnection` byte transport with bounded send and receive buffering, explicit submission refusal, backpressure, monotonic never-reused connection identity, the `ConnectionDirectory` identity and observation store with weak ownership, `ListenerReadinessStore`, and the `TcpListener`, `AcceptedConnection` and `OutboundConnection` state machines. |
 | `engine/third_party/simpleson/` | Vendored Simpleson (`json.h`, `json.cpp`, `LICENSE.md`) plus `PROVENANCE.md` recording upstream revision, licence, remaining limitations and every local modification. `json.h` is unmodified. |
-| `engine/src/main.cpp` | Runs the synthetic demonstration; `--diagnostics-demo` runs the sustained diagnostics demonstration; `--configuration-demo` runs the configuration demonstration; `--database-demo` runs the database demonstration; `--notification-demo` runs the database change notification demonstration. |
+| `engine/src/main.cpp` | Runs the synthetic demonstration; `--diagnostics-demo` runs the sustained diagnostics demonstration; `--configuration-demo` runs the configuration demonstration; `--database-demo` runs the database demonstration; `--notification-demo` runs the database change notification demonstration; `--transport-demo` runs the TCP transport demonstration; `--transport-peer=host:port` runs a separate operating-system TCP peer process; `--transport-port=` names the isolated listening port. |
 | `engine/src/configuration_demo.h`, `engine/src/configuration_demo.cpp` | The Assignment 3.1 configuration demonstration, labelled as reading sanitized fixtures. |
 | `engine/src/database_demo.h`, `engine/src/database_demo.cpp` | The Assignment 4 database demonstration using actual SQLite databases and actual native state machine execution, isolated from production data. |
 | `engine/src/notification_demo.h`, `engine/src/notification_demo.cpp` | The Assignment 5 notification demonstration using actual SQLite transactions and actual independent native state machines, with a minimal demonstration schema isolated from production data. |
+| `engine/src/tcp_demo.h`, `engine/src/tcp_demo.cpp` | The Assignment 6 TCP transport demonstration using real TCP sockets on loopback with isolated ports, including a genuinely separate operating-system peer process. It implements no application protocol and exposes no functional invocation, filesystem access, inference operation or database mutation. |
 | `engine/src/demo_state_machines.h`, `engine/src/demo_state_machines.cpp` | Synthetic demonstration state machines including the sustained demo supervisor, clearly labelled as synthetic. |
 | `engine/tests/smoke_test.cpp` | Unchanged from Assignment 1. |
 | `engine/tests/state_machine_test.cpp` | Focused verification: eleven behavioural checks and nine foundation regression checks. |
@@ -251,6 +305,7 @@ Current state after Assignment 5:
 | `engine/tests/configuration_loader_test.cpp` | Focused configuration lifecycle verification: five checks. Its progress counter is a verification fixture, not a capability. |
 | `engine/tests/database_test.cpp` | Focused database infrastructure verification: nineteen checks. Isolated scratch databases under the temporary directory; no production database is opened, migrated, modified or assumed. |
 | `engine/tests/change_notification_test.cpp` | Focused database change notification verification: twenty-two checks, including the four Assignment 5.1 publication-timing regression checks. Isolated scratch databases under the temporary directory; the process-restart check starts a genuinely new process. No production database is opened, migrated, modified or assumed. |
+| `engine/tests/transport_test.cpp` | Focused TCP transport verification: twenty-five checks over real sockets on isolated loopback ports. Its raw socket peers and echo fixtures are verification fixtures, not production components, and implement no application protocol. |
 | `engine/tests/fixtures/` | Sanitized configuration fixtures: `engine.json`, `providers.json`, `providers-array.json`, `providers-invalid.json`, `engine-invalid-types.json`, `malformed.json`. |
 | `engine/protocol/` | **Not yet created.** Reserved for native protocol specifications: the logical message contract, framing, correlation, discovery and stream semantics. These belong here, inside the engine subproject. |
 
@@ -277,18 +332,29 @@ hook is not a post-commit hook, so publication moved out of the hook to the
 database execution boundary. Nothing new was added to the engine's scope; the
 correction changed where publication happens and what the hooks are relied on for.
 
-There is intentionally still no TCP transport, universal invocation protocol,
-TypeScript capability bridge, inference communication, NOW/WAS processing,
-agentic execution loop,
-provider configuration editing, dashboard framework redesign, configuration
-watching or automatic reload, and no credential resolution or secret storage of
-any kind on the native side. There are also no speculative utility classes,
-abstraction layers or placeholder subsystems.
+Assignment 6 added the native TCP transport: the socket RAII boundary,
+configuration-driven transport settings, bidirectional byte transport with bounded
+buffering and backpressure, stable connection identity and the connection directory,
+listening readiness, and the listening, accepted-connection and outbound-connection
+state machines, plus the sustained transport demonstration and its separate-process
+peer mode.
+
+TCP is the transport. It is deliberately not the application protocol, the message
+representation, the invocation mechanism or the agentic execution architecture. No
+networking framework was introduced, because no demonstrated requirement cannot be
+satisfied by ordinary C++20 and POSIX networking facilities.
+
+There is intentionally still no application message framing, universal invocation
+protocol, TypeScript capability bridge, inference communication, NOW/WAS processing,
+agentic execution loop, provider configuration editing, dashboard framework
+redesign, configuration watching or automatic reload, and no credential resolution
+or secret storage of any kind on the native side. There are also no speculative
+utility classes, abstraction layers or placeholder subsystems.
 
 JSON is a representation format, not an architectural authority: the boundary
 deliberately implements no communication protocol and no framing.
 
 The Assignment 3 diagnostic transport is a temporary framed standard-output
-mechanism, isolated from the diagnostic data contract and replaced by the
-production engine transport without redesigning records, consumers or the
-dashboard widget.
+mechanism, isolated from the diagnostic data contract. Its migration to the production
+engine transport requires the application protocol established in Assignment 7, so
+the interim standard-output contract is preserved unchanged here.

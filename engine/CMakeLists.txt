@@ -24,8 +24,14 @@
 # notification state machine, the notification demonstration mode and their
 # focused verification.
 #
-# There is deliberately still no communication protocol, TCP transport, bridge,
-# inference or reranker code here; those belong to later assignments.
+# Assignment 6 added the native TCP transport: the socket RAII boundary,
+        # configuration-driven transport settings, bidirectional byte transport with
+        # bounded buffering and backpressure, stable connection identity and
+        # listener readiness, and the listening, accepted-connection and
+        # outbound-connection state machines, plus the transport demonstration mode.
+        #
+        # There is deliberately still no application message framing, protocol codec,
+        # bridge, inference or reranker code here; those belong to later assignments.
 
 cmake_minimum_required(VERSION 3.16)
 
@@ -101,7 +107,9 @@ add_library(moriarty_engine_core
     src/configuration_loader.cpp
     src/sqlite.cpp
     src/database.cpp
-    src/change_notification.cpp)
+    src/change_notification.cpp
+    src/transport.cpp
+    src/tcp_transport.cpp)
 target_include_directories(moriarty_engine_core PUBLIC include)
 target_include_directories(moriarty_engine_core SYSTEM PUBLIC ${MORIARTY_SQLITE3_INCLUDE_DIRS})
 target_link_libraries(moriarty_engine_core PUBLIC ${MORIARTY_SQLITE3_LIBRARIES})
@@ -111,7 +119,8 @@ add_executable(moriarty-engine
     src/demo_state_machines.cpp
     src/configuration_demo.cpp
     src/database_demo.cpp
-    src/notification_demo.cpp)
+    src/notification_demo.cpp
+    src/tcp_demo.cpp)
 target_link_libraries(moriarty-engine PRIVATE moriarty_engine_core)
 target_compile_definitions(moriarty-engine PRIVATE
     MORIARTY_ENGINE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
@@ -323,4 +332,42 @@ set(CHANGE_NOTIFICATION_CHECKS
 
 foreach(check IN LISTS CHANGE_NOTIFICATION_CHECKS)
     add_test(NAME ${check} COMMAND engine_change_notification_test ${check})
+endforeach()
+
+# Focused TCP transport verification. Each check gets its own real exit code.
+# Every connection uses loopback networking on isolated operating-system-assigned
+# ports. No production network service, firewall or configuration is touched, and
+# the transport is exercised through real sockets rather than simulated queues.
+add_executable(engine_transport_test tests/transport_test.cpp)
+target_link_libraries(engine_transport_test PRIVATE moriarty_engine_core)
+
+set(TRANSPORT_CHECKS
+    transport-socket-resource-lifecycle
+    transport-listener-initialization
+    transport-bind-failure-and-error-propagation
+    transport-outbound-connection-success
+    transport-outbound-connection-failure
+    transport-multiple-independent-connections
+    transport-bidirectional-data-transfer
+    transport-binary-payload-preservation
+    transport-partial-reads-and-writes
+    transport-temporary-unavailability
+    transport-establishment-timeout
+    transport-bounded-send-buffering
+    transport-bounded-receive-buffering
+    transport-slow-peer-isolation
+    transport-backpressure
+    transport-orderly-peer-closure
+    transport-unexpected-peer-closure
+    transport-connection-identity-and-stale-reference
+    transport-dynamic-admission-and-retirement
+    transport-independent-state-machine-progression
+    transport-graceful-shutdown-with-pending-activity
+    transport-separate-process-communication
+    transport-operation-without-clients
+    transport-settings-from-configuration
+    transport-diagnostics-visibility)
+
+foreach(check IN LISTS TRANSPORT_CHECKS)
+    add_test(NAME ${check} COMMAND engine_transport_test ${check})
 endforeach()

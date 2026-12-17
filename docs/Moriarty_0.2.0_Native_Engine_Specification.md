@@ -890,3 +890,87 @@ Do not treat these open items as permission to revisit the governing architectur
 ## 19.11 Documentation checkpoint
 
 The Stage 0 implementation review, this specification and the native-engine coding conventions are committed as a documentation checkpoint distinct from the Assignment 1 implementation checkpoint. Architectural principles are preserved, and approved decisions are distinguished from remaining implementation questions throughout.
+
+# 20. Operator-approved amendments (Assignment 6)
+
+The amendments below were approved by the operator during Assignment 6. They are recorded here as governing architectural decisions. Nothing in §1–§19 is altered by them, and unrelated established requirements are unchanged.
+
+## 20.1 Native TCP transport defaults
+
+Moriarty's default native listening endpoint is loopback address `127.0.0.1` on port `1701`. Both are configurable through the existing configuration infrastructure; no second configuration mechanism exists.
+
+- The default address is `127.0.0.1`.
+- The default port is `1701`.
+- Port `0` requests an operating-system-assigned ephemeral port for isolated testing and demonstration.
+- A port that cannot be bound is reported explicitly. Another port is never selected silently.
+- Binding to an interface other than loopback requires deliberate configuration of the listening address.
+
+TCP is the transport. It is not the application protocol, the message representation, the invocation mechanism or the agentic execution architecture. An established network connection is not an authenticated or authorized application participant, and unencrypted TCP is unsuitable for transmitting credentials or sensitive information over untrusted networks. Transport security and application authorization remain open architectural boundaries.
+
+## 20.2 Universal capability registration and language independence
+
+Functional capabilities are registered, discovered and invoked through the language-independent control and service contract, independently of the language that implements them. A capability's implementation language is not part of its functional contract.
+
+This preserves §10's transitional bridge as a permanent extensibility mechanism rather than temporary scaffolding: compatible services may be implemented in any language, and a C++ abstract service may be served remotely by a TypeScript implementation without altering its callers. It does not authorize a universal invocation protocol ahead of the communications assignment, and it does not imply that a TCP connection corresponds to an agent, a conversation or a provider.
+
+## 20.3 Continuous context optimization
+
+The following decisions govern the future context management subsystem. **None of them is implemented in Assignment 6**; they are documentation only.
+
+### 20.3.1 Durable history and context projection
+
+SQL remains the authoritative representation of durable conversation history, tool activity, evidence and task state. An inference context is a temporary, reconstructible projection of that information.
+
+- Context reconstruction must not destroy or rewrite durable history.
+- Model-generated summaries may be useful derived information, but must not be required for successful context reconstruction.
+
+### 20.3.2 Mandatory context budget enforcement
+
+Reconstructing an inference context to fit its configured budget is normal inference request preparation. This is **not** automatic compaction.
+
+- The context builder must preserve appropriate headroom for generation and anticipated context growth.
+- A user may effectively disable local budget enforcement by deliberately configuring a budget beyond the provider's actual capacity, accepting the possibility of provider rejection.
+
+### 20.3.3 Independent active and candidate contexts
+
+An active inference context and an independently constructed candidate context are maintained separately.
+
+- The candidate may be simulated for cost evaluation or maintained as an actual usable context object.
+- Candidate construction and evaluation operate continuously in the background through independent state machine execution.
+- Committed database information and the existing change notification infrastructure are used where appropriate.
+- Candidate preparation must not interrupt active inference and must not require a model-generated summarization operation.
+
+### 20.3.4 Economic automatic compaction
+
+Automatic compaction is an optional performance optimization, distinct from mandatory budget enforcement.
+
+The projected cost of retaining the active context is evaluated against the cost and expected benefit of promoting a reconstructed candidate, considering relevant measurable factors:
+
+- current and projected context occupancy;
+- context growth rate;
+- expected candidate size and available headroom;
+- prefill throughput;
+- existing prefix and KV cache reuse;
+- reconstruction and cache replacement costs;
+- inference performance as context grows;
+- provider resource availability;
+- expected remaining workload, where reasonably estimable.
+
+Automatic compaction must not be defined solely as reaching a fixed context occupancy threshold, and candidates must not be promoted repeatedly without a meaningful projected benefit.
+
+### 20.3.5 Context promotion
+
+Before promotion, the candidate is reconciled with relevant information committed since its construction began. Required instructions, active task information, unresolved obligations, consistency and budget are validated.
+
+- Promotion occurs at a safe inference request boundary.
+- An in-flight inference request retains its original context object; subsequent requests may use the promoted object.
+- Previously excluded durable information remains available for later retrieval.
+- Provider-side preparation of candidate KV caches may be investigated subsequently where supported, but is not a universal requirement.
+
+### 20.3.6 Observability
+
+The future context management subsystem should make active and candidate sizes, projected growth, headroom, reconstruction cost, promotion decisions and relevant performance measurements observable.
+
+The distinction between mandatory budget enforcement, manual reconstruction and economically motivated automatic promotion must remain explicit.
+
+None of this context management functionality is implemented during Assignment 6.

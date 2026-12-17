@@ -43,6 +43,25 @@
  * discovery, graceful shutdown and recovery after a process restart. All demonstration
  * databases are isolated from production data under an isolated storage root.
  *
+ * --transport-demo: the Assignment 6 bidirectional TCP transport demonstration. It
+ * binds a listening state machine to an isolated loopback endpoint, admits multiple
+ * independent client connections, transfers binary payloads across partial reads and
+ * writes, demonstrates backpressure and slow-consumer isolation, independent progress,
+ * closure and retirement, admission afterwards, and graceful listener and engine
+ * shutdown. It also starts a genuinely separate operating-system process that
+ * communicates over real TCP. It exposes no functional invocation, filesystem access,
+ * inference operation or database mutation, implements no application protocol, and
+ * never modifies the operator's firewall, production configuration or network services.
+ *
+ * --transport-port=N: the isolated listening port for the transport demonstration.
+ * 0 requests an operating-system-assigned ephemeral port, which is the default.
+ *
+ * --transport-peer=host:port: run as a separate operating-system process that connects
+ * to an endpoint, transmits a binary payload and verifies the echoed bytes exactly.
+ * The transport demonstration uses this so one verification path involves a genuinely
+ * separate process rather than an in-process peer.
+ *
+ * --demo-duration-ms=N: stop the diagnostics demonstration gracefully after
  * --demo-duration-ms=N: stop the diagnostics demonstration gracefully after
  * fixtures unless --engine-config= or --providers-config= names a file, contacts
  * no inference endpoint and discloses no credential.
@@ -73,6 +92,7 @@
 #include "configuration_demo.h"
 #include "database_demo.h"
 #include "notification_demo.h"
+#include "tcp_demo.h"
 
 namespace
 {
@@ -435,6 +455,9 @@ int main(int argc, char** argv)
     bool configurationDemo = false;
     bool databaseDemo = false;
     bool notificationDemo = false;
+    bool transportDemo = false;
+    std::string transportPeer;
+    std::int32_t transportPort = 0;
     long long durationMs = 0;
 
     moriarty::engine::ConfigurationDemoPaths paths;
@@ -453,6 +476,12 @@ int main(int argc, char** argv)
             databaseDemo = true;
         else if (argument == "--notification-demo")
             notificationDemo = true;
+        else if (argument == "--transport-demo")
+            transportDemo = true;
+        else if (argument.starts_with("--transport-peer="))
+            transportPeer = argument.substr(17);
+        else if (argument.starts_with("--transport-port="))
+            transportPort = static_cast<std::int32_t>(std::strtol(argument.c_str() + 17, nullptr, 10));
         else if (argument.starts_with("--demo-duration-ms="))
             durationMs = std::strtoll(argument.c_str() + 19, nullptr, 10);
         else if (argument.starts_with("--engine-config="))
@@ -477,8 +506,20 @@ int main(int argc, char** argv)
 
     if (databaseDemo)
         return moriarty::engine::runDatabaseDemonstration(databasePaths);
+
     if (notificationDemo)
         return moriarty::engine::runNotificationDemonstration(notificationPaths);
+
+    if (!transportPeer.empty())
+        return moriarty::engine::runTransportPeerMode(transportPeer, 1024);
+
+    if (transportDemo)
+    {
+        moriarty::engine::TransportDemoPaths transportPaths;
+        transportPaths.port = transportPort;
+        transportPaths.durationMs = durationMs;
+        return moriarty::engine::runTransportDemonstration(transportPaths);
+    }
 
     return runSyntheticDemonstration();
 }
