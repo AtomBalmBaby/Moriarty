@@ -8,9 +8,14 @@
 # state machine infrastructure and the registered-instance list processor, plus
 # focused native verification. Assignment 2.1 corrected foundation concurrency
 # Assignment 3 added the native diagnostic subsystem, the interim stdout
-# diagnostic transport and the sustained diagnostics demonstration mode. There
-# is deliberately still no database, communication, codec, bridge, inference
-# or reranker code here; those belong to later assignments.
+# diagnostic transport and the sustained diagnostics demonstration mode.
+# Assignment 3.1 added the JSON processing boundary over the vendored simpleson
+# parser, native configuration loading, existing provider configuration
+# interpretation and the configuration state machine, plus their focused
+# verification and the configuration demonstration mode.
+#
+# There is deliberately still no database, communication protocol, TCP transport,
+# bridge, inference or reranker code here; those belong to later assignments.
 
 cmake_minimum_required(VERSION 3.16)
 
@@ -65,25 +70,35 @@ enable_testing()
 
 # Common infrastructure, shared by the development executable and the tests so
 # verification exercises the production interfaces rather than a copy.
+#
+# The vendored JSON parser is compiled into the core library here. Its own types
+# are used only inside engine/src/json.cpp, so no parser type crosses the JSON
+# processing boundary. See engine/third_party/simpleson/PROVENANCE.md.
 add_library(moriarty_engine_core
     src/state_machine.cpp
     src/state_machine_list.cpp
-    src/diagnostic.cpp)
+    src/diagnostic.cpp
+    src/json.cpp
+    src/configuration.cpp
+    src/provider_configuration.cpp
+    third_party/simpleson/json.cpp
+    src/configuration_loader.cpp)
 target_include_directories(moriarty_engine_core PUBLIC include)
 
 add_executable(moriarty-engine
     src/main.cpp
-    src/demo_state_machines.cpp)
+    src/demo_state_machines.cpp
+    src/configuration_demo.cpp)
 target_link_libraries(moriarty-engine PRIVATE moriarty_engine_core)
+target_compile_definitions(moriarty-engine PRIVATE
+    MORIARTY_ENGINE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 
 # Minimal executable smoke test: runs the built engine and requires a
 # successful exit code. The engine path is supplied as a compile definition so
 # the test exercises the actual artifact rather than a copy.
 add_executable(engine_smoke_test tests/smoke_test.cpp)
-target_include_directories(engine_smoke_test PRIVATE include)
 target_compile_definitions(engine_smoke_test PRIVATE
     MORIARTY_ENGINE_PATH="$<TARGET_FILE:moriarty-engine>")
-
 add_test(NAME engine_smoke COMMAND engine_smoke_test)
 
 # Focused state machine verification. One executable, one named CTest per
@@ -142,4 +157,80 @@ set(DIAGNOSTIC_CHECKS
 foreach(check IN LISTS DIAGNOSTIC_CHECKS)
     add_test(NAME diagnostics_${check}
              COMMAND engine_diagnostics_test ${check})
+endforeach()
+
+# Focused JSON boundary verification.
+add_executable(engine_json_test tests/json_test.cpp)
+target_link_libraries(engine_json_test PRIVATE moriarty_engine_core)
+
+set(JSON_CHECKS
+    json-valid-parse
+    json-serialize-round-trip
+    json-unicode-and-surrogate-pairs
+    json-escaped-strings
+    json-nested-structures
+    json-malformed-input-rejection
+    json-control-character-escaping
+    json-nesting-depth-bound)
+
+foreach(check IN LISTS JSON_CHECKS)
+    add_test(NAME ${check} COMMAND engine_json_test ${check})
+endforeach()
+
+# Focused configuration loading verification. The fixtures are sanitized and
+# live in the source tree, so their location is supplied as a compile definition.
+add_executable(engine_configuration_test tests/configuration_test.cpp)
+target_link_libraries(engine_configuration_test PRIVATE moriarty_engine_core)
+target_compile_definitions(engine_configuration_test PRIVATE
+    MORIARTY_ENGINE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+
+set(CONFIGURATION_CHECKS
+    configuration-file-access-failure
+    configuration-parse-failure
+    configuration-root-not-object
+    configuration-required-values
+    configuration-optional-values-and-defaults
+    configuration-invalid-value-types
+    configuration-nested-and-array-access)
+
+foreach(check IN LISTS CONFIGURATION_CHECKS)
+    add_test(NAME ${check} COMMAND engine_configuration_test ${check})
+endforeach()
+
+# Focused provider configuration compatibility verification.
+add_executable(engine_provider_configuration_test tests/provider_configuration_test.cpp)
+target_link_libraries(engine_provider_configuration_test PRIVATE moriarty_engine_core)
+target_compile_definitions(engine_provider_configuration_test PRIVATE
+    MORIARTY_ENGINE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+
+set(PROVIDER_CONFIGURATION_CHECKS
+    provider-object-keyed-format
+    provider-array-format
+    provider-role-resolution
+    provider-multiple-providers-and-roles
+    provider-settings-retrieval
+    provider-specific-option-preservation
+    provider-credential-reference-without-disclosure
+    provider-invalid-entry-reporting
+    provider-communication-distinction)
+
+foreach(check IN LISTS PROVIDER_CONFIGURATION_CHECKS)
+    add_test(NAME ${check} COMMAND engine_provider_configuration_test ${check})
+endforeach()
+
+# Focused configuration lifecycle verification.
+add_executable(engine_configuration_loader_test tests/configuration_loader_test.cpp)
+target_link_libraries(engine_configuration_loader_test PRIVATE moriarty_engine_core)
+target_compile_definitions(engine_configuration_loader_test PRIVATE
+    MORIARTY_ENGINE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+
+set(CONFIGURATION_LOADER_CHECKS
+    loader-readiness-after-successful-load
+    loader-failure-reporting
+    loader-independent-progression
+    loader-without-diagnostic-consumer
+    loader-shutdown-settling)
+
+foreach(check IN LISTS CONFIGURATION_LOADER_CHECKS)
+    add_test(NAME ${check} COMMAND engine_configuration_loader_test ${check})
 endforeach()

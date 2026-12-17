@@ -6,14 +6,23 @@
 **Target platform:** Linux (initial development target)
 
 The native engine is an independently buildable C++ subproject. It does not
-require the TypeScript extension build, VS Code, a database, a network, an
-inference provider or a JSON library.
+require the TypeScript extension build, VS Code, a database, a network or an
+inference provider.
+
+It does use one vendored third-party source: the Simpleson JSON parser under
+`engine/third_party/simpleson/`, with its MIT licence retained and every local
+modification recorded in `engine/third_party/simpleson/PROVENANCE.md`. It is
+compiled into `moriarty_engine_core` and its types are used only inside
+`engine/src/json.cpp`, so no parser type crosses the engine's JSON processing
+boundary.
 
 ## Requirements
 
 - CMake 3.16 or newer.
 - A C++20 compiler (GCC or Clang).
-- No external dependencies.
+- No external dependencies. The only third-party source is the vendored
+  Simpleson parser, which is compiled from source in this subproject and adds
+  nothing to install.
 
 ## Configure and build
 
@@ -49,20 +58,54 @@ diagnostic records (the `MORIARTY-DIAG ` prefix) on standard output. Stop it
 gracefully with SIGINT/SIGTERM or the duration limit. Records carry
 `syntheticWorkload`; the workload is synthetic and is not capability activity.
 
+The Assignment 3.1 configuration demonstration:
+
+```text
+engine/build/moriarty-engine --configuration-demo
+engine/build/moriarty-engine --configuration-demo --engine-config=<file> --providers-config=<file>
+```
+
+It loads a valid engine configuration and a representative existing Moriarty
+provider configuration through the production interfaces, resolves the provider
+for the Intent role, retrieves representative settings, exercises optional values
+and defined defaults, reports missing and malformed configuration, and
+demonstrates readiness through the existing diagnostic infrastructure.
+
+By default it reads the sanitized fixtures. Naming a file with `--engine-config=`
+or `--providers-config=` reads that file; the demonstration never writes any
+configuration file, never contacts an inference endpoint and never discloses a
+credential. It exits with status 0 on success and 1 when configuration is not
+available.
+
 ## Test
 
 ```text
 ctest --test-dir engine/build --output-on-failure
 ```
 
-Thirty-three CTest entries are registered: the Assignment 1 `engine_smoke`
-executable test, which runs the engine binary the build actually produced and
-requires a successful exit code; twenty named `state_machine_*` checks (the
-Assignment 2 behavioural coverage and the Assignment 2.1 foundation regression
-coverage); and twelve named `diagnostics_*` checks (the Assignment 3 diagnostic
-coverage and the foundation maintenance regression coverage). Each executable
-serves all of its checks, dispatched by check name, so each area keeps its own
-real exit code.
+Sixty-two CTest entries are registered:
+
+- the Assignment 1 `engine_smoke` executable test, which runs the engine binary
+  the build actually produced and requires a successful exit code;
+- twenty named `state_machine_*` checks (Assignment 2 behavioural coverage and
+  the Assignment 2.1 foundation regression coverage);
+- twelve named `diagnostics_*` checks (Assignment 3 diagnostic coverage and the
+  foundation maintenance regression coverage);
+- eight named `json_*` checks (Assignment 3.1 JSON boundary coverage, including
+  the behavioural verification of the vendored parser corrections);
+- seven named `configuration_*` checks (Assignment 3.1 configuration loading);
+- nine named `provider_*` checks (Assignment 3.1 existing provider configuration
+  compatibility);
+- five named `loader_*` checks (Assignment 3.1 configuration lifecycle).
+
+Each executable serves all of its checks, dispatched by check name, so each area
+keeps its own real exit code. The thirty-three entries from Assignment 3 are
+unchanged in count and coverage.
+
+The configuration checks read sanitized fixtures from `engine/tests/fixtures/`.
+Their location is supplied as a compile definition so the tests exercise the
+fixtures in the source tree. The fixtures contain no credentials and no
+production values.
 
 ## Warning configuration
 
@@ -106,20 +149,31 @@ engine/
   protocol/
 ```
 
-Current state after Assignment 3:
+Current state after Assignment 3.1:
 
 | Path | State |
 |---|---|
-| `engine/CMakeLists.txt` | C++20, warnings, out-of-source guard, `moriarty_engine_core`, the development executable, the smoke test, twenty named state machine checks, twelve named diagnostic checks and an optional sanitizer selection. |
+| `engine/CMakeLists.txt` | C++20, warnings, out-of-source guard, `moriarty_engine_core` including the vendored parser, the development executable, the smoke test, twenty state machine checks, twelve diagnostic checks, eight JSON checks, seven configuration checks, nine provider checks, five loader checks and an optional sanitizer selection. |
 | `engine/include/moriarty/engine/state_machine.h` | Common system state vocabulary, `StateValue`, `PendingState`, `StateSnapshot`, `StateCell`, the common base with per-implementation naming hooks and restricted processing-claim manipulation. |
 | `engine/include/moriarty/engine/state_machine_list.h` | Registered collection and list processor; diagnostic snapshot carries implementation name and resolved state name. |
-| `engine/include/moriarty/engine/diagnostic.h` | Diagnostic record contract, sink contract, bounded publisher, bounded transition recorder and the diagnostic state machine. |
-| `engine/src/state_machine.cpp`, `engine/src/state_machine_list.cpp`, `engine/src/diagnostic.cpp` | Common infrastructure and diagnostic subsystem, built as `moriarty_engine_core`. |
-| `engine/src/main.cpp` | Runs the synthetic demonstration; `--diagnostics-demo` runs the sustained diagnostics demonstration. |
+| `engine/include/moriarty/engine/diagnostic.h` | Diagnostic record contract, sink contract, bounded publisher, bounded transition recorder and the diagnostic state machine. JSON escaping is declared by the JSON boundary so one escaping implementation exists. |
+| `engine/include/moriarty/engine/json.h` | The JSON processing boundary: one value kind, the engine value tree, one parse entry point, compact serialization, the common string escaping mechanism and the nesting-depth bound. No parser type appears here. |
+| `engine/include/moriarty/engine/configuration.h` | Configuration file loading, typed retrieval by path, required and optional values with defined defaults, nested section and array access, and distinct file-access, parse and root-kind failures. |
+| `engine/include/moriarty/engine/provider_configuration.h` | Interpretation of the existing Moriarty provider configuration: roles, provider identities and kinds, endpoint and generation fields, preserved provider-specific properties, credential references and the parsing-versus-communication distinction. |
+| `engine/include/moriarty/engine/configuration_loader.h` | The configuration state machine (`config` namespace), the readiness store and the configuration request vocabulary. |
+| `engine/src/state_machine.cpp`, `engine/src/state_machine_list.cpp`, `engine/src/diagnostic.cpp`, `engine/src/json.cpp`, `engine/src/configuration.cpp`, `engine/src/provider_configuration.cpp`, `engine/src/configuration_loader.cpp` | Common infrastructure, diagnostics and Assignment 3.1 subsystems, built as `moriarty_engine_core`. |
+| `engine/third_party/simpleson/` | Vendored Simpleson (`json.h`, `json.cpp`, `LICENSE.md`) plus `PROVENANCE.md` recording upstream revision, licence, remaining limitations and every local modification. `json.h` is unmodified. |
+| `engine/src/main.cpp` | Runs the synthetic demonstration; `--diagnostics-demo` runs the sustained diagnostics demonstration; `--configuration-demo` runs the configuration demonstration. |
+| `engine/src/configuration_demo.h`, `engine/src/configuration_demo.cpp` | The Assignment 3.1 configuration demonstration, labelled as reading sanitized fixtures. |
 | `engine/src/demo_state_machines.h`, `engine/src/demo_state_machines.cpp` | Synthetic demonstration state machines including the sustained demo supervisor, clearly labelled as synthetic. |
 | `engine/tests/smoke_test.cpp` | Unchanged from Assignment 1. |
 | `engine/tests/state_machine_test.cpp` | Focused verification: eleven behavioural checks and nine foundation regression checks. |
 | `engine/tests/diagnostics_test.cpp` | Focused diagnostic verification: twelve checks. |
+| `engine/tests/json_test.cpp` | Focused JSON boundary verification: eight checks. |
+| `engine/tests/configuration_test.cpp` | Focused configuration verification: seven checks. |
+| `engine/tests/provider_configuration_test.cpp` | Focused provider configuration verification: nine checks. |
+| `engine/tests/configuration_loader_test.cpp` | Focused configuration lifecycle verification: five checks. Its progress counter is a verification fixture, not a capability. |
+| `engine/tests/fixtures/` | Sanitized configuration fixtures: `engine.json`, `providers.json`, `providers-array.json`, `providers-invalid.json`, `engine-invalid-types.json`, `malformed.json`. |
 | `engine/protocol/` | **Not yet created.** Reserved for native protocol specifications: the logical message contract, framing, correlation, discovery and stream semantics. These belong here, inside the engine subproject. |
 
 The existing `src/protocol/` — the TypeScript gateway, P2P and remote-inference
@@ -130,14 +184,23 @@ protocol — remains independent and untouched.
 Assignment 1 established the build foundation, Assignment 2 established the
 common state machine infrastructure and the registered-instance list processor,
 Assignment 2.1 corrected foundation concurrency and ownership defects and
-standardized native naming, and Assignment 3 added the native diagnostic
-subsystem and the sustained diagnostics demonstration mode.
+standardized native naming, Assignment 3 added the native diagnostic subsystem
+and the sustained diagnostics demonstration mode, and Assignment 3.1 added the
+JSON processing boundary, native configuration loading, existing provider
+configuration interpretation and the configuration state machine.
 
 There is intentionally still no SQLite persistence, database change
-notification, TCP communication, general-purpose JSON codec, inference
-integration or reranker integration code on the native side, and no
-speculative utility classes, abstraction layers or placeholder subsystems.
-Those belong to later assignments. The Assignment 3 diagnostic transport is a
-temporary framed standard-output mechanism, isolated from the diagnostic data
-contract and replaced by the production engine transport without redesigning
-records, consumers or the dashboard widget.
+notification, TCP transport, universal invocation protocol, TypeScript capability
+bridge, inference communication, NOW/WAS processing, agentic execution loop,
+provider configuration editing, dashboard framework redesign, configuration
+watching or automatic reload, and no credential resolution or secret storage of
+any kind on the native side. There are also no speculative utility classes,
+abstraction layers or placeholder subsystems.
+
+JSON is a representation format, not an architectural authority: the boundary
+deliberately implements no communication protocol and no framing.
+
+The Assignment 3 diagnostic transport is a temporary framed standard-output
+mechanism, isolated from the diagnostic data contract and replaced by the
+production engine transport without redesigning records, consumers or the
+dashboard widget.

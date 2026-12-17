@@ -1,0 +1,12 @@
+{
+  "engine": {
+    "limits": {
+      "maxFrameBytes": "not-a-number",
+      "maxQueueDepth": 1.5
+    }
+  },
+  "database": {
+    "foreignKeys": "true"
+  },
+  "features": "not-an-array"
+}

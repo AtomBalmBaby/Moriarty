@@ -16,8 +16,19 @@
  * --demo-duration-ms=N: stop the diagnostics demonstration gracefully after
  * N milliseconds. SIGINT and SIGTERM also request graceful shutdown.
  *
+ * --configuration-demo: the Assignment 3.1 configuration demonstration. It loads
+ * a valid engine configuration and a representative existing provider
+ * configuration through the production interfaces, resolves the provider for the
+ * Intent role, retrieves representative settings, exercises optional values and
+ * defined defaults, reports malformed and missing configuration, and demonstrates
+ * readiness through the existing diagnostic infrastructure. It reads sanitized
+ * fixtures unless --engine-config= or --providers-config= names a file, contacts
+ * no inference endpoint and discloses no credential.
+ *
  * The synthetic state machines are NOT implementations of Bash, SQLite,
- * inference, TCP, JSON, a dashboard or a bridge.
+ * inference, TCP, a dashboard or a bridge. JSON handling is the vendored parser
+ * behind the engine's JSON processing boundary, described in
+ * engine/third_party/simpleson/PROVENANCE.md.
  */
 
 #include <atomic>
@@ -37,6 +48,7 @@
 #include "moriarty/engine/diagnostic.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
+#include "configuration_demo.h"
 
 namespace
 {
@@ -396,7 +408,10 @@ int runDiagnosticsDemonstration(long long durationMs)
 int main(int argc, char** argv)
 {
     bool diagnosticsDemo = false;
+    bool configurationDemo = false;
     long long durationMs = 0;
+
+    moriarty::engine::ConfigurationDemoPaths paths;
 
     for (int index = 1; index < argc; ++index)
     {
@@ -404,12 +419,21 @@ int main(int argc, char** argv)
 
         if (argument == "--diagnostics-demo")
             diagnosticsDemo = true;
+        else if (argument == "--configuration-demo")
+            configurationDemo = true;
         else if (argument.starts_with("--demo-duration-ms="))
             durationMs = std::strtoll(argument.c_str() + 19, nullptr, 10);
+        else if (argument.starts_with("--engine-config="))
+            paths.engineConfiguration = argument.substr(16);
+        else if (argument.starts_with("--providers-config="))
+            paths.providerConfiguration = argument.substr(18);
     }
 
     if (diagnosticsDemo)
         return runDiagnosticsDemonstration(durationMs);
+
+    if (configurationDemo)
+        return moriarty::engine::runConfigurationDemonstration(paths);
 
     return runSyntheticDemonstration();
 }

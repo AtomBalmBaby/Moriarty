@@ -1,0 +1,25 @@
+[
+  {
+    "id": "sanitized-array-intent",
+    "label": "Sanitized Imported Intent Server",
+    "modelName": "sanitized-array-intent-model",
+    "provider": "openai-compatible",
+    "type": "intent",
+    "apiHostname": "localhost",
+    "apiPort": 8080,
+    "apiProtocol": "http",
+    "apiPath": "/v1",
+    "apiKey": ""
+  },
+  {
+    "label": "Sanitized Imported Chat Server Without Id",
+    "modelName": "sanitized-array-chat-model",
+    "provider": "ollama",
+    "type": "chat",
+    "apiHostname": "localhost",
+    "apiPort": 11434,
+    "apiProtocol": "http",
+    "apiPath": "/v1",
+    "apiKey": ""
+  }
+]

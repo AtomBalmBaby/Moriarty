@@ -1,0 +1,40 @@
+{
+  "sanitized-missing-label": {
+    "id": "sanitized-missing-label",
+    "modelName": "sanitized-model",
+    "provider": "ollama",
+    "type": "chat",
+    "apiHostname": "localhost",
+    "apiPort": 11434,
+    "apiKey": ""
+  },
+  "sanitized-unknown-provider": {
+    "id": "sanitized-unknown-provider",
+    "label": "Sanitized Unknown Provider",
+    "modelName": "sanitized-model",
+    "provider": "not-a-real-provider",
+    "type": "chat",
+    "apiHostname": "localhost",
+    "apiKey": ""
+  },
+  "sanitized-bad-role": {
+    "id": "sanitized-bad-role",
+    "label": "Sanitized Bad Role",
+    "modelName": "sanitized-model",
+    "provider": "ollama",
+    "type": "not-a-role",
+    "apiHostname": "localhost",
+    "apiKey": ""
+  },
+  "sanitized-bad-port": {
+    "id": "sanitized-bad-port",
+    "label": "Sanitized Bad Port",
+    "modelName": "sanitized-model",
+    "provider": "ollama",
+    "type": "chat",
+    "apiHostname": "localhost",
+    "apiPort": "eighty",
+    "apiKey": ""
+  },
+  "not-an-object-entry": 7
+}

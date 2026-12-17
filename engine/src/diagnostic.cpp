@@ -8,14 +8,6 @@ using namespace std::chrono;
 namespace
 {
 
-// Hexadecimal digit table for numeric rendering.
-const char* hexadecimalDigits()
-{
-    static const char* digits = "0123456789abcdef";
-    return digits;
-}
-
-
 void appendBoolean(std::ostream& out, bool value)
 {
     out << (value ? "true" : "false");
@@ -28,51 +20,6 @@ void appendQuoted(std::ostream& out, std::string_view value)
 
 }
 
-std::string escapeJsonString(std::string_view value)
-{
-    std::string result;
-    result.reserve(value.size());
-
-    for (const char character : value)
-    {
-        if (character == '"')
-        {
-            result += "\\\"";
-            continue;
-        }
-
-        if (character == '\\')
-        {
-            result += "\\\\";
-            continue;
-        }
-
-        const unsigned char code = static_cast<unsigned char>(character);
-
-        if (code < 0x20)
-        {
-            // Named short forms where JSON defines them; every other control
-            // character is escaped as \u00XX and never silently passed through.
-            if (code == '\n')
-                result += "\\n";
-            else if (code == '\r')
-                result += "\\r";
-            else if (code == '\t')
-                result += "\\t";
-            else
-            {
-                result += "\\u00";
-                result.push_back(hexadecimalDigits()[(code >> 4) & 0xF]);
-                result.push_back(hexadecimalDigits()[code & 0xF]);
-            }
-            continue;
-        }
-
-        result.push_back(character);
-    }
-
-    return result;
-}
 
 std::string serializeDiagnosticRecord(const DiagnosticRecord& record)
 {

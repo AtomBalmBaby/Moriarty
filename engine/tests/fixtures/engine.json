@@ -1,0 +1,35 @@
+{
+  "engine": {
+    "identity": {
+      "id": "moriarty-native-engine-development",
+      "build": "development fixture build"
+    },
+    "limits": {
+      "maxFrameBytes": 1048576,
+      "maxQueueDepth": 256
+    }
+  },
+  "database": {
+    "journalMode": "wal",
+    "synchronous": "full",
+    "busyTimeoutMs": 5000,
+    "foreignKeys": true
+  },
+  "evidence": {
+    "storage": {
+      "maxProjectBytes": 64000000,
+      "maxBlobBytes": 2000000,
+      "evictionOrder": "oldest_unfavourited_first",
+      "enabled": true
+    }
+  },
+  "commands": {
+    "pollingBackoff": {
+      "initialMs": 1000,
+      "multiplier": 2,
+      "maxMs": 60000
+    }
+  },
+  "features": ["read_file", "grep", "query_evidence"],
+  "note": "Sanitized engine configuration fixture. Shape derived from docs/moriarty.config.example.json. Contains no credentials and no production values."
+}

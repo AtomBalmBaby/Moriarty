@@ -50,6 +50,7 @@
 
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
+#include "moriarty/engine/json.h"
 
 namespace moriarty::engine
 {
@@ -139,10 +140,9 @@ public:
     virtual void publish(const std::string& framedRecord) = 0;
 };
 
-// JSON string escaping for diagnostic records. Known message structures are
-// serialized directly with standard C++ facilities; this is the common,
-// tested escaping mechanism the specification requires before any codec work.
-std::string escapeJsonString(std::string_view value);
+// JSON string escaping is declared by the JSON processing boundary
+// (moriarty/engine/json.h), so exactly one escaping implementation exists and
+// diagnostic records, configuration output and JSON serialization share it.
 
 // Serialize one diagnostic record as a single compact JSON object.
 std::string serializeDiagnosticRecord(const DiagnosticRecord& record);

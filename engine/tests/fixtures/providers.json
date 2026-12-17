@@ -1,0 +1,102 @@
+{
+  "sanitized-chat-ollama": {
+    "id": "sanitized-chat-ollama",
+    "label": "Sanitized Chat Server",
+    "modelName": "sanitized-chat-model",
+    "provider": "ollama",
+    "type": "chat",
+    "apiHostname": "localhost",
+    "apiPort": 11434,
+    "apiProtocol": "http",
+    "apiPath": "/v1",
+    "apiKey": "",
+    "features": ["chat"]
+  },
+  "sanitized-intent-llamacpp": {
+    "id": "sanitized-intent-llamacpp",
+    "label": "Sanitized Intent Server",
+    "modelName": "sanitized-intent-model",
+    "provider": "llamacpp",
+    "type": "intent",
+    "apiHostname": "localhost",
+    "apiPort": 8080,
+    "apiProtocol": "http",
+    "apiPath": "/v1",
+    "apiKey": "",
+    "reasoningEffort": "medium",
+    "repositoryLevel": false
+  },
+  "sanitized-fim-lmstudio": {
+    "id": "sanitized-fim-lmstudio",
+    "label": "Sanitized Completion Server",
+    "modelName": "sanitized-fim-model",
+    "provider": "lmstudio",
+    "type": "fim",
+    "apiHostname": "localhost",
+    "apiPort": 1234,
+    "apiProtocol": "http",
+    "apiPath": "/v1/completions",
+    "apiKey": "",
+    "fimTemplate": "automatic",
+    "repositoryLevel": true
+  },
+  "sanitized-embedding-openai": {
+    "id": "sanitized-embedding-openai",
+    "label": "Sanitized Embedding Provider",
+    "modelName": "sanitized-embedding-model",
+    "provider": "openai",
+    "type": "embedding",
+    "apiHostname": "api.example.invalid",
+    "apiProtocol": "https",
+    "apiPath": "/v1/embeddings",
+    "apiKey": ""
+  },
+  "sanitized-gateway-remote": {
+    "id": "sanitized-gateway-remote",
+    "label": "Sanitized Gateway",
+    "modelName": "sanitized-gateway-model",
+    "provider": "moriarty-remote",
+    "type": "chat",
+    "apiHostname": "localhost",
+    "apiPort": 8765,
+    "apiProtocol": "http",
+    "apiPath": "",
+    "apiKey": ""
+  },
+  "sanitized-paired-device": {
+    "id": "sanitized-paired-device",
+    "label": "Sanitized Paired Device",
+    "modelName": "sanitized-device-model",
+    "provider": "moriarty-p2p",
+    "type": "intent",
+    "deviceId": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "apiKey": ""
+  },
+  "sanitized-copilot": {
+    "id": "sanitized-copilot",
+    "label": "Sanitized Copilot",
+    "modelName": "sanitized-copilot-model",
+    "provider": "copilot",
+    "type": "chat",
+    "apiProtocol": "https",
+    "apiKey": "",
+    "copilotTransport": "sdk",
+    "copilotContextTier": "long_context",
+    "copilotAutoLowestCost": true
+  },
+  "sanitized-with-extra-properties": {
+    "id": "sanitized-with-extra-properties",
+    "label": "Sanitized Server With Provider-Specific Properties",
+    "modelName": "sanitized-extra-model",
+    "provider": "openai-compatible",
+    "type": "chat",
+    "apiHostname": "localhost",
+    "apiPort": 8080,
+    "apiProtocol": "http",
+    "apiPath": "/v1",
+    "apiKey": "",
+    "customNote": "a provider-specific property the native implementation does not consume",
+    "customThreshold": 0.08,
+    "customToken": "not-a-real-credential-placeholder"
+  }
+}
