@@ -125,7 +125,7 @@ replayed.
 ctest --test-dir engine/build --output-on-failure
 ```
 
-Ninety-nine CTest entries are registered:
+One hundred and three CTest entries are registered:
 
 - the Assignment 1 `engine_smoke` executable test, which runs the engine binary
   the build actually produced and requires a successful exit code;
@@ -141,18 +141,30 @@ Ninety-nine CTest entries are registered:
 - five named `loader_*` checks (Assignment 3.1 configuration lifecycle).
 - nineteen named `database_*` checks (Assignment 4 SQLite infrastructure and
   database scopes).
-- eighteen named `notification_*` checks (Assignment 5 database change
+- twenty-two named `notification_*` checks (Assignment 5 database change
   notification: commit publication, rollback and failed-commit suppression,
   multiple changes in one transaction, scope isolation, relevance filtering,
   multiple subscribers, registration and retirement, consolidation, bounded
   buffering and overflow, slow-consumer isolation, independent progression,
   duplicate indications, outstanding work revalidation, initialization with
   committed information, recovery after a process restart, graceful shutdown and
-  diagnostic visibility).
+  diagnostic visibility);
+- four of those are the Assignment 5.1 publication-timing regression coverage:
+  `notification-publication-after-transaction-completion`,
+  `notification-publication-after-autocommit-completion`,
+  `notification-not-visible-before-committed-information` and
+  `notification-savepoint-rollback-semantics`.
 
 Each executable serves all of its checks, dispatched by check name, so each area
 keeps its own real exit code. The eighty-one entries through Assignment 4 are
 unchanged in count and coverage.
+
+Assignment 5.1 corrected the publication timing: SQLite's commit hook is not a
+post-commit hook, so publication no longer happens from it. Publication happens at
+the database execution boundary, after the operation completes, gated on the
+operation's success, an attempted commit and SQLite's own autocommit state. See
+`docs/native-engine/Assignment_05_Database_Change_Notifications.md` §§3.3, 3.5
+and 3.6.
 
 The configuration checks read sanitized fixtures from `engine/tests/fixtures/`.
 Their location is supplied as a compile definition so the tests exercise the
@@ -212,7 +224,7 @@ Current state after Assignment 5:
 
 | Path | State |
 |---|---|
-| `engine/CMakeLists.txt` | C++20, warnings, out-of-source guard, system SQLite via pkg-config, `moriarty_engine_core` including the vendored parser, the development executable, the smoke test, twenty state machine checks, twelve diagnostic checks, eight JSON checks, seven configuration checks, nine provider checks, five loader checks, nineteen database checks, eighteen notification checks and an optional sanitizer selection. |
+| `engine/CMakeLists.txt` | C++20, warnings, out-of-source guard, system SQLite via pkg-config, `moriarty_engine_core` including the vendored parser, the development executable, the smoke test, twenty state machine checks, twelve diagnostic checks, eight JSON checks, seven configuration checks, nine provider checks, five loader checks, nineteen database checks, twenty-two notification checks and an optional sanitizer selection. |
 | `engine/include/moriarty/engine/state_machine.h` | Common system state vocabulary, `StateValue`, `PendingState`, `StateSnapshot`, `StateCell`, the common base with per-implementation naming hooks and restricted processing-claim manipulation. |
 | `engine/include/moriarty/engine/state_machine_list.h` | Registered collection and list processor; diagnostic snapshot carries implementation name and resolved state name. |
 | `engine/include/moriarty/engine/diagnostic.h` | Diagnostic record contract, sink contract, bounded publisher, bounded transition recorder and the diagnostic state machine. JSON escaping is declared by the JSON boundary so one escaping implementation exists. |
@@ -221,8 +233,8 @@ Current state after Assignment 5:
 | `engine/include/moriarty/engine/provider_configuration.h` | Interpretation of the existing Moriarty provider configuration: roles, provider identities and kinds, endpoint and generation fields, preserved provider-specific properties, credential references and the parsing-versus-communication distinction. |
 | `engine/include/moriarty/engine/configuration_loader.h` | The configuration state machine (`config` namespace), the readiness store and the configuration request vocabulary. |
 | `engine/src/state_machine.cpp`, `engine/src/state_machine_list.cpp`, `engine/src/diagnostic.cpp`, `engine/src/json.cpp`, `engine/src/configuration.cpp`, `engine/src/provider_configuration.cpp`, `engine/src/configuration_loader.cpp` | Common infrastructure, diagnostics and Assignment 3.1 subsystems, built as `moriarty_engine_core`. |
-| `engine/include/moriarty/engine/sqlite.h`, `engine/src/sqlite.cpp` | The SQLite RAII boundary: connections, prepared statements, parameter binding, result consumption, transactions and error reporting over the system SQLite C library, plus `RowChange` and `ChangeHooks` exposing SQLite's own update, commit and rollback hooks. |
-| `engine/include/moriarty/engine/database.h`, `engine/src/database.cpp` | Named database scopes, configuration-driven settings, the per-scope database execution boundary with submitter-attributed completion observation, transactional schema initialization and versioning, optional committed-change tracking through SQLite's hooks, the readiness store and the `database` subsystem state machine. |
+| `engine/include/moriarty/engine/sqlite.h`, `engine/src/sqlite.cpp` | The SQLite RAII boundary: connections, prepared statements, parameter binding, result consumption, transactions and error reporting over the system SQLite C library, plus `RowChange`, `ChangeHooks` and `Connection::isAutoCommit()`, exposing SQLite's own update, commit and rollback hooks together with SQLite's own transaction state. The commit hook reports attempted commitment, not successful commitment. |
+| `engine/include/moriarty/engine/database.h`, `engine/src/database.cpp` | Named database scopes, configuration-driven settings, the per-scope database execution boundary with submitter-attributed completion observation, transactional schema initialization and versioning, optional committed-change tracking whose publication happens at this execution boundary once successful transaction completion is established, rather than from SQLite's commit hook, the readiness store and the `database` subsystem state machine. |
 | `engine/include/moriarty/engine/change_notification.h`, `engine/src/change_notification.cpp` | The notification contract (`ChangeNotification`, `SubscriptionInterest`), the bounded `ChangeDispatcher` with consolidation, overflow reporting and refresh-required signalling, and the `notification` subsystem state machine (`notify::DISPATCH`). |
 | `engine/third_party/simpleson/` | Vendored Simpleson (`json.h`, `json.cpp`, `LICENSE.md`) plus `PROVENANCE.md` recording upstream revision, licence, remaining limitations and every local modification. `json.h` is unmodified. |
 | `engine/src/main.cpp` | Runs the synthetic demonstration; `--diagnostics-demo` runs the sustained diagnostics demonstration; `--configuration-demo` runs the configuration demonstration; `--database-demo` runs the database demonstration; `--notification-demo` runs the database change notification demonstration. |
@@ -238,7 +250,7 @@ Current state after Assignment 5:
 | `engine/tests/provider_configuration_test.cpp` | Focused provider configuration verification: nine checks. |
 | `engine/tests/configuration_loader_test.cpp` | Focused configuration lifecycle verification: five checks. Its progress counter is a verification fixture, not a capability. |
 | `engine/tests/database_test.cpp` | Focused database infrastructure verification: nineteen checks. Isolated scratch databases under the temporary directory; no production database is opened, migrated, modified or assumed. |
-| `engine/tests/change_notification_test.cpp` | Focused database change notification verification: eighteen checks. Isolated scratch databases under the temporary directory; the process-restart check starts a genuinely new process. No production database is opened, migrated, modified or assumed. |
+| `engine/tests/change_notification_test.cpp` | Focused database change notification verification: twenty-two checks, including the four Assignment 5.1 publication-timing regression checks. Isolated scratch databases under the temporary directory; the process-restart check starts a genuinely new process. No production database is opened, migrated, modified or assumed. |
 | `engine/tests/fixtures/` | Sanitized configuration fixtures: `engine.json`, `providers.json`, `providers-array.json`, `providers-invalid.json`, `engine-invalid-types.json`, `malformed.json`. |
 | `engine/protocol/` | **Not yet created.** Reserved for native protocol specifications: the logical message contract, framing, correlation, discovery and stream semantics. These belong here, inside the engine subproject. |
 
@@ -259,6 +271,11 @@ the per-scope database execution boundary and the database subsystem
 state machine, and Assignment 5 added the database change notification
 contract, SQLite change and transaction hook integration, the bounded
 notification dispatcher and the notification subsystem state machine.
+
+Assignment 5.1 corrected the committed-change publication timing: SQLite's commit
+hook is not a post-commit hook, so publication moved out of the hook to the
+database execution boundary. Nothing new was added to the engine's scope; the
+correction changed where publication happens and what the hooks are relied on for.
 
 There is intentionally still no TCP transport, universal invocation protocol,
 TypeScript capability bridge, inference communication, NOW/WAS processing,

@@ -20,10 +20,12 @@
 //    transient notification being delivered: a subsystem remains capable of
 //    discovering relevant outstanding information through ordinary database
 //    examination during initialization, reinitialization and recovery.
-//  - Publication happens only after a transaction commits successfully. Rolled
-//    back and failed commits produce no committed-change notification. See
-//    engine/src/change_notification.cpp and the sqlite boundary for why SQLite's
-//    own hooks provide this guarantee without reproducing transaction tracking.
+//  - Publication happens only after successful transaction completion has been
+//    established. Rolled back and failed commits produce no committed-change
+//    notification. SQLite's commit hook is not a post-commit hook, so it is not
+//    used for publication; the database execution boundary establishes completion
+//    instead. See engine/src/database.cpp and engine/include/moriarty/engine/
+//    sqlite.h for the exact conditions and for SQLite's own hook timing.
 //  - Notification production never waits for a receiving subsystem, and
 //    notification handling never obstructs the common state machine processor,
 //    unrelated database scopes, transaction completion or other consumers.

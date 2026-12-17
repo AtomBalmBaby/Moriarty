@@ -376,12 +376,17 @@ void DatabaseScope::installChangeHooks()
 
     hooks.setCommitHandler([this]
     {
-        // SQLite invokes this only when a commit succeeds: not for a rollback,
-        // and not for a failed commit. This is the point at which staged changes
-        // become eligible for notification, so persisting precedes notifying and
-        // publication cannot expose partially committed information.
+        // This is an indication that a commit was ATTEMPTED, not proof that it
+        // succeeded. SQLite documents that a commit hook callback returning a
+        // non-zero value converts the commit into a rollback, and that after it
+        // returns zero the COMMIT operation is still allowed to continue.
+        // Empirically, the committed row is not yet visible to another connection
+        // when this hook runs. So nothing is published here: publication happens
+        // only after this execution boundary has established successful
+        // transaction completion. The indication is used as one of the conditions
+        // for that publication, which also rules out an automatic rollback.
         std::lock_guard<std::mutex> lock(mutex_);
-        publishStagedChanges();
+        commitAttempted_ = true;
     });
 
     hooks.setRollbackHandler([this]
@@ -433,7 +438,8 @@ void DatabaseScope::stageChange(const sqlite::RowChange& change)
 
 void DatabaseScope::publishStagedChanges()
 {
-    // Called with the scope mutex held, from SQLite's commit hook only.
+    // Called with the scope mutex held, once this execution boundary has
+    // established that the transaction completed successfully.
     if (changeNotifications_ == nullptr)
         return;
 
@@ -468,10 +474,18 @@ void DatabaseScope::publishStagedChanges()
 void DatabaseScope::discardStagedChanges()
 {
     // Called with the scope mutex held, from SQLite's rollback hook only.
+    //
+    // A ROLLBACK, and a rollback that results from an abandoned transaction,
+    // discard the staged indications. Note that SQLite does not invoke the
+    // rollback hook for a ROLLBACK TO a savepoint, so a savepoint rollback is
+    // not distinguishable here. Any indication that survives such a rollback is
+    // only a hint and is never authoritative: consumers re-examine the database,
+    // so a stale hint cannot cause incorrect work.
     discardedChangeCount_ += stagedChanges_.size();
     stagedChanges_.clear();
     overflowCategories_.clear();
 }
+
 void DatabaseScope::runWorker()
 {
     for (;;)
@@ -488,6 +502,10 @@ void DatabaseScope::runWorker()
             task = queue_.front();
             queue_.pop_front();
             running_ = true;
+
+            // A commit indication belongs to one operation, so it is cleared
+            // whenever a new operation begins.
+            commitAttempted_ = false;
         }
 
         OperationResult result;
@@ -501,11 +519,30 @@ void DatabaseScope::runWorker()
             result.message = std::string("operation raised: ") + exception.what();
         }
 
-        // Committed-change tracking begins once this scope's connection is open.
-        // Installation is idempotent and happens on this scope's own worker thread,
-        // so it never obstructs the common processing context or any other scope.
         if (changeNotifications_ != nullptr && !hooksInstalled_ && connection_.isOpen())
             installChangeHooks();
+
+        // Publication happens here, after this execution boundary has established
+        // successful transaction completion — never from SQLite's commit hook.
+        //
+        // The conditions are exactly what the boundary can establish:
+        //  - the operation reported success;
+        //  - a commit was attempted during this operation, which rules out an
+        //    abandoned transaction and an automatic rollback after a statement
+        //    error, neither of which produces a commit indication;
+        //  - the connection is no longer inside a transaction, which SQLite
+        //    reports through its own autocommit state and which becomes true only
+        //    when a COMMIT or a ROLLBACK has actually completed.
+        //
+        // Publication is retained before the completion record, so observing a
+        // completion implies the indications are already available. This ordering
+        // is what the regression verification relies on.
+        if (changeNotifications_ != nullptr && result.succeeded && commitAttempted_ &&
+            connection_.isAutoCommit())
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            publishStagedChanges();
+        }
 
         retainCompleted(CompletedOperation
         {

@@ -233,10 +233,19 @@ public:
 
     // Committed-change tracking for this scope.
     //
-    // Publication happens only after a successful commit, on this scope's own
-    // worker thread, through SQLite's own hooks; no second connection manager and
-    // no reproduced transaction bookkeeping. These observations are diagnostic
-    // accounting only and never carry database record contents.
+    // SQLite's own hooks collect change indications and report commit attempts.
+    // Publication does NOT happen from SQLite's commit hook: that hook runs before
+    // commit completion is guaranteed, so publishing from it could make an
+    // indication visible before the corresponding information is committed. It is
+    // therefore treated as an indication of an attempted commitment only.
+    //
+    // Publication happens after this execution boundary has established successful
+    // transaction completion, on this scope's own worker thread: the operation
+    // reported success, a commit was attempted, and the connection is no longer
+    // inside a transaction. No second connection manager is introduced and no
+    // SQLite transaction tracking is reproduced; SQLite's own autocommit state is
+    // queried instead. These observations are diagnostic accounting only and never
+    // carry database record contents.
     notifications::ChangeDispatcher* changeDispatcher() const;
     const std::string& hookFailure() const;
     bool hooksInstalled() const;
@@ -306,6 +315,10 @@ private:
     notifications::ChangeDispatcher* changeNotifications_ = nullptr;
     bool hooksInstalled_ = false;
     std::string hookFailure_;
+
+    // Set when SQLite reports a commit attempt during the current operation.
+    // An indication of attempted commitment, not proof of successful commitment.
+    bool commitAttempted_ = false;
 
     std::vector<StagedChange> stagedChanges_;
     std::set<std::string> overflowCategories_;

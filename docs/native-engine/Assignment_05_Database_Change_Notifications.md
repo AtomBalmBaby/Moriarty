@@ -88,20 +88,25 @@ The behaviour was established empirically against the system SQLite library
 
 | Situation | update hook | commit hook | rollback hook |
 |---|---|---|---|
-| autocommit DML | fires per row | **fires after the commit** | — |
-| explicit transaction → COMMIT | fires per row *during* the transaction | fires once at commit | — |
+| autocommit DML | fires per row | fires when the commit is **attempted** | — |
+| explicit transaction → COMMIT | fires per row *during* the transaction | fires when the commit is **attempted**, before completion is guaranteed | — |
 | explicit transaction → ROLLBACK | fires during the transaction | **not** fired | fires |
 | abandoned transaction → close | fires during the transaction | not fired | fires on close |
 | **failed COMMIT** (`SQLITE_BUSY`) | fires during the transaction | **not fired** | fires on later ROLLBACK |
-| DDL | no row hook | fires (nothing staged) | — |
+| DDL | no row hook | fires when the commit is attempted (nothing staged) | — |
+| **`ROLLBACK TO <savepoint>`** | fires for changes made before the savepoint | not fired | **not fired** |
+| **statement-level error** (NOT NULL violation, code 19) | no row hook | not fired | not fired; the transaction remains open |
 
-Two consequences drove the design:
+Three consequences drove the design. The third was established during Assignment
+5.1 and corrected the implementation; see §3.5:
 
 1. A row-change indication does **not** establish that its transaction committed,
    so the update hook can only *stage* a change.
-2. The commit hook fires only on a successful commit and never on a rollback or a
-   failed commit, so it is the correct point at which staged changes become
-   eligible for notification.
+2. The commit hook fires neither on a rollback nor on a failed commit, so those
+   two cases are ruled out by the absence of a commit indication.
+3. The commit hook does **not** establish that a commit *succeeded*. It fires when
+   a commit is attempted, before completion is guaranteed, so it cannot be the
+   publication point.
 
 ### 3.2 The integration
 
@@ -111,8 +116,11 @@ Two consequences drove the design:
   reading of it, the attached database name, the table name and the row identity.
   It carries no record contents.
 - `ChangeHooks` — registration and installation of the three hooks on one
-  connection. The installed C callback always returns zero, so publication can
-  never convert a commit into a rollback.
+  connection. The installed C callback always returns zero, so it can never
+  convert a commit into a rollback.
+- `Connection::isAutoCommit()` — SQLite's own `sqlite3_get_autocommit` state,
+  which establishes whether an open transaction remains on the connection. It is
+  not reproduced transaction tracking, and it is not a durability guarantee.
 
 `SqliteRowId` is declared in the header so the header never includes `sqlite3.h`;
 the C library types stay inside `engine/src/sqlite.cpp`.
@@ -124,8 +132,12 @@ the C library types stay inside `engine/src/sqlite.cpp`.
 - hooks are installed on the scope's own connection, on the scope's own worker
   thread, once that connection is open;
 - the update handler stages the change;
-- the commit handler publishes the staged changes;
-- the rollback handler discards them.
+- the commit handler records only that a commit was attempted during the current
+  operation, and publishes nothing;
+- the rollback handler discards the staged indications;
+- publication happens in `DatabaseScope::runWorker`, after the operation completes
+  and after the execution boundary has established successful transaction
+  completion — never from SQLite's commit hook.
 
 No second connection manager is introduced. The scope's single owned connection
 and its single worker thread remain the execution and ownership boundaries
@@ -135,17 +147,31 @@ checkpointing on close.
 
 ### 3.3 Guarantees
 
-- **Persist before notifying.** Publication happens in the commit hook, which
-  SQLite invokes after the commit succeeded.
+- **Persist before notifying.** Nothing is published until the transaction has
+  actually completed. Publication happens on the scope's own worker thread after
+  the operation completes, and it is retained *before* the completion record, so
+  observing a completion implies the indications are already available. The
+  regression checks rely on that ordering.
+- **Publication requires exactly three conditions, each established by this
+  execution boundary.** The operation reported success; a commit was attempted
+  during this operation; and the connection is no longer inside a transaction,
+  which SQLite reports through its own autocommit state and which becomes true
+  only once a `COMMIT` or a `ROLLBACK` has actually completed. The second
+  condition rules out an abandoned transaction and an automatic rollback after a
+  statement error, neither of which produces a commit indication.
 - **Rolled-back changes produce no committed-change notification.** Verified.
 - **Failed commits produce no successful-change notification.** Verified with a
-  deterministically failed commit (`SQLITE_BUSY`).
+  deterministically failed commit (`SQLITE_BUSY`): no commit indication is
+  recorded for it, so nothing is published.
 - **Multiple changes within one transaction are handled coherently.** All changes
-  of one transaction are staged, and published together after the commit. Verified
-  with explicit synchronization: nothing is published while the transaction is
-  open, and all three changes become eligible together afterwards.
+  of one transaction are staged, and published together once the transaction
+  completes. Verified with explicit synchronization: nothing is published while
+  the transaction is open, and all three changes become eligible together
+  afterwards.
 - **Publication cannot expose partially committed information.** Nothing is
-  published before the commit; verified directly.
+  published before the transaction completes. Verified directly: an indication is
+  not observable before the committed information is observable to a separate
+  connection.
 - **Staging is bounded.** When a transaction exceeds
   `DatabaseScope::defaultStagedChangeCapacity`, the remaining changes cannot be
   enumerated individually, so the commit publishes one indication per affected
@@ -165,6 +191,68 @@ recovery. Direct external SQL mutation is therefore **not** assumed to be
 observable. This is the visibility mechanism chosen for the current deployment
 model, in which each scope owns exactly one connection used exclusively by that
 scope's worker.
+
+### 3.5 Commit notification timing — the Assignment 5.1 correction
+
+Assignment 5 originally published staged changes from SQLite's commit hook, on the
+stated basis that the hook fires only after a commit succeeds. That basis is
+wrong, and the correction moved publication out of the hook.
+
+Evidence from `/usr/include/sqlite3.h` (SQLite 3.51.2):
+
+- around lines 7010–7011: a commit-hook callback returning a non-zero value
+  "converts the commit into a rollback";
+- around lines 7030–7032: returning zero means the COMMIT operation "is allowed
+  to continue normally";
+- around lines 7018–7026: hooks are not reentrant and must not modify the
+  connection;
+- around lines 6830–6851 (`sqlite3_get_autocommit`): autocommit is disabled by
+  `BEGIN` and re-enabled by `COMMIT` or `ROLLBACK`; certain statement errors may
+  cause the transaction to be rolled back automatically, and this function is
+  the way to observe that outcome.
+
+Empirical confirmation with scratch probes outside the committed source: inside
+the commit hook the committed row was **not** visible to a second connection (0);
+after `COMMIT` returned it **was** (1). The hooks were therefore not usable as a
+post-commit signal.
+
+What the code now does:
+
+- the commit handler sets `commitAttempted_` and nothing else;
+- `commitAttempted_` is cleared whenever a new operation begins, so an indication
+  belongs to exactly one operation;
+- publication happens in `DatabaseScope::runWorker` after the operation completes,
+  gated on the three conditions listed in §3.3;
+- publication is retained before `retainCompleted`, so observing a completion
+  implies the indications are already available.
+
+Guarantees preserved by the correction: persist before notifying; rollback and
+failed-commit suppression; no second connection manager; no reproduced SQLite
+transaction tracking (SQLite's own autocommit state is queried instead); bounded
+buffering with overflow reported through `refreshRequired`; scope isolation;
+hints are never authoritative and never replace a query; consumers own their own
+relevance, state transitions and revalidation.
+
+### 3.6 Savepoint and statement-level rollback semantics
+
+Both were established empirically with scratch probes outside the committed
+source, and both are recorded honestly rather than worked around:
+
+- **`ROLLBACK TO <savepoint>` fires no hook.** SQLite does not invoke the rollback
+  hook for a savepoint rollback, so a staged indication for the discarded row
+  survives the commit and becomes a stale hint. It cannot cause incorrect work:
+  indications are never authoritative and every consumer re-examines the
+  database, so discovery finds exactly the records that are genuinely
+  outstanding. Verified by
+  `notification-savepoint-rollback-semantics`: the authoritative database holds
+  only the kept record, and revalidation performs exactly one settlement.
+- **A statement-level error fires no hook and leaves the transaction open.** A
+  NOT NULL violation (code 19) invokes neither hook, so nothing stale is staged.
+  Established by probe rather than by a committed check. It is the reason the
+  publication gate needs both the commit indication and the autocommit state:
+  such an operation reports failure and records no commit indication, and even
+  where a transaction does commit, SQLite's own autocommit state is what
+  establishes completion.
 
 ## 4. Notification infrastructure
 
@@ -425,15 +513,15 @@ cmake --build engine/build
 ctest --test-dir engine/build --output-on-failure
 ```
 
-**Actual result: 99 CTest entries, 99 passed, 0 failed, exit code 0, total time
-3.07 s.**
+**Actual result: 103 CTest entries, 103 passed, 0 failed, exit code 0, total time
+3.28 s.**
 
 The 81 pre-existing native tests are preserved unchanged in count and behavioural
 coverage: `engine_smoke`, twenty `state_machine_*`, twelve `diagnostics_*`, eight
 `json_*`, seven `configuration_*`, nine `provider_*`, five `loader_*` and nineteen
 `database_*`.
 
-The 18 new `notification_*` checks:
+The 22 `notification_*` checks:
 
 | Check | Coverage |
 |---|---|
@@ -455,6 +543,10 @@ The 18 new `notification_*` checks:
 | `notification-recovery-after-process-restart` | a genuine second process (`fork`/`exec`) discovers and settles previously committed outstanding information |
 | `notification-graceful-shutdown-cleanup` | shutdown drains rather than discards; closed dispatcher refuses registration; stopped scope refuses submission with a report |
 | `notification-diagnostic-visibility` | observable through the existing diagnostic snapshot with named states; counts observable; retirement leaves the snapshot |
+| `notification-publication-after-transaction-completion` | nothing is published while the transaction has committed but the operation has not completed; publication happens strictly after completion |
+| `notification-publication-after-autocommit-completion` | the same holds for autocommit DML, which commits with its own statement |
+| `notification-not-visible-before-committed-information` | no indication is observable while the information is uncommitted; it becomes observable only after the information is committed |
+| `notification-savepoint-rollback-semantics` | a savepoint rollback fires no hook, so the surviving indication is a hint only; the database holds one record and revalidation settles exactly it |
 
 Compiler warnings: the build uses `-Wall -Wextra -Wpedantic -Werror` plus
 `-Wimplicit-fallthrough=3` on GCC and Clang, and `/W4 /WX` on MSVC. The build
@@ -463,9 +555,11 @@ produced **no warnings** and exit code 0.
 Determinism: focused fixtures and explicit synchronization are used rather than
 fragile timing assumptions. The multi-change check holds its transaction open under
 an explicit release flag; the failed-commit check constructs `SQLITE_BUSY`
-deterministically with rollback journal mode and `busy_timeout = 0`. Generous
-bounded windows are used only where real threads are involved, and no check depends
-on a specific scheduler cadence.
+deterministically with rollback journal mode and `busy_timeout = 0`. The four
+Assignment 5.1 checks also hold their operations open under an explicit release
+flag, so publication timing is observed deterministically rather than by timing
+assumptions. Generous bounded windows are used only where real threads are
+involved, and no check depends on a specific scheduler cadence.
 
 Every test database lives in an isolated scratch directory under the temporary
 directory, one per process. No production database is opened, migrated, modified or
@@ -483,6 +577,10 @@ presentation infrastructure was not modified.
 - **Connection-local visibility.** A hook observes only changes made through its own
   connection. Direct external SQL mutation outside a scope boundary is not assumed
   observable; consumers discover it through database examination.
+- **Savepoint rollbacks are not distinguishable through the hooks.** A `ROLLBACK TO`
+  a savepoint fires no hook, so an indication for a discarded row can survive as a
+  stale hint. It cannot cause incorrect work, because indications are never
+  authoritative and consumers re-examine the database.
 - **Staged-change bound.** A transaction exceeding the staging bound publishes one
   identity-free indication per affected category rather than every record identity.
 - **No durable notification log.** Deliberately absent; database reconstruction is

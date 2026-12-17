@@ -155,24 +155,33 @@ struct RowChange
 
 // Registration of the three hooks SQLite provides on one connection.
 //
-// Why these three hooks are sufficient, and what each guarantees:
+// What each hook reports, stated accurately:
 //
-//  - The update hook fires for every row change, immediately, inside the
-//    transaction. It is used only to stage the change; it is not publication.
-//  - The commit hook fires only when a commit succeeds. SQLite does not invoke
-//    it for a rollback, and does not invoke it when a commit fails (a failing
-//    commit leaves the transaction open and reports the failure). This is the
-//    point at which staged changes become eligible for notification, so a
-//    rolled-back change and a failed commit produce no committed-change
-//    notification, and multiple changes within one transaction become eligible
-//    together after the commit.
+//  - The update hook fires for every row change, immediately, while the
+//    transaction may still be open. It is used only to stage the change; it is
+//    not publication, and a row change does not establish that the transaction
+//    committed.
+//  - The commit hook fires when a commit is ATTEMPTED. It is not a post-commit
+//    hook: SQLite documents that a callback returning a non-zero value converts
+//    the commit into a rollback, and that after it returns zero the COMMIT is
+//    still allowed to continue normally. Verified empirically: at hook time the
+//    committed row is not yet visible to another connection. The hook is also
+//    not invoked for a rollback, nor for a commit that fails. It therefore
+//    indicates an attempted commitment and must not be treated as proof of
+//    successful commitment.
 //  - The rollback hook fires when a transaction is rolled back, including when
-//    an abandoned transaction is rolled back by connection close. It is the
-//    point at which staged changes are discarded.
+//    an abandoned transaction is rolled back by connection close. It is the point
+//    at which staged changes are discarded. SQLite does not invoke it for a
+//    ROLLBACK TO a savepoint, so a savepoint rollback is not distinguishable
+//    through the hooks.
 //
-// Using these facilities means SQLite's own transaction tracking is not
-// reproduced: the engine does not count transactions, maintain its own commit
-// bookkeeping or infer commit success. It observes what SQLite reports.
+// Consequently publication must not happen from the commit hook. Successful
+// transaction completion is established by the execution boundary instead, using
+// SQLite's own autocommit state together with the reported operation outcome.
+// These facilities mean SQLite's own transaction tracking is still not reproduced:
+// the engine does not count transactions, maintain its own commit bookkeeping or
+// infer commit success. It observes what SQLite reports and asks SQLite for its
+// transaction state.
 //
 // Known limitation, stated honestly: a connection-local hook observes changes
 // made through that connection. It cannot observe writes made directly by
@@ -266,6 +275,20 @@ public:
 
     bool isOpen() const;
     const std::string& path() const;
+    // Whether this connection is in SQLite's autocommit mode, that is, whether no
+    // transaction is currently open on it.
+    //
+    // This is SQLite's own facility (sqlite3_get_autocommit), not reproduced
+    // transaction tracking. Autocommit mode is disabled by a BEGIN statement and
+    // re-enabled by a COMMIT or a ROLLBACK, so after a statement execution this
+    // establishes whether an open transaction remains. SQLite also documents that
+    // certain statement errors may cause the transaction to be rolled back
+    // automatically, and that this function is the way to observe that outcome.
+    //
+    // It reports the connection's current state only. It is not a durability
+    // guarantee and it says nothing about whether a commit succeeded.
+    bool isAutoCommit() const;
+
 
     // Apply journal mode, synchronous level, busy timeout and foreign keys.
     // The journal mode SQLite actually grants is verified against the request:

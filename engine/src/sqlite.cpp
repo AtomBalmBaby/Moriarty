@@ -284,6 +284,16 @@ bool Connection::isOpen() const
     return handle_ != nullptr;
 }
 
+// SQLite's own autocommit state. A closed connection is reported as being in
+// autocommit mode, because no transaction can be open on it.
+bool Connection::isAutoCommit() const
+{
+    if (handle_ == nullptr)
+        return true;
+
+    return sqlite3_get_autocommit(rawHandle(handle_)) != 0;
+}
+
 const std::string& Connection::path() const
 {
     return path_;

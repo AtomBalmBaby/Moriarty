@@ -315,7 +315,11 @@ set(CHANGE_NOTIFICATION_CHECKS
     notification-initialization-with-committed-information
     notification-recovery-after-process-restart
     notification-graceful-shutdown-cleanup
-    notification-diagnostic-visibility)
+    notification-diagnostic-visibility
+    notification-publication-after-transaction-completion
+    notification-publication-after-autocommit-completion
+    notification-not-visible-before-committed-information
+    notification-savepoint-rollback-semantics)
 
 foreach(check IN LISTS CHANGE_NOTIFICATION_CHECKS)
     add_test(NAME ${check} COMMAND engine_change_notification_test ${check})

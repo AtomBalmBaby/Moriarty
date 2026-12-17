@@ -2241,6 +2241,509 @@ void checkDiagnosticVisibility()
     cleanup(root);
 }
 
+// ---------------------------------------------------------------------------
+// Commit notification timing regression coverage (Assignment 5.1)
+//
+// SQLite's commit hook is not a post-commit hook. These checks prove that an
+// indication cannot become visible to a consumer before the corresponding
+// committed information is available, using explicit synchronization rather than
+// timing assumptions.
+// ---------------------------------------------------------------------------
+
+// Count outstanding rows through a separate connection, so availability is
+// observed from outside the publishing scope. Returns false when the observation
+// could not be made.
+bool countRowsOnSeparateConnection(const std::string& path, std::int64_t& count)
+{
+    Connection observer;
+    ErrorInfo error;
+
+    if (!observer.open(path, error))
+        return false;
+
+    Statement statement;
+
+    if (!observer.prepare("SELECT COUNT(*) FROM notification_test_items WHERE settled = 0",
+                         statement, error))
+    {
+        observer.close();
+        return false;
+    }
+
+    if (!statement.step(error))
+    {
+        observer.close();
+        return false;
+    }
+
+    count = statement.columnInteger(0);
+    observer.close();
+    return true;
+}
+
+void checkPublicationAfterTransactionCompletion()
+{
+    const std::string root = scratchRoot("publication-after-transaction-completion");
+    ChangeDispatcher dispatcher;
+    ConnectionSettings settings;
+
+    auto scope = establishScope(root, "engine", settings, &dispatcher);
+
+    if (scope == nullptr)
+    {
+        require(false, "scope established");
+        cleanup(root);
+        return;
+    }
+
+    // Explicit synchronization: the transaction commits, but the operation does
+    // not complete until this check releases it. Publication must not happen at
+    // the commit; it happens when the execution boundary completes.
+    std::atomic<bool> release{ false };
+    std::uint64_t handleId = 0;
+    SubmissionFailure failure;
+
+    const bool submitted = scope->submit(
+        [&release](Connection& connection, OperationResult& result)
+        {
+            ErrorInfo error;
+            Transaction transaction(connection);
+            Statement statement;
+
+            if (!transaction.beginImmediate(error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                return;
+            }
+
+            if (!connection.prepare(
+                    "INSERT INTO notification_test_items (label, settled) VALUES (?, 0)",
+                    statement, error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                transaction.rollback(error);
+                return;
+            }
+
+            statement.bindText(1, "timing-item");
+
+            if (!statement.run(error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                transaction.rollback(error);
+                return;
+            }
+
+            if (!transaction.commit(error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                return;
+            }
+
+            // The commit has completed, but the operation has not. Publishing from
+            // SQLite's commit hook would already have happened here.
+            for (int attempt = 0; attempt < 2000 && !release.load(); ++attempt)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        },
+        handleId, failure, "producer");
+
+    require(submitted, "the timing operation was submitted");
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    require(dispatcher.publishedCount() == 0,
+            "no indication is published while the operation has not completed");
+    require(scope->publishedChangeCount() == 0,
+            "the scope has published nothing while the operation has not completed");
+
+    // The committed information is already available to another connection at this
+    // point, so the boundary publishes strictly after completion, never before it.
+    std::int64_t visible = -1;
+    require(countRowsOnSeparateConnection(databasePath(root, "engine"), visible) &&
+            visible == 1,
+            "the committed information is already available to another connection");
+
+    release.store(true);
+
+    CompletedOperation record;
+    require(observeCompletion(*scope, handleId, "producer", record) &&
+                record.status == OperationStatus::Succeeded,
+            "the operation completed successfully");
+
+    require(scope->publishedChangeCount() == 1,
+            "the indication became eligible only after successful completion");
+    require(dispatcher.publishedCount() == 1, "the dispatcher received the indication");
+
+    std::string message;
+    SubscriptionInterest interest;
+    interest.scopeName = "engine";
+
+    const SubscriptionId subscription = dispatcher.subscribe("consumer", interest, 64, message);
+    dispatcher.drainBounded();
+
+    std::vector<ChangeNotification> received;
+    require(dispatcher.takeNotifications(subscription, received, 16) && received.size() == 1,
+            "the consumer observes the indication after completion");
+    require(received.front().recordId > 0, "the affected record identity is reported");
+
+    scope->shutdown();
+    cleanup(root);
+}
+
+void checkPublicationAfterAutocommitCompletion()
+{
+    const std::string root = scratchRoot("publication-after-autocommit-completion");
+    ChangeDispatcher dispatcher;
+    ConnectionSettings settings;
+
+    auto scope = establishScope(root, "engine", settings, &dispatcher);
+
+    if (scope == nullptr)
+    {
+        require(false, "scope established");
+        cleanup(root);
+        return;
+    }
+
+    // An autocommit operation commits with its statement, but the operation itself
+    // does not complete until released. Coverage must hold for autocommit as well
+    // as for explicit transactions.
+    std::atomic<bool> release{ false };
+    std::uint64_t handleId = 0;
+    SubmissionFailure failure;
+
+    const bool submitted = scope->submit(
+        [&release](Connection& connection, OperationResult& result)
+        {
+            ErrorInfo error;
+            Statement statement;
+
+            if (!connection.prepare(
+                    "INSERT INTO notification_test_items (label, settled) VALUES (?, 0)",
+                    statement, error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                return;
+            }
+
+            statement.bindText(1, "autocommit-item");
+
+            if (!statement.run(error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                return;
+            }
+
+            for (int attempt = 0; attempt < 2000 && !release.load(); ++attempt)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        },
+        handleId, failure, "producer");
+
+    require(submitted, "the autocommit operation was submitted");
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    require(dispatcher.publishedCount() == 0,
+            "no indication is published while an autocommit operation has not completed");
+    require(scope->publishedChangeCount() == 0,
+            "the scope has published nothing while an autocommit operation has not completed");
+
+    std::int64_t visible = -1;
+    require(countRowsOnSeparateConnection(databasePath(root, "engine"), visible) &&
+            visible == 1,
+            "the autocommitted information is already available to another connection");
+
+    release.store(true);
+
+    CompletedOperation record;
+    require(observeCompletion(*scope, handleId, "producer", record) &&
+                record.status == OperationStatus::Succeeded,
+            "the autocommit operation completed successfully");
+
+    require(scope->publishedChangeCount() == 1,
+            "autocommit changes become eligible only after completion");
+    require(dispatcher.publishedCount() == 1, "the dispatcher received the autocommit indication");
+
+    scope->shutdown();
+    cleanup(root);
+}
+
+void checkNotVisibleBeforeCommittedInformation()
+{
+    const std::string root = scratchRoot("not-visible-before-committed-information");
+    ChangeDispatcher dispatcher;
+    ConnectionSettings settings;
+
+    auto scope = establishScope(root, "engine", settings, &dispatcher);
+
+    if (scope == nullptr)
+    {
+        require(false, "scope established");
+        cleanup(root);
+        return;
+    }
+
+    std::string message;
+    SubscriptionInterest interest;
+    interest.scopeName = "engine";
+
+    const SubscriptionId subscription = dispatcher.subscribe("consumer", interest, 64, message);
+
+    // The transaction stays open until released, so the whole ordering can be
+    // observed deterministically: uncommitted, then committed but incomplete,
+    // then complete.
+    std::atomic<bool> release{ false };
+    std::uint64_t handleId = 0;
+    SubmissionFailure failure;
+
+    const bool submitted = scope->submit(
+        [&release](Connection& connection, OperationResult& result)
+        {
+            ErrorInfo error;
+            Transaction transaction(connection);
+            Statement statement;
+
+            if (!transaction.beginImmediate(error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                return;
+            }
+
+            if (!connection.prepare(
+                    "INSERT INTO notification_test_items (label, settled) VALUES (?, 0)",
+                    statement, error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                transaction.rollback(error);
+                return;
+            }
+
+            statement.bindText(1, "ordering-item");
+
+            if (!statement.run(error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                transaction.rollback(error);
+                return;
+            }
+
+            // Hold the transaction open before committing.
+            for (int attempt = 0; attempt < 2000 && !release.load(); ++attempt)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+            if (!transaction.commit(error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+            }
+        },
+        handleId, failure, "producer");
+
+    require(submitted, "the ordering operation was submitted");
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    std::int64_t visibleWhileOpen = -1;
+    require(countRowsOnSeparateConnection(databasePath(root, "engine"), visibleWhileOpen) &&
+            visibleWhileOpen == 0,
+            "uncommitted information is not available to another connection");
+
+    std::vector<ChangeNotification> receivedWhileOpen;
+    require(!dispatcher.takeNotifications(subscription, receivedWhileOpen, 16),
+            "no indication is observable while the information is uncommitted");
+
+    release.store(true);
+
+    CompletedOperation record;
+    require(observeCompletion(*scope, handleId, "producer", record) &&
+                record.status == OperationStatus::Succeeded,
+            "the transaction committed and the operation completed");
+
+    std::int64_t visibleAfterCommit = -1;
+    require(countRowsOnSeparateConnection(databasePath(root, "engine"), visibleAfterCommit) &&
+            visibleAfterCommit == 1,
+            "the committed information is available to another connection");
+
+    dispatcher.drainBounded();
+
+    std::vector<ChangeNotification> receivedAfterCommit;
+    require(dispatcher.takeNotifications(subscription, receivedAfterCommit, 16) &&
+                receivedAfterCommit.size() == 1,
+            "the indication becomes observable only after the information is committed");
+
+    scope->shutdown();
+    cleanup(root);
+}
+
+void checkSavepointRollbackSemantics()
+{
+    const std::string root = scratchRoot("savepoint-rollback-semantics");
+    ChangeDispatcher dispatcher;
+    ConnectionSettings settings;
+
+    auto scope = establishScope(root, "engine", settings, &dispatcher);
+
+    if (scope == nullptr)
+    {
+        require(false, "scope established");
+        cleanup(root);
+        return;
+    }
+
+    // SQLite does not invoke the rollback hook for ROLLBACK TO a savepoint, so a
+    // staged indication for the discarded row survives the commit. That is recorded
+    // honestly: the indication is only a hint, never an authoritative record, and a
+    // consumer re-examines the database, so it cannot cause incorrect work.
+    std::uint64_t handleId = 0;
+    SubmissionFailure failure;
+
+    const bool submitted = scope->submit(
+        [](Connection& connection, OperationResult& result)
+        {
+            ErrorInfo error;
+            Transaction transaction(connection);
+            Statement statement;
+
+            if (!transaction.beginImmediate(error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                return;
+            }
+
+            if (!connection.prepare(
+                    "INSERT INTO notification_test_items (label, settled) VALUES (?, 0)",
+                    statement, error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                transaction.rollback(error);
+                return;
+            }
+
+            statement.bindText(1, "kept-item");
+
+            if (!statement.run(error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                transaction.rollback(error);
+                return;
+            }
+
+            if (!connection.execute("SAVEPOINT inner", error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                transaction.rollback(error);
+                return;
+            }
+
+            statement.reset();
+
+            if (!connection.prepare(
+                    "INSERT INTO notification_test_items (label, settled) VALUES (?, 0)",
+                    statement, error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                transaction.rollback(error);
+                return;
+            }
+
+            statement.bindText(1, "discarded-item");
+
+            if (!statement.run(error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                transaction.rollback(error);
+                return;
+            }
+
+            if (!connection.execute("ROLLBACK TO inner", error) ||
+                !connection.execute("RELEASE inner", error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                transaction.rollback(error);
+                return;
+            }
+
+            if (!transaction.commit(error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+            }
+        },
+        handleId, failure, "producer");
+
+    require(submitted, "the savepoint operation was submitted");
+
+    CompletedOperation record;
+    require(observeCompletion(*scope, handleId, "producer", record) &&
+                record.status == OperationStatus::Succeeded,
+            "the savepoint transaction committed");
+
+    std::int64_t outstanding = -1;
+    require(countOutstanding(*scope, outstanding) && outstanding == 1,
+            "the authoritative database holds only the kept record");
+
+    // The surviving indication is a hint. Discovery through the database finds
+    // exactly one outstanding record, and settling it is the only work performed.
+    std::string message;
+    SubscriptionInterest interest;
+    interest.scopeName = "engine";
+
+    const SubscriptionId subscription = dispatcher.subscribe("consumer", interest, 64, message);
+
+    std::vector<ChangeNotification> received;
+    dispatcher.drainBounded();
+    dispatcher.takeNotifications(subscription, received, 16);
+
+    std::size_t indications = received.size();
+    require(indications >= 1, "a surviving indication is published as a hint only");
+
+    // Revalidation against the authoritative database is what decides the work.
+    std::int64_t changes = 0;
+    require(settleRecord(*scope, 1, changes) && changes == 1,
+            "the one genuinely outstanding record is settled after revalidation");
+
+    std::int64_t remaining = -1;
+    require(countOutstanding(*scope, remaining) && remaining == 0,
+            "no outstanding work remains");
+
+    scope->shutdown();
+    cleanup(root);
+}
+
 }
 
 
@@ -2312,6 +2815,14 @@ int main(int argc, char** argv)
         checks::checkGracefulShutdownAndCleanup();
     else if (check == "notification-diagnostic-visibility")
         checks::checkDiagnosticVisibility();
+    else if (check == "notification-publication-after-transaction-completion")
+        checks::checkPublicationAfterTransactionCompletion();
+    else if (check == "notification-publication-after-autocommit-completion")
+        checks::checkPublicationAfterAutocommitCompletion();
+    else if (check == "notification-not-visible-before-committed-information")
+        checks::checkNotVisibleBeforeCommittedInformation();
+    else if (check == "notification-savepoint-rollback-semantics")
+        checks::checkSavepointRollbackSemantics();
     else
     {
         std::cout << "unknown check: " << check << '\n';
