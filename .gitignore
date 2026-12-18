@@ -2,6 +2,7 @@ out
 dist
 node_modules
 .vscode-test/
+.test-build/
 /test-results/
 *.vsix
 *.vsix.sha256

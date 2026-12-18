@@ -93,6 +93,7 @@
 #include "database_demo.h"
 #include "notification_demo.h"
 #include "tcp_demo.h"
+#include "protocol_demo.h"
 
 namespace
 {
@@ -456,6 +457,8 @@ int main(int argc, char** argv)
     bool databaseDemo = false;
     bool notificationDemo = false;
     bool transportDemo = false;
+    bool protocolDemo = false;
+    std::int32_t protocolPort = 0;
     std::string transportPeer;
     std::int32_t transportPort = 0;
     long long durationMs = 0;
@@ -478,6 +481,10 @@ int main(int argc, char** argv)
             notificationDemo = true;
         else if (argument == "--transport-demo")
             transportDemo = true;
+        else if (argument == "--protocol-demo")
+            protocolDemo = true;
+        else if (argument.starts_with("--protocol-port="))
+            protocolPort = static_cast<std::int32_t>(std::strtol(argument.c_str() + 16, nullptr, 10));
         else if (argument.starts_with("--transport-peer="))
             transportPeer = argument.substr(17);
         else if (argument.starts_with("--transport-port="))
@@ -512,6 +519,14 @@ int main(int argc, char** argv)
 
     if (!transportPeer.empty())
         return moriarty::engine::runTransportPeerMode(transportPeer, 1024);
+
+    if (protocolDemo)
+    {
+        moriarty::engine::protocol::ProtocolDemonstrationPaths protocolPaths;
+        protocolPaths.port = protocolPort;
+        protocolPaths.durationMs = durationMs;
+        return moriarty::engine::protocol::runProtocolDemonstration(protocolPaths);
+    }
 
     if (transportDemo)
     {

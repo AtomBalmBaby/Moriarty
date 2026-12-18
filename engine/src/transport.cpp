@@ -13,6 +13,8 @@
 
 #include <arpa/inet.h>
 #include <future>
+#include <memory>
+#include <thread>
 #include <netdb.h>
 #include <poll.h>
 #include <netinet/tcp.h>
@@ -183,6 +185,27 @@ bool resolveEndpoint(std::string_view host, std::int32_t port,
 
     return true;
 }
+// ---------------------------------------------------------------------------
+// Bounded accounting of outstanding address-resolution workers.
+// ---------------------------------------------------------------------------
+//
+// A detached worker cannot be cancelled, so an abandoned attempt still runs to
+// completion. The count is what bounds them: submission beyond the bound is reported
+// explicitly rather than accommodated, and every worker releases its slot when it
+// settles, whether or not its consumer is still reading. An abandoned attempt therefore
+// releases its slot too, so repeated submit-and-abandon cycles cannot accumulate.
+// This is accounting, not a scheduler: it arbitrates no resource and never blocks.
+
+constexpr std::size_t maximumResolutionWorkers = 64;
+
+std::mutex resolutionMutex;
+std::size_t inFlightResolutions = 0;
+
+std::size_t outstandingResolutionCount()
+{
+    std::lock_guard<std::mutex> lock(resolutionMutex);
+    return inFlightResolutions;
+}
 
 std::future<ResolutionResult> resolveEndpointAsync(std::string_view host, std::int32_t port)
 {
@@ -190,12 +213,64 @@ std::future<ResolutionResult> resolveEndpointAsync(std::string_view host, std::i
     // backing storage may not outlive the call.
     const std::string hostText(host);
 
-    return std::async(std::launch::async, [hostText, port]()
+    // The resolution is arranged on its own execution context and settles a promise,
+    // not a std::async task. A std::async future blocks in its destructor until its task
+    // finishes, so any context that drops such a future joins the resolution. A submitting
+    // state machine is retired on the common processing context, and shutdown,
+    // retirement, an establishment timeout and reinitialization can all discard an
+    // outstanding future, which would make the common processing context block while
+    // waiting for address resolution.
+
+    // A promise's future carries no such obligation: dropping it releases nothing, blocks
+    // nowhere and leaves the worker free to settle into a promise the shared reference
+    // keeps alive.
+    const auto settlement = std::make_shared<std::promise<ResolutionResult>>();
+    std::future<ResolutionResult> future = settlement->get_future();
+
+    // The explicit resource boundary. Beyond the bound the submission is refused and
+    // reported, and the refusal is delivered as an ordinary settled result so no consumer
+    // has to distinguish it from a resolution that failed.
+    {
+        std::lock_guard<std::mutex> lock(resolutionMutex);
+
+        if (inFlightResolutions >= maximumResolutionWorkers)
+        {
+            ResolutionResult refused;
+            refused.error.code = EAGAIN;
+            refused.error.message = "the outstanding address-resolution bound of " +
+                                    std::to_string(maximumResolutionWorkers) + " is exhausted";
+
+            settlement->set_value(std::move(refused));
+            return future;
+        }
+
+        ++inFlightResolutions;
+    }
+
+    std::thread([settlement, hostText, port]()
     {
         ResolutionResult result;
         resolveEndpoint(hostText, port, result.endpoints, result.error);
-        return result;
-    });
+
+        try
+        {
+            settlement->set_value(std::move(result));
+        }
+        catch (const std::future_error&)
+        {
+            // The promise was released before the resolution settled. Nothing is
+            // waiting on it, so the settlement is dropped without blocking.
+        }
+
+        // The accounting slot is released here, so an abandoned attempt releases it as
+        // well. Nothing waits for this release and no context is obstructed.
+        std::lock_guard<std::mutex> lock(resolutionMutex);
+
+        if (inFlightResolutions > 0)
+            --inFlightResolutions;
+    }).detach();
+
+    return future;
 }
 
 Socket::Socket(int descriptor) noexcept

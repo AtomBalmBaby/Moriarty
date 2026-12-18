@@ -417,9 +417,20 @@ void ConnectionDirectory::retire(ConnectionId id)
     if (found == entries_.end() || !found->second.live)
         return;
 
-    found->second.live = false;
+    // The retired entry is erased rather than merely marked dead. Retaining every
+    // retired connection record would grow the directory without bound across the
+    // many connect and disconnect cycles of a long-running engine, and each retained
+    // entry holds two endpoint strings, a status copy and an owning reference.
+
+    // Identity uniqueness is unaffected. Identities are allocated monotonically and
+    // never reused, and isLive() reports false both for a retired identity and for a
+    // never-adopted one, so a stale reference still cannot address a subsequently
+    // created connection. Observable accounting is preserved through adoptedCount_
+    // and retiredCount_, so erasure loses no reported fact.
+    entries_.erase(found);
     ++retiredCount_;
 }
+
 
 bool ConnectionDirectory::isLive(ConnectionId id) const
 {
@@ -483,6 +494,12 @@ std::size_t ConnectionDirectory::retiredCount() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
     return retiredCount_;
+}
+
+std::size_t ConnectionDirectory::retainedRecordCount() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return entries_.size();
 }
 
 // ---------------------------------------------------------------------------
@@ -999,14 +1016,25 @@ void TcpConnection::publishObservationLocked() const
 // The listening endpoint
 // ---------------------------------------------------------------------------
 
+ConnectionFactory defaultConnectionFactory()
+{
+    return [](ConnectionId id, Socket socket, Endpoint local, Endpoint remote,
+              const std::shared_ptr<ConnectionDirectory>& directory,
+              const TcpTransportSettings& settings) -> std::shared_ptr<TcpConnection>
+    {
+        return std::make_shared<AcceptedConnection>(id, std::move(socket), local, remote, directory, settings);
+    };
+}
+
 TcpListener::TcpListener(TcpTransportSettings settings, StateMachineList& machines,
-                          const std::shared_ptr<ConnectionDirectory>& directory,
-                          ListenerReadinessStore& readiness)
+                        const std::shared_ptr<ConnectionDirectory>& directory,
+                        ListenerReadinessStore& readiness, ConnectionFactory factory)
     : StateMachine(listen::RESOLVE),
       settings_(std::move(settings)),
       machines_(machines),
       directory_(directory),
-      readiness_(readiness)
+      readiness_(readiness),
+      factory_(factory ? std::move(factory) : defaultConnectionFactory())
 {
 }
 
@@ -1231,10 +1259,14 @@ void TcpListener::execute()
                 // The admitted instance is attached to the directory as a weak
                 // reference, so a consumer can acquire it while it is live and a
                 // stale identity can never address a subsequently created connection.
-                const std::shared_ptr<AcceptedConnection> connectionHandle =
-                    machines_.create<AcceptedConnection>(id, std::move(acceptedSocket), local,
-                                                          remote, directory_, settings_);
-                directory_->attach(id, connectionHandle);
+                const std::shared_ptr<TcpConnection> connection = factory_(id, std::move(acceptedSocket), local,
+                                                        remote, directory_, settings_);
+
+                // The instance is admitted through the existing registered-instance
+                // collection, so it receives ordinary execution opportunities.
+                machines_.admit(connection);
+
+                directory_->attach(id, connection);
 
                 ++acceptedCount_;
                 ++admitted;

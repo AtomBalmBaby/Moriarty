@@ -144,9 +144,40 @@ process communicating over real TCP.
 It uses real TCP sockets on loopback with isolated ports and never simulates the
 transport with in-memory queues. It exposes no functional invocation, no filesystem
 access, no inference operation and no database mutation, and implements no application
-protocol. It never modifies the operator's firewall, production configuration or
+It never modifies the operator's firewall, production configuration or
 existing network services. It exits with status 0 when every demonstrated behaviour
 was observed, and 1 otherwise.
+
+The Assignment 7 universal communication protocol demonstration:
+
+```text
+engine/build/moriarty-engine --protocol-demo
+engine/build/moriarty-engine --protocol-demo --protocol-port=1701
+engine/build/moriarty-engine --protocol-demo --protocol-port=1701 --demo-duration-ms=60000
+```
+
+It binds a listening endpoint, admits protocol sessions, serves the labelled demonstration
+capability and publishes live native state machine diagnostics to subscribed participants
+through the protocol. Diagnostic records reach subscribers over TCP, not through standard
+output, so the extension's TCP mode does not depend on stdout as a hidden fallback.
+
+`--protocol-port=` names the listening port; port 0 (the default) requests an
+operating-system-assigned ephemeral port, and `1701` is Moriarty's documented default
+listening port on deliberate configuration. `--demo-duration-ms=` stops gracefully after
+that many milliseconds; `SIGINT` and `SIGTERM` also request graceful shutdown, and every
+admitted session is asked to settle so the registered collection empties rather than
+burning the settlement window.
+
+Disconnecting a participant does not terminate the engine, and the engine operates
+correctly while no participant is connected. The only exposed capability is the labelled
+`demo` namespace, which performs no filesystem, shell, database or inference work and
+discloses no credential. No production tool inventory is migrated. It never modifies the
+operator's firewall, production configuration or existing network services.
+
+The authoritative protocol specification is `engine/protocol/README.md`. The shared golden
+vectors under `engine/protocol/fixtures/golden-vectors.json` are regenerated with
+`node scripts/gen-protocol-golden-vectors.mjs` and inspected with
+`node scripts/inspect-protocol-golden-vectors.mjs`.
 
 ## Test
 
@@ -154,7 +185,20 @@ was observed, and 1 otherwise.
 ctest --test-dir engine/build --output-on-failure
 ```
 
-One hundred and twenty-eight CTest entries are registered:
+One hundred and forty-three CTest entries are registered:
+
+- the thirteen Assignment 7 `engine_protocol_test` checks, each with its own named entry
+  and its own real exit code, covering golden frame encoding against the stored shared
+  vectors, incremental framing across arbitrary byte boundaries and coalesced frames,
+  invalid and oversized frame lengths, unsupported versions and encodings, truncated
+  frame handling, cross-language identifier precision with Unicode and structured data
+  preservation, logical message validation, capability registration and discovery, local
+  invocation, session interoperability over real TCP, correlation and terminal settlement,
+  duplicate and unrecognized correlation handling, stream progression, cancellation
+  semantics, bounded storage and backpressure, connection loss with outstanding
+  requests, remote capability retirement, reconnection, independent state machine
+  progression and operation without connected clients. All use loopback networking on
+  isolated operating-system-assigned ports and never touch a production network service.
 
 - the twenty-five Assignment 6 `engine_transport_test` checks, each with its own
   named entry and its own real exit code, covering socket resource lifecycle, listener
@@ -168,6 +212,10 @@ One hundred and twenty-eight CTest entries are registered:
   operating-system process, operation without connected clients, configuration-driven
   settings and diagnostic visibility. All use loopback networking on isolated
   operating-system-assigned ports and never touch a production network service.
+
+  Two Assignment 6 corrective checks are included: retired identity bookkeeping is
+  released rather than retained indefinitely, and an abandoned address resolution does
+  not block the destroying context while the detached workers remain bounded.
 
 - the Assignment 1 `engine_smoke` executable test, which runs the engine binary
   the build actually produced and requires a successful exit code;

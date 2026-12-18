@@ -81,7 +81,7 @@ import { UiFrameworkWidgetRuntime } from "./extension/ui-framework/widget-runtim
 import { delayExecution } from "./extension/utils"
 import { shouldAutoloadMoriartyUiLab, UiLabProvider } from "./extension/webview/lab"
 import { applyMoriartyCanvasLocations, MoriartyCanvasProvider } from "./extension/webview/canvas"
-import { NATIVE_ENGINE_DIAGNOSTICS_DEMO_ARGUMENT, NativeEngineDiagnosticHost } from "./extension/native-engine/native-engine-host"
+import { NativeEngineDiagnosticHost } from "./extension/native-engine/native-engine-host"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
 import { WorkspaceIntelligenceIndex } from "./extension/workspace-index"
@@ -420,13 +420,23 @@ async function activateInner(context: ExtensionContext)
     teamPlugins,
     workspaceSearchIndex
   )
-  // Interim native engine diagnostic host: hosts the native development
-  // executable and consumes its framed diagnostic stream. Closing or removing
-  // a diagnostic widget never stops the engine; the start/stop commands own
-  // its lifecycle.
+  // Native engine host. Diagnostics are delivered over the universal communication
+  // protocol through TCP, not through standard output. The engine process lifecycle, the
+  // TCP connection lifecycle, protocol participant readiness, the extension lifecycle and
+  // the dashboard lifecycle are distinct: closing a dashboard or removing a diagnostic
+  // widget never terminates the engine, and the start/stop commands own the process.
+  //
+  // The endpoint is configurable through the existing configuration mechanism and defaults
+  // to loopback on Moriarty's default port. Setting manageEngine false connects to an
+  // independently running engine without assuming ownership of that process, so
+  // disconnecting never terminates it.
+  const nativeEngineConfiguration = workspace.getConfiguration("moriarty.nativeEngine")
+
   const nativeEngineHost = new NativeEngineDiagnosticHost({
     executablePath: path.join(context.extensionPath, "engine", "build", "moriarty-engine"),
-    arguments: [NATIVE_ENGINE_DIAGNOSTICS_DEMO_ARGUMENT]
+    host: nativeEngineConfiguration.get<string>("host", "127.0.0.1"),
+    port: nativeEngineConfiguration.get<number>("port", 1701),
+    manageProcess: nativeEngineConfiguration.get<boolean>("manageEngine", true)
   })
   context.subscriptions.push(nativeEngineHost)
   const canvasPrimaryProvider = new MoriartyCanvasProvider(context, agentBenchManager, "primary-sidebar", nativeEngineHost)

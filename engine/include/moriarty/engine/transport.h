@@ -149,7 +149,28 @@ bool resolveEndpoint(std::string_view host, std::int32_t port,
 //
 // The returned future is consumed by the submitting state machine through its own
 // waiting states. It is never awaited inside a state body.
+//
+// Destruction guarantee: the returned future does not block when it is dropped.
+// Resolution work is arranged on its own execution context and settles a promise,
+// so shutdown, retirement, an establishment timeout and reinitialization can all
+// discard an outstanding resolution without the destroying context joining it.
+// A std::async future would instead block in its destructor, and retirement runs
+// on the common processing context, so that blocking would obstruct unrelated
+// state machines. Consumers may therefore abandon a resolution freely.
+//
+// nothing, performs no cancellation and implies nothing about any connection.
+//
+// Detached resolution workers are bounded. A worker cannot be cancelled, so an abandoned
+// attempt still runs to completion, and the outstanding count is what bounds them.
+// Submission beyond the bound is reported explicitly rather than accommodated, delivered
+// as an ordinary settled result so no consumer must distinguish it from a resolution that
+// failed. Every worker releases its accounting slot when it settles, so an abandoned
+// attempt releases its slot too and repeated submit-and-abandon cycles cannot accumulate.
 std::future<ResolutionResult> resolveEndpointAsync(std::string_view host, std::int32_t port);
+
+// How many address-resolution workers are outstanding. Observable accounting only; it
+// arbitrates no resource and never blocks.
+std::size_t outstandingResolutionCount();
 
 //
 // RAII ownership of one native socket descriptor.

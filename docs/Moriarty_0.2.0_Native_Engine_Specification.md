@@ -974,3 +974,104 @@ The future context management subsystem should make active and candidate sizes, 
 The distinction between mandatory budget enforcement, manual reconstruction and economically motivated automatic promotion must remain explicit.
 
 None of this context management functionality is implemented during Assignment 6.
+
+# 21. Operator-approved amendments (Assignment 7)
+
+The amendments below were approved by the operator during Assignment 7. They are recorded here
+as governing architectural decisions. Nothing in §§1–20 is altered by them, and unrelated
+established requirements are unchanged.
+
+## 21.1 Universal communication protocol authority
+
+The protocol specification under `engine/protocol/` is the shared authority for the native C++
+implementation and its TypeScript counterpart. Transport, framing, encoding, logical semantics,
+capability registration and discovery, model-facing invocation languages and capability
+implementations remain explicitly independent, and none of them defines the capability
+implementation. JSON network encoding is not JSON model tool calling, and JSON-RPC is not the
+internal architectural authority merely because some existing providers or capabilities use it.
+
+The architecture accommodates future model-specific tool channels, grammars, special tokens and
+invocation languages through independently replaceable adapters. A local capability invocation
+requires no TCP transmission and no unnecessary JSON serialization.
+
+## 21.2 Future extension demobilization
+
+The following is an operator-approved architectural direction recorded here as documentation
+only. The purge is not begun in Assignment 7.
+
+Following successful native inference integration, NOW/WAS processing, context management
+sufficient for normal operation, and a verified complete native agentic execution cycle through
+the existing extension, the extension's superseded execution infrastructure will be removed.
+
+Retain:
+
+- Existing chat interface.
+- Dashboard and widget framework.
+- Agent Bench.
+- Existing functional tools.
+- IDE-specific functionality.
+- Provider configuration presentation and controls.
+- The communication protocol counterpart.
+- The capability registration and invocation bridge.
+
+Existing functional capabilities must remain accessible to the native engine.
+
+Remove, once their responsibilities have demonstrably transferred:
+
+- Legacy inference execution infrastructure.
+- Legacy agentic execution loop.
+- Superseded context management.
+- Superseded conversation and operation authority.
+- Redundant tool orchestration.
+- The existing reranker.
+- Associated reranker models, tokenizer assets and worker infrastructure.
+- Dependencies, packaging entries and tests belonging exclusively to removed functionality.
+
+The reranker is to be removed, not simply disabled. Dependencies still genuinely required by
+retained functionality are preserved. This refines §19.9's retention of the reranker as a
+demonstrated performance baseline: that retention governs the present, and this amendment governs
+the future purge assignment.
+
+The extension is to become a lightweight interface and IDE capability host. The legacy execution
+engine is not reproduced inside the capability bridge. The future purge assignment must establish
+functional parity and measure the extension's footprint before and after removal. Future native
+capability migrations should remain individually possible without changing how registered
+capabilities are invoked.
+
+## 21.3 Architectural design principle
+
+An elegant design is effective, simple, and adaptable.
+
+Implementation choices should satisfy actual requirements with the least necessary machinery
+while preserving independence across boundaries where requirements can change.
+
+Speculative abstractions are not introduced merely to demonstrate adaptability, and architectural
+choices are not hard-coded in a way that unnecessarily prevents substitution of transports,
+codecs, model invocation languages or capability implementations.
+
+This principle governs the protocol, the state machine infrastructure and every subsequent
+subsystem. It is a correctness and simplicity requirement, not a cosmetic preference.
+
+## 21.4 Explicitly deferred functionality
+
+The following are not implemented in Assignment 7 and belong to subsequent assignments:
+
+- Production TypeScript functional capability bridge.
+- Migration of the existing production tool inventory.
+- Production model-facing invocation-language adapters.
+- Native inference provider communication.
+- NOW/WAS processing.
+- Production context management.
+- Agentic execution loop.
+- Production conversation and invocation database schemas.
+- Durable invocation recovery.
+- Native filesystem or Bash capability migration.
+- Legacy inference engine purge.
+- Reranker purge.
+- TLS or authentication platforms.
+- Dashboard redesign.
+- Native Git integration.
+- Bootstrap integration.
+
+The generic protocol counterpart and the demonstration capability registration required in
+Assignment 7 are not authorization to begin production tool migration.

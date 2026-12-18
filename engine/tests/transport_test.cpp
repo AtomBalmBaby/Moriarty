@@ -940,6 +940,16 @@ public:
         return directory_->retiredCount();
     }
 
+    void retire(ConnectionId id)
+    {
+        directory_->retire(id);
+    }
+
+    std::size_t retainedRecordCount() const
+    {
+        return directory_->retainedRecordCount();
+    }
+
 private:
     std::shared_ptr<ConnectionDirectory> directory_;
 };
@@ -2247,6 +2257,174 @@ void checkConnectionIdentityAndStaleReference()
             "the second connection settled");
 }
 
+// ---------------------------------------------------------------------------
+// Assignment 6 corrective regression coverage
+// ---------------------------------------------------------------------------
+
+long long elapsedMs(const std::chrono::steady_clock::time_point& startedAt)
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - startedAt).count();
+}
+
+// Concern A: the connection identity directory must not retain retired connection
+// records indefinitely. Identities stay unique and monotonic, but the records
+// themselves are released so bookkeeping does not grow without bound.
+void checkRetiredIdentityBookkeepingReleased()
+{
+    std::cout << "transport-retired-identity-bookkeeping-released\n";
+
+    DirectoryOwner directory;
+
+    require(directory.retainedRecordCount() == 0, "an empty directory retains no record");
+
+    const Endpoint remote = loopbackEndpoint(1701);
+
+    // Many adopt-and-retire cycles. Retained records must stay bounded by the live
+    // count rather than accumulating one record per retired connection.
+    constexpr std::size_t cycles = 200;
+    std::size_t retainedDuringCycles = 0;
+
+    for (std::size_t index = 0; index < cycles; ++index)
+    {
+        const ConnectionId id = directory.adopt(ConnectionKind::Outbound, Endpoint(), remote);
+        directory.retire(id);
+
+        if (directory.retainedRecordCount() > 1)
+            retainedDuringCycles = directory.retainedRecordCount();
+    }
+
+    require(retainedDuringCycles == 0, "no retired record is retained across adopt-and-retire cycles");
+    require(directory.retainedRecordCount() == 0, "retirement releases the record, not merely its liveness flag");
+    require(directory.adoptedCount() == cycles, "every adopted identity is counted");
+    require(directory.retiredCount() == cycles, "every retired identity is counted exactly once");
+    require(directory.liveCount() == 0, "no identity remains live");
+
+    // A stale reference still cannot address a later connection: identities are never
+    // reused, and an erased record is reported neither live nor known.
+    const ConnectionId staleId = directory.adopt(ConnectionKind::Outbound, Endpoint(), remote);
+    directory.retire(staleId);
+
+    const ConnectionId liveId = directory.adopt(ConnectionKind::Accepted, Endpoint(), remote);
+
+    require(liveId != staleId, "a subsequent identity differs from the retired one");
+    require(!directory.isLive(staleId), "an erased identity is not live");
+    require(directory.isLive(liveId), "the subsequent identity is live");
+    require(directory.retainedRecordCount() == 1, "only the live record is retained");
+    require(directory.tryAcquire(staleId) == nullptr, "an erased identity acquires nothing");
+
+    ConnectionStatus status;
+    require(!directory.observe(staleId, status), "an erased identity cannot be observed");
+    require(directory.statuses().size() == 1, "only the live connection is reported");
+
+    // Retiring an unknown or already-retired identity is idempotent, so no count can
+    // be inflated by a repeated call and nothing is retained by it.
+    directory.retire(staleId);
+    directory.retire(999999);
+
+    require(directory.retiredCount() == cycles + 1, "a repeated or unknown retire is not recounted");
+    require(directory.retainedRecordCount() == 1, "a repeated or unknown retire retains nothing");
+
+    directory.retire(liveId);
+    require(directory.retainedRecordCount() == 0, "retiring the last identity releases it");
+}
+
+// Concern B: abandoning an outstanding address resolution must not make the destroying
+// context join it. A std::async future blocks in its destructor, so that hazard is
+// demonstrated directly first, then the production boundary is checked.
+void checkResolutionAbandonmentDoesNotBlock()
+{
+    std::cout << "transport-resolution-abandonment-does-not-block\n";
+
+    // Part 1: demonstrate that the std::async hazard is real and that measuring the
+    // destruction duration detects it. This is the mechanism the correction removes.
+    const std::chrono::milliseconds workload{ 200 };
+
+    const auto hazardStarted = std::chrono::steady_clock::now();
+    {
+        std::future<void> hazard = std::async(std::launch::async, [workload] { std::this_thread::sleep_for(workload); });
+    }
+    const long long hazardElapsed = elapsedMs(hazardStarted);
+
+    require(hazardElapsed >= workload.count() / 2, "a std::async future blocks in its destructor, so the hazard is measurable");
+
+    std::cout << "  NOTE: dropping a std::async future holding a " << hazardElapsed
+              << " ms workload blocked for that long; the production boundary must not.\n";
+
+    // Part 2: the production boundary. Abandon the resolution immediately without
+    // waiting, and require that the destruction returns promptly.
+    const auto boundaryStarted = std::chrono::steady_clock::now();
+    {
+        std::future<ResolutionResult> abandoned = resolveEndpointAsync("127.0.0.1", 1701);
+        require(abandoned.valid(), "the production boundary returns a usable future");
+    }
+    const long long boundaryElapsed = elapsedMs(boundaryStarted);
+
+    require(boundaryElapsed < 100, "dropping the production future does not join the resolution");
+
+    std::cout << "  NOTE: dropping the production future returned in " << boundaryElapsed
+              << " ms; no blocking obligation is attached to it.\n";
+
+    // Abandonment must not disturb later resolution, so the worker and its settlement
+    // remain intact.
+    std::future<ResolutionResult> subsequent = resolveEndpointAsync("127.0.0.1", 1701);
+    require(subsequent.wait_for(std::chrono::seconds(5)) == std::future_status::ready, "a resolution submitted after an abandonment completes");
+
+    const ResolutionResult result = subsequent.get();
+    require(result.succeeded(), "the subsequent resolution succeeded");
+    require(!result.endpoints.empty(), "the subsequent resolution produced an address");
+
+    // The processing context keeps progressing promptly after an abandonment, so no
+    // blocking obligation survives into ordinary state machine work.
+    StateMachineList machines;
+    ListenerFixture fixture;
+    fixture.settings.port = 0;
+    fixture.listener = machines.create<TcpListener>(fixture.settings, machines, fixture.directory.shared(), fixture.readiness);
+
+    require(progressUntil(machines, [&fixture] { return fixture.readiness.isReady(); }, 400), "the listener becomes ready after resolution abandonment");
+
+    const auto passStarted = std::chrono::steady_clock::now();
+    runPasses(machines, 20);
+    const long long passElapsed = elapsedMs(passStarted);
+
+    require(passElapsed < 2000, "twenty ordinary opportunities complete without blocking");
+
+    // A listener retired after resolution activity still settles through its own states.
+    fixture.listener->requestState(system::SHUTDOWN);
+    require(progressUntil(machines, [&fixture] { return fixture.listener->isFinished(); }, 400), "the listener settles and finishes");
+
+    // Detached resolution workers are bounded, including when attempts are abandoned. A
+    // worker cannot be cancelled, so the outstanding count is what bounds them. Repeated
+    // submit-and-abandon cycles must release every slot and must not accumulate.
+    constexpr std::size_t abandonments = 200;
+    std::size_t observedPeak = outstandingResolutionCount();
+
+    for (std::size_t index = 0; index < abandonments; ++index)
+    {
+        std::future<ResolutionResult> abandoned = resolveEndpointAsync("127.0.0.1", 1701);
+
+        if (outstandingResolutionCount() > observedPeak)
+            observedPeak = outstandingResolutionCount();
+    }
+
+    require(observedPeak <= 64, "the outstanding resolution count never exceeds the bound");
+
+    // Every abandoned worker releases its slot, so the count returns to zero rather than
+    // accumulating one record per abandoned attempt.
+    require(progressUntil(machines, [] { return outstandingResolutionCount() == 0; }, 2000),
+            "every abandoned resolution releases its accounting slot");
+
+    std::cout << "  NOTE: " << abandonments << " submitted-and-abandoned resolutions peaked at "
+              << observedPeak << " outstanding and returned to " << outstandingResolutionCount() << ".\n";
+
+    // A resolution submitted after the cycling still resolves correctly, so the bound does
+    // not corrupt later work.
+    std::future<ResolutionResult> later = resolveEndpointAsync("127.0.0.1", 1701);
+    require(later.wait_for(std::chrono::seconds(5)) == std::future_status::ready, "a later resolution completes");
+
+    const ResolutionResult laterResult = later.get();
+    require(laterResult.succeeded(), "the later resolution succeeded, so the bound did not corrupt it");
+}
+
 void checkDynamicAdmissionAndRetirement()
 {
     std::cout << "transport-dynamic-admission-and-retirement\n";
@@ -2932,6 +3110,10 @@ int main(int argc, char** argv)
         checkUnexpectedPeerClosure();
     else if (check == "transport-connection-identity-and-stale-reference")
         checkConnectionIdentityAndStaleReference();
+    else if (check == "transport-retired-identity-bookkeeping-released")
+        checkRetiredIdentityBookkeepingReleased();
+    else if (check == "transport-resolution-abandonment-does-not-block")
+        checkResolutionAbandonmentDoesNotBlock();
     else if (check == "transport-dynamic-admission-and-retirement")
         checkDynamicAdmissionAndRetirement();
     else if (check == "transport-independent-state-machine-progression")

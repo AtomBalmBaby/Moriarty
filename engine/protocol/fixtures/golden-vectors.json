@@ -1,0 +1,117 @@
+{
+  "protocol": "moriarty-universal-communication-protocol",
+  "version": 1,
+  "encoding": "utf8-json",
+  "headerLayout": {
+    "lengthFieldBytes": 4,
+    "byteOrder": "network (most significant byte first)",
+    "lengthCounts": "the version byte, the encoding identifier byte and the payload",
+    "versionOffset": 4,
+    "encodingOffset": 5,
+    "payloadOffset": 6,
+    "protocolVersion": 1,
+    "encodingJson": 1
+  },
+  "cases": [
+    {
+      "name": "hello",
+      "purpose": "A participant announces its identity.",
+      "payload": "{\"kind\":\"hello\",\"participant\":\"extension-1\"}",
+      "frame": "0000002e01017b226b696e64223a2268656c6c6f222c227061727469636970616e74223a22657874656e73696f6e2d31227d"
+    },
+    {
+      "name": "invoke-with-unicode-and-wide-identifier",
+      "purpose": "Unicode is preserved exactly and a wide identifier at the exact-integer limit is carried as a number.",
+      "payload": "{\"kind\":\"invoke\",\"id\":\"extension-1:1\",\"operation\":\"demo.echo\",\"content\":{\"text\":\"héllo wörld 漢字 — «quoted»\\n\\ttab\",\"wideId\":9007199254740955}}",
+      "frame": "0000009a01017b226b696e64223a22696e766f6b65222c226964223a22657874656e73696f6e2d313a31222c226f7065726174696f6e223a2264656d6f2e6563686f222c22636f6e74656e74223a7b2274657874223a2268c3a96c6c6f2077c3b6726c6420e6bca2e5ad9720e2809420c2ab71756f746564c2bb5c6e5c74746162222c22776964654964223a393030373139393235343734303935357d7d"
+    },
+    {
+      "name": "result-with-unicode",
+      "purpose": "A correlated successful response carrying Unicode content.",
+      "payload": "{\"kind\":\"result\",\"id\":\"extension-1:1\",\"ok\":true,\"resultType\":\"demo_echo\",\"content\":{\"echoed\":\"héllo wörld 漢字 — «quoted»\\n\\ttab\",\"length\":32,\"wideIdText\":\"9007199254740955\",\"synthetic\":true}}",
+      "frame": "000000ca01017b226b696e64223a22726573756c74222c226964223a22657874656e73696f6e2d313a31222c226f6b223a747275652c22726573756c7454797065223a2264656d6f5f6563686f222c22636f6e74656e74223a7b226563686f6564223a2268c3a96c6c6f2077c3b6726c6420e6bca2e5ad9720e2809420c2ab71756f746564c2bb5c6e5c74746162222c226c656e677468223a33322c2277696465496454657874223a2239303037313939323534373430393535222c2273796e746865746963223a747275657d7d"
+    },
+    {
+      "name": "structured-failure",
+      "purpose": "A correlated failure whose cause and execution status are explicit.",
+      "payload": "{\"kind\":\"result\",\"id\":\"extension-1:2\",\"ok\":false,\"error\":{\"code\":\"INVALID_ARGUMENT\",\"message\":\"the demonstration capability refuses this\",\"retryable\":false,\"executed\":false}}",
+      "frame": "000000b001017b226b696e64223a22726573756c74222c226964223a22657874656e73696f6e2d313a32222c226f6b223a66616c73652c226572726f72223a7b22636f6465223a22494e56414c49445f415247554d454e54222c226d657373616765223a227468652064656d6f6e7374726174696f6e206361706162696c69747920726566757365732074686973222c22726574727961626c65223a66616c73652c226578656375746564223a66616c73657d7d"
+    },
+    {
+      "name": "notification",
+      "purpose": "An occurrence with no reply obligation.",
+      "payload": "{\"kind\":\"notify\",\"topic\":\"diagnostics\",\"content\":{\"sequence\":7,\"synthetic\":true}}",
+      "frame": "0000005301017b226b696e64223a226e6f74696679222c22746f706963223a22646961676e6f7374696373222c22636f6e74656e74223a7b2273657175656e6365223a372c2273796e746865746963223a747275657d7d"
+    },
+    {
+      "name": "stream-chunk",
+      "purpose": "Incremental information associated with a stream identity.",
+      "payload": "{\"kind\":\"stream\",\"streamId\":\"demo-stream-1\",\"topic\":\"demo\",\"phase\":\"chunk\",\"content\":{\"index\":0,\"text\":\"increment 0\",\"synthetic\":true}}",
+      "frame": "0000008901017b226b696e64223a2273747265616d222c2273747265616d4964223a2264656d6f2d73747265616d2d31222c22746f706963223a2264656d6f222c227068617365223a226368756e6b222c22636f6e74656e74223a7b22696e646578223a302c2274657874223a22696e6372656d656e742030222c2273796e746865746963223a747275657d7d"
+    },
+    {
+      "name": "cancellation-request",
+      "purpose": "A cancellation request, which establishes nothing about the outcome.",
+      "payload": "{\"kind\":\"cancel\",\"id\":\"extension-1:1\"}",
+      "frame": "0000002801017b226b696e64223a2263616e63656c222c226964223a22657874656e73696f6e2d313a31227d"
+    },
+    {
+      "name": "capability-registration",
+      "purpose": "A hierarchical capability declaration, including a resource with a selector.",
+      "payload": "{\"kind\":\"register\",\"participant\":\"extension-1\",\"declarations\":[{\"namespace\":\"ts.demo\",\"description\":\"SYNTHETIC verification capability registered by the extension.\",\"origin\":\"typescript\",\"operations\":[{\"name\":\"ping\",\"description\":\"Answer with a synthetic acknowledgement.\",\"resultType\":\"ts_ping\",\"streamed\":false,\"receiverDependent\":false,\"parameters\":[{\"name\":\"text\",\"type\":\"string\",\"description\":\"The text to acknowledge.\",\"required\":true}]}],\"resources\":[{\"name\":\"counter\",\"description\":\"A demonstration receiver instance.\",\"selectorParameter\":\"counterId\",\"operations\":[{\"name\":\"increment\",\"description\":\"Increment one demonstration receiver.\",\"resultType\":\"ts_counter\",\"streamed\":false,\"receiverDependent\":true,\"parameters\":[{\"name\":\"counterId\",\"type\":\"string\",\"description\":\"The receiver discriminator.\",\"required\":true}]}]}]}]}",
+      "frame": "0000034301017b226b696e64223a227265676973746572222c227061727469636970616e74223a22657874656e73696f6e2d31222c226465636c61726174696f6e73223a5b7b226e616d657370616365223a2274732e64656d6f222c226465736372697074696f6e223a2253594e54484554494320766572696669636174696f6e206361706162696c69747920726567697374657265642062792074686520657874656e73696f6e2e222c226f726967696e223a2274797065736372697074222c226f7065726174696f6e73223a5b7b226e616d65223a2270696e67222c226465736372697074696f6e223a22416e73776572207769746820612073796e7468657469632061636b6e6f776c656467656d656e742e222c22726573756c7454797065223a2274735f70696e67222c2273747265616d6564223a66616c73652c227265636569766572446570656e64656e74223a66616c73652c22706172616d6574657273223a5b7b226e616d65223a2274657874222c2274797065223a22737472696e67222c226465736372697074696f6e223a22546865207465787420746f2061636b6e6f776c656467652e222c227265717569726564223a747275657d5d7d5d2c227265736f7572636573223a5b7b226e616d65223a22636f756e746572222c226465736372697074696f6e223a22412064656d6f6e7374726174696f6e20726563656976657220696e7374616e63652e222c2273656c6563746f72506172616d65746572223a22636f756e7465724964222c226f7065726174696f6e73223a5b7b226e616d65223a22696e6372656d656e74222c226465736372697074696f6e223a22496e6372656d656e74206f6e652064656d6f6e7374726174696f6e2072656365697665722e222c22726573756c7454797065223a2274735f636f756e746572222c2273747265616d6564223a66616c73652c227265636569766572446570656e64656e74223a747275652c22706172616d6574657273223a5b7b226e616d65223a22636f756e7465724964222c2274797065223a22737472696e67222c226465736372697074696f6e223a22546865207265636569766572206469736372696d696e61746f722e222c227265717569726564223a747275657d5d7d5d7d5d7d5d7d"
+    },
+    {
+      "name": "identifier-as-string",
+      "purpose": "A 64-bit identifier beyond the exact-integer limit carried as a string, so it survives without precision loss.",
+      "payload": "{\"kind\":\"invoke\",\"id\":\"extension-1:4\",\"operation\":\"demo.echo\",\"content\":{\"text\":\"identifier\",\"wideId\":\"9007199254740993\"}}",
+      "frame": "0000007c01017b226b696e64223a22696e766f6b65222c226964223a22657874656e73696f6e2d313a34222c226f7065726174696f6e223a2264656d6f2e6563686f222c22636f6e74656e74223a7b2274657874223a226964656e746966696572222c22776964654964223a2239303037313939323534373430393933227d7d"
+    },
+    {
+      "name": "integer-beyond-exact-range",
+      "purpose": "An integer beyond the exact-integer limit carried as a number. Both implementations must refuse it rather than round it.",
+      "payload": "{\"kind\":\"invoke\",\"id\":\"extension-1:5\",\"operation\":\"demo.echo\",\"content\":{\"text\":\"identifier\",\"wideId\":9007199254740992}}",
+      "frame": "0000007a01017b226b696e64223a22696e766f6b65222c226964223a22657874656e73696f6e2d313a35222c226f7065726174696f6e223a2264656d6f2e6563686f222c22636f6e74656e74223a7b2274657874223a226964656e746966696572222c22776964654964223a393030373139393235343734303939327d7d",
+      "expectedRejection": "INTEGER_PRECISION"
+    },
+    {
+      "name": "malformed-payload",
+      "purpose": "A payload that is not valid JSON. It is reported, never coerced.",
+      "payload": "{not json",
+      "frame": "0000000b01017b6e6f74206a736f6e",
+      "expectedRejection": "MALFORMED_MESSAGE"
+    },
+    {
+      "name": "absent-versus-null",
+      "purpose": "An explicitly null receiver, distinguishable from an absent one.",
+      "payload": "{\"kind\":\"invoke\",\"id\":\"extension-1:6\",\"operation\":\"demo.echo\",\"receiver\":null,\"content\":{\"text\":\"x\"}}",
+      "frame": "0000006701017b226b696e64223a22696e766f6b65222c226964223a22657874656e73696f6e2d313a36222c226f7065726174696f6e223a2264656d6f2e6563686f222c227265636569766572223a6e756c6c2c22636f6e74656e74223a7b2274657874223a2278227d7d"
+    }
+  ],
+  "invalidFrames": [
+    {
+      "name": "unsupported-version",
+      "purpose": "A complete frame whose version byte is not the supported protocol version.",
+      "frame": "0000001202017b226b696e64223a2268656c6c6f227d",
+      "expectedFailure": "VERSION_UNSUPPORTED"
+    },
+    {
+      "name": "unsupported-encoding",
+      "purpose": "A complete frame whose encoding identifier is reserved rather than implemented.",
+      "frame": "0000000e01027b226b696e64223a2268227d",
+      "expectedFailure": "ENCODING_UNSUPPORTED"
+    },
+    {
+      "name": "oversized-length",
+      "purpose": "A declared length beyond the configured maximum, refused before any allocation.",
+      "frame": "ffffffff0101",
+      "expectedFailure": "FRAME_TOO_LARGE"
+    },
+    {
+      "name": "length-cannot-hold-identifiers",
+      "purpose": "A declared length shorter than the version and encoding identifiers.",
+      "frame": "0000000101",
+      "expectedFailure": "INVALID_LENGTH"
+    }
+  ]
+}

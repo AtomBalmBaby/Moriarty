@@ -1458,6 +1458,24 @@
           "default": "",
           "markdownDescription": "Path to the custom Markdown file used when Chat Base Instructions is set to Custom Markdown File."
         },
+        "moriarty.nativeEngine.host": {
+          "order": 20,
+          "type": "string",
+          "default": "127.0.0.1",
+          "markdownDescription": "Address of the native engine endpoint for the universal communication protocol. Loopback by default; binding to another interface is a deliberate choice."
+        },
+        "moriarty.nativeEngine.port": {
+          "order": 20,
+          "type": "number",
+          "default": 1701,
+          "markdownDescription": "Port of the native engine endpoint. This is Moriarty's default native listening port."
+        },
+        "moriarty.nativeEngine.manageEngine": {
+          "order": 20,
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Whether the extension owns the native engine subprocess. When false the extension only connects to an independently running engine, and disconnecting never terminates that engine. No additional engine process is launched because an endpoint is temporarily unavailable."
+        },
         "moriarty.promptCompiler.enabled": {
           "order": 20,
           "type": "boolean",

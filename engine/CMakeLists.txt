@@ -109,7 +109,12 @@ add_library(moriarty_engine_core
     src/database.cpp
     src/change_notification.cpp
     src/transport.cpp
-    src/tcp_transport.cpp)
+    src/tcp_transport.cpp
+    src/protocol.cpp
+    src/protocol_capabilities.cpp
+    src/protocol_session.cpp
+    src/protocol_demo.cpp
+)
 target_include_directories(moriarty_engine_core PUBLIC include)
 target_include_directories(moriarty_engine_core SYSTEM PUBLIC ${MORIARTY_SQLITE3_INCLUDE_DIRS})
 target_link_libraries(moriarty_engine_core PUBLIC ${MORIARTY_SQLITE3_LIBRARIES})
@@ -360,6 +365,8 @@ set(TRANSPORT_CHECKS
     transport-orderly-peer-closure
     transport-unexpected-peer-closure
     transport-connection-identity-and-stale-reference
+    transport-retired-identity-bookkeeping-released
+    transport-resolution-abandonment-does-not-block
     transport-dynamic-admission-and-retirement
     transport-independent-state-machine-progression
     transport-graceful-shutdown-with-pending-activity
@@ -370,4 +377,35 @@ set(TRANSPORT_CHECKS
 
 foreach(check IN LISTS TRANSPORT_CHECKS)
     add_test(NAME ${check} COMMAND engine_transport_test ${check})
+endforeach()
+
+# Focused universal communication protocol verification. Each check gets its own real
+# exit code. Real TCP sockets over loopback on isolated operating-system-assigned ports
+# are used throughout; the protocol is never simulated with in-memory queues. The shared
+# golden vectors under engine/protocol/fixtures are the authority for frame bytes, so
+# neither implementation defines the layout by asserting its own output.
+add_executable(engine_protocol_test tests/protocol_test.cpp)
+target_link_libraries(engine_protocol_test PRIVATE moriarty_engine_core)
+target_include_directories(engine_protocol_test PRIVATE src)
+target_link_libraries(engine_protocol_test PRIVATE moriarty_engine_core)
+target_compile_definitions(engine_protocol_test PRIVATE
+    MORIARTY_PROTOCOL_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/protocol/fixtures")
+
+set(PROTOCOL_CHECKS
+    protocol-golden-frame-encoding
+    protocol-incremental-framing
+    protocol-invalid-and-oversized-frames
+    protocol-identifier-precision-and-unicode
+    protocol-message-validation
+    protocol-capability-registration-and-discovery
+    protocol-local-invocation
+    protocol-session-interoperability
+    protocol-correlation-handling
+    protocol-connection-loss-with-outstanding-requests
+    protocol-bounded-storage-and-backpressure
+    protocol-independent-progression-and-no-clients
+    protocol-diagnostics-visibility)
+
+foreach(check IN LISTS PROTOCOL_CHECKS)
+    add_test(NAME ${check} COMMAND engine_protocol_test ${check})
 endforeach()

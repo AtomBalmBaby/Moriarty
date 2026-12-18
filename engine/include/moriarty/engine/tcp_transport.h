@@ -44,6 +44,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -285,7 +286,11 @@ public:
     // itself; the copy is stored, so no consumer ever references live buffers.
     void publish(ConnectionId id, const ConnectionStatus& status);
 
-    // Retire one identity. Idempotent and safe from any context.
+    // Retire one identity and release its record. Idempotent and safe from any
+    // context. The record is erased, so retired bookkeeping does not accumulate
+    // without bound. Identities are never reused, so a stale reference still
+    // cannot address a subsequently created connection: it names an identity that
+    // is neither live nor known.
     void retire(ConnectionId id);
 
     // False for a retired or never-adopted identity, including a stale reference.
@@ -311,6 +316,11 @@ public:
     std::size_t liveCount() const;
     std::size_t adoptedCount() const;
     std::size_t retiredCount() const;
+
+    // How many identity records the directory actually retains. Retired records are
+    // erased, so this stays bounded by the live connection count instead of growing
+    // with every connection the engine has ever had.
+    std::size_t retainedRecordCount() const;
 
 private:
     struct Entry
@@ -615,21 +625,32 @@ enum State : StateValue
 
 //
 // The listening endpoint as an ordinary independently registered state machine.
-//
 // It binds to its configured endpoint, admits accepted connection instances into
 // the existing registered-instance collection, and manages its own lifecycle. It
 // owns exactly one blocking-free resource: its listening socket. Admission beyond
 // the configured connection limit is refused explicitly and counted.
 //
-// With no connected client it still receives opportunities, returns promptly and
-// remains ready, so the engine operates correctly with no client at all.
+// Which connection implementation is admitted is a factory. The default admits an
+// AcceptedConnection; a caller may supply a factory that admits a higher layer
+// over the same byte transport. The listener still owns binding, acceptance,
+// resource policy and identity, so this is not a redesign of functioning
+// infrastructure and not a second scheduler.
 //
+// Connection admission factory.
+using ConnectionFactory = std::function<std::shared_ptr<TcpConnection>(
+    ConnectionId, Socket, Endpoint, Endpoint,
+    const std::shared_ptr<ConnectionDirectory>&, const TcpTransportSettings&)>;
+
+// The factory that admits an ordinary accepted byte connection.
+ConnectionFactory defaultConnectionFactory();
+
 class TcpListener final : public StateMachine
 {
 public:
     TcpListener(TcpTransportSettings settings, StateMachineList& machines,
                 const std::shared_ptr<ConnectionDirectory>& directory,
-                ListenerReadinessStore& readiness);
+                ListenerReadinessStore& readiness,
+                ConnectionFactory factory = defaultConnectionFactory());
 
     ~TcpListener() override;
 
@@ -678,6 +699,11 @@ private:
     std::size_t acceptedCount_ = 0;
     std::size_t refusedAdmissionCount_ = 0;
     std::size_t acceptFailureCount_ = 0;
+
+    // Which connection implementation is admitted. Never a scheduler: it only
+    // constructs the instance that the listener then admits through the existing
+    // registered-instance collection.
+    ConnectionFactory factory_;
 };
 
 // ---------------------------------------------------------------------------
