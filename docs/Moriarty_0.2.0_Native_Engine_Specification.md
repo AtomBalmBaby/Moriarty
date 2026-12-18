@@ -1145,3 +1145,30 @@ The following are not implemented in Assignment 8 and belong to subsequent assig
 
 The existing extension inference engine and reranker are retained. Their demobilization follows
 §21.2 and is not begun here.
+
+# 23. Operator-approved amendments (Native engine operational integration)
+
+## 23.1 Session-preserving context handoff
+
+The following concept is approved by the operator and recorded here as a governing architectural
+decision. Implementation is deferred to the context-management mission; nothing here begins it.
+
+Inference context may be replaced by a model-generated handoff while the existing session identity
+is retained. The handoff is a summary of the inference context produced by the model itself; it
+may stand in place of the original context for subsequent inference, but it never replaces the
+durable state of the session:
+
+- The session identity is retained unchanged.
+- The durable conversation history remains authoritative and is never rewritten or discarded by
+  a context replacement.
+- TODOs, evidence and execution records are retained and remain the authoritative record of
+  outstanding work and what actually happened.
+
+A context replacement is therefore a presentation and inference-layer operation only. It grants no
+authority over durable information, and no consumer's correctness depends on the original
+inference context having been preserved verbatim. Discovery of relevant outstanding information
+remains through ordinary database examination, exactly as the change notification contract
+requires.
+
+This does not authorize any implementation in the native engine, the extension or the context
+subsystems before the context-management mission begins it.

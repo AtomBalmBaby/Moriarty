@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 
-import type { NativeEngineDiagnosticView, NativeDiagnosticRecord } from "../../common/native-engine-diagnostics"
+import type { NativeDiagnosticRecord, NativeEngineDiagnosticView, NativeEngineOperationalView } from "../../common/native-engine-diagnostics"
 import { acquireVsCodeApiOnce } from "../vscode-api"
 
 export interface NativeEngineDiagnosticsWidgetProps {
@@ -39,7 +39,7 @@ export const nativeStateCategory = (stateName: string): NativeStateCategory => {
   return "operational"
 }
 
-export const describeNativeConnection = (view: NativeEngineDiagnosticView): string => {
+export const describeNativeConnection = (view: Pick<NativeEngineDiagnosticView, "connection" | "lastRecord">): string => {
   switch (view.connection) {
     case "connected":
       return "Connected"
@@ -97,29 +97,47 @@ export const isNativeEngineDiagnosticView = (value: unknown): value is NativeEng
     Array.isArray(view.recentOutput)
 }
 
+/** Validation of the operational view: every field must be an observed fact shape. */
+export const isNativeEngineOperationalView = (value: unknown): value is NativeEngineOperationalView => {
+  if (!value || typeof value !== "object") return false
+  const view = value as Partial<NativeEngineOperationalView>
+  if (!["managed", "external"].includes(view.hostingMode ?? "")) return false
+  if (typeof view.endpoint !== "string" || typeof view.participant !== "string") return false
+  if (typeof view.processRunning !== "boolean") return false
+  if (view.processPid !== null && typeof view.processPid !== "number") return false
+  if (typeof view.processStartedAtMs !== "number") return false
+  if (!["not-started", "connected", "disconnected", "spawn-failed"].includes(view.connection ?? "")) return false
+  if (typeof view.lastError !== "string") return false
+  if (typeof view.bridgedCapabilityCount !== "number" || typeof view.nativeCapabilityCount !== "number") return false
+  return typeof view.diagnosticSubscribed === "boolean"
+}
+
 /**
- * The native engine diagnostics widget: a concise engine overview and a live
- * list of state machine instances. All displayed values originate from the
- * running native engine through the diagnostic subscription; nothing here is
+ * The native engine widget: an operational overview assembled from real engine
+ * facts — hosting mode, endpoint, process, connection, uptime, registered state
+ * machines, capability counts and reported errors — plus a live list of state
+ * machine instances. All displayed values originate from the running native
+ * engine or from this extension host's own observed lifecycle; nothing here is
  * synthetic. Engine disconnection is distinguished from an empty active
  * collection, and previously observed data is visibly stale when disconnected.
  *
  * The widget subscribes through the canvas message bridge and releases the
- * subscription when removed. Removing it never terminates the demonstration.
+ * subscription when removed. Removing it never terminates the engine: the
+ * engine lifetime belongs to the extension host, not to any dashboard.
  */
 export const NativeEngineDiagnosticsWidget = ({ instanceId }: NativeEngineDiagnosticsWidgetProps) => {
   const [view, setView] = useState<NativeEngineDiagnosticView | undefined>(undefined)
-
+  const [operational, setOperational] = useState<NativeEngineOperationalView | undefined>(undefined)
 
   useEffect(() => {
     const api = acquireVsCodeApiOnce()
 
-
     const onMessage = (event: MessageEvent) => {
       const data = event.data as { type?: string; data?: unknown } | undefined
-      if (data?.type === "moriarty-native-engine-state" && isNativeEngineDiagnosticView(data.data)) {
+      if (data?.type === "moriarty-native-engine-state" && isNativeEngineDiagnosticView(data.data))
         setView(data.data)
-      }
+      if (data?.type === "moriarty-native-engine-operational" && isNativeEngineOperationalView(data.data))
+        setOperational(data.data)
     }
 
     window.addEventListener("message", onMessage)
@@ -131,7 +149,11 @@ export const NativeEngineDiagnosticsWidget = ({ instanceId }: NativeEngineDiagno
     }
   }, [instanceId])
 
-  if (!view) {
+  const control = (action: string) => {
+    acquireVsCodeApiOnce()?.postMessage({ type: "moriarty-native-engine-control", action })
+  }
+
+  if (!view && !operational) {
     return (
       <div className="moriarty-native-engine" data-instance-id={instanceId} data-connection="awaiting">
         <div className="moriarty-native-engine-note">Awaiting engine diagnostics.</div>
@@ -139,15 +161,17 @@ export const NativeEngineDiagnosticsWidget = ({ instanceId }: NativeEngineDiagno
     )
   }
 
-  const record: NativeDiagnosticRecord | null = view.lastRecord
-  const stale = view.connection === "disconnected" && record !== null
+  const record: NativeDiagnosticRecord | null = view?.lastRecord ?? null
+  const stale = view?.connection === "disconnected" && record !== null
   const engine = record?.engine
+  const managed = operational?.hostingMode === "managed"
+  const connection = view?.connection ?? operational?.connection ?? "not-started"
 
   return (
     <div
       className={`moriarty-native-engine${stale ? " moriarty-native-engine-stale" : ""}`}
       data-instance-id={instanceId}
-      data-connection={view.connection}
+      data-connection={connection}
     >
       <div className="moriarty-native-engine-header">
         <span className="moriarty-native-engine-title">Native Engine</span>
@@ -159,16 +183,60 @@ export const NativeEngineDiagnosticsWidget = ({ instanceId }: NativeEngineDiagno
       </div>
 
       <div className="moriarty-native-engine-status" data-role="connection-status">
-        {describeNativeConnection(view)}
+        {describeNativeConnection({ connection, lastRecord: record })}
+      </div>
+
+      {operational && (
+        <div className="moriarty-native-engine-overview" data-role="operational-overview">
+          <span data-role="hosting-mode">
+            {managed ? "Managed engine" : "External engine"}
+          </span>
+          <span data-role="endpoint">{operational.endpoint}</span>
+          {operational.processRunning && (
+            <span data-role="process-status">Process running (pid {operational.processPid})</span>
+          )}
+          {!managed && operational.processRunning && (
+            <span data-role="process-status-note">This extension does not own that process</span>
+          )}
+          <span data-role="native-capability-count">Native capabilities {operational.nativeCapabilityCount}</span>
+          <span data-role="bridged-capability-count">Extension capabilities {operational.bridgedCapabilityCount}</span>
+          {operational.diagnosticSubscribed && (
+            <span data-role="diagnostic-subscribed">Diagnostics subscribed</span>
+          )}
+        </div>
+      )}
+
+      {operational?.lastError && (
+        <div className="moriarty-native-engine-note moriarty-native-engine-error" data-role="engine-error">
+          {operational.lastError}
+        </div>
+      )}
+
+      <div className="moriarty-native-engine-controls" data-role="engine-controls">
+        {managed ? (
+          <>
+            <button type="button" data-role="engine-start" onClick={() => control("start")}>Start</button>
+            <button type="button" data-role="engine-stop" onClick={() => control("stop")}>Stop</button>
+            <button type="button" data-role="engine-restart" onClick={() => control("restart")}>Restart</button>
+          </>
+        ) : (
+          <>
+            <button type="button" data-role="engine-connect" onClick={() => control("connect")}>Connect</button>
+            <button type="button" data-role="engine-disconnect" onClick={() => control("disconnect")}>Disconnect</button>
+          </>
+        )}
+        <button type="button" data-role="engine-settings" onClick={() => acquireVsCodeApiOnce()?.postMessage({ type: "moriarty-native-engine-settings" })}>
+          Settings
+        </button>
       </div>
 
       {stale && (
         <div className="moriarty-native-engine-stale-note" data-role="stale-note">
-          Last record from {formatClock(view.receivedAtMs)} — stale since {formatClock(view.disconnectedAtMs)}
+          Last record from {formatClock(view!.receivedAtMs)} — stale since {formatClock(view!.disconnectedAtMs)}
         </div>
       )}
 
-      {engine && (
+      {view && engine && (
         <div className="moriarty-native-engine-overview" data-role="engine-overview">
           <span data-role="uptime">Uptime {formatNativeElapsed(engine.uptimeMs)}</span>
           <span data-role="registered-count">Registered {record!.counts.registered}</span>
@@ -177,13 +245,13 @@ export const NativeEngineDiagnosticsWidget = ({ instanceId }: NativeEngineDiagno
         </div>
       )}
 
-      {view.connection === "disconnected" && !record && (
+      {view && view.connection === "disconnected" && !record && (
         <div className="moriarty-native-engine-note" data-role="no-records">
           No diagnostic records were received before disconnection.
         </div>
       )}
 
-      {record && (
+      {view && record && (
         <>
           <div className="moriarty-native-engine-list-title">State Machines</div>
 
@@ -225,7 +293,7 @@ export const NativeEngineDiagnosticsWidget = ({ instanceId }: NativeEngineDiagno
         </>
       )}
 
-      {view.malformedRecordCount > 0 && (
+      {view && view.malformedRecordCount > 0 && (
         <div className="moriarty-native-engine-note" data-role="malformed-count">
           {view.malformedRecordCount} malformed record(s) skipped
         </div>

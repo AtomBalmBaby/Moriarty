@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, mkdirSync } from "node:fs"
 import * as os from "os"
 import * as path from "path"
 import { v4 as uuidv4 } from "uuid"
@@ -83,6 +83,7 @@ import { shouldAutoloadMoriartyUiLab, UiLabProvider } from "./extension/webview/
 import { applyMoriartyCanvasLocations, MoriartyCanvasProvider } from "./extension/webview/canvas"
 import { NativeEngineDiagnosticHost } from "./extension/native-engine/native-engine-host"
 import { ExtensionToolBridge } from "./extension/native-engine/tool-bridge"
+import { readNativeEngineSettings } from "./extension/native-engine/engine-settings"
 import { moriartyHierarchy } from "./extension/hierarchical/registry"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
@@ -432,23 +433,65 @@ async function activateInner(context: ExtensionContext)
   // to loopback on Moriarty's default port. Setting manageEngine false connects to an
   // independently running engine without assuming ownership of that process, so
   // disconnecting never terminates it.
-  const nativeEngineConfiguration = workspace.getConfiguration("moriarty.nativeEngine")
-
-  // The existing hierarchical tool inventory is exposed to the native engine through the
-  // universal capability bridge. One generic dispatcher derives its declarations from the
-  // registry the existing tools are already registered into, so no second catalog exists.
-  // Capabilities are registered through the universal contract while this participant is
-  // connected and retired when the connection ends.
-  const exposeExtensionTools = nativeEngineConfiguration.get<boolean>("exposeExtensionTools", true)
+  // Native engine integration. The settings are read through the single configuration
+  // authority for the namespace; the feature is opt-in during development. The endpoint
+  // defaults to loopback on Moriarty's default port. Managed mode owns the engine
+  // subprocess and launches its production startup with an isolated storage root under
+  // this extension instance's global storage; external mode only connects to an
+  // independently running engine and never terminates it.
+  const nativeEngineSettings = readNativeEngineSettings(context.extensionPath)
+  const exposeExtensionTools = nativeEngineSettings.exposeExtensionTools
+  const nativeEngineStorageRoot = path.join(context.globalStorageUri.fsPath, "native-engine")
+  mkdirSync(nativeEngineStorageRoot, { recursive: true })
 
   const nativeEngineHost = new NativeEngineDiagnosticHost({
-    executablePath: path.join(context.extensionPath, "engine", "build", "moriarty-engine"),
-    host: nativeEngineConfiguration.get<string>("host", "127.0.0.1"),
-    port: nativeEngineConfiguration.get<number>("port", 1701),
-    manageProcess: nativeEngineConfiguration.get<boolean>("manageEngine", true),
+    executablePath: nativeEngineSettings.executablePath ?? undefined,
+    host: nativeEngineSettings.host,
+    port: nativeEngineSettings.port,
+    manageProcess: nativeEngineSettings.manageEngine,
+    production: true,
+    storageRoot: nativeEngineStorageRoot,
+    configFile: nativeEngineSettings.configFile,
     toolBridge: exposeExtensionTools ? new ExtensionToolBridge(moriartyHierarchy) : undefined
   })
   context.subscriptions.push(nativeEngineHost)
+
+  if (nativeEngineSettings.enabled && nativeEngineSettings.autoStart)
+  {
+    if (nativeEngineSettings.manageEngine)
+    {
+      if (nativeEngineHost.start()) logger.info("Native engine subprocess launched at activation.")
+      else logger.warn("Native engine could not be launched at activation; the reported cause is shown in the native engine dashboard.")
+    }
+    else if (nativeEngineHost.connect()) logger.info("Connecting to the externally hosted native engine at activation.")
+  }
+
+  // Configuration changes are handled here: disabling stops the integration, and
+  // enabling with automatic startup starts or connects when nothing is running.
+  const nativeEngineConfigurationRelease = workspace.onDidChangeConfiguration((event) =>
+  {
+    if (!event.affectsConfiguration("moriarty.nativeEngine")) return
+
+    const next = readNativeEngineSettings(context.extensionPath)
+
+    if (!next.enabled)
+    {
+      nativeEngineHost.stop()
+      return
+    }
+
+    if (next.autoStart && !nativeEngineHost.connected())
+    {
+      if (next.manageEngine) nativeEngineHost.start()
+      else nativeEngineHost.connect()
+    }
+  })
+  context.subscriptions.push({ dispose: () => nativeEngineConfigurationRelease.dispose() })
+  // The synthetic diagnostics demonstration is separate from the operational host:
+  // it is launched on demand through its own host instance with the demonstration
+  // arguments, so synthetic demonstration mode is never conflated with the
+  // production startup.
+  let nativeEngineDemoHost: NativeEngineDiagnosticHost | null = null
   const canvasPrimaryProvider = new MoriartyCanvasProvider(context, agentBenchManager, "primary-sidebar", nativeEngineHost)
   const canvasSecondaryProvider = new MoriartyCanvasProvider(context, agentBenchManager, "secondary-sidebar", nativeEngineHost)
   const canvasEditorProvider = new MoriartyCanvasProvider(context, agentBenchManager, "editor-area", nativeEngineHost)
@@ -820,11 +863,36 @@ async function activateInner(context: ExtensionContext)
     commands.registerCommand(MORIARTY_COMMAND_NAME.openCanvasEditor, () => canvasEditorProvider.openEditor()),
     commands.registerCommand(MORIARTY_COMMAND_NAME.openCanvasPanel, () => canvasPanelProvider.openPanel()),
     commands.registerCommand(MORIARTY_COMMAND_NAME.nativeEngineDemoStart, () => {
-      if (nativeEngineHost.start()) logger.info("Native engine diagnostics demonstration started.")
+      if (!nativeEngineDemoHost)
+      {
+        nativeEngineDemoHost = new NativeEngineDiagnosticHost({
+          executablePath: nativeEngineSettings.executablePath ?? undefined,
+          host: nativeEngineSettings.host,
+          port: nativeEngineSettings.port,
+          manageProcess: nativeEngineSettings.manageEngine
+        })
+        context.subscriptions.push(nativeEngineDemoHost)
+      }
+      if (nativeEngineDemoHost.start()) logger.info("Native engine diagnostics demonstration started.")
       else logger.warn("Native engine diagnostics demonstration is already running or unavailable.")
     }),
     commands.registerCommand(MORIARTY_COMMAND_NAME.nativeEngineDemoStop, () => {
+      nativeEngineDemoHost?.stop()
+    }),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.nativeEngineStart, () => {
+      if (!nativeEngineHost.start()) logger.warn("The native engine could not be started; the reported cause is shown in the native engine dashboard.")
+    }),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.nativeEngineStop, () => {
       nativeEngineHost.stop()
+    }),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.nativeEngineRestart, () => {
+      nativeEngineHost.restart()
+    }),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.nativeEngineConnect, () => {
+      nativeEngineHost.connect()
+    }),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.nativeEngineDisconnect, () => {
+      nativeEngineHost.disconnect()
     }),
     commands.registerCommand(MORIARTY_COMMAND_NAME.openUiLab, () => 
 {

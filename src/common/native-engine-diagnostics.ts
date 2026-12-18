@@ -69,6 +69,39 @@ export interface NativeEngineDiagnosticView {
   /** Bounded tail of ordinary (non-diagnostic) executable output. */
   recentOutput: string[]
 }
+/**
+ * The operational view of the native engine integration, assembled by the
+ * extension host. Every field is an observed fact about the real hosting mode,
+ * process, connection or capability registration. Nothing synthetic is
+ * presented here as operational data.
+ */
+export interface NativeEngineOperationalView {
+  /** Whether this extension instance owns the engine subprocess. */
+  hostingMode: "managed" | "external"
+  /** The configured connection endpoint, as host:port. */
+  endpoint: string
+  /** This participant's protocol identity, unique across extension instances. */
+  participant: string
+  /** True when a managed engine subprocess is running. */
+  processRunning: boolean
+  /** The pid of the managed engine process; null when none is owned. */
+  processPid: number | null
+  /** Wall-clock milliseconds when the managed process was spawned; 0 when none. */
+  processStartedAtMs: number
+  /** The current connection state, shared vocabulary with the diagnostic view. */
+  connection: NativeEngineConnection
+  /** Reported startup, termination, bind or connection error facts. Empty when none. */
+  lastError: string
+  /** Capabilities this extension participant registered through the universal contract. */
+  bridgedCapabilityCount: number
+  /** Capabilities the engine discovered through the protocol catalog. */
+  nativeCapabilityCount: number
+  /** True when this participant established the diagnostic subscription. */
+  diagnosticSubscribed: boolean
+}
+
+export type NativeEngineControlAction = "start" | "stop" | "restart" | "connect" | "disconnect" | "settings"
+
 
 export interface NativeDiagnosticParserOptions {
   maxPartialLineBytes?: number
@@ -212,6 +245,11 @@ export class NativeEngineDiagnosticModel {
   private readonly listeners = new Set<(view: NativeEngineDiagnosticView) => void>()
   private connection: NativeEngineConnection = "not-started"
   private disconnectedAtMs = 0
+
+  /** Notify subscribers of the current view without changing state, after an asynchronous observation. */
+  public publish(): void {
+    this.notify()
+  }
 
   public feed(chunk: string): void {
     this.parser.feed(chunk)

@@ -127,7 +127,7 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
   private receive(webview: vscode.Webview, message: unknown): void 
   {
     if (!message || typeof message !== "object") return
-    const envelope = message as { type?: string; instanceId?: string; typeId?: string }
+    const envelope = message as { type?: string; instanceId?: string; typeId?: string; action?: string }
     if (envelope.type === "moriarty-canvas-ready") {
       this.postState(webview)
       return
@@ -145,6 +145,16 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     if (envelope.type === "moriarty-native-engine-unwatch" && envelope.instanceId) {
       this.nativeWatchers.get(webview)?.delete(envelope.instanceId)
       if (this.nativeWatchers.get(webview)?.size === 0) this.nativeWatchers.delete(webview)
+      return
+    }
+    if (envelope.type === "moriarty-native-engine-control" && this.nativeEngineHost)
+    {
+      this.handleNativeEngineControl(envelope.action ?? "")
+      return
+    }
+    if (envelope.type === "moriarty-native-engine-settings")
+    {
+      void vscode.commands.executeCommand("workbench.action.openSettings", "moriarty.nativeEngine")
       return
     }
     if (!this.manager) {
@@ -195,13 +205,44 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     })
   }
 
-  /** Push the current diagnostic view to one watching webview. */
+  /** Push the current diagnostic and operational views to one watching webview. */
   private postNativeState(webview: vscode.Webview): void {
     if (!this.nativeEngineHost || !this.nativeWatchers.has(webview)) return
     void webview.postMessage({
       type: "moriarty-native-engine-state",
       data: this.nativeEngineHost.view()
     })
+    void webview.postMessage({
+      type: "moriarty-native-engine-operational",
+      data: this.nativeEngineHost.operational()
+    })
+  }
+
+  /** Apply one dashboard control request to the engine host. */
+  private handleNativeEngineControl(action: string): void {
+    const host = this.nativeEngineHost
+    if (!host) return
+
+    switch (action)
+    {
+      case "start":
+        host.start()
+        break
+      case "stop":
+        host.stop()
+        break
+      case "restart":
+        host.restart()
+        break
+      case "connect":
+        host.connect()
+        break
+      case "disconnect":
+        host.disconnect()
+        break
+      default:
+        break
+    }
   }
 
   private postNativeStateToWatchers(): void {

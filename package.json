@@ -371,6 +371,26 @@
         "title": "Moriarty: Stop Native Engine Diagnostics Demonstration"
       },
       {
+        "command": "moriarty.nativeEngine.start",
+        "title": "Moriarty: Start Native Engine"
+      },
+      {
+        "command": "moriarty.nativeEngine.stop",
+        "title": "Moriarty: Stop Native Engine"
+      },
+      {
+        "command": "moriarty.nativeEngine.restart",
+        "title": "Moriarty: Restart Native Engine"
+      },
+      {
+        "command": "moriarty.nativeEngine.connect",
+        "title": "Moriarty: Connect to Native Engine"
+      },
+      {
+        "command": "moriarty.nativeEngine.disconnect",
+        "title": "Moriarty: Disconnect from Native Engine"
+      },
+      {
         "command": "moriarty.openUiLab",
         "shortTitle": "Open Moriarty UI Lab",
         "title": "Moriarty: Open UI Lab",
@@ -1481,6 +1501,30 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Expose the existing Moriarty tool inventory to the native engine through the universal capability bridge. The declarations are derived from the existing hierarchical tool registry, so no second catalog is maintained. Capabilities are registered while the participant is connected and retired when the connection ends."
+        },
+        "moriarty.nativeEngine.enabled": {
+          "order": 20,
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Enable the native engine integration. Opt-in during development: when false the extension neither launches nor connects to a native engine. When enabled, the operational dashboard shows real engine data and the start/stop/restart/connect/disconnect controls act on the configured hosting mode."
+        },
+        "moriarty.nativeEngine.autoStart": {
+          "order": 20,
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "At activation, launch the managed engine subprocess or connect to the configured external engine when Native Engine Integration is enabled. When false, the engine is started or connected only through the dashboard controls or commands."
+        },
+        "moriarty.nativeEngine.executablePath": {
+          "order": 20,
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path of the native engine executable. When empty, the development build is discovered under `engine/build/moriarty-engine` walking outward from the extension installation and the working directory; a build that cannot be found is reported as absent rather than guessed."
+        },
+        "moriarty.nativeEngine.configFile": {
+          "order": 20,
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Engine configuration file passed to the native engine's production startup through the existing configuration loader. When empty the engine uses its defined defaults and publishes no configuration."
         },
         "moriarty.promptCompiler.enabled": {
           "order": 20,

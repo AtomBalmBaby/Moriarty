@@ -115,6 +115,7 @@ add_library(moriarty_engine_core
     src/protocol_session.cpp
     src/native_capabilities.cpp
     src/capability_demo.cpp
+    src/production_startup.cpp
     src/protocol_demo.cpp
 )
 target_include_directories(moriarty_engine_core PUBLIC include)

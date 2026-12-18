@@ -39,6 +39,16 @@ export const MORIARTY_COMMAND_NAME = {
   nativeEngineDemoStart: "moriarty.nativeEngine.demo.start",
   /** Stops the native engine diagnostics demonstration gracefully. */
   nativeEngineDemoStop: "moriarty.nativeEngine.demo.stop",
+  /** Starts the native engine: managed subprocess launch or external connection. */
+  nativeEngineStart: "moriarty.nativeEngine.start",
+  /** Stops the integration: graceful shutdown of a managed process, or disconnect. */
+  nativeEngineStop: "moriarty.nativeEngine.stop",
+  /** Restarts the managed engine process. */
+  nativeEngineRestart: "moriarty.nativeEngine.restart",
+  /** Connects to the configured engine endpoint. */
+  nativeEngineConnect: "moriarty.nativeEngine.connect",
+  /** Disconnects without terminating an externally hosted engine. */
+  nativeEngineDisconnect: "moriarty.nativeEngine.disconnect",
   openChat: "moriarty.openChat",
   openTeamPlugins: "moriarty.openTeamPlugins",
   refactor: "moriarty.refactor",

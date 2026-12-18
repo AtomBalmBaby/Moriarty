@@ -77,5 +77,8 @@ export const MORIARTY_CANVAS_STYLES = `
     .moriarty-native-engine-state-error { color: var(--vscode-errorForeground); font-weight: 600; }
     .moriarty-native-engine-state-shutdown { color: var(--vscode-charts-purple); }
     .moriarty-native-engine-state-finished { color: var(--vscode-charts-green); }
+    .moriarty-native-engine-controls { display: flex; gap: 6px; flex-wrap: wrap; }
+    .moriarty-native-engine-controls button { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border: 0; padding: 3px 8px; cursor: pointer; border-radius: 3px; }
+    .moriarty-native-engine-error { color: var(--vscode-errorForeground); }
     @container (max-width: 380px) { .moriarty-native-engine-narrow-hide { display: none; } }
 `

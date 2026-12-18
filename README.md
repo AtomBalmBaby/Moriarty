@@ -77,6 +77,7 @@ Ask Moriarty to reverse it in the same way: uninstall the full distribution, rei
 - **Chat and code assistance.** Conversations, code completion, inline edits, code review, commit-message assistance and configurable prompt templates.
 - **Tool integration.** Native tools and Model Context Protocol (MCP) integrations, including Streamable HTTP and stdio.
 - **Inference visibility and operation notifications.** Monitor inference and operation progress; configure [operation notifications](docs/operation-notifications.md) for events requiring attention.
+- **Native engine.** An independently buildable native C++ engine that operates without an inference provider, exposing capabilities and live engine diagnostics over a universal communication protocol, observable through the native engine dashboard widget. See [native engine extension integration](docs/native-engine/Engine_Extension_Integration.md).
 
 Features continue to evolve. Development plans and design documents describe intended work as well as implemented functionality; they are not a guarantee that every proposed feature is available in a given build.
 
@@ -126,6 +127,7 @@ Ordinary runs isolate disposable scratch data and use a deterministic provider f
 | `src/extension` | Extension host, agent execution, tools, indexing, evidence and provider integration |
 | `src/webview` | React user interface |
 | `src/protocol` | Gateway and peer communication protocols |
+| `engine` | Independently buildable native C++ engine subproject: state machines, diagnostics, SQLite, TCP transport, universal capability protocol and the production engine startup |
 | `docs` | User guides, architecture and implementation plans |
 
 ## Contributing

@@ -1,9 +1,28 @@
 /**
  * The native engine development executable.
- *
+
+ * --engine: the production engine startup. It is the engine's normal operational
+ * path, distinct from every synthetic demonstration mode. It initializes the
+ * configuration loader, the database subsystem, the change notification
+ * subsystem, the listening TCP endpoint, the universal communication protocol
+ * sessions and the native filesystem capabilities through their own state
+ * machines, and publishes live engine diagnostics to subscribed participants
+ * over the protocol. It requires no inference provider and remains operational
+ * with no connected extension. Stop with SIGINT/SIGTERM or the duration limit.
+
+ * --engine-port=N: the production listening port. Defaults to Moriarty's
+ * documented default of 1701 on loopback; 0 requests an operating-system-
+ * assigned ephemeral port. A port that cannot be bound is reported explicitly
+ * and the engine exits with failure; it is never silently reselected.
+
+ * --engine-storage-root=DIR: the isolated storage root for database scopes and
+ * the base directory of the native filesystem capabilities. Empty uses the
+ * configured default from the engine configuration's "database" section.
+
+ * --engine-config=FILE / --providers-config=FILE name the configuration files
+ * the production startup reads through the existing configuration loader.
+
  * Default (no arguments): the Assignment 2 synthetic demonstration of the
- * common state machine infrastructure and the registered-instance list
- * processor. Every line it prints is labelled SYNTHETIC.
  *
  * --diagnostics-demo: the sustained Assignment 3 demonstration. It registers
  * the diagnostic state machine, a persistent subsystem and a demo supervisor
@@ -94,6 +113,7 @@
 #include "notification_demo.h"
 #include "tcp_demo.h"
 #include "capability_demo.h"
+#include "production_startup.h"
 #include "protocol_demo.h"
 
 namespace
@@ -453,6 +473,7 @@ int runDiagnosticsDemonstration(long long durationMs)
 
 int main(int argc, char** argv)
 {
+    bool engineMode = false;
     bool diagnosticsDemo = false;
     bool configurationDemo = false;
     bool databaseDemo = false;
@@ -460,8 +481,10 @@ int main(int argc, char** argv)
     bool transportDemo = false;
     bool protocolDemo = false;
     bool capabilityDemo = false;
+    std::int32_t enginePort = 1701;
     std::int32_t capabilityPort = 0;
     std::string capabilityStorageRoot;
+    std::string engineStorageRoot;
     std::int32_t protocolPort = 0;
     std::string transportPeer;
     std::int32_t transportPort = 0;
@@ -475,7 +498,9 @@ int main(int argc, char** argv)
     {
         const std::string argument = argv[index];
 
-        if (argument == "--diagnostics-demo")
+        if (argument == "--engine")
+            engineMode = true;
+        else if (argument == "--diagnostics-demo")
             diagnosticsDemo = true;
         else if (argument == "--configuration-demo")
             configurationDemo = true;
@@ -489,6 +514,10 @@ int main(int argc, char** argv)
             protocolDemo = true;
         else if (argument == "--capability-demo")
             capabilityDemo = true;
+        else if (argument.starts_with("--engine-port="))
+            enginePort = static_cast<std::int32_t>(std::strtol(argument.c_str() + 14, nullptr, 10));
+        else if (argument.starts_with("--engine-storage-root="))
+            engineStorageRoot = argument.substr(22);
         else if (argument.starts_with("--capability-port="))
             capabilityPort = static_cast<std::int32_t>(std::strtol(argument.c_str() + 18, nullptr, 10));
         else if (argument.starts_with("--capability-storage-root="))
@@ -513,6 +542,17 @@ int main(int argc, char** argv)
             databasePaths.storageRoot = argument.substr(23);
             notificationPaths.storageRoot = databasePaths.storageRoot;
         }
+    }
+
+    if (engineMode)
+    {
+        moriarty::engine::ProductionEnginePaths productionPaths;
+        productionPaths.port = enginePort;
+        productionPaths.engineConfiguration = paths.engineConfiguration;
+        productionPaths.providerConfiguration = paths.providerConfiguration;
+        productionPaths.storageRoot = engineStorageRoot;
+        productionPaths.durationMs = durationMs;
+        return moriarty::engine::runProductionEngine(productionPaths);
     }
 
     if (diagnosticsDemo)

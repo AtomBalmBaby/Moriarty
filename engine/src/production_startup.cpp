@@ -1,0 +1,258 @@
+//
+// The native engine's normal operational startup implementation.
+//
+// Every subsystem is initialized through its own existing state machine over the
+// common registered-instance collection. No subsystem observes another
+// synchronously, no central dependency manager exists, and no synthetic fixture
+// participates. The engine remains operational with no inference provider, no
+// connected extension and no diagnostic consumer.
+//
+
+#include "production_startup.h"
+
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <unistd.h>
+
+#include "moriarty/engine/change_notification.h"
+#include "moriarty/engine/configuration_loader.h"
+#include "moriarty/engine/database.h"
+#include "moriarty/engine/diagnostic.h"
+#include "moriarty/engine/native_capabilities.h"
+#include "moriarty/engine/protocol_session.h"
+#include "moriarty/engine/state_machine.h"
+#include "moriarty/engine/state_machine_list.h"
+#include "moriarty/engine/tcp_transport.h"
+
+namespace moriarty::engine
+{
+
+namespace
+{
+
+std::atomic<bool> productionShutdownRequested{ false };
+
+void requestProductionShutdown(int)
+{
+    productionShutdownRequested.store(true);
+}
+
+// Ordinary operational cadence. This is not an architectural scheduling policy:
+// each instance owns its own progression and state-owned timing.
+constexpr std::chrono::milliseconds operationalPassCadence{ 20 };
+
+// Bounded settlement window for a graceful stop.
+constexpr std::size_t productionStopPassLimit = 600;
+
+// The connection factory that admits a protocol session over the existing byte
+// transport. The listener still owns binding, acceptance, identity and resource
+// policy, so this is not a second scheduler and not a redesign of the
+// functioning infrastructure.
+transport::ConnectionFactory productionSessionFactory(const std::shared_ptr<protocol::ProtocolContext>& context)
+{
+    return [context](transport::ConnectionId id, transport::Socket socket, transport::Endpoint local,
+                      transport::Endpoint remote,
+                      const std::shared_ptr<transport::ConnectionDirectory>& connections,
+                      const transport::TcpTransportSettings& settings) -> std::shared_ptr<transport::TcpConnection>
+    {
+        return std::make_shared<protocol::ProtocolSession>(id, std::move(socket), local, remote,
+                                                            connections, settings, context);
+    };
+}
+
+}
+
+int runProductionEngine(const ProductionEnginePaths& paths)
+{
+    std::cout << "Moriarty native engine development build\n";
+    std::cout << "Production engine startup\n";
+    std::cout << '\n';
+
+    transport::TcpTransportSettings transportSettings;
+    transportSettings.port = paths.port;
+
+    protocol::ProtocolSessionSettings sessionSettings;
+
+    auto context = std::make_shared<protocol::ProtocolContext>(sessionSettings);
+    context->diagnostics().setCapacity(sessionSettings.diagnosticCapacity);
+
+    auto directory = std::make_shared<transport::ConnectionDirectory>();
+    transport::ListenerReadinessStore readiness;
+
+    StateMachineList machines;
+
+    // --- Configuration initialization --------------------------------------
+    configuration::ConfigurationStore configurationStore;
+
+    std::vector<configuration::ConfigurationRequest> configurationRequests;
+
+    if (!paths.engineConfiguration.empty())
+        configurationRequests.push_back(configuration::ConfigurationRequest{
+            "engine configuration", paths.engineConfiguration, configuration::ConfigurationTarget::Engine});
+
+    if (!paths.providerConfiguration.empty())
+        configurationRequests.push_back(configuration::ConfigurationRequest{
+            "provider configuration", paths.providerConfiguration, configuration::ConfigurationTarget::Providers});
+
+    auto configurationLoader = machines.create<configuration::ConfigurationLoader>(
+        configurationStore, configurationRequests);
+
+    // --- Database initialization -------------------------------------------
+    database::DatabaseReadinessStore databaseReadiness;
+    notifications::ChangeDispatcher changeDispatcher;
+
+    auto databaseSubsystem = machines.create<database::DatabaseSubsystem>(
+        configurationStore, databaseReadiness, std::vector<std::string>{ database::engineScopeName },
+        database::DatabaseScope::defaultSubmissionCapacity, paths.storageRoot, &changeDispatcher);
+
+    // --- Change notification ------------------------------------------------
+    auto changeNotifier = machines.create<notifications::ChangeNotifier>(changeDispatcher);
+
+    // --- Native filesystem capabilities -------------------------------------
+    capabilities::NativeCapabilitySettings capabilitySettings;
+
+    if (!paths.storageRoot.empty())
+        capabilitySettings.baseDirectory = paths.storageRoot;
+
+    std::string settingsMessage;
+
+    if (!capabilitySettings.validate(settingsMessage))
+    {
+        std::cout << "the capability settings are not usable: " << settingsMessage << '\n';
+        return 1;
+    }
+
+    auto filesystemCapability = std::make_unique<capabilities::NativeFilesystemCapability>(
+        machines, capabilitySettings);
+
+    protocol::ProtocolError registrationError;
+
+    if (!context->capabilities().registerLocal("native-engine", filesystemCapability->declaration(),
+                                              filesystemCapability.get(), registrationError))
+    {
+        std::cout << "the filesystem capability could not be registered: " << registrationError.describe() << '\n';
+        return 1;
+    }
+
+    // --- Listening endpoint and protocol sessions ---------------------------
+    auto listener = machines.create<transport::TcpListener>(transportSettings, machines, directory,
+                                                            readiness, productionSessionFactory(context));
+
+    moriarty::engine::EngineIdentity identity;
+    identity.id = "moriarty-native-engine";
+    identity.build = "Moriarty native engine development build";
+    identity.processId = static_cast<int>(::getpid());
+    identity.startedAt = std::chrono::steady_clock::now();
+    // Production startup is real operational activity, not a synthetic workload.
+    identity.syntheticWorkload = false;
+
+    auto diagnostics = machines.create<moriarty::engine::diagnostics::EngineDiagnostics>(
+        machines, identity, &context->diagnostics(), paths.diagnosticInterval);
+
+    ::signal(SIGINT, requestProductionShutdown);
+    ::signal(SIGTERM, requestProductionShutdown);
+
+    std::cout << "admitted the configuration loader, the database subsystem, the change notifier,\n";
+    std::cout << "the listening endpoint, the native filesystem capability and the engine\n";
+    std::cout << "diagnostics publisher. Stop with SIGINT or SIGTERM.\n";
+    std::cout << '\n';
+
+    const auto startedAt = std::chrono::steady_clock::now();
+    std::size_t stoppingPasses = 0;
+    bool stopping = false;
+    bool listeningReported = false;
+    bool bindFailed = false;
+
+    // Request graceful settlement of every initialized subsystem and every
+    // admitted session, so the registered collection empties through their own
+    // states instead of burning the settlement window.
+    const auto requestGracefulSettlement = [&]() {
+        stopping = true;
+        listener->requestState(moriarty::engine::system::SHUTDOWN);
+        diagnostics->requestState(moriarty::engine::system::SHUTDOWN);
+        databaseSubsystem->requestState(moriarty::engine::system::SHUTDOWN);
+        configurationLoader->requestState(moriarty::engine::system::SHUTDOWN);
+        changeNotifier->requestState(moriarty::engine::system::SHUTDOWN);
+
+        for (const transport::ConnectionStatus& status : directory->statuses())
+        {
+            const std::shared_ptr<transport::TcpConnection> connection = directory->tryAcquire(status.id);
+
+            if (connection)
+                connection->requestState(moriarty::engine::system::SHUTDOWN);
+        }
+    };
+
+    while (machines.registeredCount() > 0)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        const long long elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - startedAt).count();
+
+        // A port that cannot be bound is reported explicitly and the engine
+        // exits with failure after settling. It is never silently reselected.
+        if (!stopping && !listener->failureReason().empty())
+        {
+            bindFailed = true;
+            std::cerr << "the listening endpoint could not be bound: " << listener->failureReason() << '\n';
+            std::cerr << "if the port is occupied, another engine instance is already listening on it.\n";
+            requestGracefulSettlement();
+        }
+
+        if (!stopping && listener->isListening() && !listeningReported)
+        {
+            listeningReported = true;
+            std::cout << "listening on " << listener->boundEndpoint().describe() << '\n';
+
+            if (configurationStore.readiness() == configuration::Readiness::Ready)
+                std::cout << "configuration initialized; published configurations: "
+                          << configurationStore.publishedCount() << '\n';
+            else if (configurationStore.readiness() == configuration::Readiness::Failed)
+                std::cout << "configuration initialization failed: " << configurationStore.failureReason() << '\n';
+
+            if (databaseReadiness.scopeReadiness(database::engineScopeName)
+                    == database::ScopeReadiness::Failed)
+                std::cout << "database scope initialization failed: "
+                          << databaseReadiness.failureReason(database::engineScopeName) << '\n';
+        }
+
+        if (!stopping && (productionShutdownRequested.load() || (paths.durationMs > 0 && elapsedMs >= paths.durationMs)))
+        {
+            std::cout << "graceful shutdown requested; instances settle through their own states.\n";
+            requestGracefulSettlement();
+        }
+
+        machines.processOnce();
+
+        if (stopping && ++stoppingPasses >= productionStopPassLimit)
+        {
+            std::cout << "settlement window exhausted; exiting.\n";
+            break;
+        }
+
+        std::this_thread::yield();
+        std::this_thread::sleep_for(operationalPassCadence);
+    }
+
+    changeDispatcher.close();
+
+    std::cout << '\n';
+    std::cout << "engine finished.\n";
+    std::cout << "listening endpoint bound: " << listener->boundEndpoint().describe() << '\n';
+    std::cout << "connections accepted: " << listener->acceptedCount() << '\n';
+    std::cout << "capability invocations: " << filesystemCapability->invocationCount() << '\n';
+    std::cout << "filesystem executions settled: " << filesystemCapability->settledExecutionCount() << '\n';
+    std::cout << "diagnostic records emitted: " << diagnostics->emittedCount() << '\n';
+    std::cout << "diagnostic publications reached: " << context->diagnostics().publishedCount() << '\n';
+    std::cout << "instances retired: " << machines.retiredCount() << '\n';
+
+    return bindFailed ? 1 : 0;
+}
+
+}

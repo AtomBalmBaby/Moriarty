@@ -14,7 +14,9 @@
  * The five lifecycles are distinct and are kept distinct here:
  *
  *  - Engine process lifecycle: this host may own the native subprocess. It requests
- *    graceful shutdown through the executable's own stop semantics and never force-kills.
+ *    graceful shutdown through the executable's own stop semantics and never force-kills
+ *    immediately; a bounded fallback applies only to a child that does not respond to the
+ *    graceful request.
  *  - TCP connection lifecycle: establishing and losing a connection.
  *  - Protocol participant readiness: whether this participant has announced itself and is
  *    being served.
@@ -26,7 +28,13 @@
  * that process: `manageProcess` false means this host only connects, and disconnecting from
  * it does not terminate it. No additional engine process is launched because an existing
  * endpoint is temporarily unavailable; establishment is retried within a bounded window and
- * then reported explicitly.
+ * then reported explicitly. A connection that is lost after establishment is re-attempted
+ * within a bounded reconnection window and then reported explicitly rather than silently
+ * retried forever.
+ *
+ * The participant identity is unique per extension instance, so several Moriarty worktrees
+ * and extension instances never collide on the engine's participant routing, and an
+ * instance only ever terminates the subprocess it spawned itself.
  *
  * The host never drives engine execution and never paces it. An absent, slow or disconnected
  * diagnostic consumer does not obstruct the engine.
@@ -34,7 +42,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process"
 
-import { NativeEngineDiagnosticModel, NATIVE_DIAGNOSTIC_LINE_PREFIX, type NativeEngineConnection, type NativeEngineDiagnosticView } from "../../common/native-engine-diagnostics"
+import { NativeEngineDiagnosticModel, NATIVE_DIAGNOSTIC_LINE_PREFIX, type NativeEngineConnection, type NativeEngineDiagnosticView, type NativeEngineOperationalView } from "../../common/native-engine-diagnostics"
 import { DEFAULT_ENDPOINT_HOST, DEFAULT_ENDPOINT_PORT, NativeProtocolClient, type StreamEvent } from "../../native-protocol"
 import { type ExtensionToolBridge } from "./tool-bridge"
 
@@ -43,6 +51,9 @@ export const NATIVE_ENGINE_PROTOCOL_DEMO_ARGUMENT = "--protocol-demo"
 
 /** Retained for compatibility with the interim standard-output demonstration. */
 export const NATIVE_ENGINE_DIAGNOSTICS_DEMO_ARGUMENT = "--diagnostics-demo"
+
+/** The production startup argument of the native engine. */
+export const NATIVE_ENGINE_PRODUCTION_ARGUMENT = "--engine"
 
 export interface NativeEngineHostOptions {
   /** Path of the native development executable. Optional when the host only connects. */
@@ -61,6 +72,19 @@ export interface NativeEngineHostOptions {
   /** Bounded establishment window before a connection failure is reported. */
   establishmentWindowMs?: number
   /**
+   * Launch the engine's production startup instead of the demonstration mode. Storage
+   * root and configuration file are passed to the production startup when named.
+   */
+  production?: boolean
+  /** The engine's isolated storage root (database scopes and capability base directory). */
+  storageRoot?: string
+  /** The engine configuration file selected for the production startup. */
+  configFile?: string
+  /** Bounded wait for a graceful child shutdown before the fallback termination. */
+  shutdownGraceMs?: number
+  /** Bounded reconnection window after an established connection is lost. */
+  reconnectWindowMs?: number
+  /**
    * The universal tool bridge exposing the existing extension tool inventory to the engine.
    * Its capabilities are registered through the universal contract while this participant is
    * connected and retired when the connection ends, so obsolete registrations from an
@@ -69,48 +93,72 @@ export interface NativeEngineHostOptions {
   toolBridge?: ExtensionToolBridge
 }
 
+/** Participant identity counter: unique across instances of this extension host. */
+let hostInstanceCount = 0
 
 export class NativeEngineDiagnosticHost {
   private readonly model = new NativeEngineDiagnosticModel()
   private readonly options: NativeEngineHostOptions
   private readonly manageProcess: boolean
+  private readonly participant: string
 
   private child: ChildProcess | null = null
+  private processStartedAtMs = 0
   private disposed = false
 
-  private client: NativeProtocolClient
+  /** True while a start or connect was requested and not subsequently stopped. */
+  private intentActive = false
+  private previouslyConnected = false
+
+  private client: NativeProtocolClient | null = null
   private subscribed = false
   private spawnFailed = false
+  private lastError = ""
+  private nativeCapabilityCount = 0
   private toolBridge: ExtensionToolBridge | null
   private bridgedCapabilities = 0
+
+  private reconnectTimer: NodeJS.Timeout | null = null
+  private reconnectDeadlineAt = 0
+  private killFallbackTimer: NodeJS.Timeout | null = null
 
   public constructor(options: NativeEngineHostOptions) {
     this.options = options
     this.manageProcess = options.manageProcess ?? Boolean(options.executablePath)
+    this.participant = `moriarty-extension-${process.pid}-${++hostInstanceCount}`
 
-    this.client = new NativeProtocolClient({
-      host: options.host ?? DEFAULT_ENDPOINT_HOST,
-      port: options.port ?? DEFAULT_ENDPOINT_PORT,
-      participant: "moriarty-extension",
-      establishmentWindowMs: options.establishmentWindowMs
-    })
     this.toolBridge = options.toolBridge ?? null
 
     // The existing tool inventory is registered through the universal capability contract.
     // Registration happens before establishment, so the participant declares its
     // capabilities when it announces itself and the engine can discover and invoke them.
     if (this.toolBridge)
-      this.bridgedCapabilities = this.toolBridge.register(this.client.capabilities())
+      this.bridgedCapabilities = this.toolBridge.register(this.ensureClient().capabilities())
+  }
+
+  private ensureClient(): NativeProtocolClient {
+    if (this.client) return this.client
+
+    const client = new NativeProtocolClient({
+      host: this.options.host ?? DEFAULT_ENDPOINT_HOST,
+      port: this.options.port ?? DEFAULT_ENDPOINT_PORT,
+      participant: this.participant,
+      establishmentWindowMs: this.options.establishmentWindowMs
+    })
 
     // Diagnostic records arrive as streamed information. Each record is fed into the
     // existing model through the established record contract, so the model, the records and
     // the widget are reused unchanged.
-    this.client.on("stream", (event: StreamEvent) => this.consume(event))
+    client.on("stream", (event: StreamEvent) => this.consume(event))
 
     // The connection lifecycle is observed and published into the model, so the existing
     // presentation is unchanged and a subscription is established as soon as the participant
     // is ready.
-    this.client.on("state", () => this.observeConnection())
+    client.on("state", () => this.observeConnection())
+
+    this.client = client
+
+    return client
   }
 
   private consume(event: StreamEvent): void {
@@ -139,7 +187,8 @@ export class NativeEngineDiagnosticHost {
       if (!this.spawn()) return false
     }
 
-    this.connect()
+    this.intentActive = true
+    this.ensureClient().connect()
 
     return true
   }
@@ -150,11 +199,25 @@ export class NativeEngineDiagnosticHost {
    */
   public connect(): boolean {
     if (this.disposed) return false
-    if (this.client.isConnected()) return true
+    if (this.client?.isConnected()) return true
 
-    this.client.connect()
+    this.intentActive = true
+    this.ensureClient().connect()
 
     return true
+  }
+
+  private defaultArguments(): string[] {
+    if (this.options.production) {
+      const engineArguments = [NATIVE_ENGINE_PRODUCTION_ARGUMENT, `--engine-port=${this.options.port ?? DEFAULT_ENDPOINT_PORT}`]
+      if (this.options.storageRoot)
+        engineArguments.push(`--engine-storage-root=${this.options.storageRoot}`)
+      if (this.options.configFile)
+        engineArguments.push(`--engine-config=${this.options.configFile}`)
+      return engineArguments
+    }
+
+    return [NATIVE_ENGINE_PROTOCOL_DEMO_ARGUMENT, `--protocol-port=${this.options.port ?? DEFAULT_ENDPOINT_PORT}`]
   }
 
   private spawn(): boolean
@@ -166,13 +229,11 @@ export class NativeEngineDiagnosticHost {
       // A host that does not own the process cannot spawn one, and no additional engine
       // process is launched because an endpoint is unavailable.
       this.spawnFailed = true
+      this.lastError = "no engine executable is configured or discoverable"
       return false
     }
 
-    const engineArguments = this.options.arguments ?? [
-      NATIVE_ENGINE_PROTOCOL_DEMO_ARGUMENT,
-      `--protocol-port=${this.options.port ?? DEFAULT_ENDPOINT_PORT}`
-    ]
+    const engineArguments = this.options.arguments ?? this.defaultArguments()
 
     let spawned: ChildProcess
 
@@ -183,28 +244,47 @@ export class NativeEngineDiagnosticHost {
         shell: false
       })
     }
-    catch
+    catch (error)
     {
       // A spawn failure is reported as such rather than silently accommodated.
       this.child = null
       this.spawnFailed = true
+      this.lastError = `the engine process could not be spawned: ${error instanceof Error ? error.message : String(error)}`
       this.model.setConnection("spawn-failed")
       return false
     }
 
     this.child = spawned
     this.spawnFailed = false
+    this.processStartedAtMs = Date.now()
 
-    spawned.on("error", () => {
+    // Ordinary engine output is consumed as it arrives: the bounded model tail keeps it,
+    // and the engine's explicit bind-failure report reaches the operational error field.
+    spawned.stdout?.on("data", (chunk: Buffer) => this.model.feed(String(chunk)))
+    spawned.stderr?.on("data", (chunk: Buffer) => {
+      const lines = String(chunk).split("\n").map((line) => line.trim()).filter((line) => line.length > 0)
+      if (lines.length > 0) this.lastError = lines[lines.length - 1]
+    })
+
+    spawned.on("error", (error: Error) => {
       if (this.child === spawned) this.child = null
       this.spawnFailed = true
+      this.lastError = `the engine process could not be started: ${error.message}`
       this.model.setConnection("spawn-failed")
     })
 
-    spawned.on("exit", () => {
+    spawned.on("exit", (code, signal) => {
       // The engine process lifecycle ends here. The connection lifecycle and the extension
       // lifecycle are separate, so nothing about a connection outcome is inferred from it.
-      if (this.child === spawned) this.child = null
+      const owned = this.child === spawned
+      this.child = null
+      this.processStartedAtMs = 0
+
+      if (owned && code !== 0 && code !== null)
+        this.lastError = `the engine process exited with code ${code}; if the port is occupied another engine instance is already listening on it`
+      else if (owned && signal)
+        this.lastError = `the engine process terminated by signal ${signal}`
+
       this.model.setConnection("disconnected")
     })
 
@@ -216,7 +296,7 @@ export class NativeEngineDiagnosticHost {
    * invocation mechanism. Called once the connection is established.
    */
   public subscribeDiagnostics(): void {
-    if (this.subscribed || !this.client.isConnected()) return
+    if (!this.client || this.subscribed || !this.client.isConnected()) return
 
     this.subscribed = true
 
@@ -229,18 +309,67 @@ export class NativeEngineDiagnosticHost {
 
   /**
    * Request graceful shutdown of a host-managed engine process. An independently running
-   * engine is never terminated: this only disconnects.
+   * engine is never terminated: this only disconnects. A bounded fallback applies only to
+   * an owned child that does not respond to the graceful request.
    */
   public stop(): void {
-    this.client.dispose()
+    this.intentActive = false
+    this.cancelReconnection()
+    this.client?.dispose()
+    this.client = null
     this.subscribed = false
 
     if (!this.manageProcess || !this.child) return
 
-    // Graceful shutdown through the executable's own stop semantics. Nothing is force-killed.
-    this.child.kill("SIGTERM")
+    // Graceful shutdown through the executable's own stop semantics. Nothing is force-killed
+    // immediately; the fallback is bounded and only for an unresponsive child.
+    const child = this.child
+    child.kill("SIGTERM")
+
+    const graceMs = this.options.shutdownGraceMs ?? 5000
+    this.killFallbackTimer = setTimeout(() => {
+      this.killFallbackTimer = null
+      if (this.child === child) {
+        this.lastError = "the engine did not shut down gracefully within the bounded wait; a fallback termination was applied"
+        this.child.kill("SIGKILL")
+      }
+    }, graceMs)
   }
 
+  /** Disconnect without terminating anything. An independently running engine keeps operating. */
+  public disconnect(): void {
+    this.intentActive = false
+    this.cancelReconnection()
+    this.client?.dispose()
+    this.subscribed = false
+    this.client = null
+  }
+
+  /** Stop an owned engine and start it again, reporting the port release delay explicitly. */
+  /** Stop an owned engine and start it again once the old process has settled. */
+  public restart(): boolean {
+    this.stop()
+
+    // The owned process settles before a new engine binds the endpoint. The wait is
+    // bounded and reported rather than looping silently.
+    let attempts = 0
+    const attempt = (): void => {
+      if (this.disposed) return
+      if (this.child)
+      {
+        if (++attempts >= 40)
+        {
+          this.lastError = "the engine process did not finish shutting down for the restart"
+          return
+        }
+        setTimeout(attempt, 250)
+        return
+      }
+      this.start()
+    }
+    setTimeout(attempt, 250)
+    return true
+  }
   /** True when a host-managed engine process is running. */
   public running(): boolean {
     return this.child !== null
@@ -248,7 +377,7 @@ export class NativeEngineDiagnosticHost {
 
   /** True when the TCP connection to the engine is established. */
   public connected(): boolean {
-    return this.client.isConnected()
+    return this.client?.isConnected() ?? false
   }
 
   public view(): NativeEngineDiagnosticView {
@@ -263,28 +392,60 @@ export class NativeEngineDiagnosticHost {
     return this.model.connectionState()
   }
 
+  /** The operational view assembled from observed facts only. */
+  public operational(): NativeEngineOperationalView {
+    return {
+      hostingMode: this.manageProcess ? "managed" : "external",
+      endpoint: `${this.options.host ?? DEFAULT_ENDPOINT_HOST}:${this.options.port ?? DEFAULT_ENDPOINT_PORT}`,
+      participant: this.participant,
+      processRunning: this.child !== null,
+      processPid: this.child?.pid ?? null,
+      processStartedAtMs: this.processStartedAtMs,
+      connection: this.model.connectionState(),
+      lastError: this.lastError,
+      bridgedCapabilityCount: this.bridgedCapabilities,
+      nativeCapabilityCount: this.nativeCapabilityCount,
+      diagnosticSubscribed: this.subscribed
+    }
+  }
+
   /**
    * Publish the connection state observed from the protocol into the model, so the existing
-   * presentation is unchanged. Called by the state listener installed in the constructor.
+   * presentation is unchanged. Called by the state listener installed on the client.
    */
   public observeConnection(): void {
-    const state = this.client.connectionState()
+    const client = this.client
+    if (!client) return
+
+    const state = client.connectionState()
 
     if (state === "connected") {
+      this.previouslyConnected = true
+
       // The bridged inventory is (re)established with this connection, so a reconnecting
       // participant declares its current state rather than an obsolete one.
       if (this.toolBridge && this.bridgedCapabilities === 0)
-        this.bridgedCapabilities = this.toolBridge.register(this.client.capabilities())
+        this.bridgedCapabilities = this.toolBridge.register(client.capabilities())
 
       this.model.setConnection("connected")
       this.subscribeDiagnostics()
+
+      // Discovery through the ordinary catalog request: the native capability count is an
+      // observed fact about what the engine actually provides.
+      void client.discover().then((outcome) => {
+        if (outcome.succeeded && this.client === client)
+          this.nativeCapabilityCount = outcome.declarations.length
+          this.model.publish()
+      })
       return
     }
 
     // Retired with the connection: capabilities this participant provided no longer exist,
     // and a stale registration must never be answerable afterwards.
     if (this.toolBridge && this.bridgedCapabilities > 0)
-      this.bridgedCapabilities -= this.toolBridge.retire(this.client.capabilities())
+      this.bridgedCapabilities -= this.toolBridge.retire(client.capabilities())
+
+    this.nativeCapabilityCount = 0
 
     if (this.spawnFailed) {
       this.model.setConnection("spawn-failed")
@@ -292,6 +453,47 @@ export class NativeEngineDiagnosticHost {
     }
 
     this.model.setConnection("disconnected")
+
+    // A connection that was established and then lost is re-attempted within the bounded
+    // reconnection window while this host's intent remains active. It is then reported
+    // explicitly rather than silently retried forever.
+    if (this.intentActive && !this.disposed && this.previouslyConnected)
+      this.scheduleReconnection()
+  }
+
+  private scheduleReconnection(): void {
+    if (this.reconnectTimer || !this.client) return
+
+    const windowMs = this.options.reconnectWindowMs ?? 30000
+    this.reconnectDeadlineAt = Date.now() + windowMs
+
+    this.reconnectTimer = setInterval(() => {
+      const client = this.client
+      if (!client || !this.intentActive || this.disposed) {
+        this.cancelReconnection()
+        return
+      }
+
+      if (client.isConnected()) {
+        this.cancelReconnection()
+        return
+      }
+
+      if (Date.now() >= this.reconnectDeadlineAt) {
+        this.cancelReconnection()
+        this.lastError = "the engine connection was lost and the bounded reconnection window expired"
+        return
+      }
+
+      client.connect()
+    }, 1000)
+  }
+
+  private cancelReconnection(): void {
+    if (this.reconnectTimer) {
+      clearInterval(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
   }
 
   /** The number of extension capabilities currently registered through the universal contract. */

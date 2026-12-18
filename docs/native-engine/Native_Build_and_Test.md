@@ -37,6 +37,39 @@ cmake -S engine -B engine/build
 cmake --build engine/build
 ```
 
+## Production engine startup
+
+The engine's normal operational startup is `--engine`. It is distinct from every synthetic
+demonstration mode: it initializes the configuration loader, the database subsystem, the change
+notification subsystem, the listening TCP endpoint, the universal communication protocol
+sessions and the native filesystem capabilities through their own state machines, and
+publishes live engine diagnostics to subscribed participants over the protocol.
+
+```text
+engine/build/moriarty-engine --engine
+engine/build/moriarty-engine --engine --engine-port=1701
+engine/build/moriarty-engine --engine --engine-port=0 --engine-storage-root=<dir>
+engine/build/moriarty-engine --engine --engine-config=<file> --providers-config=<file>
+```
+
+- `--engine-port=` names the listening port. The default is Moriarty's documented default of
+  1701 on loopback; port 0 requests an operating-system-assigned ephemeral port. A port that
+  cannot be bound is reported explicitly on standard error and the engine exits with failure;
+  it is never silently reselected.
+- `--engine-storage-root=` is the isolated storage root for database scopes and the base
+  directory of the native filesystem capabilities. When empty, the configured storage root
+  from the engine configuration's "database" section is used.
+- `--engine-config=` and `--providers-config=` name the configuration files read through the
+  existing configuration loader. When neither is named, the engine uses defined defaults and
+  publishes no configuration. An invalid configuration file is reported and the engine keeps
+  operating.
+- `--demo-duration-ms=` stops gracefully after that many milliseconds; `SIGINT` and `SIGTERM`
+  also request graceful shutdown through the machines' own states.
+
+The engine requires no inference provider and remains operational with no connected extension
+and no diagnostic consumer. Disconnecting a participant does not terminate the engine. It exits
+with status 0 after a graceful stop and 1 when the listening endpoint could not be bound.
+
 ## Run the engine
 
 ```text
@@ -381,7 +414,8 @@ Current state after Assignment 6:
 | `engine/include/moriarty/engine/transport.h`, `engine/src/transport.cpp` | The native socket RAII boundary: socket creation, ownership and release, nonblocking mode, TCP_NODELAY, SO_REUSEADDR, operating-system buffer bounds, address resolution (synchronous and off-context asynchronous), bind and listen, accept, nonblocking connect and establishment completion, partial send and receive, orderly shutdown, zero-timeout readiness probing and meaningful network error classification. Platform details are confined to the implementation file. |
 | `engine/include/moriarty/engine/tcp_transport.h`, `engine/src/tcp_transport.cpp` | Configuration-driven `TcpTransportSettings` with documented defaults (loopback `127.0.0.1`, port `1701`), bidirectional `TcpConnection` byte transport with bounded send and receive buffering, explicit submission refusal, backpressure, monotonic never-reused connection identity, the `ConnectionDirectory` identity and observation store with weak ownership, `ListenerReadinessStore`, and the `TcpListener`, `AcceptedConnection` and `OutboundConnection` state machines. |
 | `engine/third_party/simpleson/` | Vendored Simpleson (`json.h`, `json.cpp`, `LICENSE.md`) plus `PROVENANCE.md` recording upstream revision, licence, remaining limitations and every local modification. `json.h` is unmodified. |
-| `engine/src/main.cpp` | Runs the synthetic demonstration; `--diagnostics-demo` runs the sustained diagnostics demonstration; `--configuration-demo` runs the configuration demonstration; `--database-demo` runs the database demonstration; `--notification-demo` runs the database change notification demonstration; `--transport-demo` runs the TCP transport demonstration; `--transport-peer=host:port` runs a separate operating-system TCP peer process; `--transport-port=` names the isolated listening port. |
+| `engine/src/main.cpp` | Runs the production engine with `--engine`; the synthetic demonstration by default; `--diagnostics-demo` runs the sustained diagnostics demonstration; `--configuration-demo` runs the configuration demonstration; `--database-demo` runs the database demonstration; `--notification-demo` runs the database change notification demonstration; `--transport-demo` runs the TCP transport demonstration; `--transport-peer=host:port` runs a separate operating-system TCP peer process; `--transport-port=` names the isolated listening port. |
+| `engine/src/production_startup.h`, `engine/src/production_startup.cpp` | The production engine startup: configuration loader, database subsystem, change notifier, listening endpoint, protocol sessions, native filesystem capabilities and the diagnostics publisher, each through its own state machine. |
 | `engine/src/configuration_demo.h`, `engine/src/configuration_demo.cpp` | The Assignment 3.1 configuration demonstration, labelled as reading sanitized fixtures. |
 | `engine/src/database_demo.h`, `engine/src/database_demo.cpp` | The Assignment 4 database demonstration using actual SQLite databases and actual native state machine execution, isolated from production data. |
 | `engine/src/notification_demo.h`, `engine/src/notification_demo.cpp` | The Assignment 5 notification demonstration using actual SQLite transactions and actual independent native state machines, with a minimal demonstration schema isolated from production data. |
