@@ -25,19 +25,50 @@
 #include <unordered_map>
 #include <vector>
 
+#include <functional>
 #include "moriarty/engine/protocol.h"
 
 namespace moriarty::engine::protocol
 {
 
 // ---------------------------------------------------------------------------
-// One logical invocation request.
+// One logical invocation request, its outcome and its incremental publication.
 // ---------------------------------------------------------------------------
 
-// Incremental publication for one invocation, provided by the serving session.
-// A capability emits through this and never touches a transport, a codec, a socket or
-// a scheduling opportunity. It carries no transport detail, so the same capability
-// serves a local invocation and a remotely originated one identically.
+// A cancellation request for one deferred invocation. The capability supplies it, so
+// cancellation reaches its own execution rather than any transport. A cancellation
+// request establishes nothing about the outcome; settlement is reported.
+//
+using InvocationCancellation = std::function<void()>;
+
+// The outcome of one invocation, in the common logical representation. Declared before
+// the emitter so the emitter can settle one without any transport detail.
+struct InvocationOutcome
+{
+    bool succeeded = false;
+
+    // Result content for a successful invocation.
+    Value result;
+    std::string resultType;
+
+    // Structured failure. States whether the operation was actually executed, so
+    // a refusal is never mistaken for an absence of execution and a lost response
+    // is never mistaken for either outcome.
+    ProtocolError error;
+
+    // True when the implementation claimed this correlation identity for deferred
+    // settlement through the emitter. No terminal response is sent now: the settlement
+    // arrives later from whatever execution context the capability's own work runs in.
+    // A deferred invocation is not a refusal, and it is not evidence that anything
+    // was executed either.
+    bool deferred = false;
+};
+
+// Incremental publication and deferred settlement for one invocation, provided by
+// the serving session. A capability emits and settles through this and never touches
+// a transport, a codec, a socket or a scheduling opportunity. It carries no transport
+// detail, so the same capability serves a local invocation and a remotely originated
+// one identically.
 class InvocationEmitter
 {
 public:
@@ -45,6 +76,17 @@ public:
 
     virtual void emit(std::string_view streamId, std::string_view topic, StreamPhase phase,
                       const Value& content) = 0;
+
+    // Claim one correlation identity for deferred settlement, optionally with a
+    // cancellation request that reaches this capability's own execution. Returns false
+    // when the identity is already claimed or the bounded capacity is exhausted, so
+    // the refusal is reported rather than accommodated.
+    virtual bool defer(std::string_view correlationId, const InvocationCancellation& cancellation) = 0;
+
+    // Settle one deferred invocation. Callable from any context: it enqueues the
+    // correlated terminal response and returns promptly. It never blocks and never
+    // calls a consumer synchronously.
+    virtual void settle(std::string_view correlationId, const InvocationOutcome& outcome) = 0;
 };
 
 // The canonical logical invocation representation. It is independent of the syntax
@@ -62,24 +104,14 @@ struct InvocationRequest
     // Canonical arguments.
     Value arguments;
 
-    // Provided by the serving session when incremental information is expected.
-    // Null for an invocation that produces no stream.
+    // The correlation identity of this invocation, provided by the serving session.
+    // A capability that cannot settle within one opportunity uses it to answer the
+    // request that produced it later, so correlation is never extracted from text.
+    std::string correlationId;
+
+    // Provided by the serving session when incremental information is expected or the
+    // invocation is settled later. Null for an invocation that has no emitter.
     InvocationEmitter* emitter = nullptr;
-};
-
-// The outcome of one invocation, in the common logical representation.
-struct InvocationOutcome
-{
-    bool succeeded = false;
-
-    // Result content for a successful invocation.
-    Value result;
-    std::string resultType;
-
-    // Structured failure. States whether the operation was actually executed, so
-    // a refusal is never mistaken for an absence of execution and a lost response
-    // is never mistaken for either outcome.
-    ProtocolError error;
 };
 
 // ---------------------------------------------------------------------------
@@ -97,7 +129,11 @@ public:
     virtual const CapabilityDeclaration& declaration() const = 0;
 
     // One invocation. Bounded work: an implementation performs its own bounded
-    // portion and returns. It is never called from a blocking network path.
+    // portion and returns. It is never called from a blocking network path. An
+    // implementation whose work cannot be bounded within one opportunity claims the
+    // correlation identity through `request.emitter->defer(...)`, returns an outcome
+    // marked `deferred`, and settles the invocation later from its own execution.
+    // The outcome returned in that case is not transmitted.
     virtual InvocationOutcome invoke(const InvocationRequest& request, ProtocolError& error) = 0;
 };
 

@@ -25,13 +25,13 @@ import {
   DEFAULT_MAXIMUM_FRAME_BYTES,
   FrameDecoder,
   FrameEncoder,
-  type ProtocolFailure,
-  noFailure
+  type ProtocolFailure
 } from "./frame"
-import { CapabilityRegistry } from "./capabilities"
+import { CapabilityRegistry, type InvocationEmitter, type InvocationOutcome } from "./capabilities"
 import {
   type CapabilityDeclaration,
   type Message,
+  type StreamPhase,
   decodeMessage,
   encodeMessage,
   isTerminalPhase,
@@ -85,6 +85,12 @@ export interface NativeProtocolStatus {
   outboundQueued: number
   droppedOutbound: number
   servedInvocationCount: number
+  /** Inbound invocations this participant is serving and has not yet settled. */
+  servingInvocationCount: number
+  /** Settlements for identities never claimed, counted rather than misattributed. */
+  unmatchedSettlementCount: number
+  /** Cancellation requests received for invocations being served. */
+  cancelledServedCount: number
 
   lastError: string
 }
@@ -133,6 +139,15 @@ export class NativeProtocolClient extends EventEmitter {
   /** Bounded memory of correlation identities already answered, so a repeated identity
    *  is reported as a duplicate rather than mistaken for a second execution. */
   private readonly servedIds: string[] = []
+  /**
+   * Correlation identities of inbound invocations this participant is serving, claimed for
+   * later settlement. Bounded, so a capability that settles later cannot accumulate storage
+   * without bound. The value records whether cancellation was requested.
+   */
+  private readonly claimedServed = new Map<string, boolean>()
+
+  /** Inbound invocations whose cancellation was requested while they were being served. */
+  private readonly cancelledServed = new Set<string>()
 
   private readonly registry: CapabilityRegistry
 
@@ -147,6 +162,9 @@ export class NativeProtocolClient extends EventEmitter {
   private duplicateCorrelationCount = 0
   private unrecognizedResponseCount = 0
   private servedInvocationCount = 0
+  private unmatchedSettlementCount = 0
+  private cancelledServedCount = 0
+  private droppedServedClaimCount = 0
 
   private correlationSequence = 0
 
@@ -219,6 +237,9 @@ export class NativeProtocolClient extends EventEmitter {
       outboundQueued: this.outbound.length,
       droppedOutbound: this.droppedOutbound,
       servedInvocationCount: this.servedInvocationCount,
+      servingInvocationCount: this.claimedServed.size,
+      unmatchedSettlementCount: this.unmatchedSettlementCount,
+      cancelledServedCount: this.cancelledServedCount,
       lastError: this.lastError
     }
   }
@@ -453,16 +474,16 @@ export class NativeProtocolClient extends EventEmitter {
   }
 
   private handleInvoke(message: Message): void {
-    const operation = message.operation ?? ""
+    const id = message.id ?? ""
 
     // A repeated correlation identity is reported as a duplicate rather than treated as
     // a second execution.
-    if (this.servedIds.includes(message.id ?? "")) {
+    if (this.servedIds.includes(id)) {
       this.duplicateCorrelationCount += 1
 
       this.send({
         kind: "result",
-        id: message.id ?? "",
+        id,
         hasSettlement: true,
         succeeded: false,
         error: { code: "DUPLICATE_CORRELATION", message: "the correlation identity was already answered", retryable: false, executed: false }
@@ -471,40 +492,115 @@ export class NativeProtocolClient extends EventEmitter {
       return
     }
 
-    this.rememberServedId(message.id ?? "")
+    this.rememberServedId(id)
     this.servedInvocationCount += 1
 
-    const outcome = { succeeded: false, resultType: "", result: null as unknown }
-    const problem = this.registry.invoke(
-      {
-        operation,
-        receiver: message.receiver ?? "",
-        arguments: (typeof message.content === "object" && message.content !== null ? message.content : {}) as Record<string, unknown>
-      },
-      outcome
-    )
+    // The serving connection is the emitter for this invocation, so a capability publishes
+    // incremental information and settles later through the common stream and response
+    // contract rather than through any transport-specific channel. It never touches a
+    // socket, a codec or this dispatch opportunity.
+    this.claimServed(id)
 
-    if (problem === null) {
+    const emitter: InvocationEmitter = {
+      emit: (streamId: string, topic: string, phase: StreamPhase, content: unknown) => {
+        this.send({ kind: "stream", streamId, topic, phase, content })
+      },
+      settle: (correlationId: string, outcome: InvocationOutcome) => this.settleServed(correlationId, outcome)
+    }
+
+    void this.serve(message, emitter)
+  }
+
+  /**
+   * Serve one inbound invocation. An existing asynchronous capability answers through a
+   * promise, so several invocations remain outstanding independently and the dispatch
+   * opportunity returns promptly rather than waiting for any of them.
+   */
+  private async serve(message: Message, emitter: InvocationEmitter): Promise<void> {
+    const id = message.id ?? ""
+
+    const result = await this.registry.invoke({
+      operation: message.operation ?? "",
+      receiver: message.receiver ?? "",
+      arguments: (typeof message.content === "object" && message.content !== null
+        ? message.content
+        : {}) as Record<string, unknown>,
+      id,
+      emitter
+    })
+
+    // A cancellation request does not establish that cancellation succeeded. The
+    // implementation may still have run, so only the request is reported.
+    if (this.cancelledServed.delete(id)) {
+      this.cancelledServedCount += 1
+
       this.send({
         kind: "result",
-        id: message.id ?? "",
+        id,
         hasSettlement: true,
-        succeeded: true,
-        resultType: outcome.resultType,
-        content: outcome.result
+        succeeded: false,
+        error: { code: "CANCELLED", message: "the request was cancelled", retryable: false, executed: false }
       })
 
       return
     }
 
+    if (result.failure !== null) {
+      this.send({
+        kind: "result",
+        id,
+        hasSettlement: true,
+        succeeded: false,
+        error: result.failure
+      })
+
+      return
+    }
+
+    // A deferred invocation is not answered here. Its terminal response arrives later
+    // through the emitter, correlated to the identity that produced it.
+    if (result.outcome.deferred) return
+
+    this.settleServed(id, result.outcome)
+  }
+
+  /** Claim one served correlation identity for later settlement. Bounded. */
+  private claimServed(id: string): void {
+    if (id.length === 0) return
+
+    if (this.claimedServed.has(id)) return
+
+    if (this.claimedServed.size >= this.maximumServedIdentities) {
+      this.droppedServedClaimCount += 1
+      return
+    }
+
+    this.claimedServed.set(id, false)
+  }
+
+  /** Settle one served invocation. Callable once it has actually produced an outcome. */
+  private settleServed(id: string, outcome: InvocationOutcome): void {
+    if (!this.claimedServed.has(id)) {
+      // A settlement for an identity this participant never claimed is counted and
+      // dropped. It is never mistaken for the response to another execution.
+      this.unmatchedSettlementCount += 1
+      return
+    }
+
+    // Terminal response semantics: the identity is retired, so a repeat is unmatched.
+    this.claimedServed.delete(id)
+
     this.send({
       kind: "result",
-      id: message.id ?? "",
+      id,
       hasSettlement: true,
-      succeeded: false,
-      error: problem
+      succeeded: outcome.succeeded,
+      resultType: outcome.resultType,
+      content: outcome.result,
+      ...(outcome.succeeded ? {} : { error: outcome.error ?? { code: "INTERNAL" as ProtocolFailure["code"], message: "the invocation failed", retryable: false, executed: false } })
     })
   }
+
 
   private handleResult(message: Message): void {
     const pending = this.outstanding.get(message.id ?? "")
@@ -578,6 +674,15 @@ export class NativeProtocolClient extends EventEmitter {
         result: null,
         error: { code: "CANCELLED", message: "the request was cancelled", retryable: false, executed: false }
       })
+
+      return
+    }
+    // A cancellation request for an inbound invocation this participant is serving.
+    // It does not establish that cancellation succeeded: the capability may still run.
+    // The request is recorded and reported when the invocation settles.
+    if (this.claimedServed.has(message.id ?? "")) {
+      this.claimedServed.set(message.id ?? "", true)
+      this.cancelledServed.add(message.id ?? "")
 
       return
     }
@@ -724,6 +829,10 @@ export class NativeProtocolClient extends EventEmitter {
 
     // Only the facts that are known are reported here too.
     this.settleOutstanding("the client was disposed; no outcome is known")
+    // Invocations being served are released. Nothing is invented about their outcome and
+    // no potentially mutating invocation is replayed.
+    this.claimedServed.clear()
+    this.cancelledServed.clear()
 
     if (socket) {
       this.state = "disconnected"

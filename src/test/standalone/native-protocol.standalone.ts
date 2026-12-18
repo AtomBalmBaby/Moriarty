@@ -519,7 +519,7 @@ test("logical message validation reports each unusable case explicitly", () => {
 // Capability registration, discovery and local invocation
 // ---------------------------------------------------------------------------
 
-test("capability registration, discovery and local invocation behave identically to the native side", () => {
+test("capability registration, discovery and local invocation behave identically to the native side", async () => {
   const registry = new CapabilityRegistry()
   const implementation = demonstrationImplementation()
 
@@ -554,46 +554,34 @@ test("capability registration, discovery and local invocation behave identically
   assert.equal(bounded.register(second, implementation)?.code, "CAPACITY_EXHAUSTED", "registration beyond the maximum is refused")
   assert.equal(bounded.refusedRegistrationCount(), 1, "the refusal is counted")
 
-  // Local invocation performs no transmission and no serialization.
-  const outcome = { succeeded: false, resultType: "", result: null as unknown }
+  // Local invocation performs no transmission and no serialization. It may answer
+  // immediately, so the invocation is awaited rather than blocked inside a dispatch.
+  const ping = await registry.invoke({ operation: "ts.demo.ping", receiver: "", arguments: { text: "acknowledge" }, id: "verifier:1" })
 
-  assert.equal(
-    registry.invoke({ operation: "ts.demo.ping", receiver: "", arguments: { text: "acknowledge" } }, outcome)?.code ?? "NONE",
-    "NONE",
-    "a local invocation succeeds"
-  )
-
-  assert.equal(outcome.succeeded, true, "the outcome reports success")
-  assert.equal(outcome.resultType, "ts_ping", "the outcome names its result type")
-  assert.equal((outcome.result as Record<string, unknown>).acknowledged, "acknowledge", "the result is preserved")
+  assert.equal(ping.failure?.code ?? "NONE", "NONE", "a local invocation succeeds")
+  assert.equal(ping.outcome.succeeded, true, "the outcome reports success")
+  assert.equal(ping.outcome.resultType, "ts_ping", "the outcome names its result type")
+  assert.equal((ping.outcome.result as Record<string, unknown>).acknowledged, "acknowledge", "the result is preserved")
 
   // A receiver-dependent operation cannot be invoked without its receiver.
-  assert.equal(
-    registry.invoke({ operation: "ts.demo.counter.increment", receiver: "", arguments: {} }, outcome)?.code,
-    "INVALID_ARGUMENT",
-    "a receiver-dependent operation without a receiver is refused"
-  )
+  const noReceiver = await registry.invoke({ operation: "ts.demo.counter.increment", receiver: "", arguments: {}, id: "verifier:2" })
+
+  assert.equal(noReceiver.failure?.code, "INVALID_ARGUMENT", "a receiver-dependent operation without a receiver is refused")
 
   // An unregistered argument is reported rather than silently ignored.
-  assert.equal(
-    registry.invoke({ operation: "ts.demo.ping", receiver: "", arguments: { text: "x", smuggled: "y" } }, outcome)?.code,
-    "INVALID_ARGUMENT",
-    "an unregistered argument is refused"
-  )
+  const smuggled = await registry.invoke({ operation: "ts.demo.ping", receiver: "", arguments: { text: "x", smuggled: "y" }, id: "verifier:3" })
+
+  assert.equal(smuggled.failure?.code, "INVALID_ARGUMENT", "an unregistered argument is refused")
 
   // A mistyped argument is reported.
-  assert.equal(
-    registry.invoke({ operation: "ts.demo.ping", receiver: "", arguments: { text: 5 } }, outcome)?.code,
-    "INVALID_ARGUMENT",
-    "a mistyped argument is refused"
-  )
+  const mistyped = await registry.invoke({ operation: "ts.demo.ping", receiver: "", arguments: { text: 5 }, id: "verifier:4" })
+
+  assert.equal(mistyped.failure?.code, "INVALID_ARGUMENT", "a mistyped argument is refused")
 
   // An unknown operation is reported.
-  assert.equal(
-    registry.invoke({ operation: "ts.demo.not.there", receiver: "", arguments: {} }, outcome)?.code,
-    "UNKNOWN_OPERATION",
-    "an unknown operation is refused"
-  )
+  const unknown = await registry.invoke({ operation: "ts.demo.not.there", receiver: "", arguments: {}, id: "verifier:5" })
+
+  assert.equal(unknown.failure?.code, "UNKNOWN_OPERATION", "an unknown operation is refused")
 })
 
 // ---------------------------------------------------------------------------

@@ -476,10 +476,13 @@ bool CapabilityRegistry::invoke(const InvocationRequest& request, InvocationOutc
 
     const InvocationOutcome outcome = implementation->invoke(request, error);
 
-    // The implementation reports its own settlement. Argument validation, this
-    // registry and the caller all agree on what executed and what did not.
+    // The implementation reports its own settlement. Argument validation, this registry
+    // and the caller all agree on what executed and what did not. A deferred invocation
+    // is accepted rather than refused: its terminal response arrives later through the
+    // emitter, correlated to the identity that produced it.
     output = outcome;
-    return outcome.succeeded;
+
+        return outcome.succeeded || outcome.deferred;
 }
 
 std::size_t CapabilityRegistry::localCapabilityCount() const

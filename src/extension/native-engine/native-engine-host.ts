@@ -36,6 +36,7 @@ import { spawn, type ChildProcess } from "node:child_process"
 
 import { NativeEngineDiagnosticModel, NATIVE_DIAGNOSTIC_LINE_PREFIX, type NativeEngineConnection, type NativeEngineDiagnosticView } from "../../common/native-engine-diagnostics"
 import { DEFAULT_ENDPOINT_HOST, DEFAULT_ENDPOINT_PORT, NativeProtocolClient, type StreamEvent } from "../../native-protocol"
+import { type ExtensionToolBridge } from "./tool-bridge"
 
 /** The sustained protocol demonstration argument of the native engine. */
 export const NATIVE_ENGINE_PROTOCOL_DEMO_ARGUMENT = "--protocol-demo"
@@ -59,7 +60,15 @@ export interface NativeEngineHostOptions {
   manageProcess?: boolean
   /** Bounded establishment window before a connection failure is reported. */
   establishmentWindowMs?: number
+  /**
+   * The universal tool bridge exposing the existing extension tool inventory to the engine.
+   * Its capabilities are registered through the universal contract while this participant is
+   * connected and retired when the connection ends, so obsolete registrations from an
+   * earlier disconnected participant are never reintroduced.
+   */
+  toolBridge?: ExtensionToolBridge
 }
+
 
 export class NativeEngineDiagnosticHost {
   private readonly model = new NativeEngineDiagnosticModel()
@@ -72,6 +81,8 @@ export class NativeEngineDiagnosticHost {
   private client: NativeProtocolClient
   private subscribed = false
   private spawnFailed = false
+  private toolBridge: ExtensionToolBridge | null
+  private bridgedCapabilities = 0
 
   public constructor(options: NativeEngineHostOptions) {
     this.options = options
@@ -83,6 +94,13 @@ export class NativeEngineDiagnosticHost {
       participant: "moriarty-extension",
       establishmentWindowMs: options.establishmentWindowMs
     })
+    this.toolBridge = options.toolBridge ?? null
+
+    // The existing tool inventory is registered through the universal capability contract.
+    // Registration happens before establishment, so the participant declares its
+    // capabilities when it announces itself and the engine can discover and invoke them.
+    if (this.toolBridge)
+      this.bridgedCapabilities = this.toolBridge.register(this.client.capabilities())
 
     // Diagnostic records arrive as streamed information. Each record is fed into the
     // existing model through the established record contract, so the model, the records and
@@ -247,16 +265,26 @@ export class NativeEngineDiagnosticHost {
 
   /**
    * Publish the connection state observed from the protocol into the model, so the existing
-   * presentation is unchanged. Called by the state listener installed below.
+   * presentation is unchanged. Called by the state listener installed in the constructor.
    */
   public observeConnection(): void {
     const state = this.client.connectionState()
 
     if (state === "connected") {
+      // The bridged inventory is (re)established with this connection, so a reconnecting
+      // participant declares its current state rather than an obsolete one.
+      if (this.toolBridge && this.bridgedCapabilities === 0)
+        this.bridgedCapabilities = this.toolBridge.register(this.client.capabilities())
+
       this.model.setConnection("connected")
       this.subscribeDiagnostics()
       return
     }
+
+    // Retired with the connection: capabilities this participant provided no longer exist,
+    // and a stale registration must never be answerable afterwards.
+    if (this.toolBridge && this.bridgedCapabilities > 0)
+      this.bridgedCapabilities -= this.toolBridge.retire(this.client.capabilities())
 
     if (this.spawnFailed) {
       this.model.setConnection("spawn-failed")
@@ -264,6 +292,11 @@ export class NativeEngineDiagnosticHost {
     }
 
     this.model.setConnection("disconnected")
+  }
+
+  /** The number of extension capabilities currently registered through the universal contract. */
+  public bridgedCapabilityCount(): number {
+    return this.bridgedCapabilities
   }
 
   public dispose(): void {

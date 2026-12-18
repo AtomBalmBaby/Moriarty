@@ -65,6 +65,7 @@ export type ProtocolFailureCode =
   | "CAPACITY_EXHAUSTED"
   | "INTEGER_PRECISION"
   | "CANCELLED"
+  | "NOT_FOUND"
   | "PARTICIPANT_GONE"
   | "INTERNAL"
 

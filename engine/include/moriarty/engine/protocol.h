@@ -135,9 +135,13 @@ enum class ProtocolFailure
 
     // An integer value cannot survive exact representation.
     IntegerPrecision,
-
     // The operation was cancelled.
     Cancelled,
+
+    // The requested thing does not exist where the operation was performed. It is a real
+    // operating-system result of a capability execution, not a refusal of the request,
+    // so it is reported distinctly rather than folded into an internal condition.
+    NotFound,
 
     // The peer or its participant is gone.
     ParticipantGone,

@@ -93,6 +93,7 @@
 #include "database_demo.h"
 #include "notification_demo.h"
 #include "tcp_demo.h"
+#include "capability_demo.h"
 #include "protocol_demo.h"
 
 namespace
@@ -458,6 +459,9 @@ int main(int argc, char** argv)
     bool notificationDemo = false;
     bool transportDemo = false;
     bool protocolDemo = false;
+    bool capabilityDemo = false;
+    std::int32_t capabilityPort = 0;
+    std::string capabilityStorageRoot;
     std::int32_t protocolPort = 0;
     std::string transportPeer;
     std::int32_t transportPort = 0;
@@ -483,6 +487,12 @@ int main(int argc, char** argv)
             transportDemo = true;
         else if (argument == "--protocol-demo")
             protocolDemo = true;
+        else if (argument == "--capability-demo")
+            capabilityDemo = true;
+        else if (argument.starts_with("--capability-port="))
+            capabilityPort = static_cast<std::int32_t>(std::strtol(argument.c_str() + 18, nullptr, 10));
+        else if (argument.starts_with("--capability-storage-root="))
+            capabilityStorageRoot = argument.substr(26);
         else if (argument.starts_with("--protocol-port="))
             protocolPort = static_cast<std::int32_t>(std::strtol(argument.c_str() + 16, nullptr, 10));
         else if (argument.starts_with("--transport-peer="))
@@ -519,6 +529,15 @@ int main(int argc, char** argv)
 
     if (!transportPeer.empty())
         return moriarty::engine::runTransportPeerMode(transportPeer, 1024);
+
+    if (capabilityDemo)
+    {
+        moriarty::engine::CapabilityDemonstrationPaths capabilityPaths;
+        capabilityPaths.port = capabilityPort;
+        capabilityPaths.storageRoot = capabilityStorageRoot;
+        capabilityPaths.durationMs = durationMs;
+        return moriarty::engine::runCapabilityDemonstration(capabilityPaths);
+    }
 
     if (protocolDemo)
     {

@@ -521,6 +521,37 @@ std::size_t ProtocolSession::duplicateCorrelationCount() const
     return duplicateCorrelationCount_;
 }
 
+// Deferred settlement accounting. Counts only; never payload contents.
+std::size_t ProtocolSession::deferredInvocationCount() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return deferred_.size();
+}
+
+std::size_t ProtocolSession::deferredSettlementCount() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return deferredSettlementCount_;
+}
+
+std::size_t ProtocolSession::deferredCapacityRefusalCount() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return deferredCapacityRefusalCount_;
+}
+
+std::size_t ProtocolSession::cancelledDeferredCount() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return cancelledDeferredCount_;
+}
+
+std::size_t ProtocolSession::unmatchedSettlementCount() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return unmatchedSettlementCount_;
+}
+
 std::size_t ProtocolSession::outstandingCount() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -1003,7 +1034,7 @@ void ProtocolSession::execute()
 }
 
 void ProtocolSession::emit(std::string_view streamId, std::string_view topic, StreamPhase phase,
-                         const Value& content)
+              const Value& content)
 {
     Message message;
     message.kind = MessageKind::Stream;
@@ -1019,6 +1050,83 @@ void ProtocolSession::emit(std::string_view streamId, std::string_view topic, St
 
     if (!error.isNone())
         lastError_ = error.describe();
+}
+
+bool ProtocolSession::defer(std::string_view correlationId, const InvocationCancellation& cancellation)
+{
+    const std::string id(correlationId);
+
+    if (id.empty())
+        return false;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    // An identity already claimed is not claimed again, so one request is never settled
+    // twice by two execution contexts.
+    if (deferred_.find(id) != deferred_.end())
+        return false;
+
+    // The explicit resource boundary. A claim beyond the configured capacity is refused
+    // explicitly rather than accommodated.
+    const std::size_t capacity = context_ ? context_->settings().maximumOutstandingRequests
+                                          : defaultMaximumOutstandingRequests;
+
+    if (deferred_.size() >= capacity)
+    {
+        ++deferredCapacityRefusalCount_;
+        return false;
+    }
+
+    DeferredInvocation entry;
+    entry.cancellation = cancellation;
+
+    deferred_[id] = entry;
+
+    return true;
+}
+
+void ProtocolSession::settle(std::string_view correlationId, const InvocationOutcome& outcome)
+{
+    const std::string id(correlationId);
+
+    // The claim is taken under the mutex and the response is enqueued outside it, so
+    // the non-recursive mutex is never held across encoding work or across capability
+    // code from another context.
+    bool cancellationRequested = false;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+
+        const auto found = deferred_.find(id);
+
+        if (found == deferred_.end())
+        {
+            // A settlement for an identity this session never claimed is counted and
+            // dropped. It is never mistaken for the response to another execution.
+            ++unmatchedSettlementCount_;
+            return;
+        }
+
+        cancellationRequested = found->second.cancellationRequested;
+
+        // Terminal settlement: the identity is retired, so a repeat is unmatched.
+        deferred_.erase(found);
+        ++deferredSettlementCount_;
+    }
+
+    InvocationOutcome reported = outcome;
+
+    // A cancellation request establishes nothing about the outcome. What is reported is
+    // what actually happened to the execution it interrupted.
+    if (cancellationRequested && !reported.succeeded && reported.error.isNone())
+    {
+        reported.error.failure = ProtocolFailure::Cancelled;
+        reported.error.message = "the invocation was cancelled before it settled";
+        reported.error.executed = false;
+        reported.error.retryable = false;
+    }
+
+    respondResult(id, reported);
 }
 
 void ProtocolSession::settleResources(const std::string& reason)
@@ -1074,6 +1182,17 @@ void ProtocolSession::settleResources(const std::string& reason)
         lastError_ = lastError_.empty() ? "outstanding request " + entry.first + " was never answered" : lastError_;
 
     outstanding_.clear();
+    // Deferred invocations that never settled are reported as unsettled facts. Nothing
+    // is invented about their outcome, and no potentially mutating invocation is replayed.
+    if (!deferred_.empty())
+    {
+        lastError_ = lastError_.empty()
+                         ? "deferred invocations never settled: " + std::to_string(deferred_.size())
+                         : lastError_;
+
+        deferred_.clear();
+    }
+
     streams_.clear();
 
     inbound_.clear();
@@ -1360,6 +1479,11 @@ void ProtocolSession::handleInvoke(const Message& message)
     request.receiver = message.receiver;
     request.arguments = message.content;
 
+    // The correlation identity of this invocation is provided here, so a capability
+    // that settles later answers the request that produced it. Identity is never
+    // recovered from presentation text.
+    request.correlationId = message.id;
+
     // The serving session is the emitter for this invocation, so a capability that
     // produces incremental information publishes it through the common stream contract
     // rather than through any transport-specific channel.
@@ -1372,6 +1496,15 @@ void ProtocolSession::handleInvoke(const Message& message)
     // serialization is involved.
     if (context_->capabilities().invoke(request, outcome, error))
     {
+        // An invocation claimed for deferred settlement is not answered here. Its
+        // terminal response arrives later through the emitter, correlated to this
+        // identity, from whatever execution context the capability's own work runs in.
+        if (outcome.deferred)
+        {
+            ++servedCount_;
+            return;
+        }
+
         respondResult(message.id, outcome);
         ++servedCount_;
         return;
@@ -1560,6 +1693,36 @@ void ProtocolSession::handleStream(const Message& message)
 
 void ProtocolSession::handleCancel(const Message& message)
 {
+    // A cancellation request for a deferred invocation reaches the capability's own
+    // execution. The handler is taken under the mutex and invoked outside it, so the
+    // non-recursive mutex is never held across capability code.
+    InvocationCancellation cancellation;
+    bool claimedDeferred = false;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+
+        const auto deferred = deferred_.find(message.id);
+
+        if (deferred != deferred_.end())
+        {
+            claimedDeferred = true;
+            cancellation = deferred->second.cancellation;
+            deferred->second.cancellationRequested = true;
+            ++cancelledDeferredCount_;
+        }
+    }
+
+    if (claimedDeferred)
+    {
+        // A cancellation request establishes nothing about the outcome. The capability's
+        // own execution reports what actually happened when it settles.
+        if (cancellation)
+            cancellation();
+
+        return;
+    }
+
     std::lock_guard<std::mutex> lock(mutex_);
 
     // Cancellation of an outstanding request settles it with an explicit structured

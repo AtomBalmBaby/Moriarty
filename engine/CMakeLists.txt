@@ -113,6 +113,8 @@ add_library(moriarty_engine_core
     src/protocol.cpp
     src/protocol_capabilities.cpp
     src/protocol_session.cpp
+    src/native_capabilities.cpp
+    src/capability_demo.cpp
     src/protocol_demo.cpp
 )
 target_include_directories(moriarty_engine_core PUBLIC include)
@@ -408,4 +410,30 @@ set(PROTOCOL_CHECKS
 
 foreach(check IN LISTS PROTOCOL_CHECKS)
     add_test(NAME ${check} COMMAND engine_protocol_test ${check})
+endforeach()
+
+# Focused native capability verification. Each check gets its own real exit code. Filesystem
+# operations run against real temporary files created inside an isolated storage root by the
+# test itself; nothing outside it is touched and no production data is involved. The session
+# integration check uses real TCP sockets on an isolated operating-system-assigned port.
+add_executable(engine_native_capabilities_test tests/native_capabilities_test.cpp)
+target_link_libraries(engine_native_capabilities_test PRIVATE moriarty_engine_core)
+target_include_directories(engine_native_capabilities_test PRIVATE src)
+
+set(NATIVE_CAPABILITY_CHECKS
+    native-filesystem-write-and-read
+    native-filesystem-delete-real-and-missing
+    native-filesystem-delete-failure
+    native-filesystem-list-and-stat
+    native-filesystem-structured-errors
+    native-filesystem-concurrent-invocations
+    native-filesystem-independent-progression
+    native-filesystem-deferred-settlement-and-cancellation
+    native-filesystem-bounded-concurrency
+    native-filesystem-registration-and-discovery
+    native-filesystem-diagnostic-visibility
+    native-filesystem-session-integration)
+
+foreach(check IN LISTS NATIVE_CAPABILITY_CHECKS)
+    add_test(NAME ${check} COMMAND engine_native_capabilities_test ${check})
 endforeach()

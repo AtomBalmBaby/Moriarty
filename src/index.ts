@@ -82,6 +82,8 @@ import { delayExecution } from "./extension/utils"
 import { shouldAutoloadMoriartyUiLab, UiLabProvider } from "./extension/webview/lab"
 import { applyMoriartyCanvasLocations, MoriartyCanvasProvider } from "./extension/webview/canvas"
 import { NativeEngineDiagnosticHost } from "./extension/native-engine/native-engine-host"
+import { ExtensionToolBridge } from "./extension/native-engine/tool-bridge"
+import { moriartyHierarchy } from "./extension/hierarchical/registry"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
 import { WorkspaceIntelligenceIndex } from "./extension/workspace-index"
@@ -432,11 +434,19 @@ async function activateInner(context: ExtensionContext)
   // disconnecting never terminates it.
   const nativeEngineConfiguration = workspace.getConfiguration("moriarty.nativeEngine")
 
+  // The existing hierarchical tool inventory is exposed to the native engine through the
+  // universal capability bridge. One generic dispatcher derives its declarations from the
+  // registry the existing tools are already registered into, so no second catalog exists.
+  // Capabilities are registered through the universal contract while this participant is
+  // connected and retired when the connection ends.
+  const exposeExtensionTools = nativeEngineConfiguration.get<boolean>("exposeExtensionTools", true)
+
   const nativeEngineHost = new NativeEngineDiagnosticHost({
     executablePath: path.join(context.extensionPath, "engine", "build", "moriarty-engine"),
     host: nativeEngineConfiguration.get<string>("host", "127.0.0.1"),
     port: nativeEngineConfiguration.get<number>("port", 1701),
-    manageProcess: nativeEngineConfiguration.get<boolean>("manageEngine", true)
+    manageProcess: nativeEngineConfiguration.get<boolean>("manageEngine", true),
+    toolBridge: exposeExtensionTools ? new ExtensionToolBridge(moriartyHierarchy) : undefined
   })
   context.subscriptions.push(nativeEngineHost)
   const canvasPrimaryProvider = new MoriartyCanvasProvider(context, agentBenchManager, "primary-sidebar", nativeEngineHost)

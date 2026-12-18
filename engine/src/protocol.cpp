@@ -132,6 +132,13 @@ std::string ProtocolError::code() const
 
         break;
 
+        case ProtocolFailure::NotFound:
+        {
+            return "NOT_FOUND";
+        }
+
+        break;
+
         case ProtocolFailure::ParticipantGone:
         {
             return "PARTICIPANT_GONE";

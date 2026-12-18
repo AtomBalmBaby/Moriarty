@@ -13,24 +13,58 @@
 
 import {
   EXACT_INTEGER_LIMIT,
-  type ProtocolFailure,
-  noFailure
+  type ProtocolFailure
 } from "./frame"
 import type {
   CapabilityDeclaration,
   Message,
   OperationDeclaration,
-  ParameterDeclaration
+  ParameterDeclaration,
+  StreamPhase
 } from "./messages"
 
+/**
+ * Incremental publication for one invocation, provided by the serving connection. A
+ * capability emits through it and never touches a transport, a codec or a socket, so the
+ * same capability serves a local invocation and a remotely originated one identically.
+ */
+export interface InvocationEmitter {
+  emit(streamId: string, topic: string, phase: StreamPhase, content: unknown): void
+
+  /**
+   * Settle one invocation whose correlation identity this participant claimed. Callable
+   * once an outcome is actually known; it never blocks and never calls a consumer
+   * synchronously.
+   */
+  settle(correlationId: string, outcome: InvocationOutcome): void
+}
+
+/**
+ * The canonical logical invocation representation. It is independent of the syntax through
+ * which a model requests it: an adapter translates a model-facing expression into this, and
+ * an implementation receives only this.
+ */
 export interface InvocationRequest {
-  /** Dotted hierarchical address, e.g. "demo.echo" or "demo.session.read". */
+  /** Dotted hierarchical address, e.g. "demo.echo" or "demo.session.read".
+   */
   operation: string
 
-  /** Receiver discriminator for a receiver-dependent operation. */
+  /** Receiver discriminator for a receiver-dependent operation.
+   */
   receiver: string
 
   arguments: Record<string, unknown>
+
+  /**
+   * The correlation identity of this invocation, allocated by the serving participant.
+   * An implementation that settles later answers the request that produced it, so
+   * correlation is never recovered from presentation text.
+   */
+  id: string
+
+  /** Provided when incremental information is expected. Absent when there is none.
+   */
+  emitter?: InvocationEmitter
 }
 
 export interface InvocationOutcome {
@@ -38,18 +72,37 @@ export interface InvocationOutcome {
   resultType: string
   result: unknown
 
-  /** Structured failure. States whether the operation was actually executed. */
+  /** Structured failure. States whether the operation was actually executed.
+   */
   error?: ProtocolFailure
+
+  /**
+   * True when the implementation will settle this invocation later. An implementation may
+   * return an outcome directly or a promise for it; either way the terminal response is
+   * correlated to the identity that produced it. Existing asynchronous capabilities are
+   * preserved this way rather than blocked inside a dispatch opportunity.
+   */
+  deferred?: boolean
 }
 
 /**
  * An ordinary capability implementation. It performs bounded work and returns; it never
- * blocks and never touches a transport.
+ * blocks and never touches a transport. An implementation whose work is asynchronous
+ * returns a promise for its outcome, and the serving connection settles the correlated
+ * response when that promise settles.
  */
 export interface CapabilityImplementation {
   declaration(): CapabilityDeclaration
-  invoke(request: InvocationRequest): InvocationOutcome
+  invoke(request: InvocationRequest): InvocationOutcome | Promise<InvocationOutcome>
 }
+
+/** The acceptance of one invocation together with whatever it produced. */
+export interface InvocationResult {
+  /** A refusal, or null when the invocation was accepted. */
+  failure: ProtocolFailure | null
+  outcome: InvocationOutcome
+}
+
 
 const failure = (code: ProtocolFailure["code"], message: string, retryable: boolean, executed = false): ProtocolFailure => ({
   code,
@@ -253,28 +306,49 @@ export class CapabilityRegistry {
     return this.resolve(operation) !== null
   }
 
-  /** Invoke a registered capability directly. No transmission and no serialization. */
-  public invoke(request: InvocationRequest, outcome: InvocationOutcome): ProtocolFailure | null {
+  /**
+   * Invoke a registered capability directly. No transmission and no serialization.
+   *
+   * Validation is defined once against the declaration, so a local capability, a
+   * hierarchical resource operation and a remotely registered one are checked identically
+   * regardless of the invocation language that produced them. An implementation may answer
+   * immediately or return a promise for its outcome; both are settled through the same
+   * correlated contract.
+   */
+  public async invoke(request: InvocationRequest): Promise<InvocationResult> {
     const resolved = this.resolve(request.operation)
 
     if (resolved === null)
-      return failure("UNKNOWN_OPERATION", `no capability provides ${request.operation}`, false)
+      return { failure: failure("UNKNOWN_OPERATION", `no capability provides ${request.operation}`, false), outcome: { succeeded: false, resultType: "", result: null } }
 
     const argumentProblem = validateArguments(resolved.declared, request.arguments)
-    if (argumentProblem !== null) return argumentProblem
+    if (argumentProblem !== null)
+      return { failure: argumentProblem, outcome: { succeeded: false, resultType: "", result: null } }
 
     // A receiver-dependent operation cannot be invoked without its receiver.
     if (resolved.declared.receiverDependent && request.receiver.length === 0)
-      return failure("INVALID_ARGUMENT", `operation ${request.operation} requires a receiver`, true)
+      return {
+        failure: failure("INVALID_ARGUMENT", `operation ${request.operation} requires a receiver`, true),
+        outcome: { succeeded: false, resultType: "", result: null }
+      }
 
-    const invocation = resolved.implementation.invoke(request)
+    const invocation = await resolved.implementation.invoke(request)
 
-    outcome.succeeded = invocation.succeeded
-    outcome.resultType = invocation.resultType
-    outcome.result = invocation.result
-    outcome.error = invocation.error
+    const outcome: InvocationOutcome = {
+      succeeded: invocation.succeeded,
+      resultType: invocation.resultType,
+      result: invocation.result,
+      error: invocation.error,
+      deferred: invocation.deferred === true
+    }
 
-    return invocation.succeeded ? null : (invocation.error ?? failure("INTERNAL", "the invocation failed", false))
+    if (outcome.deferred)
+      return { failure: null, outcome }
+
+    return {
+      failure: outcome.succeeded ? null : (outcome.error ?? failure("INTERNAL", "the invocation failed", false)),
+      outcome
+    }
   }
 
   /** Build a registration message declaring this registry's capabilities. */

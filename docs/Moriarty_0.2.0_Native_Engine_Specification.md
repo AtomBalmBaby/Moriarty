@@ -1075,3 +1075,73 @@ The following are not implemented in Assignment 7 and belong to subsequent assig
 
 The generic protocol counterpart and the demonstration capability registration required in
 Assignment 7 are not authorization to begin production tool migration.
+
+# 22. Operator-approved amendments (Assignment 8)
+
+The amendments below were approved by the operator during Assignment 8. They are recorded here
+as governing architectural decisions. Nothing in §§1–21 is altered by them, and unrelated
+established requirements are unchanged.
+
+## 22.1 Existing tool inventory availability
+
+The existing Moriarty tool inventory is made available to the native engine through the
+universal capability registration and invocation infrastructure. Its declarations are derived
+from the contracts already registered in the existing hierarchical tool registry, so no second
+capability catalog exists and no manual synchronization is required. There is no individual
+protocol handler per existing tool: one generic dispatcher serves every operation, and adding a
+conforming tool does not change the transport, the controller or the bridge.
+
+Existing asynchronous execution capabilities are preserved. An invocation is awaited rather than
+blocked inside a dispatch opportunity, so several invocations remain outstanding independently.
+
+## 22.2 Deferred settlement
+
+An invocation whose work cannot be bounded within one opportunity claims its correlation identity
+and settles it later from whatever execution context the capability's own work runs in. This is
+the mechanism that preserves existing asynchronous capabilities and keeps blocking work out of
+the network dispatch path. A deferred invocation is not a refusal and is not evidence that
+anything was executed. A repeated claim, an unmatched settlement and a claim beyond the bounded
+capacity are each reported explicitly rather than accommodated.
+
+A cancellation request reaches the capability's own execution and establishes nothing about the
+outcome; the settlement reports what actually happened.
+
+## 22.3 Native filesystem capabilities
+
+`filesystem.read`, `filesystem.write`, `filesystem.delete`, `filesystem.list` and
+`filesystem.stat` are implemented with standard C++ and operating-system facilities against the
+filesystem of the machine hosting the engine. **No VS Code file-operation restriction is
+reproduced in the native engine.** Every actual operating-system result is returned, including a
+genuine failure and a nonexistent file.
+
+Each execution is an ordinary independently registered state machine owning its own progression,
+timing, timeout, result and cleanup. Blocking work is progressed in bounded increments across
+ordinary scheduling opportunities, so it never obstructs unrelated state machines.
+
+## 22.4 Capability hosting discoverability
+
+Native capabilities act against the engine host's environment and extension-hosted capabilities
+act against the environment of their own host. That distinction is discoverable through the
+declaration's existing reporting field, which remains explicitly not part of the functional
+contract. No consumer's behaviour depends on where a capability is implemented, hosted or
+transmitted.
+
+## 22.5 Explicitly deferred in Assignment 8
+
+The following are not implemented in Assignment 8 and belong to subsequent assignments:
+
+- Native inference provider communication.
+- NOW/WAS processing.
+- Production context management.
+- The agentic execution loop.
+- Production conversation and invocation database schemas and durable invocation recovery.
+- Production model-facing invocation-language adapters.
+- Inventory-change notification for bridged capabilities.
+- Capability authorization and participant authentication.
+- Native Bash capability migration and native Git integration.
+- Legacy inference engine purge and reranker purge.
+- TLS or authentication platforms.
+- Dashboard redesign and Bootstrap integration.
+
+The existing extension inference engine and reranker are retained. Their demobilization follows
+§21.2 and is not begun here.

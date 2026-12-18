@@ -283,6 +283,18 @@ public:
     void emit(std::string_view streamId, std::string_view topic, StreamPhase phase,
               const Value& content) override;
 
+    // Claim one correlation identity for deferred settlement. Bounded by the configured
+    // outstanding-request capacity: a claim beyond it is refused explicitly rather than
+    // accommodated. The supplied cancellation reaches the capability's own execution,
+    // so cancellation is delivered through the common contract rather than any
+    // transport-specific channel.
+    bool defer(std::string_view correlationId, const InvocationCancellation& cancellation) override;
+
+    // Settle one deferred invocation from any context. It enqueues the correlated
+    // terminal response into this session's bounded outbound storage and returns
+    // promptly. It never blocks and never calls a consumer synchronously.
+    void settle(std::string_view correlationId, const InvocationOutcome& outcome) override;
+
     ProtocolSession(transport::ConnectionId id, transport::Socket socket,
                     transport::Endpoint local, transport::Endpoint remote,
                     const std::shared_ptr<transport::ConnectionDirectory>& directory,
@@ -358,6 +370,13 @@ public:
     std::size_t unrecognizedResponseCount() const;
     std::size_t duplicateCorrelationCount() const;
 
+    // Deferred settlement accounting. Counts only; never payload contents.
+    std::size_t deferredInvocationCount() const;
+    std::size_t deferredSettlementCount() const;
+    std::size_t deferredCapacityRefusalCount() const;
+    std::size_t cancelledDeferredCount() const;
+    std::size_t unmatchedSettlementCount() const;
+
     // Inbound invocations handled, counted separately from successfully served ones so a
     // structured refusal is observable rather than invisible. Invocations this session
     // originated are counted by invokedCount(), not here.
@@ -412,6 +431,18 @@ private:
 
     std::unordered_map<std::string, StreamState> streams_;
 
+    // One invocation claimed for deferred settlement, with the cancellation request its
+    // capability supplied. The terminal response is sent when the capability settles it,
+    // from whatever execution context its own work runs in. Bounded by the configured
+    // outstanding-request capacity.
+    struct DeferredInvocation
+    {
+        InvocationCancellation cancellation;
+        bool cancellationRequested = false;
+    };
+
+    std::unordered_map<std::string, DeferredInvocation> deferred_;
+
     // Bounded retention of settled responses and notifications for an owner.
     std::deque<Message> settled_;
     std::deque<Message> notified_;
@@ -442,7 +473,10 @@ private:
     std::size_t droppedOutboundCount_ = 0;
     std::size_t unrecognizedResponseCount_ = 0;
     std::size_t duplicateCorrelationCount_ = 0;
-
+    std::size_t deferredSettlementCount_ = 0;
+    std::size_t deferredCapacityRefusalCount_ = 0;
+    std::size_t cancelledDeferredCount_ = 0;
+    std::size_t unmatchedSettlementCount_ = 0;
     std::uint64_t correlationSequence_ = 0;
 
     mutable std::mutex mutex_;

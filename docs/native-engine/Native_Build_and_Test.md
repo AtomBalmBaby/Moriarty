@@ -179,13 +179,56 @@ vectors under `engine/protocol/fixtures/golden-vectors.json` are regenerated wit
 `node scripts/gen-protocol-golden-vectors.mjs` and inspected with
 `node scripts/inspect-protocol-golden-vectors.mjs`.
 
+The Assignment 8 native capability demonstration:
+
+```text
+engine/build/moriarty-engine --capability-demo
+engine/build/moriarty-engine --capability-demo --capability-port=1701
+engine/build/moriarty-engine --capability-demo --capability-port=0 --capability-storage-root=<dir>
+```
+
+This is **real capability execution**, not a synthetic fixture. It serves the native filesystem
+capabilities (`filesystem.read`, `filesystem.write`, `filesystem.delete`, `filesystem.list`,
+`filesystem.stat`) through the universal capability contract and publishes live native state
+machine diagnostics to subscribed participants through the protocol, using the existing
+diagnostic subsystem and its record contract unchanged.
+
+The capabilities act against the filesystem of the machine hosting the engine and no VS Code
+file-operation restriction is reproduced. `--capability-storage-root=` restricts this
+demonstration to an isolated directory; port 0 (the default) requests an
+operating-system-assigned ephemeral port. Every filesystem operation of the demonstration runs
+inside that isolated root, never against the operator's working tree or production data.
+
+Each invocation admits one independent execution state machine that owns its own progression,
+timeout, result and cleanup, and blocking read and write work is progressed in bounded
+increments across ordinary scheduling opportunities. Diagnostic records for this mode carry
+`syntheticWorkload: false`, because it is real capability activity.
+
+Disconnecting a participant does not terminate the engine, the engine operates correctly while
+no participant is connected, and `SIGINT`/`SIGTERM` or `--demo-duration-ms=` request graceful
+shutdown through its own states.
+
 ## Test
 
 ```text
 ctest --test-dir engine/build --output-on-failure
 ```
 
-One hundred and forty-three CTest entries are registered:
+One hundred and fifty-five CTest entries are registered:
+
+- the twelve Assignment 8 `engine_native_capabilities_test` checks, each with its own named
+  entry and its own real exit code, covering real write and read with exact Unicode
+  preservation and incremental publication, appending, deletion of a real temporary file,
+  deletion of a nonexistent file reported as `NOT_FOUND`, deletion failure against a real
+  non-empty directory, listing and stat of real files, structured errors for an unknown
+  operation, an unregistered argument, a missing path and a missing file, three concurrent
+  invocations answered independently, independent progression of an unrelated state machine
+  during a large incremental read, deferred settlement with duplicate-claim refusal and
+  cancellation reaching the execution, the explicit concurrency bound, capability registration
+  and discovery including the discoverable hosting distinction, diagnostic visibility during
+  real capability execution and correct operation with no diagnostic consumer, and end-to-end
+  capability execution over real TCP through a protocol session. Every filesystem operation
+  runs inside an isolated storage root created by the test itself.
 
 - the thirteen Assignment 7 `engine_protocol_test` checks, each with its own named entry
   and its own real exit code, covering golden frame encoding against the stored shared
@@ -273,9 +316,9 @@ ports. The separate-process check starts a genuinely new process over real TCP a
 never binds an interface other than loopback. No check contacts an inference endpoint,
 modifies a firewall or alters production network configuration.
 
-The complete native suite is one hundred and twenty-eight entries: the one hundred and
-three pre-existing checks plus the twenty-five Assignment 6 transport checks. The
-pre-existing checks are unchanged in count and coverage.
+The complete native suite is one hundred and fifty-five entries: the one hundred and forty-three
+through Assignment 7 plus the twelve Assignment 8 native capability checks. The pre-existing
+entries are unchanged in count and coverage.
 
 ## Warning configuration
 

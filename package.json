@@ -1476,6 +1476,12 @@
           "default": true,
           "markdownDescription": "Whether the extension owns the native engine subprocess. When false the extension only connects to an independently running engine, and disconnecting never terminates that engine. No additional engine process is launched because an endpoint is temporarily unavailable."
         },
+        "moriarty.nativeEngine.exposeExtensionTools": {
+          "order": 20,
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Expose the existing Moriarty tool inventory to the native engine through the universal capability bridge. The declarations are derived from the existing hierarchical tool registry, so no second catalog is maintained. Capabilities are registered while the participant is connected and retired when the connection ends."
+        },
         "moriarty.promptCompiler.enabled": {
           "order": 20,
           "type": "boolean",

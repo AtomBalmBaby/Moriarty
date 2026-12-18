@@ -145,6 +145,13 @@ Concepts are reused from the existing Moriarty hierarchical registry — namespa
 selector, operation, parameter type, required/optional, default and result contract — without
 reproducing its implementation.
 
+`origin` states where the capability is implemented and which environment its operations act
+against. It is reporting information, so it is never part of the functional contract, and no
+consumer's behaviour depends on it. Native capabilities report `native-engine-c++` and act
+against the filesystem of the machine hosting the engine; bridged extension capabilities
+report `typescript-extension-host` and act against the environment of their own host. The
+distinction is therefore discoverable without any consumer having to know it.
+
 ## Invocation and response correlation
 
 - **Correlation identity allocation.** A participant allocates its own identities and prefixes
@@ -169,6 +176,15 @@ A `notify` carries a `topic` and content. It creates no reply obligation, carrie
 identity, and is answered by nothing. It is not an invocation unless this contract says
 otherwise, and it does not.
 
+- **Deferred settlement.** An invocation whose work cannot be bounded within one
+  opportunity claims its correlation identity and returns a deferred outcome. Its terminal
+  response is sent later, correlated to the identity that produced it, from whatever
+  execution context the capability's own work runs in. A deferred invocation is not a
+  refusal, and it is not evidence that anything was executed. A cancellation request for a
+  deferred identity reaches the capability's own execution and establishes nothing about
+  the outcome; the settlement reports what actually happened.
+  A repeated claim of one identity, a settlement for an identity never claimed, and a claim
+  beyond the bounded capacity are each reported explicitly rather than accommodated.
 ## Stream semantics
 
 | Phase | Meaning |
@@ -199,7 +215,12 @@ evidence that nothing happened remotely, and a lost response is not evidence eit
 Stable codes shared by both implementations: `NONE`, `FRAME_TOO_LARGE`, `INVALID_LENGTH`,
 `VERSION_UNSUPPORTED`, `ENCODING_UNSUPPORTED`, `MALFORMED_MESSAGE`, `INVALID_MESSAGE`,
 `UNKNOWN_OPERATION`, `INVALID_ARGUMENT`, `DUPLICATE_CORRELATION`, `OUTSTANDING_LIMIT`,
-`CAPACITY_EXHAUSTED`, `INTEGER_PRECISION`, `CANCELLED`, `PARTICIPANT_GONE`, `INTERNAL`.
+`CAPACITY_EXHAUSTED`, `INTEGER_PRECISION`, `CANCELLED`, `NOT_FOUND`, `PARTICIPANT_GONE`,
+`INTERNAL`.
+
+`NOT_FOUND` reports that the requested thing does not exist where the operation was
+performed. It is a real result of a capability execution, not a refusal of the request,
+so it is stated distinctly rather than folded into an internal condition.
 
 ## Connection and participant identity
 
