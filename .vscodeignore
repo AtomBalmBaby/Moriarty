@@ -22,6 +22,9 @@ benchmark-results/**
 .maxential/**
 *.log
 *.tap
+**/*.log
+**/*.tap
+engine/build/Testing/**
 **/*.fixture
 **/*.fixture.*
 **/fixtures/**

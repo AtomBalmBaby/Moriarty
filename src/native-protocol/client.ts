@@ -102,6 +102,13 @@ export interface StreamEvent {
   content: unknown
   error?: ProtocolFailure
 }
+/** One correlated response settlement of an originated invocation. */
+export interface InvocationSettlement {
+  succeeded: boolean
+  resultType: string
+  result: unknown
+  error?: ProtocolFailure
+}
 
 interface OutstandingRequest {
   operation: string
@@ -739,35 +746,44 @@ export class NativeProtocolClient extends EventEmitter {
   }
 
   /**
-   * Originate one logical invocation. Correlation identities are allocated by this
+   * Originate one logical invocation and expose its correlation identity, so
+   * the originator can correlate streamed information and cancellation with
+   * the request that produced it. Correlation identities are allocated by this
    * participant and prefixed with it, so two participants can originate requests
-   * concurrently without collision and without coordination. Responses need not arrive
-   * in request order.
+   * concurrently without collision and without coordination. Responses need not
+   * arrive in request order, and settlement semantics are unchanged.
    */
-  public invoke(
+  public invokeTracked(
     operation: string,
     suppliedValues: Record<string, unknown> = {},
     receiver = ""
-  ): Promise<{ succeeded: boolean; resultType: string; result: unknown; error?: ProtocolFailure }> {
-    if (!this.isConnected())
-      return Promise.resolve({
-        succeeded: false,
-        resultType: "",
-        result: null,
-        error: { code: "PARTICIPANT_GONE", message: "the connection is not established", retryable: false, executed: false }
-      })
-
-    if (this.outstanding.size >= this.maximumOutstandingRequests)
-      return Promise.resolve({
-        succeeded: false,
-        resultType: "",
-        result: null,
-        error: { code: "OUTSTANDING_LIMIT", message: `the outstanding request capacity of ${this.maximumOutstandingRequests} is exhausted`, retryable: false, executed: false }
-      })
-
+  ): { id: string; outcome: Promise<InvocationSettlement> }
+  {
     const id = `${this.participant}:${++this.correlationSequence}`
 
-    return new Promise((resolve) => {
+    if (!this.isConnected())
+      return {
+        id,
+        outcome: Promise.resolve({
+          succeeded: false,
+          resultType: "",
+          result: null,
+          error: { code: "PARTICIPANT_GONE", message: "the connection is not established", retryable: false, executed: false }
+        })
+      }
+
+    if (this.outstanding.size >= this.maximumOutstandingRequests)
+      return {
+        id,
+        outcome: Promise.resolve({
+          succeeded: false,
+          resultType: "",
+          result: null,
+          error: { code: "OUTSTANDING_LIMIT", message: `the outstanding request capacity of ${this.maximumOutstandingRequests} is exhausted`, retryable: false, executed: false }
+        })
+      }
+
+    const outcome = new Promise<InvocationSettlement>((resolve) => {
       this.outstanding.set(id, { operation, resolve })
 
       const sent = this.send({ kind: "invoke", id, participant: this.participant, operation, receiver, content: suppliedValues })
@@ -777,6 +793,18 @@ export class NativeProtocolClient extends EventEmitter {
         resolve({ succeeded: false, resultType: "", result: null, error: sent })
       }
     })
+
+    return { id, outcome }
+  }
+
+  /** Originate one logical invocation; the correlated response settles this promise. */
+  public invoke(
+    operation: string,
+    suppliedValues: Record<string, unknown> = {},
+    receiver = ""
+  ): Promise<InvocationSettlement>
+  {
+    return this.invokeTracked(operation, suppliedValues, receiver).outcome
   }
 
   /** Request the peer's capability catalog. */

@@ -25,12 +25,13 @@
 #include "moriarty/engine/configuration_loader.h"
 #include "moriarty/engine/database.h"
 #include "moriarty/engine/diagnostic.h"
+#include "moriarty/engine/inference_capabilities.h"
 #include "moriarty/engine/native_capabilities.h"
+#include "moriarty/engine/openai_compatible_provider.h"
 #include "moriarty/engine/protocol_session.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
 #include "moriarty/engine/tcp_transport.h"
-
 namespace moriarty::engine
 {
 
@@ -140,6 +141,42 @@ int runProductionEngine(const ProductionEnginePaths& paths)
         std::cout << "the filesystem capability could not be registered: " << registrationError.describe() << '\n';
         return 1;
     }
+    // --- Inference provider registry and inference capability --------------
+    //
+    // Providers are drivers registered independently of the engine's architecture.
+    // The OpenAI-compatible driver is registered here like any future provider;
+    // its absence or failure is reported, never accommodated, and the engine
+    // remains operational with no provider, no provider configuration and no
+    // connected participant.
+    inference::InferenceProviderRegistry inferenceProviders;
+
+    std::string providerRegistrationMessage;
+
+    if (!inferenceProviders.addProvider(std::make_shared<inference::OpenAiCompatibleProvider>(),
+                                    providerRegistrationMessage))
+        std::cout << "the inference provider could not be registered: " << providerRegistrationMessage << '\n';
+
+    capabilities::InferenceCapabilitySettings inferenceSettings;
+
+    std::unique_ptr<capabilities::NativeInferenceCapability> inferenceCapability;
+
+    if (!inferenceSettings.validate(settingsMessage))
+    {
+        // Invalid inference settings are reported explicitly; the engine still
+        // starts and operates without the inference capability.
+        std::cout << "the inference settings are not usable: " << settingsMessage
+                  << "; the engine continues without the inference capability.\n";
+    }
+    else
+    {
+        inferenceCapability = std::make_unique<capabilities::NativeInferenceCapability>(
+            machines, inferenceSettings, inferenceProviders, &context->capabilities(), &configurationStore);
+
+        if (!context->capabilities().registerLocal("native-engine", inferenceCapability->declaration(),
+                                                  inferenceCapability.get(), registrationError))
+            std::cout << "the inference capability could not be registered: " << registrationError.describe() << '\n';
+    }
+
 
     // --- Listening endpoint and protocol sessions ---------------------------
     auto listener = machines.create<transport::TcpListener>(transportSettings, machines, directory,
@@ -160,8 +197,8 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     ::signal(SIGTERM, requestProductionShutdown);
 
     std::cout << "admitted the configuration loader, the database subsystem, the change notifier,\n";
-    std::cout << "the listening endpoint, the native filesystem capability and the engine\n";
-    std::cout << "diagnostics publisher. Stop with SIGINT or SIGTERM.\n";
+    std::cout << "the listening endpoint, the native filesystem capability, the native inference\n";
+    std::cout << "capability and the engine diagnostics publisher. Stop with SIGINT or SIGTERM.\n";
     std::cout << '\n';
 
     const auto startedAt = std::chrono::steady_clock::now();
@@ -182,6 +219,11 @@ int runProductionEngine(const ProductionEnginePaths& paths)
         databaseSubsystem->requestState(moriarty::engine::system::SHUTDOWN);
         configurationLoader->requestState(moriarty::engine::system::SHUTDOWN);
         changeNotifier->requestState(moriarty::engine::system::SHUTDOWN);
+
+        // Outstanding inference obligations settle through their own states:
+        // cancellation is requested so running transfers abort promptly.
+        if (inferenceCapability)
+            inferenceCapability->cancelAllExecutions();
 
         for (const transport::ConnectionStatus& status : directory->statuses())
         {
@@ -260,6 +302,9 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     std::cout << "connections accepted: " << listener->acceptedCount() << '\n';
     std::cout << "capability invocations: " << filesystemCapability->invocationCount() << '\n';
     std::cout << "filesystem executions settled: " << filesystemCapability->settledExecutionCount() << '\n';
+    if (inferenceCapability)
+        std::cout << "inference invocations: " << inferenceCapability->invocationCount()
+                  << "; settled: " << inferenceCapability->settledExecutionCount() << '\n';
     std::cout << "diagnostic records emitted: " << diagnostics->emittedCount() << '\n';
     std::cout << "diagnostic publications reached: " << context->diagnostics().publishedCount() << '\n';
     std::cout << "instances retired: " << machines.retiredCount() << '\n';

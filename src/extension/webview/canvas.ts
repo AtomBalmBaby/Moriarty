@@ -38,6 +38,8 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     // Diagnostic pushes reach watching webviews. Removing a widget only
     // removes its subscription and never stops the engine.
     this.nativeEngineHost?.subscribe(() => this.postNativeStateToWatchers())
+    // Inference view pushes reach watching webviews through the same bridge.
+    this.nativeEngineHost?.inference().subscribe(() => this.postNativeStateToWatchers())
   }
 
   public resolveWebviewView(view: vscode.WebviewView): void {
@@ -127,7 +129,7 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
   private receive(webview: vscode.Webview, message: unknown): void 
   {
     if (!message || typeof message !== "object") return
-    const envelope = message as { type?: string; instanceId?: string; typeId?: string; action?: string }
+    const envelope = message as { type?: string; instanceId?: string; typeId?: string; action?: string; requestId?: string; options?: unknown }
     if (envelope.type === "moriarty-canvas-ready") {
       this.postState(webview)
       return
@@ -155,6 +157,31 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     if (envelope.type === "moriarty-native-engine-settings")
     {
       void vscode.commands.executeCommand("workbench.action.openSettings", "moriarty.nativeEngine")
+      return
+    }
+    if (envelope.type === "moriarty-native-engine-inference-watch" && envelope.instanceId)
+    {
+      // The inference widget watches through the same native watcher set; the
+      // canvas posts the inference state alongside the diagnostic state.
+      let instanceIds = this.nativeWatchers.get(webview)
+      if (!instanceIds)
+      {
+        instanceIds = new Set<string>()
+        this.nativeWatchers.set(webview, instanceIds)
+      }
+      instanceIds.add(envelope.instanceId)
+      this.postNativeState(webview)
+      return
+    }
+    if (envelope.type === "moriarty-native-engine-inference-unwatch" && envelope.instanceId)
+    {
+      this.nativeWatchers.get(webview)?.delete(envelope.instanceId)
+      if (this.nativeWatchers.get(webview)?.size === 0) this.nativeWatchers.delete(webview)
+      return
+    }
+    if (envelope.type === "moriarty-native-engine-inference-action")
+    {
+      this.handleNativeInferenceAction(envelope)
       return
     }
     if (!this.manager) {
@@ -216,6 +243,11 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
       type: "moriarty-native-engine-operational",
       data: this.nativeEngineHost.operational()
     })
+    const service = this.nativeEngineHost.inference()
+    void webview.postMessage({
+      type: "moriarty-native-engine-inference-state",
+      data: service.view()
+    })
   }
 
   /** Apply one dashboard control request to the engine host. */
@@ -243,6 +275,35 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
       default:
         break
     }
+  }
+
+  /** Apply one operator inference control request through the inference service. */
+  private handleNativeInferenceAction(envelope: { action?: string; requestId?: string; options?: unknown }): void
+  {
+    const host = this.nativeEngineHost
+    if (!host) return
+
+    const service = host.inference()
+
+    if (envelope.action === "submit")
+    {
+      const options = (envelope.options ?? {}) as Record<string, unknown>
+
+      service.submit({
+        prompt: typeof options.prompt === "string" ? options.prompt : "",
+        provider: typeof options.provider === "string" ? options.provider : undefined,
+        model: typeof options.model === "string" ? options.model : undefined,
+        system: typeof options.system === "string" ? options.system : undefined,
+        temperature: typeof options.temperature === "number" ? options.temperature : undefined,
+        maxTokens: typeof options.maxTokens === "number" ? options.maxTokens : undefined,
+        includeTools: typeof options.includeTools === "boolean" ? options.includeTools : undefined,
+        contextTokens: typeof options.contextTokens === "number" ? options.contextTokens : undefined
+      })
+      return
+    }
+
+    if (envelope.action === "cancel" && typeof envelope.requestId === "string")
+      service.cancel(envelope.requestId)
   }
 
   private postNativeStateToWatchers(): void {

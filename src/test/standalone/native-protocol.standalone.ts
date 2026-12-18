@@ -402,7 +402,7 @@ test("identifiers survive without precision loss and Unicode is preserved exactl
     kind: "invoke",
     id: "extension-1:2",
     operation: "demo.echo",
-    content: { text: "identifier", wideId: 9007199254740993 }
+    content: { text: "identifier", wideId: 9007199254740992 }
   }
 
   const beyondEncoded = encodeMessage(beyondLimit)

@@ -45,6 +45,7 @@ import { spawn, type ChildProcess } from "node:child_process"
 import { NativeEngineDiagnosticModel, NATIVE_DIAGNOSTIC_LINE_PREFIX, type NativeEngineConnection, type NativeEngineDiagnosticView, type NativeEngineOperationalView } from "../../common/native-engine-diagnostics"
 import { DEFAULT_ENDPOINT_HOST, DEFAULT_ENDPOINT_PORT, NativeProtocolClient, type StreamEvent } from "../../native-protocol"
 import { type ExtensionToolBridge } from "./tool-bridge"
+import { NativeInferenceService } from "./inference-service"
 
 /** The sustained protocol demonstration argument of the native engine. */
 export const NATIVE_ENGINE_PROTOCOL_DEMO_ARGUMENT = "--protocol-demo"
@@ -98,6 +99,7 @@ let hostInstanceCount = 0
 
 export class NativeEngineDiagnosticHost {
   private readonly model = new NativeEngineDiagnosticModel()
+  private readonly inferenceService = new NativeInferenceService()
   private readonly options: NativeEngineHostOptions
   private readonly manageProcess: boolean
   private readonly participant: string
@@ -156,6 +158,10 @@ export class NativeEngineDiagnosticHost {
     // is ready.
     client.on("state", () => this.observeConnection())
 
+
+    // The operator inference test interface consumes this same connection;
+    // no second transport exists beside it.
+    this.inferenceService.attach(client)
     this.client = client
 
     return client
@@ -182,8 +188,22 @@ export class NativeEngineDiagnosticHost {
   public start(): boolean {
     if (this.disposed) return false
 
-    if (this.manageProcess) {
+    if (this.manageProcess)
+    {
       if (this.child) return false
+
+      // A fresh start supersedes a previous failed attempt: the stale connection
+      // and its subscription are dropped, so a fresh participant connects to the
+      // new engine instead of remaining attached to whatever the previous
+      // attempt reached — a plain listener on the port would otherwise keep the
+      // stale TCP connection alive and the new engine would never be reached.
+      if (this.client)
+      {
+        this.client.dispose()
+        this.client = null
+        this.subscribed = false
+      }
+
       if (!this.spawn()) return false
     }
 
@@ -317,6 +337,7 @@ export class NativeEngineDiagnosticHost {
    */
   public stop(): void {
     this.intentActive = false
+    this.inferenceService.detach()
     this.cancelReconnection()
     this.client?.dispose()
     this.client = null
@@ -381,6 +402,12 @@ export class NativeEngineDiagnosticHost {
   /** True when the TCP connection to the engine is established. */
   public connected(): boolean {
     return this.client?.isConnected() ?? false
+  }
+
+  /** The operator inference test service sharing this host's engine connection. */
+  public inference(): NativeInferenceService
+  {
+    return this.inferenceService
   }
 
   public view(): NativeEngineDiagnosticView {

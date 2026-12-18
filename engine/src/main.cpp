@@ -536,10 +536,10 @@ int main(int argc, char** argv)
             databasePaths.engineConfiguration = paths.engineConfiguration;
         }
         else if (argument.starts_with("--providers-config="))
-            paths.providerConfiguration = argument.substr(18);
+            paths.providerConfiguration = argument.substr(19);
         else if (argument.starts_with("--database-storage-root="))
         {
-            databasePaths.storageRoot = argument.substr(23);
+            databasePaths.storageRoot = argument.substr(24);
             notificationPaths.storageRoot = databasePaths.storageRoot;
         }
     }

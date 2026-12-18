@@ -90,6 +90,11 @@ enable_testing()
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(MORIARTY_SQLITE3 REQUIRED sqlite3)
 
+# The system libcurl library: the mature, lightweight HTTP client for inference
+# provider communication. HTTP and TLS are not implemented in the engine; the
+# system library provides them, found through pkg-config like the SQLite library.
+pkg_check_modules(MORIARTY_LIBCURL REQUIRED libcurl)
+
 # Common infrastructure, shared by the development executable and the tests so
 # verification exercises the production interfaces rather than a copy.
 #
@@ -114,13 +119,20 @@ add_library(moriarty_engine_core
     src/protocol_capabilities.cpp
     src/protocol_session.cpp
     src/native_capabilities.cpp
+    src/sse_parser.cpp
+    src/http_stream.cpp
+    src/openai_compatible_provider.cpp
+    src/model_tool_adapter.cpp
+    src/inference_capabilities.cpp
     src/capability_demo.cpp
     src/production_startup.cpp
     src/protocol_demo.cpp
 )
 target_include_directories(moriarty_engine_core PUBLIC include)
 target_include_directories(moriarty_engine_core SYSTEM PUBLIC ${MORIARTY_SQLITE3_INCLUDE_DIRS})
+target_include_directories(moriarty_engine_core SYSTEM PUBLIC ${MORIARTY_LIBCURL_INCLUDE_DIRS})
 target_link_libraries(moriarty_engine_core PUBLIC ${MORIARTY_SQLITE3_LIBRARIES})
+target_link_libraries(moriarty_engine_core PUBLIC ${MORIARTY_LIBCURL_LIBRARIES})
 
 add_executable(moriarty-engine
     src/main.cpp
@@ -437,4 +449,34 @@ set(NATIVE_CAPABILITY_CHECKS
 
 foreach(check IN LISTS NATIVE_CAPABILITY_CHECKS)
     add_test(NAME ${check} COMMAND engine_native_capabilities_test ${check})
+endforeach()
+
+# Focused inference provider verification. Each check gets its own real exit code.
+# An isolated local HTTP test server on an operating-system-assigned loopback port
+# serves scripted SSE responses; no production network service, provider
+# configuration or credential is touched, and no live inference is involved.
+add_executable(engine_inference_test tests/inference_test.cpp)
+target_link_libraries(engine_inference_test PRIVATE moriarty_engine_core)
+
+set(INFERENCE_CHECKS
+    inference-sse-fragmented-delivery
+    inference-thinking-and-content
+    inference-multiple-tool-calls
+    inference-malformed-tool-call
+    inference-provider-error
+    inference-connection-loss
+    inference-timeout
+    inference-cancellation
+    inference-concurrent-requests
+    inference-independent-progression
+    inference-clean-shutdown
+    inference-model-discovery
+    inference-tool-adapter-translation
+    inference-provider-absence
+    inference-no-global-state
+    inference-frame-reader-retention
+    inference-session-integration)
+
+foreach(check IN LISTS INFERENCE_CHECKS)
+    add_test(NAME ${check} COMMAND engine_inference_test ${check})
 endforeach()

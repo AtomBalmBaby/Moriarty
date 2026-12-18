@@ -329,7 +329,7 @@ test("hierarchical availability is read from the root configuration; the extensi
   assert.strictEqual(inSection("moriarty", "hierarchicalToolsEnabled", false), true, "the extension's own section resolves the setting now that the section is the moriarty namespace")
   assert.ok(HIERARCHICAL_TOOLS_SETTING.startsWith("moriarty."), "the setting belongs to the moriarty section")
   // The manifest declares it under exactly the key the code reads.
-  const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8")) as {
+  const manifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"), "utf8")) as {
     contributes: { configuration: { properties: Record<string, { type?: string; default?: unknown }> } }
   }
   const declared = manifest.contributes.configuration.properties[HIERARCHICAL_TOOLS_SETTING]
