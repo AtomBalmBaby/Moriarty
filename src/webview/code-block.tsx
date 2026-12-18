@@ -7,6 +7,7 @@ import { ASSISTANT, EVENT_NAME } from "../common/constants"
 import { LanguageType } from "../common/types"
 
 import { useCodeTheme } from "./hooks/useCodeTheme"
+import { copyPress } from "./copy-focus"
 import { emit } from "./messaging"
 import { getLanguageMatch } from "./utils"
 
@@ -62,6 +63,8 @@ interface ActionProps {
   title: string
   onClick: () => void
   active?: boolean
+  /** A copy action: its press is denied, so focus never leaves the reader's typing place. */
+  copy?: boolean
 }
 
 /*
@@ -69,13 +72,15 @@ interface ActionProps {
  * every host, and an icon with a word beside it beats a bare glyph nobody
  * can decode at 14px.
  */
-const Action = ({ icon, label, title, onClick, active }: ActionProps) => (
+const Action = ({ icon, label, title, onClick, active, copy }: ActionProps) => (
   <button
     type="button"
     className={active ? `${styles.action} ${styles.actionActive}` : styles.action}
     title={title}
     aria-label={title}
     onClick={onClick}
+    data-copy-control={copy ? "" : undefined}
+    onMouseDown={copy ? copyPress : undefined}
   >
     <span className={`codicon codicon-${icon}`} aria-hidden="true" />
     <span className={styles.actionLabel}>{label}</span>
@@ -160,6 +165,7 @@ export const CodeBlock = (props: CodeBlockProps) =>
             title={copied ? t("copied-to-clipboard") : t("copy-code")}
             onClick={handleCopy}
             active={copied}
+            copy
           />
           {isAssistant && (
             <Action

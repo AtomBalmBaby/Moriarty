@@ -7,7 +7,7 @@ import type { InferenceProgressView } from "../../common/types"
 import { transitionInferenceProgressOperation } from "../../webview/inference-progress-operation"
 
 const source = (file: string) =>
-  fs.readFileSync(path.resolve(__dirname, "../../../", file), "utf8")
+  fs.readFileSync(path.join(process.cwd(), file), "utf8")
 
 test("copy controls copy full content and never bubble their click", () => 
 {
@@ -86,7 +86,7 @@ test("tool terminal and copy actions sit before a rightmost chevron", () =>
 
 test("prefill bar settings are VS Code configuration keys", () => 
 {
-  const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf8")) as {
+  const manifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"), "utf8")) as {
     contributes: { configuration: { properties: Record<string, { type?: string; default?: unknown; minimum?: number; maximum?: number }> } }
   }
   const properties = manifest.contributes.configuration.properties

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react"
 import cx from "classnames"
 
+import { copyPress } from "./copy-focus"
+
 import styles from "./styles/copy-button.module.css"
 
 const COPIED_MS = 1500
@@ -50,11 +52,13 @@ export const CopyButton = ({ text, title, className, copiedTitle }: CopyButtonPr
   return (
     <button
       type="button"
+      data-copy-control
       className={cx(styles.button, className)}
       title={copied ? copiedTitle ?? title : title}
       aria-label={copied ? copiedTitle ?? title : title}
       aria-live="polite"
       onClick={(event) => void copy(event)}
+      onMouseDown={copyPress}
       onMouseLeave={clearCopied}
       onBlur={clearCopied}
     >
