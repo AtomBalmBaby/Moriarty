@@ -257,6 +257,9 @@ export class NativeEngineDiagnosticHost {
     this.child = spawned
     this.spawnFailed = false
     this.processStartedAtMs = Date.now()
+    // A successfully spawned process supersedes the previous attempt's reported
+    // outcome, so a stale startup or termination error is not presented as current.
+    this.lastError = ""
 
     // Ordinary engine output is consumed as it arrives: the bounded model tail keeps it,
     // and the engine's explicit bind-failure report reaches the operational error field.
@@ -421,6 +424,9 @@ export class NativeEngineDiagnosticHost {
 
     if (state === "connected") {
       this.previouslyConnected = true
+    // The established connection supersedes previously reported startup and
+    // connection failures; they are no longer current facts.
+    this.lastError = ""
 
       // The bridged inventory is (re)established with this connection, so a reconnecting
       // participant declares its current state rather than an obsolete one.

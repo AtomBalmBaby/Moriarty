@@ -340,8 +340,16 @@ test("an occupied port is reported clearly instead of silently reselected", asyn
   assert.match(host.operational().lastError, /bound|exited|occupied|bind/i,
     "the reported cause names the binding failure or the process exit")
 
-  host.dispose()
+  // Once the port is released, a fresh start supersedes the failed attempt:
+  // the new engine binds and the stale reported cause is no longer presented.
   occupier.close()
+
+  assert.equal(host.start(), true, "the engine could be started once the port was released")
+
+  assert.equal(await settleUntil(() => host.view().connection === "connected" && host.operational().lastError.length === 0, 20000), true,
+    "the connection is established and the stale reported cause is cleared")
+
+  host.dispose()
   fs.rmSync(storageRoot, { recursive: true, force: true })
 })
 
