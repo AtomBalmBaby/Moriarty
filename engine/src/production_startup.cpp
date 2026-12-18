@@ -169,6 +169,8 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     bool stopping = false;
     bool listeningReported = false;
     bool bindFailed = false;
+    bool listeningEstablished = false;
+    bool listenerFailureReported = false;
 
     // Request graceful settlement of every initialized subsystem and every
     // admitted session, so the registered collection empties through their own
@@ -197,7 +199,7 @@ int runProductionEngine(const ProductionEnginePaths& paths)
 
         // A port that cannot be bound is reported explicitly and the engine
         // exits with failure after settling. It is never silently reselected.
-        if (!stopping && !listener->failureReason().empty())
+        if (!stopping && !listener->failureReason().empty() && !listeningEstablished)
         {
             bindFailed = true;
             std::cerr << "the listening endpoint could not be bound: " << listener->failureReason() << '\n';
@@ -208,6 +210,7 @@ int runProductionEngine(const ProductionEnginePaths& paths)
         if (!stopping && listener->isListening() && !listeningReported)
         {
             listeningReported = true;
+            listeningEstablished = true;
             std::cout << "listening on " << listener->boundEndpoint().describe() << '\n';
 
             if (configurationStore.readiness() == configuration::Readiness::Ready)
@@ -220,6 +223,15 @@ int runProductionEngine(const ProductionEnginePaths& paths)
                     == database::ScopeReadiness::Failed)
                 std::cout << "database scope initialization failed: "
                           << databaseReadiness.failureReason(database::engineScopeName) << '\n';
+        }
+        // A listening endpoint that reports a failure after it was already serving
+        // does not terminate the engine: established sessions and diagnostics keep
+        // operating. The failure is reported once, explicitly.
+        if (!stopping && listeningEstablished && !listener->failureReason().empty() && !listenerFailureReported)
+        {
+            listenerFailureReported = true;
+            std::cerr << "the listening endpoint reported a failure after it was serving: " << listener->failureReason() << '\n';
+            std::cerr << "the engine continues to operate; new connections cannot be admitted until it is restarted.\n";
         }
 
         if (!stopping && (productionShutdownRequested.load() || (paths.durationMs > 0 && elapsedMs >= paths.durationMs)))
