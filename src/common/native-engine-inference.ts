@@ -109,6 +109,13 @@ export interface NativeInferenceHistoryEntry {
   finishedAtMs: number
 }
 
+export interface NativeInferenceProviderOption
+{
+  id: string
+  label: string
+  model: string
+  type: string
+}
 /** The whole operator inference view. */
 export interface NativeInferenceView {
   connected: boolean
@@ -116,6 +123,7 @@ export interface NativeInferenceView {
   active: NativeInferenceRequestView | null
   /** Terminal outcomes of earlier requests, newest first, bounded, excluding the active request. */
   history: NativeInferenceHistoryEntry[]
+  providers: NativeInferenceProviderOption[]
   /** The current submission refusal reason; empty when none is current. */
   lastSubmissionError: string
 }
@@ -178,7 +186,13 @@ export const isNativeInferenceView = (value: unknown): value is NativeInferenceV
   if (typeof view.connected !== "boolean") return false
   if (view.active !== null && !isNativeInferenceRequestView(view.active)) return false
   if (!Array.isArray(view.history)) return false
-
+  if (!Array.isArray(view.providers)) return false
+  for (const provider of view.providers)
+  {
+    if (!provider || typeof provider !== "object") return false
+    const entry = provider as Partial<NativeInferenceProviderOption>
+    if (!isString(entry.id) || !isString(entry.label) || !isString(entry.model) || !isString(entry.type)) return false
+  }
   for (const entry of view.history)
   {
     if (!entry || typeof entry !== "object") return false
@@ -188,6 +202,5 @@ export const isNativeInferenceView = (value: unknown): value is NativeInferenceV
       || !isFiniteNumber(historyEntry.elapsedMs) || !isFiniteNumber(historyEntry.finishedAtMs))
       return false
   }
-
   return isString(view.lastSubmissionError)
 }

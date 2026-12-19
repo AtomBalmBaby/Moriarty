@@ -46,6 +46,9 @@
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
 #include "moriarty/engine/agent_loop.h"
+#include "moriarty/engine/outgoing_inference.h"
+#include "moriarty/engine/threaded_registry.h"
+#include "moriarty/engine/provider_connection.h"
 #include <mutex>
 #include <unordered_map>
 
@@ -333,7 +336,11 @@ public:
                             std::string scopeName,
                             session::NowTracker* nowTracker,
                             context::ContextManager* contextManager,
-                            protocol::CapabilityRegistry* capabilityRegistry);
+                            protocol::CapabilityRegistry* capabilityRegistry,
+                            ThreadedRegistry* workers = nullptr,
+                            inference::InferenceProviderRegistry* providers = nullptr,
+                            configuration::ConfigurationStore* configurationStore = nullptr,
+                            connection::ProviderConnectionSettings connectionSettings = {});
 
     ~NativeSessionCapability() override;
 
@@ -380,6 +387,16 @@ private:
     session::NowTracker* nowTracker_;
     context::ContextManager* contextManager_;
     protocol::CapabilityRegistry* capabilityRegistry_;
+    // The registry that admits each session's agent loop for independent
+    // execution. Null when the engine has not established it; the absence is
+    // reported per invocation, never accommodated.
+    ThreadedRegistry* workers_;
+    // The provider registry and configuration interpretation each session's
+    // provider connection resolves through. Null when the engine has not
+    // established them; the session then operates without inference delivery.
+    inference::InferenceProviderRegistry* providers_;
+    configuration::ConfigurationStore* configurationStore_;
+    connection::ProviderConnectionSettings connectionSettings_;
 
     std::size_t invocationCount_ = 0;
     std::size_t spawnedExecutionCount_ = 0;
@@ -388,6 +405,12 @@ private:
     std::size_t inFlight_ = 0;
     mutable std::mutex loopsMutex_;
     mutable std::unordered_map<std::string, std::weak_ptr<agent::AgentLoop>> agentLoops_;
+    // One outgoing inference queue per session, associated with that session's
+    // agent loop and its provider connection.
+    std::unordered_map<std::string, std::shared_ptr<queue::OutgoingInferenceQueue>> agentQueues_;
+    // One provider connection per session, admitted for independent execution
+    // alongside that session's agent loop.
+    std::unordered_map<std::string, std::weak_ptr<connection::ProviderConnection>> providerConnections_;
 };
 
 }

@@ -128,6 +128,10 @@ add_library(moriarty_engine_core
     src/session_context.cpp
     src/session_capabilities.cpp
     src/agent_loop.cpp
+    src/threaded_registry.cpp
+    src/tool_workers.cpp
+    src/outgoing_inference.cpp
+    src/provider_connection.cpp
     src/capability_demo.cpp
     src/production_startup.cpp
     src/protocol_demo.cpp
@@ -517,4 +521,52 @@ set(SESSION_CHECKS
 
 foreach(check IN LISTS SESSION_CHECKS)
     add_test(NAME ${check} COMMAND engine_session_test ${check})
+endforeach()
+
+# Focused native agentic loop verification (Mission 11.1). Each check gets its own
+# real exit code. The actual production AgentLoop state machine runs in its own
+# independently executing thread through the threaded registry, its provider
+# connection consumes the outgoing inference queue through the production
+# provider interface over an isolated scripted fixture server, and tool workers
+# execute through the real native filesystem capability against real temporary
+# files inside an isolated storage root. No substitute agentic loop, no directly
+# invoked tools standing in for model-generated invocations, and no manual forcing
+# of subsequent inference states.
+add_executable(engine_agent_loop_test tests/agent_loop_test.cpp)
+target_link_libraries(engine_agent_loop_test PRIVATE moriarty_engine_core)
+
+set(AGENT_LOOP_CHECKS
+    agent-loop-end-to-end
+    agent-loop-multiple-cycles
+    agent-loop-failed-tool
+    agent-loop-pause-resume
+    agent-loop-pending-dispositions
+    agent-loop-cancellation
+    agent-loop-graceful-shutdown
+    agent-loop-multiple-sessions
+    agent-loop-restart-recovery
+)
+
+foreach(check IN LISTS AGENT_LOOP_CHECKS)
+    add_test(NAME ${check} COMMAND engine_agent_loop_test ${check})
+endforeach()
+
+# Focused independent-thread registry verification (Mission 11.1, §1–§2, §11).
+# Each check gets its own real exit code. Registered instances execute on their
+# own OS execution threads; the operating system schedules them.
+add_executable(engine_threaded_registry_test tests/threaded_registry_test.cpp)
+target_link_libraries(engine_threaded_registry_test PRIVATE moriarty_engine_core)
+
+set(THREADED_REGISTRY_CHECKS
+    registry-independent-execution
+    registry-waiting-non-obstruction
+    registry-short-lived-retirement
+    registry-persistent-worker-identity
+    registry-shutdown-join
+    registry-duplicate-registration
+)
+
+foreach(check IN LISTS THREADED_REGISTRY_CHECKS)
+    add_test(NAME threaded_registry_${check}
+             COMMAND engine_threaded_registry_test ${check})
 endforeach()

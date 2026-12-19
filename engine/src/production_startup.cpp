@@ -34,6 +34,7 @@
 #include "moriarty/engine/session_context.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
+#include "moriarty/engine/threaded_registry.h"
 #include "moriarty/engine/tcp_transport.h"
 namespace moriarty::engine
 {
@@ -115,6 +116,11 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     transport::ListenerReadinessStore readiness;
 
     StateMachineList machines;
+
+    // Registry and lifecycle management for independently executing state
+    // machine instances (Mission 11.1). Registered instances run in their own
+    // OS execution threads; the operating system schedules them.
+    ThreadedRegistry workers;
 
     // --- Configuration initialization --------------------------------------
     configuration::ConfigurationStore configurationStore;
@@ -234,7 +240,8 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     std::unique_ptr<capabilities::NativeSessionCapability> sessionCapability =
         std::make_unique<capabilities::NativeSessionCapability>(
             machines, sessionStoreReadiness, database::engineScopeName, &nowTracker,
-            contextManager.get(), &context->capabilities());
+            contextManager.get(), &context->capabilities(), &workers,
+            &inferenceProviders, &configurationStore);
 
     if (!context->capabilities().registerLocal("native-engine", sessionCapability->declaration(),
                                               sessionCapability.get(), registrationError))
@@ -361,6 +368,12 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     }
 
     changeDispatcher.close();
+
+    // Independently executing state-machine instances settle through their
+    // own shutdown states; their terminated execution threads are joined and
+    // the instances retired safely. Nothing is destroyed while executing.
+    workers.requestShutdown();
+    workers.joinAndRetire();
 
     std::cout << '\n';
     std::cout << "engine finished.\n";

@@ -7,6 +7,13 @@ export interface NativeChatEntry {
   recordedAt: string
 }
 
+export interface NativeAgentProviderOption
+{
+  id: string
+  label: string
+  model: string
+  type: string
+}
 export interface NativeAgentChatView {
   connected: boolean
   sessionId: string
@@ -14,14 +21,19 @@ export interface NativeAgentChatView {
   history: NativeChatEntry[]
   paused: boolean
   stopped: boolean
-  inferenceInFlight: boolean
-  toolInFlight: boolean
+  state: string
+  deliveredRequestCount: number
   pendingResultCount: number
+  // Committed tool results whose delivery has not yet been arranged:
+  // withheld results await the operator's delivery decision.
+  pendingResultIds: string[]
+  pendingInvocationIds: string[]
   interventionReason: string
   provider: string
   model: string
   models: string[]
   lastError: string
+  providers: NativeAgentProviderOption[]
 }
 
 export const emptyNativeAgentChatView = (): NativeAgentChatView => ({
@@ -31,12 +43,15 @@ export const emptyNativeAgentChatView = (): NativeAgentChatView => ({
   history: [],
   paused: false,
   stopped: false,
-  inferenceInFlight: false,
-  toolInFlight: false,
+  state: "",
+  deliveredRequestCount: 0,
   pendingResultCount: 0,
+  pendingResultIds: [],
+  pendingInvocationIds: [],
   interventionReason: "",
   provider: "",
   model: "",
   models: [],
+  providers: [],
   lastError: ""
 })

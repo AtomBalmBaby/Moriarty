@@ -1,4 +1,5 @@
 #include "moriarty/engine/state_machine.h"
+#include <thread>
 
 namespace moriarty::engine
 {
@@ -208,6 +209,33 @@ void StateMachine::releaseClaim()
 bool StateMachine::isClaimed() const
 {
     return claimHeld_.load(std::memory_order_acquire);
+}
+
+std::chrono::milliseconds StateMachine::executionWait() const
+{
+    // The common bounded polling interval. Implementations with their own
+    // blocking waits override this with a short interval; the wait itself is
+    // owned by the instance, inside its own execution thread.
+    return std::chrono::milliseconds(25);
+}
+
+void StateMachine::run()
+{
+    // The common execution routine of an independently executing instance.
+    // The OS schedules this thread; there is no scheduler and no cooperative
+    // multitasking here. Each opportunity is one bounded advance(), followed
+    // by the instance's own bounded wait, so an idle instance does not consume
+    // an entire CPU core. The routine terminates when the instance reaches the
+    // finished state; the registry joins and retires the instance afterwards.
+    while (state != system::FINISHED)
+    {
+        advance();
+
+        if (state == system::FINISHED)
+            break;
+
+        std::this_thread::sleep_for(executionWait());
+    }
 }
 
 }

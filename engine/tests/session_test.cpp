@@ -39,6 +39,7 @@
 #include "moriarty/engine/sqlite.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
+#include "moriarty/engine/threaded_registry.h"
 
 using namespace moriarty::engine;
 using namespace moriarty::engine::database;
@@ -1803,6 +1804,8 @@ void checkCapabilityInvoke()
     require(makeFixture(root, &dispatcher, fixture), "the session fixture was established");
 
     StateMachineList machines;
+    // Registry admitting the session's agent loop for independent execution.
+    ThreadedRegistry registry;
     TestBoundaryProbe probe;
     SessionReadinessStore storeReadiness;
     NowTracker nowTracker;
@@ -1820,7 +1823,7 @@ void checkCapabilityInvoke()
         protocol::CapabilityRegistry capabilityRegistry;
 
         capabilities::NativeSessionCapability capability(machines, storeReadiness, engineScopeName, &nowTracker,
-                                                                              &manager, &capabilityRegistry);
+                                                                              &manager, &capabilityRegistry, &registry);
 
     protocol::ProtocolError registrationError;
 
@@ -1985,6 +1988,12 @@ void checkCapabilityInvoke()
             "resume reopens native agent progression");
 
     require(capability.invocationCount() == 8, "agent control invocations are accounted");
+
+    // The agent loop admitted for independent execution through the registry
+    // settles through its own shutdown state; its terminated execution thread
+    // is joined and the instance retired before the fixture settles.
+    registry.requestShutdown();
+    registry.joinAndRetire();
 
     dispatcher.close();
     fixture.scope->shutdown();

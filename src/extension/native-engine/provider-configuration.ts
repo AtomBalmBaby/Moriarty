@@ -22,7 +22,7 @@
  * configuration is reported by the engine, never accommodated.
  */
 
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
 import { ExtensionContext } from "vscode"
@@ -30,7 +30,13 @@ import { ExtensionContext } from "vscode"
 import { MORIARTY_PROVIDERS_FILENAME } from "../../common/constants"
 import { ProviderStore } from "../providers/store"
 
-export const NATIVE_ENGINE_PROVIDER_CONFIGURATION_FILENAME = MORIARTY_PROVIDERS_FILENAME
+export interface ManagedEngineProviderCatalogEntry
+{
+  id: string
+  label: string
+  model: string
+  type: string
+}
 
 /**
  * Resolve the provider configuration path handed to a managed native engine.
@@ -61,9 +67,55 @@ export const resolveManagedEngineProviderConfiguration = (
 
   mkdirSync(engineStorageRoot, { recursive: true })
 
-  const target = path.join(engineStorageRoot, NATIVE_ENGINE_PROVIDER_CONFIGURATION_FILENAME)
+  const target = path.join(engineStorageRoot, MORIARTY_PROVIDERS_FILENAME)
 
   writeFileSync(target, JSON.stringify(stripped, null, 2), "utf8")
 
   return target
+}
+
+export const readManagedEngineProviderCatalog = (
+  context: ExtensionContext,
+  engineStorageRoot: string
+): ManagedEngineProviderCatalogEntry[] =>
+{
+  const store = new ProviderStore(context)
+  const fileBacked = store.fileBackedPath()
+  let providers: Record<string, { id?: unknown; label?: unknown; modelName?: unknown; type?: unknown }> = {}
+
+  if (fileBacked !== undefined)
+  {
+    try
+    {
+      providers = JSON.parse(readFileSync(fileBacked, "utf8")) as typeof providers
+    }
+    catch
+    {
+      providers = {}
+    }
+  }
+  else
+  {
+    providers = store.getProvidersSnapshot() as typeof providers
+  }
+
+  if (Object.keys(providers).length === 0)
+  {
+    try
+    {
+      const handoff = path.join(engineStorageRoot, MORIARTY_PROVIDERS_FILENAME)
+      providers = JSON.parse(readFileSync(handoff, "utf8")) as typeof providers
+    }
+    catch
+    {
+      providers = {}
+    }
+  }
+
+  return Object.entries(providers).map(([id, provider]) => ({
+    id: typeof provider.id === "string" ? provider.id : id,
+    label: typeof provider.label === "string" ? provider.label : id,
+    model: typeof provider.modelName === "string" ? provider.modelName : "",
+    type: typeof provider.type === "string" ? provider.type : "chat"
+  }))
 }

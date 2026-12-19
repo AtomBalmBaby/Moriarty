@@ -912,13 +912,21 @@ NativeSessionCapability::NativeSessionCapability(StateMachineList& machines,
                                                 std::string scopeName,
                                                 session::NowTracker* nowTracker,
                                                 context::ContextManager* contextManager,
-                                                protocol::CapabilityRegistry* capabilityRegistry)
+                                                protocol::CapabilityRegistry* capabilityRegistry,
+                                                ThreadedRegistry* workers,
+                                                inference::InferenceProviderRegistry* providers,
+                                                configuration::ConfigurationStore* configurationStore,
+                                                connection::ProviderConnectionSettings connectionSettings)
     : machines_(machines),
       storeReadiness_(storeReadiness),
       scopeName_(std::move(scopeName)),
       nowTracker_(nowTracker),
       contextManager_(contextManager),
-      capabilityRegistry_(capabilityRegistry)
+      capabilityRegistry_(capabilityRegistry),
+      workers_(workers),
+      providers_(providers),
+      configurationStore_(configurationStore),
+      connectionSettings_(std::move(connectionSettings))
 {
 }
 
@@ -927,19 +935,48 @@ NativeSessionCapability::~NativeSessionCapability() = default;
 std::shared_ptr<agent::AgentLoop> NativeSessionCapability::ensureAgentLoop(const std::string& sessionId)
 {
     std::lock_guard<std::mutex> lock(loopsMutex_);
+
     const auto found = agentLoops_.find(sessionId);
+
     if (found != agentLoops_.end())
     {
         std::shared_ptr<agent::AgentLoop> existing = found->second.lock();
         if (existing != nullptr)
             return existing;
     }
+
     std::shared_ptr<session::SessionStore> store = tryAcquireStore();
-    if (store == nullptr || sessionId.empty())
+
+    if (store == nullptr || sessionId.empty() || workers_ == nullptr)
         return nullptr;
+
+    // The session's outgoing inference queue is established with its loop;
+    // the loop is admitted for independent execution through the threaded
+    // registry. Its initialization function is the instance's own entry point.
+    auto queue = std::make_shared<queue::OutgoingInferenceQueue>();
+    agentQueues_[sessionId] = queue;
+
     agent::AgentLoopSettings settings;
-    std::shared_ptr<agent::AgentLoop> loop = machines_.create<agent::AgentLoop>(
-        machines_, settings, sessionId, store, capabilityRegistry_, contextManager_, nullptr, nowTracker_);
+    std::shared_ptr<agent::AgentLoop> loop = std::make_shared<agent::AgentLoop>(
+        *workers_, settings, sessionId, store, capabilityRegistry_, queue.get(), nowTracker_);
+
+    workers_->registerThread("agent-loop-" + sessionId, loop);
+
+    // Each session's provider connection is admitted for independent execution
+    // alongside its loop: it consumes that session's outgoing inference queue
+    // through the production provider interface. When the engine has not
+    // established the provider registry and configuration, the session simply
+    // has no inference delivery; the loop reports its waiting truthfully.
+    if (providers_ != nullptr && configurationStore_ != nullptr)
+    {
+        auto providerConnection = std::make_shared<connection::ProviderConnection>(
+            connectionSettings_, sessionId, queue.get(), *providers_, configurationStore_,
+            capabilityRegistry_, store, nowTracker_);
+
+        workers_->registerThread("provider-connection-" + sessionId, providerConnection);
+        providerConnections_[sessionId] = providerConnection;
+    }
+
     agentLoops_[sessionId] = loop;
     return loop;
 }
@@ -994,7 +1031,9 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
         declaration.operations.push_back(operation(
             "agent.submit", "Submit a user message.", "agent_submit",
             { parameter("sessionId", "string", "The persistent session identity.", true),
-              parameter("content", "string", "The user message.", true) }));
+              parameter("content", "string", "The user message.", true),
+              parameter("provider", "string", "A configured provider entry id.", false),
+              parameter("model", "string", "A model override.", false) }));
         declaration.operations.push_back(operation(
             "agent.pending.send", "Send one pending tool result with operator intervention.", "agent_pending_send",
             { parameter("sessionId", "string", "The persistent session identity.", true),
@@ -1252,9 +1291,17 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
         else if (suffix == "agent.submit")
         {
             std::string content;
+            std::string provider;
+            std::string model;
             const protocol::Value* contentMember = request.arguments.member("content");
+            const protocol::Value* providerMember = request.arguments.member("provider");
+            const protocol::Value* modelMember = request.arguments.member("model");
+            if (providerMember != nullptr)
+                providerMember->asString(provider);
+            if (modelMember != nullptr)
+                modelMember->asString(model);
             if (contentMember == nullptr || !contentMember->asString(content) ||
-                !loop->submitUserMessage(content))
+                !loop->submitUserMessage(content, provider, model))
                 return refuse(error, protocol::ProtocolFailure::InvalidArgument,
                               "a non-empty user message is required", false, true);
         }
@@ -1286,10 +1333,20 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
         outcome.result.setMember("sessionId", protocol::Value::text(status.sessionId));
         outcome.result.setMember("paused", protocol::Value::boolean(status.paused));
         outcome.result.setMember("stopped", protocol::Value::boolean(status.stopped));
-        outcome.result.setMember("inferenceInFlight", protocol::Value::boolean(status.inferenceInFlight));
-        outcome.result.setMember("toolInFlight", protocol::Value::boolean(status.toolInFlight));
+        outcome.result.setMember("state", protocol::Value::text(loop->describeState(status.state)));
+        outcome.result.setMember("deliveredRequestCount", protocol::Value::integer(
+            static_cast<std::int64_t>(status.deliveredRequestCount)));
+
+        protocol::Value pendingResultIds = protocol::Value::array(std::vector<protocol::Value>());
+        for (const std::string& invocationId : status.pendingResultIds)
+            pendingResultIds.push(protocol::Value::text(invocationId));
+        outcome.result.setMember("pendingResultIds", std::move(pendingResultIds));
         outcome.result.setMember("pendingResultCount", protocol::Value::integer(
             static_cast<std::int64_t>(status.pendingResultCount)));
+        protocol::Value pendingInvocationIds = protocol::Value::array(std::vector<protocol::Value>());
+        for (const std::string& invocationId : status.pendingInvocationIds)
+            pendingInvocationIds.push(protocol::Value::text(invocationId));
+        outcome.result.setMember("pendingInvocationIds", std::move(pendingInvocationIds));
         outcome.result.setMember("interventionReason", protocol::Value::text(status.interventionReason));
         return outcome;
     }

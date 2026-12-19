@@ -185,20 +185,32 @@ export const NativeEngineInferenceWidget = ({ instanceId }: NativeEngineInferenc
       )}
 
       <div className="moriarty-native-engine-controls" data-role="inference-form">
-        <input
+        <select
           data-role="inference-provider"
-          type="text"
-          placeholder="provider entry id"
           value={provider}
-          onChange={(event) => setProvider(event.target.value)}
-        />
-        <input
+          onChange={(event) =>
+          {
+            const selected = view?.providers.find((entry) => entry.id === event.target.value)
+            setProvider(event.target.value)
+            setModel(selected?.model ?? "")
+          }}
+        >
+          <option value="">Select provider</option>
+          {(view?.providers ?? []).map((entry) =>
+            <option key={entry.id} value={entry.id}>{entry.label}</option>)
+          }
+        </select>
+        <select
           data-role="inference-model"
-          type="text"
-          placeholder="model override"
           value={model}
           onChange={(event) => setModel(event.target.value)}
-        />
+        >
+          <option value="">Select model</option>
+          {(provider ? [view?.providers.find((entry) => entry.id === provider)?.model ?? ""] : [])
+            .filter((entry) => entry.length > 0)
+            .map((entry) => <option key={entry} value={entry}>{entry}</option>)
+          }
+        </select>
         <textarea
           data-role="inference-prompt"
           placeholder="prompt"

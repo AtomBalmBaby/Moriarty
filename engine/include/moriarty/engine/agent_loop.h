@@ -1,30 +1,77 @@
 #ifndef MORIARTY_ENGINE_AGENT_LOOP_H
 #define MORIARTY_ENGINE_AGENT_LOOP_H
 
-#include <cstdint>
+//
+// The native agentic loop (Mission 11.1, §5).
+//
+// The agentic loop is a simple information dispatcher. It spends most of its
+// lifetime in WAIT. In WAIT it examines the session database and NOW for newly
+// available actionable information. Its responsibilities are:
+//
+//   - Observe newly available user messages.
+//   - Observe complete model-generated tool invocations.
+//   - Observe resolved tool results.
+//   - Request creation of appropriate tool workers.
+//   - Submit work to existing persistent workers.
+//   - Arrange delivery of eligible information to the outgoing inference queue.
+//   - Return to WAIT.
+//
+// It does not execute tools. It does not communicate with inference providers.
+// It does not assemble inference streams. It does not duplicate the context
+// manager. It does not monitor another state machine's internal execution
+// state. It requires no flags such as inferenceInFlight_, toolInFlight_ or
+// continueAfterToolResult_: the provider and tool workers already own their
+// respective lifecycles. The loop requests work and returns to WAIT.
+//
+// The loop runs in its own independent OS execution thread, registered through
+// the threaded registry; its execution routine and waiting are owned by the
+// instance itself. Lifecycle is represented by the published state alone; no
+// Boolean flag duplicates lifecycle progression. Genuinely orthogonal
+// conditions — pause, stop, the operator's pending delivery dispositions and
+// the selected provider/model — remain independent of lifecycle state.
+//
+// NOW and WAS: the loop operates on coherent, eligible, committed information.
+// Only complete, coherent tool invocations are executable. Only eligible,
+// sufficiently resolved information is submitted for subsequent inference,
+// through the one outgoing inference queue — there is no separate, special
+// continuation implementation for tool results. Stable identities and
+// authoritative execution records prevent duplicate side effects and duplicate
+// delivery.
+//
+
+#include <atomic>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
-#include "moriarty/engine/change_notification.h"
+#include "moriarty/engine/inference_provider.h"
+#include "moriarty/engine/outgoing_inference.h"
 #include "moriarty/engine/protocol_capabilities.h"
 #include "moriarty/engine/session.h"
-#include "moriarty/engine/session_context.h"
 #include "moriarty/engine/state_machine.h"
-#include "moriarty/engine/state_machine_list.h"
+#include "moriarty/engine/threaded_registry.h"
+#include "moriarty/engine/tool_workers.h"
 
 namespace moriarty::engine::agent
 {
 
 struct AgentLoopSettings
 {
-    std::size_t repetitionLimit = 3;
-    std::chrono::milliseconds pollingInterval{100};
+    std::chrono::milliseconds pollingInterval{ 100 };
+
+    // The loop's own bound for observing that committed information became
+    // visible in the authoritative records. Checked by the loop itself.
+    std::chrono::milliseconds observationTimeout{ 60000 };
+
     bool validate(std::string& message) const;
 };
 
+// The operator's delivery disposition of a committed tool result. Orthogonal
+// operator input, not lifecycle progression.
 enum class PendingDisposition
 {
     Undecided,
@@ -37,12 +84,25 @@ struct AgentStatus
 {
     std::string sessionId;
     StateValue state = system::INITIALIZING;
+
     bool paused = false;
-    bool inferenceInFlight = false;
-    bool toolInFlight = false;
     bool stopped = false;
+
     std::string interventionReason;
+
+    // Committed tool results currently withheld, awaiting the operator's
+    // delivery decision.
     std::size_t pendingResultCount = 0;
+
+    // Dispatched tool invocations whose results have not yet been committed.
+    std::vector<std::string> pendingInvocationIds;
+
+    // Committed tool results whose delivery has not yet been arranged:
+    // withheld results remain here awaiting the operator's decision.
+    std::vector<std::string> pendingResultIds;
+
+    // Count of arranged outgoing inference requests. Orthogonal accounting.
+    std::size_t deliveredRequestCount = 0;
 };
 
 namespace loop
@@ -50,28 +110,41 @@ namespace loop
 
 enum State : StateValue
 {
-    OBSERVE = 0x0100,
-    INFER = 0x0101,
-    AWAIT_INFERENCE = 0x0102,
-    DISPATCH_TOOL = 0x0103,
-    AWAIT_TOOL = 0x0104,
-    PAUSE = 0x0105,
-    SHUTDOWN_LOOP = 0x0106
+    // Wait for eligible coherent information. Examine the session database and
+    // NOW for newly available actionable information: a new user message, a
+    // complete model-generated tool invocation, or a resolved tool result.
+    // Completes when actionable information is found. Outgoing: DISPATCH,
+    // ARRANGE_DELIVERY, SHUTDOWN, or stay.
+    WAIT = 0x0100,
+
+    // Request creation of a tool worker for the next complete eligible
+    // invocation, or submit work to an existing persistent worker. The worker
+    // owns its own execution; the loop returns to WAIT.
+    // Outgoing: WAIT, SHUTDOWN.
+    DISPATCH = 0x0101,
+
+    // Arrange delivery of eligible information to the outgoing inference
+    // queue. A new user message and an eligible completed tool result cause an
+    // ordinary request through the one queue. Completes when the request is
+    // arranged. Outgoing: WAIT, SHUTDOWN, or stay while paused.
+    ARRANGE_DELIVERY = 0x0102,
+
+    // Settle outstanding obligations and finish. Outgoing: FINISHED.
+    SHUTDOWN = 0x0103
 };
 
 }
 
-class AgentLoop final : public StateMachine, public protocol::InvocationEmitter
+class AgentLoop final : public StateMachine
 {
 public:
-    AgentLoop(StateMachineList& machines,
+    AgentLoop(ThreadedRegistry& workers,
               AgentLoopSettings settings,
               std::string sessionId,
               std::shared_ptr<session::SessionStore> store,
               protocol::CapabilityRegistry* registry,
-              context::ContextManager* contextManager,
-              notifications::ChangeDispatcher* changeDispatcher,
-              session::NowTracker* nowTracker);
+              queue::OutgoingInferenceQueue* outgoing,
+              session::NowTracker* nowTracker = nullptr);
 
     ~AgentLoop() override;
 
@@ -81,79 +154,133 @@ public:
     std::string implementationName() const override;
     std::string describeState(StateValue value) const override;
 
+    // Orthogonal operator requests, independent of lifecycle progression.
     void pause();
     void resume();
     void stop();
+
+    // Cancellation is directed to the appropriate executing subsystem: the
+    // workers this loop requested. It requests cancellation; it does not
+    // assert it, and those subsystems report what actually happened.
     void requestCancellation();
 
+    // Commit one operator direction as a durable user message. The loop
+    // observes it in the authoritative records and arranges its delivery.
     bool submitUserMessage(const std::string& content,
-                           PendingDisposition disposition = PendingDisposition::Undecided);
+                           const std::string& provider = std::string(),
+                           const std::string& model = std::string());
 
     bool sendPendingResult(const std::string& invocationId);
     bool withholdPendingResult(const std::string& invocationId);
     bool deletePendingResult(const std::string& invocationId);
 
-    AgentStatus status() const;
+    bool initialScanComplete() const;
 
-    void emit(std::string_view streamId, std::string_view topic,
-              protocol::StreamPhase phase, const protocol::Value& content) override;
-    bool defer(std::string_view correlationId,
-               const protocol::InvocationCancellation& cancellation) override;
-    void settle(std::string_view correlationId,
-                const protocol::InvocationOutcome& outcome) override;
+    AgentStatus status() const;
 
 protected:
     void execute() override;
 
 private:
-    void observe();
-    void startInference(const std::string& prompt);
-    void dispatchNextTool();
-    void settleToolResult(const std::string& correlationId,
-                          const protocol::InvocationOutcome& outcome);
-    void appendToolResult(const session::SessionRecord& invocation,
-                          const std::string& status,
-                          const std::string& payload);
-    bool contextPrompt(std::string& systemPrompt) const;
+    // One committed tool invocation eligible for dispatch, recovered from
+    // authoritative records.
+    struct InvocationCandidate
+    {
+        std::string recordId;
+        std::string operation;
+        std::string functionName;
+        std::string callId;
+        protocol::Value arguments;
+    };
 
-    StateMachineList& machines_;
+    // Bounded observation of authoritative history. Returns whether records
+    // were observed, and reports failure truthfully.
+    enum class HistoryObservation
+    {
+        Pending,
+        Observed,
+        Failed
+    };
+
+    HistoryObservation observeHistory();
+    void processObservedRecords(const std::vector<session::SessionRecord>& records);
+    void dispatchNext();
+    void arrangeDelivery();
+    // Whether eligible information may be arranged into an outgoing request:
+    // no dispatched invocation may lack its committed result, and no withheld
+    // result may await the operator's decision.
+    bool deliveryReady() const;
+    std::shared_ptr<workers::BashSessionWorker> ensureBashWorker();
+    void requestInterruption(const std::string& reason);
+
+    ThreadedRegistry& workers_;
     AgentLoopSettings settings_;
     std::string sessionId_;
     std::shared_ptr<session::SessionStore> store_;
     protocol::CapabilityRegistry* registry_;
-    context::ContextManager* contextManager_;
-    notifications::ChangeDispatcher* changeDispatcher_;
+    queue::OutgoingInferenceQueue* outgoing_;
     session::NowTracker* nowTracker_;
 
-    notifications::SubscriptionId subscriptionId_ = notifications::subscriptionIdNone;
-
     mutable std::mutex mutex_;
-    bool paused_ = false;
-    bool stopped_ = false;
-    bool inferenceInFlight_ = false;
-    bool toolInFlight_ = false;
-    bool cancellationRequested_ = false;
+    std::atomic<bool> paused_{ false };
+    std::atomic<bool> stopped_{ false };
     std::string interventionReason_;
+    std::string selectedProvider_;
+    std::string selectedModel_;
 
+    // Authoritative history observation.
     session::Submitted<session::HistoryOutcome> history_;
-    session::Submitted<session::RepetitionOutcome> repetitionCheck_;
+    std::string historyOwner_;
+    std::uint64_t historySubmitCount_ = 0;
     std::int64_t observedSeq_ = 0;
-    std::int64_t lastUserSeq_ = 0;
-    std::int64_t lastToolDispatchSeq_ = 0;
-    std::int64_t lastToolResultSeq_ = 0;
-    std::string lastUserContent_;
-    std::string activeInferenceCorrelation_;
-    std::string activeToolCorrelation_;
-    std::string activeToolInvocationId_;
-    std::string activeToolOperation_;
-    std::string activeToolConditionFingerprint_;
-    std::unordered_map<std::string, std::size_t> repetitionCounts_;
-    std::unordered_map<std::string, bool> pendingResults_;
-    std::vector<session::SessionRecord> pendingToolRecords_;
-    bool continueAfterToolResult_ = false;
     std::chrono::steady_clock::time_point lastObserveAt_{};
+    std::atomic<bool> initialScanDone_{ false };
+
+    // The model-facing message projection, in session order, assembled from
+    // the authoritative committed records the loop observes. This is the
+    // information arranged into outgoing requests; the context manager remains
+    // the engine's context construction and budget infrastructure.
+    std::vector<inference::CanonicalMessage> messageLog_;
+    std::unordered_set<std::string> processedRecordIds_;
+    std::string lastUserContent_;
+
+    // Identity bookkeeping preventing duplicate side effects and delivery.
+    std::unordered_set<std::string> consumedUserRecords_;
+    std::unordered_set<std::string> deliveredRequestIds_;
+    std::unordered_set<std::string> dispatchedInvocationIds_;
+    // Invocations whose work was actually requested: a worker created or work
+    // submitted to a persistent worker. Delivery gating reads this set, so a
+    // request is never arranged before its necessary results are available.
+    std::unordered_set<std::string> dispatchedForExecution_;
+    std::unordered_set<std::string> knownResultInvocations_;
+    std::unordered_set<std::string> deliveredResults_;
+
+    // Model tool-call identities excluded from delivered inference requests:
+    // withheld and deleted committed results.
+    std::unordered_set<std::string> excludedCallIds_;
+
+    // Invocation record identity -> model tool-call identity, from committed
+    // records. Used to give tool results their correct tool-call identity.
+    std::unordered_map<std::string, std::string> invocationCallIds_;
+
+    // Committed tool invocations awaiting dispatch, in discovery order.
+    std::vector<InvocationCandidate> pendingInvocations_;
+
+    // True when an eligible committed tool result awaits delivery arrangement.
+    std::atomic<bool> deliveryNeeded_ = false;
+
+    // Operator delivery dispositions of committed tool results.
+    std::unordered_map<std::string, PendingDisposition> pendingDispositions_;
+
+    // Stable outgoing request identity sequence.
+    std::uint64_t requestSeq_ = 0;
+    std::uint64_t operatorSeq_ = 0;
+
+    // Persistent workers this loop spawned, for cancellation and identity.
+    std::unordered_map<std::string, std::weak_ptr<workers::BashSessionWorker>> bashWorkers_;
+    std::vector<std::weak_ptr<workers::ToolWorker>> spawnedWorkers_;
 };
 
 }
 
-#endif
+#endif // MORIARTY_ENGINE_AGENT_LOOP_H

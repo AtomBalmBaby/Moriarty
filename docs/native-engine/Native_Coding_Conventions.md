@@ -109,6 +109,18 @@ Requirements:
 - Handler registration, dispatch tables, transition maps and a centralized state transition controller are prohibited.
 - Each scheduling opportunity allows bounded work and a prompt return.
 
+## 4.1 Lifecycle state is not duplicated by flags
+
+- The publicly readable state must accurately describe the machine's actual lifecycle. Lifecycle progression is represented by the state value alone.
+- Duplicating lifecycle state through Boolean flags is prohibited. A state whose meaning depends on an additional Boolean (an `AWAIT_INFERENCE` whose meaning depends on an `inferenceInFlight_` flag, or an `AWAIT_TOOL` whose meaning depends on a `toolInFlight_` flag) is a defect, not a design.
+- A Boolean flag substituting for a state transition (a `continueAfterToolResult_`-style flag) is prohibited. Transitions are expressed as state assignments inside the ordinary switch.
+- A generic state performing numerous unrelated stages of execution is prohibited. Each state has one clearly defined responsibility, one completion condition and its outgoing transitions.
+- Flags that collectively implement a second, implicit state machine are prohibited.
+- Declaring a state that cannot be reached through normal operation is prohibited. Unreachable states are removed, and redundant lifecycle variables are eliminated.
+- Genuinely orthogonal conditions — operator requests such as pause, stop and cancellation, configuration, and pending delivery dispositions — may remain independent of lifecycle state. These are not lifecycle progression and must not be confused with it.
+- An observer examining the state-machine dashboard must be able to understand the machine's actual progression from the published state and its description, without reconstructing the lifecycle from a collection of Boolean flags.
+- Each state's diagnostic description states its responsibility, what it waits for if anything, what completion means, and its possible outgoing transitions.
+
 ## 5. Public state access
 
 - The current state is publicly readable through the common base interface.

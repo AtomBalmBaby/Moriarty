@@ -1,5 +1,5 @@
 import type { NativeProtocolClient, InvocationSettlement } from "../../native-protocol"
-import { emptyNativeAgentChatView, type NativeAgentChatView } from "../../common/native-agent-chat"
+import { emptyNativeAgentChatView, type NativeAgentChatView, type NativeAgentProviderOption } from "../../common/native-agent-chat"
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object"
 const asString = (value: unknown, fallback = "") => typeof value === "string" ? value : fallback
@@ -18,7 +18,7 @@ export class NativeAgentChatService {
 
   public detach(): void { this.client = null }
   public viewSnapshot(): NativeAgentChatView {
-    return { ...this.view, sessions: [...this.view.sessions], history: [...this.view.history], models: [...this.view.models] }
+    return { ...this.view, sessions: [...this.view.sessions], history: [...this.view.history], models: [...this.view.models], pendingResultIds: [...this.view.pendingResultIds], pendingInvocationIds: [...this.view.pendingInvocationIds], providers: [...this.view.providers] }
   }
   public subscribe(listener: (view: NativeAgentChatView) => void): () => void {
     this.listeners.add(listener)
@@ -28,6 +28,16 @@ export class NativeAgentChatService {
   private publish(): void {
     const snapshot = this.viewSnapshot()
     for (const listener of this.listeners) listener(snapshot)
+  }
+
+  public setProviderCatalog(providers: NativeAgentProviderOption[]): void {
+    this.view.providers = providers
+    if (!this.view.provider && providers.length > 0)
+    {
+      this.view.provider = providers[0].id
+      this.view.model = providers[0].model
+    }
+    this.publish()
   }
 
   public async refresh(): Promise<void> {
@@ -54,6 +64,8 @@ export class NativeAgentChatService {
     this.view.sessions = Array.isArray(sessions)
       ? sessions.filter(isRecord).map((entry) => ({ id: asString(entry.id), title: asString(entry.title), status: asString(entry.status) })).filter((entry) => entry.id)
       : []
+    if (!this.view.sessionId && this.view.sessions.length > 0)
+      this.view.sessionId = this.view.sessions[0].id
   }
 
   private async refreshSession(client: NativeProtocolClient): Promise<void> {
@@ -88,12 +100,19 @@ export class NativeAgentChatService {
     }
     this.view.paused = settlement.result.paused === true
     this.view.stopped = settlement.result.stopped === true
-    this.view.inferenceInFlight = settlement.result.inferenceInFlight === true
-    this.view.toolInFlight = settlement.result.toolInFlight === true
+    this.view.state = asString(settlement.result.state)
+    this.view.deliveredRequestCount = asNumber(settlement.result.deliveredRequestCount)
+    const pendingResultIds = settlement.result.pendingResultIds
+    this.view.pendingResultIds = Array.isArray(pendingResultIds)
+      ? pendingResultIds.filter((entry): entry is string => typeof entry === "string")
+      : []
     this.view.pendingResultCount = asNumber(settlement.result.pendingResultCount)
+    const pendingInvocationIds = settlement.result.pendingInvocationIds
+    this.view.pendingInvocationIds = Array.isArray(pendingInvocationIds)
+      ? pendingInvocationIds.filter((entry): entry is string => typeof entry === "string")
+      : []
     this.view.interventionReason = asString(settlement.result.interventionReason)
   }
-
   public async createSession(title: string): Promise<boolean> {
     const client = this.client
     if (!client || !client.isConnected()) return false

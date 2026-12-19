@@ -1,3 +1,16 @@
+//
+// The native agentic loop (Mission 11.1).
+//
+// A simple information dispatcher running in its own independent execution
+// thread. It observes the session database and NOW for newly available
+// actionable information, requests tool worker creation, submits work to
+// existing persistent workers and arranges delivery of eligible information
+// to the outgoing inference queue. It executes no tools, communicates with no
+// providers and assembles no inference streams.
+//
+// See engine/include/moriarty/engine/agent_loop.h for the governing contract.
+//
+
 #include "moriarty/engine/agent_loop.h"
 
 #include <chrono>
@@ -9,9 +22,9 @@ namespace moriarty::engine::agent
 
 bool AgentLoopSettings::validate(std::string& message) const
 {
-    if (repetitionLimit == 0)
+    if (pollingInterval.count() <= 0)
     {
-        message = "the agent repetition limit must be greater than zero";
+        message = "the agent polling interval must be positive";
         return false;
     }
 
@@ -79,43 +92,40 @@ protocol::Value jsonNodeToValue(const json::Node& node)
     return protocol::Value::null();
 }
 
+void readNodeString(const json::Node& node, std::string& output)
+{
+    std::string message;
+    node.asString(output, message);
 }
 
-AgentLoop::AgentLoop(StateMachineList& machines,
-                     AgentLoopSettings settings,
-                     std::string sessionId,
-                     std::shared_ptr<session::SessionStore> store,
-                     protocol::CapabilityRegistry* registry,
-                     context::ContextManager* contextManager,
-                     notifications::ChangeDispatcher* changeDispatcher,
-                     session::NowTracker* nowTracker)
-    : machines_(machines),
+void readNodeBoolean(const json::Node& node, bool& output)
+{
+    std::string message;
+    node.asBoolean(output, message);
+}
+
+}
+
+AgentLoop::AgentLoop(ThreadedRegistry& workers,
+                      AgentLoopSettings settings,
+                      std::string sessionId,
+                      std::shared_ptr<session::SessionStore> store,
+                      protocol::CapabilityRegistry* registry,
+                      queue::OutgoingInferenceQueue* outgoing,
+                      session::NowTracker* nowTracker)
+    : workers_(workers),
       settings_(std::move(settings)),
       sessionId_(std::move(sessionId)),
       store_(std::move(store)),
       registry_(registry),
-      contextManager_(contextManager),
-      changeDispatcher_(changeDispatcher),
+      outgoing_(outgoing),
       nowTracker_(nowTracker)
 {
-    state = loop::OBSERVE;
+    state = loop::WAIT;
     lastObserveAt_ = std::chrono::steady_clock::now();
-
-    if (changeDispatcher_ != nullptr)
-    {
-        notifications::SubscriptionInterest interest;
-        interest.scopeName = store_ ? store_->scopeName() : std::string();
-        std::string subscriptionMessage;
-        subscriptionId_ = changeDispatcher_->subscribe("native-agent-loop-" + sessionId_, interest, 64,
-                                                       subscriptionMessage);
-    }
 }
 
-AgentLoop::~AgentLoop()
-{
-    if (changeDispatcher_ != nullptr && subscriptionId_ != notifications::subscriptionIdNone)
-        changeDispatcher_->unsubscribe(subscriptionId_);
-}
+AgentLoop::~AgentLoop() = default;
 
 std::string AgentLoop::implementationName() const
 {
@@ -127,649 +137,685 @@ std::string AgentLoop::describeState(StateValue value) const
     switch (value)
     {
         case system::INITIALIZING:
-        {
             return "initializing";
-        }
 
-        case loop::OBSERVE:
-        {
-            return "observe";
-        }
+        case loop::WAIT:
+            return "wait: examining the session database and NOW for actionable information";
 
-        case loop::INFER:
-        {
-            return "infer";
-        }
+        case loop::DISPATCH:
+            return "dispatch: requesting tool worker creation or submitting persistent work";
 
-        case loop::AWAIT_INFERENCE:
-        {
-            return "await-inference";
-        }
+        case loop::ARRANGE_DELIVERY:
+            return "arrange-delivery: arranging eligible information into the outgoing inference queue";
 
-        case loop::DISPATCH_TOOL:
-        {
-            return "dispatch-tool";
-        }
-
-        case loop::AWAIT_TOOL:
-        {
-            return "await-tool";
-        }
-
-        case loop::PAUSE:
-        {
-            return "pause";
-        }
-
-        case loop::SHUTDOWN_LOOP:
-        {
-            return "shutdown";
-        }
+        case loop::SHUTDOWN:
+            return "shutdown: settling outstanding obligations";
 
         case system::SHUTDOWN:
-        {
             return "shutdown";
-        }
+
+        case system::ERROR:
+            return "error";
 
         case system::FINISHED:
-        {
             return "finished";
-        }
 
         default:
-        {
             return "unknown";
-        }
     }
 }
 
 void AgentLoop::pause()
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    paused_ = true;
+    paused_.store(true);
 }
 
 void AgentLoop::resume()
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    paused_ = false;
+    paused_.store(false);
 }
 
 void AgentLoop::stop()
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    stopped_ = true;
+    stopped_.store(true);
+}
+
+bool AgentLoop::initialScanComplete() const
+{
+    return initialScanDone_.load();
 }
 
 void AgentLoop::requestCancellation()
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    cancellationRequested_ = true;
+    // Cancellation is directed to the appropriate executing subsystem: the
+    // workers this loop requested. It requests cancellation; it does not
+    // assert it, and those subsystems report what actually happened.
+    std::vector<std::shared_ptr<workers::ToolWorker>> live;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const std::weak_ptr<workers::ToolWorker>& weak : spawnedWorkers_)
+            if (std::shared_ptr<workers::ToolWorker> worker = weak.lock())
+                live.push_back(std::move(worker));
+    }
+
+    for (const std::shared_ptr<workers::ToolWorker>& worker : live)
+        worker->requestCancellation();
 }
 
 bool AgentLoop::submitUserMessage(const std::string& content,
-                                  PendingDisposition disposition)
+                                  const std::string& provider,
+                                  const std::string& model)
 {
-    if (store_ == nullptr || content.empty())
+    if (content.empty())
         return false;
 
-    if (disposition == PendingDisposition::Send)
+    std::string recordId;
+
     {
-        for (auto& entry : pendingResults_)
-            if (!entry.second)
-                entry.second = true;
+        std::lock_guard<std::mutex> lock(mutex_);
+
+        if (!provider.empty())
+            selectedProvider_ = provider;
+        if (!model.empty())
+            selectedModel_ = model;
+
+        recordId = "operator-" + sessionId_ + "-" + std::to_string(++operatorSeq_);
     }
-    else if (disposition == PendingDisposition::Delete)
+
+    if (store_ == nullptr)
     {
-        pendingResults_.clear();
+        requestInterruption("the session store is unavailable; the direction cannot be committed");
+        return false;
     }
 
-    const std::string recordId = "agent-user-" + sessionId_ + "-" +
-                                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    // The direction becomes a durable user message. The loop observes it in
+    // the authoritative records and arranges its delivery through the one
+    // outgoing inference queue.
+    const auto submitted = store_->appendRecord(sessionId_, recordId, session::recordUserMessage,
+                                                "user", "", "", content, "{}",
+                                                "agent-operator-" + recordId);
 
-    session::Submitted<session::AppendRecordOutcome> submitted =
-        store_->appendRecord(sessionId_, recordId, session::recordUserMessage,
-                             "user", recordId, std::string(), content, "{}", "native-agent-loop");
+    if (!submitted.submitted())
+    {
+        requestInterruption("the operator direction could not be committed: " +
+                            submitted.failureMessage);
+        return false;
+    }
 
-    if (submitted.submitted())
-        observedSeq_ = 0;
-
-    return submitted.submitted();
+    return true;
 }
 
 bool AgentLoop::sendPendingResult(const std::string& invocationId)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    const auto found = pendingResults_.find(invocationId);
-    if (found == pendingResults_.end())
+
+    const bool known = knownResultInvocations_.count(invocationId) != 0 ||
+                       pendingDispositions_.count(invocationId) != 0;
+
+    if (!known)
         return false;
-    found->second = true;
+
+    pendingDispositions_[invocationId] = PendingDisposition::Send;
+
+    const auto callId = invocationCallIds_.find(invocationId);
+    if (callId != invocationCallIds_.end() && !callId->second.empty())
+        excludedCallIds_.erase(callId->second);
+
+    if (knownResultInvocations_.count(invocationId) != 0 &&
+        deliveredResults_.count(invocationId) == 0)
+        deliveryNeeded_ = true;
+
     return true;
 }
 
 bool AgentLoop::withholdPendingResult(const std::string& invocationId)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    const auto found = pendingResults_.find(invocationId);
-    if (found == pendingResults_.end())
+
+    // An already-delivered result cannot be retroactively withheld; the
+    // truthful record remains committed.
+    if (deliveredResults_.count(invocationId) != 0)
         return false;
-    found->second = false;
+
+    pendingDispositions_[invocationId] = PendingDisposition::Withhold;
+
+    const auto callId = invocationCallIds_.find(invocationId);
+    if (callId != invocationCallIds_.end() && !callId->second.empty())
+        excludedCallIds_.insert(callId->second);
+
     return true;
 }
 
 bool AgentLoop::deletePendingResult(const std::string& invocationId)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    return pendingResults_.erase(invocationId) != 0;
+
+    // The delivery obligation is removed; the truthful historical record
+    // remains committed and is never erased.
+    pendingDispositions_[invocationId] = PendingDisposition::Delete;
+    deliveredResults_.insert(invocationId);
+
+    const auto callId = invocationCallIds_.find(invocationId);
+    if (callId != invocationCallIds_.end() && !callId->second.empty())
+        excludedCallIds_.insert(callId->second);
+
+    return true;
 }
 
 AgentStatus AgentLoop::status() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
+
     AgentStatus status;
     status.sessionId = sessionId_;
-    status.state = state;
-    status.paused = paused_;
-    status.inferenceInFlight = inferenceInFlight_;
-    status.toolInFlight = toolInFlight_;
-    status.stopped = stopped_;
+    status.state = static_cast<StateValue>(state);
+    status.paused = paused_.load();
+    status.stopped = stopped_.load();
     status.interventionReason = interventionReason_;
-    status.pendingResultCount = pendingResults_.size();
+    status.deliveredRequestCount = deliveredRequestIds_.size();
+
+    for (const std::string& invocationId : dispatchedInvocationIds_)
+        if (knownResultInvocations_.count(invocationId) == 0)
+            status.pendingInvocationIds.push_back(invocationId);
+
+    for (const std::string& invocationId : knownResultInvocations_)
+        if (deliveredResults_.count(invocationId) == 0)
+            status.pendingResultIds.push_back(invocationId);
+
+    for (const auto& entry : pendingDispositions_)
+        if (entry.second == PendingDisposition::Withhold &&
+            knownResultInvocations_.count(entry.first) != 0)
+            ++status.pendingResultCount;
+
     return status;
 }
 
-void AgentLoop::emit(std::string_view, std::string_view,
-                     protocol::StreamPhase, const protocol::Value&)
+AgentLoop::HistoryObservation AgentLoop::observeHistory()
 {
+    std::string failureMessage;
+
+    if (store_ == nullptr)
+    {
+        failureMessage = "the session store is unavailable";
+        requestInterruption("the authoritative history could not be observed: " + failureMessage);
+        return HistoryObservation::Failed;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastObserveAt_);
+
+    // An outstanding observation is checked for its completion on every
+    // opportunity first: the completion is consumed by this instance alone,
+    // and the polling interval only governs when a fresh observation is
+    // submitted while one is still outstanding.
+    if (history_.submitted())
+    {
+        database::CompletedOperation record;
+
+        if (store_->scope()->takeCompletedFor(historyOwner_, record))
+        {
+            if (record.status != database::OperationStatus::Succeeded ||
+                history_.outcome == nullptr || !history_.outcome->succeeded)
+            {
+                failureMessage = history_.outcome != nullptr && !history_.outcome->message.empty()
+                    ? history_.outcome->message : record.message;
+                return HistoryObservation::Failed;
+            }
+
+            processObservedRecords(history_.outcome->records);
+            history_.outcome = nullptr;
+
+            // The first completed observation of the authoritative history is
+            // the initial scan; directions and invocations committed while the
+            // loop is running are newly available actionable information from
+            // here on.
+            initialScanDone_.store(true);
+
+            return HistoryObservation::Observed;
+        }
+
+        if (elapsed < settings_.pollingInterval)
+            return HistoryObservation::Pending;
+    }
+
+    historyOwner_ = "agent-history-" + sessionId_ + "-" + std::to_string(++historySubmitCount_);
+    history_ = store_->fetchHistory(sessionId_, observedSeq_, std::string(), 256, historyOwner_);
+    lastObserveAt_ = now;
+
+    if (!history_.submitted())
+    {
+        failureMessage = history_.failureMessage;
+        return HistoryObservation::Failed;
+    }
+
+    return HistoryObservation::Pending;
+}
+void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>& records)
+{
+    // The bookkeeping is updated under the loop mutex so status() readers
+    // observe it safely from other contexts; the observation itself runs on
+    // the loop's own execution thread.
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    std::size_t recoveryGaps = 0;
+
+    // The bookkeeping sets are read by status() from other contexts; the
+    // observation updates happen under the same mutex so concurrent access is
+    // safe without a central execution loop.
+    for (const session::SessionRecord& record : records)
+    {
+        if (record.seq > observedSeq_)
+            observedSeq_ = record.seq;
+
+        if (processedRecordIds_.count(record.id) != 0)
+            continue;
+
+        processedRecordIds_.insert(record.id);
+
+        if (record.kind == session::recordUserMessage ||
+            record.kind == session::recordMissionInstruction)
+        {
+            // A user message committed by an inference request this loop
+            // already arranged is not newly available information.
+            if (!record.requestId.empty() &&
+                deliveredRequestIds_.count(record.requestId) != 0)
+                continue;
+
+            if (consumedUserRecords_.count(record.id) != 0)
+                continue;
+
+            consumedUserRecords_.insert(record.id);
+
+            if (!record.content.empty())
+            {
+                messageLog_.push_back(inference::CanonicalMessage{
+                    inference::MessageRole::User, record.content, "", "", "" });
+                lastUserContent_ = record.content;
+
+                // Pre-existing directions are not re-delivered after restart;
+                // a direction committed while the loop is running is newly
+                // available actionable information.
+                if (initialScanDone_)
+                    deliveryNeeded_ = true;
+            }
+
+            continue;
+        }
+
+        if (record.kind == session::recordToolInvocation)
+        {
+            json::Document document;
+            std::string parseMessage;
+
+            if (!json::Document::parse(record.payload, document, parseMessage))
+                continue;
+
+            const json::Node& root = document.root();
+
+            std::string callId;
+            std::string functionName;
+            std::string operation;
+            bool complete = false;
+
+            if (const json::Node* callIdNode = root.member("callId"))
+                readNodeString(*callIdNode, callId);
+            if (const json::Node* functionNameNode = root.member("functionName"))
+                readNodeString(*functionNameNode, functionName);
+            if (const json::Node* operationNode = root.member("operation"))
+                readNodeString(*operationNode, operation);
+            if (const json::Node* completeNode = root.member("complete"))
+                readNodeBoolean(*completeNode, complete);
+
+            if (!callId.empty())
+                invocationCallIds_[record.id] = callId;
+
+            // An incomplete call is recorded as incomplete with its problem
+            // and is never an executable invocation. Only complete, coherent
+            // calls are consumed here.
+            if (!complete || operation.empty())
+                continue;
+
+            InvocationCandidate candidate;
+            candidate.recordId = record.id;
+            candidate.operation = operation;
+            candidate.functionName = functionName;
+            candidate.callId = callId;
+
+            if (const json::Node* argumentsNode = root.member("arguments"))
+                candidate.arguments = jsonNodeToValue(*argumentsNode);
+
+            messageLog_.push_back(inference::CanonicalMessage{
+                inference::MessageRole::Assistant, std::string(), callId, functionName,
+                candidate.arguments.serialize() });
+
+            if (dispatchedInvocationIds_.count(record.id) != 0)
+                continue;
+
+            dispatchedInvocationIds_.insert(record.id);
+
+            // New invocations committed during normal operation are dispatched.
+            // Pre-existing outstanding invocations are not replayed after
+            // restart; the missing result stays missing.
+            if (initialScanDone_)
+                pendingInvocations_.push_back(std::move(candidate));
+            else if (knownResultInvocations_.count(record.id) == 0)
+                ++recoveryGaps;
+        }
+        else if (record.kind == session::recordToolResult && !record.parentId.empty())
+        {
+            knownResultInvocations_.insert(record.parentId);
+
+            PendingDisposition disposition = PendingDisposition::Undecided;
+            const auto found = pendingDispositions_.find(record.parentId);
+            if (found != pendingDispositions_.end())
+                disposition = found->second;
+
+            const auto callId = invocationCallIds_.find(record.parentId);
+            const std::string toolCallId =
+                callId != invocationCallIds_.end() ? callId->second : std::string();
+
+            messageLog_.push_back(inference::CanonicalMessage{
+                inference::MessageRole::Tool, record.content, toolCallId, "", "" });
+
+            // Withheld results await the operator's decision and deleted
+            // results are excluded permanently; both are excluded from every
+            // delivered request while the truthful record remains committed.
+            if (disposition == PendingDisposition::Withhold ||
+                disposition == PendingDisposition::Delete)
+            {
+                if (!toolCallId.empty())
+                    excludedCallIds_.insert(toolCallId);
+
+                if (disposition == PendingDisposition::Delete)
+                    deliveredResults_.insert(record.parentId);
+
+                continue;
+            }
+
+            deliveryNeeded_ = true;
+        }
+        else if (record.kind == session::recordAssistantResponse && !record.content.empty())
+        {
+            messageLog_.push_back(inference::CanonicalMessage{
+                inference::MessageRole::Assistant, record.content, "", "", "" });
+        }
+
+        // Thinking and event records are not model input and not actionable.
+    }
+
+    if (recoveryGaps > 0)
+    {
+        // Pre-existing outstanding invocations: their executions are not
+        // replayed merely because runtime variables were reset; the missing
+        // result stays missing and is reported, never invented.
+        interventionReason_ = std::to_string(recoveryGaps) +
+            " committed tool invocations have no recorded result; their executions are "
+            "not replayed after restart and the missing results remain missing";
+    }
 }
 
-bool AgentLoop::defer(std::string_view correlationId,
-                      const protocol::InvocationCancellation& cancellation)
+void AgentLoop::dispatchNext()
 {
-    if (correlationId.empty())
-        return false;
+    InvocationCandidate candidate = pendingInvocations_.front();
+    pendingInvocations_.erase(pendingInvocations_.begin());
 
-    if (activeInferenceCorrelation_ == correlationId || activeToolCorrelation_ == correlationId)
+    if (candidate.operation.rfind("bash.", 0) == 0)
     {
-        (void)cancellation;
-        return true;
+        // Persistent tool: the work is submitted to the existing instance. It
+        // does not reinitialize for every inference turn.
+        std::shared_ptr<workers::BashSessionWorker> worker = ensureBashWorker();
+
+        std::string command;
+        const protocol::Value* commandValue = candidate.arguments.member("command");
+
+        if (commandValue != nullptr)
+            commandValue->asString(command);
+
+        worker->submitWork(workers::BashWorkItem{ candidate.recordId, std::move(command) });
+
+        std::lock_guard<std::mutex> lock(mutex_);
+        dispatchedForExecution_.insert(candidate.recordId);
+        return;
     }
+
+    // A simple or complicated tool: request creation of a worker through the
+    // threaded registry. The worker independently executes its assigned work;
+    // the loop requires no additional functionality to accommodate it.
+    auto worker = std::make_shared<workers::ToolWorker>(
+        sessionId_, candidate.recordId, candidate.operation, candidate.functionName,
+        candidate.callId, std::move(candidate.arguments), registry_, store_);
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        spawnedWorkers_.push_back(worker);
+        dispatchedForExecution_.insert(candidate.recordId);
+    }
+
+    workers_.registerThread("tool-worker-" + candidate.recordId, worker);
+}
+
+std::shared_ptr<workers::BashSessionWorker> AgentLoop::ensureBashWorker()
+{
+    const std::string key = sessionId_;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    const auto found = bashWorkers_.find(key);
+
+    if (found != bashWorkers_.end())
+    {
+        if (std::shared_ptr<workers::BashSessionWorker> existing = found->second.lock())
+            return existing;
+    }
+
+    auto worker = std::make_shared<workers::BashSessionWorker>(sessionId_, store_);
+    bashWorkers_[key] = worker;
+
+    workers_.registerThread("bash-session-" + sessionId_, worker);
+
+    return worker;
+}
+
+bool AgentLoop::deliveryReady() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    // A dispatched invocation whose result is not yet committed must not be
+    // followed by a request before its necessary tool result is available.
+        for (const std::string& invocationId : dispatchedForExecution_)
+        if (knownResultInvocations_.count(invocationId) == 0)
+            return false;
+
+    // Withheld committed results gate automatic delivery until the operator's
+    // decision. Deleted results are excluded permanently and never gate; an
+    // undecided result is the information this arrangement delivers.
+    for (const auto& entry : pendingDispositions_)
+        if (entry.second == PendingDisposition::Withhold &&
+            knownResultInvocations_.count(entry.first) != 0 &&
+            deliveredResults_.count(entry.first) == 0)
+            return false;
 
     return true;
 }
 
-void AgentLoop::settle(std::string_view correlationId,
-                       const protocol::InvocationOutcome& outcome)
+void AgentLoop::arrangeDelivery()
 {
-    const std::string identity(correlationId);
+    if (outgoing_ == nullptr)
+    {
+        requestInterruption("the outgoing inference queue is not established");
+        deliveryNeeded_ = false;
+        return;
+    }
 
-    if (identity == activeInferenceCorrelation_)
+    // A new user message and an eligible completed tool result cause an
+    // ordinary request through the one queue. There is no separate, special
+    // continuation implementation for tool results. Withheld and deleted
+    // results are excluded from the delivered projection.
+    queue::OutgoingInferenceRequest request;
+    std::string requestId;
+
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        inferenceInFlight_ = false;
 
-        if (!outcome.succeeded)
+        std::vector<inference::CanonicalMessage> messages;
+
+        for (const inference::CanonicalMessage& message : messageLog_)
         {
-            interventionReason_ = outcome.error.describe();
-            state = loop::PAUSE;
-            return;
+            if (message.role == inference::MessageRole::Tool &&
+                !message.toolCallId.empty() &&
+                excludedCallIds_.count(message.toolCallId) != 0)
+                continue;
+
+            messages.push_back(message);
         }
 
-        std::string text;
-        if (const protocol::Value* textMember = outcome.result.member("text")
-            ; textMember != nullptr)
-            textMember->asString(text);
+        requestId = "infer-" + sessionId_ + "-" + std::to_string(++requestSeq_);
 
-        bool foundToolCall = false;
-        if (const protocol::Value* toolCalls = outcome.result.member("toolCalls")
-            ; toolCalls != nullptr && toolCalls->isArray())
-        {
-            for (const protocol::Value& call : toolCalls->elements())
+        request.requestId = requestId;
+        request.sessionId = sessionId_;
+        request.provider = selectedProvider_;
+        request.model = selectedModel_;
+        request.prompt = lastUserContent_;
+        request.messages = std::move(messages);
+        request.includeTools = true;
+        request.createdAt = std::chrono::steady_clock::now();
+    }
+
+    const queue::QueueSubmission submission = outgoing_->submit(std::move(request));
+
+    if (submission == queue::QueueSubmission::Accepted)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+
+        deliveredRequestIds_.insert(requestId);
+
+        // Every eligible committed result observed so far is carried by this
+        // request, so its delivery obligation is settled here.
+        for (const std::string& invocationId : knownResultInvocations_)
+            if (deliveredResults_.count(invocationId) == 0)
             {
-                bool complete = false;
-                if (const protocol::Value* completeMember = call.member("complete")
-                    ; completeMember != nullptr)
-                    completeMember->asBoolean(complete);
+                PendingDisposition disposition = PendingDisposition::Undecided;
+                const auto found = pendingDispositions_.find(invocationId);
+                if (found != pendingDispositions_.end())
+                    disposition = found->second;
 
-                if (!complete)
+                if (disposition == PendingDisposition::Withhold ||
+                    disposition == PendingDisposition::Delete)
                     continue;
 
-                foundToolCall = true;
+                deliveredResults_.insert(invocationId);
             }
-        }
-
-        if (foundToolCall)
-            state = loop::DISPATCH_TOOL;
-        else
-            state = loop::OBSERVE;
-
-        return;
     }
-
-    if (identity == activeToolCorrelation_)
+    else if (submission == queue::QueueSubmission::Refused)
     {
-        std::lock_guard<std::mutex> lock(mutex_);
-        toolInFlight_ = false;
-        settleToolResult(identity, outcome);
+        requestInterruption("the outgoing inference queue refused the request");
     }
+
+    deliveryNeeded_ = false;
 }
 
-void AgentLoop::observe()
+void AgentLoop::requestInterruption(const std::string& reason)
 {
-    if (store_ == nullptr)
-    {
-        state = loop::PAUSE;
-        interventionReason_ = "the session store is unavailable";
-        return;
-    }
-
-    history_ = store_->fetchHistory(sessionId_, observedSeq_, std::string(), 256,
-                                    "native-agent-loop");
-}
-
-void AgentLoop::startInference(const std::string& prompt)
-{
-    if (registry_ == nullptr)
-    {
-        state = loop::PAUSE;
-        interventionReason_ = "the capability registry is unavailable";
-        return;
-    }
-
-    bool local = false;
-    protocol::ProtocolError error;
-    if (!registry_->hasOperation("inference.chat", local, error))
-    {
-        state = loop::PAUSE;
-        interventionReason_ = "inference.chat is unavailable: " + error.describe();
-        return;
-    }
-
-    if (!local)
-    {
-        state = loop::PAUSE;
-        interventionReason_ = "inference.chat is not locally hosted";
-        return;
-    }
-
-    protocol::Value arguments = protocol::Value::object();
-    arguments.setMember("prompt", protocol::Value::text(prompt));
-    arguments.setMember("sessionId", protocol::Value::text(sessionId_));
-    arguments.setMember("includeTools", protocol::Value::boolean(true));
-
-    std::string systemPrompt;
-    contextPrompt(systemPrompt);
-    if (!systemPrompt.empty())
-        arguments.setMember("system", protocol::Value::text(systemPrompt));
-    if (contextManager_ != nullptr)
-    {
-        std::shared_ptr<context::InferenceContext> active = contextManager_->activeContext(sessionId_);
-        if (active != nullptr)
-        {
-            protocol::Value contextMessages = protocol::Value::array(std::vector<protocol::Value>());
-            for (const context::ContextItem& item : active->items())
-            {
-                protocol::Value message = protocol::Value::object();
-                std::string role = item.role.empty() ? "user" : item.role;
-                message.setMember("role", protocol::Value::text(role));
-                message.setMember("content", protocol::Value::text(item.content));
-                contextMessages.push(message);
-            }
-            arguments.setMember("context", std::move(contextMessages));
-        }
-    }
-
-    activeInferenceCorrelation_ = "agent-infer-" + sessionId_ + "-" +
-                                  std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-
-    protocol::InvocationRequest request;
-    request.operation = "inference.chat";
-    request.arguments = std::move(arguments);
-    request.correlationId = activeInferenceCorrelation_;
-    request.emitter = this;
-
-    protocol::InvocationOutcome outcome;
-    if (!registry_->invoke(request, outcome, error))
-    {
-        state = loop::PAUSE;
-        interventionReason_ = "inference request refused: " + error.describe();
-        inferenceInFlight_ = false;
-        return;
-    }
-
-    if (outcome.deferred)
-    {
-        inferenceInFlight_ = true;
-        state = loop::AWAIT_INFERENCE;
-    }
-}
-
-void AgentLoop::dispatchNextTool()
-{
-    if (paused_)
-    {
-        state = loop::PAUSE;
-        return;
-    }
-
-    if (pendingToolRecords_.empty())
-    {
-        state = loop::OBSERVE;
-        return;
-    }
-
-    session::SessionRecord record = std::move(pendingToolRecords_.front());
-    pendingToolRecords_.erase(pendingToolRecords_.begin());
-
-    json::Document document;
-    std::string parseMessage;
-    if (!json::Document::parse(record.payload, document, parseMessage))
-    {
-        appendToolResult(record, "malformed", "{\"truth\":\"tool invocation payload was not coherent\"}");
-        state = !pendingToolRecords_.empty() ? loop::DISPATCH_TOOL : loop::OBSERVE;
-        return;
-    }
-
-    std::string operation;
-    std::string message;
-    if (const json::Node* operationNode = document.root().member("operation"); operationNode != nullptr)
-        operationNode->asString(operation, message);
-
-    protocol::Value arguments = protocol::Value::null();
-    if (const json::Node* argumentsNode = document.root().member("arguments"); argumentsNode != nullptr)
-        arguments = jsonNodeToValue(*argumentsNode);
-
-    if (operation.empty() || registry_ == nullptr)
-    {
-        appendToolResult(record, "unrecognized", "{\"truth\":\"operation was not recognized by the capability registry\"}");
-        state = !pendingToolRecords_.empty() ? loop::DISPATCH_TOOL : loop::OBSERVE;
-        return;
-    }
-
-    bool local = false;
-    protocol::ProtocolError invokeError;
-    if (!registry_->hasOperation(operation, local, invokeError))
-    {
-        appendToolResult(record, "unrecognized", "{\"truth\":\"operation was not recognized by the capability registry\"}");
-        state = !pendingToolRecords_.empty() ? loop::DISPATCH_TOOL : loop::OBSERVE;
-        return;
-    }
-
-    // Remote registrations use the same registry invocation path. The registry
-    // routes through the protocol context and settles through this emitter.
-    (void)local;
-
-    activeToolInvocationId_ = record.id;
-    activeToolCorrelation_ = "agent-tool-" + record.id;
-    activeToolOperation_ = operation;
-    activeToolConditionFingerprint_ = operation + ":" + arguments.serialize();
-    protocol::InvocationRequest request;
-    request.operation = operation;
-    request.arguments = arguments;
-    request.correlationId = activeToolCorrelation_;
-    request.emitter = this;
-
-    protocol::InvocationOutcome outcome;
-    if (!registry_->invoke(request, outcome, invokeError))
-    {
-        appendToolResult(record, "refused", "{\"truth\":\"capability invocation was refused\"}");
-        state = !pendingToolRecords_.empty() ? loop::DISPATCH_TOOL : loop::OBSERVE;
-        return;
-    }
-
-    if (outcome.deferred)
-    {
-        toolInFlight_ = true;
-        state = loop::AWAIT_TOOL;
-    }
-    else
-    {
-        settleToolResult(activeToolCorrelation_, outcome);
-    }
-}
-
-void AgentLoop::settleToolResult(const std::string& correlationId,
-                                 const protocol::InvocationOutcome& outcome)
-{
-    if (store_ == nullptr)
-        return;
-
-    std::string payload = outcome.result.serialize();
-    std::string status = outcome.succeeded ? "succeeded" : "failed";
-
-
-    pendingResults_[activeToolInvocationId_] = false;
-
-    session::Submitted<session::AppendRecordOutcome> submitted =
-        store_->appendRecord(sessionId_, "agent-result-" + correlationId,
-                             session::recordToolResult, "tool", activeToolInvocationId_,
-                             activeToolInvocationId_, status, payload, "native-agent-loop");
-
-    (void)submitted;
-    store_->recordExecution(sessionId_, activeToolOperation_, activeToolInvocationId_,
-                            activeToolConditionFingerprint_, status + ":" + payload,
-                            status, "native-agent-loop");
-    repetitionCheck_ = store_->detectRepetition(sessionId_, activeToolOperation_,
-                                                settings_.repetitionLimit, "native-agent-loop");
-    if (paused_)
-    {
-        state = loop::PAUSE;
-    }
-    else if (!pendingToolRecords_.empty())
-    {
-        state = loop::DISPATCH_TOOL;
-    }
-    else
-    {
-        state = loop::OBSERVE;
-    }
-}
-
-void AgentLoop::appendToolResult(const session::SessionRecord& invocation,
-                                 const std::string& status,
-                                 const std::string& payload)
-{
-    if (store_ == nullptr)
-        return;
-
-    store_->appendRecord(sessionId_, "agent-result-" + invocation.id,
-                         session::recordToolResult, "tool", invocation.id,
-                         invocation.id, status, payload, "native-agent-loop");
-}
-
-bool AgentLoop::contextPrompt(std::string& systemPrompt) const
-{
-    if (contextManager_ == nullptr)
-        return false;
-
-    std::shared_ptr<context::InferenceContext> active =
-        contextManager_->activeContext(sessionId_);
-    if (active == nullptr)
-        return false;
-
-    systemPrompt.clear();
-    for (const context::ContextItem& item : active->items())
-    {
-        if (item.role == "system" || item.kind == session::recordMissionInstruction)
-        {
-            if (!systemPrompt.empty())
-                systemPrompt += '\n';
-            systemPrompt += item.content;
-        }
-    }
-
-    return true;
+    std::lock_guard<std::mutex> lock(mutex_);
+    interventionReason_ = reason;
 }
 
 void AgentLoop::execute()
 {
     switch (state)
     {
-        case loop::OBSERVE:
-        {
-            if (paused_)
-                state = loop::PAUSE;
-            else if (stopped_)
-                state = system::SHUTDOWN;
-            else
-            {
-                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now() - lastObserveAt_);
-
-                if (!history_.submitted() || elapsed >= settings_.pollingInterval)
-                {
-                    observe();
-                    lastObserveAt_ = std::chrono::steady_clock::now();
-                }
-                else if (history_.outcome != nullptr && history_.outcome->succeeded)
-                {
-                    session::SessionRecord selectedUser;
-                    bool hasNewUser = false;
-
-                    for (const session::SessionRecord& record : history_.outcome->records)
-                    {
-                        if (record.seq > observedSeq_)
-                            observedSeq_ = record.seq;
-
-                        if ((record.kind == session::recordUserMessage ||
-                             record.kind == session::recordMissionInstruction) &&
-                            record.seq > lastUserSeq_) 
-                        {
-                            selectedUser = record;
-                            lastUserSeq_ = record.seq;
-                            lastUserContent_ = record.content;
-                            hasNewUser = true;
-                        }
-
-                        if (record.kind == session::recordToolInvocation &&
-                            record.seq > lastToolDispatchSeq_)
-                        {
-                            json::Document document;
-                            std::string parseMessage;
-                            if (!json::Document::parse(record.payload, document, parseMessage))
-                                continue;
-
-                            bool complete = false;
-                            std::string message;
-                            if (const json::Node* completeNode = document.root().member("complete"); completeNode != nullptr)
-                                completeNode->asBoolean(complete, message);
-
-                            std::string operation;
-                            if (const json::Node* operationNode = document.root().member("operation"); operationNode != nullptr)
-                                operationNode->asString(operation, message);
-
-                            if (complete && !operation.empty())
-                            {
-                                lastToolDispatchSeq_ = record.seq;
-                                pendingToolRecords_.push_back(record);
-                            }
-                        }
-                    }
-
-                    if (!paused_ && !pendingToolRecords_.empty() && !toolInFlight_)
-                        state = loop::DISPATCH_TOOL;
-                    else if (!paused_ && hasNewUser && !inferenceInFlight_)
-                        startInference(selectedUser.content);
-
-                    history_.outcome = nullptr;
-                }
-            }
-        }
-
-            break;
-
-        case loop::INFER:
-        {
-            if (repetitionCheck_.submitted() && repetitionCheck_.outcome != nullptr
-                && repetitionCheck_.outcome->succeeded)
-            {
-                for (const session::RepetitionRun& run : repetitionCheck_.outcome->runs)
-                {
-                    if (run.noProgress && run.count >= static_cast<std::int64_t>(settings_.repetitionLimit))
-                    {
-                        interventionReason_ = "Repeated equivalent operation against unchanged conditions detected; use a genuinely different diagnostic approach.";
-                        state = loop::PAUSE;
-                        paused_ = true;
-                        repetitionCheck_.outcome = nullptr;
-                        break;
-                    }
-                }
-            }
-            if (!paused_)
-            {
-                observe();
-                if (history_.submitted() && history_.outcome != nullptr && history_.outcome->succeeded
-                    && continueAfterToolResult_ && !lastUserContent_.empty())
-                {
-                    continueAfterToolResult_ = false;
-                    startInference(lastUserContent_);
-                }
-                else if (history_.submitted())
-                    state = loop::OBSERVE;
-            }
-        }
-
-            break;
-
-        case loop::AWAIT_INFERENCE:
+        case loop::WAIT:
         {
             if (stopped_)
-                state = system::SHUTDOWN;
+            {
+                state = loop::SHUTDOWN;
+                break;
+            }
+
+            const auto observation = observeHistory();
+
+            if (observation == HistoryObservation::Failed)
+            {
+                // The failure is reported truthfully; the loop returns to
+                // waiting and examines again on its next opportunity.
+            }
+            else if (!pendingInvocations_.empty())
+            {
+                state = loop::DISPATCH;
+            }
+            else if (deliveryNeeded_ && deliveryReady())
+            {
+                state = loop::ARRANGE_DELIVERY;
+            }
         }
 
-            break;
+        break;
 
-        case loop::DISPATCH_TOOL:
-        {
-            dispatchNextTool();
-        }
-
-            break;
-
-        case loop::AWAIT_TOOL:
+        case loop::DISPATCH:
         {
             if (stopped_)
-                state = system::SHUTDOWN;
+            {
+                state = loop::SHUTDOWN;
+                break;
+            }
+
+            if (!pendingInvocations_.empty())
+                dispatchNext();
+
+            state = loop::WAIT;
         }
 
-            break;
+        break;
 
-        case loop::PAUSE:
+        case loop::ARRANGE_DELIVERY:
         {
-            if (!paused_ && interventionReason_.empty())
-                state = loop::OBSERVE;
-            else if (stopped_)
-                state = system::SHUTDOWN;
+            if (stopped_)
+            {
+                state = loop::SHUTDOWN;
+                break;
+            }
+
+            // Pause gates automatic inference delivery. It does not stop other
+            // independently executing state machines; tool workers may complete
+            // their operations while paused. The arrangement re-checks readiness
+            // when it executes, so information withheld after the transition is
+            // not delivered.
+            if (!paused_ && deliveryReady())
+                arrangeDelivery();
+
+            state = loop::WAIT;
         }
 
-            break;
+        break;
 
-        case loop::SHUTDOWN_LOOP:
+        case loop::SHUTDOWN:
         {
             state = system::FINISHED;
         }
 
-            break;
+        break;
 
         case system::SHUTDOWN:
         {
             state = system::FINISHED;
         }
 
-            break;
+        break;
 
-        case system::FINISHED:
+        case system::ERROR:
         {
+            state = system::FINISHED;
         }
 
-            break;
+        break;
 
         default:
         {
             state = system::ERROR;
         }
 
-            break;
+        break;
     }
 }
 

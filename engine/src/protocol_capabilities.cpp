@@ -387,6 +387,30 @@ const OperationDeclaration* CapabilityRegistry::findOperation(std::string_view o
                     }
         }
 
+    // Remotely registered operations are resolvable too, so the registry's
+    // existing remote routing can invoke an extension-hosted capability. The
+    // declaration is reported; the implementation lives in the owning participant.
+    for (const auto& entry : remoteByParticipant_)
+        for (const CapabilityDeclaration& declaration : entry.second.declarations)
+        {
+            for (const OperationDeclaration& declared : declaration.operations)
+                if (declaration.namespaceName + "." + declared.name == operation)
+                    return &declared;
+
+            for (const ResourceDeclaration& resourceDeclaration : declaration.resources)
+                for (const OperationDeclaration& declared : resourceDeclaration.operations)
+                    if (declaration.namespaceName + "." + resourceDeclaration.name + "." + declared.name == operation)
+                    {
+                        if (resource != nullptr)
+                            *resource = resourceDeclaration;
+
+                        if (resourceName != nullptr)
+                            *resourceName = resourceDeclaration.name;
+
+                        return &declared;
+                    }
+        }
+
     return nullptr;
 }
 

@@ -1,0 +1,629 @@
+//
+// The provider connection implementation (Mission 11.1, §7).
+//
+// The connection consumes outgoing inference requests and produces incoming
+// inference information. It knows nothing of the agentic loop: the loop
+// arranges requests into the queue, and this connection settles resolved
+// information through the existing persistence infrastructure. Provider
+// resolution uses the existing provider registry and configuration
+// interpretation; network work runs in the driver's own isolated context.
+//
+
+#include "moriarty/engine/provider_connection.h"
+
+#include <chrono>
+
+namespace moriarty::engine::connection
+{
+
+namespace
+{
+
+protocol::ProtocolError failure(protocol::ProtocolFailure kind, const std::string& message,
+                                bool executed, bool retryable)
+{
+    protocol::ProtocolError error;
+
+    error.failure = kind;
+    error.message = message;
+    error.executed = executed;
+    error.retryable = retryable;
+
+    return error;
+}
+
+bool reportsProviderProgress(const std::string& providerIdentity)
+{
+    return providerIdentity == "llamacpp" || providerIdentity == "openai-compatible";
+}
+
+}
+
+bool ProviderConnectionSettings::validate(std::string& message) const
+{
+    if (pollInterval.count() <= 0)
+    {
+        message = "the provider connection poll interval must be positive";
+        return false;
+    }
+
+    return true;
+}
+
+ProviderConnection::ProviderConnection(ProviderConnectionSettings settings,
+                                       std::string sessionId,
+                                       queue::OutgoingInferenceQueue* outgoing,
+                                       inference::InferenceProviderRegistry& providers,
+                                       configuration::ConfigurationStore* configurationStore,
+                                       protocol::CapabilityRegistry* capabilityRegistry,
+                                       std::shared_ptr<session::SessionStore> sessionStore,
+                                       session::NowTracker* nowTracker)
+    : settings_(std::move(settings)),
+      sessionId_(std::move(sessionId)),
+      outgoing_(outgoing),
+      providers_(providers),
+      configurationStore_(configurationStore),
+      capabilityRegistry_(capabilityRegistry),
+      sessionStore_(std::move(sessionStore)),
+      nowTracker_(nowTracker)
+{
+    state = conn::WAIT;
+}
+
+ProviderConnection::~ProviderConnection() = default;
+
+std::string ProviderConnection::implementationName() const
+{
+    return "native-provider-connection";
+}
+
+std::string ProviderConnection::describeState(StateValue value) const
+{
+    switch (value)
+    {
+        case system::INITIALIZING:
+            return "initializing";
+        case conn::WAIT:
+            return "wait: monitoring the outgoing inference queue";
+        case conn::RESOLVE:
+            return "resolve: resolving the configured provider and beginning the request";
+        case conn::STREAM:
+            return "stream: receiving and publishing the provider stream into NOW";
+        case conn::SETTLE:
+            return "settle: accounting for the known outcome and releasing resources";
+        case conn::PERSIST:
+            return "persist: committing the resolved outcome exactly once";
+        case conn::SHUTDOWN:
+            return "shutdown: settling";
+        case system::SHUTDOWN:
+            return "shutdown";
+        case system::ERROR:
+            return "error";
+        case system::FINISHED:
+            return "finished";
+        default:
+            return "unknown";
+    }
+}
+
+void ProviderConnection::requestCancellation()
+{
+    cancellationRequested_ = true;
+}
+
+std::size_t ProviderConnection::requestsServed() const
+{
+    return requestsServed_;
+}
+
+std::size_t ProviderConnection::eventsPublished() const
+{
+    return eventsPublished_;
+}
+
+bool ProviderConnection::persistenceConfirmed() const
+{
+    return persistenceConfirmed_;
+}
+
+const std::string& ProviderConnection::persistenceMessage() const
+{
+    return persistenceMessage_;
+}
+
+std::chrono::milliseconds ProviderConnection::executionWait() const
+{
+    // The WAIT state performs its own bounded blocking queue acquisition; the
+    // between-opportunity interval stays short.
+    return std::chrono::milliseconds(5);
+}
+
+void ProviderConnection::resolve()
+{
+    const std::shared_ptr<const provider::ProviderConfiguration> configuration =
+        configurationStore_ ? configurationStore_->tryAcquireProviders() : nullptr;
+
+    if (configuration == nullptr)
+    {
+        // The absence is reported, never accommodated: the connection returns
+        // to waiting and the failure is stated truthfully.
+        persistenceMessage_ = "the provider configuration is not available";
+        state = conn::SETTLE;
+        accumulated_.error = failure(protocol::ProtocolFailure::Internal,
+                                     "the provider configuration is not available", false, true);
+        return;
+    }
+
+    const provider::ProviderEntry* entry = settings_.providerSelection.empty()
+        ? configuration->findByRole(provider::Role::Intent)
+        : configuration->findById(settings_.providerSelection);
+
+    if (entry == nullptr)
+    {
+        persistenceMessage_ = settings_.providerSelection.empty()
+            ? "the provider configuration carries no entry for the intent role"
+            : "no configured provider entry named " + settings_.providerSelection;
+        accumulated_.error = failure(protocol::ProtocolFailure::InvalidArgument,
+                                     persistenceMessage_, false, false);
+        state = conn::SETTLE;
+        return;
+    }
+
+    provider_ = providers_.selectFor(*entry);
+
+    if (provider_ == nullptr)
+    {
+        // An absent or unsupported provider is reported explicitly. Nothing is
+        // invented about communication that cannot happen.
+        persistenceMessage_ = "no registered inference provider can communicate with entry "
+            + entry->id + " (" + entry->provider + ", "
+            + provider::describeProviderKind(entry->kind) + ")";
+        accumulated_.error = failure(protocol::ProtocolFailure::Internal, persistenceMessage_,
+                                     false, true);
+        state = conn::SETTLE;
+        return;
+    }
+
+    providerLabel_ = entry->label.empty() ? entry->id : entry->label;
+    providerIdentity_ = entry->provider;
+
+    sessionConfig_ = inference::ProviderSessionConfig();
+    sessionConfig_.protocol = entry->apiProtocol.value_or(std::string("http"));
+    sessionConfig_.hostname = entry->apiHostname.value_or(std::string());
+    sessionConfig_.port = entry->apiPort.value_or(0);
+    sessionConfig_.path = entry->apiPath.value_or(std::string());
+    sessionConfig_.model = settings_.modelOverride.empty() ? entry->modelName : settings_.modelOverride;
+
+    if (sessionConfig_.model.empty())
+    {
+        persistenceMessage_ = "the provider entry carries no model identifier";
+        accumulated_.error = failure(protocol::ProtocolFailure::InvalidArgument,
+                                     persistenceMessage_, false, false);
+        state = conn::SETTLE;
+        return;
+    }
+
+    sessionConfig_.sampling = activeRequest_.sampling;
+
+    if (entry->reasoningEffort.has_value() && !entry->reasoningEffort->empty())
+        sessionConfig_.sampling.reasoningEffort = *entry->reasoningEffort;
+
+    sessionConfig_.returnProgress = reportsProviderProgress(providerIdentity_);
+
+    if (settings_.includeTools && capabilityRegistry_ != nullptr)
+    {
+        std::string message;
+
+        adapter_.encodeCatalog(capabilityRegistry_->catalog(), sessionConfig_.tools, message);
+
+        if (!message.empty())
+        {
+            persistenceMessage_ = "the capability catalog could not be encoded for the model: " + message;
+            accumulated_.error = failure(protocol::ProtocolFailure::Internal, persistenceMessage_,
+                                         false, false);
+            state = conn::SETTLE;
+            return;
+        }
+    }
+
+    submit();
+}
+
+void ProviderConnection::submit()
+{
+    std::string message;
+
+    session_ = provider_->startSession(sessionConfig_, activeRequest_.messages, message);
+
+    if (session_ == nullptr)
+    {
+        persistenceMessage_ = "the streaming request could not be submitted: " + message;
+        accumulated_.error = failure(protocol::ProtocolFailure::Internal, persistenceMessage_,
+                                     false, true);
+        state = conn::SETTLE;
+        return;
+    }
+
+    // NOW begins: the request is being assembled, and its evolving information
+    // is observable while it runs.
+    if (nowTracker_ != nullptr && !sessionId_.empty())
+        nowTracker_->beginRequest(sessionId_, activeRequest_.requestId, providerLabel_,
+                                  sessionConfig_.model);
+
+    startedAt_ = std::chrono::steady_clock::now();
+    lastProgressAt_ = startedAt_;
+
+    inference::InferenceEvent submitted;
+    submitted.kind = inference::InferenceEventKind::Submitted;
+    pendingEvents_.push_back(std::move(submitted));
+
+    state = conn::STREAM;
+}
+
+void ProviderConnection::stream()
+{
+    if (cancellationRequested_)
+    {
+        const std::size_t received = session_ ? session_->bytesReceived() : 0;
+
+        if (session_)
+            session_->cancel();
+
+        accumulated_.error = failure(protocol::ProtocolFailure::Cancelled,
+                                     "the inference request was cancelled", received > 0, false);
+        state = conn::SETTLE;
+        return;
+    }
+
+    if (timedOut())
+    {
+        // The connection owns its own timeout. It reports the elapsed fact
+        // rather than inventing an outcome.
+        const std::size_t received = session_ ? session_->bytesReceived() : 0;
+
+        if (session_)
+            session_->cancel();
+
+        accumulated_.error = failure(protocol::ProtocolFailure::Internal,
+                                     "the inference request exceeded its own timeout bound",
+                                     received > 0, true);
+        state = conn::SETTLE;
+        return;
+    }
+
+    const std::size_t before = session_ ? session_->bytesReceived() : 0;
+
+    if (session_)
+        session_->poll(pendingEvents_);
+
+    if (session_ && session_->bytesReceived() != before)
+        lastProgressAt_ = std::chrono::steady_clock::now();
+
+    // Bounded publication per opportunity. Received information is never
+    // discarded: the remainder waits in the pending queue.
+    std::size_t published = 0;
+
+    while (published < settings_.streamIncrementEvents && !pendingEvents_.empty())
+    {
+        const inference::InferenceEvent event = pendingEvents_.front();
+        pendingEvents_.erase(pendingEvents_.begin());
+        ++published;
+
+        switch (event.kind)
+        {
+            case inference::InferenceEventKind::Content:
+                accumulated_.text += event.text;
+                break;
+            case inference::InferenceEventKind::Thinking:
+                accumulated_.thinking += event.text;
+                break;
+            case inference::InferenceEventKind::FinishReason:
+                accumulated_.finishReason = event.text;
+                break;
+            case inference::InferenceEventKind::Usage:
+                accumulated_.usage = event.usage;
+                break;
+            case inference::InferenceEventKind::PrefillProgress:
+                accumulated_.lastProgress = event.progress;
+                break;
+            default:
+                break;
+        }
+
+        publishEvent(event);
+    }
+
+    if (session_ == nullptr)
+        return;
+
+    const inference::SessionStatus status = session_->status();
+
+    if (status == inference::SessionStatus::Completed)
+    {
+        // Translate every streamed tool call into canonical capability form.
+        // Incomplete or malformed calls are reported as such and are never
+        // dispatched from anywhere here.
+        for (const inference::RawToolCall& raw : session_->rawToolCalls())
+        {
+            accumulated_.toolCalls.push_back(
+                adapter_.translateCall(raw.index, raw.callId, raw.functionName, raw.arguments));
+        }
+
+        accumulated_.malformedChunkCount = session_->malformedChunkCount();
+        accumulated_.succeeded = true;
+
+        state = conn::SETTLE;
+        return;
+    }
+
+    if (status == inference::SessionStatus::Failed)
+    {
+        accumulated_.malformedChunkCount = session_->malformedChunkCount();
+        accumulated_.error = failure(protocol::ProtocolFailure::Internal,
+                                     session_->errorDescription(),
+                                     session_->bytesReceived() > 0, true);
+        state = conn::SETTLE;
+        return;
+    }
+
+    if (status == inference::SessionStatus::Aborted)
+    {
+        accumulated_.malformedChunkCount = session_->malformedChunkCount();
+        accumulated_.error = failure(protocol::ProtocolFailure::Cancelled,
+                                     session_->errorDescription(),
+                                     session_->bytesReceived() > 0, false);
+        state = conn::SETTLE;
+    }
+}
+
+void ProviderConnection::publishEvent(const inference::InferenceEvent& event)
+{
+    ++eventsPublished_;
+
+    if (nowTracker_ == nullptr || sessionId_.empty())
+        return;
+
+    switch (event.kind)
+    {
+        case inference::InferenceEventKind::Thinking:
+            nowTracker_->observeThinking(sessionId_, activeRequest_.requestId, event.text);
+            break;
+        case inference::InferenceEventKind::Content:
+            nowTracker_->observeContent(sessionId_, activeRequest_.requestId, event.text);
+            break;
+        case inference::InferenceEventKind::PrefillProgress:
+            nowTracker_->observePrefill(sessionId_, activeRequest_.requestId, event.progress);
+            break;
+        case inference::InferenceEventKind::ToolCallStarted:
+            nowTracker_->toolStarted(sessionId_, activeRequest_.requestId, event.toolCall.index,
+                                     event.toolCall.callId, event.toolCall.functionName);
+            break;
+        case inference::InferenceEventKind::ToolCallArguments:
+            nowTracker_->toolArguments(sessionId_, activeRequest_.requestId,
+                                     event.toolCall.index, event.text);
+            break;
+        case inference::InferenceEventKind::ToolCallSettled:
+            nowTracker_->toolSettled(sessionId_, activeRequest_.requestId, event.toolCall);
+            break;
+        default:
+            break;
+    }
+}
+
+bool ProviderConnection::timedOut() const
+{
+    const auto now = std::chrono::steady_clock::now();
+
+    const auto idle = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastProgressAt_);
+    const auto total = std::chrono::duration_cast<std::chrono::milliseconds>(now - startedAt_);
+
+    return idle >= settings_.idleTimeout || total >= settings_.totalTimeout;
+}
+
+void ProviderConnection::settle()
+{
+    // Owned runtime resources are released before the outcome is accounted.
+    if (session_)
+    {
+        session_->cancel();
+        session_.reset();
+    }
+
+    if (nowTracker_ != nullptr && !sessionId_.empty())
+    {
+        nowTracker_->settleRequest(sessionId_, activeRequest_.requestId,
+                                   accumulated_.error.isNone(),
+                                   accumulated_.error.isNone() ? "succeeded"
+                                                               : accumulated_.error.describe());
+    }
+
+    ++requestsServed_;
+    cancellationRequested_ = false;
+    persistenceSubmitted_ = false;
+    persistenceConfirmed_ = false;
+    persistenceMessage_.clear();
+    persistenceOutcome_.reset();
+
+    if (!sessionId_.empty() && sessionStore_ != nullptr)
+    {
+        // The resolved outcome becomes WAS exactly once through the existing
+        // persistence boundary. Failures are committed truthfully as failed
+        // outcomes, never invented as successes.
+        session::InferenceCompletion completion;
+
+        completion.requestId = activeRequest_.requestId;
+        completion.prompt = activeRequest_.prompt;
+        completion.provider = providerLabel_;
+        completion.model = sessionConfig_.model;
+        completion.succeeded = accumulated_.error.isNone();
+        completion.text = accumulated_.text;
+        completion.thinking = accumulated_.thinking;
+        completion.finishReason = accumulated_.finishReason;
+        completion.usage.reported = accumulated_.usage.reported;
+        completion.usage.promptTokens = accumulated_.usage.promptTokens;
+        completion.usage.completionTokens = accumulated_.usage.completionTokens;
+        completion.usage.totalTokens = accumulated_.usage.totalTokens;
+
+        if (!accumulated_.error.isNone())
+        {
+            completion.errorCode = accumulated_.error.code();
+            completion.errorMessage = accumulated_.error.message;
+            completion.errorExecuted = accumulated_.error.executed;
+        }
+
+        for (const inference::CanonicalToolCall& call : accumulated_.toolCalls)
+        {
+            session::ToolCallCommit commit;
+
+            commit.index = call.index;
+            commit.callId = call.callId;
+            commit.functionName = call.functionName;
+            commit.operation = call.operation;
+            commit.operationResolved = call.operationResolved;
+            commit.receiver = call.receiver;
+            commit.arguments = call.arguments.serialize();
+            commit.argumentsParsed = call.argumentsParsed;
+            commit.complete = call.complete;
+            commit.problem = call.problem;
+
+            completion.toolCalls.push_back(std::move(commit));
+        }
+
+        persistOwner_ = "provider-connection-" + sessionId_ + "-" + activeRequest_.requestId;
+        persistenceSubmitted_ = true;
+
+        const auto submitted = sessionStore_->commitInferenceCompletion(sessionId_, completion,
+                                                                       persistOwner_);
+
+        if (!submitted.submitted())
+            persistenceMessage_ = submitted.failureMessage;
+        else
+            persistenceOutcome_ = submitted.outcome;
+    }
+
+    activeRequest_ = queue::OutgoingInferenceRequest();
+    accumulated_ = inference::InferenceResult();
+    pendingEvents_.clear();
+
+    state = persistenceSubmitted_ ? conn::PERSIST : conn::WAIT;
+}
+
+void ProviderConnection::persist()
+{
+    database::CompletedOperation record;
+
+    if (!sessionStore_->scope()->takeCompletedFor(persistOwner_, record))
+        return;
+
+    if (record.status != database::OperationStatus::Succeeded ||
+        persistenceOutcome_ == nullptr || !persistenceOutcome_->succeeded)
+    {
+        // The commitment failure is reported truthfully; the connection never
+        // invents a commitment that did not happen.
+        persistenceMessage_ = persistenceOutcome_ != nullptr && !persistenceOutcome_->message.empty()
+            ? persistenceOutcome_->message : record.message;
+        persistenceConfirmed_ = false;
+    }
+    else
+    {
+        persistenceConfirmed_ = true;
+    }
+
+    persistenceOutcome_.reset();
+    state = conn::WAIT;
+}
+
+void ProviderConnection::execute()
+{
+    switch (state)
+    {
+        case conn::WAIT:
+        {
+            if (outgoing_ == nullptr)
+            {
+                // No queue is configured; the connection stays waiting and its
+                // absence is reported by its own idle state.
+                break;
+            }
+
+            const auto request = outgoing_->acquire(settings_.pollInterval);
+
+            if (request.has_value())
+            {
+                activeRequest_ = std::move(*request);
+                state = conn::RESOLVE;
+            }
+        }
+
+        break;
+
+        case conn::RESOLVE:
+        {
+            resolve();
+        }
+
+        break;
+
+        case conn::STREAM:
+        {
+            stream();
+        }
+
+        break;
+
+        case conn::SETTLE:
+        {
+            settle();
+        }
+
+        break;
+
+        case conn::PERSIST:
+        {
+            persist();
+        }
+
+        break;
+
+        case conn::SHUTDOWN:
+        {
+            // Outstanding obligations settle through this state: the active
+            // transfer is cancelled and reported truthfully.
+            if (session_)
+                session_->cancel();
+
+            state = system::FINISHED;
+        }
+
+        break;
+
+        case system::SHUTDOWN:
+        {
+            if (session_)
+                session_->cancel();
+
+            state = system::FINISHED;
+        }
+
+        break;
+
+        case system::ERROR:
+        {
+            if (session_)
+                session_->cancel();
+
+            state = system::FINISHED;
+        }
+
+        break;
+
+        default:
+        {
+            state = system::ERROR;
+        }
+
+        break;
+    }
+}
+
+}

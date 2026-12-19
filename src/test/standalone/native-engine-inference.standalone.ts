@@ -215,13 +215,13 @@ const sampleView = (
   active: NativeInferenceRequestView | null,
   history: NativeInferenceHistoryEntry[] = [],
   lastSubmissionError = ""
-): NativeInferenceView => ({
+  ): NativeInferenceView => ({
   connected: true,
   active,
   history,
+  providers: [],
   lastSubmissionError
 })
-
 const startDom = async () =>
 {
   const dom = new JSDOM("<!doctype html><html><body></body></html>", {

@@ -486,6 +486,7 @@ export class NativeInferenceService {
       active,
       // The active request is current status; its terminal outcome is not duplicated in history.
       history: this.history.filter((entry) => entry.requestId !== (latest?.requestId ?? "")),
+      providers: [],
       lastSubmissionError: this.lastSubmissionError
     }
   }

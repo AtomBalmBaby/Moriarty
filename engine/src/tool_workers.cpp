@@ -1,0 +1,603 @@
+//
+// Tool worker implementations (Mission 11.1, §8).
+//
+// Each worker runs in its own execution thread, owns its own progression and
+// publishes its result through the existing persistence boundary. The simple
+// worker finishes once its result is published; the persistent Bash worker
+// retains its identity and execution context for the lifetime of its session.
+//
+
+#include "moriarty/engine/tool_workers.h"
+
+#include <chrono>
+#include <cstdio>
+#include <thread>
+
+namespace moriarty::engine::workers
+{
+
+// ---------------------------------------------------------------------------
+// ToolWorker
+// ---------------------------------------------------------------------------
+
+ToolWorker::ToolWorker(std::string sessionId,
+                       std::string invocationRecordId,
+                       std::string operation,
+                       std::string functionName,
+                       std::string callId,
+                       protocol::Value arguments,
+                       protocol::CapabilityRegistry* registry,
+                       std::shared_ptr<session::SessionStore> store)
+    : sessionId_(std::move(sessionId)),
+      invocationRecordId_(std::move(invocationRecordId)),
+      operation_(std::move(operation)),
+      functionName_(std::move(functionName)),
+      callId_(std::move(callId)),
+      arguments_(std::move(arguments)),
+      registry_(registry),
+      store_(std::move(store))
+{
+    state = worker::INITIALISE;
+}
+
+ToolWorker::~ToolWorker() = default;
+
+std::string ToolWorker::implementationName() const
+{
+    return "native-tool-worker";
+}
+
+std::string ToolWorker::describeState(StateValue value) const
+{
+    switch (value)
+    {
+        case system::INITIALIZING:
+            return "initializing";
+        case worker::INITIALISE:
+            return "initialise: resolving the invocation through the capability registry";
+        case worker::EXECUTE:
+            return "execute: invoking the assigned operation";
+        case worker::AWAIT_SETTLEMENT:
+            return "await-settlement: observing the deferred capability settlement";
+        case worker::PUBLISH_RESULT:
+            return "publish-result: committing the result and its execution evidence";
+        case system::SHUTDOWN:
+            return "shutdown";
+        case system::ERROR:
+            return "error";
+        case system::FINISHED:
+            return "finished";
+        default:
+            return "unknown";
+    }
+}
+
+void ToolWorker::requestCancellation()
+{
+    // Cancellation is requested, not asserted: the request reaches the
+    // deferred capability's own execution through the cancellation it
+    // supplied through defer(); that execution reports what actually
+    // happened.
+    cancellationRequested_.store(true);
+
+    protocol::InvocationCancellation cancellation;
+
+    {
+        std::lock_guard<std::mutex> lock(settlementMutex_);
+        cancellation = deferredCancellation_;
+    }
+
+    if (cancellation)
+        cancellation();
+}
+
+bool ToolWorker::settled() const
+{
+    std::lock_guard<std::mutex> lock(settlementMutex_);
+    return settled_;
+}
+
+const std::string& ToolWorker::resultStatus() const
+{
+    // The settled values are written once under the settlement mutex before
+    // the settlement becomes visible and are never rewritten, so the
+    // returned reference stays valid for the instance's lifetime.
+    std::lock_guard<std::mutex> lock(settlementMutex_);
+    return resultStatus_;
+}
+
+const std::string& ToolWorker::resultContent() const
+{
+    std::lock_guard<std::mutex> lock(settlementMutex_);
+    return resultContent_;
+}
+
+void ToolWorker::emit(std::string_view, std::string_view, protocol::StreamPhase,
+                      const protocol::Value&)
+{
+    // The worker is not a stream producer for presentation; its result is
+    // published through the existing persistence boundary.
+}
+
+bool ToolWorker::defer(std::string_view correlationId,
+                       const protocol::InvocationCancellation& cancellation)
+{
+    if (correlationId.empty())
+        return false;
+
+    // The capability claims this worker's correlation identity for deferred
+    // settlement, optionally with a cancellation request that reaches the
+    // capability's own execution. The request is retained here so a
+    // cancellation requested afterwards propagates through it.
+    std::lock_guard<std::mutex> lock(settlementMutex_);
+
+    deferredCancellation_ = cancellation;
+
+    if (cancellationRequested_.load() && cancellation)
+        cancellation();
+
+    return true;
+}
+
+void ToolWorker::settle(std::string_view correlationId, const protocol::InvocationOutcome& outcome)
+{
+    // The settlement arrives from the capability's own execution context. It
+    // establishes nothing about the outcome; the worker reports what actually
+    // happened.
+    if (std::string(correlationId) != "tool-worker-" + invocationRecordId_)
+        return;
+
+    std::lock_guard<std::mutex> lock(settlementMutex_);
+
+    settled_ = true;
+    settledOutcome_ = outcome;
+
+    resultStatus_ = outcome.succeeded ? "succeeded" : "failed";
+    resultContent_ = outcome.succeeded ? outcome.result.serialize() : outcome.error.describe();
+}
+
+std::chrono::milliseconds ToolWorker::executionWait() const
+{
+    return std::chrono::milliseconds(10);
+}
+
+void ToolWorker::execute()
+{
+    switch (state)
+    {
+        case worker::INITIALISE:
+        {
+            if (registry_ == nullptr)
+            {
+                resultStatus_ = "unrecognized";
+                resultContent_ = "the capability registry is unavailable";
+                state = worker::PUBLISH_RESULT;
+                break;
+            }
+
+            bool local = false;
+            protocol::ProtocolError error;
+
+            if (!registry_->hasOperation(operation_, local, error))
+            {
+                resultStatus_ = "unrecognized";
+                resultContent_ = "the operation was not recognized by the capability registry";
+                state = worker::PUBLISH_RESULT;
+                break;
+            }
+
+            state = worker::EXECUTE;
+        }
+
+        break;
+
+        case worker::EXECUTE:
+        {
+            protocol::InvocationRequest request;
+
+            request.operation = operation_;
+            request.arguments = arguments_;
+            request.correlationId = "tool-worker-" + invocationRecordId_;
+            request.emitter = this;
+
+            protocol::InvocationOutcome outcome;
+            protocol::ProtocolError error;
+
+            if (!registry_->invoke(request, outcome, error))
+            {
+                resultStatus_ = "refused";
+                resultContent_ = "capability invocation was refused: " + error.describe();
+                state = worker::PUBLISH_RESULT;
+                break;
+            }
+
+            if (outcome.deferred)
+            {
+                state = worker::AWAIT_SETTLEMENT;
+                break;
+            }
+
+            std::lock_guard<std::mutex> lock(settlementMutex_);
+
+            settled_ = true;
+            settledOutcome_ = outcome;
+            resultStatus_ = outcome.succeeded ? "succeeded" : "failed";
+            resultContent_ = outcome.succeeded ? outcome.result.serialize()
+                                              : outcome.error.describe();
+
+            state = worker::PUBLISH_RESULT;
+        }
+
+        break;
+
+        case worker::AWAIT_SETTLEMENT:
+        {
+            // No own work: the settlement arrives from the capability's own
+            // execution context. The worker returns promptly while waiting.
+            if (settled())
+                state = worker::PUBLISH_RESULT;
+        }
+
+        break;
+
+        case worker::PUBLISH_RESULT:
+        {
+            publishStep();
+        }
+
+        break;
+
+        case system::SHUTDOWN:
+        {
+            requestCancellation();
+            state = system::FINISHED;
+        }
+
+        break;
+
+        case system::ERROR:
+        {
+            requestCancellation();
+            state = system::FINISHED;
+        }
+
+        break;
+
+        default:
+        {
+            state = system::ERROR;
+        }
+
+        break;
+    }
+}
+
+void ToolWorker::publishStep()
+{
+    if (store_ == nullptr)
+    {
+        // No persistence boundary: the result stays missing and is reported by
+        // its absence, never invented.
+        state = system::FINISHED;
+        return;
+    }
+
+    switch (publishStep_)
+    {
+        case PublishStep::Result:
+        {
+            if (!resultSubmission_.submitted())
+            {
+                resultOwner_ = "tool-worker-result-" + invocationRecordId_;
+
+                std::string status;
+                std::string content;
+
+                {
+                    std::lock_guard<std::mutex> lock(settlementMutex_);
+                    status = resultStatus_;
+                    content = resultContent_;
+                }
+
+                resultSubmission_ = store_->recordToolResult(sessionId_, invocationRecordId_,
+                                                              status, content, "{}",
+                                                              resultOwner_);
+
+                if (!resultSubmission_.submitted())
+                {
+                    state = system::FINISHED;
+                    return;
+                }
+            }
+
+            database::CompletedOperation record;
+
+            if (!store_->scope()->takeCompletedFor(resultOwner_, record))
+                return;
+
+            if (record.status != database::OperationStatus::Succeeded ||
+                resultSubmission_.outcome == nullptr || !resultSubmission_.outcome->succeeded)
+            {
+                // The commitment failure is truthful: the result stays missing.
+                state = system::FINISHED;
+                return;
+            }
+
+            publishStep_ = PublishStep::Execution;
+        }
+
+        break;
+
+        case PublishStep::Execution:
+        {
+            if (!executionSubmission_.submitted())
+            {
+                executionOwner_ = "tool-worker-exec-" + invocationRecordId_;
+
+                const std::string fingerprint = operation_ + ":" + arguments_.serialize();
+
+                std::string status;
+                std::string content;
+
+                {
+                    std::lock_guard<std::mutex> lock(settlementMutex_);
+                    status = resultStatus_;
+                    content = resultContent_;
+                }
+
+                executionSubmission_ = store_->recordExecution(sessionId_, operation_,
+                                                                invocationRecordId_, fingerprint,
+                                                                status + ":" + content,
+                                                                status, executionOwner_);
+
+                if (!executionSubmission_.submitted())
+                {
+                    state = system::FINISHED;
+                    return;
+                }
+            }
+
+            database::CompletedOperation record;
+
+            if (!store_->scope()->takeCompletedFor(executionOwner_, record))
+                return;
+
+            if (record.status != database::OperationStatus::Succeeded ||
+                executionSubmission_.outcome == nullptr || !executionSubmission_.outcome->succeeded)
+            {
+                state = system::FINISHED;
+                return;
+            }
+
+            state = system::FINISHED;
+        }
+
+        break;
+
+        default:
+        {
+            state = system::FINISHED;
+        }
+
+        break;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BashSessionWorker
+// ---------------------------------------------------------------------------
+
+BashSessionWorker::BashSessionWorker(std::string sessionId,
+                                     std::shared_ptr<session::SessionStore> store,
+                                     std::chrono::milliseconds pollInterval)
+    : sessionId_(std::move(sessionId)),
+      store_(std::move(store)),
+      pollInterval_(pollInterval)
+{
+    state = bash::WAIT;
+}
+
+BashSessionWorker::~BashSessionWorker() = default;
+
+std::string BashSessionWorker::implementationName() const
+{
+    return "native-bash-session-worker";
+}
+
+std::string BashSessionWorker::describeState(StateValue value) const
+{
+    switch (value)
+    {
+        case system::INITIALIZING:
+            return "initializing";
+        case bash::WAIT:
+            return "wait: awaiting the next command delivered to this session";
+        case bash::EXECUTE:
+            return "execute: running the delivered command";
+        case bash::PUBLISH_RESULT:
+            return "publish-result: committing the command's result";
+        case bash::SHUTDOWN:
+            return "shutdown: settling the session";
+        case system::SHUTDOWN:
+            return "shutdown";
+        case system::ERROR:
+            return "error";
+        case system::FINISHED:
+            return "finished";
+        default:
+            return "unknown";
+    }
+}
+
+bool BashSessionWorker::submitWork(const BashWorkItem& item)
+{
+    if (shutdownRequested_.load())
+        return false;
+
+    {
+        std::lock_guard<std::mutex> lock(workMutex_);
+        workQueue_.push_back(item);
+    }
+
+    workAvailable_.notify_one();
+
+    return true;
+}
+
+void BashSessionWorker::requestShutdown()
+{
+    shutdownRequested_.store(true);
+    workAvailable_.notify_all();
+}
+
+bool BashSessionWorker::shutdownRequested() const
+{
+    return shutdownRequested_.load();
+}
+
+std::size_t BashSessionWorker::commandsExecuted() const
+{
+    return commandsExecuted_.load(std::memory_order_relaxed);
+}
+
+std::chrono::milliseconds BashSessionWorker::executionWait() const
+{
+    // The WAIT state performs its own bounded blocking wait; the interval
+    // between opportunities stays short.
+    return std::chrono::milliseconds(5);
+}
+
+void BashSessionWorker::execute()
+{
+    switch (state)
+    {
+        case bash::WAIT:
+        {
+            BashWorkItem item;
+
+            {
+                std::unique_lock<std::mutex> lock(workMutex_);
+
+                workAvailable_.wait_for(lock, pollInterval_, [this]
+                {
+                    return shutdownRequested_.load() || !workQueue_.empty();
+                });
+
+                if (shutdownRequested_.load())
+                {
+                    state = bash::SHUTDOWN;
+                    break;
+                }
+
+                if (workQueue_.empty())
+                    break;
+
+                item = std::move(workQueue_.front());
+                workQueue_.erase(workQueue_.begin());
+            }
+
+            currentWork_ = std::move(item);
+            state = bash::EXECUTE;
+        }
+
+        break;
+
+        case bash::EXECUTE:
+        {
+            // The command runs in this worker's own execution thread. Its
+            // output and exit status are reported truthfully.
+            std::FILE* pipe = ::popen(currentWork_.command.c_str(), "r");
+
+            commandsExecuted_.fetch_add(1, std::memory_order_relaxed);
+
+            if (pipe == nullptr)
+            {
+                currentStatus_ = "failed";
+                currentContent_ = "the command could not be started";
+                state = bash::PUBLISH_RESULT;
+                break;
+            }
+
+            std::string output;
+            char buffer[4096];
+
+            std::size_t received = 0;
+
+            while ((received = std::fread(buffer, 1, sizeof(buffer), pipe)) > 0)
+                output.append(buffer, received);
+
+            const int closed = ::pclose(pipe);
+
+            currentStatus_ = closed == 0 ? "succeeded" : "failed";
+            currentContent_ = output;
+
+            state = bash::PUBLISH_RESULT;
+        }
+
+        break;
+
+        case bash::PUBLISH_RESULT:
+        {
+            if (store_ != nullptr)
+            {
+                const std::string owner = "bash-result-" + currentWork_.invocationRecordId;
+
+                auto submitted = store_->recordToolResult(sessionId_, currentWork_.invocationRecordId,
+                                                           currentStatus_, currentContent_, "{}", owner);
+
+                if (submitted.submitted())
+                {
+                    database::CompletedOperation record;
+                    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+
+                    while (std::chrono::steady_clock::now() < deadline)
+                    {
+                        if (store_->scope()->takeCompletedFor(owner, record))
+                            break;
+
+                        std::this_thread::yield();
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                }
+            }
+
+            currentWork_ = BashWorkItem();
+            currentStatus_.clear();
+            currentContent_.clear();
+
+            state = shutdownRequested_.load() ? bash::SHUTDOWN : bash::WAIT;
+        }
+
+        break;
+
+        case bash::SHUTDOWN:
+        {
+            state = system::FINISHED;
+        }
+
+        break;
+
+        case system::SHUTDOWN:
+        {
+            state = system::FINISHED;
+        }
+
+        break;
+
+        case system::ERROR:
+        {
+            state = system::FINISHED;
+        }
+
+        break;
+
+        default:
+        {
+            state = system::ERROR;
+        }
+
+        break;
+    }
+}
+
+}

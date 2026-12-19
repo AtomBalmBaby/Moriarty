@@ -298,7 +298,15 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     const service = this.nativeEngineHost.inference()
     void webview.postMessage({
       type: "moriarty-native-engine-inference-state",
-      data: service.view()
+      data: {
+        ...service.view(),
+        providers: this.nativeEngineHost.providerCatalog().map((entry) => ({
+          id: entry.id,
+          label: entry.label,
+          model: entry.model,
+          type: entry.type
+        }))
+      }
     })
 
     const sessionService = this.nativeEngineHost.sessionContext()
@@ -307,9 +315,17 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
       data: sessionService.view()
     })
     const chatService = this.nativeEngineHost.agentChat()
+    const chatProviders = this.nativeEngineHost.providerCatalog().map((entry) => ({
+      id: entry.id,
+      label: entry.label,
+      model: entry.model,
+      type: entry.type
+    }))
+    chatService.setProviderCatalog(chatProviders)
+    const chatView = chatService.viewSnapshot()
     void webview.postMessage({
       type: "moriarty-native-agent-chat-state",
-      data: chatService.viewSnapshot()
+      data: chatView
     })
   }
 

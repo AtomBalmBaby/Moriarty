@@ -82,9 +82,12 @@ import { delayExecution } from "./extension/utils"
 import { shouldAutoloadMoriartyUiLab, UiLabProvider } from "./extension/webview/lab"
 import { applyMoriartyCanvasLocations, MoriartyCanvasProvider } from "./extension/webview/canvas"
 import { NativeEngineDiagnosticHost } from "./extension/native-engine/native-engine-host"
-import { resolveManagedEngineProviderConfiguration } from "./extension/native-engine/provider-configuration"
-import { ExtensionToolBridge } from "./extension/native-engine/tool-bridge"
+import {
+  readManagedEngineProviderCatalog,
+  resolveManagedEngineProviderConfiguration
+} from "./extension/native-engine/provider-configuration"
 import { readNativeEngineSettings } from "./extension/native-engine/engine-settings"
+import { ExtensionToolBridge } from "./extension/native-engine/tool-bridge"
 import { moriartyHierarchy } from "./extension/hierarchical/registry"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
@@ -460,6 +463,7 @@ async function activateInner(context: ExtensionContext)
     providerConfiguration: nativeEngineSettings.manageEngine
       ? () => resolveManagedEngineProviderConfiguration(context, nativeEngineStorageRoot)
       : undefined,
+    providerCatalog: () => readManagedEngineProviderCatalog(context, nativeEngineStorageRoot),
     toolBridge: exposeExtensionTools ? new ExtensionToolBridge(moriartyHierarchy) : undefined
   })
   context.subscriptions.push(nativeEngineHost)

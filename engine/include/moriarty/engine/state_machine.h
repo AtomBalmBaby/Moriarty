@@ -292,6 +292,40 @@ public:
     //
     bool isClaimed() const;
 
+    //
+    // Independent execution-thread lifecycle (Mission 11.1).
+    //
+    // An instance registered for independent execution is initialized on its
+    // own OS execution thread through initialise(), then enters the common
+    // execution routine run(). The thread is launched by the registry; the
+    // instance owns its own progression and its own waiting inside run().
+    // The OS schedules the thread; there is no cooperative multitasking and
+    // no central processing loop here.
+    virtual void initialise()
+    {
+    }
+
+    // The common execution routine. It repeatedly gives the instance one
+    // bounded execution opportunity and waits between opportunities by the
+    // instance's own bounded interval, so an idle instance never consumes a
+    // whole CPU core. The routine terminates when the instance reaches the
+    // finished state; the registry then joins and retires the instance.
+    //
+    // Conceptually:
+    //
+    //     while (state != system::FINISHED)
+    //         advance();
+    //
+    // This illustrates ownership of execution, not a requirement to busy-spin:
+    // each opportunity is followed by the instance's own bounded wait.
+    void run();
+
+    // The bounded interval waited between execution opportunities inside
+    // run(). Implementations with their own blocking waits (queue acquisition,
+    // notification waits) return a short interval; ordinary polling machines
+    // return their observation cadence. The state machine owns its waiting.
+    virtual std::chrono::milliseconds executionWait() const;
+
 protected:
     // Direct internal state assignment. Implementations may assign this
     // variable directly; they are not required to call requestState() for
@@ -302,8 +336,12 @@ protected:
     // state switch. Each implementation determines its own next state.
     virtual void execute() = 0;
 
+    // The implementation's own bounded wait between execution opportunities.
+    // Overridden by implementations that perform their own blocking waits.
+
 private:
     friend class StateMachineList;
+    friend class ThreadedRegistry;
 
     static InstanceId allocateInstanceId();
 

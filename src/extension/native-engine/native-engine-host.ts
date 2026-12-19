@@ -48,6 +48,8 @@ import { type ExtensionToolBridge } from "./tool-bridge"
 import { NativeInferenceService } from "./inference-service"
 import { NativeSessionContextService } from "./session-context-service"
 import { NativeAgentChatService } from "./agent-chat-service"
+import { type ManagedEngineProviderCatalogEntry } from "./provider-configuration"
+
 
 /** The sustained protocol demonstration argument of the native engine. */
 export const NATIVE_ENGINE_PROTOCOL_DEMO_ARGUMENT = "--protocol-demo"
@@ -130,13 +132,12 @@ export interface NativeEngineHostOptions {
    */
   toolBridge?: ExtensionToolBridge
   /**
-   * The provider configuration handed to a managed engine at launch, through
-   * the engine's documented explicit path. A string names a fixed file; a
-   * function resolves it fresh on every managed start, so provider edits are
-   * picked up by the next launch. The existing provider configuration remains
-   * the authority; no credential is exposed by this handoff.
+   * The provider configuration handed to a managed engine at launch.
+   * The existing provider configuration remains the authority.
    */
   providerConfiguration?: string | (() => string)
+  /** Human-readable configured provider catalog exposed to native operator widgets. */
+  providerCatalog?: () => ManagedEngineProviderCatalogEntry[]
 }
 
 /** Participant identity counter: unique across instances of this extension host. */
@@ -457,6 +458,10 @@ export class NativeEngineDiagnosticHost {
   public sessionContext(): NativeSessionContextService
   {
     return this.sessionContextService
+  }
+  public providerCatalog(): ManagedEngineProviderCatalogEntry[]
+  {
+    return this.options.providerCatalog?.() ?? []
   }
 
   public agentChat(): NativeAgentChatService

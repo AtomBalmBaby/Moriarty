@@ -172,8 +172,15 @@ void ConfigurationLoader::resolve()
     auto engineConfiguration = std::make_shared<Configuration>();
     auto providerConfiguration = std::make_shared<provider::ProviderConfiguration>();
 
+    bool engineRequestPresent = false;
     bool engineLoaded = false;
     bool providersLoaded = false;
+
+    for (const ConfigurationRequest& request : requests_)
+    {
+        if (request.target == ConfigurationTarget::Engine)
+            engineRequestPresent = true;
+    }
 
     for (std::size_t index = 0; index < reads_.size(); index++)
     {
@@ -221,11 +228,24 @@ void ConfigurationLoader::resolve()
         providersLoaded = true;
     }
 
+    // A managed host may provide only provider configuration. In that case
+    // publish a valid default engine configuration rather than blocking
+    // database and session initialization on an engine file that is absent.
+    if (!engineRequestPresent && !engineLoaded)
+    {
+        json::Document defaultDocument;
+        std::string defaultMessage;
+        if (json::Document::parse("{}", defaultDocument, defaultMessage))
+        {
+            engineConfiguration = std::make_shared<Configuration>(std::move(defaultDocument));
+            engineLoaded = true;
+        }
+    }
+
     // Published configurations are fully initialized or not published at all,
     // so a consumer never observes a partially initialized service.
     if (engineLoaded)
         store_.publishEngine(engineConfiguration);
-
     if (providersLoaded)
         store_.publishProviders(providerConfiguration);
 

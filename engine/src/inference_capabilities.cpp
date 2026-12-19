@@ -1428,7 +1428,10 @@ const protocol::CapabilityDeclaration& NativeInferenceCapability::declaration() 
                 parameter("contextTokens", "integer", "The known context limit, for reported utilization.",
                           false, false),
                 parameter("sessionId", "string", "The session whose durable records this request"
-                          "contributes to. Empty means no session commitment.", false, false)
+                          "contributes to. Empty means no session commitment.", false, false),
+                parameter("context", "array", "The model-facing context projection assembled by the"
+                          "context manager: role, content and tool-call identity entries. Empty means"
+                          "the request proceeds with the prompt and system projection.", false, false)
             },
             true));
 
