@@ -47,6 +47,7 @@ import { DEFAULT_ENDPOINT_HOST, DEFAULT_ENDPOINT_PORT, NativeProtocolClient, typ
 import { type ExtensionToolBridge } from "./tool-bridge"
 import { NativeInferenceService } from "./inference-service"
 import { NativeSessionContextService } from "./session-context-service"
+import { NativeAgentChatService } from "./agent-chat-service"
 
 /** The sustained protocol demonstration argument of the native engine. */
 export const NATIVE_ENGINE_PROTOCOL_DEMO_ARGUMENT = "--protocol-demo"
@@ -145,6 +146,7 @@ export class NativeEngineDiagnosticHost {
   private readonly model = new NativeEngineDiagnosticModel()
   private readonly inferenceService = new NativeInferenceService()
   private readonly sessionContextService = new NativeSessionContextService()
+  private readonly agentChatService = new NativeAgentChatService()
   private readonly options: NativeEngineHostOptions
   private readonly manageProcess: boolean
   private readonly participant: string
@@ -204,10 +206,10 @@ export class NativeEngineDiagnosticHost {
     client.on("state", () => this.observeConnection())
 
 
-    // The operator inference test interface consumes this same connection;
-    // no second transport exists beside it.
+    // The operator interfaces consume this same connection; no second transport exists.
     this.inferenceService.attach(client)
     this.sessionContextService.attach(client)
+    this.agentChatService.attach(client)
     this.client = client
 
     return client
@@ -379,7 +381,7 @@ export class NativeEngineDiagnosticHost {
     this.intentActive = false
     this.inferenceService.detach()
     this.sessionContextService.detach()
-    this.cancelReconnection()
+    this.agentChatService.detach()
     this.client?.dispose()
     this.client = null
     this.subscribed = false
@@ -457,7 +459,13 @@ export class NativeEngineDiagnosticHost {
     return this.sessionContextService
   }
 
-  public view(): NativeEngineDiagnosticView {
+  public agentChat(): NativeAgentChatService
+  {
+    return this.agentChatService
+  }
+
+  public view(): NativeEngineDiagnosticView
+  {
     return this.model.view()
   }
 

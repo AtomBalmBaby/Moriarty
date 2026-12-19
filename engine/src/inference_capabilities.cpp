@@ -452,8 +452,8 @@ void InferenceRequestExecution::submit()
     if (messages.empty())
     {
         if (!systemPrompt_.empty())
-            messages.push_back(inference::CanonicalMessage{ inference::MessageRole::System, systemPrompt_ });
-        messages.push_back(inference::CanonicalMessage{ inference::MessageRole::User, prompt_ });
+            messages.push_back(inference::CanonicalMessage{ inference::MessageRole::System, systemPrompt_, "", "", "" });
+        messages.push_back(inference::CanonicalMessage{ inference::MessageRole::User, prompt_, "", "", "" });
     }
 
     std::string message;
@@ -1642,14 +1642,22 @@ protocol::InvocationOutcome NativeInferenceCapability::invoke(const protocol::In
                     continue;
                 roleMember->asString(role);
                 contentMember->asString(content);
-                inference::MessageRole messageRole = inference::MessageRole::User;
+                inference::CanonicalMessage message;
+                message.role = inference::MessageRole::User;
                 if (role == "system")
-                    messageRole = inference::MessageRole::System;
+                    message.role = inference::MessageRole::System;
                 else if (role == "assistant")
-                    messageRole = inference::MessageRole::Assistant;
+                    message.role = inference::MessageRole::Assistant;
                 else if (role == "tool")
-                    messageRole = inference::MessageRole::Tool;
-                contextMessages.push_back(inference::CanonicalMessage{ messageRole, content });
+                    message.role = inference::MessageRole::Tool;
+                message.content = content;
+                const protocol::Value* toolCallId = entry.member("toolCallId");
+                const protocol::Value* toolName = entry.member("toolName");
+                const protocol::Value* toolArguments = entry.member("toolArguments");
+                if (toolCallId != nullptr) toolCallId->asString(message.toolCallId);
+                if (toolName != nullptr) toolName->asString(message.toolName);
+                if (toolArguments != nullptr) toolArguments->asString(message.toolArguments);
+                contextMessages.push_back(std::move(message));
             }
         }
         

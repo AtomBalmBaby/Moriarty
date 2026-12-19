@@ -86,7 +86,31 @@ int runProductionEngine(const ProductionEnginePaths& paths)
 
     auto context = std::make_shared<protocol::ProtocolContext>(sessionSettings);
     context->diagnostics().setCapacity(sessionSettings.diagnosticCapacity);
-
+    context->capabilities().setRemoteRouter([context](const protocol::InvocationRequest& request,
+                                                       protocol::InvocationOutcome& output,
+                                                       protocol::ProtocolError& error) {
+        const std::string owner = context->capabilities().participantForOperation(request.operation);
+        if (owner.empty())
+        {
+            error.failure = protocol::ProtocolFailure::UnknownOperation;
+            error.message = "no capability provides " + request.operation;
+            error.executed = false;
+            return false;
+        }
+        const std::shared_ptr<protocol::ProtocolSession> ownerSession = context->sessionForParticipant(owner);
+        if (ownerSession == nullptr)
+        {
+            error.failure = protocol::ProtocolFailure::ParticipantGone;
+            error.message = "the participant providing " + request.operation + " is no longer connected";
+            error.executed = false;
+            error.retryable = true;
+            return false;
+        }
+        if (!ownerSession->routeRemote(request, error))
+            return false;
+        output.deferred = true;
+        return true;
+    });
     auto directory = std::make_shared<transport::ConnectionDirectory>();
     transport::ListenerReadinessStore readiness;
 

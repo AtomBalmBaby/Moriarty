@@ -495,15 +495,14 @@ void AgentLoop::dispatchNextTool()
         return;
     }
 
-    if (!local)
-    {
-        appendToolResult(record, "missing_remote_route", "{\"truth\":\"remotely hosted outcome cannot be obtained without a protocol routing session\"}");
-        state = !pendingToolRecords_.empty() ? loop::DISPATCH_TOOL : loop::OBSERVE;
-        return;
-    }
+    // Remote registrations use the same registry invocation path. The registry
+    // routes through the protocol context and settles through this emitter.
+    (void)local;
 
     activeToolInvocationId_ = record.id;
     activeToolCorrelation_ = "agent-tool-" + record.id;
+    activeToolOperation_ = operation;
+    activeToolConditionFingerprint_ = operation + ":" + arguments.serialize();
     protocol::InvocationRequest request;
     request.operation = operation;
     request.arguments = arguments;
@@ -547,17 +546,11 @@ void AgentLoop::settleToolResult(const std::string& correlationId,
                              activeToolInvocationId_, status, payload, "native-agent-loop");
 
     (void)submitted;
-
-    std::size_t repetitionCount = ++repetitionCounts_[status + ":" + payload];
-    if (repetitionCount >= settings_.repetitionLimit)
-    {
-        interventionReason_ = "Repeated equivalent tool execution detected " +
-                              std::to_string(repetitionCount) + " times; use a genuinely different diagnostic approach.";
-        state = loop::PAUSE;
-        paused_ = true;
-        return;
-    }
-
+    store_->recordExecution(sessionId_, activeToolOperation_, activeToolInvocationId_,
+                            activeToolConditionFingerprint_, status + ":" + payload,
+                            status, "native-agent-loop");
+    repetitionCheck_ = store_->detectRepetition(sessionId_, activeToolOperation_,
+                                                settings_.repetitionLimit, "native-agent-loop");
     if (paused_)
     {
         state = loop::PAUSE;
@@ -568,7 +561,7 @@ void AgentLoop::settleToolResult(const std::string& correlationId,
     }
     else
     {
-        state = loop::INFER;
+        state = loop::OBSERVE;
     }
 }
 
@@ -644,6 +637,7 @@ void AgentLoop::execute()
                         {
                             selectedUser = record;
                             lastUserSeq_ = record.seq;
+                            lastUserContent_ = record.content;
                             hasNewUser = true;
                         }
 
@@ -686,9 +680,33 @@ void AgentLoop::execute()
 
         case loop::INFER:
         {
-            observe();
-            if (history_.submitted())
-                state = loop::OBSERVE;
+            if (repetitionCheck_.submitted() && repetitionCheck_.outcome != nullptr
+                && repetitionCheck_.outcome->succeeded)
+            {
+                for (const session::RepetitionRun& run : repetitionCheck_.outcome->runs)
+                {
+                    if (run.noProgress && run.count >= static_cast<std::int64_t>(settings_.repetitionLimit))
+                    {
+                        interventionReason_ = "Repeated equivalent operation against unchanged conditions detected; use a genuinely different diagnostic approach.";
+                        state = loop::PAUSE;
+                        paused_ = true;
+                        repetitionCheck_.outcome = nullptr;
+                        break;
+                    }
+                }
+            }
+            if (!paused_)
+            {
+                observe();
+                if (history_.submitted() && history_.outcome != nullptr && history_.outcome->succeeded
+                    && continueAfterToolResult_ && !lastUserContent_.empty())
+                {
+                    continueAfterToolResult_ = false;
+                    startInference(lastUserContent_);
+                }
+                else if (history_.submitted())
+                    state = loop::OBSERVE;
+            }
         }
 
             break;

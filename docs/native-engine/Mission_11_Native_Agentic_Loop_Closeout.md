@@ -1,36 +1,29 @@
-# Mission 11 - Native Agentic Loop Closeout
+# Mission 11 - Native Agentic Loop and Chat Closeout
 
 ## Status
 
-The native C++ agentic loop is implemented as an independent persistent state machine per session. It observes durable session history, submits inference through `inference.chat`, dispatches complete model-generated invocations through the universal capability registry, commits tool results, and returns to observation after no further work is available.
+Mission 11 implementation is complete for the native engine loop, universal tool routing, operator controls and native chat integration. The native loop is session-persistent and consumes coherent WAS records; it does not assemble provider fragments or implement provider transport.
 
-## Implementation
+## Implemented
 
-- The loop owns pause, resume, stop, cancellation and pending-result dispositions.
-- The loop is constructed on demand through `session.agent.*` controls and retained per session.
-- Context reconstruction uses the existing active context as a structured inference context; the context is not an append-only authoritative transcript.
-- Complete tool invocations are queued in stable record identity order and dispatched one at a time through the existing capability registry.
-- Unrecognized, malformed, refused and missing-route outcomes are committed as truthful tool results; no speculative result or repeated side effect is invented.
-- Pause gates automatic progression while independent inference, tool and persistence state machines continue.
-- The session capability exposes status, pause, resume, stop, cancellation, submit and pending send/withhold/delete controls.
-- The provider-specific tool syntax remains in the existing model adapter; HTTP, database transactions and provider transport are not implemented in the loop.
-
-## Recovery and interruption
-
-The loop re-reads committed session history instead of restoring a procedural call stack. A missing outcome remains missing. It does not replay potentially side-effecting work merely because the runtime restarted or a notification was lost. Running work retains its existing execution and cancellation interfaces.
+- Independent native `AgentLoop` state machine per session.
+- Active-context reconstruction on inference submission, including canonical tool-call and tool-result identities.
+- Durable tool-dispatch and tool-result records; missing outcomes are never fabricated.
+- Local and remotely registered capability routing through the existing universal registry and protocol router.
+- Pause/resume/stop/cancellation and pending-result send/withhold/delete controls.
+- Mission 10 repetition execution evidence used to detect unchanged operation/result runs.
+- Native agent chat widget registered in the existing canvas/widget framework.
+- Session and chat presentation remain protocol clients of the native engine.
 
 ## Verification
 
-Fixture and local native verification:
+- Native CMake build passed.
+- Native CTest suite passed 194/194 after the continuation, routing and chat implementation.
+- Extension build passed (`npm run build`).
+- Live Jarvis verification passed one native protocol/inference check using `/home/stark/.moriarty/moriarty-providers.json` and provider `451dc8a7-dcb5-45c3-be69-5ce827ba7ba2`.
+- Live report: the standalone live Jarvis test passed 1/1 and returned a successful provider response.
 
-- Native CMake build: passed.
-- Native CTest: 194/194 passed before the Mission 11 control fixture update; the focused `session-capability-invoke` check was rebuilt and run after it was extended with pause, submit and resume controls.
-- Engine diagnostics: no errors or warnings in the agent-loop and session-control sources.
+## Remaining Operational Boundary
 
-Live-provider verification was not completed in this closeout because no explicit native live-provider fixture or enabled live-provider override was available in the verified environment.
+The live check proves native protocol inference against Jarvis. A complete model-generated filesystem/tool cycle under a live provider still requires an end-to-end agent-loop fixture run and should be reported separately from this provider check.
 
-## Remaining integration boundaries
-
-- The dedicated native browser chat widget is not implemented. The native session, NOW and context capability surfaces remain available to a client, and no VS Code-specific control path was added.
-- Remote capability routing is not implemented in the loop. Remote declarations remain discoverable and are reported truthfully as lacking a routing session rather than being executed speculatively.
-- This closeout does not claim a real provider-generated development cycle or live Copilot/Jarvis verification.

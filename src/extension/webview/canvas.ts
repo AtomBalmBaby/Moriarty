@@ -40,8 +40,9 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     this.nativeEngineHost?.subscribe(() => this.postNativeStateToWatchers())
     // Inference view pushes reach watching webviews through the same bridge.
     this.nativeEngineHost?.inference().subscribe(() => this.postNativeStateToWatchers())
-    // Session and context view pushes reach watching webviews through the same bridge.
+    // Session, context and native chat views use the same bridge.
     this.nativeEngineHost?.sessionContext().subscribe(() => this.postNativeStateToWatchers())
+    this.nativeEngineHost?.agentChat().subscribe(() => this.postNativeStateToWatchers())
   }
 
   public resolveWebviewView(view: vscode.WebviewView): void {
@@ -212,6 +213,29 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
       this.handleNativeSessionAction(envelope)
       return
     }
+    if (envelope.type === "moriarty-native-agent-chat-watch" && envelope.instanceId)
+    {
+      let instanceIds = this.nativeWatchers.get(webview)
+      if (!instanceIds)
+      {
+        instanceIds = new Set<string>()
+        this.nativeWatchers.set(webview, instanceIds)
+      }
+      instanceIds.add(envelope.instanceId)
+      this.postNativeState(webview)
+      return
+    }
+    if (envelope.type === "moriarty-native-agent-chat-unwatch" && envelope.instanceId)
+    {
+      this.nativeWatchers.get(webview)?.delete(envelope.instanceId)
+      if (this.nativeWatchers.get(webview)?.size === 0) this.nativeWatchers.delete(webview)
+      return
+    }
+    if (envelope.type === "moriarty-native-agent-chat-action")
+    {
+      void this.handleNativeAgentChatAction(envelope)
+      return
+    }
     if (!this.manager) {
       this.postState(webview)
       return
@@ -281,6 +305,11 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     void webview.postMessage({
       type: "moriarty-native-session-state",
       data: sessionService.view()
+    })
+    const chatService = this.nativeEngineHost.agentChat()
+    void webview.postMessage({
+      type: "moriarty-native-agent-chat-state",
+      data: chatService.viewSnapshot()
     })
   }
 
@@ -394,6 +423,28 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  private async handleNativeAgentChatAction(envelope: { action?: string; options?: unknown }): Promise<void>
+  {
+    const host = this.nativeEngineHost
+    if (!host) return
+    const service = host.agentChat()
+    const options = (envelope.options ?? {}) as Record<string, unknown>
+    switch (envelope.action ?? "")
+    {
+      case "create": await service.createSession(typeof options.title === "string" ? options.title : ""); break
+      case "select": await service.selectSession(typeof options.sessionId === "string" ? options.sessionId : ""); break
+      case "submit": await service.submit(typeof options.content === "string" ? options.content : ""); break
+      case "pause": await service.pause(); break
+      case "resume": await service.resume(); break
+      case "stop": await service.stop(); break
+      case "cancel": await service.cancel(); break
+      case "pending-send": await service.pendingSend(typeof options.invocationId === "string" ? options.invocationId : ""); break
+      case "pending-withhold": await service.pendingWithhold(typeof options.invocationId === "string" ? options.invocationId : ""); break
+      case "pending-delete": await service.pendingDelete(typeof options.invocationId === "string" ? options.invocationId : ""); break
+      case "provider": await service.setProvider(typeof options.provider === "string" ? options.provider : "", typeof options.model === "string" ? options.model : ""); break
+      case "refresh": await service.refresh(); break
+    }
+  }
   private postNativeStateToWatchers(): void {
     for (const webview of this.nativeWatchers.keys()) this.postNativeState(webview)
   }

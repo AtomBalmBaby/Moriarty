@@ -341,7 +341,7 @@ public:
     //
     bool originate(const std::string& operation, std::string_view receiver, const Value& arguments,
                    std::string& correlationId, ProtocolError& error);
-
+    bool routeRemote(const InvocationRequest& request, ProtocolError& error);
     // Whether one correlation identity is outstanding on this session.
     bool isOutstanding(std::string_view correlationId) const;
 
@@ -447,11 +447,11 @@ private:
     std::deque<Message> settled_;
     std::deque<Message> notified_;
 
-    // One invocation routed to another participant, correlated back to its requester.
     struct RoutedRequest
     {
         std::string requesterId;
         std::weak_ptr<ProtocolSession> requester;
+        InvocationEmitter* emitter = nullptr;
     };
 
     std::unordered_map<std::string, RoutedRequest> routedToRequester_;

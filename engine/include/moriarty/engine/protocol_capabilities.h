@@ -209,8 +209,9 @@ public:
     // remote participant provides it. Used to route an invocation to its owner.
     std::string participantForOperation(std::string_view operation) const;
 
-    // Invoke a locally implemented capability directly. No transmission and no
-    // serialization is involved.
+    // Invoke a locally implemented capability directly, or route a remote
+    // registration through the protocol router established by the engine.
+    void setRemoteRouter(std::function<bool(const InvocationRequest&, InvocationOutcome&, ProtocolError&)> router);
     bool invoke(const InvocationRequest& request, InvocationOutcome& output, ProtocolError& error);
 
     std::size_t localCapabilityCount() const;
@@ -230,7 +231,7 @@ private:
 
     std::unordered_map<std::string, std::vector<LocalEntry>> localByParticipant_;
     std::unordered_map<std::string, RemoteRegistration> remoteByParticipant_;
-
+    std::function<bool(const InvocationRequest&, InvocationOutcome&, ProtocolError&)> remoteRouter_;
     std::size_t maximumCapabilities_;
     std::size_t localCount_ = 0;
     std::size_t refusedRegistrationCount_ = 0;

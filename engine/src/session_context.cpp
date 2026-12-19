@@ -11,6 +11,7 @@
 //
 
 #include "moriarty/engine/session_context.h"
+#include "moriarty/engine/json.h"
 
 #include <algorithm>
 #include <atomic>
@@ -165,30 +166,54 @@ bool ContextSelectionPolicy::validate(std::string& message) const
 std::vector<inference::CanonicalMessage> InferenceContext::canonicalMessages() const
 {
     std::vector<inference::CanonicalMessage> messages;
+    std::unordered_map<std::string, std::string> toolCallIds;
 
     for (const ContextItem& item : items_)
     {
         if (item.kind == session::recordMissionInstruction || item.kind == "handoff_report")
-            messages.push_back(inference::CanonicalMessage{ inference::MessageRole::System, item.content });
-
+            messages.push_back(inference::CanonicalMessage{ inference::MessageRole::System, item.content, "", "", "" });
         else if (item.kind == "todo" || item.kind == session::recordUserMessage)
-            messages.push_back(inference::CanonicalMessage{ inference::MessageRole::User, item.content });
-
+            messages.push_back(inference::CanonicalMessage{ inference::MessageRole::User, item.content, "", "", "" });
         else if (item.kind == session::recordAssistantResponse)
-            messages.push_back(inference::CanonicalMessage{ inference::MessageRole::Assistant, item.content });
-
+            messages.push_back(inference::CanonicalMessage{ inference::MessageRole::Assistant, item.content, "", "", "" });
         else if (item.kind == session::recordToolInvocation)
-            messages.push_back(inference::CanonicalMessage{
-                inference::MessageRole::Assistant, "[tool call " + item.content + "]" });
-
+        {
+            std::string callId;
+            std::string functionName;
+            std::string arguments = "{}";
+            json::Document payload;
+            std::string parseMessage;
+            if (json::Document::parse(item.payload, payload, parseMessage))
+            {
+                if (const json::Node* node = payload.root().member("callId"); node != nullptr)
+                    node->asString(callId, parseMessage);
+                if (const json::Node* node = payload.root().member("functionName"); node != nullptr)
+                    node->asString(functionName, parseMessage);
+                if (const json::Node* node = payload.root().member("arguments"); node != nullptr)
+                    arguments = node->serialize();
+            }
+            if (callId.empty())
+                callId = item.recordId;
+            toolCallIds[item.recordId] = callId;
+            inference::CanonicalMessage message;
+            message.role = inference::MessageRole::Assistant;
+            message.content = "";
+            message.toolCallId = callId;
+            message.toolName = functionName.empty() ? item.content : functionName;
+            message.toolArguments = arguments;
+            messages.push_back(std::move(message));
+        }
         else if (item.kind == session::recordToolResult)
-            messages.push_back(inference::CanonicalMessage{
-                inference::MessageRole::Tool, "[tool result for " + item.parentId + "] " + item.content });
-
-        // Thinking and events are not re-presented as separate model messages.
-        // Settled historical reasoning is excluded by policy.
+        {
+            const auto found = toolCallIds.find(item.parentId);
+            inference::CanonicalMessage message;
+            message.role = inference::MessageRole::Tool;
+            message.content = item.content;
+            if (found != toolCallIds.end())
+                message.toolCallId = found->second;
+            messages.push_back(std::move(message));
+        }
     }
-
     return messages;
 }
 

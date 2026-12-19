@@ -216,6 +216,21 @@ OpenAiSession::OpenAiSession(const ProviderSessionConfig& config,
 
         entry.setMember("role", protocol::Value::text(role));
         entry.setMember("content", protocol::Value::text(message.content));
+        if (message.role == MessageRole::Assistant && !message.toolCallId.empty())
+        {
+            protocol::Value toolCalls = protocol::Value::array(std::vector<protocol::Value>());
+            protocol::Value toolCall = protocol::Value::object();
+            toolCall.setMember("id", protocol::Value::text(message.toolCallId));
+            toolCall.setMember("type", protocol::Value::text("function"));
+            protocol::Value function = protocol::Value::object();
+            function.setMember("name", protocol::Value::text(message.toolName));
+            function.setMember("arguments", protocol::Value::text(message.toolArguments));
+            toolCall.setMember("function", std::move(function));
+            toolCalls.push(std::move(toolCall));
+            entry.setMember("tool_calls", std::move(toolCalls));
+        }
+        if (message.role == MessageRole::Tool && !message.toolCallId.empty())
+            entry.setMember("tool_call_id", protocol::Value::text(message.toolCallId));
 
         messageList.push(std::move(entry));
     }

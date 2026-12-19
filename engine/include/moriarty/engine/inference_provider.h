@@ -70,6 +70,9 @@ struct CanonicalMessage
 {
     MessageRole role = MessageRole::User;
     std::string content;
+    std::string toolCallId;
+    std::string toolName;
+    std::string toolArguments;
 };
 
 struct SamplingParameters

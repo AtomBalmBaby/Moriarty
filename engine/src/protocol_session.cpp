@@ -681,6 +681,40 @@ bool ProtocolSession::originate(const std::string& operation, std::string_view r
     return true;
 }
 
+bool ProtocolSession::routeRemote(const InvocationRequest& request, ProtocolError& error)
+{
+    if (request.emitter == nullptr || request.correlationId.empty())
+    {
+        error.failure = ProtocolFailure::InvalidMessage;
+        error.message = "remote routing requires an emitter and correlation identity";
+        error.executed = false;
+        return false;
+    }
+    std::string correlationId;
+    if (!originate(request.operation, request.receiver, request.arguments, correlationId, error))
+        return false;
+    std::weak_ptr<ProtocolSession> owner = shared_from_this();
+    if (!request.emitter->defer(request.correlationId, [owner, correlationId] {
+            const std::shared_ptr<ProtocolSession> session = owner.lock();
+            if (session != nullptr)
+            {
+                ProtocolError cancellationError;
+                session->requestCancellation(correlationId, cancellationError);
+            }
+        }))
+    {
+        error.failure = ProtocolFailure::OutstandingLimit;
+        error.message = "the routed invocation could not claim deferred settlement";
+        error.executed = false;
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    RoutedRequest routed;
+    routed.requesterId = request.correlationId;
+    routed.emitter = request.emitter;
+    routedToRequester_[correlationId] = routed;
+    return true;
+}
 bool ProtocolSession::requestCancellation(std::string_view correlationId, ProtocolError& error)
 {
     error = ProtocolError();
@@ -1573,50 +1607,45 @@ void ProtocolSession::handleResult(const Message& message)
     // context rather than merely delay it.
     std::string requesterId;
     std::shared_ptr<ProtocolSession> requester;
+    InvocationEmitter* routedEmitter = nullptr;
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
-
         const auto found = outstanding_.find(message.id);
-
         if (found == outstanding_.end())
         {
-            // An unrecognized or late response is counted and dropped. It is never
-            // mistaken for a different execution.
             ++unrecognizedResponseCount_;
             return;
         }
-
-        // Terminal response semantics: the identity is retired here.
         outstanding_.erase(found);
-
-        // The settled result is retained in bounded storage for the owner to observe.
-        // It states only what was actually received.
         settled_.push_back(message);
-
         const std::size_t capacity = context_ ? context_->settings().maximumOutstandingRequests
                                               : defaultMaximumOutstandingRequests;
-
         while (settled_.size() > capacity)
             settled_.pop_front();
-
-        // An invocation this session routed to another participant is answered here, and
-        // the answer is correlated back to the requester that originated it. The capability
-        // implementation never learns which invocation language started the request.
         const auto routed = routedToRequester_.find(message.id);
-
         if (routed != routedToRequester_.end())
         {
             requesterId = routed->second.requesterId;
             requester = routed->second.requester.lock();
-
+            routedEmitter = routed->second.emitter;
             routedToRequester_.erase(routed);
         }
     }
 
+    if (routedEmitter != nullptr)
+    {
+        InvocationOutcome outcome;
+        outcome.succeeded = message.succeeded;
+        outcome.result = message.content;
+        outcome.resultType = message.resultType;
+        if (message.hasError)
+            outcome.error = message.error;
+        routedEmitter->settle(requesterId, outcome);
+        return;
+    }
     if (requester == nullptr)
         return;
-
     requester->forwardRoutedResult(requesterId, message);
 }
 

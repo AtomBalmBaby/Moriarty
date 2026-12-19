@@ -136,18 +136,21 @@ private:
     std::string interventionReason_;
 
     session::Submitted<session::HistoryOutcome> history_;
+    session::Submitted<session::RepetitionOutcome> repetitionCheck_;
     std::int64_t observedSeq_ = 0;
     std::int64_t lastUserSeq_ = 0;
     std::int64_t lastToolDispatchSeq_ = 0;
-
+    std::int64_t lastToolResultSeq_ = 0;
+    std::string lastUserContent_;
     std::string activeInferenceCorrelation_;
     std::string activeToolCorrelation_;
     std::string activeToolInvocationId_;
-
+    std::string activeToolOperation_;
+    std::string activeToolConditionFingerprint_;
     std::unordered_map<std::string, std::size_t> repetitionCounts_;
     std::unordered_map<std::string, bool> pendingResults_;
-
     std::vector<session::SessionRecord> pendingToolRecords_;
+    bool continueAfterToolResult_ = false;
     std::chrono::steady_clock::time_point lastObserveAt_{};
 };
 

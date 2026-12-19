@@ -408,6 +408,11 @@ std::string CapabilityRegistry::participantForOperation(std::string_view operati
     return std::string();
 }
 
+void CapabilityRegistry::setRemoteRouter(
+    std::function<bool(const InvocationRequest&, InvocationOutcome&, ProtocolError&)> router)
+{
+    remoteRouter_ = std::move(router);
+}
 bool CapabilityRegistry::invoke(const InvocationRequest& request, InvocationOutcome& output, ProtocolError& error)
 {
     error = ProtocolError();
@@ -453,6 +458,20 @@ bool CapabilityRegistry::invoke(const InvocationRequest& request, InvocationOutc
 
     if (implementation == nullptr)
     {
+        if (!participantForOperation(request.operation).empty() && remoteRouter_)
+        {
+            if (!validateArguments(*operation, request.arguments, error))
+                return false;
+            if (operation->receiverDependent && request.receiver.empty())
+            {
+                error.failure = ProtocolFailure::InvalidArgument;
+                error.message = "operation " + request.operation + " requires a receiver";
+                error.executed = false;
+                error.retryable = true;
+                return false;
+            }
+            return remoteRouter_(request, output, error);
+        }
         error.failure = ProtocolFailure::Internal;
         error.message = "the resolved capability has no implementation";
         error.executed = false;
