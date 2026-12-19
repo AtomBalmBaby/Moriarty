@@ -95,6 +95,12 @@ pkg_check_modules(MORIARTY_SQLITE3 REQUIRED sqlite3)
 # system library provides them, found through pkg-config like the SQLite library.
 pkg_check_modules(MORIARTY_LIBCURL REQUIRED libcurl)
 
+# The system OpenSSL libcrypto library: the established SHA-1 digest and base64
+# encoding used by the browser interface's WebSocket handshake. No cryptographic
+# primitive is reimplemented in the engine; it is found through pkg-config like
+# the SQLite and libcurl libraries.
+pkg_check_modules(MORIARTY_LIBCRYPTO REQUIRED libcrypto)
+
 # Common infrastructure, shared by the development executable and the tests so
 # verification exercises the production interfaces rather than a copy.
 #
@@ -118,6 +124,8 @@ add_library(moriarty_engine_core
     src/protocol.cpp
     src/protocol_capabilities.cpp
     src/protocol_session.cpp
+    src/web_socket.cpp
+    src/web_session.cpp
     src/native_capabilities.cpp
     src/sse_parser.cpp
     src/http_stream.cpp
@@ -141,6 +149,8 @@ target_include_directories(moriarty_engine_core SYSTEM PUBLIC ${MORIARTY_SQLITE3
 target_include_directories(moriarty_engine_core SYSTEM PUBLIC ${MORIARTY_LIBCURL_INCLUDE_DIRS})
 target_link_libraries(moriarty_engine_core PUBLIC ${MORIARTY_SQLITE3_LIBRARIES})
 target_link_libraries(moriarty_engine_core PUBLIC ${MORIARTY_LIBCURL_LIBRARIES})
+target_include_directories(moriarty_engine_core SYSTEM PUBLIC ${MORIARTY_LIBCRYPTO_INCLUDE_DIRS})
+target_link_libraries(moriarty_engine_core PUBLIC ${MORIARTY_LIBCRYPTO_LIBRARIES})
 
 add_executable(moriarty-engine
     src/main.cpp
@@ -569,4 +579,33 @@ set(THREADED_REGISTRY_CHECKS
 foreach(check IN LISTS THREADED_REGISTRY_CHECKS)
     add_test(NAME threaded_registry_${check}
              COMMAND engine_threaded_registry_test ${check})
+endforeach()
+
+# Focused verification of the browser interface hosting (Mission 11.2). Each check gets
+# its own real exit code. Real TCP sockets over loopback on isolated operating-system-
+# assigned ports are used throughout: the same listening endpoint serves HTTP static
+# delivery from an isolated temporary web root created by the test itself, the existing
+# native protocol framing, and WebSocket as another transport for the universal
+# capability protocol. No production network service, database or credential is touched.
+add_executable(engine_web_test tests/web_test.cpp)
+target_link_libraries(engine_web_test PRIVATE moriarty_engine_core)
+
+set(WEB_CHECKS
+    web-http-static-index
+    web-http-static-asset
+    web-http-unknown-path
+    web-http-traversal-rejected
+    web-http-keep-alive
+    web-native-protocol-interop
+    web-ws-handshake-rfc6455
+    web-ws-origin-rejected
+    web-ws-host-rejected
+    web-ws-discovery-and-invocation
+    web-ws-fragmented-frames
+    web-ws-close-handshake
+    web-graceful-shutdown
+)
+
+foreach(check IN LISTS WEB_CHECKS)
+    add_test(NAME ${check} COMMAND engine_web_test ${check})
 endforeach()

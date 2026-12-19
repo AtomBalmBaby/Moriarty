@@ -28,3 +28,6 @@ engine/CMakeFiles/
 engine/*.o
 engine/testing/
 engine/CTestTestfile.cmake
+
+# Runtime session/database data created by engine runs; never committed.
+moriarty-native-databases/

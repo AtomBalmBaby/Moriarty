@@ -65,6 +65,13 @@ struct ProductionEnginePaths
     // from the engine configuration's "database" section.
     std::string storageRoot;
 
+    // The directory the browser interface's static assets are served from.
+    // Empty disables static delivery and is reported per request, never silently
+    // accommodated. Mission 11.2: the same listening endpoint also serves HTTP and
+    // WebSocket browser connections while preserving the existing native protocol.
+    std::string webRoot;
+
+
     // Graceful stop after this many milliseconds. Zero runs until signalled.
     long long durationMs = 0;
 

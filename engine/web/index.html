@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Moriarty native engine</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <header id="topbar">
+        <span id="brand">Moriarty native engine</span>
+        <span id="connection-status" class="status">connecting…</span>
+        <span id="notice" class="notice"></span>
+    </header>
+
+    <main id="canvas">
+        <section class="panel" id="panel-providers" data-panel="providers">
+            <h2 class="panel-title">Provider &amp; model</h2>
+            <div class="panel-body" id="providers-body"></div>
+        </section>
+
+        <section class="panel" id="panel-sessions" data-panel="sessions">
+            <h2 class="panel-title">Sessions</h2>
+            <div class="panel-body" id="sessions-body"></div>
+        </section>
+
+        <section class="panel" id="panel-conversation" data-panel="conversation">
+            <h2 class="panel-title">Conversation</h2>
+            <div class="panel-body" id="conversation-body"></div>
+        </section>
+
+        <section class="panel" id="panel-composer" data-panel="composer">
+            <h2 class="panel-title">Mission &amp; composer</h2>
+            <div class="panel-body" id="composer-body"></div>
+        </section>
+
+        <section class="panel" id="panel-agent" data-panel="agent">
+            <h2 class="panel-title">Agent controls</h2>
+            <div class="panel-body" id="agent-body"></div>
+        </section>
+
+        <section class="panel" id="panel-status" data-panel="status">
+            <h2 class="panel-title">Live status</h2>
+            <div class="panel-body" id="status-body"></div>
+        </section>
+
+        <section class="panel" id="panel-diagnostics" data-panel="diagnostics">
+            <h2 class="panel-title">Engine diagnostics</h2>
+            <div class="panel-body" id="diagnostics-body"></div>
+        </section>
+
+        <section class="panel" id="panel-context" data-panel="context">
+            <h2 class="panel-title">Context</h2>
+            <div class="panel-body" id="context-body"></div>
+        </section>
+
+        <section class="panel" id="panel-todo" data-panel="todo">
+            <h2 class="panel-title">TODO</h2>
+            <div class="panel-body" id="todo-body"></div>
+        </section>
+    </main>
+
+    <script src="js/vendor/interact.min.js"></script>
+    <script type="module" src="js/app.js"></script>
+</body>
+</html>

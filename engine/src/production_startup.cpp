@@ -36,6 +36,7 @@
 #include "moriarty/engine/state_machine_list.h"
 #include "moriarty/engine/threaded_registry.h"
 #include "moriarty/engine/tcp_transport.h"
+#include "moriarty/engine/web_session.h"
 namespace moriarty::engine
 {
 
@@ -56,19 +57,25 @@ constexpr std::chrono::milliseconds operationalPassCadence{ 20 };
 // Bounded settlement window for a graceful stop.
 constexpr std::size_t productionStopPassLimit = 600;
 
-// The connection factory that admits a protocol session over the existing byte
-// transport. The listener still owns binding, acceptance, identity and resource
-// policy, so this is not a second scheduler and not a redesign of the
-// functioning infrastructure.
-transport::ConnectionFactory productionSessionFactory(const std::shared_ptr<protocol::ProtocolContext>& context)
+// The connection factory that admits a browser interface session over the existing
+// byte transport. The listener still owns binding, acceptance, identity and resource
+// policy, so this is not a second scheduler and not a redesign of the functioning
+// infrastructure. Mission 11.2: the same endpoint serves both the existing native
+// protocol and the browser interface; one admitted connection identifies the
+// incoming protocol from its first bytes and serves it accordingly.
+transport::ConnectionFactory productionSessionFactory(const std::shared_ptr<protocol::ProtocolContext>& context,
+                                                      const std::string& webRoot)
 {
-    return [context](transport::ConnectionId id, transport::Socket socket, transport::Endpoint local,
-                      transport::Endpoint remote,
-                      const std::shared_ptr<transport::ConnectionDirectory>& connections,
-                      const transport::TcpTransportSettings& settings) -> std::shared_ptr<transport::TcpConnection>
+    return [context, webRoot](transport::ConnectionId id, transport::Socket socket, transport::Endpoint local,
+                              transport::Endpoint remote,
+                              const std::shared_ptr<transport::ConnectionDirectory>& connections,
+                              const transport::TcpTransportSettings& settings) -> std::shared_ptr<transport::TcpConnection>
     {
-        return std::make_shared<protocol::ProtocolSession>(id, std::move(socket), local, remote,
-                                                            connections, settings, context);
+        web::WebSessionSettings webSettings;
+        webSettings.webRoot = webRoot;
+
+        return std::make_shared<web::WebSession>(id, std::move(socket), local, remote,
+                                                connections, settings, context, webSettings);
     };
 }
 
@@ -250,7 +257,7 @@ int runProductionEngine(const ProductionEnginePaths& paths)
 
     // --- Listening endpoint and protocol sessions ---------------------------
     auto listener = machines.create<transport::TcpListener>(transportSettings, machines, directory,
-                                                            readiness, productionSessionFactory(context));
+                                                            readiness, productionSessionFactory(context, paths.webRoot));
 
     moriarty::engine::EngineIdentity identity;
     identity.id = "moriarty-native-engine";

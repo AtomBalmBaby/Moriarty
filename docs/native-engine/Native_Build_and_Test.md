@@ -22,7 +22,12 @@ boundary.
 
 - CMake 3.16 or newer.
 - A C++20 compiler (GCC or Clang).
-- One external dependency: the system SQLite C library, found through
+- External dependencies found through pkg-config: the system SQLite C library (Assignment 4),
+  the system libcurl library (the mature, lightweight HTTP client for inference provider
+  communication), and the system OpenSSL libcrypto library (the established SHA-1 digest and
+  base64 encoding used by the browser interface's WebSocket handshake). No vendored database
+  code and no reimplemented cryptographic primitive. The only vendored third-party source
+  compiled into the subproject remains the Simpleson parser, which adds nothing to install.
   pkg-config (Assignment 4). No vendored database code. The only third-party
   source compiled into the subproject remains the Simpleson parser, which adds
   nothing to install.
@@ -39,11 +44,16 @@ cmake --build engine/build
 
 ## Production engine startup
 
-The engine's normal operational startup is `--engine`. It is distinct from every synthetic
-demonstration mode: it initializes the configuration loader, the database subsystem, the change
-notification subsystem, the listening TCP endpoint, the universal communication protocol
-sessions and the native filesystem capabilities through their own state machines, and
-publishes live engine diagnostics to subscribed participants over the protocol.
+The engine's normal operational startup is the default invocation (no arguments), and
+`--engine` requests it explicitly as well. It is distinct from every synthetic demonstration
+mode: it initializes the configuration loader, the database subsystem, the change notification
+subsystem, the listening TCP endpoint, the universal communication protocol sessions, the
+native filesystem capabilities, the native inference capability, the context manager, the native
+session capability and the diagnostics publisher through their own state machines, and publishes
+live engine diagnostics to subscribed participants over the protocol. The same listening
+endpoint serves both the existing native protocol and the browser interface (Mission 11.2):
+HTTP static assets from the engine's own web root, and WebSocket as another transport for the
+universal capability protocol. `--help` prints the command-line usage.
 
 ```text
 engine/build/moriarty-engine --engine
@@ -65,6 +75,13 @@ engine/build/moriarty-engine --engine --engine-config=<file> --providers-config=
   operating.
 - `--demo-duration-ms=` stops gracefully after that many milliseconds; `SIGINT` and `SIGTERM`
   also request graceful shutdown through the machines' own states.
+- `--help` prints the command-line usage.
+- `--web-root=DIR` names the directory the browser interface's static assets are served from.
+  When empty it is derived from the executable's location (the subproject's `web` directory);
+  absence is reported per request, never invented.
+- The browser interface binds to loopback by default and validates browser origins and hosts at
+  the handshake; unrestricted remote browser access is never enabled before suitable
+  authentication and transport security are available.
 
 The engine requires no inference provider and remains operational with no connected extension
 and no diagnostic consumer. Disconnecting a participant does not terminate the engine. It exits
@@ -247,7 +264,9 @@ shutdown through its own states.
 ctest --test-dir engine/build --output-on-failure
 ```
 
-One hundred and fifty-five CTest entries are registered:
+Two hundred and twenty-two CTest entries are registered: the two hundred and nine
+pre-existing entries described in detail below (which have grown across assignments), plus the
+thirteen Mission 11.2 `engine_web_test` browser interface checks.
 
 - the twelve Assignment 8 `engine_native_capabilities_test` checks, each with its own named
   entry and its own real exit code, covering real write and read with exact Unicode
@@ -349,9 +368,15 @@ ports. The separate-process check starts a genuinely new process over real TCP a
 never binds an interface other than loopback. No check contacts an inference endpoint,
 modifies a firewall or alters production network configuration.
 
-The complete native suite is one hundred and fifty-five entries: the one hundred and forty-three
-through Assignment 7 plus the twelve Assignment 8 native capability checks. The pre-existing
-entries are unchanged in count and coverage.
+The complete native suite is two hundred and twenty-two entries: the two hundred and nine
+pre-existing entries plus the thirteen Mission 11.2 browser interface checks
+(`web-http-static-index`, `web-http-static-asset`, `web-http-unknown-path`,
+`web-http-traversal-rejected`, `web-http-keep-alive`, `web-native-protocol-interop`,
+`web-ws-handshake-rfc6455`, `web-ws-origin-rejected`, `web-ws-host-rejected`,
+`web-ws-discovery-and-invocation`, `web-ws-fragmented-frames`, `web-ws-close-handshake`,
+`web-graceful-shutdown`), each with its own real exit code over real TCP sockets on isolated
+operating-system-assigned loopback ports. The pre-existing entries are unchanged in count and
+coverage.
 
 ## Warning configuration
 

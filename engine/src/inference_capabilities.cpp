@@ -1445,6 +1445,14 @@ const protocol::CapabilityDeclaration& NativeInferenceCapability::declaration() 
                           false, false)
             },
             false));
+        declaration.operations.push_back(operation(
+            "providers",
+            "Enumerate the provider entries the loaded provider configuration defines, with human-readable "
+            "labels, roles, endpoint fields and whether the native engine can communicate with each entry. "
+            "Absence of a loaded configuration is reported explicitly; nothing is invented.",
+            "inference_providers",
+            {}, false));
+
 
         return declaration;
     }();
@@ -1747,6 +1755,78 @@ protocol::InvocationOutcome NativeInferenceCapability::invoke(const protocol::In
         protocol::InvocationOutcome outcome;
 
         outcome.deferred = true;
+
+        return outcome;
+    }
+
+    if (suffix == "providers")
+    {
+        // Enumeration of the published provider configuration. This is bounded
+        // local interpretation: it contacts no endpoint, resolves no credential and
+        // invents nothing. Absence of a loaded configuration is reported explicitly.
+        protocol::Value result = protocol::Value::object();
+
+        const std::shared_ptr<const provider::ProviderConfiguration> configuration =
+            configurationStore_ ? configurationStore_->tryAcquireProviders() : nullptr;
+
+        result.setMember("configurationPublished", protocol::Value::boolean(configuration != nullptr));
+
+        std::vector<protocol::Value> entries;
+
+        if (configuration != nullptr)
+        {
+            for (std::size_t index = 0; index < configuration->size(); ++index)
+            {
+                const provider::ProviderEntry& entry = configuration->at(index);
+
+                protocol::Value entryValue = protocol::Value::object();
+
+                entryValue.setMember("id", protocol::Value::text(entry.id));
+                entryValue.setMember("label", protocol::Value::text(entry.label));
+                entryValue.setMember("provider", protocol::Value::text(entry.provider));
+                entryValue.setMember("role", protocol::Value::text(provider::describeRole(entry.role)));
+                entryValue.setMember("roleText", protocol::Value::text(entry.roleText));
+                entryValue.setMember("kind", protocol::Value::text(provider::describeProviderKind(entry.kind)));
+                entryValue.setMember("modelName", protocol::Value::text(entry.modelName));
+                entryValue.setMember("nativeCommunicationSupported",
+                                    protocol::Value::boolean(entry.nativeCommunicationSupported));
+                entryValue.setMember("hasCredentialReference",
+                                    protocol::Value::boolean(entry.hasCredentialReference));
+
+                if (entry.apiHostname.has_value())
+                    entryValue.setMember("apiHostname", protocol::Value::text(*entry.apiHostname));
+
+                if (entry.apiPort.has_value())
+                    entryValue.setMember("apiPort", protocol::Value::integer(*entry.apiPort));
+
+                if (entry.apiProtocol.has_value())
+                    entryValue.setMember("apiProtocol", protocol::Value::text(*entry.apiProtocol));
+
+                if (entry.apiPath.has_value())
+                    entryValue.setMember("apiPath", protocol::Value::text(*entry.apiPath));
+
+                std::vector<protocol::Value> features;
+
+                for (const std::string& feature : entry.features)
+                    features.push_back(protocol::Value::text(feature));
+
+                entryValue.setMember("features", protocol::Value::array(features));
+
+                entries.push_back(std::move(entryValue));
+            }
+        }
+
+        result.setMember("providers", protocol::Value::array(entries));
+
+        if (configuration == nullptr)
+            result.setMember("message", protocol::Value::text(
+                "no provider configuration is loaded; no provider is available"));
+
+        protocol::InvocationOutcome outcome;
+
+        outcome.succeeded = true;
+        outcome.result = std::move(result);
+        outcome.resultType = "inference_providers";
 
         return outcome;
     }

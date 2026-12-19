@@ -272,7 +272,11 @@ struct StreamState
     std::size_t chunks = 0;
 };
 
-class ProtocolSession final : public transport::TcpConnection,
+// Mission 11.2: this session is extensible so the browser interface can serve the
+// same logical protocol over WebSocket on the same listening endpoint. The message
+// handling, bounded queues, correlation, streams, deferred settlement and lifecycle
+// are inherited unchanged; only the byte-transport layer differs.
+class ProtocolSession : public transport::TcpConnection,
                              public std::enable_shared_from_this<ProtocolSession>,
                              public InvocationEmitter
 {
@@ -396,9 +400,18 @@ public:
 protected:
     void execute() override;
 
-private:
+// Mission 11.2 seam: the transport-adjacent members and bounded-work helpers are
+// protected so a WebSocket connection state machine can reuse the identical
+// logical inbound path, outbound queue, dispatch batch and settlement. Nothing
+// here changes the session's own behaviour.
+protected:
     void announceSelf();
     void pumpInbound();
+
+    // Decode the complete frames already buffered in the decoder and queue their
+    // validated messages, so a WebSocket transport feeds decoded payload bytes
+    // through exactly the same inbound path.
+    void decodeInboundFrames();
     void dispatchBoundedBatch();
     void flushOutbound();
     void settleResources(const std::string& reason);

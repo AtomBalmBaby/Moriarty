@@ -1,0 +1,444 @@
+/*
+ * style.css — the Moriarty native engine browser interface.
+ *
+ * Original, functional styling: readability and usability over decoration.
+ * Panels are positioned by the canvas manager (interact.js) and their layout
+ * is persisted in browser local storage. No framework, no compilation step.
+ */
+
+:root
+{
+    --bg: #14161a;
+    --panel: #1d2127;
+    --panel-border: #2c333d;
+    --text: #d7dde4;
+    --text-dim: #8a93a0;
+    --accent: #4f8eda;
+    --reasoning: #9a7fd0;
+    --response: #d7dde4;
+    --tool-call: #d9a441;
+    --tool-result: #6fbf8f;
+    --error: #e06767;
+    --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+}
+
+*
+{
+    box-sizing: border-box;
+}
+
+body
+{
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 system-ui, "Segoe UI", Roboto, sans-serif;
+}
+
+#topbar
+{
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--panel-border);
+    background: var(--panel);
+    position: sticky;
+    top: 0;
+    z-index: 50;
+}
+
+#brand
+{
+    font-weight: 600;
+    font-size: 15px;
+}
+
+.status
+{
+    color: var(--text-dim);
+    font-size: 13px;
+}
+
+.status.connected
+{
+    color: var(--tool-result);
+}
+
+.status.disconnected,
+.status.error
+{
+    color: var(--error);
+}
+
+.notice
+{
+    color: var(--tool-call);
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 60vw;
+}
+
+#canvas
+{
+    position: relative;
+    min-height: calc(100vh - 44px);
+    padding: 12px;
+}
+
+.panel
+{
+    position: absolute;
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-width: 260px;
+    min-height: 120px;
+}
+
+.panel-title
+{
+    margin: 0;
+    padding: 8px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    background: #232830;
+    border-bottom: 1px solid var(--panel-border);
+    cursor: grab;
+    user-select: none;
+    flex: 0 0 auto;
+}
+
+.panel-title:active
+{
+    cursor: grabbing;
+}
+
+.panel-body
+{
+    padding: 10px 12px;
+    overflow: auto;
+    flex: 1 1 auto;
+}
+
+.resize-handle
+{
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 14px;
+    height: 14px;
+    cursor: nwse-resize;
+    background:
+        linear-gradient(135deg, transparent 50%, var(--panel-border) 50%);
+}
+
+/* --- Forms and controls --------------------------------------------------- */
+
+label
+{
+    display: block;
+    margin: 8px 0 4px;
+    color: var(--text-dim);
+    font-size: 12px;
+}
+
+select,
+input[type="text"],
+textarea
+{
+    width: 100%;
+    background: #12151a;
+    color: var(--text);
+    border: 1px solid var(--panel-border);
+    border-radius: 4px;
+    padding: 6px 8px;
+    font: inherit;
+}
+
+textarea
+{
+    min-height: 90px;
+    resize: vertical;
+    font-family: var(--mono);
+    font-size: 13px;
+}
+
+button
+{
+    background: #2a313b;
+    color: var(--text);
+    border: 1px solid var(--panel-border);
+    border-radius: 4px;
+    padding: 6px 12px;
+    font: inherit;
+    cursor: pointer;
+    margin: 6px 6px 0 0;
+}
+
+button:hover
+{
+    background: #343d49;
+}
+
+button:disabled
+{
+    opacity: 0.5;
+    cursor: default;
+}
+
+button.primary
+{
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+}
+
+.row
+{
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.hint
+{
+    color: var(--text-dim);
+    font-size: 12px;
+    margin-top: 6px;
+}
+
+.error-text
+{
+    color: var(--error);
+    font-size: 12px;
+    margin-top: 6px;
+    white-space: pre-wrap;
+}
+
+/* --- Conversation --------------------------------------------------------- */
+
+.message
+{
+    margin: 0 0 10px;
+    padding: 8px 10px;
+    border-radius: 5px;
+    border-left: 3px solid var(--panel-border);
+    background: #171b21;
+}
+
+.message .message-head
+{
+    font-size: 11px;
+    color: var(--text-dim);
+    margin-bottom: 4px;
+    font-family: var(--mono);
+}
+
+.message .message-body
+{
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 13px;
+}
+
+.message.kind-user_message
+{
+    border-left-color: var(--accent);
+}
+
+.message.kind-mission_instruction
+{
+    border-left-color: var(--accent);
+}
+
+.message.kind-assistant_response
+{
+    border-left-color: var(--response);
+}
+
+.message.kind-thinking
+{
+    border-left-color: var(--reasoning);
+}
+
+.message.kind-thinking .message-body
+{
+    color: var(--reasoning);
+}
+
+.message.kind-tool_invocation
+{
+    border-left-color: var(--tool-call);
+}
+
+.message.kind-tool_invocation .message-head
+{
+    color: var(--tool-call);
+}
+
+.message.kind-tool_result
+{
+    border-left-color: var(--tool-result);
+}
+
+.message.kind-tool_result .message-head
+{
+    color: var(--tool-result);
+}
+
+.message.kind-error
+{
+    border-left-color: var(--error);
+}
+
+.message.kind-error .message-body,
+.message.kind-error .message-head
+{
+    color: var(--error);
+}
+
+.message.now
+{
+    background: #1a1f26;
+    border-left-style: dashed;
+}
+
+.now-label
+{
+    font-size: 11px;
+    color: var(--tool-call);
+    font-family: var(--mono);
+}
+
+/* --- Lists and tables ------------------------------------------------------ */
+
+.list-item
+{
+    padding: 6px 8px;
+    border: 1px solid var(--panel-border);
+    border-radius: 4px;
+    margin-bottom: 6px;
+    cursor: pointer;
+    font-size: 13px;
+}
+
+.list-item:hover
+{
+    background: #232830;
+}
+
+.list-item.selected
+{
+    border-color: var(--accent);
+    background: #1c2430;
+}
+
+.list-item .item-title
+{
+    font-weight: 600;
+}
+
+.list-item .item-meta
+{
+    color: var(--text-dim);
+    font-size: 11px;
+    font-family: var(--mono);
+}
+
+table
+{
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+th,
+td
+{
+    text-align: left;
+    padding: 4px 6px;
+    border-bottom: 1px solid var(--panel-border);
+    font-family: var(--mono);
+}
+
+th
+{
+    color: var(--text-dim);
+    font-weight: 600;
+}
+
+.metric
+{
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 3px 0;
+    font-size: 13px;
+    border-bottom: 1px solid var(--panel-border);
+}
+
+.metric .metric-name
+{
+    color: var(--text-dim);
+}
+
+.metric .metric-value
+{
+    font-family: var(--mono);
+}
+
+.badge
+{
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-size: 11px;
+    font-family: var(--mono);
+}
+
+.badge.paused
+{
+    background: var(--tool-call);
+    color: #14161a;
+}
+
+.badge.stopped
+{
+    background: var(--error);
+    color: #fff;
+}
+
+.badge.active
+{
+    background: var(--tool-result);
+    color: #14161a;
+}
+
+.todo-item
+{
+    padding: 6px 8px;
+    border: 1px solid var(--panel-border);
+    border-radius: 4px;
+    margin-bottom: 6px;
+    font-size: 13px;
+}
+
+.todo-item .todo-status
+{
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-dim);
+}
+
+.todo-item.done .todo-title
+{
+    text-decoration: line-through;
+    color: var(--text-dim);
+}

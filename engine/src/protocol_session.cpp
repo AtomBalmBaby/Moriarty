@@ -852,6 +852,11 @@ void ProtocolSession::pumpInbound()
         return;
     }
 
+    decodeInboundFrames();
+}
+
+void ProtocolSession::decodeInboundFrames()
+{
     Frame frame;
     ProtocolError error;
 

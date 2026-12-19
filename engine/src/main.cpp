@@ -22,8 +22,17 @@
  * --engine-config=FILE / --providers-config=FILE name the configuration files
  * the production startup reads through the existing configuration loader.
 
- * Default (no arguments): the Assignment 2 synthetic demonstration of the
+ * Default (no arguments): the production engine startup (Mission 11.2, §9). Normal
+ * invocation launches the production engine on its documented default endpoint;
+ * the listening port serves the existing native protocol and the browser interface
+ * (HTTP static assets and WebSocket) on the same socket. Every synthetic
+ * demonstration remains available through its explicit development flag.
  *
+ * --help: print the command-line usage.
+ *
+ * --web-root=DIR: the directory the browser interface's static assets are served
+ * from. Empty derives it from the executable's location (the subproject's web
+ * directory); absence is reported per request, never invented.
  * --diagnostics-demo: the sustained Assignment 3 demonstration. It registers
  * the diagnostic state machine, a persistent subsystem and a demo supervisor
  * that admits temporary worker batches on its own interval, and emits framed
@@ -95,6 +104,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -149,6 +159,67 @@ std::string labelFor(const std::unordered_map<InstanceId, std::string>& labels, 
 {
     const auto found = labels.find(id);
     return found == labels.end() ? std::string("worker") : found->second;
+}
+
+// Print the command-line usage.
+void printHelp()
+{
+    std::cout << "moriarty-engine — the Moriarty native engine development executable.\n\n";
+    std::cout << "Normal invocation (no arguments) launches the production engine:\n";
+    std::cout << "  the listening endpoint serves the existing native protocol and the\n";
+    std::cout << "  browser interface (HTTP static assets and WebSocket) on the same port.\n\n";
+    std::cout << "Production options:\n";
+    std::cout << "  --engine                        run the production engine explicitly.\n";
+    std::cout << "  --engine-port=N                 listening port; default 1701 on loopback; 0 = ephemeral.\n";
+    std::cout << "  --engine-storage-root=DIR       isolated storage root for databases and capabilities.\n";
+    std::cout << "  --engine-config=FILE            engine configuration file.\n";
+    std::cout << "  --providers-config=FILE         existing Moriarty provider configuration file.\n";
+    std::cout << "  --web-root=DIR                  browser interface static asset directory.\n";
+    std::cout << "  --demo-duration-ms=N           graceful stop after N milliseconds.\n";
+    std::cout << "  --help                         print this help.\n\n";
+    std::cout << "Development demonstrations (explicit flags only):\n";
+    std::cout << "  --diagnostics-demo              sustained diagnostics demonstration.\n";
+    std::cout << "  --configuration-demo            configuration demonstration.\n";
+    std::cout << "  --database-demo                 database demonstration.\n";
+    std::cout << "  --notification-demo             change notification demonstration.\n";
+    std::cout << "  --transport-demo                TCP transport demonstration.\n";
+    std::cout << "  --transport-peer=host:port      separate-process TCP peer mode.\n";
+    std::cout << "  --transport-port=N              isolated transport demonstration port.\n";
+    std::cout << "  --protocol-demo                 universal protocol demonstration.\n";
+    std::cout << "  --protocol-port=N               protocol demonstration port.\n";
+    std::cout << "  --synthetic-demo               the Assignment 2 synthetic demonstration.\n";
+    std::cout << "  --capability-demo               native capability demonstration.\n";
+    std::cout << "  --capability-port=N             capability demonstration port.\n";
+    std::cout << "  --capability-storage-root=DIR   isolated capability storage root.\n\n";
+    std::cout << "Stop the engine with SIGINT or SIGTERM, or the duration limit.\n";
+}
+
+// Derive the browser interface web root from the executable's location. The
+// development binary lives in engine/build/; the web assets live in engine/web/.
+// The first existing index.html wins; absence is reported per request, never
+// invented.
+std::string deriveWebRoot(const std::string& executablePath)
+{
+    namespace fs = std::filesystem;
+
+    std::error_code code;
+    fs::path executable = fs::weakly_canonical(fs::path(executablePath), code);
+
+    if (code)
+        executable = fs::path(executablePath);
+
+    const fs::path directory = executable.parent_path();
+
+    const std::vector<fs::path> candidates = { directory / "web", directory.parent_path() / "web" };
+
+    for (const fs::path& candidate : candidates)
+    {
+        std::error_code probeCode;
+        if (fs::is_regular_file(candidate / "index.html", probeCode) && !probeCode)
+            return candidate.string();
+    }
+
+    return (directory / "web").string();
 }
 
 void printHeader()
@@ -481,6 +552,9 @@ int main(int argc, char** argv)
     bool transportDemo = false;
     bool protocolDemo = false;
     bool capabilityDemo = false;
+    bool syntheticDemo = false;
+    bool helpMode = false;
+    std::string webRoot;
     std::int32_t enginePort = 1701;
     std::int32_t capabilityPort = 0;
     std::string capabilityStorageRoot;
@@ -514,6 +588,10 @@ int main(int argc, char** argv)
             protocolDemo = true;
         else if (argument == "--capability-demo")
             capabilityDemo = true;
+        else if (argument == "--synthetic-demo")
+            syntheticDemo = true;
+        else if (argument == "--help")
+            helpMode = true;
         else if (argument.starts_with("--engine-port="))
             enginePort = static_cast<std::int32_t>(std::strtol(argument.c_str() + 14, nullptr, 10));
         else if (argument.starts_with("--engine-storage-root="))
@@ -530,6 +608,8 @@ int main(int argc, char** argv)
             transportPort = static_cast<std::int32_t>(std::strtol(argument.c_str() + 17, nullptr, 10));
         else if (argument.starts_with("--demo-duration-ms="))
             durationMs = std::strtoll(argument.c_str() + 19, nullptr, 10);
+        else if (argument.starts_with("--web-root="))
+            webRoot = argument.substr(11);
         else if (argument.starts_with("--engine-config="))
         {
             paths.engineConfiguration = argument.substr(16);
@@ -544,6 +624,12 @@ int main(int argc, char** argv)
         }
     }
 
+    if (helpMode)
+    {
+        printHelp();
+        return 0;
+    }
+
     if (engineMode)
     {
         moriarty::engine::ProductionEnginePaths productionPaths;
@@ -552,6 +638,7 @@ int main(int argc, char** argv)
         productionPaths.providerConfiguration = paths.providerConfiguration;
         productionPaths.storageRoot = engineStorageRoot;
         productionPaths.durationMs = durationMs;
+    productionPaths.webRoot = webRoot.empty() ? deriveWebRoot(argv[0]) : webRoot;
         return moriarty::engine::runProductionEngine(productionPaths);
     }
 
@@ -595,5 +682,20 @@ int main(int argc, char** argv)
         return moriarty::engine::runTransportDemonstration(transportPaths);
     }
 
-    return runSyntheticDemonstration();
+    if (syntheticDemo)
+        return runSyntheticDemonstration();
+
+    // Mission 11.2, §9: normal invocation launches the production engine. The
+    // listening endpoint serves the existing native protocol and the browser
+    // interface on the same port. Every synthetic demonstration remains available
+    // through its explicit development flag.
+    moriarty::engine::ProductionEnginePaths defaultPaths;
+    defaultPaths.port = enginePort;
+    defaultPaths.engineConfiguration = paths.engineConfiguration;
+    defaultPaths.providerConfiguration = paths.providerConfiguration;
+    defaultPaths.storageRoot = engineStorageRoot;
+    defaultPaths.durationMs = durationMs;
+    defaultPaths.webRoot = webRoot.empty() ? deriveWebRoot(argv[0]) : webRoot;
+
+    return moriarty::engine::runProductionEngine(defaultPaths);
 }
