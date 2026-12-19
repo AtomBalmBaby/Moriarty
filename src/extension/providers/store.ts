@@ -87,6 +87,30 @@ export class ProviderStore
   }
 
   /**
+   * The file path when this store is file-backed; undefined otherwise. Used
+   * only for handing the existing provider configuration to a managed native
+   * engine; the store remains the authority.
+   */
+  public fileBackedPath(): string | undefined
+  {
+    return this._location === "file" ? this._fileUri().fsPath : undefined
+  }
+
+  /**
+   * A synchronous snapshot of the current provider list from global state,
+   * with deleted providers filtered. Used only for handing the configuration
+   * to a managed native engine; the store remains the sole authority.
+   */
+  public getProvidersSnapshot(): Providers
+  {
+    const raw = this._context.globalState.get<Providers>(INFERENCE_PROVIDERS_STORAGE_KEY)
+    const providers = raw && typeof raw === "object" ? raw : {}
+    return Object.fromEntries(
+      Object.entries(providers).filter(([, provider]) => !this.isDeleted(provider))
+    )
+  }
+
+  /**
    * A file-backed store that is empty may be a fresh switch from global
    * state; carry the old list over rather than starting from nothing.
    */

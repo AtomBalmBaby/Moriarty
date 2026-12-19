@@ -191,20 +191,23 @@ bool InferenceCapabilitySettings::validate(std::string& message) const
 // ---------------------------------------------------------------------------
 
 InferenceRequestExecution::InferenceRequestExecution(const StateMachineList& machines,
-                                                     InferenceCapabilitySettings settings,
-                                                     NativeInferenceCapability* owner,
-                                                     inference::InferenceProviderRegistry& providers,
-                                                     protocol::CapabilityRegistry* capabilityRegistry,
-                                                     configuration::ConfigurationStore* configurationStore,
-                                                     std::string providerSelection,
-                                                     std::string prompt,
-                                                     std::string systemPrompt,
-                                                     std::string modelOverride,
-                                                     inference::SamplingParameters sampling,
-                                                     bool includeTools,
-                                                     std::optional<std::int64_t> contextLimitTokens,
-                                                     std::string correlationId,
-                                                     protocol::InvocationEmitter* emitter)
+                                                    InferenceCapabilitySettings settings,
+                                                    NativeInferenceCapability* owner,
+                                                    inference::InferenceProviderRegistry& providers,
+                                                    protocol::CapabilityRegistry* capabilityRegistry,
+                                                    configuration::ConfigurationStore* configurationStore,
+                                                    std::string providerSelection,
+                                                    std::string prompt,
+                                                    std::string systemPrompt,
+                                                    std::string modelOverride,
+                                                    inference::SamplingParameters sampling,
+                                                    bool includeTools,
+                                                    std::optional<std::int64_t> contextLimitTokens,
+                                                    std::string correlationId,
+                                                    protocol::InvocationEmitter* emitter,
+                                                    std::string sessionId,
+                                                                                                         std::shared_ptr<session::SessionStore> sessionStore,
+                                                    session::NowTracker* nowTracker)
     : machines_(machines),
       settings_(std::move(settings)),
       owner_(owner),
@@ -220,7 +223,10 @@ InferenceRequestExecution::InferenceRequestExecution(const StateMachineList& mac
       contextLimitTokens_(contextLimitTokens),
       correlationId_(std::move(correlationId)),
       emitter_(emitter),
-      startedAt_(std::chrono::steady_clock::now())
+      startedAt_(std::chrono::steady_clock::now()),
+      sessionId_(std::move(sessionId)),
+      sessionStore_(sessionStore),
+      nowTracker_(nowTracker)
 {
     lastProgressAt_ = startedAt_;
 
@@ -258,6 +264,9 @@ std::string InferenceRequestExecution::describeState(StateValue value) const
 
         case execution::SETTLE:
             return "inference:SETTLE";
+
+        case execution::PERSIST:
+            return "inference:PERSIST";
 
         case moriarty::engine::system::SHUTDOWN:
             return "system:SHUTDOWN";
@@ -307,6 +316,26 @@ std::size_t InferenceRequestExecution::bytesReceived() const
 bool InferenceRequestExecution::settled() const
 {
     return settled_;
+}
+
+bool InferenceRequestExecution::persistenceConfirmed() const
+{
+    return persistenceConfirmed_;
+}
+
+const std::string& InferenceRequestExecution::persistenceMessage() const
+{
+    return persistenceMessage_;
+}
+
+std::size_t InferenceRequestExecution::committedComponentCount() const
+{
+    return committedComponentCount_;
+}
+
+std::size_t InferenceRequestExecution::duplicateComponentCount() const
+{
+    return duplicateComponentCount_;
 }
 
 protocol::InvocationOutcome InferenceRequestExecution::outcome() const
@@ -440,6 +469,11 @@ void InferenceRequestExecution::submit()
     streamId_ = "inference-" + correlationId_;
     streamOpen_ = true;
 
+    // NOW begins: the request is being assembled, and its evolving information
+    // is observable while it runs. Live consumers do not govern production.
+
+    if (nowTracker_ != nullptr && !sessionId_.empty())
+        nowTracker_->beginRequest(sessionId_, requestId(), providerLabel_, sessionConfig_.model);
     if (emitter_ != nullptr)
     {
         protocol::Value begin = protocol::Value::object();
@@ -544,8 +578,45 @@ void InferenceRequestExecution::stream()
         }
 
         emitEvent(event);
-    }
 
+        // NOW: the evolving information is published for interested consumers
+        // as it is produced. Coherent completion belongs to WAS, committed
+        // exactly once by this producer when the outcome resolves.
+        if (nowTracker_ != nullptr && !sessionId_.empty())
+        {
+            switch (event.kind)
+            {
+                case inference::InferenceEventKind::Thinking:
+                    nowTracker_->observeThinking(sessionId_, requestId(), event.text);
+                    break;
+
+                case inference::InferenceEventKind::Content:
+                    nowTracker_->observeContent(sessionId_, requestId(), event.text);
+                    break;
+
+                case inference::InferenceEventKind::PrefillProgress:
+                    nowTracker_->observePrefill(sessionId_, requestId(), event.progress);
+                    break;
+
+                case inference::InferenceEventKind::ToolCallStarted:
+                    nowTracker_->toolStarted(sessionId_, requestId(), event.toolCall.index,
+                                            event.toolCall.callId, event.toolCall.functionName);
+                    break;
+
+                case inference::InferenceEventKind::ToolCallArguments:
+                    nowTracker_->toolArguments(sessionId_, requestId(), event.toolCall.index,
+                                            event.text);
+                    break;
+
+                case inference::InferenceEventKind::ToolCallSettled:
+                    nowTracker_->toolSettled(sessionId_, requestId(), event.toolCall);
+                    break;
+
+                default:
+                    break;
+            }
+        }
+    }
     if (session_ == nullptr)
         return;
 
@@ -843,7 +914,66 @@ void InferenceRequestExecution::settle(const protocol::ProtocolError& error)
         emitter_->settle(correlationId_, outcome_);
 
     if (owner_ != nullptr)
-        owner_->recordExecutionSettled();
+        owner_->recordExecutionSettled(sessionId_);
+
+    // The resolved outcome becomes WAS exactly once when this execution
+    // carries a session identity. The commitment is submitted through the
+    // existing scope boundary and observed in the execution's own PERSIST
+    // state; the terminal settlement does not wait for it.
+    if (!sessionId_.empty() && sessionStore_ != nullptr && !persistenceSubmitted_)
+    {
+        persistenceSubmitted_ = true;
+        persistenceOwner_ = "inference-was-" + requestId();
+        persistStartedAt_ = std::chrono::steady_clock::now();
+
+        session::InferenceCompletion completion;
+
+        completion.requestId = requestId();
+        completion.prompt = prompt_;
+        completion.provider = providerLabel_;
+        completion.model = sessionConfig_.model;
+        completion.succeeded = accumulated_.error.isNone();
+        completion.text = accumulated_.text;
+        completion.thinking = accumulated_.thinking;
+        completion.finishReason = accumulated_.finishReason;
+        completion.usage.reported = accumulated_.usage.reported;
+        completion.usage.promptTokens = accumulated_.usage.promptTokens;
+        completion.usage.completionTokens = accumulated_.usage.completionTokens;
+        completion.usage.totalTokens = accumulated_.usage.totalTokens;
+
+        if (!accumulated_.error.isNone())
+        {
+            completion.errorCode = accumulated_.error.code();
+            completion.errorMessage = accumulated_.error.message;
+            completion.errorExecuted = accumulated_.error.executed;
+        }
+
+        for (const inference::CanonicalToolCall& call : accumulated_.toolCalls)
+        {
+            session::ToolCallCommit commit;
+
+            commit.index = call.index;
+            commit.callId = call.callId;
+            commit.functionName = call.functionName;
+            commit.operation = call.operation;
+            commit.operationResolved = call.operationResolved;
+            commit.receiver = call.receiver;
+            commit.arguments = call.arguments.serialize();
+            commit.argumentsParsed = call.argumentsParsed;
+            commit.complete = call.complete;
+            commit.problem = call.problem;
+
+            completion.toolCalls.push_back(std::move(commit));
+        }
+
+        const auto submitted = sessionStore_->commitInferenceCompletion(sessionId_, completion,
+                                                                       persistenceOwner_);
+
+        if (!submitted.submitted())
+            persistenceMessage_ = submitted.failureMessage;
+        else
+            persistenceOutcome_ = submitted.outcome;
+    }
 }
 
 void InferenceRequestExecution::execute()
@@ -887,6 +1017,48 @@ void InferenceRequestExecution::execute()
         case execution::SETTLE:
         {
             settle(accumulated_.error);
+
+            // The WAS commitment of a session-carrying execution is observed
+            // in its own state; settlement does not wait for it.
+            if (persistenceSubmitted_ && !persistenceConfirmed_ && persistenceMessage_.empty())
+                state = execution::PERSIST;
+            else
+                state = moriarty::engine::system::FINISHED;
+        }
+
+        break;
+
+        case execution::PERSIST:
+        {
+            // Observe the WAS commitment: own waiting, own bound. The outcome
+            // already settled independently of the live stream and this
+            // commitment; the absence of a commitment is reported, never
+            // fabricated.
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - persistStartedAt_);
+
+            if (elapsed >= settings_.idleTimeout)
+            {
+                persistenceMessage_ = "the WAS commitment did not complete within this "
+                                     "execution's own bound; the settled outcome stands";
+                state = moriarty::engine::system::FINISHED;
+                return;
+            }
+
+            database::CompletedOperation record;
+
+            if (!sessionStore_->scope()->takeCompletedFor(persistenceOwner_, record))
+                return;
+
+            if (record.status == database::OperationStatus::Succeeded &&
+                persistenceOutcome_ != nullptr && persistenceOutcome_->succeeded)
+            {
+                persistenceConfirmed_ = true;
+                committedComponentCount_ = persistenceOutcome_->committedCount;
+                duplicateComponentCount_ = persistenceOutcome_->duplicateCount;
+            }
+            else
+                persistenceMessage_ = record.message;
 
             state = moriarty::engine::system::FINISHED;
         }
@@ -1205,12 +1377,18 @@ NativeInferenceCapability::NativeInferenceCapability(StateMachineList& machines,
                                                      InferenceCapabilitySettings settings,
                                                      inference::InferenceProviderRegistry& providers,
                                                      protocol::CapabilityRegistry* capabilityRegistry,
-                                                     configuration::ConfigurationStore* configurationStore)
+                                                     configuration::ConfigurationStore* configurationStore,
+                                                      session::SessionReadinessStore& sessionStoreReadiness,
+                                                      std::string sessionScopeName,
+                                                      session::NowTracker* nowTracker)
     : machines_(machines),
       settings_(std::move(settings)),
       providers_(providers),
       capabilityRegistry_(capabilityRegistry),
-      configurationStore_(configurationStore)
+      configurationStore_(configurationStore),
+      sessionStoreReadiness_(sessionStoreReadiness),
+      sessionScopeName_(std::move(sessionScopeName)),
+      nowTracker_(nowTracker)
 {
 }
 
@@ -1245,7 +1423,9 @@ const protocol::CapabilityDeclaration& NativeInferenceCapability::declaration() 
                 parameter("includeTools", "boolean", "Include the registered capability catalog as model tools.",
                           false, true, protocol::Value::boolean(true)),
                 parameter("contextTokens", "integer", "The known context limit, for reported utilization.",
-                          false, false)
+                          false, false),
+                parameter("sessionId", "string", "The session whose durable records this request"
+                          "contributes to. Empty means no session commitment.", false, false)
             },
             true));
 
@@ -1306,10 +1486,20 @@ std::size_t NativeInferenceCapability::maximumConcurrentRequests() const
     return settings_.maximumConcurrentRequests;
 }
 
-void NativeInferenceCapability::recordExecutionSettled()
+void NativeInferenceCapability::recordExecutionSettled(const std::string& sessionId)
 {
     if (inFlight_ > 0)
         --inFlight_;
+
+    const auto found = inFlightBySession_.find(sessionId);
+
+    if (found != inFlightBySession_.end() && found->second > 0)
+    {
+        --found->second;
+
+        if (found->second == 0)
+            inFlightBySession_.erase(found);
+    }
 
     ++settledExecutionCount_;
 }
@@ -1318,6 +1508,13 @@ void NativeInferenceCapability::recordDiscoverySettled()
 {
     if (inFlightDiscoveries_ > 0)
         --inFlightDiscoveries_;
+}
+
+bool NativeInferenceCapability::requestBoundarySafe(const std::string& sessionId) const
+{
+    const auto found = inFlightBySession_.find(sessionId);
+
+    return found == inFlightBySession_.end() || found->second == 0;
 }
 
 void NativeInferenceCapability::cancelAllExecutions()
@@ -1373,6 +1570,8 @@ protocol::InvocationOutcome NativeInferenceCapability::invoke(const protocol::In
                            "an inference request requires a prompt", false, false);
         }
 
+        const std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+
         if (inFlight_ >= settings_.maximumConcurrentRequests)
         {
             ++refusedExecutionCount_;
@@ -1406,6 +1605,11 @@ protocol::InvocationOutcome NativeInferenceCapability::invoke(const protocol::In
 
         auto workerReference = std::make_shared<std::weak_ptr<InferenceRequestExecution>>();
 
+        // The session store is resolved from the published readiness; absence
+        // means no WAS commitment for this request, reported by its absence.
+        const std::shared_ptr<session::SessionStore> sessionStore =
+            sessionStoreReadiness_.tryAcquire(sessionScopeName_);
+
         if (!request.emitter->defer(request.correlationId, [workerReference] {
                 const std::shared_ptr<InferenceRequestExecution> execution = workerReference->lock();
 
@@ -1429,7 +1633,13 @@ protocol::InvocationOutcome NativeInferenceCapability::invoke(const protocol::In
             booleanArgument(request.arguments, "includeTools", true),
             integerArgument(request.arguments, "contextTokens"),
             request.correlationId,
-            request.emitter);
+            request.emitter,
+            sessionId,
+                        sessionStore,
+            nowTracker_);
+
+        if (!sessionId.empty())
+            ++inFlightBySession_[sessionId];
 
         *workerReference = execution;
         spawnedExecutions_.push_back(*workerReference);

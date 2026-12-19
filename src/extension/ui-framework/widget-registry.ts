@@ -25,6 +25,7 @@ export class UiFrameworkWidgetRegistry {
     this.registerType({ id: "pipeline-monitor", title: "Pipeline Monitor", category: "Diagnostics", kind: "custom", readOnly: true })
     this.registerType({ id: "native-engine-diagnostics", title: "Native Engine Diagnostics", category: "Diagnostics", kind: "custom", readOnly: true })
     this.registerType({ id: "native-engine-inference", title: "Native Engine Inference", category: "Diagnostics", kind: "custom", readOnly: true })
+    this.registerType({ id: "native-session-context", title: "Native Session & Context", category: "Diagnostics", kind: "custom", readOnly: true })
     this.registerType({ id: "classic-conversation", title: "Classic Conversation", category: "Classic", kind: "custom", readOnly: true })
     this.registerType({ id: "classic-composer", title: "Classic Composer", category: "Classic", kind: "custom", readOnly: true })
     this.registerType({ id: "classic-live-status", title: "Classic Live Status", category: "Classic", kind: "custom", readOnly: true })

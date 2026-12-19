@@ -40,6 +40,8 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
     this.nativeEngineHost?.subscribe(() => this.postNativeStateToWatchers())
     // Inference view pushes reach watching webviews through the same bridge.
     this.nativeEngineHost?.inference().subscribe(() => this.postNativeStateToWatchers())
+    // Session and context view pushes reach watching webviews through the same bridge.
+    this.nativeEngineHost?.sessionContext().subscribe(() => this.postNativeStateToWatchers())
   }
 
   public resolveWebviewView(view: vscode.WebviewView): void {
@@ -184,6 +186,32 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
       this.handleNativeInferenceAction(envelope)
       return
     }
+
+    if (envelope.type === "moriarty-native-session-watch" && envelope.instanceId)
+    {
+      // The session widget watches through the same native watcher set; the
+      // canvas posts the session state alongside the diagnostic state.
+      let instanceIds = this.nativeWatchers.get(webview)
+      if (!instanceIds)
+      {
+        instanceIds = new Set<string>()
+        this.nativeWatchers.set(webview, instanceIds)
+      }
+      instanceIds.add(envelope.instanceId)
+      this.postNativeState(webview)
+      return
+    }
+    if (envelope.type === "moriarty-native-session-unwatch" && envelope.instanceId)
+    {
+      this.nativeWatchers.get(webview)?.delete(envelope.instanceId)
+      if (this.nativeWatchers.get(webview)?.size === 0) this.nativeWatchers.delete(webview)
+      return
+    }
+    if (envelope.type === "moriarty-native-session-action")
+    {
+      this.handleNativeSessionAction(envelope)
+      return
+    }
     if (!this.manager) {
       this.postState(webview)
       return
@@ -248,6 +276,12 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
       type: "moriarty-native-engine-inference-state",
       data: service.view()
     })
+
+    const sessionService = this.nativeEngineHost.sessionContext()
+    void webview.postMessage({
+      type: "moriarty-native-session-state",
+      data: sessionService.view()
+    })
   }
 
   /** Apply one dashboard control request to the engine host. */
@@ -304,6 +338,60 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
 
     if (envelope.action === "cancel" && typeof envelope.requestId === "string")
       service.cancel(envelope.requestId)
+  }
+
+  /** Apply one operator session control request through the session service. */
+  private handleNativeSessionAction(envelope: { action?: string; options?: unknown }): void
+  {
+    const host = this.nativeEngineHost
+    if (!host) return
+
+    const service = host.sessionContext()
+    const options = (envelope.options ?? {}) as Record<string, unknown>
+
+    switch (envelope.action ?? "")
+    {
+      case "select":
+        service.selectSession(typeof options.sessionId === "string" ? options.sessionId : "")
+        break
+      case "refresh":
+        void service.refresh()
+        break
+      case "rebuild":
+        service.rebuild({
+          budgetTokens: typeof options.budgetTokens === "number" ? options.budgetTokens : undefined,
+          capacityTokens: typeof options.capacityTokens === "number" ? options.capacityTokens : undefined,
+          reserveTokens: typeof options.reserveTokens === "number" ? options.reserveTokens : undefined,
+          promote: typeof options.promote === "boolean" ? options.promote : undefined
+        })
+        break
+      case "promote":
+        service.promote()
+        break
+      case "optimize":
+        service.optimize()
+        break
+      case "prepare-handoff":
+        service.prepareHandoff(
+          typeof options.report === "string" ? options.report : "",
+          options.requestReport === true,
+          typeof options.provider === "string" ? options.provider : "",
+          typeof options.model === "string" ? options.model : ""
+        )
+        break
+      case "activate-handoff":
+        service.activateHandoff(
+          typeof options.handoffId === "string" ? options.handoffId : "",
+          {
+            budgetTokens: typeof options.budgetTokens === "number" ? options.budgetTokens : undefined,
+            capacityTokens: typeof options.capacityTokens === "number" ? options.capacityTokens : undefined,
+            reserveTokens: typeof options.reserveTokens === "number" ? options.reserveTokens : undefined
+          }
+        )
+        break
+      default:
+        break
+    }
   }
 
   private postNativeStateToWatchers(): void {

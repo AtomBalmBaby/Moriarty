@@ -82,6 +82,7 @@ import { delayExecution } from "./extension/utils"
 import { shouldAutoloadMoriartyUiLab, UiLabProvider } from "./extension/webview/lab"
 import { applyMoriartyCanvasLocations, MoriartyCanvasProvider } from "./extension/webview/canvas"
 import { NativeEngineDiagnosticHost } from "./extension/native-engine/native-engine-host"
+import { resolveManagedEngineProviderConfiguration } from "./extension/native-engine/provider-configuration"
 import { ExtensionToolBridge } from "./extension/native-engine/tool-bridge"
 import { readNativeEngineSettings } from "./extension/native-engine/engine-settings"
 import { moriartyHierarchy } from "./extension/hierarchical/registry"
@@ -452,6 +453,13 @@ async function activateInner(context: ExtensionContext)
     production: true,
     storageRoot: nativeEngineStorageRoot,
     configFile: nativeEngineSettings.configFile,
+    // The managed engine receives its provider configuration automatically at
+    // launch, through the existing provider configuration authority; a fresh
+    // resolution on every start so provider edits are picked up by the next
+    // launch. External mode only connects and never spawns, so it names none.
+    providerConfiguration: nativeEngineSettings.manageEngine
+      ? () => resolveManagedEngineProviderConfiguration(context, nativeEngineStorageRoot)
+      : undefined,
     toolBridge: exposeExtensionTools ? new ExtensionToolBridge(moriartyHierarchy) : undefined
   })
   context.subscriptions.push(nativeEngineHost)

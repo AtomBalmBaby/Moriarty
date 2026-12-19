@@ -46,6 +46,7 @@ import { NativeEngineDiagnosticModel, NATIVE_DIAGNOSTIC_LINE_PREFIX, type Native
 import { DEFAULT_ENDPOINT_HOST, DEFAULT_ENDPOINT_PORT, NativeProtocolClient, type StreamEvent } from "../../native-protocol"
 import { type ExtensionToolBridge } from "./tool-bridge"
 import { NativeInferenceService } from "./inference-service"
+import { NativeSessionContextService } from "./session-context-service"
 
 /** The sustained protocol demonstration argument of the native engine. */
 export const NATIVE_ENGINE_PROTOCOL_DEMO_ARGUMENT = "--protocol-demo"
@@ -55,6 +56,41 @@ export const NATIVE_ENGINE_DIAGNOSTICS_DEMO_ARGUMENT = "--diagnostics-demo"
 
 /** The production startup argument of the native engine. */
 export const NATIVE_ENGINE_PRODUCTION_ARGUMENT = "--engine"
+
+/**
+ * Production startup arguments for a managed engine launch. The provider
+ * configuration is handed through the engine's documented explicit path when
+ * one is named; a resolver function is evaluated fresh, so provider edits are
+ * picked up by the next launch. The existing provider configuration remains
+ * the authority; nothing is duplicated here.
+ */
+export const nativeEngineProductionArguments = (options: {
+  port?: number
+  storageRoot?: string
+  configFile?: string
+  providerConfiguration?: string | (() => string)
+}): string[] =>
+{
+  const engineArguments = [NATIVE_ENGINE_PRODUCTION_ARGUMENT, `--engine-port=${options.port ?? DEFAULT_ENDPOINT_PORT}`]
+
+  if (options.storageRoot)
+    engineArguments.push(`--engine-storage-root=${options.storageRoot}`)
+
+  if (options.configFile)
+    engineArguments.push(`--engine-config=${options.configFile}`)
+
+  if (options.providerConfiguration !== undefined)
+  {
+    const providerConfiguration = typeof options.providerConfiguration === "function"
+      ? options.providerConfiguration()
+      : options.providerConfiguration
+
+    if (providerConfiguration.length > 0)
+      engineArguments.push(`--providers-config=${providerConfiguration}`)
+  }
+
+  return engineArguments
+}
 
 export interface NativeEngineHostOptions {
   /** Path of the native development executable. Optional when the host only connects. */
@@ -92,6 +128,14 @@ export interface NativeEngineHostOptions {
    * earlier disconnected participant are never reintroduced.
    */
   toolBridge?: ExtensionToolBridge
+  /**
+   * The provider configuration handed to a managed engine at launch, through
+   * the engine's documented explicit path. A string names a fixed file; a
+   * function resolves it fresh on every managed start, so provider edits are
+   * picked up by the next launch. The existing provider configuration remains
+   * the authority; no credential is exposed by this handoff.
+   */
+  providerConfiguration?: string | (() => string)
 }
 
 /** Participant identity counter: unique across instances of this extension host. */
@@ -100,6 +144,7 @@ let hostInstanceCount = 0
 export class NativeEngineDiagnosticHost {
   private readonly model = new NativeEngineDiagnosticModel()
   private readonly inferenceService = new NativeInferenceService()
+  private readonly sessionContextService = new NativeSessionContextService()
   private readonly options: NativeEngineHostOptions
   private readonly manageProcess: boolean
   private readonly participant: string
@@ -162,6 +207,7 @@ export class NativeEngineDiagnosticHost {
     // The operator inference test interface consumes this same connection;
     // no second transport exists beside it.
     this.inferenceService.attach(client)
+    this.sessionContextService.attach(client)
     this.client = client
 
     return client
@@ -228,14 +274,8 @@ export class NativeEngineDiagnosticHost {
   }
 
   private defaultArguments(): string[] {
-    if (this.options.production) {
-      const engineArguments = [NATIVE_ENGINE_PRODUCTION_ARGUMENT, `--engine-port=${this.options.port ?? DEFAULT_ENDPOINT_PORT}`]
-      if (this.options.storageRoot)
-        engineArguments.push(`--engine-storage-root=${this.options.storageRoot}`)
-      if (this.options.configFile)
-        engineArguments.push(`--engine-config=${this.options.configFile}`)
-      return engineArguments
-    }
+    if (this.options.production)
+      return nativeEngineProductionArguments(this.options)
 
     return [NATIVE_ENGINE_PROTOCOL_DEMO_ARGUMENT, `--protocol-port=${this.options.port ?? DEFAULT_ENDPOINT_PORT}`]
   }
@@ -338,6 +378,7 @@ export class NativeEngineDiagnosticHost {
   public stop(): void {
     this.intentActive = false
     this.inferenceService.detach()
+    this.sessionContextService.detach()
     this.cancelReconnection()
     this.client?.dispose()
     this.client = null
@@ -408,6 +449,12 @@ export class NativeEngineDiagnosticHost {
   public inference(): NativeInferenceService
   {
     return this.inferenceService
+  }
+
+  /** The operator session and context service sharing this host's engine connection. */
+  public sessionContext(): NativeSessionContextService
+  {
+    return this.sessionContextService
   }
 
   public view(): NativeEngineDiagnosticView {

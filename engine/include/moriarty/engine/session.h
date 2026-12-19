@@ -1,0 +1,764 @@
+#ifndef MORIARTY_ENGINE_SESSION_H
+#define MORIARTY_ENGINE_SESSION_H
+
+//
+// Native session persistence and NOW information (Mission 10, §1 and §2).
+//
+// The central principle: the inference context is a disposable working
+// projection of persistent session information; it is not the authoritative
+// storage of that information. This module establishes the authoritative
+// side: sessions, their coherent typed records, execution records, TODOs,
+// context reconstruction records and handoff records, persisted through the
+// existing SQLite infrastructure and the existing per-scope database execution
+// boundary. No second database subsystem, no per-capability table and no
+// competing authority is introduced.
+//
+// NOW/WAS separation:
+//
+//  - NOW is information currently being produced and assembled. It lives here
+//    as bounded runtime observation (NowTracker): evolving information that
+//    interested consumers read independently. It is never authoritative and
+//    never survives a crash uncommitted; that is stated rather than papered
+//    over.
+//  - WAS is coherent, resolved information committed as durable records. Each
+//    producing subsystem decides when its information is sufficiently resolved.
+//    A completed component is committed exactly once: record identities are
+//    stable and assigned by the producer, and a repeated commit of the same
+//    identity is reported as already-committed rather than committed twice
+//    merely because several consumers observed it.
+//
+// Committed-change notification: the existing dispatcher is used unchanged.
+// Notifications say information changed; consumers retrieve authoritative
+// records themselves. No centralized transition controller exists.
+//
+// Session identity is independent of any inference request, active context,
+// model, provider, extension connection or engine process lifetime. Sessions
+// survive an actual process restart because their records are durable.
+//
+// Truthfulness: failed, cancelled and interrupted outcomes are recorded as
+// such. An incomplete tool call is recorded as incomplete with its problem;
+// it is never recorded as an executable invocation, and a missing result stays
+// missing rather than being fabricated.
+//
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "moriarty/engine/change_notification.h"
+#include "moriarty/engine/database.h"
+#include "moriarty/engine/inference_provider.h"
+#include "moriarty/engine/sqlite.h"
+#include "moriarty/engine/state_machine.h"
+
+namespace moriarty::engine::session
+{
+
+// ---------------------------------------------------------------------------
+// Record vocabulary. Kinds are stable strings shared by both languages.
+// ---------------------------------------------------------------------------
+
+constexpr const char* recordUserMessage = "user_message";
+constexpr const char* recordMissionInstruction = "mission_instruction";
+constexpr const char* recordAssistantResponse = "assistant_response";
+constexpr const char* recordThinking = "thinking";
+constexpr const char* recordToolInvocation = "tool_invocation";
+constexpr const char* recordToolResult = "tool_result";
+constexpr const char* recordEvidence = "evidence";
+constexpr const char* recordEvent = "event";
+
+// Handoff lifecycle states, reported truthfully.
+constexpr const char* handoffPrepared = "prepared";
+constexpr const char* handoffActivated = "activated";
+constexpr const char* handoffSuperseded = "superseded";
+
+// Context projection roles.
+constexpr const char* projectionActive = "active";
+constexpr const char* projectionCandidate = "candidate";
+
+// ---------------------------------------------------------------------------
+// Durable record representations.
+// ---------------------------------------------------------------------------
+
+struct SessionInfo
+{
+    std::string id;
+    std::string projectScope;
+    std::string title;
+    std::string status;
+    std::string mission;
+    std::string metadata;
+    std::string createdAt;
+    std::string updatedAt;
+};
+
+struct SessionRecord
+{
+    std::string id;
+    std::string sessionId;
+    std::int64_t seq = 0;
+    std::string kind;
+    std::string role;
+    std::string requestId;
+    std::string parentId;
+    std::string content;
+    std::string payload;
+    std::string recordedAt;
+};
+
+// One independently managed execution attempt against a session. This is the
+// foundation for repetition evidence (Mission 10 §10): repeated equivalent
+// operations against unchanged relevant conditions can be identified from
+// recorded information, and their results compared. It detects absence of
+// progress; it is not a language-model repetition detector.
+struct SessionExecutionRecord
+{
+    std::string id;
+    std::string sessionId;
+    std::int64_t seq = 0;
+    std::string operation;
+    std::string invocationId;
+    std::string conditionFingerprint;
+    std::string resultFingerprint;
+    std::string outcome;
+    std::string recordedAt;
+};
+
+// One detected repetition run: the same operation executed repeatedly while
+// the relevant recorded condition stayed unchanged.
+struct RepetitionRun
+{
+    std::string operation;
+    std::string conditionFingerprint;
+    std::int64_t count = 0;
+    std::int64_t firstSeq = 0;
+    std::int64_t lastSeq = 0;
+
+    // Whether every execution in the run recorded the same result fingerprint.
+    bool identicalResults = false;
+
+    // The run shows absence of progress: unchanged conditions and unchanged
+    // results across the whole run. Legitimate repetition (changed
+    // circumstances) does not appear here.
+    bool noProgress = false;
+};
+
+struct TodoRecord
+{
+    std::string id;
+    std::string sessionId;
+    std::int64_t seq = 0;
+    std::string title;
+    std::string status;
+    std::string details;
+    std::string createdAt;
+    std::string updatedAt;
+};
+
+// One reconstructed context projection record. It describes a working
+// projection; it is never the authoritative history and never rewrites it.
+struct ContextProjectionRecord
+{
+    std::string id;
+    std::string sessionId;
+    std::int64_t revision = 0;
+    std::string kind;
+    std::int64_t budgetTokens = 0;
+    std::int64_t capacityTokens = 0;
+    std::int64_t reserveTokens = 0;
+    std::int64_t consumedTokens = 0;
+    bool tokenEstimated = true;
+    std::int64_t itemCount = 0;
+    std::string excludedCategories;
+    std::int64_t constructionMs = 0;
+    std::string handoffId;
+    std::string createdAt;
+};
+
+struct HandoffRecord
+{
+    std::string id;
+    std::string sessionId;
+    std::string report;
+    std::string status;
+    std::string provider;
+    std::string model;
+    std::string contextId;
+    std::string createdAt;
+    std::string activatedAt;
+};
+
+// ---------------------------------------------------------------------------
+// Completed inference component representation for WAS commitment.
+// ---------------------------------------------------------------------------
+
+struct UsageCommit
+{
+    bool reported = false;
+    std::int64_t promptTokens = 0;
+    std::int64_t completionTokens = 0;
+    std::int64_t totalTokens = 0;
+};
+
+struct ToolCallCommit
+{
+    std::int64_t index = 0;
+    std::string callId;
+    std::string functionName;
+    std::string operation;
+    bool operationResolved = false;
+    std::string receiver;
+    std::string arguments;
+    bool argumentsParsed = false;
+    bool complete = false;
+    std::string problem;
+};
+
+// One resolved inference outcome, committed as coherent WAS records. The
+// stable identity is the request identity; repeated commitment of the same
+// identity is reported as already-committed, never committed twice.
+struct InferenceCompletion
+{
+    std::string requestId;
+    std::string prompt;
+    std::string provider;
+    std::string model;
+    bool succeeded = false;
+    std::string text;
+    std::string thinking;
+    std::string finishReason;
+    UsageCommit usage;
+    std::string errorCode;
+    std::string errorMessage;
+    bool errorExecuted = false;
+    std::vector<ToolCallCommit> toolCalls;
+};
+
+// ---------------------------------------------------------------------------
+// Operation outcomes. Every outcome carries an explicit success flag and a
+// report; absence is reported, never inferred.
+// ---------------------------------------------------------------------------
+
+struct CreateSessionOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    SessionInfo session;
+    bool alreadyExisted = false;
+};
+
+struct AppendRecordOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    std::string recordId;
+    std::int64_t seq = 0;
+    bool committed = false;
+    bool duplicate = false;
+};
+
+struct CommitCompletionOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    std::size_t committedCount = 0;
+    std::size_t duplicateCount = 0;
+};
+
+struct HistoryOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    std::vector<SessionRecord> records;
+};
+
+struct SessionListOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    std::vector<SessionInfo> sessions;
+};
+
+struct GetSessionOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    bool found = false;
+    SessionInfo session;
+    std::int64_t recordCount = 0;
+    std::int64_t executionCount = 0;
+    std::int64_t todoCount = 0;
+};
+
+struct ExecutionRecordOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    std::string recordId;
+    std::int64_t seq = 0;
+};
+
+struct RepetitionOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    std::vector<RepetitionRun> runs;
+};
+
+struct TodoOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    TodoRecord todo;
+};
+
+struct TodoListOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    std::vector<TodoRecord> todos;
+};
+
+struct ProjectionOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    std::string projectionId;
+    std::int64_t revision = 0;
+};
+
+struct ProjectionFetchOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    bool found = false;
+    ContextProjectionRecord projection;
+};
+
+struct HandoffOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    bool created = false;
+    HandoffRecord handoff;
+};
+
+struct HandoffActivateOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    bool activated = false;
+    HandoffRecord handoff;
+};
+
+struct HandoffListOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    std::vector<HandoffRecord> handoffs;
+};
+
+// The authoritative information a context construction reads: committed
+// history, session TODOs and the latest handoff, in one boundary operation.
+struct ContextSourceOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    std::vector<SessionRecord> records;
+    std::vector<TodoRecord> todos;
+    std::vector<HandoffRecord> handoffs;
+};
+
+// ---------------------------------------------------------------------------
+// One submitted store operation. Submission never blocks. The outcome object
+// is filled on the scope's worker thread when the operation completes; the
+// submitter observes completion through its own states and then reads it.
+// ---------------------------------------------------------------------------
+
+template <typename Outcome>
+struct Submitted
+{
+    std::uint64_t handle = 0;
+    std::shared_ptr<Outcome> outcome;
+    std::string failureMessage;
+
+    bool submitted() const { return handle != 0 && failureMessage.empty(); }
+};
+
+// ---------------------------------------------------------------------------
+// The session store: authoritative session information on the existing
+// per-scope database execution boundary.
+// ---------------------------------------------------------------------------
+
+class SessionStore
+{
+public:
+    explicit SessionStore(std::shared_ptr<database::DatabaseScope> scope,
+                          notifications::ChangeDispatcher* changeNotifications = nullptr);
+
+    SessionStore(const SessionStore&) = delete;
+    SessionStore& operator=(const SessionStore&) = delete;
+
+    const std::string& scopeName() const;
+    std::shared_ptr<database::DatabaseScope> scope() const;
+    notifications::ChangeDispatcher* changeNotifications() const;
+
+    // Session lifecycle. Creation is idempotent on the stable session identity:
+    // a repeated creation reports the existing session rather than a second one.
+    Submitted<CreateSessionOutcome> createSession(const std::string& sessionId,
+                                                  const std::string& projectScope,
+                                                  const std::string& title,
+                                                  const std::string& mission,
+                                                  const std::string& metadataJson,
+                                                  const std::string& owner);
+
+    Submitted<SessionListOutcome> listSessions(const std::string& owner);
+
+    Submitted<GetSessionOutcome> getSession(const std::string& sessionId,
+                                             const std::string& owner);
+
+    // Append one coherent typed history record. The record identity is
+    // supplied by the producer and is stable; reappending the same identity
+    // reports duplicate rather than committing twice.
+    Submitted<AppendRecordOutcome> appendRecord(const std::string& sessionId,
+                                                const std::string& recordId,
+                                                const std::string& kind,
+                                                const std::string& role,
+                                                const std::string& requestId,
+                                                const std::string& parentId,
+                                                const std::string& content,
+                                                const std::string& payload,
+                                                const std::string& owner);
+
+    // Commit one resolved inference outcome as coherent WAS records in a
+    // single transaction: the user message, the assistant response, its
+    // thinking, every tool invocation with its true completeness, and the
+    // outcome event. Exactly once per request identity.
+    Submitted<CommitCompletionOutcome> commitInferenceCompletion(
+        const std::string& sessionId, const InferenceCompletion& completion,
+        const std::string& owner);
+
+    // Record the result of one tool invocation against its invocation record.
+    // Status is reported truthfully; a missing result stays missing.
+    Submitted<AppendRecordOutcome> recordToolResult(const std::string& sessionId,
+                                                    const std::string& invocationRecordId,
+                                                    const std::string& status,
+                                                    const std::string& content,
+                                                    const std::string& payload,
+                                                    const std::string& owner);
+
+    Submitted<HistoryOutcome> fetchHistory(const std::string& sessionId,
+                                           std::int64_t afterSeq,
+                                           const std::string& kindFilter,
+                                           std::int64_t limit,
+                                           const std::string& owner);
+
+    // Execution records: the repetition-evidence foundation.
+    Submitted<ExecutionRecordOutcome> recordExecution(const std::string& sessionId,
+                                                      const std::string& operation,
+                                                      const std::string& invocationId,
+                                                      const std::string& conditionFingerprint,
+                                                      const std::string& resultFingerprint,
+                                                      const std::string& outcome,
+                                                      const std::string& owner);
+
+    // Identify repeated equivalent operations against unchanged recorded
+    // conditions and compare their results. minRun is the minimum run length
+    // reported. Absence of progress is reported, not merely identical counts.
+    Submitted<RepetitionOutcome> detectRepetition(const std::string& sessionId,
+                                                 const std::string& operation,
+                                                 std::int64_t minRun,
+                                                 const std::string& owner);
+
+    // Session-scoped TODOs.
+    Submitted<TodoOutcome> addTodo(const std::string& sessionId,
+                                   const std::string& todoId,
+                                   const std::string& title,
+                                   const std::string& details,
+                                   const std::string& owner);
+
+    Submitted<TodoOutcome> updateTodoStatus(const std::string& sessionId,
+                                            const std::string& todoId,
+                                            const std::string& status,
+                                            const std::string& owner);
+
+    Submitted<TodoListOutcome> listTodos(const std::string& sessionId,
+                                         const std::string& owner);
+
+    // Context reconstruction records: a description of a working projection.
+    Submitted<ProjectionOutcome> recordContextProjection(const std::string& sessionId,
+                                                          const std::string& projectionId,
+                                                          const std::string& kind,
+                                                          const std::string& handoffId,
+                                                          std::int64_t budgetTokens,
+                                                          std::int64_t capacityTokens,
+                                                          std::int64_t reserveTokens,
+                                                          std::int64_t consumedTokens,
+                                                          bool tokenEstimated,
+                                                          std::int64_t itemCount,
+                                                          const std::string& excludedCategoriesJson,
+                                                          std::int64_t constructionMs,
+                                                          const std::string& owner);
+
+    Submitted<ProjectionFetchOutcome> fetchLatestProjection(const std::string& sessionId,
+                                                             const std::string& kind,
+                                                             const std::string& owner);
+
+    // Session-preserving handoff records. A handoff never rewrites durable
+    // history, TODOs, evidence or execution records; it replaces only the
+    // inference-layer projection.
+    Submitted<HandoffOutcome> createHandoff(const std::string& sessionId,
+                                            const std::string& handoffId,
+                                            const std::string& report,
+                                            const std::string& provider,
+                                            const std::string& model,
+                                            const std::string& owner);
+
+    Submitted<HandoffActivateOutcome> activateHandoff(const std::string& handoffId,
+                                                       const std::string& contextId,
+                                                       const std::string& owner);
+
+    Submitted<HandoffListOutcome> listHandoffs(const std::string& sessionId,
+                                               const std::string& owner);
+
+    // One boundary operation returning the authoritative information a
+    // context construction reads.
+    Submitted<ContextSourceOutcome> fetchContextSource(const std::string& sessionId,
+                                                       std::int64_t recordLimit,
+                                                       const std::string& owner);
+
+private:
+    template <typename Outcome>
+    Submitted<Outcome> submitOperation(database::DatabaseOperation operation,
+                                       const std::string& owner,
+                                       std::shared_ptr<Outcome>& outcome);
+
+    std::shared_ptr<database::DatabaseScope> scope_;
+    notifications::ChangeDispatcher* changeNotifications_;
+};
+
+// ---------------------------------------------------------------------------
+// Published session-store availability. Consumers acquire it and handle its
+// absence themselves; there is no central startup dependency resolver.
+// ---------------------------------------------------------------------------
+
+enum class SessionStoreReadiness
+{
+    NotReady,
+    Ready,
+    Failed
+};
+
+class SessionReadinessStore
+{
+public:
+    SessionReadinessStore() = default;
+
+    void publishReady(const std::string& scopeName, std::shared_ptr<SessionStore> store);
+    void publishFailed(const std::string& scopeName, const std::string& reason);
+    void removeScope(const std::string& scopeName);
+
+    SessionStoreReadiness readiness(const std::string& scopeName) const;
+    std::shared_ptr<SessionStore> tryAcquire(const std::string& scopeName) const;
+    std::string failureReason(const std::string& scopeName) const;
+
+private:
+    struct Entry
+    {
+        SessionStoreReadiness readiness = SessionStoreReadiness::NotReady;
+        std::shared_ptr<SessionStore> store;
+        std::string failureReason;
+    };
+
+    mutable std::mutex mutex_;
+    std::unordered_map<std::string, Entry> entries_;
+};
+
+// ---------------------------------------------------------------------------
+// Session schema initialization.
+// ---------------------------------------------------------------------------
+
+// Initialize the additive session schema on an open connection. Transactional
+// and idempotent; it never touches the database's schema version, which the
+// existing versioned schema owns. Existing committed information is never
+// rewritten or deleted by it.
+bool initializeSessionSchema(sqlite::Connection& connection, std::string& message);
+
+// ---------------------------------------------------------------------------
+// The session subsystem state machine.
+// ---------------------------------------------------------------------------
+
+namespace sess
+{
+
+// Implementation-specific states of the session subsystem.
+enum State : StateValue
+{
+    // Observe database scope readiness locally. Check, return, check again.
+    AWAIT_DATABASE = 0x0100,
+
+    // Submit the additive idempotent session schema initialization.
+    INITIALIZE = 0x0101,
+
+    // Observe the initialization completion. Returns promptly while waiting.
+    AWAIT_INITIALIZATION = 0x0102,
+
+    // Operational: the session store is published.
+    READY = 0x0103,
+
+    // Report failure and settle.
+    FAILED = 0x0104,
+
+    // Settle and finish.
+    SHUTDOWN = 0x0105
+};
+
+}
+
+class SessionSubsystem final : public StateMachine
+{
+public:
+    SessionSubsystem(database::DatabaseReadinessStore& readinessStore,
+                      SessionReadinessStore& storeReadiness,
+                      std::string scopeName,
+                      notifications::ChangeDispatcher* changeNotifications = nullptr);
+
+    ~SessionSubsystem() override;
+
+    SessionSubsystem(const SessionSubsystem&) = delete;
+    SessionSubsystem& operator=(const SessionSubsystem&) = delete;
+
+    std::string implementationName() const override;
+    std::string describeState(StateValue value) const override;
+
+    const std::string& failureReason() const;
+
+protected:
+    void execute() override;
+
+private:
+    database::DatabaseReadinessStore& readinessStore_;
+    SessionReadinessStore& storeReadiness_;
+    std::string scopeName_;
+    notifications::ChangeDispatcher* changeNotifications_;
+
+    std::shared_ptr<SessionStore> store_;
+    std::uint64_t initializationHandle_ = 0;
+    bool initializationSubmitted_ = false;
+    std::string failureReason_;
+};
+
+// ---------------------------------------------------------------------------
+// NOW: bounded runtime observation of information currently being assembled.
+// ---------------------------------------------------------------------------
+
+struct NowToolCall
+{
+    std::int64_t index = 0;
+    std::string callId;
+    std::string functionName;
+    std::string arguments;
+    bool complete = false;
+    std::string problem;
+};
+
+struct NowRequest
+{
+    std::string requestId;
+    std::string provider;
+    std::string model;
+
+    // Evolving accumulated information, observed while it is being produced.
+    std::string thinking;
+    std::string content;
+    std::vector<NowToolCall> toolCalls;
+
+    // Provider-reported progress as last reported; absence stays absence.
+    bool prefillReported = false;
+    std::int64_t prefillTotal = 0;
+    std::int64_t prefillCache = 0;
+    std::int64_t prefillProcessed = 0;
+    std::int64_t prefillTimeMs = 0;
+
+    // Terminal fact when the request settled; empty while it runs.
+    bool terminal = false;
+    std::string outcome;
+
+    std::uint64_t updatedAtMs = 0;
+};
+
+struct SessionNow
+{
+    std::string sessionId;
+    std::vector<NowRequest> requests;
+};
+
+//
+// The bounded NOW observation. Producers publish evolving information;
+// interested consumers read snapshots independently. It is runtime data:
+// not authoritative, never a durable record, and its loss on restart is not
+// a loss of durable information because every completed component is
+// committed to WAS by its producer.
+//
+class NowTracker
+{
+public:
+    static constexpr std::size_t maximumTrackedRequests = 8;
+
+    void beginRequest(const std::string& sessionId, const std::string& requestId,
+                      const std::string& provider, const std::string& model);
+
+    void observeThinking(const std::string& sessionId, const std::string& requestId,
+                         const std::string& text);
+    void observeContent(const std::string& sessionId, const std::string& requestId,
+                        const std::string& text);
+    void observePrefill(const std::string& sessionId, const std::string& requestId,
+                        const inference::ProviderProgress& progress);
+
+    void toolStarted(const std::string& sessionId, const std::string& requestId,
+                     std::int64_t index, const std::string& callId,
+                     const std::string& functionName);
+    void toolArguments(const std::string& sessionId, const std::string& requestId,
+                       std::int64_t index, const std::string& text);
+    void toolSettled(const std::string& sessionId, const std::string& requestId,
+                     const inference::CanonicalToolCall& call);
+
+    void settleRequest(const std::string& sessionId, const std::string& requestId,
+                       bool succeeded, const std::string& outcome);
+
+    std::optional<SessionNow> snapshot(const std::string& sessionId) const;
+    std::vector<SessionNow> snapshots() const;
+    std::size_t activeRequestCount() const;
+
+private:
+    std::uint64_t nowMs() const;
+
+    mutable std::mutex mutex_;
+    std::vector<SessionNow> sessions_;
+};
+
+}
+
+#endif // MORIARTY_ENGINE_SESSION_H

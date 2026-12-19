@@ -124,6 +124,9 @@ add_library(moriarty_engine_core
     src/openai_compatible_provider.cpp
     src/model_tool_adapter.cpp
     src/inference_capabilities.cpp
+    src/session.cpp
+    src/session_context.cpp
+    src/session_capabilities.cpp
     src/capability_demo.cpp
     src/production_startup.cpp
     src/protocol_demo.cpp
@@ -479,4 +482,38 @@ set(INFERENCE_CHECKS
 
 foreach(check IN LISTS INFERENCE_CHECKS)
     add_test(NAME ${check} COMMAND engine_inference_test ${check})
+endforeach()
+
+# Focused session persistence and context management verification. Each check gets its
+# own real exit code. Every database lives in an isolated scratch directory created by
+# the test itself; no production database is touched and no live inference is involved.
+add_executable(engine_session_test tests/session_test.cpp)
+target_link_libraries(engine_session_test PRIVATE moriarty_engine_core)
+
+set(SESSION_CHECKS
+    session-create-and-list
+    session-record-commit-once
+    session-inference-commit-once
+    session-truthful-outcomes
+    session-unresolved-tool-relationships
+    session-history-after-filtering
+    session-large-history-shrinkage
+    session-budget-and-headroom
+    session-essential-fit-failure
+    session-active-candidate-coexistence
+    session-candidate-reconciliation-before-promotion
+    session-promotion-safe-boundary
+    session-compaction-economics
+    session-handoff-preserves-session
+    session-handoff-pending-execution-identities
+    session-repetition-detection
+    session-todos
+    session-now-observability
+    session-restart-recovery
+    session-independent-progression
+    session-graceful-shutdown
+    session-capability-invoke)
+
+foreach(check IN LISTS SESSION_CHECKS)
+    add_test(NAME ${check} COMMAND engine_session_test ${check})
 endforeach()

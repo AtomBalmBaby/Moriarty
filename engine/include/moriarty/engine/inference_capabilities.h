@@ -44,12 +44,15 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include <unordered_map>
 
 #include "moriarty/engine/configuration_loader.h"
 #include "moriarty/engine/inference_provider.h"
 #include "moriarty/engine/model_tool_adapter.h"
 #include "moriarty/engine/protocol.h"
 #include "moriarty/engine/protocol_capabilities.h"
+#include "moriarty/engine/session.h"
+#include "moriarty/engine/session_context.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
 
@@ -111,7 +114,12 @@ enum State : StateValue
 
     // Check whether the isolated discovery has completed. Returns promptly
     // while waiting; the execution owns its own waiting.
-    AWAIT = 0x0105
+    AWAIT = 0x0105,
+
+    // Commit the resolved outcome's coherent WAS records exactly once and
+    // observe that commitment. Entered only when the execution carries a
+    // session identity; otherwise settlement finishes directly.
+    PERSIST = 0x0106
 };
 
 }
@@ -143,7 +151,10 @@ public:
                               bool includeTools,
                               std::optional<std::int64_t> contextLimitTokens,
                               std::string correlationId,
-                              protocol::InvocationEmitter* emitter);
+                              protocol::InvocationEmitter* emitter,
+                              std::string sessionId,
+                                                            std::shared_ptr<session::SessionStore> sessionStore,
+                              session::NowTracker* nowTracker);
 
     ~InferenceRequestExecution() override;
 
@@ -170,6 +181,12 @@ public:
     std::size_t eventsPublished() const;
     std::size_t bytesReceived() const;
     bool settled() const;
+
+    // The WAS commitment accounting of this request's resolved outcome.
+    bool persistenceConfirmed() const;
+    const std::string& persistenceMessage() const;
+    std::size_t committedComponentCount() const;
+    std::size_t duplicateComponentCount() const;
 
     protocol::InvocationOutcome outcome() const;
 
@@ -232,6 +249,22 @@ private:
     protocol::InvocationOutcome outcome_;
 
     std::size_t eventsPublished_ = 0;
+
+    // Session identity and the WAS commitment of this request's resolved
+    // outcome. A null store or empty session means no commitment: the engine
+    // operates normally without session persistence.
+    std::string sessionId_;
+        std::shared_ptr<session::SessionStore> sessionStore_;
+    session::NowTracker* nowTracker_ = nullptr;
+
+    bool persistenceSubmitted_ = false;
+    bool persistenceConfirmed_ = false;
+    std::string persistenceOwner_;
+    std::chrono::steady_clock::time_point persistStartedAt_{};
+    std::string persistenceMessage_;
+        std::shared_ptr<session::CommitCompletionOutcome> persistenceOutcome_;
+    std::size_t committedComponentCount_ = 0;
+    std::size_t duplicateComponentCount_ = 0;
 };
 
 //
@@ -301,14 +334,18 @@ private:
 // performs no blocking work inside the invocation itself: model discovery
 // runs in its own isolated execution context.
 //
-class NativeInferenceCapability final : public protocol::CapabilityImplementation
+class NativeInferenceCapability final : public protocol::CapabilityImplementation,
+                                  public context::InferenceBoundaryProbe
 {
 public:
     NativeInferenceCapability(StateMachineList& machines,
                               InferenceCapabilitySettings settings,
                               inference::InferenceProviderRegistry& providers,
                               protocol::CapabilityRegistry* capabilityRegistry,
-                              configuration::ConfigurationStore* configurationStore);
+                              configuration::ConfigurationStore* configurationStore,
+                              session::SessionReadinessStore& sessionStoreReadiness,
+                              std::string sessionScopeName,
+                              session::NowTracker* nowTracker);
 
     ~NativeInferenceCapability() override;
 
@@ -332,8 +369,14 @@ public:
     std::size_t maximumConcurrentRequests() const;
 
     // Called by one of its own executions when it settles, so the in-flight
-    // count reflects executions that have actually settled.
-    void recordExecutionSettled();
+    // count reflects executions that have actually settled. The session
+    // identity releases that session's inference-boundary claim.
+    void recordExecutionSettled(const std::string& sessionId);
+
+    // The inference boundary probe: context promotion occurs only when no
+    // inference request for the session is in flight, so an in-flight
+    // request's submitted context is never mutated underneath it.
+    bool requestBoundarySafe(const std::string& sessionId) const override;
 
     // Called by one of its own discovery executions when it settles.
     void recordDiscoverySettled();
@@ -362,6 +405,15 @@ private:
     // Executions currently in flight, so the concurrency bound is observable.
     std::size_t inFlight_ = 0;
     std::size_t inFlightDiscoveries_ = 0;
+
+    // In-flight inference requests per session, for the boundary probe.
+    std::unordered_map<std::string, std::size_t> inFlightBySession_;
+
+    // Session persistence and NOW observation targets. Null means the engine
+    // operates normally without them; the absence is reported, never invented.
+    session::SessionReadinessStore& sessionStoreReadiness_;
+    std::string sessionScopeName_;
+    session::NowTracker* nowTracker_ = nullptr;
 
     // Weak references to spawned executions, for graceful shutdown only.
     std::vector<std::weak_ptr<InferenceRequestExecution>> spawnedExecutions_;

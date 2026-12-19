@@ -1,0 +1,1922 @@
+//
+// Native session and context capability implementation.
+//
+// Every database-backed operation claims its correlation identity for deferred
+// settlement and admits one independent state machine execution. No blocking
+// work occurs inside an invocation. The existing capability registry serves
+// continuity-report requests; no second dispatch path exists.
+//
+
+#include "moriarty/engine/session_capabilities.h"
+
+#include <atomic>
+#include <chrono>
+#include <sstream>
+
+namespace moriarty::engine::capabilities
+{
+
+namespace
+{
+
+std::atomic<std::int64_t> generatedIdentityCounter{ 0 };
+
+std::string generatedIdentity(const std::string& prefix)
+{
+    std::ostringstream identity;
+
+    identity << prefix << "-"
+             << std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count()
+             << "-" << generatedIdentityCounter.fetch_add(1) + 1;
+
+    return identity.str();
+}
+
+protocol::ParameterDeclaration parameter(const std::string& name, const std::string& type,
+                                         const std::string& description, bool required,
+                                         bool hasDefault = false, protocol::Value defaultValue = protocol::Value())
+{
+    protocol::ParameterDeclaration declaration;
+
+    declaration.name = name;
+    declaration.type = type;
+    declaration.description = description;
+    declaration.required = required;
+    declaration.hasDefault = hasDefault;
+
+    if (hasDefault)
+        declaration.defaultValue = std::move(defaultValue);
+
+    return declaration;
+}
+
+protocol::OperationDeclaration operation(const std::string& name, const std::string& description,
+                                         const std::string& resultType,
+                                         std::vector<protocol::ParameterDeclaration> parameters,
+                                         bool streamed = false)
+{
+    protocol::OperationDeclaration declaration;
+
+    declaration.name = name;
+    declaration.description = description;
+    declaration.resultType = resultType;
+    declaration.parameters = std::move(parameters);
+    declaration.streamed = streamed;
+    declaration.receiverDependent = false;
+
+    return declaration;
+}
+
+std::string stringArgument(const protocol::Value& arguments, const std::string& name, const std::string& fallback)
+{
+    const protocol::Value* value = arguments.member(name);
+
+    if (value == nullptr || value->isNull())
+        return fallback;
+
+    std::string text;
+
+    if (value->isString() && value->asString(text))
+        return text;
+
+    return fallback;
+}
+
+std::optional<std::int64_t> integerArgument(const protocol::Value& arguments, const std::string& name)
+{
+    const protocol::Value* value = arguments.member(name);
+
+    if (value == nullptr || value->isNull())
+        return std::nullopt;
+
+    std::int64_t integer = 0;
+
+    if (value->isInteger() && value->asInteger(integer))
+        return integer;
+
+    if (value->isNumber())
+    {
+        double number = 0;
+
+        if (value->asNumber(number))
+            return static_cast<std::int64_t>(number);
+    }
+
+    return std::nullopt;
+}
+
+bool booleanArgument(const protocol::Value& arguments, const std::string& name, bool fallback)
+{
+    const protocol::Value* value = arguments.member(name);
+
+    if (value == nullptr || value->isNull())
+        return fallback;
+
+    bool boolean = false;
+
+    if (value->isBoolean() && value->asBoolean(boolean))
+        return boolean;
+
+    return fallback;
+}
+
+protocol::Value sessionInfoValue(const session::SessionInfo& info)
+{
+    protocol::Value value = protocol::Value::object();
+
+    value.setMember("id", protocol::Value::text(info.id));
+    value.setMember("projectScope", protocol::Value::text(info.projectScope));
+    value.setMember("title", protocol::Value::text(info.title));
+    value.setMember("status", protocol::Value::text(info.status));
+    value.setMember("mission", protocol::Value::text(info.mission));
+    value.setMember("createdAt", protocol::Value::text(info.createdAt));
+    value.setMember("updatedAt", protocol::Value::text(info.updatedAt));
+
+    return value;
+}
+
+protocol::Value recordValue(const session::SessionRecord& record)
+{
+    protocol::Value value = protocol::Value::object();
+
+    value.setMember("id", protocol::Value::text(record.id));
+    value.setMember("seq", protocol::Value::integer(record.seq));
+    value.setMember("kind", protocol::Value::text(record.kind));
+    value.setMember("role", protocol::Value::text(record.role));
+    value.setMember("requestId", protocol::Value::text(record.requestId));
+    value.setMember("parentId", protocol::Value::text(record.parentId));
+    value.setMember("content", protocol::Value::text(record.content));
+    value.setMember("payload", protocol::Value::text(record.payload));
+    value.setMember("recordedAt", protocol::Value::text(record.recordedAt));
+
+    return value;
+}
+
+protocol::Value todoValue(const session::TodoRecord& todo)
+{
+    protocol::Value value = protocol::Value::object();
+
+    value.setMember("id", protocol::Value::text(todo.id));
+    value.setMember("seq", protocol::Value::integer(todo.seq));
+    value.setMember("title", protocol::Value::text(todo.title));
+    value.setMember("status", protocol::Value::text(todo.status));
+    value.setMember("details", protocol::Value::text(todo.details));
+    value.setMember("createdAt", protocol::Value::text(todo.createdAt));
+    value.setMember("updatedAt", protocol::Value::text(todo.updatedAt));
+
+    return value;
+}
+
+protocol::Value handoffValue(const session::HandoffRecord& handoff)
+{
+    protocol::Value value = protocol::Value::object();
+
+    value.setMember("id", protocol::Value::text(handoff.id));
+    value.setMember("sessionId", protocol::Value::text(handoff.sessionId));
+    value.setMember("status", protocol::Value::text(handoff.status));
+    value.setMember("provider", protocol::Value::text(handoff.provider));
+    value.setMember("model", protocol::Value::text(handoff.model));
+    value.setMember("contextId", protocol::Value::text(handoff.contextId));
+    value.setMember("reportChars", protocol::Value::integer(static_cast<std::int64_t>(handoff.report.size())));
+    value.setMember("createdAt", protocol::Value::text(handoff.createdAt));
+    value.setMember("activatedAt", protocol::Value::text(handoff.activatedAt));
+
+    return value;
+}
+
+protocol::Value contextSummaryValue(const std::shared_ptr<context::InferenceContext>& context)
+{
+    if (context == nullptr)
+        return protocol::Value::null();
+
+    protocol::Value value = protocol::Value::object();
+
+    value.setMember("sessionId", protocol::Value::text(context->sessionId()));
+    value.setMember("revision", protocol::Value::integer(context->revision()));
+    value.setMember("kind", protocol::Value::text(context->kind()));
+    value.setMember("consumedEstimatedTokens", protocol::Value::integer(context->consumedEstimatedTokens()));
+    value.setMember("tokenEstimated", protocol::Value::boolean(context->tokenEstimated()));
+    value.setMember("remainingHeadroom", protocol::Value::integer(context->remainingHeadroom()));
+    value.setMember("itemCount", protocol::Value::integer(static_cast<std::int64_t>(context->items().size())));
+    value.setMember("excludedCount", protocol::Value::integer(static_cast<std::int64_t>(context->excluded().size())));
+
+    protocol::Value categories = protocol::Value::array(std::vector<protocol::Value>());
+
+    for (const std::string& category : context->excludedCategories())
+        categories.push(protocol::Value::text(category));
+
+    value.setMember("excludedCategories", std::move(categories));
+
+    return value;
+}
+
+protocol::Value decisionValue(const context::CompactionDecision& decision)
+{
+    protocol::Value value = protocol::Value::object();
+
+    value.setMember("promote", protocol::Value::boolean(decision.promote));
+    value.setMember("reasoning", protocol::Value::text(decision.reasoning));
+
+    protocol::Value factors = protocol::Value::array(std::vector<protocol::Value>());
+
+    for (const context::CompactionFactor& factor : decision.factors)
+    {
+        protocol::Value entry = protocol::Value::object();
+
+        entry.setMember("name", protocol::Value::text(factor.name));
+        entry.setMember("value", protocol::Value::text(factor.value));
+        entry.setMember("measured", protocol::Value::boolean(factor.measured));
+
+        factors.push(std::move(entry));
+    }
+
+    value.setMember("factors", std::move(factors));
+
+    return value;
+}
+
+context::ContextBudget budgetFromArguments(const protocol::Value& arguments)
+{
+    context::ContextBudget budget;
+
+    budget.configuredBudgetTokens = integerArgument(arguments, "budgetTokens").value_or(0);
+    budget.generationReserveTokens = integerArgument(arguments, "reserveTokens").value_or(4096);
+
+    const std::optional<std::int64_t> capacity = integerArgument(arguments, "capacityTokens");
+
+    if (capacity.has_value())
+        budget.capacityTokens = capacity;
+
+    return budget;
+}
+
+}
+
+bool SessionCapabilitySettings::validate(std::string& message) const
+{
+    message.clear();
+
+    if (operationTimeout.count() <= 0 || maximumConcurrentOperations == 0)
+    {
+        message = "the timeout bound and the concurrency bound must be positive";
+        return false;
+    }
+
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// SessionOperationExecution
+// ---------------------------------------------------------------------------
+
+SessionOperationExecution::SessionOperationExecution(StateMachineList& machines,
+                                                     std::shared_ptr<session::SessionStore> store,
+                                                     std::string owner,
+                                                     std::string correlationId,
+                                                     protocol::InvocationEmitter* emitter,
+                                                     std::string resultType,
+                                                     SubmitWork submitWork,
+                                                     BuildResult buildResult)
+    : machines_(machines),
+      store_(std::move(store)),
+      owner_(std::move(owner)),
+      correlationId_(std::move(correlationId)),
+      emitter_(emitter),
+      resultType_(std::move(resultType)),
+      submitWork_(std::move(submitWork)),
+      buildResult_(std::move(buildResult)),
+      startedAt_(std::chrono::steady_clock::now())
+{
+    state = sessionOperation::SUBMIT;
+}
+
+SessionOperationExecution::~SessionOperationExecution() = default;
+
+std::string SessionOperationExecution::implementationName() const
+{
+    return "session-operation";
+}
+
+std::string SessionOperationExecution::describeState(StateValue value) const
+{
+    switch (static_cast<StateValue>(value))
+    {
+        case sessionOperation::SUBMIT:
+            return "session:SUBMIT";
+
+        case sessionOperation::AWAIT:
+            return "session:AWAIT";
+
+        case sessionOperation::SETTLE:
+            return "session:SETTLE";
+
+        default:
+            return StateMachine::describeState(value);
+    }
+}
+
+bool SessionOperationExecution::settled() const
+{
+    return settled_;
+}
+
+void SessionOperationExecution::execute()
+{
+    switch (state)
+    {
+        case sessionOperation::SUBMIT:
+        {
+            // Submit through the existing scope boundary. Never blocks.
+            const bool submitted = submitWork_(failureMessage_);
+
+            state = submitted ? sessionOperation::AWAIT : sessionOperation::SETTLE;
+        }
+
+        break;
+
+        case sessionOperation::AWAIT:
+        {
+            // Own waiting and own timeout. The completion is observed, never
+            // called back.
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - startedAt_);
+
+            if (elapsed >= ownTimeout_)
+            {
+                failureMessage_ = "the session operation did not complete within this "
+                                  "execution's own bound";
+                state = sessionOperation::SETTLE;
+                return;
+            }
+
+            database::CompletedOperation record;
+
+            if (!store_->scope()->takeCompletedFor(owner_, record))
+                return;
+
+            if (record.status != database::OperationStatus::Succeeded)
+            {
+                failureMessage_ = record.message;
+                state = sessionOperation::SETTLE;
+                return;
+            }
+
+            state = sessionOperation::SETTLE;
+        }
+
+        break;
+
+        case sessionOperation::SETTLE:
+        {
+            settled_ = true;
+
+            if (emitter_ != nullptr && !correlationId_.empty())
+            {
+                protocol::InvocationOutcome outcome;
+
+                if (failureMessage_.empty())
+                {
+                    outcome.succeeded = true;
+                    outcome.resultType = resultType_;
+                    outcome.result = buildResult_();
+                }
+                else
+                {
+                    outcome.succeeded = false;
+
+                    outcome.error.failure = protocol::ProtocolFailure::Internal;
+                    outcome.error.message = failureMessage_;
+                    outcome.error.executed = false;
+                    outcome.error.retryable = false;
+                }
+
+                emitter_->settle(correlationId_, outcome);
+            }
+
+            state = system::FINISHED;
+        }
+
+        break;
+
+        default:
+        {
+            state = system::ERROR;
+        }
+
+        break;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// HandoffReportCapture
+// ---------------------------------------------------------------------------
+
+void HandoffReportCapture::emit(std::string_view, std::string_view, protocol::StreamPhase,
+                                const protocol::Value&)
+{
+    // Streamed report increments are not presented here; the coherent settled
+    // report is what the handoff persists.
+}
+
+bool HandoffReportCapture::defer(std::string_view, const protocol::InvocationCancellation&)
+{
+    // The single capture claims its correlation identity; the bounded capacity
+    // of the serving session is not exhausted by one capture.
+    return true;
+}
+
+void HandoffReportCapture::settle(std::string_view, const protocol::InvocationOutcome& outcome)
+{
+    succeeded_ = outcome.succeeded;
+
+    if (outcome.succeeded)
+    {
+        std::string text;
+
+        if (outcome.result.isObject() && outcome.result.member("text") != nullptr &&
+            outcome.result.member("text")->isString() &&
+            outcome.result.member("text")->asString(text))
+            text_ = text;
+    }
+    else
+        errorMessage_ = outcome.error.describe();
+
+    ready_.store(true);
+}
+
+bool HandoffReportCapture::ready() const
+{
+    return ready_.load();
+}
+
+bool HandoffReportCapture::succeeded() const
+{
+    return succeeded_;
+}
+
+std::string HandoffReportCapture::text() const
+{
+    return text_;
+}
+
+std::string HandoffReportCapture::errorMessage() const
+{
+    return errorMessage_;
+}
+
+// ---------------------------------------------------------------------------
+// HandoffPrepareExecution
+// ---------------------------------------------------------------------------
+
+HandoffPrepareExecution::HandoffPrepareExecution(StateMachineList& machines,
+                                                 NativeSessionCapability* owner,
+                                                 std::string sessionId,
+                                                 std::string handoffId,
+                                                 std::string report,
+                                                 std::string provider,
+                                                 std::string model,
+                                                 bool requestReport,
+                                                 std::string correlationId,
+                                                 protocol::InvocationEmitter* emitter)
+    : machines_(machines),
+      owner_(owner),
+      sessionId_(std::move(sessionId)),
+      handoffId_(std::move(handoffId)),
+      report_(std::move(report)),
+      provider_(std::move(provider)),
+      model_(std::move(model)),
+      requestReport_(requestReport),
+      correlationId_(std::move(correlationId)),
+      emitter_(emitter),
+      startedAt_(std::chrono::steady_clock::now())
+{
+    state = handoffPrepare::RESOLVE;
+}
+
+HandoffPrepareExecution::~HandoffPrepareExecution() = default;
+
+std::string HandoffPrepareExecution::implementationName() const
+{
+    return "handoff-prepare";
+}
+
+std::string HandoffPrepareExecution::describeState(StateValue value) const
+{
+    switch (static_cast<StateValue>(value))
+    {
+        case handoffPrepare::RESOLVE:
+            return "session:RESOLVE";
+
+        case handoffPrepare::AWAIT_PERSIST:
+            return "session:AWAIT_PERSIST";
+
+        case handoffPrepare::AWAIT_REPORT:
+            return "session:AWAIT_REPORT";
+
+        case handoffPrepare::PERSIST_REPORT:
+            return "session:PERSIST_REPORT";
+
+        case handoffPrepare::SETTLE:
+            return "session:SETTLE";
+
+        default:
+            return StateMachine::describeState(value);
+    }
+}
+
+bool HandoffPrepareExecution::settled() const
+{
+    return settled_;
+}
+
+void HandoffPrepareExecution::persistReport(const std::string& reportText)
+{
+    persistOwner_ = correlationId_ + "-handoff";
+
+    persistence_ = store_->createHandoff(sessionId_, handoffId_, reportText,
+                                          provider_, model_, persistOwner_);
+
+    if (!persistence_.submitted())
+        failureMessage_ = persistence_.failureMessage;
+}
+
+void HandoffPrepareExecution::execute()
+{
+    switch (state)
+    {
+        case handoffPrepare::RESOLVE:
+        {
+            store_ = owner_->tryAcquireStore();
+
+            if (store_ == nullptr)
+            {
+                failureMessage_ = "the session store is not available";
+                state = handoffPrepare::SETTLE;
+                return;
+            }
+
+            if (requestReport_)
+            {
+                // Request the continuity report through the existing inference
+                // capability. Automatic agentic dispatch is not a prerequisite;
+                // the capture settles from whatever context the inference work
+                // runs in.
+                capture_ = std::make_shared<HandoffReportCapture>();
+
+                protocol::InvocationRequest reportRequest;
+
+                reportRequest.operation = "inference.chat";
+
+                protocol::Value arguments = protocol::Value::object();
+
+                arguments.setMember("prompt", protocol::Value::text(
+                    "Produce a continuity report for this session: summarize the mission "
+                    "objectives, completed work, outstanding work, unresolved tool-call "
+                    "relationships, important decisions and the current direction. The report "
+                    "will replace your inference context; the session's durable state is "
+                    "retained unchanged."));
+                arguments.setMember("sessionId", protocol::Value::text(sessionId_));
+
+                reportRequest.arguments = std::move(arguments);
+                reportRequest.correlationId = correlationId_ + "-report";
+                reportRequest.emitter = capture_.get();
+
+                protocol::InvocationOutcome reportOutcome;
+                protocol::ProtocolError reportError;
+
+                const bool invoked =
+                    owner_->registry()->invoke(reportRequest, reportOutcome, reportError);
+
+                if (!invoked || (!reportOutcome.deferred && !reportOutcome.succeeded))
+                {
+                    failureMessage_ = reportError.describe();
+                    state = handoffPrepare::SETTLE;
+                    return;
+                }
+
+                state = handoffPrepare::AWAIT_REPORT;
+            }
+            else
+            {
+                persistReport(report_);
+
+                state = persistence_.submitted() ? handoffPrepare::AWAIT_PERSIST
+                                                : handoffPrepare::SETTLE;
+            }
+        }
+
+        break;
+
+        case handoffPrepare::AWAIT_PERSIST:
+        {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - startedAt_);
+
+            if (elapsed >= ownTimeout_)
+            {
+                failureMessage_ = "the handoff persistence did not complete within this "
+                                  "execution's own bound";
+                state = handoffPrepare::SETTLE;
+                return;
+            }
+
+            database::CompletedOperation record;
+
+            if (!store_->scope()->takeCompletedFor(persistOwner_, record))
+                return;
+
+            if (record.status != database::OperationStatus::Succeeded ||
+                persistence_.outcome == nullptr || !persistence_.outcome->succeeded)
+            {
+                failureMessage_ = persistence_.outcome != nullptr && !persistence_.outcome->message.empty()
+                                      ? persistence_.outcome->message : record.message;
+                state = handoffPrepare::SETTLE;
+                return;
+            }
+
+            state = handoffPrepare::SETTLE;
+        }
+
+        break;
+
+        case handoffPrepare::AWAIT_REPORT:
+        {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - startedAt_);
+
+            if (elapsed >= ownTimeout_)
+            {
+                failureMessage_ = "the requested continuity report did not settle within this "
+                                  "execution's own bound";
+                state = handoffPrepare::SETTLE;
+                return;
+            }
+
+            if (!capture_->ready())
+                return;
+
+            if (!capture_->succeeded())
+            {
+                failureMessage_ = capture_->errorMessage();
+                state = handoffPrepare::SETTLE;
+                return;
+            }
+
+            state = handoffPrepare::PERSIST_REPORT;
+        }
+
+        break;
+
+        case handoffPrepare::PERSIST_REPORT:
+        {
+            persistReport(capture_->text());
+
+            state = persistence_.submitted() ? handoffPrepare::AWAIT_PERSIST
+                                            : handoffPrepare::SETTLE;
+        }
+
+        break;
+
+        case handoffPrepare::SETTLE:
+        {
+            settled_ = true;
+
+            if (emitter_ != nullptr && !correlationId_.empty())
+            {
+                protocol::InvocationOutcome outcome;
+
+                if (failureMessage_.empty() && persistence_.outcome != nullptr &&
+                    persistence_.outcome->succeeded)
+                {
+                    outcome.succeeded = true;
+                    outcome.resultType = "session_handoff";
+
+                    protocol::Value value = handoffValue(persistence_.outcome->handoff);
+
+                    value.setMember("created", protocol::Value::boolean(persistence_.outcome->created));
+                    value.setMember("requestedReport", protocol::Value::boolean(requestReport_));
+
+                    outcome.result = std::move(value);
+                }
+                else
+                {
+                    outcome.succeeded = false;
+
+                    outcome.error.failure = protocol::ProtocolFailure::Internal;
+                    outcome.error.message = failureMessage_;
+                    outcome.error.executed = false;
+                    outcome.error.retryable = false;
+                }
+
+                emitter_->settle(correlationId_, outcome);
+            }
+
+            owner_->recordExecutionSettled();
+
+            state = system::FINISHED;
+        }
+
+        break;
+
+        default:
+        {
+            state = system::ERROR;
+        }
+
+        break;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// HandoffActivationExecution
+// ---------------------------------------------------------------------------
+
+HandoffActivationExecution::HandoffActivationExecution(StateMachineList& machines,
+                                                        NativeSessionCapability* owner,
+                                                        std::string sessionId,
+                                                        std::string handoffId,
+                                                        context::ContextBudget budget,
+                                                        std::string correlationId,
+                                                        protocol::InvocationEmitter* emitter)
+    : machines_(machines),
+      owner_(owner),
+      sessionId_(std::move(sessionId)),
+      handoffId_(std::move(handoffId)),
+      budget_(budget),
+      correlationId_(std::move(correlationId)),
+      emitter_(emitter),
+      startedAt_(std::chrono::steady_clock::now())
+{
+    state = handoffActivate::SUBMIT;
+}
+
+HandoffActivationExecution::~HandoffActivationExecution() = default;
+
+std::string HandoffActivationExecution::implementationName() const
+{
+    return "handoff-activate";
+}
+
+std::string HandoffActivationExecution::describeState(StateValue value) const
+{
+    switch (static_cast<StateValue>(value))
+    {
+        case handoffActivate::SUBMIT:
+            return "session:SUBMIT";
+
+        case handoffActivate::AWAIT:
+            return "session:AWAIT";
+
+        case handoffActivate::REQUEST:
+            return "session:REQUEST";
+
+        case handoffActivate::SETTLE:
+            return "session:SETTLE";
+
+        default:
+            return StateMachine::describeState(value);
+    }
+}
+
+bool HandoffActivationExecution::settled() const
+{
+    return settled_;
+}
+
+void HandoffActivationExecution::execute()
+{
+    switch (state)
+    {
+        case handoffActivate::SUBMIT:
+        {
+            store_ = owner_->tryAcquireStore();
+
+            if (store_ == nullptr)
+            {
+                failureMessage_ = "the session store is not available";
+                state = handoffActivate::SETTLE;
+                return;
+            }
+
+            // The activation marks the durable handoff record. Session identity,
+            // complete authoritative history, TODOs, evidence and execution
+            // records are untouched by it.
+            activationOwner_ = correlationId_ + "-activate";
+
+            activation_ = store_->activateHandoff(handoffId_, handoffId_, activationOwner_);
+
+            state = activation_.submitted() ? handoffActivate::AWAIT
+                                            : handoffActivate::SETTLE;
+        }
+
+        break;
+
+        case handoffActivate::AWAIT:
+        {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - startedAt_);
+
+            if (elapsed >= ownTimeout_)
+            {
+                failureMessage_ = "the handoff activation did not complete within this "
+                                  "execution's own bound";
+                state = handoffActivate::SETTLE;
+                return;
+            }
+
+            database::CompletedOperation record;
+
+            if (!store_->scope()->takeCompletedFor(activationOwner_, record))
+                return;
+
+            if (record.status != database::OperationStatus::Succeeded ||
+                activation_.outcome == nullptr || !activation_.outcome->succeeded)
+            {
+                failureMessage_ = activation_.outcome != nullptr && !activation_.outcome->message.empty()
+                                      ? activation_.outcome->message : record.message;
+                state = handoffActivate::SETTLE;
+                return;
+            }
+
+            state = handoffActivate::REQUEST;
+        }
+
+        break;
+
+        case handoffActivate::REQUEST:
+        {
+            // Request the handoff-rooted context construction. It settles the
+            // correlated response when it completes, at a safe inference request
+            // boundary; an in-flight request keeps its original context.
+            const bool requested = owner_->contextManager()->requestConstruction(
+                sessionId_, budget_, true, emitter_, correlationId_, handoffId_);
+
+            if (!requested)
+            {
+                failureMessage_ = "the handoff-rooted context construction could not be requested";
+                state = handoffActivate::SETTLE;
+                return;
+            }
+
+            // This execution's own obligations are settled; the correlated
+            // response arrives later from the construction execution.
+            owner_->recordExecutionSettled();
+            settled_ = true;
+
+            state = system::FINISHED;
+        }
+
+        break;
+
+        case handoffActivate::SETTLE:
+        {
+            settled_ = true;
+
+            if (emitter_ != nullptr && !correlationId_.empty())
+            {
+                protocol::InvocationOutcome outcome;
+
+                outcome.succeeded = false;
+
+                outcome.error.failure = protocol::ProtocolFailure::Internal;
+                outcome.error.message = failureMessage_;
+                outcome.error.executed = false;
+                outcome.error.retryable = false;
+
+                emitter_->settle(correlationId_, outcome);
+            }
+
+            owner_->recordExecutionSettled();
+
+            state = system::FINISHED;
+        }
+
+        break;
+
+        default:
+        {
+            state = system::ERROR;
+        }
+
+        break;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// NativeSessionCapability
+// ---------------------------------------------------------------------------
+
+NativeSessionCapability::NativeSessionCapability(StateMachineList& machines,
+                                                session::SessionReadinessStore& storeReadiness,
+                                                std::string scopeName,
+                                                session::NowTracker* nowTracker,
+                                                context::ContextManager* contextManager,
+                                                protocol::CapabilityRegistry* capabilityRegistry)
+    : machines_(machines),
+      storeReadiness_(storeReadiness),
+      scopeName_(std::move(scopeName)),
+      nowTracker_(nowTracker),
+      contextManager_(contextManager),
+      capabilityRegistry_(capabilityRegistry)
+{
+}
+
+NativeSessionCapability::~NativeSessionCapability() = default;
+
+const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() const
+{
+    static const protocol::CapabilityDeclaration declared = [] {
+        protocol::CapabilityDeclaration declaration;
+
+        declaration.namespaceName = sessionNamespace;
+        declaration.description =
+            "Native session persistence and context management. Sessions carry information "
+            "independent of any inference request, model, provider or process lifetime. The "
+            "inference context is a disposable working projection of durable session records; "
+            "reconstruction never rewrites history.";
+        declaration.origin = sessionHostingOrigin;
+
+        declaration.operations.push_back(operation(
+            "create",
+            "Create a new session with a stable identity. Repeating creation with the same "
+            "identity reports the existing session.",
+            "session_created",
+            {
+                parameter("sessionId", "string", "A stable session identity. Generated when empty.", false, false),
+                parameter("projectScope", "string", "The project scope the session belongs to.", false, false),
+                parameter("title", "string", "A human-readable session title.", false, false),
+                parameter("mission", "string", "The mission instruction carried by the session.", false, false)
+            }));
+
+        declaration.operations.push_back(operation(
+            "list", "Discover the sessions this engine has persisted.", "session_list", {}));
+
+        declaration.operations.push_back(operation(
+            "get", "Inspect one session's current state and committed record counts.",
+            "session_state",
+            { parameter("sessionId", "string", "The session identity.", true) }));
+
+        declaration.operations.push_back(operation(
+            "history", "Retrieve the committed history of a session. Context filtering never "
+                       "deletes authoritative records; the full history remains available.",
+            "session_history",
+            {
+                parameter("sessionId", "string", "The session identity.", true),
+                parameter("afterSeq", "integer", "Only records after this sequence.", false, false),
+                parameter("kind", "string", "Only records of this kind.", false, false),
+                parameter("limit", "integer", "Maximum records returned.", false, false)
+            }));
+
+        declaration.operations.push_back(operation(
+            "now", "Observe NOW information for a session: requests currently being assembled, "
+                   "their evolving thinking, response text, tool calls and reported progress. "
+                   "NOW is runtime observation, not durable authority.",
+            "session_now",
+            { parameter("sessionId", "string", "The session identity.", true) }));
+
+        declaration.operations.push_back(operation(
+            "context", "Inspect the active and candidate context projections of a session: "
+                       "revision, estimated consumption, headroom, excluded categories and the "
+                       "last optimization decision.",
+            "session_context",
+            { parameter("sessionId", "string", "The session identity.", true) }));
+
+        declaration.operations.push_back(operation(
+            "rebuild", "Reconstruct a working context from authoritative records under the "
+                       "effective budget. This is routine operation, not exceptional recovery.",
+            "session_context_build",
+            {
+                parameter("sessionId", "string", "The session identity.", true),
+                parameter("budgetTokens", "integer", "The operator-configured context budget.", false, false),
+                parameter("capacityTokens", "integer", "The provider/model physical capacity.", false, false),
+                parameter("reserveTokens", "integer", "The reserved generation budget.", false, false),
+                parameter("promote", "boolean", "Promote the constructed context at a safe boundary.",
+                          false, true, protocol::Value::boolean(false))
+            }));
+
+        declaration.operations.push_back(operation(
+            "promote", "Promote the candidate context at a safe inference request boundary after "
+                       "its reconciliation with committed information.",
+            "session_promotion",
+            { parameter("sessionId", "string", "The session identity.", true) }));
+
+        declaration.operations.push_back(operation(
+            "optimize", "Evaluate whether replacing the active context is economically "
+                       "advantageous. Inputs and reasoning are exposed; estimates are "
+                       "distinguished from measured information.",
+            "session_optimization",
+            { parameter("sessionId", "string", "The session identity.", true) }));
+
+        declaration.operations.push_back(operation(
+            "handoff.prepare", "Prepare a session-preserving handoff from a supplied report, or "
+                               "request a continuity report through the existing inference "
+                               "capability. The durable session state is retained unchanged.",
+            "session_handoff",
+            {
+                parameter("sessionId", "string", "The session identity.", true),
+                parameter("handoffId", "string", "A stable handoff identity. Generated when empty.", false, false),
+                parameter("report", "string", "The supplied continuity report.", false, false),
+                parameter("provider", "string", "The provider selection for the replacement context.", false, false),
+                parameter("model", "string", "The model selection for the replacement context.", false, false),
+                parameter("requestReport", "boolean", "Request the report through inference instead.",
+                          false, true, protocol::Value::boolean(false))
+            }));
+
+        declaration.operations.push_back(operation(
+            "handoff.activate", "Activate a prepared handoff: the inference-layer projection is "
+                                "replaced while session identity, history, TODOs, evidence and "
+                                "execution records are retained. Provider or model may change at "
+                                "this boundary.",
+            "session_handoff_activation",
+            {
+                parameter("sessionId", "string", "The session identity.", true),
+                parameter("handoffId", "string", "The prepared handoff identity.", true),
+                parameter("budgetTokens", "integer", "The operator-configured context budget.", false, false),
+                parameter("capacityTokens", "integer", "The provider/model physical capacity.", false, false),
+                parameter("reserveTokens", "integer", "The reserved generation budget.", false, false)
+            }));
+
+        declaration.operations.push_back(operation(
+            "todo.add", "Add a session-scoped TODO.", "session_todo",
+            {
+                parameter("sessionId", "string", "The session identity.", true),
+                parameter("todoId", "string", "A stable TODO identity. Generated when empty.", false, false),
+                parameter("title", "string", "The TODO title.", true),
+                parameter("details", "string", "The TODO details.", false, false)
+            }));
+
+        declaration.operations.push_back(operation(
+            "todo.list", "List a session's TODOs.", "session_todo_list",
+            { parameter("sessionId", "string", "The session identity.", true) }));
+
+        declaration.operations.push_back(operation(
+            "todo.update", "Update a session TODO's status.", "session_todo",
+            {
+                parameter("sessionId", "string", "The session identity.", true),
+                parameter("todoId", "string", "The TODO identity.", true),
+                parameter("status", "string", "The new status.", true)
+            }));
+
+        declaration.operations.push_back(operation(
+            "execution.record", "Record one execution attempt against a session. This is the "
+                                "foundation for repetition evidence: repeated equivalent "
+                                "operations against unchanged conditions are identifiable.",
+            "session_execution",
+            {
+                parameter("sessionId", "string", "The session identity.", true),
+                parameter("operation", "string", "The operation performed.", true),
+                parameter("invocationId", "string", "The invocation identity, when one exists.", false, false),
+                parameter("conditionFingerprint", "string", "The fingerprint of the relevant conditions.", false, false),
+                parameter("resultFingerprint", "string", "The fingerprint of the result.", false, false),
+                parameter("outcome", "string", "The truthful recorded outcome.", false, false)
+            }));
+
+        declaration.operations.push_back(operation(
+            "repetition", "Identify repeated equivalent operations against unchanged recorded "
+                          "conditions and compare their results. The objective is detecting "
+                          "absence of progress, not counting identical commands.",
+            "session_repetition",
+            {
+                parameter("sessionId", "string", "The session identity.", true),
+                parameter("operation", "string", "The operation to examine.", true),
+                parameter("minRun", "integer", "The minimum run length reported.", false, true,
+                          protocol::Value::integer(2))
+            }));
+
+        declaration.operations.push_back(operation(
+            "handoffs.list", "List a session's handoff history with lifecycle status.",
+            "session_handoff_list",
+            { parameter("sessionId", "string", "The session identity.", true) }));
+
+        return declaration;
+    }();
+
+    return declared;
+}
+
+std::shared_ptr<session::SessionStore> NativeSessionCapability::tryAcquireStore() const
+{
+    return storeReadiness_.tryAcquire(scopeName_);
+}
+
+protocol::CapabilityRegistry* NativeSessionCapability::registry() const
+{
+    return capabilityRegistry_;
+}
+
+context::ContextManager* NativeSessionCapability::contextManager() const
+{
+    return contextManager_;
+}
+
+session::NowTracker* NativeSessionCapability::nowTracker() const
+{
+    return nowTracker_;
+}
+
+std::size_t NativeSessionCapability::invocationCount() const
+{
+    return invocationCount_;
+}
+
+std::size_t NativeSessionCapability::spawnedExecutionCount() const
+{
+    return spawnedExecutionCount_;
+}
+
+std::size_t NativeSessionCapability::refusedExecutionCount() const
+{
+    return refusedExecutionCount_;
+}
+
+std::size_t NativeSessionCapability::deferredRefusalCount() const
+{
+    return deferredRefusalCount_;
+}
+
+void NativeSessionCapability::recordExecutionSettled()
+{
+    if (inFlight_ > 0)
+        --inFlight_;
+}
+
+protocol::InvocationOutcome NativeSessionCapability::refuse(protocol::ProtocolError& error,
+                                                            protocol::ProtocolFailure kind,
+                                                            const std::string& message,
+                                                            bool executed, bool retryable)
+{
+    error.failure = kind;
+    error.message = message;
+    error.executed = executed;
+    error.retryable = retryable;
+
+    protocol::InvocationOutcome outcome;
+
+    outcome.succeeded = false;
+    outcome.error = error;
+
+    return outcome;
+}
+
+protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::InvocationRequest& request,
+                                                             protocol::ProtocolError& error)
+{
+    error = protocol::ProtocolError();
+
+    ++invocationCount_;
+
+    const std::string suffix = request.operation.size() > std::string(sessionNamespace).size() + 1
+                                ? request.operation.substr(std::string(sessionNamespace).size() + 1)
+                                : std::string();
+
+    // Immediate, in-memory observations first.
+    if (suffix == "now")
+    {
+        const std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+
+        if (sessionId.empty())
+        {
+            ++refusedExecutionCount_;
+            return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                          "a session identity is required", false, false);
+        }
+
+        if (nowTracker_ == nullptr)
+        {
+            ++refusedExecutionCount_;
+            return refuse(error, protocol::ProtocolFailure::Internal,
+                          "NOW observation is not established", false, true);
+        }
+
+        protocol::InvocationOutcome outcome;
+
+        outcome.succeeded = true;
+        outcome.resultType = "session_now";
+
+        protocol::Value value = protocol::Value::object();
+
+        value.setMember("sessionId", protocol::Value::text(sessionId));
+
+        const std::optional<session::SessionNow> now = nowTracker_->snapshot(sessionId);
+
+        value.setMember("found", protocol::Value::boolean(now.has_value()));
+
+        protocol::Value requests = protocol::Value::array(std::vector<protocol::Value>());
+
+        if (now.has_value())
+        {
+            for (const session::NowRequest& tracked : now->requests)
+            {
+                protocol::Value entry = protocol::Value::object();
+
+                entry.setMember("requestId", protocol::Value::text(tracked.requestId));
+                entry.setMember("provider", protocol::Value::text(tracked.provider));
+                entry.setMember("model", protocol::Value::text(tracked.model));
+                entry.setMember("thinking", protocol::Value::text(tracked.thinking));
+                entry.setMember("content", protocol::Value::text(tracked.content));
+                entry.setMember("terminal", protocol::Value::boolean(tracked.terminal));
+                entry.setMember("outcome", protocol::Value::text(tracked.outcome));
+                entry.setMember("prefillReported", protocol::Value::boolean(tracked.prefillReported));
+                entry.setMember("prefillProcessed", protocol::Value::integer(tracked.prefillProcessed));
+                entry.setMember("prefillCache", protocol::Value::integer(tracked.prefillCache));
+
+                protocol::Value toolCalls = protocol::Value::array(std::vector<protocol::Value>());
+
+                for (const session::NowToolCall& call : tracked.toolCalls)
+                {
+                    protocol::Value callEntry = protocol::Value::object();
+
+                    callEntry.setMember("index", protocol::Value::integer(call.index));
+                    callEntry.setMember("callId", protocol::Value::text(call.callId));
+                    callEntry.setMember("functionName", protocol::Value::text(call.functionName));
+                    callEntry.setMember("complete", protocol::Value::boolean(call.complete));
+
+                    if (!call.problem.empty())
+                        callEntry.setMember("problem", protocol::Value::text(call.problem));
+
+                    toolCalls.push(std::move(callEntry));
+                }
+
+                entry.setMember("toolCalls", std::move(toolCalls));
+
+                requests.push(std::move(entry));
+            }
+        }
+
+        value.setMember("requests", std::move(requests));
+
+        outcome.result = std::move(value);
+
+        return outcome;
+    }
+
+    if (suffix == "context")
+    {
+        const std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+
+        if (sessionId.empty())
+        {
+            ++refusedExecutionCount_;
+            return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                          "a session identity is required", false, false);
+        }
+
+        if (contextManager_ == nullptr)
+        {
+            ++refusedExecutionCount_;
+            return refuse(error, protocol::ProtocolFailure::Internal,
+                          "context management is not established", false, true);
+        }
+
+        protocol::InvocationOutcome outcome;
+
+        outcome.succeeded = true;
+        outcome.resultType = "session_context";
+
+        protocol::Value value = protocol::Value::object();
+
+        value.setMember("sessionId", protocol::Value::text(sessionId));
+        value.setMember("active", contextSummaryValue(contextManager_->activeContext(sessionId)));
+        value.setMember("candidate", contextSummaryValue(contextManager_->candidateContext(sessionId)));
+
+        const context::SessionContextState* contextState = contextManager_->sessionState(sessionId);
+
+        if (contextState != nullptr)
+        {
+            value.setMember("candidateStale", protocol::Value::boolean(contextState->candidateStale));
+            value.setMember("promotionCount", protocol::Value::integer(contextState->promotionCount));
+            value.setMember("rebuildCount", protocol::Value::integer(contextState->rebuildCount));
+
+            if (contextState->hasLastDecision)
+                value.setMember("lastDecision", decisionValue(contextState->lastDecision));
+
+            if (!contextState->lastConstructionFailure.empty())
+                value.setMember("lastConstructionFailure",
+                               protocol::Value::text(contextState->lastConstructionFailure));
+        }
+
+        outcome.result = std::move(value);
+
+        return outcome;
+    }
+
+    if (suffix == "promote")
+    {
+        const std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+
+        if (sessionId.empty())
+        {
+            ++refusedExecutionCount_;
+            return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                          "a session identity is required", false, false);
+        }
+
+        if (contextManager_ == nullptr)
+        {
+            ++refusedExecutionCount_;
+            return refuse(error, protocol::ProtocolFailure::Internal,
+                          "context management is not established", false, true);
+        }
+
+        std::string message;
+
+        const bool promoted = contextManager_->promoteCandidate(sessionId, message);
+
+        protocol::InvocationOutcome outcome;
+
+        outcome.succeeded = promoted;
+        outcome.resultType = "session_promotion";
+
+        protocol::Value value = protocol::Value::object();
+
+        value.setMember("sessionId", protocol::Value::text(sessionId));
+        value.setMember("promoted", protocol::Value::boolean(promoted));
+
+        if (!message.empty())
+            value.setMember("message", protocol::Value::text(message));
+
+        outcome.result = std::move(value);
+
+        if (!promoted)
+        {
+            error.failure = protocol::ProtocolFailure::InvalidArgument;
+            error.message = message;
+            error.executed = false;
+            error.retryable = false;
+        }
+
+        return outcome;
+    }
+
+    if (suffix == "optimize")
+    {
+        const std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+
+        if (sessionId.empty())
+        {
+            ++refusedExecutionCount_;
+            return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                          "a session identity is required", false, false);
+        }
+
+        if (contextManager_ == nullptr)
+        {
+            ++refusedExecutionCount_;
+            return refuse(error, protocol::ProtocolFailure::Internal,
+                          "context management is not established", false, true);
+        }
+
+        protocol::InvocationOutcome outcome;
+
+        outcome.succeeded = true;
+        outcome.resultType = "session_optimization";
+
+        protocol::Value value = decisionValue(contextManager_->evaluateCompaction(sessionId));
+
+        value.setMember("sessionId", protocol::Value::text(sessionId));
+
+        outcome.result = std::move(value);
+
+        return outcome;
+    }
+
+    // Everything below is database-backed and deferred.
+    if (request.emitter == nullptr)
+    {
+        ++refusedExecutionCount_;
+        return refuse(error, protocol::ProtocolFailure::Internal,
+                      "this invocation provides no emitter to settle its outcome", false, false);
+    }
+
+    if (request.correlationId.empty())
+    {
+        ++refusedExecutionCount_;
+        return refuse(error, protocol::ProtocolFailure::InvalidMessage,
+                      "this invocation carries no correlation identity to settle", false, false);
+    }
+
+    const std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+
+    if (sessionId.empty() && suffix != "create" && suffix != "list")
+    {
+        ++refusedExecutionCount_;
+        return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                      "a session identity is required", false, false);
+    }
+
+    std::shared_ptr<session::SessionStore> store = tryAcquireStore();
+
+        if (store == nullptr)
+    {
+        // The absence is reported, never accommodated.
+        ++refusedExecutionCount_;
+        return refuse(error, protocol::ProtocolFailure::Internal,
+                      "the session store is not available for scope '" + scopeName_ + "'",
+                      false, true);
+    }
+
+    if (!request.emitter->defer(request.correlationId, [] { /* inert by design */ }))
+    {
+        ++deferredRefusalCount_;
+        return refuse(error, protocol::ProtocolFailure::CapacityExhausted,
+                      "the deferred settlement capacity is exhausted", false, true);
+    }
+
+    ++spawnedExecutionCount_;
+    ++inFlight_;
+
+    const std::string owner = "session-op-" + request.correlationId;
+
+    protocol::InvocationOutcome outcome;
+
+    if (suffix == "create")
+    {
+        const std::string identity = sessionId.empty() ? generatedIdentity("session") : sessionId;
+
+        auto outcomeHolder = std::make_shared<std::shared_ptr<session::CreateSessionOutcome>>();
+
+        machines_.create<SessionOperationExecution>(
+            machines_, store, owner, request.correlationId, request.emitter, "session_created",
+            [store, outcomeHolder, identity,
+             projectScope = stringArgument(request.arguments, "projectScope", std::string()),
+             title = stringArgument(request.arguments, "title", std::string()),
+             mission = stringArgument(request.arguments, "mission", std::string()), owner]
+            (std::string& failureMessage) -> bool
+            {
+                const auto submitted = store->createSession(identity, projectScope, title,
+                                                             mission, "{}", owner);
+
+                if (!submitted.submitted())
+                {
+                    failureMessage = submitted.failureMessage;
+                    return false;
+                }
+
+                // The outcome pointer is set at submission; its contents are
+                // filled on the scope's worker thread and read after the
+                // completion is observed. Never copied while empty.
+                *outcomeHolder = submitted.outcome;
+
+                return true;
+            },
+            [outcomeHolder]() -> protocol::Value
+            {
+                const session::CreateSessionOutcome& outcome = **outcomeHolder;
+
+                protocol::Value value = sessionInfoValue(outcome.session);
+
+                value.setMember("alreadyExisted", protocol::Value::boolean(outcome.alreadyExisted));
+
+                return value;
+            });
+    }
+    else if (suffix == "list")
+    {
+        auto outcomeHolder = std::make_shared<std::shared_ptr<session::SessionListOutcome>>();
+
+        machines_.create<SessionOperationExecution>(
+            machines_, store, owner, request.correlationId, request.emitter, "session_list",
+            [store, outcomeHolder, owner](std::string& failureMessage) -> bool
+            {
+                const auto submitted = store->listSessions(owner);
+
+                if (!submitted.submitted())
+                {
+                    failureMessage = submitted.failureMessage;
+                    return false;
+                }
+
+                *outcomeHolder = submitted.outcome;
+
+                return true;
+            },
+            [outcomeHolder]() -> protocol::Value
+            {
+                const session::SessionListOutcome& outcome = **outcomeHolder;
+
+                protocol::Value sessions = protocol::Value::array(std::vector<protocol::Value>());
+
+                for (const session::SessionInfo& info : outcome.sessions)
+                    sessions.push(sessionInfoValue(info));
+
+                protocol::Value value = protocol::Value::object();
+
+                value.setMember("sessions", std::move(sessions));
+                value.setMember("count",
+                               protocol::Value::integer(static_cast<std::int64_t>(outcome.sessions.size())));
+
+                return value;
+            });
+    }
+    else if (suffix == "get")
+    {
+        auto outcomeHolder = std::make_shared<std::shared_ptr<session::GetSessionOutcome>>();
+
+        machines_.create<SessionOperationExecution>(
+            machines_, store, owner, request.correlationId, request.emitter, "session_state",
+            [store, outcomeHolder, sessionId, owner](std::string& failureMessage) -> bool
+            {
+                const auto submitted = store->getSession(sessionId, owner);
+
+                if (!submitted.submitted())
+                {
+                    failureMessage = submitted.failureMessage;
+                    return false;
+                }
+
+                *outcomeHolder = submitted.outcome;
+
+                return true;
+            },
+            [outcomeHolder]() -> protocol::Value
+            {
+                const session::GetSessionOutcome& outcome = **outcomeHolder;
+
+                protocol::Value value = protocol::Value::object();
+
+                value.setMember("found", protocol::Value::boolean(outcome.found));
+
+                if (outcome.found)
+                    value.setMember("session", sessionInfoValue(outcome.session));
+
+                value.setMember("recordCount", protocol::Value::integer(outcome.recordCount));
+                value.setMember("executionCount", protocol::Value::integer(outcome.executionCount));
+                value.setMember("todoCount", protocol::Value::integer(outcome.todoCount));
+
+                return value;
+            });
+    }
+    else if (suffix == "history")
+    {
+        const std::int64_t afterSeq = integerArgument(request.arguments, "afterSeq").value_or(0);
+        const std::string kind = stringArgument(request.arguments, "kind", std::string());
+        const std::int64_t limit = integerArgument(request.arguments, "limit").value_or(0);
+
+        auto outcomeHolder = std::make_shared<std::shared_ptr<session::HistoryOutcome>>();
+
+        machines_.create<SessionOperationExecution>(
+            machines_, store, owner, request.correlationId, request.emitter, "session_history",
+            [store, outcomeHolder, sessionId, afterSeq, kind, limit, owner]
+            (std::string& failureMessage) -> bool
+            {
+                const auto submitted = store->fetchHistory(sessionId, afterSeq, kind, limit, owner);
+
+                if (!submitted.submitted())
+                {
+                    failureMessage = submitted.failureMessage;
+                    return false;
+                }
+
+                *outcomeHolder = submitted.outcome;
+
+                return true;
+            },
+            [outcomeHolder]() -> protocol::Value
+            {
+                const session::HistoryOutcome& outcome = **outcomeHolder;
+
+                protocol::Value records = protocol::Value::array(std::vector<protocol::Value>());
+
+                for (const session::SessionRecord& record : outcome.records)
+                    records.push(recordValue(record));
+
+                protocol::Value value = protocol::Value::object();
+
+                value.setMember("records", std::move(records));
+                value.setMember("count",
+                               protocol::Value::integer(static_cast<std::int64_t>(outcome.records.size())));
+
+                return value;
+            });
+    }
+    else if (suffix == "rebuild")
+    {
+        // Routine budget enforcement and candidate construction. The
+        // construction execution settles this invocation when it completes.
+        if (!contextManager_->requestConstruction(sessionId, budgetFromArguments(request.arguments),
+                                                 booleanArgument(request.arguments, "promote", false),
+                                                 request.emitter, request.correlationId))
+        {
+            --inFlight_;
+            return refuse(error, protocol::ProtocolFailure::Internal,
+                          "the context construction could not be requested", false, true);
+        }
+    }
+    else if (suffix == "handoff.prepare")
+    {
+        const std::string handoffId = stringArgument(request.arguments, "handoffId", std::string());
+        const std::string report = stringArgument(request.arguments, "report", std::string());
+        const bool requestReport = booleanArgument(request.arguments, "requestReport", false);
+
+        if (!requestReport && report.empty())
+        {
+            --inFlight_;
+            return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                          "a report is required unless requestReport is set", false, false);
+        }
+
+        const std::string identity = handoffId.empty() ? generatedIdentity("handoff") : handoffId;
+
+        machines_.create<HandoffPrepareExecution>(
+            machines_, this, sessionId, identity, report,
+            stringArgument(request.arguments, "provider", std::string()),
+            stringArgument(request.arguments, "model", std::string()),
+            requestReport, request.correlationId, request.emitter);
+    }
+    else if (suffix == "handoff.activate")
+    {
+        const std::string handoffId = stringArgument(request.arguments, "handoffId", std::string());
+
+        if (handoffId.empty())
+        {
+            --inFlight_;
+            return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                          "a handoff identity is required", false, false);
+        }
+
+        machines_.create<HandoffActivationExecution>(
+            machines_, this, sessionId, handoffId, budgetFromArguments(request.arguments),
+            request.correlationId, request.emitter);
+    }
+    else if (suffix == "todo.add")
+    {
+        const std::string title = stringArgument(request.arguments, "title", std::string());
+        const std::string details = stringArgument(request.arguments, "details", std::string());
+
+        if (title.empty())
+        {
+            --inFlight_;
+            return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                          "a TODO title is required", false, false);
+        }
+
+        const std::string todoId = stringArgument(request.arguments, "todoId", std::string());
+        const std::string identity = todoId.empty() ? generatedIdentity("todo") : todoId;
+
+        auto outcomeHolder = std::make_shared<std::shared_ptr<session::TodoOutcome>>();
+
+        machines_.create<SessionOperationExecution>(
+            machines_, store, owner, request.correlationId, request.emitter, "session_todo",
+            [store, outcomeHolder, sessionId, identity, title, details, owner]
+            (std::string& failureMessage) -> bool
+            {
+                const auto submitted = store->addTodo(sessionId, identity, title, details, owner);
+
+                if (!submitted.submitted())
+                {
+                    failureMessage = submitted.failureMessage;
+                    return false;
+                }
+
+                *outcomeHolder = submitted.outcome;
+
+                return true;
+            },
+            [outcomeHolder]() -> protocol::Value
+            {
+                                return todoValue((**outcomeHolder).todo);
+            });
+    }
+    else if (suffix == "todo.list")
+    {
+        auto outcomeHolder = std::make_shared<std::shared_ptr<session::TodoListOutcome>>();
+
+        machines_.create<SessionOperationExecution>(
+            machines_, store, owner, request.correlationId, request.emitter, "session_todo_list",
+            [store, outcomeHolder, sessionId, owner](std::string& failureMessage) -> bool
+            {
+                const auto submitted = store->listTodos(sessionId, owner);
+
+                if (!submitted.submitted())
+                {
+                    failureMessage = submitted.failureMessage;
+                    return false;
+                }
+
+                *outcomeHolder = submitted.outcome;
+
+                return true;
+            },
+            [outcomeHolder]() -> protocol::Value
+            {
+                const session::TodoListOutcome& outcome = **outcomeHolder;
+
+                protocol::Value todos = protocol::Value::array(std::vector<protocol::Value>());
+
+                for (const session::TodoRecord& todo : outcome.todos)
+                    todos.push(todoValue(todo));
+
+                protocol::Value value = protocol::Value::object();
+
+                value.setMember("todos", std::move(todos));
+                value.setMember("count",
+                               protocol::Value::integer(static_cast<std::int64_t>(outcome.todos.size())));
+
+                return value;
+            });
+    }
+    else if (suffix == "todo.update")
+    {
+        const std::string todoId = stringArgument(request.arguments, "todoId", std::string());
+        const std::string status = stringArgument(request.arguments, "status", std::string());
+
+        auto outcomeHolder = std::make_shared<std::shared_ptr<session::TodoOutcome>>();
+
+        machines_.create<SessionOperationExecution>(
+            machines_, store, owner, request.correlationId, request.emitter, "session_todo",
+            [store, outcomeHolder, sessionId, todoId, status, owner]
+            (std::string& failureMessage) -> bool
+            {
+                const auto submitted = store->updateTodoStatus(sessionId, todoId, status, owner);
+
+                if (!submitted.submitted())
+                {
+                    failureMessage = submitted.failureMessage;
+                    return false;
+                }
+
+                *outcomeHolder = submitted.outcome;
+
+                return true;
+            },
+            [outcomeHolder]() -> protocol::Value
+            {
+                                return todoValue((**outcomeHolder).todo);
+            });
+    }
+    else if (suffix == "execution.record")
+    {
+        const std::string performedOperation = stringArgument(request.arguments, "operation", std::string());
+
+        if (performedOperation.empty())
+        {
+            --inFlight_;
+            return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                          "an operation is required", false, false);
+        }
+
+        auto outcomeHolder = std::make_shared<std::shared_ptr<session::ExecutionRecordOutcome>>();
+
+        machines_.create<SessionOperationExecution>(
+            machines_, store, owner, request.correlationId, request.emitter, "session_execution",
+            [store, outcomeHolder, sessionId, performedOperation,
+             invocationId = stringArgument(request.arguments, "invocationId", std::string()),
+             conditionFingerprint = stringArgument(request.arguments, "conditionFingerprint", std::string()),
+             resultFingerprint = stringArgument(request.arguments, "resultFingerprint", std::string()),
+             outcome = stringArgument(request.arguments, "outcome", std::string()), owner]
+            (std::string& failureMessage) -> bool
+            {
+                const auto submitted = store->recordExecution(
+                    sessionId, performedOperation, invocationId, conditionFingerprint,
+                    resultFingerprint, outcome, owner);
+
+                if (!submitted.submitted())
+                {
+                    failureMessage = submitted.failureMessage;
+                    return false;
+                }
+
+                *outcomeHolder = submitted.outcome;
+
+                return true;
+            },
+            [outcomeHolder]() -> protocol::Value
+            {
+                const session::ExecutionRecordOutcome& record = **outcomeHolder;
+
+                protocol::Value value = protocol::Value::object();
+
+                value.setMember("recordId", protocol::Value::text(record.recordId));
+                value.setMember("seq", protocol::Value::integer(record.seq));
+
+                return value;
+            });
+    }
+    else if (suffix == "repetition")
+    {
+        const std::string performedOperation = stringArgument(request.arguments, "operation", std::string());
+
+        if (performedOperation.empty())
+        {
+            --inFlight_;
+            return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                          "an operation is required", false, false);
+        }
+
+        const std::int64_t minRun = integerArgument(request.arguments, "minRun").value_or(2);
+
+        auto outcomeHolder = std::make_shared<std::shared_ptr<session::RepetitionOutcome>>();
+
+        machines_.create<SessionOperationExecution>(
+            machines_, store, owner, request.correlationId, request.emitter, "session_repetition",
+            [store, outcomeHolder, sessionId, performedOperation, minRun, owner]
+            (std::string& failureMessage) -> bool
+            {
+                const auto submitted = store->detectRepetition(sessionId, performedOperation,
+                                                               minRun, owner);
+
+                if (!submitted.submitted())
+                {
+                    failureMessage = submitted.failureMessage;
+                    return false;
+                }
+
+                *outcomeHolder = submitted.outcome;
+
+                return true;
+            },
+            [outcomeHolder, minRun]() -> protocol::Value
+            {
+                const session::RepetitionOutcome& outcome = **outcomeHolder;
+
+                protocol::Value runs = protocol::Value::array(std::vector<protocol::Value>());
+
+                for (const session::RepetitionRun& run : outcome.runs)
+                {
+                    protocol::Value entry = protocol::Value::object();
+
+                    entry.setMember("operation", protocol::Value::text(run.operation));
+                    entry.setMember("conditionFingerprint",
+                                   protocol::Value::text(run.conditionFingerprint));
+                    entry.setMember("count", protocol::Value::integer(run.count));
+                    entry.setMember("firstSeq", protocol::Value::integer(run.firstSeq));
+                    entry.setMember("lastSeq", protocol::Value::integer(run.lastSeq));
+                    entry.setMember("identicalResults", protocol::Value::boolean(run.identicalResults));
+                    entry.setMember("noProgress", protocol::Value::boolean(run.noProgress));
+
+                    runs.push(std::move(entry));
+                }
+
+                protocol::Value value = protocol::Value::object();
+
+                value.setMember("runs", std::move(runs));
+                value.setMember("minRun", protocol::Value::integer(minRun));
+
+                return value;
+            });
+    }
+    else if (suffix == "handoffs.list")
+    {
+        auto outcomeHolder = std::make_shared<std::shared_ptr<session::HandoffListOutcome>>();
+
+        machines_.create<SessionOperationExecution>(
+            machines_, store, owner, request.correlationId, request.emitter, "session_handoff_list",
+            [store, outcomeHolder, sessionId, owner](std::string& failureMessage) -> bool
+            {
+                const auto submitted = store->listHandoffs(sessionId, owner);
+
+                if (!submitted.submitted())
+                {
+                    failureMessage = submitted.failureMessage;
+                    return false;
+                }
+
+                *outcomeHolder = submitted.outcome;
+
+                return true;
+            },
+            [outcomeHolder]() -> protocol::Value
+            {
+                const session::HandoffListOutcome& outcome = **outcomeHolder;
+
+                protocol::Value handoffs = protocol::Value::array(std::vector<protocol::Value>());
+
+                for (const session::HandoffRecord& handoff : outcome.handoffs)
+                {
+                    protocol::Value entry = protocol::Value::object();
+
+                    entry.setMember("id", protocol::Value::text(handoff.id));
+                    entry.setMember("status", protocol::Value::text(handoff.status));
+                    entry.setMember("provider", protocol::Value::text(handoff.provider));
+                    entry.setMember("model", protocol::Value::text(handoff.model));
+                    entry.setMember("reportChars",
+                                   protocol::Value::integer(static_cast<std::int64_t>(handoff.report.size())));
+                    entry.setMember("createdAt", protocol::Value::text(handoff.createdAt));
+                    entry.setMember("activatedAt", protocol::Value::text(handoff.activatedAt));
+
+                    handoffs.push(std::move(entry));
+                }
+
+                protocol::Value value = protocol::Value::object();
+
+                value.setMember("handoffs", std::move(handoffs));
+                value.setMember("count",
+                               protocol::Value::integer(static_cast<std::int64_t>(outcome.handoffs.size())));
+
+                return value;
+            });
+    }
+    else
+    {
+        --inFlight_;
+        return refuse(error, protocol::ProtocolFailure::UnknownOperation,
+                      "the session capability does not provide " + request.operation, false, false);
+    }
+
+    outcome.deferred = true;
+
+    return outcome;
+}
+
+}

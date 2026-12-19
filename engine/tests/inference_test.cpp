@@ -672,6 +672,11 @@ struct FixtureEngine
     ConfigurationStore store;
     InferenceCapabilitySettings settings;
     std::unique_ptr<NativeInferenceCapability> capability;
+    // Session persistence targets for the fixture. Absent readiness means the
+    // engine operates normally without session persistence; these existing
+    // inference checks are unchanged by it.
+        moriarty::engine::session::SessionReadinessStore sessionReadiness;
+        moriarty::engine::session::NowTracker nowTracker;
     DemoEchoCapability echo;
 
     bool assemble(FixtureHttpServer& server, bool publishProviders = true, bool registerProvider = true,
@@ -712,7 +717,8 @@ struct FixtureEngine
         }
 
         capability = std::make_unique<NativeInferenceCapability>(
-            machines, settings, providers, &capabilities, &store);
+            machines, settings, providers, &capabilities, &store,
+            sessionReadiness, std::string(), &nowTracker);
 
         ProtocolError registrationError;
 
@@ -1256,7 +1262,7 @@ void checkCancellation()
     auto execution = engine.machines.create<InferenceRequestExecution>(
         engine.machines, engine.settings, engine.capability.get(), engine.providers,
         &engine.capabilities, &engine.store, std::string(), "cancel test", std::string(),
-        std::string(), SamplingParameters(), false, std::nullopt, "fixture:cancel", &emitter);
+                std::string(), SamplingParameters(), false, std::nullopt, "fixture:cancel", &emitter, std::string(), nullptr, nullptr);
 
     require(driveUntil(engine.machines,
                        [&emitter] { return !emitter.chunksOf("content").empty(); }, 4000),
@@ -1468,7 +1474,7 @@ void checkCleanShutdown()
     auto execution = engine.machines.create<InferenceRequestExecution>(
         engine.machines, engine.settings, engine.capability.get(), engine.providers,
         &engine.capabilities, &engine.store, std::string(), "shutdown test", std::string(),
-        std::string(), SamplingParameters(), false, std::nullopt, "fixture:shutdown", &emitter);
+                std::string(), SamplingParameters(), false, std::nullopt, "fixture:shutdown", &emitter, std::string(), nullptr, nullptr);
 
     const std::size_t registeredBefore = engine.machines.registeredCount();
 
@@ -1795,12 +1801,12 @@ void checkNoGlobalState()
     auto firstExecution = engine.machines.create<InferenceRequestExecution>(
         engine.machines, engine.settings, engine.capability.get(), engine.providers,
         &engine.capabilities, &engine.store, std::string(), "first", std::string(),
-        std::string(), SamplingParameters(), false, std::nullopt, "fixture:independent-1", &first);
+                std::string(), SamplingParameters(), false, std::nullopt, "fixture:independent-1", &first, std::string(), nullptr, nullptr);
 
     auto secondExecution = engine.machines.create<InferenceRequestExecution>(
         engine.machines, engine.settings, engine.capability.get(), engine.providers,
         &engine.capabilities, &engine.store, std::string(), "second", std::string(),
-        std::string(), SamplingParameters(), false, std::nullopt, "fixture:independent-2", &second);
+                std::string(), SamplingParameters(), false, std::nullopt, "fixture:independent-2", &second, std::string(), nullptr, nullptr);
 
     require(firstExecution->id() != secondExecution->id(), "each execution has its own instance identity");
 
@@ -2058,8 +2064,12 @@ void checkSessionIntegration()
     inferenceSettings.idleTimeout = std::chrono::milliseconds(2000);
     inferenceSettings.totalTimeout = std::chrono::milliseconds(20000);
 
+        moriarty::engine::session::SessionReadinessStore sessionReadiness;
+        moriarty::engine::session::NowTracker nowTracker;
+
     NativeInferenceCapability inferenceCapability(
-        machines, inferenceSettings, inferenceProviders, &context->capabilities(), &configurationStore);
+        machines, inferenceSettings, inferenceProviders, &context->capabilities(), &configurationStore,
+        sessionReadiness, std::string(), &nowTracker);
 
     // The inference capability is registered on the session context so a
     // participant can invoke it over real TCP.

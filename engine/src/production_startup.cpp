@@ -29,6 +29,9 @@
 #include "moriarty/engine/native_capabilities.h"
 #include "moriarty/engine/openai_compatible_provider.h"
 #include "moriarty/engine/protocol_session.h"
+#include "moriarty/engine/session.h"
+#include "moriarty/engine/session_capabilities.h"
+#include "moriarty/engine/session_context.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
 #include "moriarty/engine/tcp_transport.h"
@@ -113,6 +116,18 @@ int runProductionEngine(const ProductionEnginePaths& paths)
         configurationStore, databaseReadiness, std::vector<std::string>{ database::engineScopeName },
         database::DatabaseScope::defaultSubmissionCapacity, paths.storageRoot, &changeDispatcher);
 
+    // --- Session persistence and context management ------------------------
+    //
+    // The session subsystem observes database scope readiness locally in its
+    // own states and establishes the additive session schema. The context
+    // manager and the native session capability resolve the store from the
+    // published readiness; there is no central startup dependency resolver.
+
+    session::SessionReadinessStore sessionStoreReadiness;
+    session::NowTracker nowTracker;
+
+    auto sessionSubsystem = machines.create<session::SessionSubsystem>(
+        databaseReadiness, sessionStoreReadiness, database::engineScopeName, &changeDispatcher);
     // --- Change notification ------------------------------------------------
     auto changeNotifier = machines.create<notifications::ChangeNotifier>(changeDispatcher);
 
@@ -170,12 +185,36 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     else
     {
         inferenceCapability = std::make_unique<capabilities::NativeInferenceCapability>(
-            machines, inferenceSettings, inferenceProviders, &context->capabilities(), &configurationStore);
+            machines, inferenceSettings, inferenceProviders, &context->capabilities(), &configurationStore,
+            sessionStoreReadiness, database::engineScopeName, &nowTracker);
 
         if (!context->capabilities().registerLocal("native-engine", inferenceCapability->declaration(),
                                                   inferenceCapability.get(), registrationError))
             std::cout << "the inference capability could not be registered: " << registrationError.describe() << '\n';
     }
+
+    // --- Context management -------------------------------------------------
+    //
+    // The context manager observes committed changes through the existing
+    // notification infrastructure and constructs candidate contexts without
+    // pausing productive activity. The inference capability is its boundary
+    // probe: promotion occurs only at a safe inference request boundary.
+    auto contextManager = machines.create<context::ContextManager>(
+        machines, &changeDispatcher, database::engineScopeName, sessionStoreReadiness,
+        &nowTracker, inferenceCapability.get(), context::ContextSelectionPolicy());
+
+    // --- Native session capability ------------------------------------------
+    //
+    // Session and context operations are exposed through the existing
+    // universal capability contract. No separate context protocol exists.
+    std::unique_ptr<capabilities::NativeSessionCapability> sessionCapability =
+        std::make_unique<capabilities::NativeSessionCapability>(
+            machines, sessionStoreReadiness, database::engineScopeName, &nowTracker,
+            contextManager.get(), &context->capabilities());
+
+    if (!context->capabilities().registerLocal("native-engine", sessionCapability->declaration(),
+                                              sessionCapability.get(), registrationError))
+        std::cout << "the session capability could not be registered: " << registrationError.describe() << '\n';
 
 
     // --- Listening endpoint and protocol sessions ---------------------------
@@ -196,9 +235,10 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     ::signal(SIGINT, requestProductionShutdown);
     ::signal(SIGTERM, requestProductionShutdown);
 
-    std::cout << "admitted the configuration loader, the database subsystem, the change notifier,\n";
-    std::cout << "the listening endpoint, the native filesystem capability, the native inference\n";
-    std::cout << "capability and the engine diagnostics publisher. Stop with SIGINT or SIGTERM.\n";
+    std::cout << "admitted the configuration loader, the database subsystem, the session subsystem,",
+    std::cout << "the change notifier, the listening endpoint, the native filesystem capability, the",
+    std::cout << "native inference capability, the context manager, the native session capability and",
+    std::cout << "the engine diagnostics publisher. Stop with SIGINT or SIGTERM.\n";
     std::cout << '\n';
 
     const auto startedAt = std::chrono::steady_clock::now();
@@ -217,6 +257,8 @@ int runProductionEngine(const ProductionEnginePaths& paths)
         listener->requestState(moriarty::engine::system::SHUTDOWN);
         diagnostics->requestState(moriarty::engine::system::SHUTDOWN);
         databaseSubsystem->requestState(moriarty::engine::system::SHUTDOWN);
+        sessionSubsystem->requestState(moriarty::engine::system::SHUTDOWN);
+        contextManager->requestState(moriarty::engine::system::SHUTDOWN);
         configurationLoader->requestState(moriarty::engine::system::SHUTDOWN);
         changeNotifier->requestState(moriarty::engine::system::SHUTDOWN);
 
@@ -305,6 +347,10 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     if (inferenceCapability)
         std::cout << "inference invocations: " << inferenceCapability->invocationCount()
                   << "; settled: " << inferenceCapability->settledExecutionCount() << '\n';
+    if (sessionCapability)
+        std::cout << "session invocations: " << sessionCapability->invocationCount() << '\n';
+    std::cout << "context constructions: " << contextManager->constructionCount()
+              << "; promotions: " << contextManager->promotionCount() << '\n';
     std::cout << "diagnostic records emitted: " << diagnostics->emittedCount() << '\n';
     std::cout << "diagnostic publications reached: " << context->diagnostics().publishedCount() << '\n';
     std::cout << "instances retired: " << machines.retiredCount() << '\n';
