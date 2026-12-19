@@ -1953,6 +1953,39 @@ void checkCapabilityInvoke()
 
     require(capability.invocationCount() == 5, "every invocation is accounted");
 
+    protocol::InvocationRequest pauseRequest;
+    pauseRequest.operation = "session.agent.pause";
+    protocol::Value pauseArguments = protocol::Value::object();
+    pauseArguments.setMember("sessionId", protocol::Value::text("cap-session"));
+    pauseRequest.arguments = std::move(pauseArguments);
+    protocol::InvocationOutcome pauseOutcome = capability.invoke(pauseRequest, invokeError);
+    require(pauseOutcome.succeeded && pauseOutcome.result.member("paused") != nullptr
+            && pauseOutcome.result.member("paused")->isBoolean(),
+            "pause is exposed through the session capability");
+
+    protocol::InvocationRequest submitRequest;
+    submitRequest.operation = "session.agent.submit";
+    protocol::Value submitArguments = protocol::Value::object();
+    submitArguments.setMember("sessionId", protocol::Value::text("cap-session"));
+    submitArguments.setMember("content", protocol::Value::text("native control test"));
+    submitRequest.arguments = std::move(submitArguments);
+    protocol::InvocationOutcome submitOutcome = capability.invoke(submitRequest, invokeError);
+    require(submitOutcome.succeeded, "user intervention can be submitted while paused");
+
+    protocol::InvocationRequest resumeRequest;
+    resumeRequest.operation = "session.agent.resume";
+    protocol::Value resumeArguments = protocol::Value::object();
+    resumeArguments.setMember("sessionId", protocol::Value::text("cap-session"));
+    resumeRequest.arguments = std::move(resumeArguments);
+    protocol::InvocationOutcome resumeOutcome = capability.invoke(resumeRequest, invokeError);
+    bool resumedPaused = true;
+    if (resumeOutcome.result.member("paused") != nullptr)
+        resumeOutcome.result.member("paused")->asBoolean(resumedPaused);
+    require(resumeOutcome.succeeded && !resumedPaused,
+            "resume reopens native agent progression");
+
+    require(capability.invocationCount() == 8, "agent control invocations are accounted");
+
     dispatcher.close();
     fixture.scope->shutdown();
     cleanup(root);

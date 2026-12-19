@@ -45,6 +45,9 @@
 #include "moriarty/engine/session_context.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
+#include "moriarty/engine/agent_loop.h"
+#include <mutex>
+#include <unordered_map>
 
 namespace moriarty::engine::capabilities
 {
@@ -360,6 +363,8 @@ public:
     std::size_t refusedExecutionCount() const;
     std::size_t deferredRefusalCount() const;
 
+    std::shared_ptr<agent::AgentLoop> ensureAgentLoop(const std::string& sessionId);
+    std::shared_ptr<agent::AgentLoop> tryAgentLoop(const std::string& sessionId) const;
     // Called by one of its own executions when it settles.
     void recordExecutionSettled();
 
@@ -381,6 +386,8 @@ private:
     std::size_t refusedExecutionCount_ = 0;
     std::size_t deferredRefusalCount_ = 0;
     std::size_t inFlight_ = 0;
+    mutable std::mutex loopsMutex_;
+    mutable std::unordered_map<std::string, std::weak_ptr<agent::AgentLoop>> agentLoops_;
 };
 
 }

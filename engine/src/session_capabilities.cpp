@@ -924,6 +924,33 @@ NativeSessionCapability::NativeSessionCapability(StateMachineList& machines,
 
 NativeSessionCapability::~NativeSessionCapability() = default;
 
+std::shared_ptr<agent::AgentLoop> NativeSessionCapability::ensureAgentLoop(const std::string& sessionId)
+{
+    std::lock_guard<std::mutex> lock(loopsMutex_);
+    const auto found = agentLoops_.find(sessionId);
+    if (found != agentLoops_.end())
+    {
+        std::shared_ptr<agent::AgentLoop> existing = found->second.lock();
+        if (existing != nullptr)
+            return existing;
+    }
+    std::shared_ptr<session::SessionStore> store = tryAcquireStore();
+    if (store == nullptr || sessionId.empty())
+        return nullptr;
+    agent::AgentLoopSettings settings;
+    std::shared_ptr<agent::AgentLoop> loop = machines_.create<agent::AgentLoop>(
+        machines_, settings, sessionId, store, capabilityRegistry_, contextManager_, nullptr, nowTracker_);
+    agentLoops_[sessionId] = loop;
+    return loop;
+}
+std::shared_ptr<agent::AgentLoop> NativeSessionCapability::tryAgentLoop(const std::string& sessionId) const
+{
+    std::lock_guard<std::mutex> lock(loopsMutex_);
+    const auto found = agentLoops_.find(sessionId);
+    return found == agentLoops_.end() ? nullptr : found->second.lock();
+}
+
+
 const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() const
 {
     static const protocol::CapabilityDeclaration declared = [] {
@@ -948,6 +975,38 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
                 parameter("title", "string", "A human-readable session title.", false, false),
                 parameter("mission", "string", "The mission instruction carried by the session.", false, false)
             }));
+
+        declaration.operations.push_back(operation(
+            "agent.status", "Inspect the native agent loop state.", "agent_status",
+            { parameter("sessionId", "string", "The persistent session identity.", true) }));
+        declaration.operations.push_back(operation(
+            "agent.pause", "Pause automatic model delivery.", "agent_pause",
+            { parameter("sessionId", "string", "The persistent session identity.", true) }));
+        declaration.operations.push_back(operation(
+            "agent.resume", "Resume normal automatic progression.", "agent_resume",
+            { parameter("sessionId", "string", "The persistent session identity.", true) }));
+        declaration.operations.push_back(operation(
+            "agent.stop", "Stop the native agent loop for this session.", "agent_stop",
+            { parameter("sessionId", "string", "The persistent session identity.", true) }));
+        declaration.operations.push_back(operation(
+            "agent.cancel", "Request cancellation of affected running work.", "agent_cancel",
+            { parameter("sessionId", "string", "The persistent session identity.", true) }));
+        declaration.operations.push_back(operation(
+            "agent.submit", "Submit a user message.", "agent_submit",
+            { parameter("sessionId", "string", "The persistent session identity.", true),
+              parameter("content", "string", "The user message.", true) }));
+        declaration.operations.push_back(operation(
+            "agent.pending.send", "Send one pending tool result with operator intervention.", "agent_pending_send",
+            { parameter("sessionId", "string", "The persistent session identity.", true),
+              parameter("invocationId", "string", "The pending tool invocation identity.", true) }));
+        declaration.operations.push_back(operation(
+            "agent.pending.withhold", "Keep one pending tool result without delivery.", "agent_pending_withhold",
+            { parameter("sessionId", "string", "The persistent session identity.", true),
+              parameter("invocationId", "string", "The pending tool invocation identity.", true) }));
+        declaration.operations.push_back(operation(
+            "agent.pending.delete", "Delete the pending delivery obligation without erasing history.", "agent_pending_delete",
+            { parameter("sessionId", "string", "The persistent session identity.", true),
+              parameter("invocationId", "string", "The pending tool invocation identity.", true) }));
 
         declaration.operations.push_back(operation(
             "list", "Discover the sessions this engine has persisted.", "session_list", {}));
@@ -1169,6 +1228,72 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
     const std::string suffix = request.operation.size() > std::string(sessionNamespace).size() + 1
                                 ? request.operation.substr(std::string(sessionNamespace).size() + 1)
                                 : std::string();
+    if (suffix.rfind("agent.", 0) == 0)
+    {
+        std::string sessionId;
+        const protocol::Value* sessionMember = request.arguments.member("sessionId");
+        if (sessionMember != nullptr)
+            sessionMember->asString(sessionId);
+        std::shared_ptr<agent::AgentLoop> loop = ensureAgentLoop(sessionId);
+        if (loop == nullptr)
+            return refuse(error, protocol::ProtocolFailure::NotFound,
+                          "the session or session store is unavailable", false, true);
+        protocol::InvocationOutcome outcome;
+        outcome.succeeded = true;
+        outcome.result = protocol::Value::object();
+        if (suffix == "agent.pause")
+            loop->pause();
+        else if (suffix == "agent.resume")
+            loop->resume();
+        else if (suffix == "agent.stop")
+            loop->stop();
+        else if (suffix == "agent.cancel")
+            loop->requestCancellation();
+        else if (suffix == "agent.submit")
+        {
+            std::string content;
+            const protocol::Value* contentMember = request.arguments.member("content");
+            if (contentMember == nullptr || !contentMember->asString(content) ||
+                !loop->submitUserMessage(content))
+                return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                              "a non-empty user message is required", false, true);
+        }
+        else if (suffix == "agent.pending.send")
+        {
+            std::string invocationId;
+            const protocol::Value* idMember = request.arguments.member("invocationId");
+            if (idMember != nullptr)
+                idMember->asString(invocationId);
+            loop->sendPendingResult(invocationId);
+        }
+        else if (suffix == "agent.pending.withhold")
+        {
+            std::string invocationId;
+            const protocol::Value* idMember = request.arguments.member("invocationId");
+            if (idMember != nullptr)
+                idMember->asString(invocationId);
+            loop->withholdPendingResult(invocationId);
+        }
+        else if (suffix == "agent.pending.delete")
+        {
+            std::string invocationId;
+            const protocol::Value* idMember = request.arguments.member("invocationId");
+            if (idMember != nullptr)
+                idMember->asString(invocationId);
+            loop->deletePendingResult(invocationId);
+        }
+        agent::AgentStatus status = loop->status();
+        outcome.result.setMember("sessionId", protocol::Value::text(status.sessionId));
+        outcome.result.setMember("paused", protocol::Value::boolean(status.paused));
+        outcome.result.setMember("stopped", protocol::Value::boolean(status.stopped));
+        outcome.result.setMember("inferenceInFlight", protocol::Value::boolean(status.inferenceInFlight));
+        outcome.result.setMember("toolInFlight", protocol::Value::boolean(status.toolInFlight));
+        outcome.result.setMember("pendingResultCount", protocol::Value::integer(
+            static_cast<std::int64_t>(status.pendingResultCount)));
+        outcome.result.setMember("interventionReason", protocol::Value::text(status.interventionReason));
+        return outcome;
+    }
+
 
     // Immediate, in-memory observations first.
     if (suffix == "now")

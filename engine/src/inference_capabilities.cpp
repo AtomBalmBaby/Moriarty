@@ -205,9 +205,10 @@ InferenceRequestExecution::InferenceRequestExecution(const StateMachineList& mac
                                                     std::optional<std::int64_t> contextLimitTokens,
                                                     std::string correlationId,
                                                     protocol::InvocationEmitter* emitter,
-                                                    std::string sessionId,
-                                                                                                         std::shared_ptr<session::SessionStore> sessionStore,
-                                                    session::NowTracker* nowTracker)
+                                                     std::string sessionId,
+                                                     std::shared_ptr<session::SessionStore> sessionStore,
+                                                     session::NowTracker* nowTracker,
+                                                     std::vector<inference::CanonicalMessage> contextMessages)
     : machines_(machines),
       settings_(std::move(settings)),
       owner_(owner),
@@ -226,7 +227,8 @@ InferenceRequestExecution::InferenceRequestExecution(const StateMachineList& mac
       startedAt_(std::chrono::steady_clock::now()),
       sessionId_(std::move(sessionId)),
       sessionStore_(sessionStore),
-      nowTracker_(nowTracker)
+      nowTracker_(nowTracker),
+      contextMessages_(std::move(contextMessages))
 {
     lastProgressAt_ = startedAt_;
 
@@ -446,12 +448,13 @@ void InferenceRequestExecution::resolve()
 
 void InferenceRequestExecution::submit()
 {
-    std::vector<inference::CanonicalMessage> messages;
-
-    if (!systemPrompt_.empty())
-        messages.push_back(inference::CanonicalMessage{ inference::MessageRole::System, systemPrompt_ });
-
-    messages.push_back(inference::CanonicalMessage{ inference::MessageRole::User, prompt_ });
+    std::vector<inference::CanonicalMessage> messages = contextMessages_;
+    if (messages.empty())
+    {
+        if (!systemPrompt_.empty())
+            messages.push_back(inference::CanonicalMessage{ inference::MessageRole::System, systemPrompt_ });
+        messages.push_back(inference::CanonicalMessage{ inference::MessageRole::User, prompt_ });
+    }
 
     std::string message;
 
@@ -1623,6 +1626,33 @@ protocol::InvocationOutcome NativeInferenceCapability::invoke(const protocol::In
                            "the deferred settlement capacity is exhausted", false, true);
         }
 
+        std::vector<inference::CanonicalMessage> contextMessages;
+        const protocol::Value* contextMember = request.arguments.member("context");
+        if (contextMember != nullptr && contextMember->isArray())
+        {
+            for (const protocol::Value& entry : contextMember->elements())
+            {
+                if (!entry.isObject())
+                    continue;
+                std::string role;
+                std::string content;
+                const protocol::Value* roleMember = entry.member("role");
+                const protocol::Value* contentMember = entry.member("content");
+                if (roleMember == nullptr || contentMember == nullptr)
+                    continue;
+                roleMember->asString(role);
+                contentMember->asString(content);
+                inference::MessageRole messageRole = inference::MessageRole::User;
+                if (role == "system")
+                    messageRole = inference::MessageRole::System;
+                else if (role == "assistant")
+                    messageRole = inference::MessageRole::Assistant;
+                else if (role == "tool")
+                    messageRole = inference::MessageRole::Tool;
+                contextMessages.push_back(inference::CanonicalMessage{ messageRole, content });
+            }
+        }
+        
         const std::shared_ptr<InferenceRequestExecution> execution = machines_.create<InferenceRequestExecution>(
             machines_, settings_, this, providers_, capabilityRegistry_, configurationStore_,
             stringArgument(request.arguments, "provider", std::string()),
@@ -1635,8 +1665,9 @@ protocol::InvocationOutcome NativeInferenceCapability::invoke(const protocol::In
             request.correlationId,
             request.emitter,
             sessionId,
-                        sessionStore,
-            nowTracker_);
+            sessionStore,
+            nowTracker_,
+            std::move(contextMessages));
 
         if (!sessionId.empty())
             ++inFlightBySession_[sessionId];

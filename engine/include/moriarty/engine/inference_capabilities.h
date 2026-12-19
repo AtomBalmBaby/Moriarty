@@ -152,9 +152,10 @@ public:
                               std::optional<std::int64_t> contextLimitTokens,
                               std::string correlationId,
                               protocol::InvocationEmitter* emitter,
-                              std::string sessionId,
-                                                            std::shared_ptr<session::SessionStore> sessionStore,
-                              session::NowTracker* nowTracker);
+                               std::string sessionId,
+                               std::shared_ptr<session::SessionStore> sessionStore,
+                               session::NowTracker* nowTracker,
+                               std::vector<inference::CanonicalMessage> contextMessages = {});
 
     ~InferenceRequestExecution() override;
 
@@ -254,8 +255,9 @@ private:
     // outcome. A null store or empty session means no commitment: the engine
     // operates normally without session persistence.
     std::string sessionId_;
-        std::shared_ptr<session::SessionStore> sessionStore_;
+    std::shared_ptr<session::SessionStore> sessionStore_;
     session::NowTracker* nowTracker_ = nullptr;
+    std::vector<inference::CanonicalMessage> contextMessages_;
 
     bool persistenceSubmitted_ = false;
     bool persistenceConfirmed_ = false;

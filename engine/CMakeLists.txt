@@ -127,6 +127,7 @@ add_library(moriarty_engine_core
     src/session.cpp
     src/session_context.cpp
     src/session_capabilities.cpp
+    src/agent_loop.cpp
     src/capability_demo.cpp
     src/production_startup.cpp
     src/protocol_demo.cpp
