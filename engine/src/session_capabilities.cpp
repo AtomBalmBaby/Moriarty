@@ -967,6 +967,26 @@ std::shared_ptr<agent::AgentLoop> NativeSessionCapability::ensureAgentLoop(const
 
     workers_->registerThread("agent-loop-" + sessionId, loop);
 
+    // The connection's own bounds load through the existing engine
+    // configuration infrastructure. An unpublished configuration keeps the
+    // documented defaults; a malformed section is reported, never accommodated.
+    connection::ProviderConnectionSettings connectionBounds = connectionSettings_;
+
+    const auto engineConfiguration = configurationStore_ != nullptr
+        ? configurationStore_->tryAcquireEngine()
+        : nullptr;
+
+    if (engineConfiguration != nullptr)
+    {
+        connection::ProviderConnectionSettings configured;
+        std::string message;
+
+        if (connection::ProviderConnectionSettings::loadFromConfiguration(*engineConfiguration, configured, message))
+            connectionBounds = configured;
+        else
+            connectionBoundsMessage_ = message;
+    }
+
     // Each session's provider connection is admitted for independent execution
     // alongside its loop: it consumes that session's outgoing inference queue
     // through the production provider interface. When the engine has not
@@ -975,7 +995,7 @@ std::shared_ptr<agent::AgentLoop> NativeSessionCapability::ensureAgentLoop(const
     if (providers_ != nullptr && configurationStore_ != nullptr)
     {
         auto providerConnection = std::make_shared<connection::ProviderConnection>(
-            connectionSettings_, sessionId, queue.get(), *providers_, configurationStore_,
+            connectionBounds, sessionId, queue.get(), *providers_, configurationStore_,
             capabilityRegistry_, store, nowTracker_);
 
         workers_->registerThread("provider-connection-" + sessionId, providerConnection);
@@ -1278,13 +1298,35 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
         const protocol::Value* sessionMember = request.arguments.member("sessionId");
         if (sessionMember != nullptr)
             sessionMember->asString(sessionId);
-        std::shared_ptr<agent::AgentLoop> loop = ensureAgentLoop(sessionId);
+        // Observing is not initiating: the status observation reads an already
+        // established loop and reports its absence. Selecting a session and
+        // polling its state must not start execution.
+        const bool observational = suffix == "agent.status";
+
+        std::shared_ptr<agent::AgentLoop> loop = observational
+            ? tryAgentLoop(sessionId)
+            : ensureAgentLoop(sessionId);
+
         if (loop == nullptr)
-            return refuse(error, protocol::ProtocolFailure::NotFound,
-                          "the session or session store is unavailable", false, true);
+        {
+            if (!observational)
+                return refuse(error, protocol::ProtocolFailure::NotFound,
+                              "the session or session store is unavailable", false, true);
+
+            // An unestablished loop is reported as absence, never invented.
+            protocol::InvocationOutcome absent;
+            absent.succeeded = true;
+            absent.result = protocol::Value::object();
+            absent.result.setMember("sessionId", protocol::Value::text(sessionId));
+            absent.result.setMember("established", protocol::Value::boolean(false));
+
+            return absent;
+        }
+
         protocol::InvocationOutcome outcome;
         outcome.succeeded = true;
         outcome.result = protocol::Value::object();
+        outcome.result.setMember("established", protocol::Value::boolean(true));
         if (suffix == "agent.pause")
             loop->pause();
         else if (suffix == "agent.resume")

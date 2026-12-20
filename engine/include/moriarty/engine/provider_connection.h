@@ -58,17 +58,40 @@ struct ProviderConnectionSettings
     // Bounded blocking wait on the outgoing queue per waiting opportunity.
     std::chrono::milliseconds pollInterval{ 50 };
 
-    // The connection's own idle timeout: no received bytes for this long is a
-    // reported timeout, checked by the connection itself.
-    std::chrono::milliseconds idleTimeout{ 60000 };
+    // The connection's own no-progress bound: this long without received bytes
+    // is a reported timeout, checked by the connection itself. Two hours by
+    // default, so a genuine prefill of a large context is never cut short.
+    // Zero removes the bound.
+    std::chrono::milliseconds idleTimeout{ 7200000 };
 
-    // The connection's own total bound, checked by the connection itself.
-    std::chrono::milliseconds totalTimeout{ 900000 };
+    // The connection's own absolute duration bound, checked by the connection
+    // itself. Zero means no absolute limit: progression is bounded by real
+    // provider progress instead.
+    std::chrono::milliseconds totalTimeout{ 0 };
 
     // Bounded event publication performed per streaming opportunity.
     std::size_t streamIncrementEvents = 256;
 
     bool validate(std::string& message) const;
+
+    // Both bounds load through the existing engine configuration infrastructure.
+    // An absent section is not an error: every value takes its documented
+    // default. A present section of the wrong kind is reported.
+    static bool loadFromConfiguration(const configuration::Configuration& engineConfiguration,
+                                      ProviderConnectionSettings& output, std::string& message);
+};
+
+// Which of the connection's own bounds actually fired. A zero bound is no
+// bound, so an unlimited connection reports no bound at all.
+enum class TimeoutBound
+{
+    NONE,
+
+    // No provider progress for the no-progress bound.
+    NO_PROGRESS,
+
+    // The absolute duration bound.
+    ABSOLUTE_DURATION
 };
 
 // Implementation-specific states of one provider connection.
@@ -152,7 +175,7 @@ private:
     void stream();
     void settle();
     void persist();
-    bool timedOut() const;
+    TimeoutBound elapsedBound() const;
     void publishEvent(const inference::InferenceEvent& event);
 
     ProviderConnectionSettings settings_;

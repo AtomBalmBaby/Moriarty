@@ -406,11 +406,13 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
     // the loop's own execution thread.
     std::lock_guard<std::mutex> lock(mutex_);
 
-    std::size_t recoveryGaps = 0;
+    // Outstanding obligations are recovered from the authoritative records and
+    // admitted after the whole observation: an invocation whose result is not
+    // committed, and a result that no settled request has carried yet.
+    std::vector<InvocationCandidate> outstandingInvocations;
+    std::vector<std::int64_t> uncarriedResultSeqs;
+    std::int64_t lastSettledSeq = 0;
 
-    // The bookkeeping sets are read by status() from other contexts; the
-    // observation updates happen under the same mutex so concurrent access is
-    // safe without a central execution loop.
     for (const session::SessionRecord& record : records)
     {
         if (record.seq > observedSeq_)
@@ -503,13 +505,10 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
 
             dispatchedInvocationIds_.insert(record.id);
 
-            // New invocations committed during normal operation are dispatched.
-            // Pre-existing outstanding invocations are not replayed after
-            // restart; the missing result stays missing.
-            if (initialScanDone_)
-                pendingInvocations_.push_back(std::move(candidate));
-            else if (knownResultInvocations_.count(record.id) == 0)
-                ++recoveryGaps;
+            // An invocation is collected here and admitted after the whole
+            // observation, so one already settled is never re-executed merely
+            // because its result was committed in the same batch.
+            outstandingInvocations.push_back(candidate);
         }
         else if (record.kind == session::recordToolResult && !record.parentId.empty())
         {
@@ -548,7 +547,10 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
                 continue;
             }
 
-            deliveryNeeded_ = true;
+            // Whether this result is an outstanding delivery obligation is
+            // settled after the observation, by the position of the last
+            // settled request; earlier results are history.
+            uncarriedResultSeqs.push_back(record.seq);
         }
         else if (record.kind == session::recordAssistantResponse && !record.content.empty())
         {
@@ -556,18 +558,36 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
                 inference::MessageRole::Assistant, record.content, "", "", "" });
         }
 
-        // Thinking and event records are not model input and not actionable.
+        // Thinking is not model input. A settled request marks the position up to
+        // which committed information has been carried by an inference request.
+        if (record.kind == session::recordEvent && record.seq > lastSettledSeq)
+            lastSettledSeq = record.seq;
     }
 
-    if (recoveryGaps > 0)
-    {
-        // Pre-existing outstanding invocations: their executions are not
-        // replayed merely because runtime variables were reset; the missing
-        // result stays missing and is reported, never invented.
-        interventionReason_ = std::to_string(recoveryGaps) +
-            " committed tool invocations have no recorded result; their executions are "
-            "not replayed after restart and the missing results remain missing";
-    }
+    // An invocation whose result is not committed is outstanding work and is
+    // admitted for execution. Recreation therefore resumes it without a
+    // repeated operator instruction, and settled work stays history.
+    std::size_t recoveredCount = 0;
+
+    for (const InvocationCandidate& candidate : outstandingInvocations)
+        if (knownResultInvocations_.count(candidate.recordId) == 0)
+        {
+            pendingInvocations_.push_back(candidate);
+            ++recoveredCount;
+        }
+
+    // A committed result that no settled request has carried yet is an
+    // outstanding delivery obligation, so progression continues.
+    for (const std::int64_t seq : uncarriedResultSeqs)
+        if (seq > lastSettledSeq)
+        {
+            deliveryNeeded_ = true;
+            break;
+        }
+
+    if (recoveredCount > 0)
+        interventionReason_ = std::to_string(recoveredCount) +
+            " outstanding tool invocations recovered from the committed records";
 }
 
 void AgentLoop::dispatchNext()
@@ -685,6 +705,11 @@ void AgentLoop::arrangeDelivery()
             messages.push_back(message);
         }
 
+        // Request identities continue from the session's committed position. A
+        // recreated instance therefore never reuses an identity history already
+        // carries, and commit-once never suppresses its records as duplicates.
+        if (static_cast<std::int64_t>(requestSeq_) < observedSeq_)
+            requestSeq_ = static_cast<std::uint64_t>(observedSeq_);
         requestId = "infer-" + sessionId_ + "-" + std::to_string(++requestSeq_);
 
         request.requestId = requestId;

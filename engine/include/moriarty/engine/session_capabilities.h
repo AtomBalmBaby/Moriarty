@@ -398,6 +398,9 @@ private:
     configuration::ConfigurationStore* configurationStore_;
     connection::ProviderConnectionSettings connectionSettings_;
 
+    // A malformed inference bounds section is reported, never accommodated.
+    std::string connectionBoundsMessage_;
+
     std::size_t invocationCount_ = 0;
     std::size_t spawnedExecutionCount_ = 0;
     std::size_t refusedExecutionCount_ = 0;

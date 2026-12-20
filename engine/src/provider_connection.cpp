@@ -47,8 +47,65 @@ bool ProviderConnectionSettings::validate(std::string& message) const
         return false;
     }
 
+    if (idleTimeout.count() < 0)
+    {
+        message = "the no-progress bound must not be negative; zero removes it";
+        return false;
+    }
+
+    if (totalTimeout.count() < 0)
+    {
+        message = "the absolute duration bound must not be negative; zero removes it";
+        return false;
+    }
+
     return true;
 }
+
+bool ProviderConnectionSettings::loadFromConfiguration(const configuration::Configuration& engineConfiguration,
+                                                       ProviderConnectionSettings& output, std::string& message)
+{
+    // An absent inference section is not an error: every value keeps its
+    // documented default. A present section of the wrong kind is reported.
+    if (!engineConfiguration.has("inference"))
+    {
+        message.clear();
+        return output.validate(message);
+    }
+
+    configuration::Configuration section;
+    std::string sectionMessage;
+
+    if (!engineConfiguration.section("inference", section, sectionMessage))
+    {
+        message = sectionMessage;
+        return false;
+    }
+
+    std::string valueMessage;
+
+    std::int64_t idleMs = output.idleTimeout.count();
+
+    if (!section.optionalInteger("idleTimeoutMs", idleMs, idleMs, valueMessage))
+    {
+        message = valueMessage;
+        return false;
+    }
+
+    std::int64_t totalMs = output.totalTimeout.count();
+
+    if (!section.optionalInteger("totalTimeoutMs", totalMs, totalMs, valueMessage))
+    {
+        message = valueMessage;
+        return false;
+    }
+
+    output.idleTimeout = std::chrono::milliseconds(idleMs);
+    output.totalTimeout = std::chrono::milliseconds(totalMs);
+
+    return output.validate(message);
+}
+
 
 ProviderConnection::ProviderConnection(ProviderConnectionSettings settings,
                                        std::string sessionId,
@@ -284,20 +341,29 @@ void ProviderConnection::stream()
         return;
     }
 
-    if (timedOut())
+    // The connection owns its own bounds. It reports which one actually fired
+    // rather than inventing an outcome; a zero bound never fires.
+    const TimeoutBound bound = elapsedBound();
+
+    if (bound != TimeoutBound::NONE)
     {
-        // The connection owns its own timeout. It reports the elapsed fact
-        // rather than inventing an outcome.
         const std::size_t received = session_ ? session_->bytesReceived() : 0;
 
         if (session_)
             session_->cancel();
 
         accumulated_.error = failure(protocol::ProtocolFailure::Internal,
-                                     "the inference request exceeded its own timeout bound",
-                                     received > 0, true);
+                                    bound == TimeoutBound::NO_PROGRESS
+                                        ? "no provider progress for " +
+                                          std::to_string(settings_.idleTimeout.count()) +
+                                          " ms; the request's no-progress bound fired"
+                                        : "the request exceeded its absolute duration bound of " +
+                                          std::to_string(settings_.totalTimeout.count()) + " ms",
+                                    received > 0, true);
+
         state = conn::SETTLE;
         return;
+
     }
 
     const std::size_t before = session_ ? session_->bytesReceived() : 0;
@@ -334,6 +400,11 @@ void ProviderConnection::stream()
                 break;
             case inference::InferenceEventKind::PrefillProgress:
                 accumulated_.lastProgress = event.progress;
+
+                // Real provider progress is progress: it resets the
+                // no-progress bound, so a progressing prefill is never cut
+                // short by the bound.
+                lastProgressAt_ = std::chrono::steady_clock::now();
                 break;
             default:
                 break;
@@ -419,14 +490,21 @@ void ProviderConnection::publishEvent(const inference::InferenceEvent& event)
     }
 }
 
-bool ProviderConnection::timedOut() const
+TimeoutBound ProviderConnection::elapsedBound() const
 {
     const auto now = std::chrono::steady_clock::now();
 
     const auto idle = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastProgressAt_);
     const auto total = std::chrono::duration_cast<std::chrono::milliseconds>(now - startedAt_);
 
-    return idle >= settings_.idleTimeout || total >= settings_.totalTimeout;
+    // A zero bound is no bound: it never fires.
+    if (settings_.idleTimeout.count() > 0 && idle >= settings_.idleTimeout)
+        return TimeoutBound::NO_PROGRESS;
+
+    if (settings_.totalTimeout.count() > 0 && total >= settings_.totalTimeout)
+        return TimeoutBound::ABSOLUTE_DURATION;
+
+    return TimeoutBound::NONE;
 }
 
 void ProviderConnection::settle()
