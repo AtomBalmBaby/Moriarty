@@ -45,7 +45,10 @@ function initConversation(app)
         {
             const result = await app.invoke("session.history", {
                 sessionId: requested,
-                limit: 400
+                // An unbounded window: fetchHistory appends LIMIT only when the
+                // limit is greater than zero, so no committed record is
+                // truncated away from the conversation.
+                limit: 0
             });
 
             // A response for a session that is no longer selected is not the
@@ -122,9 +125,17 @@ function initConversation(app)
         return text;
     }
 
-    function reconcileRecord(record)
+    // The stable rendered identity of one record.
+    function recordKey(record)
     {
-        const key = record.id !== undefined && record.id !== "" ? record.id : "record:" + record.seq;
+        return record.id !== undefined && record.id !== ""
+            ? record.id
+            : "record:" + record.seq;
+    }
+
+    function reconcileRecord(record, text)
+    {
+        const key = recordKey(record);
         let message = rendered.get(key);
 
         if (!message)
@@ -157,7 +168,6 @@ function initConversation(app)
             head.textContent = headText;
 
         const content = message.querySelector(".message-body");
-        const text = recordText(record);
         if (content.textContent !== text)
             content.textContent = text;
 
@@ -233,8 +243,16 @@ function initConversation(app)
 
         for (const record of app.state.history || [])
         {
-            reconcileRecord(record);
-            wantedKeys.add(record.id);
+            const text = recordText(record);
+
+            // A record that renders no text is not a message. An empty response
+            // and a successful outcome event are committed information, but
+            // they are not displayed.
+            if (text === "")
+                continue;
+
+            reconcileRecord(record, text);
+            wantedKeys.add(recordKey(record));
         }
 
         // A record that is no longer part of the selected session's committed
