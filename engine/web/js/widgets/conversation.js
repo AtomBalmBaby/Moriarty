@@ -31,24 +31,41 @@ function initConversation(app)
     let manualScrollLocked = false;
     let error = "";
     const rendered = new Map();
+    // The session whose committed history is currently rendered.
+    let renderedSession = "";
 
     async function loadHistory()
     {
-        if (app.state.selectedSession === "")
+        const requested = app.state.selectedSession;
+
+        if (requested === "")
             return;
 
         try
         {
             const result = await app.invoke("session.history", {
-                sessionId: app.state.selectedSession,
+                sessionId: requested,
                 limit: 400
             });
+
+            // A response for a session that is no longer selected is not the
+            // selected session's committed information, so it is discarded
+            // instead of overwriting the history of the chosen session.
+            if (app.state.selectedSession !== requested)
+                return;
+
             app.state.history = result.content.records || [];
             error = "";
         }
         catch (invocationError)
         {
+            if (app.state.selectedSession !== requested)
+                return;
+
             error = invocationError.message;
+            // Retrieved history that failed cannot be presented as the selected
+            // session's committed information; absence stays absence.
+            app.state.history = [];
         }
 
         app.requestRender("conversation");
@@ -151,6 +168,7 @@ function initConversation(app)
     {
         controls.textContent = "";
         body.textContent = "";
+        rendered.clear();
         messageList = document.createElement("div");
         body.appendChild(messageList);
 
@@ -188,15 +206,25 @@ function initConversation(app)
 
     function refresh()
     {
-        if (app.state.selectedSession === "")
+        if (messageList === null)
+            return;
+
+        const selected = app.state.selectedSession;
+
+        // A different session is different committed information. The messages
+        // rendered for the previous session are discarded rather than left
+        // behind beside the new session's records.
+        if (selected !== renderedSession)
+        {
+            renderedSession = selected;
+            rendered.clear();
+            messageList.textContent = "";
+        }
+
+        if (selected === "")
         {
             hintElement.textContent = "Select or create a session to view committed history.";
             errorElement.textContent = "";
-            for (const [key, message] of rendered)
-            {
-                message.remove();
-                rendered.delete(key);
-            }
             return;
         }
 
@@ -207,6 +235,20 @@ function initConversation(app)
         {
             reconcileRecord(record);
             wantedKeys.add(record.id);
+        }
+
+        // A record that is no longer part of the selected session's committed
+        // history is removed, so the panel reflects only the chosen session.
+        const stale = [];
+
+        for (const [key, message] of rendered)
+            if (!wantedKeys.has(key))
+                stale.push([key, message]);
+
+        for (const [key, message] of stale)
+        {
+            message.remove();
+            rendered.delete(key);
         }
 
         errorElement.className = error !== "" ? "error-text" : "";
