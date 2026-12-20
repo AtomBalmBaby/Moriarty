@@ -2382,6 +2382,19 @@ void NowTracker::settleRequest(const std::string& sessionId, const std::string& 
             return;
         }
 }
+void NowTracker::retireRequest(const std::string& sessionId, const std::string& requestId)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    SessionNow* session = findSession(sessions_, sessionId);
+    if (session == nullptr)
+        return;
+    for (auto it = session->requests.begin(); it != session->requests.end(); ++it)
+        if (it->requestId == requestId)
+        {
+            session->requests.erase(it);
+            return;
+        }
+}
 std::optional<SessionNow> NowTracker::snapshot(const std::string& sessionId) const
 {
     std::lock_guard<std::mutex> lock(mutex_);

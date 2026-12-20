@@ -1591,8 +1591,13 @@ void checkNowObservability()
     require(settledNow.has_value() && !settledNow->requests.empty() &&
             settledNow->requests.front().terminal &&
             settledNow->requests.front().outcome == "the request was cancelled",
-            "a cancelled request retains its truthful outcome");
+            "a cancelled request remains in NOW until successful WAS commitment");
     require(tracker.activeRequestCount() == 0, "no request remains active after settlement");
+
+    tracker.retireRequest("session-now", "req-now-1");
+    const std::optional<SessionNow> retiredNow = tracker.snapshot("session-now");
+    require(!retiredNow.has_value() || retiredNow->requests.empty(),
+            "successful WAS commitment retires the resolved NOW request");
 }
 
 void checkRestartRecovery()

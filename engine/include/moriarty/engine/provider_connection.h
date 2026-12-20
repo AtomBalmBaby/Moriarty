@@ -191,6 +191,7 @@ private:
     bool persistenceSubmitted_ = false;
     bool persistenceConfirmed_ = false;
     std::string persistOwner_;
+    std::string persistedRequestId_;
     std::string persistenceMessage_;
     std::shared_ptr<session::CommitCompletionOutcome> persistenceOutcome_;
 };

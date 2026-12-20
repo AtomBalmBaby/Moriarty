@@ -12,6 +12,7 @@ function initComposer(app)
     const body = document.getElementById("composer-body");
 
     let error = "";
+    let submissionStatus = "";
     let textarea = null;
     let errorContainer = null;
     let hintContainer = null;
@@ -36,6 +37,8 @@ function initComposer(app)
 
         try
         {
+            submissionStatus = "Submitting to session " + app.state.selectedSession + "…";
+            app.requestRender("composer");
             await app.invoke("session.agent.submit", {
                 sessionId: app.state.selectedSession,
                 content,
@@ -45,13 +48,15 @@ function initComposer(app)
 
             textarea.value = "";
             error = "";
+            submissionStatus = "Instruction accepted by session " + app.state.selectedSession + ".";
 
             await app.widgets.conversation.loadHistory().catch(() => {});
             await app.widgets.agent.refreshStatus().catch(() => {});
         }
         catch (invocationError)
         {
-            error = invocationError.message;
+            submissionStatus = "";
+            error = "Submission failed: " + invocationError.message;
         }
 
         app.requestRender("composer");
@@ -106,9 +111,12 @@ function initComposer(app)
             errorContainer.textContent = "";
         }
 
-        hintContainer.textContent = app.state.selectedSession === ""
-            ? "No session is selected."
-            : "Submitting to session " + app.state.selectedSession + ".";
+        if (app.state.selectedSession === "")
+            hintContainer.textContent = "No session is selected.";
+        else
+            hintContainer.textContent = submissionStatus !== ""
+                ? submissionStatus
+                : "Ready to submit to session " + app.state.selectedSession + ".";
     }
 
     return { mount, refresh };

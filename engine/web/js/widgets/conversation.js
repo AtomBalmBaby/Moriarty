@@ -113,8 +113,14 @@ function initConversation(app)
         if (now === null || !now.found)
             return;
 
+        const committedRequestIds = new Set(
+            (app.state.history || []).map((record) => record.requestId).filter((requestId) => typeof requestId === "string" && requestId !== "")
+        );
+
         for (const request of now.requests || [])
         {
+            if (request.terminal && committedRequestIds.has(request.requestId))
+                continue;
             if (request.queued && !request.submitted)
                 appendRecord({ kind: "event", content: "queued for provider", seq: undefined, recordedAt: "" }, true);
             else if (request.submitted)

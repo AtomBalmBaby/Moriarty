@@ -1059,6 +1059,8 @@ void InferenceRequestExecution::execute()
                 persistenceConfirmed_ = true;
                 committedComponentCount_ = persistenceOutcome_->committedCount;
                 duplicateComponentCount_ = persistenceOutcome_->duplicateCount;
+                if (nowTracker_ != nullptr && !sessionId_.empty())
+                    nowTracker_->retireRequest(sessionId_, requestId());
             }
             else
                 persistenceMessage_ = record.message;

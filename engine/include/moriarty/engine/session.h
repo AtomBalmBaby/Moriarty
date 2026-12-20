@@ -765,6 +765,8 @@ public:
                        const std::string& errorCode, const std::string& errorMessage,
                        bool errorExecuted);
 
+    void retireRequest(const std::string& sessionId, const std::string& requestId);
+
     std::optional<SessionNow> snapshot(const std::string& sessionId) const;
     std::vector<SessionNow> snapshots() const;
     std::size_t activeRequestCount() const;

@@ -501,6 +501,7 @@ void ProviderConnection::settle()
         }
 
         persistOwner_ = "provider-connection-" + sessionId_ + "-" + activeRequest_.requestId;
+        persistedRequestId_ = activeRequest_.requestId;
         persistenceSubmitted_ = true;
 
         const auto submitted = sessionStore_->commitInferenceCompletion(sessionId_, completion,
@@ -538,6 +539,8 @@ void ProviderConnection::persist()
     else
     {
         persistenceConfirmed_ = true;
+        if (nowTracker_ != nullptr && !sessionId_.empty() && !persistedRequestId_.empty())
+            nowTracker_->retireRequest(sessionId_, persistedRequestId_);
     }
 
     persistenceOutcome_.reset();
