@@ -77,6 +77,15 @@ export class Element
         this.children = [];
         this.text = "";
     }
+    setAttribute(name, value)
+    {
+        this.attributes[name] = String(value);
+    }
+
+    getAttribute(name)
+    {
+        return this.attributes[name] ?? null;
+    }
 
     remove()
     {

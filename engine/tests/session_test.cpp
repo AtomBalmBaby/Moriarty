@@ -1601,8 +1601,9 @@ void checkNowObservability()
         require(request.thinking == "Deliberating " && request.content == "Working ",
                 "thinking and response text evolve distinctly");
         require(request.prefillReported && request.prefillProcessed == 700 &&
-                request.prefillCache == 400,
-                "provider-reported progress is carried as reported");
+                request.prefillCache == 400 &&
+                request.prefillTotal == 1000 && request.prefillTimeMs == 250,
+                "provider-reported progress is carried as reported, with its total and time");
         require(!request.toolCalls.empty() && !request.toolCalls.front().complete,
                 "an incomplete tool call is observable as incomplete");
         require(!request.terminal, "the running request is not terminal");

@@ -99,6 +99,8 @@ function subjectFromRecord(record)
         functionName: record.kind === "tool_invocation" && typeof record.content === "string" ? record.content : "",
         text: typeof record.content === "string" ? record.content : "",
         payload: readablePayload(record.payload),
+        // A committed record carries no evolving prefill progress.
+        prefill: null,
         facts,
         recordedAt: typeof record.recordedAt === "string" ? record.recordedAt : ""
     };
@@ -166,7 +168,21 @@ function subjectFromActivity(activity, trackedCount)
     {
         evolving.prefillProcessed = activity.prefillProcessed;
         evolving.prefillCache = activity.prefillCache;
+        evolving.prefillTotal = activity.prefillTotal;
+        evolving.prefillTimeMs = activity.prefillTimeMs;
     }
+
+    // Provider-reported prefill progress, carried as normalized data for the
+    // specialized presentation; absence stays absence.
+    const prefill = activity.prefillReported === true
+        ? {
+            reported: true,
+            processed: activity.prefillProcessed,
+            cache: activity.prefillCache,
+            total: activity.prefillTotal,
+            timeMs: activity.prefillTimeMs
+        }
+        : null;
 
     const subject =
     {
@@ -177,6 +193,7 @@ function subjectFromActivity(activity, trackedCount)
         functionName: active !== null && typeof active.functionName === "string" ? active.functionName : "",
         text: typeof activity.content === "string" ? activity.content : "",
         payload: JSON.stringify(evolving, null, 2),
+        prefill,
         facts,
         recordedAt: ""
     };

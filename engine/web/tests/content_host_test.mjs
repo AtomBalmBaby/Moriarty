@@ -26,6 +26,7 @@ const widgetFiles =
 [
     "flextool-registry.js",
     "content-subject.js",
+    "prefill-progress.js",
     "content-default.js",
     "content-host.js",
     "flextool.js",
@@ -40,7 +41,7 @@ function loadInterface(dom)
         vm.runInContext(readFileSync(path.join(widgetDirectory, file), "utf8"), context, { filename: file });
 
     vm.runInContext(
-        "globalThis.loaded = { FlexToolContentRegistry, ContentDefaultWidgetSpecification, subjectFromRecord, subjectFromActivity, initFlexTool, initCurrentActivity };",
+        "globalThis.loaded = { FlexToolContentRegistry, ContentDefaultWidgetSpecification, PrefillProgressWidgetSpecification, subjectFromRecord, subjectFromActivity, initFlexTool, initCurrentActivity };",
         context);
 
     return context.loaded;
@@ -366,4 +367,111 @@ test("NOW and FlexTool keep their own responsibilities", async () =>
     assert.equal(app.widgets.flextool.currentState(), "IDLE");
     assert.equal(app.widgets.flextool.selectedRecordKey(), "");
     assert.equal(app.widgets.current_activity.presentedKey(), "req-1");
+});
+
+test("the normalized subject carries provider-reported prefill progress as data", () =>
+{
+    const dom = createDom();
+    const { subjectFromActivity } = loadInterface(dom);
+
+    const reported = subjectFromActivity(evolvingRequest("req-p", {
+        prefillReported: true,
+        prefillProcessed: 700,
+        prefillCache: 400,
+        prefillTotal: 1000,
+        prefillTimeMs: 250
+    }), 1);
+
+    // The normalized prefill data carries exactly what the engine reported.
+    assert.equal(reported.prefill.reported, true);
+    assert.equal(reported.prefill.processed, 700);
+    assert.equal(reported.prefill.cache, 400);
+    assert.equal(reported.prefill.total, 1000);
+    assert.equal(reported.prefill.timeMs, 250);
+    assert.match(reported.payload, /"prefillTotal": 1000/);
+
+    // Absence stays absence: a request without reported progress carries none.
+    assert.equal(subjectFromActivity(evolvingRequest("req-u"), 1).prefill, null);
+});
+
+test("provider-reported prefill progress is presented as a functioning progress bar", async () =>
+{
+    const { dom, app } = createHarness({
+        requests: [evolvingRequest("req-prefill", {
+            prefillReported: true,
+            prefillProcessed: 155573,
+            prefillCache: 102325,
+            prefillTotal: 200000,
+            prefillTimeMs: 25000
+        })]
+    });
+
+    await app.widgets.current_activity.loadNow();
+    app.widgets.current_activity.refresh();
+
+    const body = hostBody(dom, "current-activity-body");
+
+    // The specialized presentation resolves for the reported prefill subject.
+    assert.equal(app.widgets.current_activity.contentWidgetId(), "prefill-progress");
+    assert.match(hostLabel(dom, "current-activity-body"), /Prompt prefill/);
+
+    const bar = body.querySelector(".prefill-progress");
+
+    assert.ok(bar !== null, "the progress bar is rendered");
+    assert.equal(bar.getAttribute("role"), "progressbar");
+    assert.equal(bar.getAttribute("aria-valuemin"), "0");
+    assert.equal(bar.getAttribute("aria-valuemax"), "100");
+
+    // The percentage is exactly what the provider's counters support: cached
+    // tokens are the reused prefix and are not re-processed.
+    const expected = ((155573 - 102325) / (200000 - 102325)) * 100;
+
+    assert.equal(bar.getAttribute("aria-valuenow"), String(Math.round(expected)));
+
+    const fill = body.querySelector(".prefill-progress-fill");
+
+    assert.ok(fill !== null);
+    assert.equal(fill.style.width, expected + "%");
+
+    const text = body.querySelector(".prefill-progress-text");
+
+    assert.ok(text !== null);
+    assert.match(text.textContent, /155,573 \/ 200,000/);
+    assert.match(text.textContent, /cache 102,325/);
+    assert.match(text.textContent, /2129\.9 t\/s/);
+});
+
+test("reported prefill progress without a usable total reports absence instead of a bar", async () =>
+{
+    const { dom, app } = createHarness({
+        requests: [evolvingRequest("req-no-total", {
+            prefillReported: true,
+            prefillProcessed: 500,
+            prefillCache: 0,
+            prefillTotal: 0,
+            prefillTimeMs: 0
+        })]
+    });
+
+    await app.widgets.current_activity.loadNow();
+    app.widgets.current_activity.refresh();
+
+    const body = hostBody(dom, "current-activity-body");
+
+    assert.equal(app.widgets.current_activity.contentWidgetId(), "prefill-progress");
+
+    const bar = body.querySelector(".prefill-progress");
+
+    assert.ok(bar !== null);
+    assert.equal(bar.style.display, "none", "no bar is invented from counters that support no percentage");
+    assert.equal(bar.getAttribute("aria-valuenow"), null);
+
+    const note = body.querySelector(".hint");
+
+    assert.ok(note !== null);
+    assert.match(note.textContent, /without a usable total/);
+
+    const text = body.querySelector(".prefill-progress-text");
+
+    assert.match(text.textContent, /500/);
 });

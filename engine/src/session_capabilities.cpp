@@ -1454,6 +1454,8 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
                 entry.setMember("prefillReported", protocol::Value::boolean(tracked.prefillReported));
                 entry.setMember("prefillProcessed", protocol::Value::integer(tracked.prefillProcessed));
                 entry.setMember("prefillCache", protocol::Value::integer(tracked.prefillCache));
+                entry.setMember("prefillTotal", protocol::Value::integer(tracked.prefillTotal));
+                entry.setMember("prefillTimeMs", protocol::Value::integer(tracked.prefillTimeMs));
 
                 protocol::Value toolCalls = protocol::Value::array(std::vector<protocol::Value>());
 
