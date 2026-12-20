@@ -110,6 +110,8 @@ struct SessionRecord
     std::string content;
     std::string payload;
     std::string recordedAt;
+    std::uint64_t originAtMs = 0;
+    std::int64_t originSeq = 0;
 };
 
 // One independently managed execution attempt against a session. This is the
@@ -206,6 +208,23 @@ struct UsageCommit
     std::int64_t totalTokens = 0;
 };
 
+struct OriginCommit
+{
+    std::uint64_t atMs = 0;
+    std::int64_t seq = 0;
+};
+
+struct TimelineCommit
+{
+    std::string id;
+    std::string kind;
+    std::string role;
+    std::string content;
+    std::string payload;
+    std::string parentId;
+    OriginCommit origin;
+};
+
 struct ToolCallCommit
 {
     std::int64_t index = 0;
@@ -238,6 +257,7 @@ struct InferenceCompletion
     std::string errorMessage;
     bool errorExecuted = false;
     std::vector<ToolCallCommit> toolCalls;
+    std::vector<TimelineCommit> timeline;
 };
 
 // ---------------------------------------------------------------------------
@@ -684,6 +704,17 @@ struct NowToolCall
     std::string problem;
 };
 
+struct NowTimelineEntry
+{
+    std::string id;
+    std::string kind;
+    std::string role;
+    std::string content;
+    std::string payload;
+    std::string parentId;
+    OriginCommit origin;
+};
+
 struct NowRequest
 {
     std::string requestId;
@@ -694,6 +725,8 @@ struct NowRequest
     std::string thinking;
     std::string content;
     std::vector<NowToolCall> toolCalls;
+    std::vector<NowTimelineEntry> timeline;
+    std::int64_t originSeqCounter = 0;
 
     // Provider-reported progress as last reported; absence stays absence.
     bool prefillReported = false;

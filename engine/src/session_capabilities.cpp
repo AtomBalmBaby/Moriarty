@@ -149,7 +149,12 @@ protocol::Value recordValue(const session::SessionRecord& record)
     value.setMember("content", protocol::Value::text(record.content));
     value.setMember("payload", protocol::Value::text(record.payload));
     value.setMember("recordedAt", protocol::Value::text(record.recordedAt));
+    if (record.originAtMs != 0)
+        value.setMember("originAtMs", protocol::Value::integer(static_cast<std::int64_t>(record.originAtMs)));
+    if (record.originSeq != 0)
+        value.setMember("originSeq", protocol::Value::integer(record.originSeq));
 
+    return value;
     return value;
 }
 

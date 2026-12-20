@@ -969,6 +969,26 @@ void InferenceRequestExecution::settle(const protocol::ProtocolError& error)
             completion.toolCalls.push_back(std::move(commit));
         }
 
+        if (nowTracker_ != nullptr)
+        {
+            const std::optional<session::SessionNow> now = nowTracker_->snapshot(sessionId_);
+            if (now.has_value())
+                for (const session::NowRequest& request : now->requests)
+                    if (request.requestId == requestId())
+                        for (const session::NowTimelineEntry& entry : request.timeline)
+                        {
+                            session::TimelineCommit timeline;
+                            timeline.id = entry.id;
+                            timeline.kind = entry.kind;
+                            timeline.role = entry.role;
+                            timeline.content = entry.content;
+                            timeline.payload = entry.payload;
+                            timeline.parentId = entry.parentId;
+                            timeline.origin = entry.origin;
+                            completion.timeline.push_back(std::move(timeline));
+                        }
+        }
+
         const auto submitted = sessionStore_->commitInferenceCompletion(sessionId_, completion,
                                                                        persistenceOwner_);
 

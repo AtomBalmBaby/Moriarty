@@ -44,6 +44,42 @@ std::string currentTimestamp()
     return buffer;
 }
 
+void readOriginPayload(const std::string& payload, std::uint64_t& atMs, std::int64_t& seq)
+{
+    atMs = 0;
+    seq = 0;
+    const std::string atKey = "\"originAtMs\":";
+    const std::string seqKey = "\"originSeq\":";
+    const std::size_t atPos = payload.find(atKey);
+    const std::size_t seqPos = payload.find(seqKey);
+    if (atPos != std::string::npos)
+    {
+        const char* begin = payload.c_str() + atPos + atKey.size();
+        char* end = nullptr;
+        atMs = static_cast<std::uint64_t>(std::strtoull(begin, &end, 10));
+    }
+    if (seqPos != std::string::npos)
+    {
+        const char* begin = payload.c_str() + seqPos + seqKey.size();
+        char* end = nullptr;
+        seq = static_cast<std::int64_t>(std::strtoll(begin, &end, 10));
+    }
+}
+
+std::string withOriginPayload(const std::string& payload, std::uint64_t atMs, std::int64_t seq)
+{
+    if (atMs == 0 || seq == 0)
+        return payload;
+    if (payload == "{}" || payload.empty())
+        return "{\"originAtMs\":" + std::to_string(atMs) +
+               ",\"originSeq\":" + std::to_string(seq) + "}";
+    if (payload.size() >= 2 && payload.front() == '{' && payload.back() == '}')
+        return payload.substr(0, payload.size() - 1) +
+               ",\"originAtMs\":" + std::to_string(atMs) +
+               ",\"originSeq\":" + std::to_string(seq) + "}";
+    return payload;
+}
+
 std::uint64_t currentMillis()
 {
     return static_cast<std::uint64_t>(
@@ -79,7 +115,10 @@ const char* sessionRecordsTableSql =
     "parent_id TEXT NOT NULL DEFAULT '',"
     "content TEXT NOT NULL DEFAULT '',"
     "payload TEXT NOT NULL DEFAULT '',"
+    "payload TEXT NOT NULL DEFAULT '',"
     "recorded_at TEXT NOT NULL,"
+    "origin_at_ms INTEGER NOT NULL DEFAULT 0,"
+    "origin_seq INTEGER NOT NULL DEFAULT 0,"
     "UNIQUE (session_id, seq),"
     "FOREIGN KEY (session_id) REFERENCES sessions(id))";
 
@@ -692,48 +731,79 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
                                "\",\"errorMessage\":\"" + escapeJsonString(completion.errorMessage) +
                                "\",\"errorExecuted\":" + (completion.errorExecuted ? "true" : "false") + "}";
 
-            // The original user message is committed by AgentLoop. Completion
-            // persistence adds only the resolved response and events, avoiding
-            // a duplicate user record.
-
-            if (!commitOne(":response", recordAssistantResponse, "assistant",
-                           completion.text, responsePayload))
+            if (!completion.timeline.empty())
             {
-                failOperation(result, outcome->message);
-                return;
-            }
-
-            if (!completion.thinking.empty() &&
-                !commitOne(":thinking", recordThinking, "assistant", completion.thinking, "{}"))
-            {
-                failOperation(result, outcome->message);
-                return;
-            }
-
-            for (const ToolCallCommit& call : completion.toolCalls)
-            {
-                std::string callPayload =
-                    "{\"index\":" + std::to_string(call.index) +
-                    ",\"callId\":\"" + escapeJsonString(call.callId) + "\"" +
-                    ",\"functionName\":\"" + escapeJsonString(call.functionName) + "\"" +
-                    ",\"operation\":\"" + escapeJsonString(call.operation) + "\"" +
-                    ",\"operationResolved\":" + (call.operationResolved ? "true" : "false") +
-                    ",\"receiver\":\"" + escapeJsonString(call.receiver) + "\"" +
-                    ",\"arguments\":" + (call.argumentsParsed && !call.arguments.empty()
-                                            ? call.arguments : "\"\"") +
-                    ",\"argumentsParsed\":" + (call.argumentsParsed ? "true" : "false") +
-                    // A true completeness fact: an incomplete call is recorded
-                    // as incomplete with its problem and is never an
-                    // executable invocation.
-                    ",\"complete\":" + (call.complete ? "true" : "false") +
-                    ",\"problem\":\"" + escapeJsonString(call.problem) + "\"}";
-
-                if (!commitOne(":tool:" + std::to_string(call.index), recordToolInvocation,
-                               "assistant", call.functionName, callPayload))
+                std::vector<TimelineCommit> chronological = completion.timeline;
+                std::sort(chronological.begin(), chronological.end(),
+                          [](const TimelineCommit& left, const TimelineCommit& right)
+                          {
+                              if (left.origin.atMs != right.origin.atMs)
+                                  return left.origin.atMs < right.origin.atMs;
+                              return left.origin.seq < right.origin.seq;
+                          });
+                for (const TimelineCommit& timeline : chronological)
                 {
-                    failOperation(result, outcome->message);
-                    return;
+                    std::string timelinePayload = timeline.payload;
+                    if (timeline.kind == recordToolInvocation)
+                    {
+                        const ToolCallCommit* found = nullptr;
+                        for (const ToolCallCommit& call : completion.toolCalls)
+                            if (timeline.id == requestId + ":tool:" + std::to_string(call.index))
+                                found = &call;
+                        if (found != nullptr)
+                            timelinePayload = "{\"index\":" + std::to_string(found->index) +
+                                ",\"callId\":\"" + escapeJsonString(found->callId) + "\"" +
+                                ",\"functionName\":\"" + escapeJsonString(found->functionName) + "\"" +
+                                ",\"operation\":\"" + escapeJsonString(found->operation) + "\"" +
+                                ",\"operationResolved\":" + (found->operationResolved ? "true" : "false") +
+                                ",\"receiver\":\"" + escapeJsonString(found->receiver) + "\"" +
+                                ",\"arguments\":\"\",\"argumentsParsed\":" +
+                                (found->argumentsParsed ? "true" : "false") +
+                                ",\"complete\":" + (found->complete ? "true" : "false") +
+                                ",\"problem\":\"" + escapeJsonString(found->problem) + "\"}";
+                    }
+                    else if (timeline.kind == recordAssistantResponse)
+                        timelinePayload = responsePayload;
+                    else if (timeline.kind == recordThinking)
+                        timelinePayload = "{}";
+
+                    timelinePayload = withOriginPayload(timelinePayload, timeline.origin.atMs, timeline.origin.seq);
+                    const std::string suffix = timeline.id.rfind(requestId, 0) == 0
+                        ? timeline.id.substr(requestId.size()) : ":" + timeline.id;
+                    if (!commitOne(suffix, timeline.kind, timeline.role, timeline.content, timelinePayload))
+                    {
+                        failOperation(result, outcome->message);
+                        return;
+                    }
                 }
+            }
+            else
+            {
+                // Original sequence fallback for records whose origin was never captured.
+                if (!completion.thinking.empty() &&
+                    !commitOne(":thinking", recordThinking, "assistant", completion.thinking, "{}"))
+                    return;
+
+                for (const ToolCallCommit& call : completion.toolCalls)
+                {
+                    std::string callPayload =
+                        "{\"index\":" + std::to_string(call.index) +
+                        ",\"callId\":\"" + escapeJsonString(call.callId) + "\"" +
+                        ",\"functionName\":\"" + escapeJsonString(call.functionName) + "\"" +
+                        ",\"operation\":\"" + escapeJsonString(call.operation) + "\"" +
+                        ",\"operationResolved\":" + (call.operationResolved ? "true" : "false") +
+                        ",\"receiver\":\"" + escapeJsonString(call.receiver) + "\"" +
+                        ",\"arguments\":\"\",\"argumentsParsed\":" +
+                        (call.argumentsParsed ? "true" : "false") +
+                        ",\"complete\":" + (call.complete ? "true" : "false") +
+                        ",\"problem\":\"" + escapeJsonString(call.problem) + "\"}";
+                    if (!commitOne(":tool:" + std::to_string(call.index), recordToolInvocation,
+                                   "assistant", call.functionName, callPayload))
+                        return;
+                }
+
+                if (!commitOne(":response", recordAssistantResponse, "assistant", completion.text, responsePayload))
+                    return;
             }
 
             if (!commitOne(":event", recordEvent, "", "", eventPayload))
@@ -765,7 +835,6 @@ Submitted<AppendRecordOutcome> SessionStore::recordToolResult(const std::string&
     // The result identity derives from its invocation identity: a result is
     // committed once per invocation, and a missing result stays missing.
     const std::string recordId = invocationRecordId + ":result";
-
     const std::string mergedPayload = "{\"status\":\"" + status + "\",\"data\":" +
                                       (payload.empty() ? std::string("null") : payload) + "}";
 
@@ -780,7 +849,6 @@ Submitted<HistoryOutcome> SessionStore::fetchHistory(const std::string& sessionI
                                                      const std::string& owner)
 {
     auto outcome = std::make_shared<HistoryOutcome>();
-
     return submitOperation(
         [outcome, sessionId, afterSeq, kindFilter, limit]
         (sqlite::Connection& connection, database::OperationResult& result)
@@ -835,9 +903,28 @@ Submitted<HistoryOutcome> SessionStore::fetchHistory(const std::string& sessionI
                 record.payload = statement.columnText(8);
                 record.recordedAt = statement.columnText(9);
 
+                record.payload = statement.columnText(8);
+                readOriginPayload(record.payload, record.originAtMs, record.originSeq);
+                record.recordedAt = statement.columnText(9);
+
                 outcome->records.push_back(std::move(record));
             }
 
+            std::sort(outcome->records.begin(), outcome->records.end(),
+                      [](const SessionRecord& left, const SessionRecord& right)
+                      {
+                          const bool leftCaptured = left.originAtMs != 0 && left.originSeq != 0;
+                          const bool rightCaptured = right.originAtMs != 0 && right.originSeq != 0;
+                          if (leftCaptured && rightCaptured)
+                          {
+                              if (left.originAtMs != right.originAtMs)
+                                  return left.originAtMs < right.originAtMs;
+                              return left.originSeq < right.originSeq;
+                          }
+                          if (leftCaptured != rightCaptured)
+                              return leftCaptured;
+                          return left.seq < right.seq;
+                      });
             outcome->succeeded = true;
             result.succeeded = true;
         },
@@ -2247,10 +2334,25 @@ void NowTracker::observeThinking(const std::string& sessionId, const std::string
                                  const std::string& text)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-
     NowRequest& request = findRequest(*findSession(sessions_, sessionId), requestId);
-
     request.thinking += text;
+    for (NowTimelineEntry& entry : request.timeline)
+    {
+        if (entry.id == requestId + ":thinking")
+        {
+            entry.content = request.thinking;
+            request.updatedAtMs = nowMs();
+            return;
+        }
+    }
+    NowTimelineEntry entry;
+    entry.id = requestId + ":thinking";
+    entry.kind = recordThinking;
+    entry.role = "assistant";
+    entry.content = request.thinking;
+    entry.origin.atMs = nowMs();
+    entry.origin.seq = ++request.originSeqCounter;
+    request.timeline.push_back(std::move(entry));
     request.updatedAtMs = nowMs();
 }
 
@@ -2258,10 +2360,25 @@ void NowTracker::observeContent(const std::string& sessionId, const std::string&
                                 const std::string& text)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-
     NowRequest& request = findRequest(*findSession(sessions_, sessionId), requestId);
-
     request.content += text;
+    for (NowTimelineEntry& entry : request.timeline)
+    {
+        if (entry.id == requestId + ":response")
+        {
+            entry.content = request.content;
+            request.updatedAtMs = nowMs();
+            return;
+        }
+    }
+    NowTimelineEntry entry;
+    entry.id = requestId + ":response";
+    entry.kind = recordAssistantResponse;
+    entry.role = "assistant";
+    entry.content = request.content;
+    entry.origin.atMs = nowMs();
+    entry.origin.seq = ++request.originSeqCounter;
+    request.timeline.push_back(std::move(entry));
     request.updatedAtMs = nowMs();
 }
 
@@ -2297,7 +2414,15 @@ void NowTracker::toolStarted(const std::string& sessionId, const std::string& re
             request.updatedAtMs = nowMs();
             return;
         }
-
+    NowTimelineEntry timelineEntry;
+    timelineEntry.id = requestId + ":tool:" + std::to_string(index);
+    timelineEntry.kind = recordToolInvocation;
+    timelineEntry.role = "assistant";
+    timelineEntry.content = functionName;
+    timelineEntry.origin.atMs = nowMs();
+    timelineEntry.origin.seq = ++request.originSeqCounter;
+    request.timeline.push_back(std::move(timelineEntry));
+    request.updatedAtMs = nowMs();
     NowToolCall call;
 
     call.index = index;

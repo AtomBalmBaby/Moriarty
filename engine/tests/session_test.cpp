@@ -1577,6 +1577,8 @@ void checkNowObservability()
         require(!request.toolCalls.empty() && !request.toolCalls.front().complete,
                 "an incomplete tool call is observable as incomplete");
         require(!request.terminal, "the running request is not terminal");
+        require(request.timeline.size() >= 3,
+                "NOW retains logical reasoning, response, and tool records");
     }
 
     // Two independent consumers observe the same snapshot.
