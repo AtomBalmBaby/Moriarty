@@ -1,4 +1,4 @@
-import { ExtensionContext, StatusBarItem, workspace } from "vscode"
+import { ThemeColor, window, workspace, type ExtensionContext, type StatusBarItem } from "vscode"
 
 import {
   ACTIVE_FIM_PROVIDER_STORAGE_KEY
@@ -10,6 +10,7 @@ import {
   WorkspaceIndexState,
   WorkspaceIntelligenceIndex
 } from "./workspace-index"
+import type { NativeEngineDiagnosticHost } from "./native-engine/native-engine-host"
 
 const ICON_IDLE = "$(code)"
 const ICON_BUSY = "$(loading~spin)"
@@ -48,6 +49,7 @@ export class MoriartyStatusBar
 {
   private readonly _subscription: { dispose(): void }
   private readonly _indexSubscription?: { dispose(): void }
+  private readonly _nativeEngineSubscription?: () => void
   private _refreshTimer?: ReturnType<typeof setTimeout>
   private _renderedText?: string
   private _renderedTooltip?: string
@@ -58,25 +60,24 @@ export class MoriartyStatusBar
     private readonly _item: StatusBarItem,
     private readonly _context: Pick<ExtensionContext, "globalState">,
     private readonly _generations: GenerationTracker,
-    private readonly _workspaceIndex?: WorkspaceIntelligenceIndex
-  ) 
-{
-    this._item.name = "Moriarty"
-    this._subscription = _generations.onDidChange((state) => 
-{
-      if (state.busy) this.showBusy()
-      else this.refresh()
-    })
-    this._indexSubscription = _workspaceIndex?.onDidChange(() => 
-{
+    private readonly _workspaceIndex?: WorkspaceIntelligenceIndex,
+    private readonly _nativeEngineHost?: NativeEngineDiagnosticHost,
+    private readonly _openNativeDashboardInEditor?: () => void,
+    private readonly _openNativeDashboardExternally?: () => void
+  )
+  {
+    this._item.name = "Moriarty Native Engine"
+    this._subscription = _generations.onDidChange(() => this.refresh())
+    this._indexSubscription = _workspaceIndex?.onDidChange(() =>
+    {
       if (this._refreshTimer) return
-      this._refreshTimer = setTimeout(() => 
-{
+      this._refreshTimer = setTimeout(() =>
+      {
         this._refreshTimer = undefined
-        if (this._generations.state.busy) this.showBusy()
-        else this.refresh()
+        this.refresh()
       }, 250)
     })
+    this._nativeEngineSubscription = _nativeEngineHost?.subscribe(() => this.refresh())
   }
 
   private indexLines(state: WorkspaceIndexState | undefined): string[] 
@@ -132,24 +133,73 @@ export class MoriartyStatusBar
     }
   }
 
-  private showBusy() 
-{
+  private showBusy()
+  {
+    if (this._nativeEngineHost) {
+      this.refresh()
+      return
+    }
     this.render(
       `${ICON_BUSY}${this.indexIcon()}`,
       ["Moriarty is generating — click to stop", ...this.indexLines(this._workspaceIndex?.snapshot)].join("\n")
     )
   }
 
-  /** Re-read FIM settings and index metrics; no-op while generation state owns the item. */
-  public refresh() 
-{
-    if (this._generations.state.busy) return
+  private nativeEngineLines(): string[]
+  {
+    if (!this._nativeEngineHost) return []
+    const operational = this._nativeEngineHost.operational()
+    const lifecycle = this._nativeEngineHost.lifecycleState()
+    const stateLabel = lifecycle === "connected"
+      ? "Connected"
+      : lifecycle === "starting"
+        ? "Starting"
+        : lifecycle === "connecting"
+          ? "Connecting"
+          : lifecycle === "failure"
+            ? "Failure"
+            : lifecycle === "stopped"
+              ? "Stopped"
+              : "Disconnected"
+    const lines = [
+      `Native Engine: ${stateLabel}`,
+      `Hosting mode: ${operational.hostingMode}`,
+      `Endpoint: ${operational.endpoint}`,
+      `Connection: ${operational.connection}`
+    ]
+    if (operational.processRunning || operational.processPid !== null)
+      lines.push(`Process: ${operational.processPid !== null ? `PID ${operational.processPid}` : "owned process running"}`)
+    lines.push(`Participant: ${operational.participant}`)
+    if (operational.lastError) lines.push(`Latest error: ${operational.lastError}`)
+    lines.push("Click for native engine controls")
+    return lines
+  }
+
+  private nativeEngineLifecycleText(): { text: string; color: ThemeColor }
+  {
+    const lifecycle = this._nativeEngineHost?.lifecycleState() ?? "stopped"
+    if (lifecycle === "connected") return { text: "$(circle-filled) Native Engine", color: new ThemeColor("charts.green") }
+    if (lifecycle === "starting" || lifecycle === "connecting") return { text: "$(circle-filled) Native Engine", color: new ThemeColor("charts.yellow") }
+    if (lifecycle === "failure") return { text: "$(circle-filled) Native Engine", color: new ThemeColor("charts.red") }
+    return { text: "$(circle-filled) Native Engine", color: new ThemeColor("charts.gray") }
+  }
+
+  public refresh()
+  {
+    if (this._nativeEngineHost)
+    {
+      const state = this.nativeEngineLifecycleText()
+      this._item.color = state.color
+      this.render(state.text, this.nativeEngineLines().join("\n"), "moriarty.statusBarMenu")
+      return
+    }
+    if (this._generations.state.busy) { this.showBusy(); return }
 
     const config = workspace.getConfiguration("moriarty")
-    if (!config.get<boolean>("enabled", true)) 
-{
-      if (this._visible) 
-{
+    if (!config.get<boolean>("enabled", true))
+    {
+      if (this._visible)
+      {
         this._item.hide()
         this._visible = false
       }
@@ -157,10 +207,7 @@ export class MoriartyStatusBar
     }
 
     const autoSuggest = config.get<boolean>("autoSuggestEnabled", true)
-    const provider = this._context.globalState.get<MoriartyProvider>(
-      ACTIVE_FIM_PROVIDER_STORAGE_KEY
-    )
-
+    const provider = this._context.globalState.get<MoriartyProvider>(ACTIVE_FIM_PROVIDER_STORAGE_KEY)
     const lines = [
       provider
         ? `Moriarty · ${provider.modelName} (${provider.label})`
@@ -171,18 +218,84 @@ export class MoriartyStatusBar
       ...this.indexLines(this._workspaceIndex?.snapshot),
       "Click for options"
     ]
-
-    this.render(
-      `${autoSuggest ? ICON_IDLE : `${ICON_IDLE} off`}${this.indexIcon()}`,
-      lines.join("\n")
-    )
+    this.render(`${autoSuggest ? ICON_IDLE : `${ICON_IDLE} off`}${this.indexIcon()}`, lines.join("\n"), "moriarty.statusBarMenu")
   }
 
-  public dispose() 
-{
+  public async showNativeEngineMenu(): Promise<void>
+  {
+    if (!this._nativeEngineHost) return
+    const operational = this._nativeEngineHost.operational()
+    const lifecycle = this._nativeEngineHost.lifecycleState()
+    const items: Array<{ label: string; description?: string; action: string }> = [
+      { label: "$(window) Open native engine dashboard in VS Code", action: "dashboard-vscode" },
+      { label: "$(link-external) Open native engine dashboard in external browser", action: "dashboard-browser" }
+    ]
+    if (operational.hostingMode === "managed")
+    {
+      items.push(
+        { label: "$(play) Start", action: "start" },
+        { label: "$(debug-stop) Stop", action: "stop" },
+        { label: "$(refresh) Restart", action: "restart" }
+      )
+    }
+    else
+    {
+      items.push(
+        { label: "$(plug) Connect", action: "connect" },
+        { label: "$(debug-disconnect) Disconnect", action: "disconnect" },
+        { label: "$(refresh) Reconnect", action: "reconnect" }
+      )
+    }
+    items.push(
+      { label: "$(gear) Open engine settings", action: "settings" },
+      { label: "$(output) Show engine output and diagnostics", action: "diagnostics" }
+    )
+    const picked = await window.showQuickPick(items, {
+      title: `Native Engine — ${lifecycle}`,
+      placeHolder: "Choose a native engine dashboard or lifecycle action"
+    })
+    switch (picked?.action)
+    {
+      case "dashboard-vscode":
+        this._openNativeDashboardInEditor?.()
+        break
+      case "dashboard-browser":
+        this._openNativeDashboardExternally?.()
+        break
+      case "start":
+        await import("vscode").then(({ commands }) => commands.executeCommand("moriarty.nativeEngine.start"))
+        break
+      case "stop":
+        await import("vscode").then(({ commands }) => commands.executeCommand("moriarty.nativeEngine.stop"))
+        break
+      case "restart":
+        await import("vscode").then(({ commands }) => commands.executeCommand("moriarty.nativeEngine.restart"))
+        break
+      case "connect":
+        await import("vscode").then(({ commands }) => commands.executeCommand("moriarty.nativeEngine.connect"))
+        break
+      case "disconnect":
+        await import("vscode").then(({ commands }) => commands.executeCommand("moriarty.nativeEngine.disconnect"))
+        break
+      case "reconnect":
+        await import("vscode").then(({ commands }) => commands.executeCommand("moriarty.nativeEngine.reconnect"))
+        break
+      case "settings":
+        await import("vscode").then(({ commands }) => commands.executeCommand("workbench.action.openSettings", "moriarty.nativeEngine"))
+        break
+      case "diagnostics":
+        this._openNativeDashboardInEditor?.()
+        break
+    }
+    this.refresh()
+  }
+
+  public dispose()
+  {
     if (this._refreshTimer) clearTimeout(this._refreshTimer)
     this._subscription.dispose()
     this._indexSubscription?.dispose()
+    this._nativeEngineSubscription?.()
     this._item.dispose()
   }
 }

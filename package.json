@@ -391,6 +391,10 @@
         "title": "Moriarty: Disconnect from Native Engine"
       },
       {
+        "command": "moriarty.nativeEngine.reconnect",
+        "title": "Moriarty: Reconnect to Native Engine"
+      },
+      {
         "command": "moriarty.openUiLab",
         "shortTitle": "Open Moriarty UI Lab",
         "title": "Moriarty: Open UI Lab",

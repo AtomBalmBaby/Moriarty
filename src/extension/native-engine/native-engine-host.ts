@@ -320,6 +320,7 @@ export class NativeEngineDiagnosticHost {
     this.child = spawned
     this.spawnFailed = false
     this.processStartedAtMs = Date.now()
+    this.model.publish()
     // A successfully spawned process supersedes the previous attempt's reported
     // outcome, so a stale startup or termination error is not presented as current.
     this.lastError = ""
@@ -387,10 +388,14 @@ export class NativeEngineDiagnosticHost {
     this.client = null
     this.subscribed = false
 
-    if (!this.manageProcess || !this.child) return
+    if (!this.manageProcess || !this.child) {
+      this.model.publish()
+      return
+    }
 
     // Graceful shutdown through the executable's own stop semantics. Nothing is force-killed
     // immediately; the fallback is bounded and only for an unresponsive child.
+    this.model.publish()
     const child = this.child
     child.kill("SIGTERM")
 
@@ -411,6 +416,14 @@ export class NativeEngineDiagnosticHost {
     this.client?.dispose()
     this.subscribed = false
     this.client = null
+    this.model.publish()
+  }
+
+  /** Reconnect to an external engine without owning or terminating the process. */
+  public reconnect(): boolean {
+    if (this.manageProcess) return this.restart()
+    this.disconnect()
+    return this.connect()
   }
 
   /** Stop an owned engine and start it again, reporting the port release delay explicitly. */
@@ -469,6 +482,17 @@ export class NativeEngineDiagnosticHost {
     return this.agentChatService
   }
 
+  public lifecycleState(): "stopped" | "starting" | "connecting" | "connected" | "failure" | "disconnected" {
+    if (this.connected()) return "connected"
+    if (this.spawnFailed) return "failure"
+    if (this.lastError) return "failure"
+    if (this.intentActive)
+      return this.manageProcess && this.child ? "starting" : "connecting"
+    if (this.child) return "starting"
+    if (this.model.connectionState() === "disconnected") return "disconnected"
+    return "stopped"
+  }
+
   public view(): NativeEngineDiagnosticView
   {
     return this.model.view()
@@ -491,6 +515,7 @@ export class NativeEngineDiagnosticHost {
       processRunning: this.child !== null,
       processPid: this.child?.pid ?? null,
       processStartedAtMs: this.processStartedAtMs,
+      lifecycle: this.lifecycleState(),
       connection: this.model.connectionState(),
       lastError: this.lastError,
       bridgedCapabilityCount: this.bridgedCapabilities,

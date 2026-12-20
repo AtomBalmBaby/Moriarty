@@ -106,6 +106,7 @@ export const isNativeEngineOperationalView = (value: unknown): value is NativeEn
   if (typeof view.processRunning !== "boolean") return false
   if (view.processPid !== null && typeof view.processPid !== "number") return false
   if (typeof view.processStartedAtMs !== "number") return false
+  if (!["stopped", "starting", "connecting", "connected", "failure", "disconnected"].includes(view.lifecycle ?? "")) return false
   if (!["not-started", "connected", "disconnected", "spawn-failed"].includes(view.connection ?? "")) return false
   if (typeof view.lastError !== "string") return false
   if (typeof view.bridgedCapabilityCount !== "number" || typeof view.nativeCapabilityCount !== "number") return false

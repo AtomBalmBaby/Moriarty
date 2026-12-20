@@ -395,6 +395,7 @@ test("the operational view is validated and the widget renders real operational 
     processRunning: true,
     processPid: 4242,
     processStartedAtMs: Date.now(),
+    lifecycle: "connected",
     connection: "connected",
     lastError: "",
     bridgedCapabilityCount: 3,

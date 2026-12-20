@@ -362,13 +362,7 @@ async function activateInner(context: ExtensionContext)
       )
     })
   )
-  const statusBar = new MoriartyStatusBar(
-    window.createStatusBarItem(StatusBarAlignment.Right),
-    context,
-    generations,
-    workspaceSearchIndex
-  )
-  context.subscriptions.push(statusBar)
+  // The native status item is constructed after the host so it has one authoritative state source.
 
   const startedAt = Date.now()
   const templateDir = path.join(os.homedir(), ".moriarty/templates") as string
@@ -467,6 +461,21 @@ async function activateInner(context: ExtensionContext)
     toolBridge: exposeExtensionTools ? new ExtensionToolBridge(moriartyHierarchy) : undefined
   })
   context.subscriptions.push(nativeEngineHost)
+
+  const statusBar = new MoriartyStatusBar(
+    window.createStatusBarItem(StatusBarAlignment.Right),
+    context,
+    generations,
+    workspaceSearchIndex,
+    nativeEngineHost,
+    () => canvasEditorProvider.openEditor(),
+    () => {
+      const operational = nativeEngineHost.operational()
+      void vscode.env.openExternal(vscode.Uri.parse(`http://${operational.endpoint}`))
+    }
+  )
+  statusBar.refresh()
+  context.subscriptions.push(statusBar)
 
   if (nativeEngineSettings.enabled && nativeEngineSettings.autoStart)
   {
@@ -673,7 +682,7 @@ async function activateInner(context: ExtensionContext)
       setEnabled(false)
     ),
     commands.registerCommand(MORIARTY_COMMAND_NAME.statusBarMenu, () =>
-      showStatusBarMenu(statusBar, workspaceSearchIndex)
+      statusBar.showNativeEngineMenu().catch((error) => logger.error(`Native engine status menu failed: ${messageOf(error)}`))
     ),
     commands.registerCommand(
       MORIARTY_COMMAND_NAME.templateCompletion,
@@ -906,8 +915,10 @@ async function activateInner(context: ExtensionContext)
     commands.registerCommand(MORIARTY_COMMAND_NAME.nativeEngineDisconnect, () => {
       nativeEngineHost.disconnect()
     }),
-    commands.registerCommand(MORIARTY_COMMAND_NAME.openUiLab, () => 
-{
+    commands.registerCommand(MORIARTY_COMMAND_NAME.nativeEngineReconnect, () => {
+      nativeEngineHost.reconnect()
+    }),
+    commands.registerCommand(MORIARTY_COMMAND_NAME.openUiLab, () => {
       uiLabProvider.createOrShow()
     }),
     commands.registerCommand(MORIARTY_COMMAND_NAME.agentBenchStatus, () => uiLabProvider.agentBenchStatus()),
