@@ -78,58 +78,80 @@ void SseParser::parsePending(std::vector<std::string>& payloads)
 
         ++recordCount_;
 
-        std::string payload;
-        bool hasData = false;
-
-        std::size_t lineStart = 0;
-
-        while (lineStart < record.size())
-        {
-            std::size_t lineEnd = record.find('\n', lineStart);
-
-            if (lineEnd == std::string::npos)
-                lineEnd = record.size();
-
-            std::string line = record.substr(lineStart, lineEnd - lineStart);
-
-            if (!line.empty() && line.back() == '\r')
-                line.pop_back();
-
-            lineStart = lineEnd + 1;
-
-            if (line.empty())
-                continue;
-
-            if (line[0] == ':')
-                continue;
-
-            if (line.rfind("data:", 0) == 0)
-            {
-                std::string value = line.substr(5);
-
-                if (!value.empty() && value[0] == ' ')
-                    value.erase(0, 1);
-
-                if (hasData)
-                    payload += '\n';
-
-                payload += value;
-                hasData = true;
-            }
-        }
-
-        if (!hasData)
-        {
-            ++emptyRecordCount_;
-            continue;
-        }
-
-        if (payload == "[DONE]")
-            done_ = true;
-
-        ++payloadCount_;
-        payloads.push_back(std::move(payload));
+        emitRecord(record, payloads);
     }
+}
+
+void SseParser::endOfStream(std::vector<std::string>& payloads)
+{
+    if (rejected_ || pending_.empty())
+        return;
+
+    // The stream ended, so the record still pending is terminated by the end of
+    // the stream. Its data payload is produced rather than abandoned, which is
+    // where a final finish reason or terminal marker would otherwise disappear.
+    const std::string record = pending_;
+    pending_.clear();
+
+    ++recordCount_;
+
+    emitRecord(record, payloads);
+}
+
+void SseParser::emitRecord(const std::string& record, std::vector<std::string>& payloads)
+{
+    std::string payload;
+    bool hasData = false;
+
+    std::size_t lineStart = 0;
+
+    while (lineStart < record.size())
+    {
+        std::size_t lineEnd = record.find('\n', lineStart);
+
+        if (lineEnd == std::string::npos)
+            lineEnd = record.size();
+
+        std::string line = record.substr(lineStart, lineEnd - lineStart);
+
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+
+        lineStart = lineEnd + 1;
+
+        if (line.empty())
+            continue;
+
+        if (line[0] == ':')
+            continue;
+
+        if (line.rfind("data:", 0) == 0)
+        {
+            std::string value = line.substr(5);
+
+            if (!value.empty() && value[0] == ' ')
+                value.erase(0, 1);
+
+            if (hasData)
+                payload += '\n';
+
+            payload += value;
+            hasData = true;
+        }
+    }
+
+    if (!hasData)
+    {
+        ++emptyRecordCount_;
+        return;
+    }
+
+    if (payload == "[DONE]")
+        done_ = true;
+
+    ++payloadCount_;
+
+    payloads.push_back(std::move(payload));
 }
 
 bool SseParser::done() const

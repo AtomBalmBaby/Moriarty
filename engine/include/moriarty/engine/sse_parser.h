@@ -45,6 +45,12 @@ public:
     // appended to `payloads`. Partial records remain pending without loss.
     FeedStatus feed(const char* bytes, std::size_t length, std::vector<std::string>& payloads);
 
+    // The stream has ended. A record still pending is terminated by the end of
+    // the stream rather than by a blank line, so its data payload is produced
+    // instead of being abandoned. Call this before interpreting the end of the
+    // transfer as the end of the inference.
+    void endOfStream(std::vector<std::string>& payloads);
+
     // True once the terminal `[DONE]` payload was observed.
     bool done() const;
 
@@ -66,6 +72,10 @@ public:
 private:
     // Parse every complete record currently pending.
     void parsePending(std::vector<std::string>& payloads);
+
+    // Produce one record's data payload. A record with no data payload is
+    // counted as an empty record.
+    void emitRecord(const std::string& record, std::vector<std::string>& payloads);
 
     std::size_t maximumPendingBytes_;
     std::string pending_;

@@ -324,13 +324,16 @@ void OpenAiSession::poll(std::vector<InferenceEvent>& events)
         return;
 
     std::string bytes;
-    transfer_->drain(bytes, settings_.interpretationChunkBytes);
+    std::vector<std::string> payloads;
 
-    if (!bytes.empty())
+    // Every buffered byte is consumed before the transfer's completion is
+    // interpreted as the end of the inference, so no received information is
+    // abandoned at that boundary.
+    while (transfer_->drain(bytes, settings_.interpretationChunkBytes) > 0)
     {
-        std::vector<std::string> payloads;
-
         const sse::FeedStatus feed = parser_.feed(bytes.data(), bytes.size(), payloads);
+
+        bytes.clear();
 
         if (feed == sse::FeedStatus::Rejected)
         {
@@ -343,6 +346,8 @@ void OpenAiSession::poll(std::vector<InferenceEvent>& events)
 
         for (const std::string& payload : payloads)
             interpretPayload(payload, events);
+
+        payloads.clear();
     }
 
     const http::TransferStatus transferStatus = transfer_ ? transfer_->status() : http::TransferStatus::Idle;
@@ -377,6 +382,15 @@ void OpenAiSession::poll(std::vector<InferenceEvent>& events)
             finalize();
             return;
         }
+
+        // The stream has ended, so a record still pending is terminated by the
+        // end of the stream: its final finish reason or terminal marker is
+        // produced rather than abandoned.
+        std::vector<std::string> finalPayloads;
+        parser_.endOfStream(finalPayloads);
+
+        for (const std::string& payload : finalPayloads)
+            interpretPayload(payload, events);
 
         // The stream ended. A terminal marker or an observed finish reason
         // settles it; otherwise the absence is reported rather than assumed.
