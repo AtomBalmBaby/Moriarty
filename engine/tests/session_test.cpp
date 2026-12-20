@@ -421,8 +421,8 @@ void checkInferenceCommitOnce()
     auto first = store.commitInferenceCompletion("session-inference", completion, "test-i2");
 
     require(runStoreOperation(store, first), "the coherent outcome was committed");
-    require(first.outcome != nullptr && first.outcome->committedCount >= 4,
-            "the user message, response, thinking, invocation and event were committed");
+    require(first.outcome != nullptr && first.outcome->committedCount >= 3,
+            "the response, thinking, invocation and event were committed without duplicating a user message");
     require(first.outcome != nullptr && first.outcome->duplicateCount == 0,
             "nothing was already committed");
 

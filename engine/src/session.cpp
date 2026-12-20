@@ -13,7 +13,7 @@
 //
 
 #include "moriarty/engine/session.h"
-
+#include "moriarty/engine/json.h"
 #include <atomic>
 #include <algorithm>
 #include <chrono>
@@ -669,15 +669,14 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
                 return true;
             };
 
-            std::string usagePayload = "false";
-
-            usagePayload = completion.usage.reported ? "true" : "false";
+            const std::string usagePayload =
+                completion.usage.reported ? "true" : "false";
 
             // The response payload carries provider-reported facts only as
             // reported; absence stays absence.
-            std::string responsePayload =
-                "{\"finishReason\":\"" + completion.finishReason + "\","
-                "\"usageReported\":" + usagePayload +
+            const std::string responsePayload =
+                "{\"finishReason\":\"" + escapeJsonString(completion.finishReason) +
+                "\",\"usageReported\":" + usagePayload +
                 ",\"promptTokens\":" + std::to_string(completion.usage.promptTokens) +
                 ",\"completionTokens\":" + std::to_string(completion.usage.completionTokens) +
                 ",\"totalTokens\":" + std::to_string(completion.usage.totalTokens) + "}";
@@ -685,17 +684,17 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
             std::string eventPayload;
 
             if (completion.succeeded)
-                eventPayload = "{\"succeeded\":true,\"finishReason\":\"" + completion.finishReason + "\"}";
+                eventPayload = "{\"succeeded\":true,\"finishReason\":\"" +
+                               escapeJsonString(completion.finishReason) + "\"}";
             else
-                eventPayload = "{\"succeeded\":false,\"errorCode\":\"" + completion.errorCode +
-                               "\",\"errorMessage\":\"" + completion.errorMessage +
+                eventPayload = "{\"succeeded\":false,\"errorCode\":\"" +
+                               escapeJsonString(completion.errorCode) +
+                               "\",\"errorMessage\":\"" + escapeJsonString(completion.errorMessage) +
                                "\",\"errorExecuted\":" + (completion.errorExecuted ? "true" : "false") + "}";
 
-            if (!commitOne(":user", recordUserMessage, "user", completion.prompt, "{}"))
-            {
-                failOperation(result, outcome->message);
-                return;
-            }
+            // The original user message is committed by AgentLoop. Completion
+            // persistence adds only the resolved response and events, avoiding
+            // a duplicate user record.
 
             if (!commitOne(":response", recordAssistantResponse, "assistant",
                            completion.text, responsePayload))
@@ -715,11 +714,11 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
             {
                 std::string callPayload =
                     "{\"index\":" + std::to_string(call.index) +
-                    ",\"callId\":\"" + call.callId + "\""
-                    ",\"functionName\":\"" + call.functionName + "\""
-                    ",\"operation\":\"" + call.operation + "\""
+                    ",\"callId\":\"" + escapeJsonString(call.callId) + "\"" +
+                    ",\"functionName\":\"" + escapeJsonString(call.functionName) + "\"" +
+                    ",\"operation\":\"" + escapeJsonString(call.operation) + "\"" +
                     ",\"operationResolved\":" + (call.operationResolved ? "true" : "false") +
-                    ",\"receiver\":\"" + call.receiver + "\""
+                    ",\"receiver\":\"" + escapeJsonString(call.receiver) + "\"" +
                     ",\"arguments\":" + (call.argumentsParsed && !call.arguments.empty()
                                             ? call.arguments : "\"\"") +
                     ",\"argumentsParsed\":" + (call.argumentsParsed ? "true" : "false") +
@@ -727,7 +726,7 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
                     // as incomplete with its problem and is never an
                     // executable invocation.
                     ",\"complete\":" + (call.complete ? "true" : "false") +
-                    ",\"problem\":\"" + call.problem + "\"}";
+                    ",\"problem\":\"" + escapeJsonString(call.problem) + "\"}";
 
                 if (!commitOne(":tool:" + std::to_string(call.index), recordToolInvocation,
                                "assistant", call.functionName, callPayload))
@@ -2207,6 +2206,25 @@ NowRequest& findRequest(SessionNow& session, const std::string& requestId)
 
 }
 
+void NowTracker::queueRequest(const std::string& sessionId, const std::string& requestId,
+                              const std::string& provider, const std::string& model)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    NowRequest& request = findRequest(*findSession(sessions_, sessionId), requestId);
+
+    request.provider = provider;
+    request.model = model;
+    request.queued = true;
+    request.submitted = false;
+    request.terminal = false;
+    request.outcome.clear();
+    request.errorCode.clear();
+    request.errorMessage.clear();
+    request.errorExecuted = false;
+    request.updatedAtMs = nowMs();
+}
+
 void NowTracker::beginRequest(const std::string& sessionId, const std::string& requestId,
                               const std::string& provider, const std::string& model)
 {
@@ -2216,11 +2234,15 @@ void NowTracker::beginRequest(const std::string& sessionId, const std::string& r
 
     request.provider = provider;
     request.model = model;
+    request.queued = true;
+    request.submitted = true;
     request.terminal = false;
     request.outcome.clear();
+    request.errorCode.clear();
+    request.errorMessage.clear();
+    request.errorExecuted = false;
     request.updatedAtMs = nowMs();
 }
-
 void NowTracker::observeThinking(const std::string& sessionId, const std::string& requestId,
                                  const std::string& text)
 {
@@ -2333,6 +2355,14 @@ void NowTracker::toolSettled(const std::string& sessionId, const std::string& re
 void NowTracker::settleRequest(const std::string& sessionId, const std::string& requestId,
                                bool succeeded, const std::string& outcome)
 {
+    settleRequest(sessionId, requestId, succeeded, outcome, "", "", false);
+}
+
+void NowTracker::settleRequest(const std::string& sessionId, const std::string& requestId,
+                               bool succeeded, const std::string& outcome,
+                               const std::string& errorCode, const std::string& errorMessage,
+                               bool errorExecuted)
+{
     std::lock_guard<std::mutex> lock(mutex_);
 
     SessionNow* session = findSession(sessions_, sessionId);
@@ -2345,11 +2375,13 @@ void NowTracker::settleRequest(const std::string& sessionId, const std::string& 
         {
             request.terminal = true;
             request.outcome = succeeded ? "succeeded" : outcome;
+            request.errorCode = succeeded ? "" : errorCode;
+            request.errorMessage = succeeded ? "" : errorMessage;
+            request.errorExecuted = succeeded ? false : errorExecuted;
             request.updatedAtMs = nowMs();
             return;
         }
 }
-
 std::optional<SessionNow> NowTracker::snapshot(const std::string& sessionId) const
 {
     std::lock_guard<std::mutex> lock(mutex_);

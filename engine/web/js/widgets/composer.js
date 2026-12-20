@@ -7,7 +7,7 @@
 // delivery. Nothing is simulated here and no second submission path exists.
 //
 
-export function initComposer(app)
+function initComposer(app)
 {
     const body = document.getElementById("composer-body");
 
@@ -36,7 +36,7 @@ export function initComposer(app)
 
         try
         {
-            await app.invoke("agent.submit", {
+            await app.invoke("session.agent.submit", {
                 sessionId: app.state.selectedSession,
                 content,
                 provider: app.state.selectedProvider,

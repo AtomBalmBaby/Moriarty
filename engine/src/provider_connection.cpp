@@ -154,15 +154,19 @@ void ProviderConnection::resolve()
         return;
     }
 
-    const provider::ProviderEntry* entry = settings_.providerSelection.empty()
+    const std::string& requestedProvider = !activeRequest_.provider.empty()
+        ? activeRequest_.provider
+        : settings_.providerSelection;
+
+    const provider::ProviderEntry* entry = requestedProvider.empty()
         ? configuration->findByRole(provider::Role::Intent)
-        : configuration->findById(settings_.providerSelection);
+        : configuration->findById(requestedProvider);
 
     if (entry == nullptr)
     {
-        persistenceMessage_ = settings_.providerSelection.empty()
+        persistenceMessage_ = requestedProvider.empty()
             ? "the provider configuration carries no entry for the intent role"
-            : "no configured provider entry named " + settings_.providerSelection;
+            : "no configured provider entry named " + requestedProvider;
         accumulated_.error = failure(protocol::ProtocolFailure::InvalidArgument,
                                      persistenceMessage_, false, false);
         state = conn::SETTLE;
@@ -192,7 +196,12 @@ void ProviderConnection::resolve()
     sessionConfig_.hostname = entry->apiHostname.value_or(std::string());
     sessionConfig_.port = entry->apiPort.value_or(0);
     sessionConfig_.path = entry->apiPath.value_or(std::string());
-    sessionConfig_.model = settings_.modelOverride.empty() ? entry->modelName : settings_.modelOverride;
+    if (!activeRequest_.model.empty())
+        sessionConfig_.model = activeRequest_.model;
+    else if (!settings_.modelOverride.empty())
+        sessionConfig_.model = settings_.modelOverride;
+    else
+        sessionConfig_.model = entry->modelName;
 
     if (sessionConfig_.model.empty())
     {
@@ -210,7 +219,7 @@ void ProviderConnection::resolve()
 
     sessionConfig_.returnProgress = reportsProviderProgress(providerIdentity_);
 
-    if (settings_.includeTools && capabilityRegistry_ != nullptr)
+    if (activeRequest_.includeTools && settings_.includeTools && capabilityRegistry_ != nullptr)
     {
         std::string message;
 
@@ -431,10 +440,12 @@ void ProviderConnection::settle()
 
     if (nowTracker_ != nullptr && !sessionId_.empty())
     {
-        nowTracker_->settleRequest(sessionId_, activeRequest_.requestId,
-                                   accumulated_.error.isNone(),
-                                   accumulated_.error.isNone() ? "succeeded"
-                                                               : accumulated_.error.describe());
+        if (accumulated_.error.isNone())
+            nowTracker_->settleRequest(sessionId_, activeRequest_.requestId, true, "succeeded");
+        else
+            nowTracker_->settleRequest(sessionId_, activeRequest_.requestId, false,
+                                       accumulated_.error.describe(), accumulated_.error.code(),
+                                       accumulated_.error.message, accumulated_.error.executed);
     }
 
     ++requestsServed_;

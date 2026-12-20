@@ -1397,8 +1397,13 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
                 entry.setMember("model", protocol::Value::text(tracked.model));
                 entry.setMember("thinking", protocol::Value::text(tracked.thinking));
                 entry.setMember("content", protocol::Value::text(tracked.content));
+                entry.setMember("queued", protocol::Value::boolean(tracked.queued));
+                entry.setMember("submitted", protocol::Value::boolean(tracked.submitted));
                 entry.setMember("terminal", protocol::Value::boolean(tracked.terminal));
                 entry.setMember("outcome", protocol::Value::text(tracked.outcome));
+                entry.setMember("errorCode", protocol::Value::text(tracked.errorCode));
+                entry.setMember("errorMessage", protocol::Value::text(tracked.errorMessage));
+                entry.setMember("errorExecuted", protocol::Value::boolean(tracked.errorExecuted));
                 entry.setMember("prefillReported", protocol::Value::boolean(tracked.prefillReported));
                 entry.setMember("prefillProcessed", protocol::Value::integer(tracked.prefillProcessed));
                 entry.setMember("prefillCache", protocol::Value::integer(tracked.prefillCache));

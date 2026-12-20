@@ -7,7 +7,7 @@
 // delays verification of the basic autonomous cycle.
 //
 
-export function initContext(app)
+function initContext(app)
 {
     const body = document.getElementById("context-body");
 

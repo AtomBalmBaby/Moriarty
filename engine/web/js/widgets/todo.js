@@ -6,7 +6,7 @@
 // because SQLite is the authoritative store. Secondary to the agent itself.
 //
 
-export function initTodo(app)
+function initTodo(app)
 {
     const body = document.getElementById("todo-body");
 

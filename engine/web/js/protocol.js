@@ -112,7 +112,7 @@ function frameMessage(payloadText)
 // responses, and exposes streams. Reconnection reconstructs nothing by itself:
 // the owner re-reads authoritative engine state after every (re)connection.
 //
-export class ProtocolClient
+class ProtocolClient
 {
     constructor(participant = "moriarty-browser")
     {

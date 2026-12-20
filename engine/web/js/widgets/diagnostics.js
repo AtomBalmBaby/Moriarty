@@ -7,7 +7,7 @@
 // the established record contract, unchanged. Nothing is invented here.
 //
 
-export function initDiagnostics(app)
+function initDiagnostics(app)
 {
     const body = document.getElementById("diagnostics-body");
 

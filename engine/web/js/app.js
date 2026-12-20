@@ -14,16 +14,7 @@
 // reinvented browser window management.
 //
 
-import { ProtocolClient } from "./protocol.js";
-import { initProviders } from "./widgets/providers.js";
-import { initSessions } from "./widgets/sessions.js";
-import { initConversation } from "./widgets/conversation.js";
-import { initComposer } from "./widgets/composer.js";
-import { initAgent } from "./widgets/agent.js";
-import { initLiveStatus } from "./widgets/live-status.js";
-import { initDiagnostics } from "./widgets/diagnostics.js";
-import { initContext } from "./widgets/context.js";
-import { initTodo } from "./widgets/todo.js";
+
 
 const LAYOUT_STORAGE_KEY = "moriarty-web-layout";
 
@@ -310,7 +301,7 @@ function startPolling()
 
         try
         {
-            const status = await app.client.invoke("agent.status", { sessionId: app.state.selectedSession });
+            const status = await app.client.invoke("session.agent.status", { sessionId: app.state.selectedSession });
             app.state.agentStatus = status.content;
             app.requestRender("agent");
         }
@@ -327,6 +318,8 @@ function startPolling()
 
 function boot()
 {
+
+
     setupCanvas();
 
     app.client.onStatus((status, detail) =>

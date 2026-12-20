@@ -7,7 +7,7 @@
 // authority, and the browser holds no session database of its own.
 //
 
-export function initSessions(app)
+function initSessions(app)
 {
     const body = document.getElementById("sessions-body");
 

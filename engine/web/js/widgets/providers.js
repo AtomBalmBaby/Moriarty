@@ -7,7 +7,7 @@
 // Unavailable providers and unsupported operations are reported clearly.
 //
 
-export function initProviders(app)
+function initProviders(app)
 {
     const body = document.getElementById("providers-body");
 

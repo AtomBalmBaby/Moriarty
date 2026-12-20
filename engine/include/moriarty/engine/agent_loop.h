@@ -246,6 +246,10 @@ private:
 
     // Identity bookkeeping preventing duplicate side effects and delivery.
     std::unordered_set<std::string> consumedUserRecords_;
+    // Operator directions submitted while the initial scan is in progress.
+    // They become actionable only when processObservedRecords sees their
+    // authoritative committed record; restart has an empty set.
+    std::unordered_set<std::string> outstandingUserRecordIds_;
     std::unordered_set<std::string> deliveredRequestIds_;
     std::unordered_set<std::string> dispatchedInvocationIds_;
     // Invocations whose work was actually requested: a worker created or work

@@ -915,14 +915,20 @@ void checkEndToEnd()
 
     require(loop != nullptr, "the agent loop was admitted for independent execution");
 
-    require(fixture.drive([&]
-    {
-        return loop->initialScanComplete();
-    }, 10000), "the loop completed its initial authoritative scan");
-
+    // Submit before the loop's initial authoritative scan completes. The
+    // committed record, rather than database submission, must trigger delivery.
     require(loop->submitUserMessage("Write the note, then read it back and confirm.",
                                     "fixture-intent", "fixture-model"),
-            "the operator direction was submitted");
+            "the operator direction was submitted before the initial scan completed");
+    require(fixture.drive([&]
+    {
+        return loop->initialScanComplete() && server.connectionsHandled() >= 1;
+    }, 10000), "the loop observed the committed direction and submitted exactly one first inference");
+    const std::vector<std::string> firstRequests = server.requestBodies();
+    require(!firstRequests.empty(),
+            "a first inference request was generated for the committed direction");
+    require(firstRequests.front().find("Write the note, then read it back and confirm") != std::string::npos,
+            "the first inference request contained the committed user message");
 
     // Drive the real agentic cycle on independent threads: inference -> write
     // -> result -> inference -> read -> result -> inference -> final response

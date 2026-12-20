@@ -7,7 +7,7 @@
 // nothing here duplicates the agentic loop or invents control semantics.
 //
 
-export function initAgent(app)
+function initAgent(app)
 {
     const body = document.getElementById("agent-body");
 
@@ -23,7 +23,7 @@ export function initAgent(app)
 
         try
         {
-            const result = await app.invoke("agent.status", { sessionId: app.state.selectedSession });
+            const result = await app.invoke("session.agent.status", { sessionId: app.state.selectedSession });
             app.state.agentStatus = result.content;
             error = "";
         }
@@ -64,10 +64,10 @@ export function initAgent(app)
 
         const buttons =
         [
-            { text: "Pause", operation: "agent.pause" },
-            { text: "Resume", operation: "agent.resume" },
-            { text: "Cancel", operation: "agent.cancel" },
-            { text: "Stop", operation: "agent.stop" }
+            { text: "Pause", operation: "session.agent.pause" },
+            { text: "Resume", operation: "session.agent.resume" },
+            { text: "Cancel", operation: "session.agent.cancel" },
+            { text: "Stop", operation: "session.agent.stop" }
         ];
 
         for (const button of buttons)
@@ -98,9 +98,9 @@ export function initAgent(app)
 
             const invocationId = button.dataset.invocationId;
             const operations = {
-                send: "agent.pending.send",
-                withhold: "agent.pending.withhold",
-                delete: "agent.pending.delete"
+                send: "session.agent.pending.send",
+                withhold: "session.agent.pending.withhold",
+                delete: "session.agent.pending.delete"
             };
 
             if (operations[button.dataset.action] !== undefined)

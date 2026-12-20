@@ -243,6 +243,14 @@ bool AgentLoop::submitUserMessage(const std::string& content,
         return false;
     }
 
+    // Database submission is asynchronous. Keep the record identity as
+    // outstanding; delivery becomes actionable only when the authoritative
+    // history observation includes this committed record.
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        outstandingUserRecordIds_.insert(recordId);
+    }
+
     return true;
 }
 
@@ -433,10 +441,11 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
                     inference::MessageRole::User, record.content, "", "", "" });
                 lastUserContent_ = record.content;
 
-                // Pre-existing directions are not re-delivered after restart;
-                // a direction committed while the loop is running is newly
-                // available actionable information.
-                if (initialScanDone_)
+                // Pre-existing directions are not re-delivered after restart.
+                // A direction submitted while this loop existed becomes
+                // actionable only when its committed record is observed.
+                const bool outstanding = outstandingUserRecordIds_.erase(record.id) != 0;
+                if (outstanding || initialScanDone_)
                     deliveryNeeded_ = true;
             }
 
@@ -686,10 +695,12 @@ void AgentLoop::arrangeDelivery()
 
     if (submission == queue::QueueSubmission::Accepted)
     {
+        if (nowTracker_ != nullptr)
+            nowTracker_->queueRequest(sessionId_, requestId, selectedProvider_, selectedModel_);
+
         std::lock_guard<std::mutex> lock(mutex_);
 
         deliveredRequestIds_.insert(requestId);
-
         // Every eligible committed result observed so far is carried by this
         // request, so its delivery obligation is settled here.
         for (const std::string& invocationId : knownResultInvocations_)

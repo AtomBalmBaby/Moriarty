@@ -7,7 +7,7 @@
 // report are not invented — they are stated as unavailable.
 //
 
-export function initLiveStatus(app)
+function initLiveStatus(app)
 {
     const body = document.getElementById("status-body");
 

@@ -702,9 +702,17 @@ struct NowRequest
     std::int64_t prefillProcessed = 0;
     std::int64_t prefillTimeMs = 0;
 
+    // Queue and submission state distinguish requests waiting in the outgoing
+    // queue from requests actually submitted to the provider.
+    bool queued = false;
+    bool submitted = false;
+
     // Terminal fact when the request settled; empty while it runs.
     bool terminal = false;
     std::string outcome;
+    std::string errorCode;
+    std::string errorMessage;
+    bool errorExecuted = false;
 
     std::uint64_t updatedAtMs = 0;
 };
@@ -717,6 +725,8 @@ struct SessionNow
 
 //
 // The bounded NOW observation. Producers publish evolving information;
+//
+// The bounded NOW observation. Producers publish evolving information;
 // interested consumers read snapshots independently. It is runtime data:
 // not authoritative, never a durable record, and its loss on restart is not
 // a loss of durable information because every completed component is
@@ -726,6 +736,9 @@ class NowTracker
 {
 public:
     static constexpr std::size_t maximumTrackedRequests = 8;
+
+    void queueRequest(const std::string& sessionId, const std::string& requestId,
+                      const std::string& provider, const std::string& model);
 
     void beginRequest(const std::string& sessionId, const std::string& requestId,
                       const std::string& provider, const std::string& model);
@@ -747,6 +760,10 @@ public:
 
     void settleRequest(const std::string& sessionId, const std::string& requestId,
                        bool succeeded, const std::string& outcome);
+    void settleRequest(const std::string& sessionId, const std::string& requestId,
+                       bool succeeded, const std::string& outcome,
+                       const std::string& errorCode, const std::string& errorMessage,
+                       bool errorExecuted);
 
     std::optional<SessionNow> snapshot(const std::string& sessionId) const;
     std::vector<SessionNow> snapshots() const;

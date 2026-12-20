@@ -18,10 +18,11 @@ const KIND_LABELS =
     tool_invocation: "tool call",
     tool_result: "tool result",
     evidence: "evidence",
-    event: "event"
+    event: "event",
+    error: "error"
 };
 
-export function initConversation(app)
+function initConversation(app)
 {
     const body = document.getElementById("conversation-body");
 
@@ -75,9 +76,29 @@ export function initConversation(app)
 
         let text = record.content !== "" ? record.content : "";
 
-        // Tool invocations carry their payload; failures are rendered distinctly.
+        // Tool invocations carry their payload; failures and events carry actual payloads.
         if (record.kind === "tool_invocation" && record.payload !== "" && record.payload !== "{}")
             text += (text !== "" ? "\n" : "") + record.payload;
+        else if ((record.kind === "event" || record.kind === "error") &&
+                 record.payload !== undefined && record.payload !== "" && record.payload !== "{}")
+        {
+            try
+            {
+                const payload = JSON.parse(record.payload);
+                if (payload.succeeded === false)
+                {
+                    text = "provider failure" +
+                        (payload.errorCode !== undefined ? " [" + payload.errorCode + "]" : "") +
+                        (payload.errorMessage !== undefined ? "\n" + payload.errorMessage : "");
+                    if (payload.errorExecuted !== undefined)
+                        text += "\nexecuted: " + payload.errorExecuted;
+                }
+            }
+            catch (error)
+            {
+                text += (text !== "" ? "\n" : "") + record.payload;
+            }
+        }
 
         content.textContent = text;
         message.appendChild(content);
@@ -94,6 +115,11 @@ export function initConversation(app)
 
         for (const request of now.requests || [])
         {
+            if (request.queued && !request.submitted)
+                appendRecord({ kind: "event", content: "queued for provider", seq: undefined, recordedAt: "" }, true);
+            else if (request.submitted)
+                appendRecord({ kind: "event", content: "submitted to provider", seq: undefined, recordedAt: "" }, true);
+
             if (request.thinking !== "")
                 appendRecord({ kind: "thinking", content: request.thinking, seq: undefined, recordedAt: "" }, true);
 
@@ -107,7 +133,12 @@ export function initConversation(app)
             }
 
             if (request.terminal && request.outcome !== "" && request.outcome !== "succeeded")
-                appendRecord({ kind: "error", content: "request outcome: " + request.outcome, seq: undefined, recordedAt: "" }, true);
+            {
+                let text = "provider failure [" + (request.errorCode || "internal") + "]\n" +
+                    (request.errorMessage || request.outcome);
+                text += "\nexecuted: " + (request.errorExecuted === true ? "true" : "false");
+                appendRecord({ kind: "error", content: text, seq: undefined, recordedAt: "" }, true);
+            }
         }
     }
 
