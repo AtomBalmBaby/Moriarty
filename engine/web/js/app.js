@@ -24,14 +24,14 @@ const DEFAULT_LAYOUT =
 {
     providers: { x: 12, y: 12, width: 340, height: 280 },
     sessions: { x: 364, y: 12, width: 340, height: 280 },
-    conversation: { x: 12, y: 304, width: 692, height: 430 },
-    current_activity: { x: 716, y: 304, width: 430, height: 430 },
-    composer: { x: 12, y: 746, width: 692, height: 190 },
     agent: { x: 716, y: 12, width: 330, height: 280 },
-    status: { x: 716, y: 344, width: 430, height: 400 },
-    diagnostics: { x: 12, y: 948, width: 692, height: 320 },
-    context: { x: 716, y: 756, width: 430, height: 260 },
-    todo: { x: 1058, y: 12, width: 300, height: 420 }
+    todo: { x: 1058, y: 12, width: 300, height: 280 },
+    conversation: { x: 12, y: 304, width: 692, height: 430 },
+    current_activity: { x: 716, y: 304, width: 330, height: 430 },
+    status: { x: 1058, y: 304, width: 300, height: 430 },
+    composer: { x: 12, y: 746, width: 692, height: 190 },
+    context: { x: 716, y: 746, width: 330, height: 190 },
+    diagnostics: { x: 12, y: 948, width: 692, height: 320 }
 };
 
 const app =
@@ -311,6 +311,12 @@ function startPolling()
 
 function boot()
 {
+    // The canvas positions every panel and binds dragging and resizing before
+    // anything renders. Panels are absolutely positioned inside the canvas, so
+    // without this call every panel collapses to its static position and
+    // overlapping, and no drag or resize is bound at all.
+    setupCanvas();
+
     app.client.onStatus((status, detail) =>
     {
         updateConnectionStatus(status, detail);
