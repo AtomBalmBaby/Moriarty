@@ -160,17 +160,43 @@ npm run test:web
 ## 6. How to resume in a fresh chat
 
 1. Confirm the branch and base: `git status` on `feature/native-engine`; Mission 11.3 at `c2bd930a`.
-2. Run `npm run test:web` (expect 8/8) and `cmake --build engine/build`.
+2. Run `npm run test:web` (expect 20/20) and `cmake --build engine/build`.
 3. Read this record and `docs/native-engine/Native_Coding_Conventions.md`.
 4. The remaining work is operator-level live acceptance (§4), not further implementation.
 
 ### Key files
 
 - `engine/web/js/widgets/flextool-registry.js` — resolution, canonical identity, stable record identity.
+- `engine/web/js/widgets/content-subject.js` — the normalized subject for committed and evolving information.
 - `engine/web/js/widgets/content-default.js` — the universal default presentation.
-- `engine/web/js/widgets/flextool.js` — the host state machine.
+- `engine/web/js/widgets/content-host.js` — the single hosting state machine shared by FlexTool and NOW.
+- `engine/web/js/widgets/flextool.js` — FlexTool's host and its pinned selection.
+- `engine/web/js/widgets/current_activity.js` — NOW's host and its current-activity selection.
 - `engine/web/js/widgets/conversation.js` — selectable WAS entries.
-- `engine/web/tests/flex_tool_test.mjs`, `engine/web/tests/dom-shim.mjs` — focused coverage.
+- `engine/web/tests/flex_tool_test.mjs`, `engine/web/tests/content_host_test.mjs`,
+  `engine/web/tests/provider_choice_test.mjs`, `engine/web/tests/dom-shim.mjs` — focused coverage.
+
+### Follow-up: shared hosting with NOW
+
+NOW presents its information through the same registry and the same hosting interface as
+FlexTool, so there is one hosting implementation and no separate live or historical version
+of a widget:
+
+- `content-subject.js` normalizes a committed WAS record and an evolving NOW activity item
+  into one subject shape (`key`, `kind`, `provenance`, `operation`, `functionName`, `text`,
+  `payload`, `facts`, `recordedAt`). No raw source is exposed, so a widget cannot drift into
+  depending on one source's record shape.
+- `content-host.js` is the single hosting state machine (`IDLE`/`PRESENTING`). Each host owns
+  its own widget instance and drives it through `mount`/`update`/`dispose`; the renderer knows
+  nothing about its hosting location.
+- NOW reports no canonical operation identity for its tool calls, so its subject reports the
+  function name and leaves the operation empty rather than inventing one.
+- Responsibility stays separated: NOW selects the current activity it presents (the request
+  still in progress, else the last tracked request); FlexTool presents the operator-selected
+  committed record.
+- **Behaviour change to note:** the NOW panel previously listed every tracked request inline.
+  It now presents one subject through the hosted widget and states in its head how many
+  requests are tracked, so information that is not presented is disclosed rather than hidden.
 
 ### Git identity
 

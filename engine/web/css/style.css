@@ -316,19 +316,6 @@ button.primary
     color: var(--error);
 }
 
-.message.now
-{
-    background: #1a1f26;
-    border-left-style: dashed;
-}
-
-.now-label
-{
-    font-size: 11px;
-    color: var(--tool-call);
-    font-family: var(--mono);
-}
-
 /* --- Lists and tables ------------------------------------------------------ */
 
 .list-item
@@ -455,59 +442,6 @@ th
     color: var(--text-dim);
 }
 
-/* --- NOW: current activity ------------------------------------------------- */
-/* Evolving activity of the selected session only. It is not conversation
-   history; committed information lives in the WAS panel. */
-
-.now-request
-{
-    margin: 0 0 10px;
-    padding: 8px 10px;
-    border-radius: 5px;
-    border-left: 3px dashed var(--tool-call);
-    background: #1a1f26;
-}
-
-.now-request-heading
-{
-    font-size: 11px;
-    color: var(--tool-call);
-    font-family: var(--mono);
-    margin-bottom: 4px;
-}
-
-.now-reasoning,
-.now-response
-{
-    white-space: pre-wrap;
-    word-break: break-word;
-    font-size: 13px;
-    font-family: var(--mono);
-    margin: 0 0 6px;
-}
-
-.now-reasoning
-{
-    color: var(--reasoning);
-}
-
-.now-tool-call
-{
-    border-top: 1px solid var(--panel-border);
-    padding-top: 6px;
-    margin-top: 6px;
-    font-family: var(--mono);
-    font-size: 12px;
-    white-space: pre-wrap;
-    word-break: break-word;
-    color: var(--tool-result);
-}
-
-.now-tool-call.pending
-{
-    color: var(--tool-call);
-}
-
 /* --- Conversation selection ------------------------------------------------- */
 /* Clicking a history entry pins it for presentation in FlexTool. The pinned
    entry is visually distinguishable from the others; selecting text inside an
@@ -525,12 +459,13 @@ th
     outline: 1px solid var(--accent);
 }
 
-/* --- FlexTool --------------------------------------------------------------- */
-/* The widget host: a stable label and note above the container that the hosted
-   content widget owns. Committed content is displayed whole and scrolls inside
-   the panel body, so long payloads are reachable without truncation. */
+/* --- Content hosts --------------------------------------------------------- */
+/* FlexTool and NOW share the content-widget hosting interface, so these styles
+   belong to the shared host and to the renderers it mounts, not to either panel.
+   Presented contents scroll inside the panel body, so long information is
+   reachable without truncation. */
 
-.flextool-widget-label
+.content-host-label
 {
     font-size: 11px;
     color: var(--text-dim);
@@ -539,7 +474,7 @@ th
     word-break: break-word;
 }
 
-.flextool-record-head
+.content-subject-head
 {
     font-size: 11px;
     color: var(--text-dim);
@@ -548,7 +483,7 @@ th
     word-break: break-word;
 }
 
-.flextool-record-text
+.content-subject-text
 {
     white-space: pre-wrap;
     word-break: break-word;
@@ -556,7 +491,7 @@ th
     font-family: var(--mono);
 }
 
-.flextool-record-payload
+.content-subject-payload
 {
     margin-top: 8px;
     padding: 8px 10px;
@@ -569,7 +504,7 @@ th
     font-family: var(--mono);
 }
 
-.flextool-host
+.content-host-body
 {
     min-width: 0;
 }

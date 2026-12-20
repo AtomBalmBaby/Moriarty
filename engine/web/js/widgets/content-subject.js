@@ -1,0 +1,185 @@
+//
+// content-subject.js — the information a content widget presents.
+//
+// One normalized shape serves evolving and committed information, so a single
+// widget implementation presents both and no live or historical twin of the same
+// widget is ever needed.
+//
+// A subject is data, not hosting: it carries no knowledge of the panel it came
+// from, and no raw source object. A widget therefore cannot drift into depending
+// on one source's record shape, which is what would force separate live and
+// historical implementations.
+//
+
+const CONTENT_SOURCE_COMMITTED = "was";
+const CONTENT_SOURCE_EVOLVING = "now";
+
+// A structured payload is displayed in readable form; an unparsable payload is
+// displayed exactly as reported. Nothing is dropped either way.
+function readablePayload(payload)
+{
+    if (typeof payload !== "string" || payload === "")
+        return "";
+
+    try
+    {
+        return JSON.stringify(JSON.parse(payload), null, 2);
+    }
+    catch (parseError)
+    {
+        return payload;
+    }
+}
+
+// The canonical operation a committed payload names, when it names one.
+function committedOperation(payload)
+{
+    if (typeof payload !== "string" || payload === "" || payload === "{}")
+        return "";
+
+    try
+    {
+        const parsed = JSON.parse(payload);
+
+        return parsed !== null && typeof parsed.operation === "string" ? parsed.operation : "";
+    }
+    catch (parseError)
+    {
+        // An unparsable payload names no operation; nothing is invented from it.
+        return "";
+    }
+}
+
+// The phase an evolving request reports. It is the request's own reported state,
+// never inferred from committed history.
+function activityPhase(activity)
+{
+    if (activity.terminal === true)
+        return activity.outcome !== undefined && activity.outcome !== "" ? activity.outcome : "settled";
+
+    if (activity.submitted === true)
+        return "running";
+
+    if (activity.queued === true)
+        return "queued";
+
+    return "assembling";
+}
+
+// A committed WAS record, presented exactly as committed.
+function subjectFromRecord(record)
+{
+    const facts = [];
+
+    if (typeof record.kind === "string" && record.kind !== "")
+        facts.push(record.kind);
+
+    if (record.seq !== undefined && record.seq !== null && record.seq !== "")
+        facts.push("#" + record.seq);
+
+    if (typeof record.role === "string" && record.role !== "")
+        facts.push(record.role);
+
+    if (typeof record.requestId === "string" && record.requestId !== "")
+        facts.push("request " + record.requestId);
+
+    if (typeof record.parentId === "string" && record.parentId !== "")
+        facts.push("parent " + record.parentId);
+
+    if (typeof record.recordedAt === "string" && record.recordedAt !== "")
+        facts.push(record.recordedAt);
+
+    const subject =
+    {
+        key: FlexToolContentRegistry.recordIdentity(record),
+        kind: typeof record.kind === "string" ? record.kind : "",
+        provenance: CONTENT_SOURCE_COMMITTED,
+        operation: committedOperation(record.payload),
+        // A committed tool invocation carries its function name as content.
+        functionName: record.kind === "tool_invocation" && typeof record.content === "string" ? record.content : "",
+        text: typeof record.content === "string" ? record.content : "",
+        payload: readablePayload(record.payload),
+        facts,
+        recordedAt: typeof record.recordedAt === "string" ? record.recordedAt : ""
+    };
+
+    return subject;
+}
+
+// An evolving NOW activity item, presented exactly as the engine reports it.
+//
+// NOW reports no canonical operation identity for its tool calls, so the subject
+// reports the function name instead and leaves the operation empty rather than
+// inventing one. The evolving fields are carried whole: reasoning, every tool
+// call with its arguments and reported result, and any reported failure.
+function subjectFromActivity(activity, trackedCount)
+{
+    const calls = Array.isArray(activity.toolCalls) ? activity.toolCalls : [];
+
+    // The call in progress is the last one without a reported result.
+    let active = null;
+
+    for (const call of calls)
+        if (typeof call.resultStatus !== "string" || call.resultStatus === "")
+            active = call;
+
+    const facts = [activityPhase(activity)];
+
+    if (typeof activity.requestId === "string" && activity.requestId !== "")
+        facts.push(activity.requestId);
+
+    if (typeof activity.provider === "string" && activity.provider !== "")
+        facts.push(activity.provider);
+
+    if (typeof activity.model === "string" && activity.model !== "")
+        facts.push(activity.model);
+
+    // Every tracked request is authoritative information. The ones that are not
+    // presented are stated rather than hidden.
+    if (trackedCount > 1)
+        facts.push(trackedCount + " tracked requests");
+
+    const evolving = { phase: activityPhase(activity) };
+
+    if (typeof activity.provider === "string" && activity.provider !== "")
+        evolving.provider = activity.provider;
+
+    if (typeof activity.model === "string" && activity.model !== "")
+        evolving.model = activity.model;
+
+    if (typeof activity.thinking === "string" && activity.thinking !== "")
+        evolving.thinking = activity.thinking;
+
+    if (calls.length > 0)
+        evolving.toolCalls = calls;
+
+    if (typeof activity.errorCode === "string" && activity.errorCode !== "")
+        evolving.errorCode = activity.errorCode;
+
+    if (typeof activity.errorMessage === "string" && activity.errorMessage !== "")
+        evolving.errorMessage = activity.errorMessage;
+
+    if (activity.errorExecuted !== undefined)
+        evolving.errorExecuted = activity.errorExecuted;
+
+    if (activity.prefillReported === true)
+    {
+        evolving.prefillProcessed = activity.prefillProcessed;
+        evolving.prefillCache = activity.prefillCache;
+    }
+
+    const subject =
+    {
+        key: typeof activity.requestId === "string" && activity.requestId !== "" ? activity.requestId : "activity",
+        kind: "current_activity",
+        provenance: CONTENT_SOURCE_EVOLVING,
+        operation: "",
+        functionName: active !== null && typeof active.functionName === "string" ? active.functionName : "",
+        text: typeof activity.content === "string" ? activity.content : "",
+        payload: JSON.stringify(evolving, null, 2),
+        facts,
+        recordedAt: ""
+    };
+
+    return subject;
+}

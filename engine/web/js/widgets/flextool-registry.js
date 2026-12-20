@@ -1,22 +1,27 @@
 //
-// flextool-registry.js — the FlexTool content-widget registry.
+// flextool-registry.js — the content-widget registry.
 //
-// FlexTool hosts interchangeable information-presentation widgets. This module
-// is the resolution mechanism: specialized widgets register themselves, and a
-// universal fallback covers every record that no specialized widget claims.
+// Every content host — FlexTool and NOW alike — resolves the widget that presents
+// its information through this one mechanism: specialized widgets register
+// themselves, and a universal fallback covers every subject no specialized widget
+// claims.
 //
 // The registry knows nothing about any particular tool. It holds registered
-// specifications, matches a record against each specification's own predicate,
-// and reports the canonical identity a record resolves under. Adding a
+// specifications, matches a subject against each specification's own predicate,
+// and reports the canonical identity a subject resolves under. Adding a
 // specialized presentation is registration, not a new branch in a host.
+//
+// A subject is the normalized information one host presents, whether it is
+// evolving NOW activity or a committed WAS record, so one registered widget
+// serves both and no live or historical twin of it exists.
 //
 // Common widget instance interface, implemented by every content widget:
 //
-//   { id, title, mount(container), update(record), dispose() }
+//   { id, title, mount(container), update(subject), dispose() }
 //
 // Common specification interface, registered here:
 //
-//   { id, title, appliesTo(record), create() }
+//   { id, title, appliesTo(subject), create() }
 //
 
 const FlexToolContentRegistry = (() =>
@@ -54,31 +59,21 @@ const FlexToolContentRegistry = (() =>
         return registered.map((specification) => specification.id);
     }
 
-    // The canonical identity a record resolves under: the canonical operation
-    // named by its committed payload when one is present, otherwise the record
-    // kind. This is record identity information, never presentation policy.
-    function resolutionIdentity(record)
+    // The canonical identity a subject resolves under: the canonical operation it
+    // names, else the function name it reports, else its kind. This is identity
+    // information, never presentation policy.
+    function resolutionIdentity(subject)
     {
-        if (record === null || record === undefined)
+        if (subject === null || subject === undefined)
             return "";
 
-        if (typeof record.payload === "string" && record.payload !== "" && record.payload !== "{}")
-        {
-            try
-            {
-                const payload = JSON.parse(record.payload);
+        if (typeof subject.operation === "string" && subject.operation !== "")
+            return subject.operation;
 
-                if (payload && typeof payload.operation === "string" && payload.operation !== "")
-                    return payload.operation;
-            }
-            catch (parseError)
-            {
-                // An unparsable payload is not an operation identity; the record
-                // kind stands. Nothing is invented from it.
-            }
-        }
+        if (typeof subject.functionName === "string" && subject.functionName !== "")
+            return subject.functionName;
 
-        return typeof record.kind === "string" ? record.kind : "";
+        return typeof subject.kind === "string" ? subject.kind : "";
     }
 
     // The stable identity of one committed record: its record identity when it
@@ -93,14 +88,14 @@ const FlexToolContentRegistry = (() =>
         return "record:" + record.seq;
     }
 
-    // Resolve the content widget that presents one committed record: the first
-    // registered specification whose predicate claims it, else the universal
-    // fallback. Absence of a fallback is reported as absence, never invented.
-    function resolve(record)
+    // Resolve the content widget that presents one subject: the first registered
+    // specification whose predicate claims it, else the universal fallback.
+    // Absence of a fallback is reported as absence, never invented.
+    function resolve(subject)
     {
         for (const specification of registered)
         {
-            if (specification.appliesTo(record))
+            if (specification.appliesTo(subject))
                 return { specification, specialized: true };
         }
 

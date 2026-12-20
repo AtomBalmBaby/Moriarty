@@ -20,7 +20,7 @@ import { createDom } from "./dom-shim.mjs";
 
 const widgetDirectory = path.join(fileURLToPath(new URL("..", import.meta.url)), "js", "widgets");
 
-const widgetFiles = ["flextool-registry.js", "content-default.js", "conversation.js", "flextool.js"];
+const widgetFiles = ["flextool-registry.js", "content-subject.js", "content-default.js", "content-host.js", "conversation.js", "flextool.js", "current_activity.js"];
 
 // Load the real widget scripts in one shared script scope, exactly as the page
 // loads them, and hand back the bindings they declare.
@@ -32,7 +32,7 @@ function loadInterface(dom)
         vm.runInContext(readFileSync(path.join(widgetDirectory, file), "utf8"), context, { filename: file });
 
     vm.runInContext(
-        "globalThis.loaded = { FlexToolContentRegistry, ContentDefaultWidgetSpecification, createContentDefaultWidget, initConversation, initFlexTool };",
+        "globalThis.loaded = { FlexToolContentRegistry, ContentDefaultWidgetSpecification, createContentDefaultWidget, subjectFromRecord, subjectFromActivity, initConversation, initFlexTool, initCurrentActivity };",
         context);
 
     return context.loaded;
@@ -82,7 +82,7 @@ function messageFor(dom, recordKey)
 
 function flextoolHost(dom)
 {
-    return dom.byId("flextool-body").querySelector(".flextool-host");
+    return dom.byId("flextool-body").querySelector(".content-host-body");
 }
 
 function hostedNodes(dom)
@@ -95,13 +95,13 @@ function hostedNodes(dom)
 test("the registry resolves a canonical operation identity and falls back universally", () =>
 {
     const dom = createDom();
-    const { FlexToolContentRegistry } = loadInterface(dom);
+    const { FlexToolContentRegistry, subjectFromRecord } = loadInterface(dom);
 
     const bashExecution =
     {
         id: "bash-execution",
         title: "Bash execution",
-        appliesTo: (record) => FlexToolContentRegistry.resolutionIdentity(record) === "bash.execute",
+        appliesTo: (subject) => FlexToolContentRegistry.resolutionIdentity(subject) === "bash.execute",
         create: () => ({ id: "bash-execution", title: "Bash execution", mount() {}, update() {}, dispose() {} })
     };
 
@@ -120,20 +120,23 @@ test("the registry resolves a canonical operation identity and falls back univer
         payload: JSON.stringify({ operation: "bash.execute", arguments: { command: "ls" } })
     };
 
-    const resolved = FlexToolContentRegistry.resolve(invocation);
+    // Resolution happens over the normalized subject, not the raw record.
+    const invocationSubject = subjectFromRecord(invocation);
+
+    const resolved = FlexToolContentRegistry.resolve(invocationSubject);
     assert.equal(resolved.specification.id, "bash-execution");
     assert.equal(resolved.specialized, true);
-    assert.equal(FlexToolContentRegistry.resolutionIdentity(invocation), "bash.execute");
+    assert.equal(FlexToolContentRegistry.resolutionIdentity(invocationSubject), "bash.execute");
 
     // A record whose payload names no operation resolves under its kind.
     const userMessage = { id: "rec-2", seq: 2, kind: "user_message", content: "hello", payload: "{}" };
-    const fallback = FlexToolContentRegistry.resolve(userMessage);
+    const fallback = FlexToolContentRegistry.resolve(subjectFromRecord(userMessage));
     assert.equal(fallback.specification.id, "content-default");
     assert.equal(fallback.specialized, false);
-    assert.equal(FlexToolContentRegistry.resolutionIdentity(userMessage), "user_message");
+    assert.equal(FlexToolContentRegistry.resolutionIdentity(subjectFromRecord(userMessage)), "user_message");
 
     // An unparsable payload is not an operation identity; nothing is invented.
-    assert.equal(FlexToolContentRegistry.resolutionIdentity({ kind: "event", payload: "not json" }), "event");
+    assert.equal(FlexToolContentRegistry.resolutionIdentity(subjectFromRecord({ kind: "event", payload: "not json" })), "event");
 
     assert.equal(FlexToolContentRegistry.registeredIds().length, 1);
     assert.equal(FlexToolContentRegistry.registeredIds()[0], "bash-execution");
@@ -144,7 +147,7 @@ test("the registry resolves a canonical operation identity and falls back univer
 test("the default widget presents complete contents for every record kind", () =>
 {
     const dom = createDom();
-    const { createContentDefaultWidget } = loadInterface(dom);
+    const { createContentDefaultWidget, subjectFromRecord } = loadInterface(dom);
 
     const records =
     [
@@ -169,11 +172,11 @@ test("the default widget presents complete contents for every record kind", () =
 
     for (const record of records)
     {
-        widget.update(record);
+        widget.update(subjectFromRecord(record));
 
-        const head = container.querySelector(".flextool-record-head");
-        const content = container.querySelector(".flextool-record-text");
-        const payload = container.querySelector(".flextool-record-payload");
+        const head = container.querySelector(".content-subject-head");
+        const content = container.querySelector(".content-subject-text");
+        const payload = container.querySelector(".content-subject-payload");
 
         // The committed content is presented whole, with its line breaks intact.
         assert.equal(content.textContent, record.content, "content of " + record.kind);
@@ -249,7 +252,7 @@ test("clicking a history entry pins it and the entry becomes visually distinguis
     assert.ok(!messageFor(dom, "rec-2").className.includes("selected"));
 
     // The presented contents are the selected record's complete contents.
-    const content = flextoolHost(dom).querySelector(".flextool-record-text");
+    const content = flextoolHost(dom).querySelector(".content-subject-text");
     assert.equal(content.textContent, "mission request");
 
     // A second entry replaces the pinned presentation.
@@ -260,7 +263,7 @@ test("clicking a history entry pins it and the entry becomes visually distinguis
     assert.equal(app.widgets.flextool.selectedRecordKey(), "rec-2");
     assert.ok(!messageFor(dom, "rec-1").className.includes("selected"));
     assert.ok(messageFor(dom, "rec-2").className.includes("selected"));
-    assert.equal(flextoolHost(dom).querySelector(".flextool-record-text").textContent, "bash");
+    assert.equal(flextoolHost(dom).querySelector(".content-subject-text").textContent, "bash");
 });
 
 test("an unrelated refresh does not recreate the hosted content widget", () =>
@@ -416,8 +419,8 @@ test("a record without an identity is keyed by its sequence position", () =>
     app.widgets.conversation.refresh();
     app.widgets.flextool.refresh();
 
-    assert.equal(app.widgets.flextool.selectedRecordKey(), "record:7");
-    assert.equal(app.widgets.flextool.selectedIdentity(), "event");
-    assert.equal(flextoolHost(dom).querySelector(".flextool-record-text").textContent, "settled");
+    assert.equal(app.widgets.flextool.presentedKey(), "record:7");
+    assert.match(dom.byId("flextool-body").querySelector(".content-host-label").textContent, /event/);
+    assert.equal(flextoolHost(dom).querySelector(".content-subject-text").textContent, "settled");
     assert.ok(message.className.includes("selected"));
 });
