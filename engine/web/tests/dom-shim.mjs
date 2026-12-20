@@ -99,8 +99,12 @@ export class Element
 
     dispatch(type, event = {})
     {
+        // A delegated event carries its own target; an event dispatched on the
+        // element itself targets that element.
+        const target = event.target ?? this;
+
         for (const handler of this.listeners.get(type) ?? [])
-            handler({ ...event, target: this, currentTarget: this, preventDefault() {} });
+            handler({ ...event, target, currentTarget: this, preventDefault() {} });
     }
 
     querySelector(selector)
@@ -135,12 +139,28 @@ function matches(element, selector)
         return element.className.split(/\s+/).includes(selector.slice(1));
 
     if (selector.startsWith("#"))
-        return element.attributes.id === selector.slice(1);
+        return (element.id ?? element.attributes.id) === selector.slice(1);
 
     return element.tagName === selector;
 }
 
-export function createDom()
+export function createStorage()
+{
+    const entries = new Map();
+
+    const storage =
+    {
+        getItem: (key) => (entries.has(key) ? entries.get(key) : null),
+        setItem: (key, value) => entries.set(key, String(value)),
+        entries
+    };
+
+    return storage;
+}
+
+// A DOM over the given local storage, so a reload is simulated by building a
+// second DOM across the same stored preferences.
+export function createDom(storage = createStorage())
 {
     const byId = new Map();
     let selectedText = "";
@@ -152,24 +172,22 @@ export function createDom()
         getElementById: (id) => byId.get(id) ?? null
     };
 
-    const storage = new Map();
-
     const window =
     {
         document,
         getSelection: () => ({ toString: () => selectedText }),
-        localStorage:
-        {
-            getItem: (key) => (storage.has(key) ? storage.get(key) : null),
-            setItem: (key, value) => storage.set(key, String(value))
-        },
+        localStorage: storage,
         requestAnimationFrame: (callback) => callback(),
         setInterval: () => 0
     };
 
-    return {
+    // A named result, because a `return` followed by a brace on the next line
+    // would read as an empty return.
+    const dom =
+    {
         document,
         window,
+        storage,
 
         // A panel body the widgets render into, registered under an element id.
         panel(id)
@@ -190,4 +208,6 @@ export function createDom()
             selectedText = text;
         }
     };
+
+    return dom;
 }
