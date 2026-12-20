@@ -71,7 +71,10 @@ function initConversation(app)
             app.state.history = [];
         }
 
+        // Newly committed history is presented in place, and whichever widget
+        // is presenting the selected entry reads the same committed records.
         app.requestRender("conversation");
+        app.requestRender("flextool");
     }
 
     function autoscrollEnabled()
@@ -125,12 +128,19 @@ function initConversation(app)
         return text;
     }
 
-    // The stable rendered identity of one record.
+    // The stable rendered identity of one record comes from the registry, so
+    // the identity a history entry selects is exactly the identity the
+    // presentation host resolves.
     function recordKey(record)
     {
-        return record.id !== undefined && record.id !== ""
-            ? record.id
-            : "record:" + record.seq;
+        return FlexToolContentRegistry.recordIdentity(record);
+    }
+
+    // The entry the presentation host currently pins, or "" when the pinned
+    // selection does not belong to the selected session.
+    function pinnedRecordKey()
+    {
+        return app.widgets.flextool !== undefined ? app.widgets.flextool.selectedRecordKey() : "";
     }
 
     function reconcileRecord(record, text)
@@ -144,6 +154,23 @@ function initConversation(app)
             message.dataset.recordKey = key;
             rendered.set(key, message);
 
+            // Clicking an entry selects its stable identity for presentation.
+            // A drag that selects text is ordinary text selection, not a record
+            // selection, so an active selection leaves the pinned choice alone.
+            message.addEventListener("click", () =>
+            {
+                const selection = window.getSelection();
+                if (selection !== null && selection.toString() !== "")
+                    return;
+
+                if (app.widgets.flextool !== undefined)
+                    app.widgets.flextool.select(key);
+
+                // The entry's visual selection state is applied by the next
+                // conversation render, which reads the pinned selection.
+                app.requestRender("conversation");
+            });
+
             const head = document.createElement("div");
             head.className = "message-head";
             message.appendChild(head);
@@ -155,7 +182,9 @@ function initConversation(app)
             messageList.appendChild(message);
         }
 
-        const wantedClass = "message kind-" + record.kind;
+        // The selected entry is visually distinguishable from the others.
+        const wantedClass = "message kind-" + record.kind +
+            (key === pinnedRecordKey() ? " selected" : "");
         if (message.className !== wantedClass)
             message.className = wantedClass;
 

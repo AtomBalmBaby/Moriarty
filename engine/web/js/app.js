@@ -31,7 +31,10 @@ const DEFAULT_LAYOUT =
     status: { x: 1058, y: 304, width: 300, height: 430 },
     composer: { x: 12, y: 746, width: 692, height: 190 },
     context: { x: 716, y: 746, width: 330, height: 190 },
-    diagnostics: { x: 12, y: 948, width: 692, height: 320 }
+    diagnostics: { x: 12, y: 948, width: 692, height: 320 },
+    // FlexTool presents the contents of the selected committed record and joins
+    // the same canvas: its dragging, resizing and persistence are its own.
+    flextool: { x: 716, y: 948, width: 330, height: 320 }
 };
 
 const app =
@@ -334,6 +337,9 @@ function boot()
     app.widgets.providers = initProviders(app);
     app.widgets.sessions = initSessions(app);
     app.widgets.conversation = initConversation(app);
+    // FlexTool is registered in the same widget collection as every other
+    // canvas widget, so it is positioned, dragged, resized and refreshed alike.
+    app.widgets.flextool = initFlexTool(app);
     app.widgets.current_activity = initCurrentActivity(app);
     app.widgets.composer = initComposer(app);
     app.widgets.agent = initAgent(app);

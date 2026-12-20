@@ -2135,6 +2135,7 @@
     "test:sqlite": "node ./scripts/test-harness.mjs --mode=standalone",
     "test:standalone": "node ./scripts/test-harness.mjs --mode=standalone",
     "test:vscode": "node ./scripts/test-harness.mjs --mode=vscode",
+    "test:web": "node --test engine/web/tests/*_test.mjs",
     "test:live": "node ./scripts/test-harness.mjs --mode=live",
     "test:all": "node ./scripts/test-harness.mjs --mode=all",
     "test:list": "node ./scripts/test-harness.mjs --list",

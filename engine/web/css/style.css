@@ -507,3 +507,69 @@ th
 {
     color: var(--tool-call);
 }
+
+/* --- Conversation selection ------------------------------------------------- */
+/* Clicking a history entry pins it for presentation in FlexTool. The pinned
+   entry is visually distinguishable from the others; selecting text inside an
+   entry stays ordinary text selection. */
+
+.message
+{
+    cursor: pointer;
+}
+
+.message.selected
+{
+    background: #1c2430;
+    border-left-color: var(--accent);
+    outline: 1px solid var(--accent);
+}
+
+/* --- FlexTool --------------------------------------------------------------- */
+/* The widget host: a stable label and note above the container that the hosted
+   content widget owns. Committed content is displayed whole and scrolls inside
+   the panel body, so long payloads are reachable without truncation. */
+
+.flextool-widget-label
+{
+    font-size: 11px;
+    color: var(--text-dim);
+    font-family: var(--mono);
+    margin-bottom: 6px;
+    word-break: break-word;
+}
+
+.flextool-record-head
+{
+    font-size: 11px;
+    color: var(--text-dim);
+    font-family: var(--mono);
+    margin-bottom: 6px;
+    word-break: break-word;
+}
+
+.flextool-record-text
+{
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 13px;
+    font-family: var(--mono);
+}
+
+.flextool-record-payload
+{
+    margin-top: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--panel-border);
+    border-radius: 5px;
+    background: #171b21;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 12px;
+    font-family: var(--mono);
+}
+
+.flextool-host
+{
+    min-width: 0;
+}

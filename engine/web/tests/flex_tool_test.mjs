@@ -1,0 +1,423 @@
+//
+// flex_tool_test.mjs — focused regression coverage for the FlexTool host.
+//
+// These checks drive the real widget scripts through the DOM shim: registry
+// resolution, the universal default representation, the pinned selection its
+// lifecycle, and the preserved text selection inside history entries. The engine
+// is not involved; WAS authority, inference and tool execution are untouched.
+//
+// Run with: node --test engine/web/tests
+//
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { createDom } from "./dom-shim.mjs";
+
+const widgetDirectory = path.join(fileURLToPath(new URL("..", import.meta.url)), "js", "widgets");
+
+const widgetFiles = ["flextool-registry.js", "content-default.js", "conversation.js", "flextool.js"];
+
+// Load the real widget scripts in one shared script scope, exactly as the page
+// loads them, and hand back the bindings they declare.
+function loadInterface(dom)
+{
+    const context = vm.createContext({ document: dom.document, window: dom.window });
+
+    for (const file of widgetFiles)
+        vm.runInContext(readFileSync(path.join(widgetDirectory, file), "utf8"), context, { filename: file });
+
+    vm.runInContext(
+        "globalThis.loaded = { FlexToolContentRegistry, ContentDefaultWidgetSpecification, createContentDefaultWidget, initConversation, initFlexTool };",
+        context);
+
+    return context.loaded;
+}
+
+function createHarness(history = [], selectedSession = "session-a")
+{
+    const dom = createDom();
+    dom.panel("conversation-body");
+    dom.panel("conversation-controls");
+    dom.panel("flextool-body");
+
+    const loaded = loadInterface(dom);
+    const renders = [];
+
+    const app =
+    {
+        state: { selectedSession, history },
+        widgets: {},
+        requestRender(name)
+        {
+            renders.push(name);
+        },
+        invoke: async () =>
+        {
+            throw new Error("this harness holds no engine authority");
+        }
+    };
+
+    app.widgets.conversation = loaded.initConversation(app);
+    app.widgets.flextool = loaded.initFlexTool(app);
+    app.widgets.conversation.mount();
+    app.widgets.flextool.mount();
+
+    return { dom, loaded, app, renders };
+}
+
+function messageList(dom)
+{
+    return dom.byId("conversation-body").children[0];
+}
+
+function messageFor(dom, recordKey)
+{
+    return messageList(dom).children.find((message) => message.dataset.recordKey === recordKey) ?? null;
+}
+
+function flextoolHost(dom)
+{
+    return dom.byId("flextool-body").querySelector(".flextool-host");
+}
+
+function hostedNodes(dom)
+{
+    return [...flextoolHost(dom).children];
+}
+
+// ---------------------------------------------------------------------------
+
+test("the registry resolves a canonical operation identity and falls back universally", () =>
+{
+    const dom = createDom();
+    const { FlexToolContentRegistry } = loadInterface(dom);
+
+    const bashExecution =
+    {
+        id: "bash-execution",
+        title: "Bash execution",
+        appliesTo: (record) => FlexToolContentRegistry.resolutionIdentity(record) === "bash.execute",
+        create: () => ({ id: "bash-execution", title: "Bash execution", mount() {}, update() {}, dispose() {} })
+    };
+
+    FlexToolContentRegistry.register(bashExecution);
+    FlexToolContentRegistry.registerFallback({
+        id: "content-default",
+        title: "Complete record contents",
+        appliesTo: () => true,
+        create: () => ({ id: "content-default", title: "Complete record contents", mount() {}, update() {}, dispose() {} })
+    });
+
+    const invocation = {
+        id: "rec-1",
+        seq: 1,
+        kind: "tool_invocation",
+        payload: JSON.stringify({ operation: "bash.execute", arguments: { command: "ls" } })
+    };
+
+    const resolved = FlexToolContentRegistry.resolve(invocation);
+    assert.equal(resolved.specification.id, "bash-execution");
+    assert.equal(resolved.specialized, true);
+    assert.equal(FlexToolContentRegistry.resolutionIdentity(invocation), "bash.execute");
+
+    // A record whose payload names no operation resolves under its kind.
+    const userMessage = { id: "rec-2", seq: 2, kind: "user_message", content: "hello", payload: "{}" };
+    const fallback = FlexToolContentRegistry.resolve(userMessage);
+    assert.equal(fallback.specification.id, "content-default");
+    assert.equal(fallback.specialized, false);
+    assert.equal(FlexToolContentRegistry.resolutionIdentity(userMessage), "user_message");
+
+    // An unparsable payload is not an operation identity; nothing is invented.
+    assert.equal(FlexToolContentRegistry.resolutionIdentity({ kind: "event", payload: "not json" }), "event");
+
+    assert.equal(FlexToolContentRegistry.registeredIds().length, 1);
+    assert.equal(FlexToolContentRegistry.registeredIds()[0], "bash-execution");
+    assert.equal(FlexToolContentRegistry.recordIdentity(invocation), "rec-1");
+    assert.equal(FlexToolContentRegistry.recordIdentity({ seq: 7 }), "record:7");
+});
+
+test("the default widget presents complete contents for every record kind", () =>
+{
+    const dom = createDom();
+    const { createContentDefaultWidget } = loadInterface(dom);
+
+    const records =
+    [
+        { id: "r1", seq: 1, kind: "user_message", role: "user", content: "line one\nline two\n\n  indented\ttab", payload: "{}", recordedAt: "2026-12-20T10:00:00Z" },
+        { id: "r2", seq: 2, kind: "mission_instruction", role: "", content: "mission", payload: "{}", recordedAt: "" },
+        { id: "r3", seq: 3, kind: "assistant_response", role: "assistant", content: "answer", payload: "{\"tokens\":42}", recordedAt: "" },
+        { id: "r4", seq: 4, kind: "thinking", role: "assistant", content: "reasoning\nsecond step", payload: "{}", recordedAt: "" },
+        { id: "r5", seq: 5, kind: "tool_invocation", role: "assistant", content: "bash",
+            payload: JSON.stringify({ index: 0, functionName: "bash", operation: "bash.execute", arguments: { command: "ls" }, complete: true }),
+            recordedAt: "" },
+        { id: "r6", seq: 6, kind: "tool_result", role: "tool", content: "file.txt\n", parentId: "r5",
+            payload: JSON.stringify({ status: "success", data: { lines: 3 } }), recordedAt: "" },
+        { id: "r7", seq: 7, kind: "evidence", role: "", content: "", payload: "{}", recordedAt: "" },
+        { id: "r8", seq: 8, kind: "event", role: "", content: "",
+            payload: JSON.stringify({ succeeded: false, errorCode: "E", errorMessage: "boom", errorExecuted: true }), recordedAt: "" },
+        { id: "r9", kind: "error", content: "<img src=x onerror=alert(1)>", payload: "not json" }
+    ];
+
+    const container = dom.document.createElement("div");
+    const widget = createContentDefaultWidget();
+    widget.mount(container);
+
+    for (const record of records)
+    {
+        widget.update(record);
+
+        const head = container.querySelector(".flextool-record-head");
+        const content = container.querySelector(".flextool-record-text");
+        const payload = container.querySelector(".flextool-record-payload");
+
+        // The committed content is presented whole, with its line breaks intact.
+        assert.equal(content.textContent, record.content, "content of " + record.kind);
+
+        // Content is rendered as data: no element is ever produced from it.
+        assert.equal(content.children.length, 0, "no element from content of " + record.kind);
+        assert.equal(payload.children.length, 0, "no element from payload of " + record.kind);
+
+        assert.equal(payload.style.display, record.payload === "" || record.payload === undefined ? "none" : "block");
+
+        if (record.kind === "tool_invocation")
+        {
+            assert.match(payload.textContent, /bash\.execute/);
+            assert.match(payload.textContent, /"command": "ls"/);
+            assert.ok(payload.textContent.includes("\n"), "structured payload is readable across lines");
+        }
+
+        if (record.kind === "event")
+        {
+            assert.match(payload.textContent, /"errorCode": "E"/);
+            assert.match(payload.textContent, /boom/);
+        }
+
+        if (record.kind === "error")
+            assert.equal(payload.textContent, "not json", "an unparsable payload is shown exactly as committed");
+
+        if (record.kind === "user_message")
+        {
+            assert.match(head.textContent, /user_message/);
+            assert.match(head.textContent, /#1/);
+            assert.match(head.textContent, /2026-12-20T10:00:00Z/);
+        }
+
+        if (record.kind === "tool_result")
+            assert.match(head.textContent, /parent r5/);
+    }
+
+    widget.dispose();
+    assert.equal(container.children.length, 0, "retirement leaves nothing of the presentation behind");
+});
+
+test("clicking a history entry pins it and the entry becomes visually distinguishable", () =>
+{
+    const history =
+    [
+        { id: "rec-1", seq: 1, kind: "user_message", role: "user", content: "mission request", payload: "{}", recordedAt: "2026-12-20T10:00:00Z" },
+        { id: "rec-2", seq: 2, kind: "tool_invocation", role: "assistant", content: "bash",
+            payload: JSON.stringify({ operation: "bash.execute", arguments: { command: "ls" } }), recordedAt: "2026-12-20T10:00:01Z" }
+    ];
+
+    const { dom, app, renders } = createHarness(history);
+
+    app.widgets.conversation.refresh();
+    app.widgets.flextool.refresh();
+
+    assert.equal(app.widgets.flextool.currentState(), "IDLE");
+    assert.equal(app.widgets.flextool.selectedRecordKey(), "");
+
+    messageFor(dom, "rec-1").dispatch("click");
+
+    // The click is interface state; the presentation happens on the render.
+    assert.equal(app.widgets.flextool.selectedRecordKey(), "rec-1");
+    assert.equal(app.widgets.flextool.selectedSessionId(), "session-a");
+    assert.ok(renders.includes("flextool"));
+
+    app.widgets.conversation.refresh();
+    app.widgets.flextool.refresh();
+
+    assert.equal(app.widgets.flextool.currentState(), "PRESENTING");
+    assert.equal(app.widgets.flextool.contentWidgetId(), "content-default");
+
+    assert.ok(messageFor(dom, "rec-1").className.includes("selected"));
+    assert.ok(!messageFor(dom, "rec-2").className.includes("selected"));
+
+    // The presented contents are the selected record's complete contents.
+    const content = flextoolHost(dom).querySelector(".flextool-record-text");
+    assert.equal(content.textContent, "mission request");
+
+    // A second entry replaces the pinned presentation.
+    messageFor(dom, "rec-2").dispatch("click");
+    app.widgets.conversation.refresh();
+    app.widgets.flextool.refresh();
+
+    assert.equal(app.widgets.flextool.selectedRecordKey(), "rec-2");
+    assert.ok(!messageFor(dom, "rec-1").className.includes("selected"));
+    assert.ok(messageFor(dom, "rec-2").className.includes("selected"));
+    assert.equal(flextoolHost(dom).querySelector(".flextool-record-text").textContent, "bash");
+});
+
+test("an unrelated refresh does not recreate the hosted content widget", () =>
+{
+    const history = [{ id: "rec-1", seq: 1, kind: "user_message", role: "user", content: "mission request", payload: "{}", recordedAt: "" }];
+    const { dom, loaded, app } = createHarness(history);
+
+    let creations = 0;
+    const originalCreate = loaded.ContentDefaultWidgetSpecification.create;
+    loaded.ContentDefaultWidgetSpecification.create = () =>
+    {
+        creations += 1;
+        return originalCreate();
+    };
+
+    const bashExecution =
+    {
+        id: "bash-execution",
+        title: "Bash execution",
+        appliesTo: (record) => loaded.FlexToolContentRegistry.resolutionIdentity(record) === "bash.execute",
+        create: () => ({ id: "bash-execution", title: "Bash execution", mount() {}, update() {}, dispose() {} })
+    };
+    loaded.FlexToolContentRegistry.register(bashExecution);
+
+    app.widgets.conversation.refresh();
+    messageFor(dom, "rec-1").dispatch("click");
+    app.widgets.flextool.refresh();
+
+    assert.equal(creations, 1);
+    assert.equal(app.widgets.flextool.contentWidgetId(), "content-default");
+    const firstNodes = hostedNodes(dom);
+
+    // An unrelated committed change updates the same instance in place.
+    app.state.history = [{ ...history[0], recordedAt: "2026-12-20T10:05:00Z" }];
+    app.widgets.conversation.refresh();
+    app.widgets.flextool.refresh();
+
+    assert.equal(creations, 1, "the instance was recreated by an unrelated update");
+    assert.deepEqual(hostedNodes(dom), firstNodes, "the hosted nodes were replaced by an unrelated update");
+    assert.equal(app.widgets.flextool.currentState(), "PRESENTING");
+
+    // A different presentation widget retires the instance and mounts a new one.
+    app.state.history = [
+        history[0],
+        { id: "rec-2", seq: 2, kind: "tool_invocation", role: "assistant", content: "bash",
+            payload: JSON.stringify({ operation: "bash.execute" }), recordedAt: "" }
+    ];
+    app.widgets.conversation.refresh();
+    messageFor(dom, "rec-2").dispatch("click");
+    app.widgets.flextool.refresh();
+
+    assert.equal(app.widgets.flextool.contentWidgetId(), "bash-execution");
+    assert.notDeepEqual(hostedNodes(dom), firstNodes);
+
+    // Returning to the fallback presentation mounts it again; the retired
+    // specialized instance is gone.
+    messageFor(dom, "rec-1").dispatch("click");
+    app.widgets.flextool.refresh();
+
+    assert.equal(app.widgets.flextool.contentWidgetId(), "content-default");
+});
+
+test("changing the selected session resolves the pinned record", () =>
+{
+    const first = [{ id: "rec-1", seq: 1, kind: "user_message", role: "user", content: "first mission", payload: "{}", recordedAt: "" }];
+    const second = [{ id: "rec-9", seq: 1, kind: "user_message", role: "user", content: "second mission", payload: "{}", recordedAt: "" }];
+
+    const { dom, app } = createHarness(first);
+
+    app.widgets.conversation.refresh();
+    messageFor(dom, "rec-1").dispatch("click");
+    app.widgets.flextool.refresh();
+
+    assert.equal(app.widgets.flextool.currentState(), "PRESENTING");
+
+    app.state.selectedSession = "session-b";
+    app.state.history = second;
+
+    app.widgets.conversation.refresh();
+    app.widgets.flextool.refresh();
+
+    assert.equal(app.widgets.flextool.currentState(), "IDLE");
+    assert.equal(app.widgets.flextool.selectedRecordKey(), "");
+    assert.equal(app.widgets.flextool.contentWidgetId(), "");
+    assert.equal(hostedNodes(dom).length, 0, "the retired presentation leaves nothing behind");
+    assert.ok(!messageFor(dom, "rec-9").className.includes("selected"));
+
+    // The previous session's selection is not carried into the new session even
+    // when the same record identity would exist there.
+    app.state.selectedSession = "session-a";
+    app.widgets.conversation.refresh();
+    app.widgets.flextool.refresh();
+
+    assert.equal(app.widgets.flextool.currentState(), "IDLE");
+});
+
+test("a record that is no longer committed resolves to the idle state", () =>
+{
+    const history = [{ id: "rec-1", seq: 1, kind: "user_message", role: "user", content: "mission", payload: "{}", recordedAt: "" }];
+    const { dom, app } = createHarness(history);
+
+    app.widgets.conversation.refresh();
+    messageFor(dom, "rec-1").dispatch("click");
+    app.widgets.flextool.refresh();
+
+    app.state.history = [];
+    app.widgets.conversation.refresh();
+    app.widgets.flextool.refresh();
+
+    assert.equal(app.widgets.flextool.currentState(), "IDLE");
+    // The operator's pin survives a transient absence: nothing is presented,
+    // but the choice is not silently erased.
+    assert.equal(app.widgets.flextool.selectedRecordKey(), "rec-1");
+    assert.equal(hostedNodes(dom).length, 0);
+    assert.equal(dom.byId("flextool-body").querySelector(".hint").textContent,
+        "The selected record is no longer part of this session's committed history.");
+});
+
+test("selecting text inside a history entry does not pin it", () =>
+{
+    const history = [{ id: "rec-1", seq: 1, kind: "assistant_response", role: "assistant", content: "answer", payload: "{}", recordedAt: "" }];
+    const { dom, app } = createHarness(history);
+
+    app.widgets.conversation.refresh();
+    dom.setSelectionText("answer");
+    messageFor(dom, "rec-1").dispatch("click");
+
+    assert.equal(app.widgets.flextool.selectedRecordKey(), "");
+    assert.equal(app.widgets.flextool.currentState(), "IDLE");
+
+    // Once the selection is released, the same entry pins normally.
+    dom.setSelectionText("");
+    messageFor(dom, "rec-1").dispatch("click");
+
+    assert.equal(app.widgets.flextool.selectedRecordKey(), "rec-1");
+
+    app.widgets.flextool.refresh();
+
+    assert.equal(app.widgets.flextool.currentState(), "PRESENTING");
+});
+
+test("a record without an identity is keyed by its sequence position", () =>
+{
+    const history = [{ seq: 7, kind: "event", role: "", content: "settled", payload: "{}", recordedAt: "" }];
+    const { dom, app } = createHarness(history);
+
+    app.widgets.conversation.refresh();
+
+    const message = messageFor(dom, "record:7");
+    assert.ok(message !== null, "the entry is rendered under its sequence identity");
+
+    message.dispatch("click");
+    app.widgets.conversation.refresh();
+    app.widgets.flextool.refresh();
+
+    assert.equal(app.widgets.flextool.selectedRecordKey(), "record:7");
+    assert.equal(app.widgets.flextool.selectedIdentity(), "event");
+    assert.equal(flextoolHost(dom).querySelector(".flextool-record-text").textContent, "settled");
+    assert.ok(message.className.includes("selected"));
+});
