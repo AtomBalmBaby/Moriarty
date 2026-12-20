@@ -88,6 +88,8 @@ export interface NativeEngineOperationalView {
   processPid: number | null
   /** Wall-clock milliseconds when the managed process was spawned; 0 when none. */
   processStartedAtMs: number
+  /** Derived lifecycle state for operator presentation. */
+  lifecycle: "stopped" | "starting" | "connecting" | "connected" | "failure" | "disconnected"
   /** The current connection state, shared vocabulary with the diagnostic view. */
   connection: NativeEngineConnection
   /** Reported startup, termination, bind or connection error facts. Empty when none. */

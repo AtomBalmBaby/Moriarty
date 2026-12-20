@@ -49,6 +49,7 @@ export const MORIARTY_COMMAND_NAME = {
   nativeEngineConnect: "moriarty.nativeEngine.connect",
   /** Disconnects without terminating an externally hosted engine. */
   nativeEngineDisconnect: "moriarty.nativeEngine.disconnect",
+  nativeEngineReconnect: "moriarty.nativeEngine.reconnect",
   openChat: "moriarty.openChat",
   openTeamPlugins: "moriarty.openTeamPlugins",
   refactor: "moriarty.refactor",
