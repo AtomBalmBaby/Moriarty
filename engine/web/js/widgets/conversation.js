@@ -118,6 +118,21 @@ function initConversation(app)
                     if (payload.errorExecuted !== undefined)
                         text += "\nexecuted: " + payload.errorExecuted;
                 }
+                else if (payload.succeeded === true)
+                {
+                    // The outcome event is committed information: its success and
+                    // finish reason are stated, never left implicit. A settlement
+                    // that happened is recorded, not omitted.
+                    text = "settled successfully";
+
+                    if (typeof payload.finishReason === "string" && payload.finishReason !== "")
+                        text += " · finish: " + payload.finishReason;
+                }
+                else
+                {
+                    // Neither fact is present; the payload is presented as reported.
+                    text = record.payload;
+                }
             }
             catch (parseError)
             {
@@ -274,9 +289,9 @@ function initConversation(app)
         {
             const text = recordText(record);
 
-            // A record that renders no text is not a message. An empty response
-            // and a successful outcome event are committed information, but
-            // they are not displayed.
+            // A record that renders no text is not a message. An empty response is
+            // committed information but renders nothing; an outcome event states
+            // its settlement, so every request settlement is recorded.
             if (text === "")
                 continue;
 

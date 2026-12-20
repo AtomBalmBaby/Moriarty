@@ -424,3 +424,82 @@ test("a record without an identity is keyed by its sequence position", () =>
     assert.equal(flextoolHost(dom).querySelector(".content-subject-text").textContent, "settled");
     assert.ok(message.className.includes("selected"));
 });
+
+test("outcome events are recorded in the conversation log", () =>
+{
+    // The committed history of a session whose deletion cycle settled: the
+    // response, the settlement event, the direction, the deletion invocation,
+    // its text-less response, its settlement event and its result.
+    const history =
+    [
+        { id: "rec-59", seq: 59, kind: "assistant_response", role: "assistant",
+            content: "Verified — now deleting it:", payload: "{\"finishReason\":\"stop\"}", recordedAt: "2026-12-20T21:49:57Z" },
+        { id: "rec-60", seq: 60, kind: "event", role: "", content: "",
+            payload: "{\"succeeded\":true,\"finishReason\":\"stop\"}", recordedAt: "2026-12-20T21:49:57Z" },
+        { id: "rec-61", seq: 61, kind: "user_message", role: "user",
+            content: "confirm that you deleted the file", payload: "{}", recordedAt: "2026-12-20T22:41:07Z" },
+        { id: "rec-62", seq: 62, kind: "tool_invocation", role: "assistant", content: "bash_run",
+            payload: JSON.stringify({ index: 0, callId: "call-1", functionName: "bash_run", operation: "bash.run",
+                arguments: { command: "rm /tmp/lorem_100words.txt" }, complete: true }),
+            recordedAt: "2026-12-20T22:41:08Z" },
+        { id: "rec-63", seq: 63, kind: "assistant_response", role: "assistant", content: "",
+            payload: "{\"finishReason\":\"tool_calls\"}", recordedAt: "2026-12-20T22:41:08Z" },
+        { id: "rec-64", seq: 64, kind: "event", role: "", content: "",
+            payload: "{\"succeeded\":true,\"finishReason\":\"tool_calls\"}", recordedAt: "2026-12-20T22:41:08Z" },
+        { id: "rec-65", seq: 65, kind: "tool_result", role: "tool", content: "ls exit: 2",
+            parentId: "rec-62", payload: "{\"status\":\"succeeded\"}", recordedAt: "2026-12-20T22:41:08Z" }
+    ];
+
+    const { dom, app } = createHarness(history);
+
+    app.widgets.conversation.refresh();
+
+    // The settlements are recorded: their success and finish reason are stated,
+    // so the deletion request's settlement appears in the log.
+    const settledAt59 = messageFor(dom, "rec-60");
+
+    assert.ok(settledAt59 !== null, "the settlement event is rendered, not omitted");
+    assert.match(settledAt59.querySelector(".message-body").textContent, /settled successfully · finish: stop/);
+
+    const settledAt62 = messageFor(dom, "rec-64");
+
+    assert.ok(settledAt62 !== null, "the deletion request's settlement is rendered");
+    assert.match(settledAt62.querySelector(".message-body").textContent, /settled successfully · finish: tool_calls/);
+
+    // The deletion itself is recorded whole: invocation, result and settlement.
+    assert.ok(messageFor(dom, "rec-62") !== null);
+    assert.ok(messageFor(dom, "rec-65") !== null);
+
+    // An empty response still renders no text and is not a message; its
+    // settlement is stated by the event above it.
+    assert.equal(messageFor(dom, "rec-63"), null);
+});
+
+test("a failed settlement is stated and an outcome without facts presents its payload", () =>
+{
+    const history =
+    [
+        { id: "rec-1", seq: 1, kind: "event", role: "", content: "",
+            payload: JSON.stringify({ succeeded: false, errorCode: "E", errorMessage: "boom", errorExecuted: true }),
+            recordedAt: "" },
+        { id: "rec-2", seq: 2, kind: "event", role: "", content: "",
+            payload: "{\"reported\":\"yes\"}", recordedAt: "" }
+    ];
+
+    const { dom, app } = createHarness(history);
+
+    app.widgets.conversation.refresh();
+
+    const failed = messageFor(dom, "rec-1");
+
+    assert.ok(failed !== null);
+    assert.match(failed.querySelector(".message-body").textContent, /provider failure \[E\]/);
+    assert.match(failed.querySelector(".message-body").textContent, /boom/);
+    assert.match(failed.querySelector(".message-body").textContent, /executed: true/);
+
+    // Neither fact present: the payload is presented exactly as committed.
+    const unknown = messageFor(dom, "rec-2");
+
+    assert.ok(unknown !== null);
+    assert.equal(unknown.querySelector(".message-body").textContent, "{\"reported\":\"yes\"}");
+});
