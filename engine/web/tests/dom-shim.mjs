@@ -107,6 +107,59 @@ export class Element
             handler({ ...event, target, currentTarget: this, preventDefault() {} });
     }
 
+    // The class surface the widgets use.
+    get classList()
+    {
+        const names = () => this.className.split(/\s+/).filter((name) => name !== "");
+
+        // A named surface: a `return` followed by a brace on the next line would
+        // read as an empty return.
+        const surface =
+        {
+            contains: (name) => names().includes(name),
+
+            add(name)
+            {
+                if (!names().includes(name))
+                    this.className = [...names(), name].join(" ");
+            },
+
+            remove(name)
+            {
+                this.className = names().filter((entry) => entry !== name).join(" ");
+            },
+
+            toggle(name, force)
+            {
+                const present = names().includes(name);
+
+                if (force === true && !present)
+                    this.className = [...names(), name].join(" ");
+
+                if (force === false && present)
+                    this.className = names().filter((entry) => entry !== name).join(" ");
+            }
+        };
+
+        return surface;
+    }
+
+    // Walking up to the nearest ancestor the selector matches.
+    closest(selector)
+    {
+        let node = this;
+
+        while (node instanceof Element)
+        {
+            if (matches(node, selector))
+                return node;
+
+            node = node.parentNode;
+        }
+
+        return null;
+    }
+
     querySelector(selector)
     {
         const found = this.querySelectorAll(selector);

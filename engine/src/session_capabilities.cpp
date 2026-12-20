@@ -1691,14 +1691,36 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
 
                 return true;
             },
-            [outcomeHolder]() -> protocol::Value
+            [this, outcomeHolder]() -> protocol::Value
             {
                 const session::SessionListOutcome& outcome = **outcomeHolder;
 
                 protocol::Value sessions = protocol::Value::array(std::vector<protocol::Value>());
 
                 for (const session::SessionInfo& info : outcome.sessions)
-                    sessions.push(sessionInfoValue(info));
+                {
+                    protocol::Value entry = sessionInfoValue(info);
+
+                    // The stored status column is written once when a session is
+                    // created and is never transitioned, so it is not the session's
+                    // activity. The runtime fact this engine actually holds is
+                    // reported with it: whether this session's agent loop is
+                    // established, and what that loop reports.
+                    const std::shared_ptr<agent::AgentLoop> loop = tryAgentLoop(info.id);
+
+                    entry.setMember("agentEstablished", protocol::Value::boolean(loop != nullptr));
+
+                    if (loop != nullptr)
+                    {
+                        const agent::AgentStatus status = loop->status();
+
+                        entry.setMember("agentState", protocol::Value::text(loop->describeState(status.state)));
+                        entry.setMember("agentPaused", protocol::Value::boolean(status.paused));
+                        entry.setMember("agentStopped", protocol::Value::boolean(status.stopped));
+                    }
+
+                    sessions.push(std::move(entry));
+                }
 
                 protocol::Value value = protocol::Value::object();
 

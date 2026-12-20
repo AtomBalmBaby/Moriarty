@@ -120,9 +120,39 @@ function initSessions(app)
             title.textContent = session.title !== "" ? session.title : session.id;
             item.appendChild(title);
 
+            // The stored status column is written once when a session is created
+            // and never transitions, so it is not the session's activity. The panel
+            // reports the runtime fact the engine actually holds instead: whether
+            // this session's agent loop is established, and what that loop reports.
+            const activity = document.createElement("div");
+            activity.className = "item-meta";
+
+            if (session.agentEstablished === true)
+            {
+                activity.textContent = "agent established" +
+                    (session.agentPaused === true ? " · paused" : "") +
+                    (session.agentStopped === true ? " · stopped" : "");
+            }
+            else
+            {
+                activity.textContent = "no agent loop established";
+            }
+
+            item.appendChild(activity);
+
+            if (typeof session.agentState === "string" && session.agentState !== "")
+            {
+                const reported = document.createElement("div");
+                reported.className = "item-meta";
+                reported.textContent = session.agentState;
+                item.appendChild(reported);
+            }
+
             const meta = document.createElement("div");
             meta.className = "item-meta";
-            meta.textContent = session.id + " · " + (session.status !== "" ? session.status : "no status");
+            meta.textContent = session.id + " · updated " +
+                (typeof session.updatedAt === "string" && session.updatedAt !== ""
+                    ? session.updatedAt : "not reported");
             item.appendChild(meta);
 
             listContainer.appendChild(item);

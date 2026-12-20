@@ -211,6 +211,13 @@ button.primary
     color: #fff;
 }
 
+button.issued
+{
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+}
+
 .row
 {
     display: flex;
