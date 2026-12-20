@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Moriarty native engine</title>
-    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/style.css?v=live4">
 </head>
 <body>
     <header id="topbar">
@@ -25,8 +25,13 @@
         </section>
 
         <section class="panel" id="panel-conversation" data-panel="conversation">
-            <h2 class="panel-title">Conversation</h2>
+            <h2 class="panel-title">WAS — Conversation History</h2>
             <div class="panel-body" id="conversation-body"></div>
+        </section>
+
+        <section class="panel" id="panel-current_activity" data-panel="current_activity">
+            <h2 class="panel-title">NOW — Current Activity</h2>
+            <div class="panel-body" id="current-activity-body"></div>
         </section>
 
         <section class="panel" id="panel-composer" data-panel="composer">
@@ -60,17 +65,18 @@
         </section>
     </main>
 
-    <script src="js/vendor/interact.min.js?v=live3"></script>
-    <script src="js/protocol.js?v=live3"></script>
-    <script src="js/widgets/providers.js?v=live3"></script>
-    <script src="js/widgets/sessions.js?v=live3"></script>
-    <script src="js/widgets/conversation.js?v=live3"></script>
-    <script src="js/widgets/composer.js?v=live3"></script>
-    <script src="js/widgets/agent.js?v=live3"></script>
-    <script src="js/widgets/live-status.js?v=live3"></script>
-    <script src="js/widgets/diagnostics.js?v=live3"></script>
-    <script src="js/widgets/context.js?v=live3"></script>
-    <script src="js/widgets/todo.js?v=live3"></script>
-    <script src="js/app.js?v=live3"></script>
+    <script src="js/vendor/interact.min.js?v=live4"></script>
+    <script src="js/protocol.js?v=live4"></script>
+    <script src="js/widgets/providers.js?v=live4"></script>
+    <script src="js/widgets/sessions.js?v=live4"></script>
+    <script src="js/widgets/conversation.js?v=live4"></script>
+    <script src="js/widgets/current_activity.js?v=live4"></script>
+    <script src="js/widgets/composer.js?v=live4"></script>
+    <script src="js/widgets/agent.js?v=live4"></script>
+    <script src="js/widgets/live-status.js?v=live4"></script>
+    <script src="js/widgets/diagnostics.js?v=live4"></script>
+    <script src="js/widgets/context.js?v=live4"></script>
+    <script src="js/widgets/todo.js?v=live4"></script>
+    <script src="js/app.js?v=live4"></script>
 </body>
 </html>

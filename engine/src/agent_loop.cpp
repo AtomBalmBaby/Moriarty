@@ -524,9 +524,15 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
             const std::string toolCallId =
                 callId != invocationCallIds_.end() ? callId->second : std::string();
 
+            std::string status = "succeeded";
+            if (record.payload.find("\"status\":\"failed\"") != std::string::npos)
+                status = "failed";
+
+            if (nowTracker_ != nullptr)
+                nowTracker_->toolResult(sessionId_, toolCallId, status, record.content);
+
             messageLog_.push_back(inference::CanonicalMessage{
                 inference::MessageRole::Tool, record.content, toolCallId, "", "" });
-
             // Withheld results await the operator's decision and deleted
             // results are excluded permanently; both are excluded from every
             // delivered request while the truthful record remains committed.

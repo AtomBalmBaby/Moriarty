@@ -700,8 +700,11 @@ struct NowToolCall
     std::string callId;
     std::string functionName;
     std::string arguments;
+    bool argumentsParsed = false;
     bool complete = false;
     std::string problem;
+    std::string resultStatus;
+    std::string resultContent;
 };
 
 struct NowTimelineEntry
@@ -758,8 +761,6 @@ struct SessionNow
 
 //
 // The bounded NOW observation. Producers publish evolving information;
-//
-// The bounded NOW observation. Producers publish evolving information;
 // interested consumers read snapshots independently. It is runtime data:
 // not authoritative, never a durable record, and its loss on restart is not
 // a loss of durable information because every completed component is
@@ -790,6 +791,8 @@ public:
                        std::int64_t index, const std::string& text);
     void toolSettled(const std::string& sessionId, const std::string& requestId,
                      const inference::CanonicalToolCall& call);
+    void toolResult(const std::string& sessionId, const std::string& callId,
+                    const std::string& status, const std::string& content);
 
     void settleRequest(const std::string& sessionId, const std::string& requestId,
                        bool succeeded, const std::string& outcome);

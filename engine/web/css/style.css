@@ -442,3 +442,56 @@ th
     text-decoration: line-through;
     color: var(--text-dim);
 }
+
+/* --- NOW: current activity ------------------------------------------------- */
+/* Evolving activity of the selected session only. It is not conversation
+   history; committed information lives in the WAS panel. */
+
+.now-request
+{
+    margin: 0 0 10px;
+    padding: 8px 10px;
+    border-radius: 5px;
+    border-left: 3px dashed var(--tool-call);
+    background: #1a1f26;
+}
+
+.now-request-heading
+{
+    font-size: 11px;
+    color: var(--tool-call);
+    font-family: var(--mono);
+    margin-bottom: 4px;
+}
+
+.now-reasoning,
+.now-response
+{
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 13px;
+    font-family: var(--mono);
+    margin: 0 0 6px;
+}
+
+.now-reasoning
+{
+    color: var(--reasoning);
+}
+
+.now-tool-call
+{
+    border-top: 1px solid var(--panel-border);
+    padding-top: 6px;
+    margin-top: 6px;
+    font-family: var(--mono);
+    font-size: 12px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--tool-result);
+}
+
+.now-tool-call.pending
+{
+    color: var(--tool-call);
+}

@@ -80,6 +80,30 @@ std::string withOriginPayload(const std::string& payload, std::uint64_t atMs, st
     return payload;
 }
 
+// The arguments member of one committed tool invocation.
+// The actual parsed argument object is preserved exactly as it was assembled.
+// An argument set that was never parsed into a coherent object is reported as
+// absence, never replaced by an empty object invented to satisfy validation,
+// and an argument set that does not parse cannot corrupt the record payload.
+//
+// Returns null JSON for absence; otherwise the argument object itself.
+std::string committedArgumentsJson(const std::string& arguments, bool parsed)
+{
+    if (!parsed || arguments.empty())
+        return "null";
+
+    json::Document document;
+    std::string message;
+
+    if (!json::Document::parse(arguments, document, message))
+        return "null";
+
+    if (!document.root().isObject())
+        return "null";
+
+    return arguments;
+}
+
 std::uint64_t currentMillis()
 {
     return static_cast<std::uint64_t>(
@@ -114,7 +138,6 @@ const char* sessionRecordsTableSql =
     "request_id TEXT NOT NULL DEFAULT '',"
     "parent_id TEXT NOT NULL DEFAULT '',"
     "content TEXT NOT NULL DEFAULT '',"
-    "payload TEXT NOT NULL DEFAULT '',"
     "payload TEXT NOT NULL DEFAULT '',"
     "recorded_at TEXT NOT NULL,"
     "origin_at_ms INTEGER NOT NULL DEFAULT 0,"
@@ -731,6 +754,26 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
                                "\",\"errorMessage\":\"" + escapeJsonString(completion.errorMessage) +
                                "\",\"errorExecuted\":" + (completion.errorExecuted ? "true" : "false") + "}";
 
+            // One committed tool invocation payload. The actual parsed argument
+            // object is carried exactly as it was assembled; absence is reported
+            // as absence, never replaced by an invented empty object.
+            const auto toolCallPayload = [](const ToolCallCommit& call)
+            {
+                return std::string("{\"index\":" + std::to_string(call.index) +
+                    ",\"callId\":\"" + escapeJsonString(call.callId) + "\"" +
+                    ",\"functionName\":\"" + escapeJsonString(call.functionName) + "\"" +
+                    ",\"operation\":\"" + escapeJsonString(call.operation) + "\"" +
+                    ",\"operationResolved\":" + (call.operationResolved ? "true" : "false") +
+                    ",\"receiver\":\"" + escapeJsonString(call.receiver) + "\"" +
+                    ",\"arguments\":" + committedArgumentsJson(call.arguments, call.argumentsParsed) +
+                    ",\"argumentsParsed\":" + (call.argumentsParsed ? "true" : "false") +
+                    // A true completeness fact: an incomplete call is recorded
+                    // as incomplete with its problem and is never an executable
+                    // invocation.
+                    ",\"complete\":" + (call.complete ? "true" : "false") +
+                    ",\"problem\":\"" + escapeJsonString(call.problem) + "\"}");
+            };
+
             if (!completion.timeline.empty())
             {
                 std::vector<TimelineCommit> chronological = completion.timeline;
@@ -751,16 +794,7 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
                             if (timeline.id == requestId + ":tool:" + std::to_string(call.index))
                                 found = &call;
                         if (found != nullptr)
-                            timelinePayload = "{\"index\":" + std::to_string(found->index) +
-                                ",\"callId\":\"" + escapeJsonString(found->callId) + "\"" +
-                                ",\"functionName\":\"" + escapeJsonString(found->functionName) + "\"" +
-                                ",\"operation\":\"" + escapeJsonString(found->operation) + "\"" +
-                                ",\"operationResolved\":" + (found->operationResolved ? "true" : "false") +
-                                ",\"receiver\":\"" + escapeJsonString(found->receiver) + "\"" +
-                                ",\"arguments\":\"\",\"argumentsParsed\":" +
-                                (found->argumentsParsed ? "true" : "false") +
-                                ",\"complete\":" + (found->complete ? "true" : "false") +
-                                ",\"problem\":\"" + escapeJsonString(found->problem) + "\"}";
+                            timelinePayload = toolCallPayload(*found);
                     }
                     else if (timeline.kind == recordAssistantResponse)
                         timelinePayload = responsePayload;
@@ -776,6 +810,60 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
                         return;
                     }
                 }
+
+                // Every completed component still reaches WAS exactly once. A
+                // component whose originating timestamp was never captured in NOW
+                // is committed from the resolved outcome and keeps no invented
+                // timestamp; its database commitment time stays separate from it.
+                bool responseCaptured = false;
+                bool thinkingCaptured = false;
+                std::vector<bool> invocationCaptured(completion.toolCalls.size(), false);
+
+                for (const TimelineCommit& timeline : chronological)
+                {
+                    if (timeline.kind == recordAssistantResponse)
+                        responseCaptured = true;
+                    else if (timeline.kind == recordThinking)
+                        thinkingCaptured = true;
+                    else if (timeline.kind == recordToolInvocation)
+                        for (std::size_t position = 0; position < completion.toolCalls.size(); ++position)
+                            if (timeline.id == requestId + ":tool:" + std::to_string(completion.toolCalls[position].index))
+                                invocationCaptured[position] = true;
+                }
+
+                if (!thinkingCaptured && !completion.thinking.empty())
+                {
+                    if (!commitOne(":thinking", recordThinking, "assistant", completion.thinking, "{}"))
+                    {
+                        failOperation(result, outcome->message);
+                        return;
+                    }
+                }
+
+                for (std::size_t position = 0; position < completion.toolCalls.size(); ++position)
+                {
+                    if (invocationCaptured[position])
+                        continue;
+
+                    if (!commitOne(":tool:" + std::to_string(completion.toolCalls[position].index),
+                                   recordToolInvocation, "assistant",
+                                   completion.toolCalls[position].functionName,
+                                   toolCallPayload(completion.toolCalls[position])))
+                    {
+                        failOperation(result, outcome->message);
+                        return;
+                    }
+                }
+
+                if (!responseCaptured)
+                {
+                    if (!commitOne(":response", recordAssistantResponse, "assistant",
+                                   completion.text, responsePayload))
+                    {
+                        failOperation(result, outcome->message);
+                        return;
+                    }
+                }
             }
             else
             {
@@ -786,19 +874,8 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
 
                 for (const ToolCallCommit& call : completion.toolCalls)
                 {
-                    std::string callPayload =
-                        "{\"index\":" + std::to_string(call.index) +
-                        ",\"callId\":\"" + escapeJsonString(call.callId) + "\"" +
-                        ",\"functionName\":\"" + escapeJsonString(call.functionName) + "\"" +
-                        ",\"operation\":\"" + escapeJsonString(call.operation) + "\"" +
-                        ",\"operationResolved\":" + (call.operationResolved ? "true" : "false") +
-                        ",\"receiver\":\"" + escapeJsonString(call.receiver) + "\"" +
-                        ",\"arguments\":\"\",\"argumentsParsed\":" +
-                        (call.argumentsParsed ? "true" : "false") +
-                        ",\"complete\":" + (call.complete ? "true" : "false") +
-                        ",\"problem\":\"" + escapeJsonString(call.problem) + "\"}";
                     if (!commitOne(":tool:" + std::to_string(call.index), recordToolInvocation,
-                                   "assistant", call.functionName, callPayload))
+                                   "assistant", call.functionName, toolCallPayload(call)))
                         return;
                 }
 
@@ -900,8 +977,6 @@ Submitted<HistoryOutcome> SessionStore::fetchHistory(const std::string& sessionI
                 record.requestId = statement.columnText(5);
                 record.parentId = statement.columnText(6);
                 record.content = statement.columnText(7);
-                record.payload = statement.columnText(8);
-                record.recordedAt = statement.columnText(9);
 
                 record.payload = statement.columnText(8);
                 readOriginPayload(record.payload, record.originAtMs, record.originSeq);
@@ -2459,6 +2534,10 @@ void NowTracker::toolSettled(const std::string& sessionId, const std::string& re
     for (NowToolCall& tracked : request.toolCalls)
         if (tracked.index == call.index)
         {
+            tracked.callId = call.callId;
+            tracked.functionName = call.functionName;
+            tracked.arguments = call.arguments.serialize();
+            tracked.argumentsParsed = call.argumentsParsed;
             tracked.complete = call.complete;
             tracked.problem = call.problem;
             request.updatedAtMs = nowMs();
@@ -2466,15 +2545,48 @@ void NowTracker::toolSettled(const std::string& sessionId, const std::string& re
         }
 
     NowToolCall tracked;
-
     tracked.index = call.index;
     tracked.callId = call.callId;
     tracked.functionName = call.functionName;
+    tracked.arguments = call.arguments.serialize();
+    tracked.argumentsParsed = call.argumentsParsed;
     tracked.complete = call.complete;
     tracked.problem = call.problem;
 
     request.toolCalls.push_back(std::move(tracked));
     request.updatedAtMs = nowMs();
+}
+
+void NowTracker::toolResult(const std::string& sessionId, const std::string& callId,
+                            const std::string& status, const std::string& content)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    SessionNow* session = findSession(sessions_, sessionId);
+    if (session == nullptr)
+        return;
+
+    for (NowRequest& request : session->requests)
+    {
+        for (NowToolCall& call : request.toolCalls)
+        {
+            if (!callId.empty() && call.callId == callId)
+            {
+                call.resultStatus = status;
+                call.resultContent = content;
+                NowTimelineEntry timelineEntry;
+                timelineEntry.id = call.callId + ":result";
+                timelineEntry.kind = recordToolResult;
+                timelineEntry.role = "tool";
+                timelineEntry.content = content;
+                timelineEntry.payload = status;
+                timelineEntry.origin.atMs = nowMs();
+                timelineEntry.origin.seq = ++request.originSeqCounter;
+                request.timeline.push_back(std::move(timelineEntry));
+                request.updatedAtMs = nowMs();
+                return;
+            }
+        }
+    }
 }
 
 void NowTracker::settleRequest(const std::string& sessionId, const std::string& requestId,

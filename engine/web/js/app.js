@@ -25,11 +25,12 @@ const DEFAULT_LAYOUT =
     providers: { x: 12, y: 12, width: 340, height: 280 },
     sessions: { x: 364, y: 12, width: 340, height: 280 },
     conversation: { x: 12, y: 304, width: 692, height: 430 },
+    current_activity: { x: 716, y: 304, width: 430, height: 430 },
     composer: { x: 12, y: 746, width: 692, height: 190 },
-    agent: { x: 716, y: 12, width: 330, height: 320 },
-    status: { x: 716, y: 344, width: 330, height: 400 },
+    agent: { x: 716, y: 12, width: 330, height: 280 },
+    status: { x: 716, y: 344, width: 430, height: 400 },
     diagnostics: { x: 12, y: 948, width: 692, height: 320 },
-    context: { x: 716, y: 756, width: 330, height: 260 },
+    context: { x: 716, y: 756, width: 430, height: 260 },
     todo: { x: 1058, y: 12, width: 300, height: 420 }
 };
 
@@ -246,15 +247,14 @@ async function reloadAuthoritativeState()
     if (app.state.selectedSession !== "")
         await selectSession(app.state.selectedSession, true);
 }
-
-// Reopening a session after browser refresh or disconnection: the distinction
-// between a new session and a context handoff within an existing session is
-// preserved by the engine's own operations; the browser only selects.
+// Reopening a session after browser refresh or disconnection: preserve the
+// engine's selection and reload authoritative and live views independently.
 async function selectSession(sessionId, quiet = false)
 {
     app.state.selectedSession = sessionId;
 
     await app.widgets.conversation.loadHistory().catch(() => {});
+    await app.widgets.current_activity.loadNow().catch(() => {});
     await app.widgets.agent.refreshStatus().catch(() => {});
     await app.widgets.todo.load().catch(() => {});
     await app.widgets.context.load().catch(() => {});
@@ -264,34 +264,28 @@ async function selectSession(sessionId, quiet = false)
 
     app.requestRender("sessions");
     app.requestRender("conversation");
+    app.requestRender("current_activity");
 }
 
-// Widgets reach session selection through the app, not through globals.
 app.selectSession = selectSession;
 
-// ---------------------------------------------------------------------------
-// Polling of evolving engine information while a session is selected.
-// ---------------------------------------------------------------------------
-
+// Poll WAS and NOW independently.
 function startPolling()
 {
-    // NOW evolves continuously; it is runtime observation, not durable authority.
     window.setInterval(async () =>
     {
         if (app.state.selectedSession === "" || !app.client.connected)
             return;
 
-        try
-        {
-            const now = await app.client.invoke("session.now", { sessionId: app.state.selectedSession });
-            app.state.now = now.content;
-            app.requestRender("status");
-            app.requestRender("conversation");
-        }
-        catch (error)
-        {
-            // Loss is reported by the connection status, never accommodated.
-        }
+        await app.widgets.conversation.loadHistory().catch(() => {});
+    }, 1200);
+
+    window.setInterval(async () =>
+    {
+        if (app.state.selectedSession === "" || !app.client.connected)
+            return;
+
+        await app.widgets.current_activity.loadNow().catch(() => {});
     }, 800);
 
     window.setInterval(async () =>
@@ -307,7 +301,6 @@ function startPolling()
         }
         catch (error)
         {
-            // Loss is reported by the connection status, never accommodated.
         }
     }, 1500);
 }
@@ -318,23 +311,24 @@ function startPolling()
 
 function boot()
 {
-
-
-    setupCanvas();
-
     app.client.onStatus((status, detail) =>
     {
         updateConnectionStatus(status, detail);
 
-        // Reconnection reconstructs the view from authoritative engine state;
-        // nothing is replayed and nothing about an unobserved outcome is invented.
         if (status === "connected")
             reloadAuthoritativeState().catch(() => {});
+    });
+
+    app.client.onMessage("notify", () =>
+    {
+        if (app.state.selectedSession !== "")
+            app.widgets.conversation.loadHistory().catch(() => {});
     });
 
     app.widgets.providers = initProviders(app);
     app.widgets.sessions = initSessions(app);
     app.widgets.conversation = initConversation(app);
+    app.widgets.current_activity = initCurrentActivity(app);
     app.widgets.composer = initComposer(app);
     app.widgets.agent = initAgent(app);
     app.widgets.status = initLiveStatus(app);
@@ -346,7 +340,6 @@ function boot()
         app.widgets[name].mount();
 
     startPolling();
-
     app.client.connect();
 }
 

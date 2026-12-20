@@ -1422,10 +1422,18 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
                     callEntry.setMember("index", protocol::Value::integer(call.index));
                     callEntry.setMember("callId", protocol::Value::text(call.callId));
                     callEntry.setMember("functionName", protocol::Value::text(call.functionName));
+                    callEntry.setMember("arguments", protocol::Value::text(call.arguments));
+                    callEntry.setMember("argumentsParsed", protocol::Value::boolean(call.argumentsParsed));
                     callEntry.setMember("complete", protocol::Value::boolean(call.complete));
 
                     if (!call.problem.empty())
                         callEntry.setMember("problem", protocol::Value::text(call.problem));
+
+                    if (!call.resultStatus.empty())
+                        callEntry.setMember("resultStatus", protocol::Value::text(call.resultStatus));
+
+                    if (!call.resultContent.empty())
+                        callEntry.setMember("resultContent", protocol::Value::text(call.resultContent));
 
                     toolCalls.push(std::move(callEntry));
                 }
