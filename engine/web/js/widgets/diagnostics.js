@@ -6,22 +6,28 @@
 // instance identity, implementation, current state and state elapsed time —
 // the established record contract, unchanged. Nothing is invented here.
 //
-// Elapsed time rendered as HH:MM:SS.milliseconds. The engine publishes elapsed
+// Elapsed time rendered as whole clock units. The engine publishes elapsed
 // milliseconds and that reported value is unchanged; only the display is
-// converted. The fraction is always three digits.
+// converted. The millisecond fraction is dropped rather than rounded into a
+// second, and hours and minutes are hidden while they are zero.
 function formatElapsed(milliseconds)
 {
     const total = Math.max(0, Math.trunc(Number(milliseconds) || 0));
+    const totalSeconds = Math.trunc(total / 1000);
 
-    const hours = Math.floor(total / 3600000);
-    const minutes = Math.floor((total % 3600000) / 60000);
-    const seconds = Math.floor((total % 60000) / 1000);
-    const fraction = total % 1000;
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
 
     const pair = (value) => String(value).padStart(2, "0");
 
-    return pair(hours) + ":" + pair(minutes) + ":" + pair(seconds) +
-        "." + String(fraction).padStart(3, "0");
+    if (hours > 0)
+        return pair(hours) + ":" + pair(minutes) + ":" + pair(seconds);
+
+    if (minutes > 0)
+        return pair(minutes) + ":" + pair(seconds);
+
+    return String(seconds);
 }
 
 function initDiagnostics(app)
