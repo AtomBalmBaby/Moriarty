@@ -217,6 +217,35 @@ bool runStoreOperation(SessionStore& store, Submitted<Outcome>& submitted,
            submitted.outcome != nullptr && submitted.outcome->succeeded;
 }
 
+// Position of one committed record within retrieved history.
+// Position of one committed record within retrieved history.
+std::size_t positionOf(const std::vector<SessionRecord>& records, const std::string& recordId)
+{
+    for (std::size_t position = 0; position < records.size(); ++position)
+        if (records[position].id == recordId)
+            return position;
+
+    return records.size();
+}
+
+// The originating timestamp one committed record actually carries. Absence is
+// reported as absence, never inferred.
+std::uint64_t committedOriginAt(SessionStore& store, const std::string& sessionId,
+                                const std::string& recordId)
+{
+    auto history = store.fetchHistory(sessionId, 0, "", 0, "test-origin");
+
+    if (!runStoreOperation(store, history) || history.outcome == nullptr)
+        return 0;
+
+    for (const SessionRecord& record : history.outcome->records)
+        if (record.id == recordId)
+            return record.originAtMs;
+
+    return 0;
+}
+
+
 // A test boundary probe: promotion safety by recorded in-flight counts.
 class TestBoundaryProbe final : public InferenceBoundaryProbe
 {
@@ -2007,6 +2036,176 @@ void checkCapabilityInvoke()
     cleanup(root);
 }
 
+// Chronology over mixed historical and newly created information.
+//
+// A record committed before originating capture existed keeps no originating
+// timestamp: it is ordered by its own recorded timestamp for ordering purposes
+// only, and it interleaves with newly captured information by actual generation
+// order instead of being pushed behind everything captured. Every newly created
+// component captures its own originating timestamp.
+void checkHistoricalChronology()
+{
+    std::cout << "session-historical-chronology\n";
+
+    const std::string root = scratchRoot("chronology");
+
+    SessionFixture fixture;
+
+    require(makeFixture(root, nullptr, fixture), "the session fixture was established");
+
+    SessionStore& store = *fixture.store;
+
+    auto created = store.createSession("session-chronology", "default", "Chronology", "", "{}",
+                                       "test-c1");
+
+    require(runStoreOperation(store, created), "the session was created");
+
+    // A historical record committed before originating capture. It carries an
+    // originating timestamp of none and must keep none.
+    std::uint64_t legacyHandle = 0;
+    database::SubmissionFailure legacyFailure;
+
+    const bool legacy = fixture.scope->submit(
+        [](sqlite::Connection& connection, database::OperationResult& result)
+        {
+            sqlite::ErrorInfo error;
+            sqlite::Statement insert;
+
+            if (!connection.prepare(
+                    "INSERT INTO session_records (id, session_id, seq, kind, role,"
+                    "request_id, parent_id, content, payload, recorded_at, origin_at_ms,"
+                    "origin_seq)"
+                    " VALUES ('legacy-user-1', 'session-chronology', 1, 'user_message',"
+                    " 'user', '', '', 'legacy direction', '{}',"
+                    " '2020-01-01T00:00:00Z', 0, 0)",
+                    insert, error))
+            {
+                result.succeeded = false;
+                result.message = error.describe();
+                return;
+            }
+
+            if (!insert.run(error))
+            {
+                result.succeeded = false;
+                result.message = error.describe();
+                return;
+            }
+
+            result.succeeded = true;
+        },
+        legacyHandle, legacyFailure);
+
+    require(legacy, "the historical record was submitted");
+
+    database::CompletedOperation legacyRecord;
+
+    require(observeCompletion(*fixture.scope, legacyHandle, legacyRecord),
+            "the historical record was observed");
+
+    // A newly created user message captures its originating timestamp.
+    auto user = store.appendRecord("session-chronology", "chronology-user-1", recordUserMessage,
+                                   "user", "", "", "New direction", "{}", "test-c2");
+
+    require(runStoreOperation(store, user), "the new user message was committed");
+
+    const std::uint64_t userOrigin = committedOriginAt(store, "session-chronology",
+                                                       "chronology-user-1");
+
+    require(userOrigin > 0, "the new user message captured its originating timestamp");
+
+    // A newly created tool result captures its originating timestamp.
+    auto toolResult = store.recordToolResult("session-chronology", "chronology-invocation-1",
+                                             "succeeded", "directory listing", "{}", "test-c3");
+
+    require(runStoreOperation(store, toolResult), "the new tool result was committed");
+
+    const std::uint64_t toolOrigin = committedOriginAt(store, "session-chronology",
+                                                      "chronology-invocation-1:result");
+
+    require(toolOrigin > 0, "the new tool result captured its originating timestamp");
+
+    // A resolved outcome whose components carry the originating timestamps NOW
+    // captured. The outcome event captures its own originating timestamp.
+    InferenceCompletion completion;
+
+    completion.requestId = "req-chronology-1";
+    completion.prompt = "New direction";
+    completion.provider = "fixture";
+    completion.model = "fixture-model";
+    completion.succeeded = true;
+    completion.text = "Resolved";
+    completion.finishReason = "stop";
+
+    TimelineCommit thinking;
+    thinking.id = "req-chronology-1:thinking";
+    thinking.kind = recordThinking;
+    thinking.role = "assistant";
+    thinking.content = "Deliberating";
+    thinking.payload = "{}";
+    thinking.origin.atMs = toolOrigin + 1;
+    thinking.origin.seq = 1;
+    completion.timeline.push_back(thinking);
+
+    TimelineCommit response;
+    response.id = "req-chronology-1:response";
+    response.kind = recordAssistantResponse;
+    response.role = "assistant";
+    response.content = "Resolved";
+    response.origin.atMs = toolOrigin + 2;
+    response.origin.seq = 2;
+    completion.timeline.push_back(response);
+
+    auto committed = store.commitInferenceCompletion("session-chronology", completion,
+                                                   "test-c4");
+
+    require(runStoreOperation(store, committed), "the resolved outcome was committed");
+
+    require(committedOriginAt(store, "session-chronology", "req-chronology-1:event") > 0,
+            "the outcome event captured its originating timestamp");
+
+    auto history = store.fetchHistory("session-chronology", 0, "", 0, "test-c5");
+
+    require(runStoreOperation(store, history), "the mixed history was retrieved");
+
+    if (history.outcome != nullptr)
+    {
+        const std::vector<SessionRecord>& records = history.outcome->records;
+
+        require(!records.empty(), "the mixed history contains records");
+
+        // The historical record is ordered first by its own recorded timestamp.
+        // Newly captured information never sorts ahead of it.
+        require(!records.empty() && records.front().id == "legacy-user-1",
+                "the historical record is ordered first by its recorded timestamp");
+
+        // Absence stays absence: no originating metadata is fabricated.
+        require(!records.empty() && records.front().originAtMs == 0 &&
+                records.front().originSeq == 0,
+                "the historical record keeps no fabricated originating metadata");
+
+        // Chronology is generation order, not insertion order.
+        const std::size_t userPosition = positionOf(records, "chronology-user-1");
+        const std::size_t toolPosition =
+            positionOf(records, "chronology-invocation-1:result");
+        const std::size_t responsePosition = positionOf(records, "req-chronology-1:response");
+
+        require(userPosition < records.size() && toolPosition < records.size() &&
+                responsePosition < records.size(),
+                "every newly created record is present in the history");
+
+        require(userPosition < toolPosition && toolPosition < responsePosition,
+                "newly created information is ordered by its originating timestamp");
+
+        // The captured originating timestamps survive the commitment unchanged.
+        require(committedOriginAt(store, "session-chronology", "chronology-user-1") == userOrigin,
+                "the user message originating timestamp survives unchanged");
+    }
+
+    fixture.scope->shutdown();
+    cleanup(root);
+}
+
 }
 
 int main(int argc, char** argv)
@@ -2041,6 +2240,7 @@ int main(int argc, char** argv)
     else if (check == "session-independent-progression") checkIndependentProgression();
     else if (check == "session-graceful-shutdown") checkGracefulShutdown();
     else if (check == "session-capability-invoke") checkCapabilityInvoke();
+    else if (check == "session-historical-chronology") checkHistoricalChronology();
     else
     {
         std::cout << "unknown check: " << check << '\n';

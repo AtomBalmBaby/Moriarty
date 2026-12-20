@@ -44,42 +44,6 @@ std::string currentTimestamp()
     return buffer;
 }
 
-void readOriginPayload(const std::string& payload, std::uint64_t& atMs, std::int64_t& seq)
-{
-    atMs = 0;
-    seq = 0;
-    const std::string atKey = "\"originAtMs\":";
-    const std::string seqKey = "\"originSeq\":";
-    const std::size_t atPos = payload.find(atKey);
-    const std::size_t seqPos = payload.find(seqKey);
-    if (atPos != std::string::npos)
-    {
-        const char* begin = payload.c_str() + atPos + atKey.size();
-        char* end = nullptr;
-        atMs = static_cast<std::uint64_t>(std::strtoull(begin, &end, 10));
-    }
-    if (seqPos != std::string::npos)
-    {
-        const char* begin = payload.c_str() + seqPos + seqKey.size();
-        char* end = nullptr;
-        seq = static_cast<std::int64_t>(std::strtoll(begin, &end, 10));
-    }
-}
-
-std::string withOriginPayload(const std::string& payload, std::uint64_t atMs, std::int64_t seq)
-{
-    if (atMs == 0 || seq == 0)
-        return payload;
-    if (payload == "{}" || payload.empty())
-        return "{\"originAtMs\":" + std::to_string(atMs) +
-               ",\"originSeq\":" + std::to_string(seq) + "}";
-    if (payload.size() >= 2 && payload.front() == '{' && payload.back() == '}')
-        return payload.substr(0, payload.size() - 1) +
-               ",\"originAtMs\":" + std::to_string(atMs) +
-               ",\"originSeq\":" + std::to_string(seq) + "}";
-    return payload;
-}
-
 // The arguments member of one committed tool invocation.
 // The actual parsed argument object is preserved exactly as it was assembled.
 // An argument set that was never parsed into a coherent object is reported as
@@ -593,8 +557,8 @@ Submitted<AppendRecordOutcome> SessionStore::appendRecord(const std::string& ses
 
             if (!connection.prepare(
                     "INSERT OR IGNORE INTO session_records (id, session_id, seq, kind, role,"
-                    "request_id, parent_id, content, payload, recorded_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "request_id, parent_id, content, payload, recorded_at, origin_at_ms,"
+                    "origin_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     insert, error))
             {
                 failOperation(result, error.describe());
@@ -612,6 +576,12 @@ Submitted<AppendRecordOutcome> SessionStore::appendRecord(const std::string& ses
             insert.bindText(8, content);
             insert.bindText(9, payload);
             insert.bindText(10, currentTimestamp());
+
+            // The originating timestamp is captured when this information is
+            // created. Absence stays absence: it is never invented from the
+            // database commitment time.
+            insert.bindInteger(11, static_cast<std::int64_t>(currentMillis()));
+            insert.bindInteger(12, 0);
 
             if (!insert.run(error))
             {
@@ -693,14 +663,15 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
             // transaction, with stable producer-assigned identities.
             auto commitOne = [&](const std::string& recordSuffix, const std::string& kind,
                                  const std::string& role, const std::string& content,
-                                 const std::string& payload) -> bool
+                                 const std::string& payload,
+                                 std::uint64_t originAtMs, std::int64_t originSeq) -> bool
             {
                 sqlite::Statement insert;
 
                 if (!connection.prepare(
                         "INSERT OR IGNORE INTO session_records (id, session_id, seq, kind, role,"
-                        "request_id, parent_id, content, payload, recorded_at)"
-                        " VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?)",
+                        "request_id, parent_id, content, payload, recorded_at, origin_at_ms,"
+                        "origin_seq) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)",
                         insert, error))
                 {
                     outcome->message = error.describe();
@@ -716,6 +687,8 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
                 insert.bindText(7, content);
                 insert.bindText(8, payload);
                 insert.bindText(9, stamp);
+                insert.bindInteger(10, static_cast<std::int64_t>(originAtMs));
+                insert.bindInteger(11, originSeq);
 
                 if (!insert.run(error))
                 {
@@ -801,10 +774,13 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
                     else if (timeline.kind == recordThinking)
                         timelinePayload = "{}";
 
-                    timelinePayload = withOriginPayload(timelinePayload, timeline.origin.atMs, timeline.origin.seq);
                     const std::string suffix = timeline.id.rfind(requestId, 0) == 0
                         ? timeline.id.substr(requestId.size()) : ":" + timeline.id;
-                    if (!commitOne(suffix, timeline.kind, timeline.role, timeline.content, timelinePayload))
+                    // The originating timestamp captured in NOW is preserved when
+                    // this information becomes WAS; the database commitment time
+                    // does not replace it.
+                    if (!commitOne(suffix, timeline.kind, timeline.role, timeline.content,
+                                   timelinePayload, timeline.origin.atMs, timeline.origin.seq))
                     {
                         failOperation(result, outcome->message);
                         return;
@@ -833,7 +809,7 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
 
                 if (!thinkingCaptured && !completion.thinking.empty())
                 {
-                    if (!commitOne(":thinking", recordThinking, "assistant", completion.thinking, "{}"))
+                    if (!commitOne(":thinking", recordThinking, "assistant", completion.thinking, "{}", 0, 0))
                     {
                         failOperation(result, outcome->message);
                         return;
@@ -848,7 +824,7 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
                     if (!commitOne(":tool:" + std::to_string(completion.toolCalls[position].index),
                                    recordToolInvocation, "assistant",
                                    completion.toolCalls[position].functionName,
-                                   toolCallPayload(completion.toolCalls[position])))
+                                   toolCallPayload(completion.toolCalls[position]), 0, 0))
                     {
                         failOperation(result, outcome->message);
                         return;
@@ -858,7 +834,7 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
                 if (!responseCaptured)
                 {
                     if (!commitOne(":response", recordAssistantResponse, "assistant",
-                                   completion.text, responsePayload))
+                                   completion.text, responsePayload, 0, 0))
                     {
                         failOperation(result, outcome->message);
                         return;
@@ -869,21 +845,24 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
             {
                 // Original sequence fallback for records whose origin was never captured.
                 if (!completion.thinking.empty() &&
-                    !commitOne(":thinking", recordThinking, "assistant", completion.thinking, "{}"))
+                    !commitOne(":thinking", recordThinking, "assistant", completion.thinking, "{}", 0, 0))
                     return;
 
                 for (const ToolCallCommit& call : completion.toolCalls)
                 {
                     if (!commitOne(":tool:" + std::to_string(call.index), recordToolInvocation,
-                                   "assistant", call.functionName, toolCallPayload(call)))
+                                   "assistant", call.functionName, toolCallPayload(call), 0, 0))
                         return;
                 }
 
-                if (!commitOne(":response", recordAssistantResponse, "assistant", completion.text, responsePayload))
+                if (!commitOne(":response", recordAssistantResponse, "assistant", completion.text, responsePayload, 0, 0))
                     return;
             }
 
-            if (!commitOne(":event", recordEvent, "", "", eventPayload))
+            // The outcome event is information created when the request resolves,
+            // so its originating timestamp is captured here.
+            if (!commitOne(":event", recordEvent, "", "", eventPayload,
+                           static_cast<std::uint64_t>(currentMillis()), 0))
             {
                 failOperation(result, outcome->message);
                 return;
@@ -934,13 +913,21 @@ Submitted<HistoryOutcome> SessionStore::fetchHistory(const std::string& sessionI
 
             std::string sql =
                 "SELECT id, session_id, seq, kind, role, request_id, parent_id,"
-                "content, payload, recorded_at FROM session_records"
+                "content, payload, recorded_at, origin_at_ms, origin_seq FROM session_records"
                 " WHERE session_id = ? AND seq > ?";
 
             if (!kindFilter.empty())
                 sql += " AND kind = ?";
 
-            sql += " ORDER BY seq ASC";
+            // Chronology is actual generation order, not insertion order. A record
+            // whose originating timestamp was captured is ordered by it; a record
+            // whose origin was never captured is ordered by its own recorded
+            // timestamp, converted through SQLite's date/time facilities for
+            // ordering purposes only. Its origin metadata stays absent and is
+            // never fabricated. The record sequence breaks coincident ties.
+            sql += " ORDER BY CASE WHEN origin_at_ms > 0 THEN origin_at_ms"
+                   " ELSE CAST(strftime('%s', recorded_at) AS INTEGER) * 1000 END ASC,"
+                   " seq ASC";
 
             if (limit > 0)
                 sql += " LIMIT ?";
@@ -977,29 +964,14 @@ Submitted<HistoryOutcome> SessionStore::fetchHistory(const std::string& sessionI
                 record.requestId = statement.columnText(5);
                 record.parentId = statement.columnText(6);
                 record.content = statement.columnText(7);
-
                 record.payload = statement.columnText(8);
-                readOriginPayload(record.payload, record.originAtMs, record.originSeq);
                 record.recordedAt = statement.columnText(9);
+                record.originAtMs = static_cast<std::uint64_t>(statement.columnInteger(10));
+                record.originSeq = statement.columnInteger(11);
 
                 outcome->records.push_back(std::move(record));
             }
 
-            std::sort(outcome->records.begin(), outcome->records.end(),
-                      [](const SessionRecord& left, const SessionRecord& right)
-                      {
-                          const bool leftCaptured = left.originAtMs != 0 && left.originSeq != 0;
-                          const bool rightCaptured = right.originAtMs != 0 && right.originSeq != 0;
-                          if (leftCaptured && rightCaptured)
-                          {
-                              if (left.originAtMs != right.originAtMs)
-                                  return left.originAtMs < right.originAtMs;
-                              return left.originSeq < right.originSeq;
-                          }
-                          if (leftCaptured != rightCaptured)
-                              return leftCaptured;
-                          return left.seq < right.seq;
-                      });
             outcome->succeeded = true;
             result.succeeded = true;
         },

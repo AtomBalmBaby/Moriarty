@@ -527,7 +527,8 @@ set(SESSION_CHECKS
     session-restart-recovery
     session-independent-progression
     session-graceful-shutdown
-    session-capability-invoke)
+    session-capability-invoke
+    session-historical-chronology)
 
 foreach(check IN LISTS SESSION_CHECKS)
     add_test(NAME ${check} COMMAND engine_session_test ${check})
