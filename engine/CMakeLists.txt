@@ -493,6 +493,7 @@ set(INFERENCE_CHECKS
     inference-provider-absence
     inference-no-global-state
     inference-frame-reader-retention
+    inference-final-sse-record-and-drainage
     inference-session-integration)
 
 foreach(check IN LISTS INFERENCE_CHECKS)
@@ -556,6 +557,11 @@ set(AGENT_LOOP_CHECKS
     agent-loop-graceful-shutdown
     agent-loop-multiple-sessions
     agent-loop-restart-recovery
+    agent-loop-incomplete-tool-call
+    agent-loop-failed-request
+    agent-loop-request-identity-uniqueness
+    agent-loop-existing-session-instruction
+    agent-loop-recovery-cycle
 )
 
 foreach(check IN LISTS AGENT_LOOP_CHECKS)

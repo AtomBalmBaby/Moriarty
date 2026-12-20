@@ -652,6 +652,58 @@ struct AgentFixture
         return countRecords(sessionId, kind) >= expected;
     }
 
+    // Commit one durable record directly through the existing persistence
+    // boundary, exactly as an interrupted prior process would leave it.
+    bool commitRecord(const std::string& sessionId, const std::string& recordId,
+                      const std::string& kind, const std::string& role,
+                      const std::string& requestId, const std::string& parentId,
+                      const std::string& content, const std::string& payload)
+    {
+        const std::string owner = "test-commit-" + std::to_string(++observationCounter_);
+        auto appended = store->appendRecord(sessionId, recordId, kind, role, requestId,
+                                            parentId, content, payload, owner);
+
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(10000);
+        CompletedOperation record;
+
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            if (scope->takeCompletedFor(owner, record) && record.id == appended.handle)
+                break;
+
+            std::this_thread::yield();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
+        return record.status == OperationStatus::Succeeded;
+    }
+
+    // The committed records of one kind, read through the existing persistence
+    // boundary with an owner-addressed observation.
+    std::vector<session::SessionRecord> recordsOf(const std::string& sessionId,
+                                                  const std::string& kind)
+    {
+        const std::string owner = "test-records-" + std::to_string(++observationCounter_);
+        auto submitted = store->fetchHistory(sessionId, 0, kind, 1024, owner);
+
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(10000);
+        CompletedOperation record;
+
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            if (scope->takeCompletedFor(owner, record) && record.id == submitted.handle)
+                break;
+
+            std::this_thread::yield();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
+        if (record.status != OperationStatus::Succeeded || submitted.outcome == nullptr)
+            return {};
+
+        return submitted.outcome->records;
+    }
+
     std::vector<std::string> toolResultPayloads(const std::string& sessionId)
     {
         // Owner-addressed observation: this helper must never consume a
@@ -863,6 +915,134 @@ bool hasUserMessage(const std::vector<Value>& messages, const std::string& conte
     }
 
     return false;
+}
+
+// The trailing sequence of an arranged request identity, for asserting that a
+// recreated loop's identities continue from the committed position.
+std::int64_t identitySequence(const std::string& requestId, const std::string& prefix)
+{
+    if (requestId.rfind(prefix, 0) != 0)
+        return -1;
+
+    const std::string digits = requestId.substr(prefix.size());
+
+    std::int64_t value = 0;
+    for (char character : digits)
+    {
+        if (character < '0' || character > '9')
+            return -1;
+        value = value * 10 + (character - '0');
+    }
+
+    return value;
+}
+
+// Build one scripted model response requesting a single tool call through the
+// engine's value serializer, so the argument text is carried as the JSON string
+// the provider decodes and no hand-escaped quotation can corrupt the fixture.
+ResponseScript toolCallFixtureScript(const std::string& callId, const std::string& functionName,
+                                     const std::string& argumentsText)
+{
+    Value function = Value::object();
+    function.setMember("name", Value::text(functionName));
+    function.setMember("arguments", Value::text(argumentsText));
+
+    Value call = Value::object();
+    call.setMember("index", Value::integer(0));
+    call.setMember("id", Value::text(callId));
+    call.setMember("function", std::move(function));
+
+    Value delta = Value::object();
+    delta.setMember("tool_calls", Value::array(std::vector<Value>{ std::move(call) }));
+
+    Value choice = Value::object();
+    choice.setMember("delta", std::move(delta));
+
+    Value root = Value::object();
+    root.setMember("choices", Value::array(std::vector<Value>{ std::move(choice) }));
+
+    ResponseScript script;
+    script.chunks.push_back(sseRecord(root.serialize()));
+    script.chunks.push_back(sseRecord("{\"choices\":[{\"finish_reason\":\"tool_calls\"}]}"));
+    script.chunks.push_back(sseRecord("[DONE]"));
+
+    return script;
+}
+
+// Build one committed tool-invocation payload through the engine's own value
+// representation and serializer — never hand-escaped text — and validate the
+// serialized fixture by parsing it back before it is submitted to the session
+// database. A malformed fixture fails explicitly here, at fixture
+// construction, and never masquerades as an agent-loop recovery failure.
+std::string invocationFixturePayload(const std::string& callId, const std::string& functionName,
+                                     const std::string& operation, const std::string& path,
+                                     const std::string& content, std::string& message)
+{
+    message.clear();
+
+    Value arguments = Value::object();
+    arguments.setMember("path", Value::text(path));
+    arguments.setMember("content", Value::text(content));
+
+    Value payload = Value::object();
+    payload.setMember("index", Value::integer(0));
+    payload.setMember("callId", Value::text(callId));
+    payload.setMember("functionName", Value::text(functionName));
+    payload.setMember("operation", Value::text(operation));
+    payload.setMember("operationResolved", Value::boolean(true));
+    payload.setMember("receiver", Value::text(""));
+    payload.setMember("arguments", std::move(arguments));
+    payload.setMember("argumentsParsed", Value::boolean(true));
+    payload.setMember("complete", Value::boolean(true));
+    payload.setMember("problem", Value::text(""));
+
+    const std::string text = payload.serialize();
+
+    // The serialized fixture must parse back into the same coherent object the
+    // agentic loop will read: a complete invocation carrying its identity,
+    // operation and arguments.
+    json::Document document;
+
+    if (!json::Document::parse(text, document, message))
+    {
+        message = "the tool invocation fixture did not serialize into valid JSON: " + message;
+        return std::string();
+    }
+
+    if (document.root().type() != json::Type::Object)
+    {
+        message = "the tool invocation fixture is not a JSON object";
+        return std::string();
+    }
+
+    std::string operationValue;
+    const json::Node* operationNode = document.root().member("operation");
+
+    if (operationNode == nullptr || !operationNode->asString(operationValue, message) ||
+        operationValue.empty())
+    {
+        message = "the tool invocation fixture carries no operation";
+        return std::string();
+    }
+
+    bool complete = false;
+    const json::Node* completeNode = document.root().member("complete");
+
+    if (completeNode == nullptr || !completeNode->asBoolean(complete, message) || !complete)
+    {
+        message = "the tool invocation fixture does not carry a complete invocation";
+        return std::string();
+    }
+
+    const json::Node* argumentsNode = document.root().member("arguments");
+
+    if (argumentsNode == nullptr || !argumentsNode->isObject())
+    {
+        message = "the tool invocation fixture carries no argument object";
+        return std::string();
+    }
+
+    return text;
 }
 
 }
@@ -1281,9 +1461,6 @@ void checkPendingDispositions()
 
     require(resultCommitted, "the committed write result became available while paused");
 
-    // The invocation record identity derives from the arranged request identity.
-    const std::string invocationId = "infer-" + sessionId + "-1:tool:0";
-
     // Drive until the loop has observed the committed result while delivery
     // is gated.
     const bool resultObserved = fixture.drive(
@@ -1294,8 +1471,14 @@ void checkPendingDispositions()
 
     require(resultObserved, "the committed result became a pending delivery");
 
+    // The invocation record identity derives from the arranged request identity,
+    // which continues from the session's committed record position. The identity
+    // is taken from the engine's own authoritative report, never guessed.
+    const std::string invocationId = loop->status().pendingResultIds.front();
     require(loop->withholdPendingResult(invocationId),
             "the pending result was withheld before any delivery");
+    require(!loop->withholdPendingResult("infer-" + sessionId + "-0:tool:0"),
+            "a disposition for an identity the engine does not know is refused");
     require(loop->status().pendingResultCount == 1,
             "the withheld result is reported as awaiting the operator's decision");
 
@@ -1614,34 +1797,24 @@ void checkRestartRecovery()
 
     // Commit a complete tool invocation record with no corresponding result,
     // exactly as an interrupted prior process would leave it.
-    const std::string payload =
-        "{\"index\":0,\"callId\":\"call-recover\",\"functionName\":\"filesystem_write\","
-        "\"operation\":\"filesystem.write\",\"operationResolved\":true,\"receiver\":\"\","
-        "\"arguments\":{\"path\":\"" + root + "/recovered.txt\",\"content\":\"prior\"},"
-        "\"argumentsParsed\":true,\"complete\":true,\"problem\":\"\"}";
+    std::string fixtureMessage;
+    const std::string payload = invocationFixturePayload(
+        "call-recover", "filesystem_write", "filesystem.write",
+        root + "/recovered.txt", "prior", fixtureMessage);
 
-    const std::string owner = "test-recovery-" + std::to_string(++fixture.observationCounter_);
+    if (payload.empty())
+        std::cout << "  fixture construction failed: " << fixtureMessage << '\n';
 
-    auto appended = fixture.store->appendRecord(sessionId, invocationId, recordToolInvocation,
-                                               "assistant", sessionId, "", "filesystem_write", payload, owner);
+    require(!payload.empty(), "the outstanding invocation fixture was constructed and validated");
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(10000);
-    CompletedOperation record;
-
-    while (std::chrono::steady_clock::now() < deadline)
-    {
-        if (fixture.scope->takeCompletedFor(owner, record) && record.id == appended.handle)
-            break;
-
-        std::this_thread::yield();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-
-    require(record.status == OperationStatus::Succeeded, "the outstanding invocation was committed");
+    require(fixture.commitRecord(sessionId, invocationId, recordToolInvocation, "assistant",
+                                 sessionId, "", "filesystem_write", payload),
+            "the outstanding invocation was committed");
 
     // Phase two: a fresh loop over the same durable session. Runtime variables
     // are reset; recovery must be based on authoritative committed information.
-    server.pushScript(finalTextScript("Recovered without replay."));
+    server.pushScript(finalTextScript("Recovered and executed."));
+    server.pushScript(finalTextScript("Continued after recovery."));
 
     fixture.makeConnection(sessionId);
 
@@ -1666,22 +1839,536 @@ void checkRestartRecovery()
         [&]
         {
             return server.connectionsHandled() >= 1 &&
+                   fixture.deliveredCount(sessionId) >= 1 &&
                    static_cast<StateValue>(loop->currentState()) == loop::WAIT;
         }, 60000);
 
     require(reachedWaiting, "the fresh loop examined committed information and returned to waiting");
 
-    // The previously committed side-effecting invocation is NOT replayed: no new
-    // filesystem write occurs and no duplicate invocation is dispatched.
-    require(!std::filesystem::exists(root + "/recovered.txt"),
-            "the prior side-effecting operation was not replayed after restart");
+    // Approved recovery semantics: an outstanding invocation lacking a committed
+    // result is recovered and executed exactly once. Its side effect occurs once,
+    // its result is committed once, and its record is never duplicated.
+    require(std::filesystem::exists(root + "/recovered.txt"),
+            "the outstanding invocation was recovered and executed exactly once");
+    require(fixture.readFileText(root + "/recovered.txt") == "prior",
+            "the recovered execution carries its committed arguments exactly");
 
     require(fixture.countRecords(sessionId, recordToolInvocation) == 1,
-            "the outstanding invocation was not duplicated by replay");
+            "the outstanding invocation was not duplicated by recovery");
+    require(fixture.waitForRecordCount(sessionId, recordToolResult, 1, 10000),
+            "the recovered execution committed its result");
+    require(fixture.countRecords(sessionId, recordToolResult) == 1,
+            "the recovered result was committed exactly once");
+
+    // Unique request identity across recreation: the fresh loop's arranged
+    // identities continue from the session's committed record position and never
+    // reuse an identity the committed history already carries. The recovery
+    // delivery and the direction may settle as one request or two depending on
+    // when the direction becomes visible; either way every identity continues
+    // from the committed position and stays unique.
+    require(fixture.waitForRecordCount(sessionId, recordEvent, 1, 10000),
+            "the fresh settlements committed their outcome events");
+
+    const std::vector<session::SessionRecord> events = fixture.recordsOf(sessionId, recordEvent);
+
+    const std::string prefix = "infer-" + sessionId + "-";
+
+    for (const session::SessionRecord& event : events)
+        require(event.requestId.rfind(prefix, 0) == 0 &&
+                identitySequence(event.requestId, prefix) > 1,
+                "each arranged request identity continues from the committed position");
 
     shutDown(fixture);
     cleanup(root);
 }
+
+// A model-generated invocation whose argument text never completes into valid
+// JSON. It must be preserved in WAS as incomplete with its available
+// arguments, identity and problem, and must never be executed.
+void checkIncompleteToolCall()
+{
+    std::cout << "agent-loop-incomplete-tool-call\n";
+
+    const std::string root = scratchRoot("incomplete-tool");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    ResponseScript script;
+
+    script.chunks.push_back(sseRecord(
+        "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-trunc\","
+        "\"function\":{\"name\":\"filesystem_write\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}"));
+    script.chunks.push_back(sseRecord("{\"choices\":[{\"finish_reason\":\"length\"}]}"));
+    script.chunks.push_back(sseRecord("[DONE]"));
+
+    server.pushScript(std::move(script));
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "mission-11-3-incomplete";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    fixture.makeConnection(sessionId);
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
+
+    require(fixture.drive([&]
+    {
+        return loop->initialScanComplete();
+    }, 10000), "the loop completed its initial authoritative scan");
+
+    require(loop->submitUserMessage("Write the file.", "fixture-intent", "fixture-model"),
+            "the operator direction was submitted");
+
+    const bool settled = fixture.drive(
+        [&]
+        {
+            return fixture.countRecords(sessionId, recordToolInvocation) >= 1 &&
+                   fixture.countRecords(sessionId, recordEvent) >= 1 &&
+                   static_cast<StateValue>(loop->currentState()) == loop::WAIT;
+        }, 60000);
+
+    require(settled, "the incomplete invocation settled without execution");
+
+    require(fixture.countRecords(sessionId, recordToolInvocation) == 1,
+            "the incomplete invocation was committed exactly once");
+
+    const std::vector<session::SessionRecord> invocations =
+        fixture.recordsOf(sessionId, recordToolInvocation);
+
+    if (!invocations.empty())
+    {
+        const std::string& payload = invocations.front().payload;
+
+        require(payload.find("\"complete\":false") != std::string::npos,
+                "the incomplete invocation is recorded as incomplete, never executable");
+        require(payload.find("not complete or well-formed JSON") != std::string::npos,
+                "the failure reason is committed with the call");
+        require(payload.find("\"callId\":\"call-trunc\"") != std::string::npos &&
+                payload.find("\"functionName\":\"filesystem_write\"") != std::string::npos,
+                "the call identity is preserved in the record");
+        require(payload.find("availableArguments") != std::string::npos &&
+                payload.find("{\\\"path\\\":") != std::string::npos,
+                "the available argument text is preserved in the record");
+    }
+
+    require(fixture.countRecords(sessionId, recordToolResult) == 0,
+            "an incomplete invocation is never executed: no result exists");
+
+    require(fixture.countRecords(sessionId, recordEvent) == 1,
+            "the request settled exactly once");
+
+    require(fixture.submittedCount(sessionId) == 1 && fixture.deliveredCount(sessionId) == 1,
+            "the request was queued and delivered exactly once");
+
+    require(loop->status().state == loop::WAIT,
+            "the loop settled and returned to waiting; the session remains recoverable");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
+// A request whose stream ends without a terminal event or finish reason.
+// It settles as a truthful failure, leaves no impossible delivery obligation,
+// and the session remains recoverable.
+void checkFailedRequest()
+{
+    std::cout << "agent-loop-failed-request\n";
+
+    const std::string root = scratchRoot("failed-request");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    // An empty response: the stream ends with nothing received.
+    server.pushScript(ResponseScript{});
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "mission-11-3-failed";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    fixture.makeConnection(sessionId);
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
+
+    require(fixture.drive([&]
+    {
+        return loop->initialScanComplete();
+    }, 10000), "the loop completed its initial authoritative scan");
+
+    require(loop->submitUserMessage("Produce a response.", "fixture-intent", "fixture-model"),
+            "the operator direction was submitted");
+
+    const bool settled = fixture.drive(
+        [&]
+        {
+            return fixture.countRecords(sessionId, recordEvent) >= 1 &&
+                   server.connectionsHandled() >= 1 &&
+                   static_cast<StateValue>(loop->currentState()) == loop::WAIT;
+        }, 60000);
+
+    require(settled, "the failed request settled and the loop returned to waiting");
+
+    const std::vector<session::SessionRecord> events = fixture.recordsOf(sessionId, recordEvent);
+
+    require(events.size() == 1, "the failed request settled exactly once");
+
+    if (!events.empty())
+        require(events.front().payload.find("\"succeeded\":false") != std::string::npos,
+                "the failure is committed truthfully, never invented as success");
+
+    require(fixture.countRecords(sessionId, recordToolInvocation) == 0,
+            "no tool invocation was committed for the failed request");
+
+    require(fixture.submittedCount(sessionId) == 1 && fixture.deliveredCount(sessionId) == 1,
+            "the failed request was queued and delivered exactly once, never duplicated");
+
+    // The session remains recoverable: a subsequent direction progresses
+    // autonomously to completion without further intervention.
+    server.pushScript(finalTextScript("Recovered after failure."));
+
+    require(loop->submitUserMessage("Continue after the failure.", "fixture-intent", "fixture-model"),
+            "a new direction was submitted to the recovered session");
+
+    const bool recovered = fixture.drive(
+        [&]
+        {
+            return server.connectionsHandled() >= 2 &&
+                   fixture.deliveredCount(sessionId) >= 2 &&
+                   static_cast<StateValue>(loop->currentState()) == loop::WAIT;
+        }, 60000);
+
+    require(recovered, "normal autonomous progression continued after the failure");
+
+    require(fixture.waitForRecordCount(sessionId, recordAssistantResponse, 2, 10000),
+            "the recovery settlement committed its records");
+    bool recoveryResponse = false;
+
+    for (const session::SessionRecord& record : fixture.recordsOf(sessionId, recordAssistantResponse))
+        if (record.content == "Recovered after failure.")
+            recoveryResponse = true;
+
+    require(recoveryResponse, "the recovery produced its assistant response");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
+// Request identities stay unique across recreation, including interrupted
+// sessions: a fresh loop never reuses an identity the committed history
+// already carries.
+void checkRequestIdentityUniqueness()
+{
+    std::cout << "agent-loop-request-identity-uniqueness\n";
+
+    const std::string root = scratchRoot("identity-uniqueness");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "mission-11-3-identity";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    // An interrupted prior process left committed records carrying its own
+    // request identity.
+    require(fixture.commitRecord(sessionId, "infer-" + sessionId + "-1:response",
+                                 recordAssistantResponse, "assistant",
+                                 "infer-" + sessionId + "-1", "", "prior response", "{}"),
+            "the interrupted session's assistant response was committed");
+    require(fixture.commitRecord(sessionId, "infer-" + sessionId + "-1:event",
+                                 recordEvent, "", "infer-" + sessionId + "-1", "", "",
+                                 "{\"succeeded\":true,\"finishReason\":\"stop\"}"),
+            "the interrupted session's outcome event was committed");
+
+    server.pushScript(finalTextScript("Unique identity after recreation."));
+
+    fixture.makeConnection(sessionId);
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
+
+    require(fixture.drive([&]
+    {
+        return loop->initialScanComplete();
+    }, 10000), "the fresh loop completed its initial authoritative scan");
+
+    require(loop->submitUserMessage("Continue uniquely.", "fixture-intent", "fixture-model"),
+            "a new direction was submitted to the recreated session");
+
+    const bool reachedWaiting = fixture.drive(
+        [&]
+        {
+            return server.connectionsHandled() >= 1 &&
+                   fixture.deliveredCount(sessionId) >= 1 &&
+                   static_cast<StateValue>(loop->currentState()) == loop::WAIT;
+        }, 60000);
+
+    require(reachedWaiting, "the recreated loop progressed autonomously to waiting");
+
+    require(fixture.waitForRecordCount(sessionId, recordEvent, 2, 10000),
+            "the interrupted and the recreated settlements each committed");
+    const std::vector<session::SessionRecord> events = fixture.recordsOf(sessionId, recordEvent);
+
+    require(events.size() == 2, "the interrupted and the recreated settlements each committed once");
+
+    const std::string prefix = "infer-" + sessionId + "-";
+
+    bool interruptedFound = false;
+    bool recreatedFound = false;
+
+    for (const session::SessionRecord& event : events)
+    {
+        if (event.requestId == "infer-" + sessionId + "-1")
+            interruptedFound = true;
+        else if (identitySequence(event.requestId, prefix) > 1)
+            recreatedFound = true;
+    }
+
+    require(interruptedFound && recreatedFound,
+            "the interrupted identity and the recreated identity are distinct and both committed");
+
+    require(fixture.submittedCount(sessionId) == 1,
+            "the recreated request was queued exactly once; its identity was never reused");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
+// A new instruction submitted to an existing session initiates normal
+// autonomous progression without repeated operator intervention.
+void checkExistingSessionInstruction()
+{
+    std::cout << "agent-loop-existing-session-instruction\n";
+
+    const std::string root = scratchRoot("existing-session");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    server.pushScript(finalTextScript("First cycle complete."));
+    server.pushScript(finalTextScript("Second cycle complete."));
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "mission-11-3-existing";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    fixture.makeConnection(sessionId);
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
+
+    require(fixture.drive([&]
+    {
+        return loop->initialScanComplete();
+    }, 10000), "the loop completed its initial authoritative scan");
+
+    require(loop->submitUserMessage("First instruction.", "fixture-intent", "fixture-model"),
+            "the first direction was submitted");
+
+    const bool firstDone = fixture.drive(
+        [&]
+        {
+            return server.connectionsHandled() >= 1 &&
+                   fixture.deliveredCount(sessionId) >= 1 &&
+                   static_cast<StateValue>(loop->currentState()) == loop::WAIT;
+        }, 60000);
+
+    require(firstDone, "the first instruction progressed autonomously to waiting");
+
+    require(loop->submitUserMessage("Second instruction.", "fixture-intent", "fixture-model"),
+            "the second direction was submitted to the existing session");
+
+    const bool secondDone = fixture.drive(
+        [&]
+        {
+            return server.connectionsHandled() >= 2 &&
+                   fixture.deliveredCount(sessionId) >= 2 &&
+                   static_cast<StateValue>(loop->currentState()) == loop::WAIT;
+        }, 60000);
+
+    require(secondDone, "the new instruction progressed autonomously without further intervention");
+
+    require(fixture.submittedCount(sessionId) == 2 && fixture.deliveredCount(sessionId) == 2,
+            "each instruction was queued and delivered exactly once");
+
+    require(fixture.waitForRecordCount(sessionId, recordEvent, 2, 10000),
+            "each instruction settlement committed its records");
+    const std::vector<session::SessionRecord> events = fixture.recordsOf(sessionId, recordEvent);
+
+    require(events.size() == 2, "each instruction settled exactly once");
+
+    const std::string prefix = "infer-" + sessionId + "-";
+
+    if (events.size() == 2)
+        require(events.front().requestId != events.back().requestId &&
+                identitySequence(events.front().requestId, prefix) > 0 &&
+                identitySequence(events.back().requestId, prefix) > 0,
+                "the successive request identities are unique");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
+// A complete autonomous multi-step tool cycle following recovery: the
+// outstanding invocation is recovered and executed exactly once, and the
+// cycle continues through the model-generated read and the final response
+// without operator intervention.
+void checkRecoveryCycle()
+{
+    std::cout << "agent-loop-recovery-cycle\n";
+
+    const std::string root = scratchRoot("recovery-cycle");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "mission-11-3-recovery-cycle";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    // Phase one: an interrupted prior process left a complete tool invocation
+    // with no committed result.
+    const std::string invocationId = sessionId + ":tool:0";
+    std::string fixtureMessage;
+    const std::string payload = invocationFixturePayload(
+        "call-recover", "filesystem_write", "filesystem.write",
+        root + "/recovered-cycle.txt", "prior", fixtureMessage);
+
+    if (payload.empty())
+        std::cout << "  fixture construction failed: " << fixtureMessage << '\n';
+
+    require(!payload.empty(), "the outstanding invocation fixture was constructed and validated");
+
+    require(fixture.commitRecord(sessionId, invocationId, recordToolInvocation, "assistant",
+                                 sessionId, "", "filesystem_write", payload),
+            "the outstanding invocation was committed");
+
+    // Phase two: a fresh loop recovers the outstanding work autonomously and
+    // continues a complete multi-step tool cycle without operator intervention.
+    // The scripted read invocation is built through the engine's value
+    // serializer, so the argument text is carried as the JSON string the
+    // provider decodes; no hand-escaped quotation can corrupt the fixture.
+    Value readArguments = Value::object();
+    readArguments.setMember("path", Value::text(root + "/recovered-cycle.txt"));
+
+    server.pushScript(toolCallFixtureScript("call-read-1", "filesystem_read", readArguments.serialize()));
+    server.pushScript(finalTextScript("Recovered multi-step cycle complete."));
+
+    fixture.makeConnection(sessionId);
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
+
+    require(loop != nullptr, "a fresh agent loop was admitted over the durable session");
+
+    require(fixture.drive([&]
+    {
+        return loop->initialScanComplete();
+    }, 10000), "the fresh loop completed its initial authoritative scan");
+
+    const bool reachedWaiting = fixture.drive(
+        [&]
+        {
+            return server.connectionsHandled() >= 2 &&
+                   fixture.deliveredCount(sessionId) >= 2 &&
+                   static_cast<StateValue>(loop->currentState()) == loop::WAIT;
+        }, 60000);
+
+    require(reachedWaiting,
+            "the recovered session completed its multi-step tool cycle and returned to waiting");
+
+    require(std::filesystem::exists(root + "/recovered-cycle.txt"),
+            "the recovered invocation was executed and produced its real side effect");
+    require(fixture.readFileText(root + "/recovered-cycle.txt") == "prior",
+            "the recovered execution carries its committed arguments exactly");
+
+    require(fixture.countRecords(sessionId, recordToolInvocation) == 2,
+            "the recovered invocation and the model-generated read were each committed once");
+    require(fixture.countRecords(sessionId, recordToolResult) == 2,
+            "both tool results were committed exactly once");
+
+    require(fixture.waitForRecordCount(sessionId, recordAssistantResponse, 2, 10000),
+            "both resolved inference outcomes were committed");
+    require(fixture.countRecords(sessionId, recordAssistantResponse) == 2,
+            "both resolved inference outcomes were committed");
+
+    const std::vector<std::string> bodies = server.requestBodies();
+
+    if (bodies.size() == 2)
+    {
+        const std::vector<Value> second = requestMessages(bodies[1]);
+
+        require(hasAssistantToolCall(second, "call-read-1", "filesystem_read"),
+                "the post-recovery cycle carried the model-generated read invocation");
+        require(hasToolResult(second, "call-read-1"),
+                "the post-recovery cycle carried the read result with its call identity");
+    }
+
+    const std::vector<session::SessionRecord> events = fixture.recordsOf(sessionId, recordEvent);
+
+    require(events.size() == 2, "each request settled exactly once");
+
+    const std::string prefix = "infer-" + sessionId + "-";
+
+    for (const session::SessionRecord& event : events)
+        require(identitySequence(event.requestId, prefix) > 0,
+                "every arranged request identity continues from the committed position");
+
+    require(fixture.submittedCount(sessionId) == 2 && fixture.deliveredCount(sessionId) == 2,
+            "no inference request was queued or delivered twice");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
 
 int main(int argc, char** argv)
 {
@@ -1705,6 +2392,16 @@ int main(int argc, char** argv)
         checkMultipleSessions();
     else if (check == "agent-loop-restart-recovery")
         checkRestartRecovery();
+    else if (check == "agent-loop-incomplete-tool-call")
+        checkIncompleteToolCall();
+    else if (check == "agent-loop-failed-request")
+        checkFailedRequest();
+    else if (check == "agent-loop-request-identity-uniqueness")
+        checkRequestIdentityUniqueness();
+    else if (check == "agent-loop-existing-session-instruction")
+        checkExistingSessionInstruction();
+    else if (check == "agent-loop-recovery-cycle")
+        checkRecoveryCycle();
     else
     {
         std::cerr << "unknown check: " << check << '\n';

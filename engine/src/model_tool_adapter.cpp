@@ -237,6 +237,7 @@ CanonicalToolCall ModelToolAdapter::translateCall(std::int64_t index, const std:
     call.index = index;
     call.callId = callId;
     call.functionName = functionName;
+    call.rawArguments = accumulatedArguments;
 
     ResolvedOperation resolved;
     std::string message;

@@ -1066,6 +1066,98 @@ void checkMalformedToolCall()
     }
 }
 
+// The stream's final record is never terminated by a blank line and the
+// connection closes on it. Its finish reason must still be produced rather
+// than abandoned, and every buffered byte must be drained before the transfer's
+// completion is interpreted as the end of the inference.
+void checkFinalSseRecordAndDrainage()
+{
+    std::cout << "inference-final-sse-record-and-drainage\n";
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    // The stream's final record is never terminated by a blank line. Its
+    // payload is built through the engine's value serializer, so the record is
+    // valid JSON by construction and no hand-escaped bracket can corrupt it.
+    Value firstDelta = Value::object();
+    firstDelta.setMember("content", Value::text("Hello"));
+
+    Value firstChoice = Value::object();
+    firstChoice.setMember("delta", std::move(firstDelta));
+
+    Value firstRoot = Value::object();
+    firstRoot.setMember("choices", Value::array(std::vector<Value>{ std::move(firstChoice) }));
+
+    Value finalDelta = Value::object();
+    finalDelta.setMember("content", Value::text(" world"));
+
+    Value finalChoice = Value::object();
+    finalChoice.setMember("delta", std::move(finalDelta));
+    finalChoice.setMember("finish_reason", Value::text("stop"));
+
+    Value finalRoot = Value::object();
+    finalRoot.setMember("choices", Value::array(std::vector<Value>{ std::move(finalChoice) }));
+
+    server.setScript(ResponseScript{
+        200,
+        {
+            sseRecord(firstRoot.serialize()),
+            "data: " + finalRoot.serialize() + "\n"
+        },
+        3,
+        std::chrono::milliseconds(1)
+    });
+
+    FixtureEngine engine;
+
+    require(engine.assemble(server), "the fixture engine assembled");
+
+    RecordingEmitter emitter;
+
+    InvocationRequest request;
+    request.operation = "inference.chat";
+    request.arguments = Value::object();
+    request.arguments.setMember("prompt", Value::text("final record test"));
+    request.correlationId = "fixture:final-record";
+    request.emitter = &emitter;
+
+    ProtocolError error;
+
+    engine.capability->invoke(request, error);
+
+    require(driveUntil(engine.machines, [&emitter] { return emitter.settled("fixture:final-record"); }, 4000),
+            "the request settled");
+
+    const auto settled = emitter.settlements.find("fixture:final-record");
+
+    require(settled != emitter.settlements.end() && settled->second.succeeded,
+            "the request settled successfully");
+
+    if (settled != emitter.settlements.end())
+    {
+        const Value* text = settled->second.result.member("text");
+        std::string textValue;
+
+        require(text != nullptr && text->asString(textValue) && textValue == "Hello world",
+                "the complete receive buffer was drained: all content arrived");
+
+        const Value* finish = settled->second.result.member("finishReason");
+        std::string finishValue;
+
+        require(finish != nullptr && finish->asString(finishValue) && finishValue == "stop",
+                "the final unterminated record's finish reason is reported");
+    }
+
+    require(emitter.hasPhase(StreamPhase::End), "the stream completed terminally");
+    require(server.connectionsHandled() == 1, "exactly one fixture connection was served");
+}
+
 void checkProviderError()
 {
     std::cout << "inference-provider-error\n";
@@ -2236,6 +2328,8 @@ int main(int argc, char** argv)
         checkFrameReaderRetention();
     else if (check == "inference-session-integration")
         checkSessionIntegration();
+    else if (check == "inference-final-sse-record-and-drainage")
+        checkFinalSseRecordAndDrainage();
     else
     {
         std::cerr << "unknown check: " << check << '\n';

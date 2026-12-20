@@ -176,6 +176,15 @@ function initAgent(app)
             hint.textContent = "Agent status has not been observed yet.";
             statusContainer.appendChild(hint);
         }
+        else if (app.state.agentStatus.established === false)
+        {
+            // An unestablished loop is reported as absence, never presented as
+            // an active state the engine does not hold.
+            const hint = document.createElement("div");
+            hint.className = "hint";
+            hint.textContent = "No agent loop is established for this session.";
+            statusContainer.appendChild(hint);
+        }
         else
         {
             const status = app.state.agentStatus;

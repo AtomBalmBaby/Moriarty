@@ -732,7 +732,7 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
             // as absence, never replaced by an invented empty object.
             const auto toolCallPayload = [](const ToolCallCommit& call)
             {
-                return std::string("{\"index\":" + std::to_string(call.index) +
+                std::string payload = std::string("{\"index\":" + std::to_string(call.index) +
                     ",\"callId\":\"" + escapeJsonString(call.callId) + "\"" +
                     ",\"functionName\":\"" + escapeJsonString(call.functionName) + "\"" +
                     ",\"operation\":\"" + escapeJsonString(call.operation) + "\"" +
@@ -744,7 +744,18 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
                     // as incomplete with its problem and is never an executable
                     // invocation.
                     ",\"complete\":" + (call.complete ? "true" : "false") +
-                    ",\"problem\":\"" + escapeJsonString(call.problem) + "\"}");
+                    ",\"problem\":\"" + escapeJsonString(call.problem) + "\"");
+
+                // An argument set that never parsed into a coherent object keeps
+                // its available text exactly as it was accumulated, so the
+                // incomplete call is preserved with what was actually available.
+                if (!call.argumentsParsed && !call.availableArguments.empty())
+                    payload += ",\"availableArguments\":\"" +
+                               escapeJsonString(call.availableArguments) + "\"";
+
+                payload += "}";
+
+                return payload;
             };
 
             if (!completion.timeline.empty())

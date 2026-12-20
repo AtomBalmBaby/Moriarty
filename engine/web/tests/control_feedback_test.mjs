@@ -54,6 +54,7 @@ function createHarness()
 
     const reported = () => ({
         sessionId: "s-1",
+        established: true,
         state: "wait: examining the session database and NOW for actionable information",
         paused,
         stopped: false,
@@ -225,4 +226,17 @@ test("without a session no control is issued", async () =>
     assert.match(agentText(dom), /select a session first/);
     assert.equal(calls.length, 0, "no operation is issued without a session");
     assert.equal(pause.className, "");
+});
+
+test("an unestablished agent loop is reported as absence", () =>
+{
+    const { dom, app } = createHarness();
+
+    app.state.selectedSession = "s-1";
+    app.state.agentStatus = { sessionId: "s-1", established: false };
+    app.widgets.agent.refresh();
+
+    assert.match(agentText(dom), /No agent loop is established/);
+    assert.ok(!agentText(dom).includes("active"), "no active state is invented");
+    assert.equal(dom.byId("agent-body").querySelector(".badge"), null, "no state badge is rendered");
 });

@@ -440,8 +440,14 @@ void ProviderConnection::stream()
     {
         accumulated_.malformedChunkCount = session_->malformedChunkCount();
         accumulated_.error = failure(protocol::ProtocolFailure::Internal,
-                                     session_->errorDescription(),
-                                     session_->bytesReceived() > 0, true);
+                                    session_->errorDescription(),
+                                    session_->bytesReceived() > 0, true);
+
+        // Tool calls streamed before the failure are incomplete information:
+        // preserved with their available arguments, identity and the failure
+        // reason that settled the request, never dispatchable.
+        preserveStreamedCallsIncomplete(accumulated_.error.message);
+
         state = conn::SETTLE;
         return;
     }
@@ -450,11 +456,40 @@ void ProviderConnection::stream()
     {
         accumulated_.malformedChunkCount = session_->malformedChunkCount();
         accumulated_.error = failure(protocol::ProtocolFailure::Cancelled,
-                                     session_->errorDescription(),
-                                     session_->bytesReceived() > 0, false);
+                                    session_->errorDescription(),
+                                    session_->bytesReceived() > 0, false);
+
+        preserveStreamedCallsIncomplete(accumulated_.error.message);
+
         state = conn::SETTLE;
     }
 }
+
+void ProviderConnection::preserveStreamedCallsIncomplete(const std::string& failureReason)
+{
+    // The request did not complete, so every tool call streamed so far is an
+    // incomplete invocation: it is carried with its available argument text,
+    // its identity and the failure that settled the request. Nothing here
+    // dispatches it; the loop never executes an incomplete invocation.
+    if (session_ == nullptr)
+        return;
+
+    for (const inference::RawToolCall& raw : session_->rawToolCalls())
+    {
+        inference::CanonicalToolCall call =
+            adapter_.translateCall(raw.index, raw.callId, raw.functionName, raw.arguments);
+
+        // The invocation never completed as a settled inference. Its
+        // incompleteness is reported with the failure that settled the request.
+        call.complete = false;
+        call.problem = call.problem.empty()
+            ? failureReason
+            : call.problem + "; " + failureReason;
+
+        accumulated_.toolCalls.push_back(std::move(call));
+    }
+}
+
 
 void ProviderConnection::publishEvent(const inference::InferenceEvent& event)
 {
@@ -572,6 +607,7 @@ void ProviderConnection::settle()
             commit.receiver = call.receiver;
             commit.arguments = call.arguments.serialize();
             commit.argumentsParsed = call.argumentsParsed;
+        commit.availableArguments = call.rawArguments;
             commit.complete = call.complete;
             commit.problem = call.problem;
 

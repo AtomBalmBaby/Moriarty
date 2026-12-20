@@ -119,6 +119,11 @@ struct CanonicalToolCall
     // Whether the arguments were fully assembled and parsed as an object.
     bool argumentsParsed = false;
 
+    // The argument text as accumulated from the stream, preserved exactly as
+    // available regardless of whether it parsed into a coherent object. An
+    // incomplete call keeps its available arguments in its committed record.
+    std::string rawArguments;
+
     // Whether this call is a coherent, complete invocation. True only when the
     // call finished, its arguments parsed and its operation resolved.
     bool complete = false;

@@ -281,9 +281,14 @@ bool AgentLoop::withholdPendingResult(const std::string& invocationId)
 {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    // An already-delivered result cannot be retroactively withheld; the
-    // truthful record remains committed.
-    if (deliveredResults_.count(invocationId) != 0)
+    // A disposition applies only to an invocation this engine actually knows.
+    // An already-delivered result cannot be retroactively withheld, and an
+    // identity the engine does not know is refused rather than silently
+    // accommodated: an impossible delivery obligation is never created.
+    const bool known = knownResultInvocations_.count(invocationId) != 0 ||
+                       pendingDispositions_.count(invocationId) != 0;
+
+    if (!known || deliveredResults_.count(invocationId) != 0)
         return false;
 
     pendingDispositions_[invocationId] = PendingDisposition::Withhold;
@@ -298,6 +303,15 @@ bool AgentLoop::withholdPendingResult(const std::string& invocationId)
 bool AgentLoop::deletePendingResult(const std::string& invocationId)
 {
     std::lock_guard<std::mutex> lock(mutex_);
+
+    // A disposition applies only to an invocation this engine actually knows;
+    // an unknown identity is refused rather than silently accommodated, so no
+    // impossible delivery obligation is created.
+    const bool known = knownResultInvocations_.count(invocationId) != 0 ||
+                       pendingDispositions_.count(invocationId) != 0;
+
+    if (!known)
+        return false;
 
     // The delivery obligation is removed; the truthful historical record
     // remains committed and is never erased.

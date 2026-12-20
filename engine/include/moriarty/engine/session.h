@@ -235,6 +235,9 @@ struct ToolCallCommit
     std::string receiver;
     std::string arguments;
     bool argumentsParsed = false;
+    // The available argument text, preserved exactly as accumulated when the
+    // argument set never parsed into a coherent object.
+    std::string availableArguments;
     bool complete = false;
     std::string problem;
 };

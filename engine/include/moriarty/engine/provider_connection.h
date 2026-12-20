@@ -177,6 +177,10 @@ private:
     void persist();
     TimeoutBound elapsedBound() const;
     void publishEvent(const inference::InferenceEvent& event);
+    // Tool calls streamed before a failure or abort are preserved as
+    // incomplete information with their available arguments, identity and
+    // the failure that settled the request.
+    void preserveStreamedCallsIncomplete(const std::string& failureReason);
 
     ProviderConnectionSettings settings_;
     std::string sessionId_;
