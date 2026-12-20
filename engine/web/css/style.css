@@ -126,6 +126,18 @@ body
     flex: 1 1 auto;
 }
 
+/* --- Panel controls --------------------------------------------------------- */
+/* Controls live above the scrolling panel body, so they stay visible and never
+   scroll away with the information they control. */
+
+.panel-controls
+{
+    flex: 0 0 auto;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--panel-border);
+    background: #1a1f26;
+}
+
 .resize-handle
 {
     position: absolute;

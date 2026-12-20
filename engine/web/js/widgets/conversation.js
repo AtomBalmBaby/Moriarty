@@ -23,6 +23,7 @@ const KIND_LABELS =
 function initConversation(app)
 {
     const body = document.getElementById("conversation-body");
+    const controls = document.getElementById("conversation-controls");
     let messageList = null;
     let hintElement = null;
     let errorElement = null;
@@ -148,6 +149,7 @@ function initConversation(app)
 
     function mount()
     {
+        controls.textContent = "";
         body.textContent = "";
         messageList = document.createElement("div");
         body.appendChild(messageList);
@@ -175,7 +177,7 @@ function initConversation(app)
         autoscroll.appendChild(checkbox);
         autoscroll.appendChild(document.createTextNode("automatic scrolling"));
         controlsElement.appendChild(autoscroll);
-        body.appendChild(controlsElement);
+        controls.appendChild(controlsElement);
 
         body.addEventListener("scroll", () =>
         {

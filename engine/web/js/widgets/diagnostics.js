@@ -6,6 +6,23 @@
 // instance identity, implementation, current state and state elapsed time —
 // the established record contract, unchanged. Nothing is invented here.
 //
+// Elapsed time rendered as HH:MM:SS.milliseconds. The engine publishes elapsed
+// milliseconds and that reported value is unchanged; only the display is
+// converted. The fraction is always three digits.
+function formatElapsed(milliseconds)
+{
+    const total = Math.max(0, Math.trunc(Number(milliseconds) || 0));
+
+    const hours = Math.floor(total / 3600000);
+    const minutes = Math.floor((total % 3600000) / 60000);
+    const seconds = Math.floor((total % 60000) / 1000);
+    const fraction = total % 1000;
+
+    const pair = (value) => String(value).padStart(2, "0");
+
+    return pair(hours) + ":" + pair(minutes) + ":" + pair(seconds) +
+        "." + String(fraction).padStart(3, "0");
+}
 
 function initDiagnostics(app)
 {
@@ -114,7 +131,7 @@ function initDiagnostics(app)
             row.appendChild(stateCell);
 
             const elapsedCell = document.createElement("td");
-            elapsedCell.textContent = instance.elapsedMs + " ms";
+            elapsedCell.textContent = formatElapsed(instance.elapsedMs);
             row.appendChild(elapsedCell);
 
             table.appendChild(row);
