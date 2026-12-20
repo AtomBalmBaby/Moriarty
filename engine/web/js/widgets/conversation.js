@@ -254,4 +254,3 @@ function initConversation(app)
 
     return { mount, refresh, loadHistory };
 }
-}
