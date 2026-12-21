@@ -84,6 +84,13 @@ export interface CapabilityDeclaration {
   /** Empty for a simple capability, so it need not implement resource semantics. */
   resources: ResourceDeclaration[]
   origin: string
+  /**
+   * Mission 11.8 capability precedence. True when this capability explicitly requires a
+   * project-bound participant implementation rather than a native engine-wide
+   * implementation. Registration and routing own the distinction; the model never
+   * selects it. Omitted on the wire when false, so an existing declaration is unchanged.
+   */
+  participantRequired?: boolean
 }
 
 export interface Message {
@@ -94,6 +101,13 @@ export interface Message {
 
   /** The originating participant. */
   participant?: string
+
+  /**
+   * The canonical workspace root this participant declares when it connects (Mission 11.8).
+   * Carried by hello and register. Absent when the participant declares no workspace;
+   * absence stays absence and is never inferred from anything else.
+   */
+  workspace?: string
 
   /** Dotted hierarchical operation address, e.g. "demo.echo" or "demo.session.read". */
   operation?: string
@@ -235,6 +249,7 @@ export const encodeMessage = (message: Message): { payload: string | null; failu
 
   if (message.id !== undefined) envelope.id = message.id
   if (message.participant !== undefined) envelope.participant = message.participant
+  if (message.workspace !== undefined) envelope.workspace = message.workspace
   if (message.operation !== undefined) envelope.operation = message.operation
   if (message.hasReceiver) envelope.receiver = message.receiver ?? null
   if (message.topic !== undefined) envelope.topic = message.topic
@@ -295,6 +310,8 @@ const readDeclarations = (value: unknown, failure: ProtocolFailure): CapabilityD
       namespace: entry.namespace,
       description: typeof entry.description === "string" ? entry.description : "",
       origin: typeof entry.origin === "string" ? entry.origin : "",
+      // Mission 11.8 precedence: explicit requirement for a project-bound participant.
+      participantRequired: entry.participantRequired === true,
       operations: [],
       resources: []
     }
@@ -442,8 +459,17 @@ export const decodeMessage = (payload: string): { message: Message | null; failu
       failure.message = "participant must be a string"
       return { message: null, failure }
     }
-
     message.participant = parsed.participant
+  }
+
+  if ("workspace" in parsed) {
+    if (typeof parsed.workspace !== "string") {
+      failure.code = "MALFORMED_MESSAGE"
+      failure.message = "workspace must be a string"
+      return { message: null, failure }
+    }
+
+    message.workspace = parsed.workspace
   }
 
   if ("operation" in parsed) {

@@ -1044,7 +1044,7 @@ void checkCapabilityRegistrationAndDiscovery()
     ping.resultType = "ts_ping";
     remote.operations.push_back(ping);
 
-    require(unlimited.registerRemote("extension-1", { remote }, error), "a remote capability registers");
+    require(unlimited.registerRemote("extension-1", { remote }, "", error), "a remote capability registers");
     require(unlimited.remoteCapabilityCount() == 1, "the remote capability is counted");
     require(unlimited.participantForOperation("ts.demo.ping") == "extension-1", "the owner of a remote operation is resolvable");
 
@@ -1058,7 +1058,7 @@ void checkCapabilityRegistrationAndDiscovery()
     pong.name = "pong";
     replacement.operations.push_back(pong);
 
-    require(unlimited.registerRemote("extension-1", { replacement }, error), "a re-registration replaces the declarations");
+    require(unlimited.registerRemote("extension-1", { replacement }, "", error), "a re-registration replaces the declarations");
     require(unlimited.remoteCapabilityCount() == 1, "the replaced registration leaves one capability");
     require(unlimited.participantForOperation("ts.demo.ping").empty(), "the superseded operation is gone");
     require(unlimited.participantForOperation("ts.demo.pong") == "extension-1", "the current operation resolves");

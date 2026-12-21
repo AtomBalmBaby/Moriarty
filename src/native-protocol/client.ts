@@ -57,6 +57,9 @@ export interface NativeProtocolClientOptions {
   host?: string
   port?: number
   participant?: string
+  /** Mission 11.8: the canonical workspace root this participant declares when it
+   * connects. The engine resolves it against the established project registry. */
+  workspaceRoot?: string
   maximumFrameBytes?: number
   maximumOutboundQueuedMessages?: number
   maximumOutstandingRequests?: number
@@ -127,6 +130,7 @@ export class NativeProtocolClient extends EventEmitter {
   private readonly host: string
   private readonly port: number
   private readonly participant: string
+  private readonly workspaceRoot: string
 
   private socket: Socket | null = null
   private readonly decoder: FrameDecoder
@@ -189,6 +193,9 @@ export class NativeProtocolClient extends EventEmitter {
 
     // A participant identity is generated per connection, so it is unique across clients.
     this.participant = options.participant ?? `extension-${process.pid}`
+    // Mission 11.8: the declared workspace root. Absent when the participant declares
+    // none; absence stays absence and is never inferred from anything else.
+    this.workspaceRoot = options.workspaceRoot ?? ""
 
     this.decoder = new FrameDecoder(options.maximumFrameBytes ?? DEFAULT_MAXIMUM_FRAME_BYTES)
     this.encoder = new FrameEncoder(options.maximumFrameBytes ?? DEFAULT_MAXIMUM_FRAME_BYTES)
@@ -289,8 +296,10 @@ export class NativeProtocolClient extends EventEmitter {
       this.state = "connected"
       this.emit("state", this.state)
 
-      // This participant announces itself immediately.
-      this.send({ kind: "hello", participant: this.participant })
+      // This participant announces itself immediately, declaring its workspace root
+      // when one is supplied (Mission 11.8).
+      this.send({ kind: "hello", participant: this.participant,
+        ...(this.workspaceRoot.length > 0 ? { workspace: this.workspaceRoot } : {}) })
     })
 
     socket.on("data", (chunk: Buffer) => this.consume(chunk))
@@ -428,8 +437,10 @@ export class NativeProtocolClient extends EventEmitter {
           this.peerParticipant = message.participant
 
         // Declare this participant's capabilities as soon as it is known, so a peer can
-        // discover and invoke them.
-        this.send(this.registry.registrationMessage(this.participant))
+        // discover and invoke them. The declared workspace root accompanies the
+        // registration (Mission 11.8).
+        this.send(this.registry.registrationMessage(this.participant,
+          this.workspaceRoot.length > 0 ? this.workspaceRoot : undefined))
         break
       }
 

@@ -114,6 +114,24 @@ struct ProtocolSessionStatus
     std::string lastError;
 };
 
+// One connected participant as observed for operator diagnostics (Mission 11.8).
+// Participant identity, type, associated project and workspace, connection
+// state and the capability namespaces and operations it registered. Identities
+// and names only; it never carries invocation contents.
+
+struct ParticipantObservation
+{
+    std::string participant;
+    std::string type;
+    std::string workspaceRoot;
+    std::string projectId;
+    std::string scopeState;
+    std::string connectionState;
+    transport::ConnectionId connectionId = transport::connectionIdNone;
+    std::vector<std::string> namespaces;
+    std::vector<std::string> operations;
+};
+
 // ---------------------------------------------------------------------------
 // Bounded diagnostic publication over the protocol.
 // ---------------------------------------------------------------------------
@@ -192,7 +210,11 @@ private:
 class ProtocolContext
 {
 public:
-    explicit ProtocolContext(ProtocolSessionSettings settings = ProtocolSessionSettings());
+    // Mission 11.8 seam: one registry shared by the engine's subsystems and the
+    // protocol sessions. A null argument leaves the context owning its own
+    // registry, exactly as before; no second registry mechanism exists.
+    explicit ProtocolContext(ProtocolSessionSettings settings = ProtocolSessionSettings(),
+                             CapabilityRegistry* sharedCapabilities = nullptr);
 
     CapabilityRegistry& capabilities();
     ProtocolDiagnosticHub& diagnostics();
@@ -207,6 +229,12 @@ public:
 
     std::size_t participantCount() const;
 
+    // Mission 11.8 operator observability: every locally implemented participant
+    // and every connected remote participant with its declared scope, associated
+    // project and workspace, connection state and registered capability
+    // namespaces and operations. Deterministic order; nothing is invented.
+    std::vector<ParticipantObservation> participantObservations() const;
+
     // Observable protocol accounting for diagnostics. Counts only.
     std::size_t malformedMessageCount() const;
     std::size_t rejectedMessageCount() const;
@@ -220,7 +248,9 @@ public:
 
 private:
     ProtocolSessionSettings settings_;
-    CapabilityRegistry capabilities_;
+    CapabilityRegistry ownCapabilities_;
+    // The externally supplied registry when one was shared; null otherwise.
+    CapabilityRegistry* capabilities_ = nullptr;
     ProtocolDiagnosticHub diagnostics_;
 
     mutable std::mutex mutex_;
@@ -319,6 +349,9 @@ public:
 
     // The peer participant that announced itself, or empty when it has not.
     std::string peerParticipant() const;
+    // The workspace root the peer participant declared at connection (Mission 11.8),
+    // or empty when it declared none. Absence stays absence.
+    std::string peerWorkspace() const;
 
     // True once this participant announced itself and frames are being served.
     bool isReady() const;
@@ -415,6 +448,10 @@ protected:
     void dispatchBoundedBatch();
     void flushOutbound();
     void settleResources(const std::string& reason);
+    // Mission 11.8 lifecycle: settle routed invocations outstanding on this
+    // connection truthfully to the requesters that originated them. An in-flight
+    // invocation is never silently redirected to another project.
+    void settleRoutedRequests();
 
     void handleMessage(const Message& message);
 
@@ -475,6 +512,7 @@ protected:
 
     std::string participant_;
     std::string peerParticipant_;
+    std::string peerWorkspace_;
     bool ready_ = false;
     std::string lastError_;
 

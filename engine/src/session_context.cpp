@@ -1231,7 +1231,10 @@ ContextAccounting ContextManager::accounting(const std::string& sessionId, bool 
             std::vector<protocol::Value> tools;
             std::string encodeMessage;
 
-            adapter.encodeCatalog(capabilityRegistry_->catalog(), tools, encodeMessage,
+            // Mission 11.8: token accounting encodes the same project-aware catalog
+            // the inference request carries, so selection, translation and accounting
+            // agree.
+            adapter.encodeCatalog(capabilityRegistry_->catalogFor(sessionId), tools, encodeMessage,
                                   toolSettings.offeredParameters());
 
             if (encodeMessage.empty())

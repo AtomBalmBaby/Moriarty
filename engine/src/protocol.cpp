@@ -1059,6 +1059,8 @@ Value declarationToObject(const CapabilityDeclaration& declaration)
     result.setMember("namespace", Value::text(declaration.namespaceName));
     result.setMember("description", Value::text(declaration.description));
     result.setMember("origin", Value::text(declaration.origin));
+    if (declaration.participantRequired)
+        result.setMember("participantRequired", Value::boolean(true));
 
     Value operations = Value::array({});
 
@@ -1204,6 +1206,13 @@ bool readDeclarations(const Value& array, std::vector<CapabilityDeclaration>& ou
         std::string origin;
         if (entry.member("origin") != nullptr && entry.member("origin")->asString(origin))
             declaration.origin = origin;
+        const Value* participantRequiredMember = entry.member("participantRequired");
+        if (participantRequiredMember != nullptr)
+        {
+            bool participantRequired = false;
+            if (participantRequiredMember->asBoolean(participantRequired))
+                declaration.participantRequired = participantRequired;
+        }
 
         const Value* operations = entry.member("operations");
         if (operations != nullptr && operations->isArray())
@@ -1494,6 +1503,8 @@ std::string encodeMessage(const Message& message, ProtocolError& error)
 
     if (message.hasParticipant)
         envelope.setMember("participant", Value::text(message.participant));
+    if (message.hasWorkspace)
+        envelope.setMember("workspace", Value::text(message.workspace));
 
     if (message.hasOperation)
         envelope.setMember("operation", Value::text(message.operation));
@@ -1585,6 +1596,13 @@ bool decodeMessage(std::string_view payload, Message& output, ProtocolError& err
     {
         error.failure = ProtocolFailure::MalformedMessage;
         error.message = "participant must be a string";
+        error.retryable = false;
+        return false;
+    }
+    if (!readOptionalString(root, "workspace", output.workspace, output.hasWorkspace))
+    {
+        error.failure = ProtocolFailure::MalformedMessage;
+        error.message = "workspace must be a string";
         error.retryable = false;
         return false;
     }

@@ -104,6 +104,13 @@ export interface NativeEngineHostOptions {
   host?: string
   port?: number
   /**
+   * Mission 11.8: the canonical workspace root this participant declares when it
+   * connects to the engine. The engine resolves it against the established project
+   * registry; an unregistered or ambiguous identity is reported explicitly and
+   * never implicitly associated with another project.
+   */
+  workspaceRoot?: string
+  /**
    * Whether this host owns the engine subprocess. True means it may start and stop the
    * process. False means it only connects to an independently running engine, and
    * disconnecting never terminates that engine.
@@ -193,7 +200,8 @@ export class NativeEngineDiagnosticHost {
       host: this.options.host ?? DEFAULT_ENDPOINT_HOST,
       port: this.options.port ?? DEFAULT_ENDPOINT_PORT,
       participant: this.participant,
-      establishmentWindowMs: this.options.establishmentWindowMs
+      establishmentWindowMs: this.options.establishmentWindowMs,
+      workspaceRoot: this.options.workspaceRoot
     })
 
     // Diagnostic records arrive as streamed information. Each record is fed into the

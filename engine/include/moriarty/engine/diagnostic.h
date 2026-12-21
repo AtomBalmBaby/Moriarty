@@ -39,6 +39,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <iostream>
 #include <mutex>
 #include <ostream>
@@ -114,6 +115,23 @@ struct ObservedTransition
     std::string to;
 };
 
+// One connected participant as recorded in a diagnostic record (Mission 11.8).
+// Connected participant identity, participant type, associated project and
+// workspace, connection state and the capability namespaces and operations it
+// registered. Identities and names only; it never carries invocation contents.
+
+struct ParticipantDiagnosticRecord
+{
+    std::string participant;
+    std::string type;
+    std::string workspaceRoot;
+    std::string projectId;
+    std::string scopeState;
+    std::string connectionState;
+    std::vector<std::string> namespaces;
+    std::vector<std::string> operations;
+};
+
 // One structured diagnostic record: engine identity, uptime, collection
 // counts, instance observations and the bounded observed-transition history.
 struct DiagnosticRecord
@@ -127,6 +145,7 @@ struct DiagnosticRecord
     std::vector<ObservedTransition> transitions;
     std::size_t recordedTransitions = 0;
     std::size_t droppedTransitions = 0;
+    std::vector<ParticipantDiagnosticRecord> participants;
 };
 
 //
@@ -261,7 +280,11 @@ public:
     EngineDiagnostics(const StateMachineList& machines,
                       EngineIdentity identity,
                       DiagnosticSink* sink,
-                      std::chrono::milliseconds observationInterval);
+                      std::chrono::milliseconds observationInterval,
+                      // Mission 11.8 operator observability: the connected participant
+                      // observations published into each record. An absent observer
+                      // records absence; nothing is invented.
+                      std::function<std::vector<ParticipantDiagnosticRecord>()> participantObserver = {});
 
     std::string implementationName() const override;
     std::string describeState(StateValue value) const override;
@@ -284,6 +307,7 @@ private:
     std::chrono::steady_clock::time_point nextObservationAt_;
     std::uint64_t sequence_ = 0;
     std::uint64_t emittedCount_ = 0;
+    std::function<std::vector<ParticipantDiagnosticRecord>()> participantObserver_;
 };
 
 }

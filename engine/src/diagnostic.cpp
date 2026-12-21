@@ -96,6 +96,48 @@ std::string serializeDiagnosticRecord(const DiagnosticRecord& record)
         out << '}';
     }
     out << ']';
+    out << ",\"participants\":[";
+    for (std::size_t index = 0; index < record.participants.size(); ++index)
+    {
+        const ParticipantDiagnosticRecord& participant = record.participants[index];
+
+        if (index != 0)
+            out << ',';
+
+        out << "{\"participant\":";
+        appendQuoted(out, participant.participant);
+        out << ",\"type\":";
+        appendQuoted(out, participant.type);
+        out << ",\"workspaceRoot\":";
+        appendQuoted(out, participant.workspaceRoot);
+        out << ",\"projectId\":";
+        appendQuoted(out, participant.projectId);
+        out << ",\"scopeState\":";
+        appendQuoted(out, participant.scopeState);
+        out << ",\"connectionState\":";
+        appendQuoted(out, participant.connectionState);
+
+        out << ",\"namespaces\":[";
+        for (std::size_t position = 0; position < participant.namespaces.size(); ++position)
+        {
+            if (position != 0)
+                out << ',';
+            appendQuoted(out, participant.namespaces[position]);
+        }
+        out << ']';
+
+        out << ",\"operations\":[";
+        for (std::size_t position = 0; position < participant.operations.size(); ++position)
+        {
+            if (position != 0)
+                out << ',';
+            appendQuoted(out, participant.operations[position]);
+        }
+        out << ']';
+
+        out << '}';
+    }
+    out << ']';
 
     out << ",\"transitionHistory\":{\"recorded\":" << record.recordedTransitions;
     out << ",\"dropped\":" << record.droppedTransitions << "}}";
@@ -309,13 +351,15 @@ namespace diagnostics
 EngineDiagnostics::EngineDiagnostics(const StateMachineList& machines,
                                      EngineIdentity identity,
                                      DiagnosticSink* sink,
-                                     std::chrono::milliseconds observationInterval)
+                                     std::chrono::milliseconds observationInterval,
+                                      std::function<std::vector<ParticipantDiagnosticRecord>()> participantObserver)
     : StateMachine(system::INITIALIZING),
       machines_(machines),
       identity_(identity),
       sink_(sink),
       observationInterval_(observationInterval),
-      nextObservationAt_(std::chrono::steady_clock::now())
+      nextObservationAt_(std::chrono::steady_clock::now()),
+      participantObserver_(std::move(participantObserver))
 {
 }
 
@@ -441,6 +485,12 @@ void EngineDiagnostics::emit()
     record.transitions = transitions;
     record.recordedTransitions = recorder_.recordedCount();
     record.droppedTransitions = recorder_.droppedCount();
+    // Mission 11.8 operator observability: connected participant identity, type,
+    // associated project and workspace, connection state and registered
+    // capability namespaces and operations. An absent observer records absence;
+    // nothing is invented.
+    if (participantObserver_)
+        record.participants = participantObserver_();
 
     // The sink enqueues into bounded diagnostic storage; no synchronous
     // output happens in this execution body and no consumer responsiveness

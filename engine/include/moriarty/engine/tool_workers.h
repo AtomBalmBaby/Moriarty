@@ -159,10 +159,16 @@ private:
     std::string resultStatus_;
     std::string resultContent_;
 
+    // Mission 11.8 execution provenance: the identity that actually executed the
+    // operation and the project it acted against, established by the capability
+    // registry at dispatch and recorded through the existing result metadata.
+
     PublishStep publishStep_ = PublishStep::Result;
     session::Submitted<session::AppendRecordOutcome> resultSubmission_;
     session::Submitted<session::ExecutionRecordOutcome> executionSubmission_;
     std::string resultOwner_;
+    std::string executionOrigin_;
+    std::string executionProject_;
     std::string executionOwner_;
 };
 // ---------------------------------------------------------------------------

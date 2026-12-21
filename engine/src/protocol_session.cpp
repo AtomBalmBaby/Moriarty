@@ -11,6 +11,7 @@
 #include <algorithm>
 
 #include "moriarty/engine/protocol_session.h"
+#include "moriarty/engine/project_registry.h"
 
 namespace moriarty::engine::protocol
 {
@@ -249,6 +250,12 @@ std::string ProtocolSession::peerParticipant() const
     return peerParticipant_;
 }
 
+std::string ProtocolSession::peerWorkspace() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return peerWorkspace_;
+}
+
 bool ProtocolSession::isReady() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -259,15 +266,18 @@ bool ProtocolSession::isReady() const
 // Protocol context
 // ---------------------------------------------------------------------------
 
-ProtocolContext::ProtocolContext(ProtocolSessionSettings settings)
+ProtocolContext::ProtocolContext(ProtocolSessionSettings settings, CapabilityRegistry* sharedCapabilities)
     : settings_(settings),
-      capabilities_(defaultMaximumRegisteredCapabilities)
+      ownCapabilities_(defaultMaximumRegisteredCapabilities),
+      capabilities_(sharedCapabilities)
 {
 }
 
 CapabilityRegistry& ProtocolContext::capabilities()
 {
-    return capabilities_;
+    // The externally shared registry when one was supplied; otherwise the
+    // context's own registry, exactly as before.
+    return capabilities_ != nullptr ? *capabilities_ : ownCapabilities_;
 }
 
 ProtocolDiagnosticHub& ProtocolContext::diagnostics()
@@ -308,6 +318,92 @@ std::size_t ProtocolContext::participantCount() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
     return sessions_.size();
+}
+
+std::vector<ParticipantObservation> ProtocolContext::participantObservations() const
+{
+    std::vector<ParticipantObservation> result;
+
+    // The one registry the context serves, observed const-ly.
+    const CapabilityRegistry& registry = capabilities_ != nullptr ? *capabilities_ : ownCapabilities_;
+
+    // Locally implemented participants: the engine's own native capabilities,
+    // engine-wide in scope.
+    for (const protocol::LocalRegistrationObservation& local : registry.localRegistrations())
+    {
+        ParticipantObservation observation;
+        observation.participant = local.participant;
+        observation.scopeState = protocol::engineWideScope;
+        observation.connectionState = "engine";
+
+        for (const CapabilityDeclaration& declaration : local.declarations)
+        {
+            if (observation.type.empty())
+                observation.type = declaration.origin;
+
+            observation.namespaces.push_back(declaration.namespaceName);
+
+            for (const OperationDeclaration& operation : declaration.operations)
+                observation.operations.push_back(declaration.namespaceName + "." + operation.name);
+        }
+
+        result.push_back(observation);
+    }
+
+    // Connected remote participants with their declared scope. The declared
+    // workspace is resolved against the single established project registry;
+    // an unregistered identity is reported as such and never implicitly
+    // associated with another project.
+    for (const protocol::RemoteRegistration& registration : registry.remoteRegistrations())
+    {
+        ParticipantObservation observation;
+        observation.participant = registration.participant;
+        observation.workspaceRoot = registration.workspaceRoot;
+
+        for (const CapabilityDeclaration& declaration : registration.declarations)
+        {
+            if (observation.type.empty())
+                observation.type = declaration.origin;
+
+            observation.namespaces.push_back(declaration.namespaceName);
+
+            for (const OperationDeclaration& operation : declaration.operations)
+                observation.operations.push_back(declaration.namespaceName + "." + operation.name);
+        }
+
+        if (!registration.workspaceRoot.empty())
+        {
+            const projects::ProjectRegistry* projectRegistry = registry.projectAuthority();
+
+            if (projectRegistry != nullptr)
+            {
+                const auto project = projectRegistry->findByWorkspace(registration.workspaceRoot);
+
+                if (project.has_value())
+                    observation.projectId = project->id;
+            }
+
+            observation.scopeState = observation.projectId.empty()
+                ? protocol::unregisteredWorkspaceScope
+                : protocol::projectBoundScope;
+        }
+        else
+            observation.scopeState = protocol::engineWideScope;
+
+        const std::shared_ptr<ProtocolSession> session = sessionForParticipant(registration.participant);
+
+        if (session != nullptr)
+        {
+            observation.connectionState = "connected";
+            observation.connectionId = session->connectionId();
+        }
+        else
+            observation.connectionState = "disconnected";
+
+        result.push_back(observation);
+    }
+
+    return result;
 }
 
 std::size_t ProtocolContext::malformedMessageCount() const
@@ -801,6 +897,12 @@ void ProtocolSession::handleHello(const Message& message)
         peerParticipant_ = message.participant;
         context_->attachParticipant(message.participant, shared_from_this());
     }
+
+    // Mission 11.8: the peer's declared workspace root, when it announces one.
+    // Absence stays absence; identity is never inferred from connection order,
+    // the listening port, the process working directory or the display name.
+    if (message.hasWorkspace && !message.workspace.empty())
+        peerWorkspace_ = message.workspace;
 }
 
 void ProtocolSession::pumpInbound()
@@ -1035,6 +1137,11 @@ void ProtocolSession::execute()
         {
             settleResources(lastError_);
 
+            // Mission 11.8 lifecycle: the routed invocations outstanding on this
+            // connection are settled truthfully to the requesters that originated
+            // them before the identity is retired.
+            settleRoutedRequests();
+
             // The identity is retired at settlement rather than at destruction, so the
             // directory reports absence promptly and does not depend on when the last
             // owning reference is released. Identities are never reused, so a stale
@@ -1237,6 +1344,39 @@ void ProtocolSession::settleResources(const std::string& reason)
     inbound_.clear();
     outbound_.clear();
 }
+
+void ProtocolSession::settleRoutedRequests()
+{
+    // Mission 11.8 lifecycle: the routed invocations outstanding on this
+    // connection are settled truthfully to the requesters that originated
+    // them. The settlement reports that the participant is gone and no outcome
+    // is known. An in-flight invocation is never silently redirected to
+    // another project, and nothing is invented about its result. The entries
+    // are taken under the mutex and settled outside it, so the non-recursive
+    // mutex is never held across another session's settlement.
+    std::unordered_map<std::string, RoutedRequest> outstanding;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        outstanding = routedToRequester_;
+        routedToRequester_.clear();
+    }
+
+    for (const auto& entry : outstanding)
+    {
+        if (entry.second.emitter == nullptr)
+            continue;
+
+        InvocationOutcome outcome;
+        outcome.succeeded = false;
+        outcome.error.failure = ProtocolFailure::ParticipantGone;
+        outcome.error.message = "the participant providing the operation is no longer connected; no outcome is known";
+        outcome.error.executed = false;
+        outcome.error.retryable = false;
+
+        entry.second.emitter->settle(entry.second.requesterId, outcome);
+    }
+}
 void ProtocolSession::forwardRoutedResult(std::string_view requesterId, const Message& answered)
 {
     Message response;
@@ -1364,7 +1504,12 @@ void ProtocolSession::handleRegister(const Message& message)
 
     ProtocolError error;
 
-    if (!context_->capabilities().registerRemote(message.participant, message.declarations, error))
+    // Mission 11.8: the registration's declared workspace root. The register
+    // message carries it when present; otherwise the hello declaration stands.
+    const std::string declaredWorkspace = message.hasWorkspace && !message.workspace.empty()
+        ? message.workspace : peerWorkspace_;
+
+    if (!context_->capabilities().registerRemote(message.participant, message.declarations, declaredWorkspace, error))
     {
         lastError_ = error.describe();
         ++rejectedMessageCount_;

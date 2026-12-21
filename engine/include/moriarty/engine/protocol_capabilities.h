@@ -28,6 +28,16 @@
 #include <functional>
 #include "moriarty/engine/protocol.h"
 
+namespace moriarty::engine::projects
+{
+// Mission 11.8: the established project identity and workspace resolution
+// authorities. Forward-declared here so the existing capability registry
+// reuses the single existing mechanism; the implementation includes the
+// full definitions and no second registry or routing mechanism exists.
+class ProjectRegistry;
+class WorkspaceResolver;
+}
+
 namespace moriarty::engine::protocol
 {
 
@@ -62,6 +72,18 @@ struct InvocationOutcome
     // A deferred invocation is not a refusal, and it is not evidence that anything
     // was executed either.
     bool deferred = false;
+
+    // Mission 11.8 execution provenance. The identity that actually executed the
+    // operation: the local participant identity for a native implementation, or
+    // the connected participant identity for a remote one. Empty when the
+    // operation was refused before execution.
+    std::string executionOrigin;
+
+    // The project the execution acted against when one is established: the
+    // session's resolved project for a native execution, the chosen
+    // participant's associated project for a remote one. Empty states absence;
+    // nothing is invented.
+    std::string executionProject;
 };
 
 // Incremental publication and deferred settlement for one invocation, provided by
@@ -115,6 +137,12 @@ struct InvocationRequest
     // association (Mission 11.7, §5); it is never inferred from anything else.
     std::string sessionId;
 
+    // Mission 11.8 routing target. The participant this registry selected for a
+    // remote invocation, established from the originating session's project
+    // identity. The model never supplies it and never selects a VS Code instance;
+    // an empty value leaves the router's own deterministic selection in place.
+    std::string targetParticipant;
+
     // Provided by the serving session when incremental information is expected or the
     // invocation is settled later. Null for an invocation that has no emitter.
     InvocationEmitter* emitter = nullptr;
@@ -166,6 +194,55 @@ struct RemoteRegistration
 {
     std::string participant;
     std::vector<CapabilityDeclaration> declarations;
+
+    // Mission 11.8 declared scope. The canonical workspace root this participant
+    // declared at registration. Empty when it declared none, which is the
+    // engine-wide scope: the capability is available independently of a
+    // particular connected application. A non-empty root is resolved against
+    // the established project registry at selection time, so a project registered
+    // after the participant connected becomes eligible without a reconnect.
+    std::string workspaceRoot;
+};
+
+// The two fundamental capability scopes (Mission 11.8, §4). The distinction
+// belongs to capability registration and routing, not to the model.
+constexpr const char* engineWideScope = "engine-wide";
+constexpr const char* projectBoundScope = "project-bound";
+
+// A declared workspace that is not a registered project. Reported explicitly;
+// such capabilities belong to no catalog and are never implicitly associated
+// with another project.
+constexpr const char* unregisteredWorkspaceScope = "workspace-unregistered";
+
+// One participant's explicit report for an operation selection (Mission 11.8).
+struct ParticipantSelection
+{
+    // The chosen participant identity. Empty when no eligible implementation
+    // exists; the operation is then reported unavailable rather than routed
+    // through an unrelated project.
+    std::string participant;
+
+    // The associated project of the chosen participant. Empty when the chosen
+    // capability is engine-wide.
+    std::string projectId;
+
+    // engine-wide, project-bound, or empty when nothing was chosen.
+    std::string scopeState;
+
+    // The explicit report when nothing eligible exists.
+    std::string reason;
+
+    // True when the operation is provided by participants of other projects.
+    // The invocation is then reported unavailable; it is never routed through
+    // an unrelated project merely because the correct participant is unavailable.
+    bool unavailableElsewhere = false;
+};
+
+// One locally implemented participant as observed for diagnostics (Mission 11.8).
+struct LocalRegistrationObservation
+{
+    std::string participant;
+    std::vector<CapabilityDeclaration> declarations;
 };
 
 //
@@ -192,9 +269,12 @@ public:
     // Retire every capability one participant registered locally.
     std::size_t unregisterLocal(const std::string& participant);
 
-    // Record capabilities a remote participant declares.
+    // Record capabilities a remote participant declares, together with the
+    // canonical workspace root it declares (Mission 11.8). An empty root is the
+    // engine-wide scope. A root that cannot be canonicalized is reported
+    // explicitly rather than accommodated.
     bool registerRemote(const std::string& participant, const std::vector<CapabilityDeclaration>& declarations,
-                        ProtocolError& error);
+                        const std::string& workspaceRoot, ProtocolError& error);
 
     // Retire the remote capabilities of one participant, on disconnection or an
     // explicit unregister. Returns the number retired.
@@ -213,7 +293,54 @@ public:
 
     // The participant that registered a remotely provided operation, or empty when no
     // remote participant provides it. Used to route an invocation to its owner.
+    // Selection is deterministic: when several participants provide the operation,
+    // the lexicographically first participant identity is chosen; ambiguity is
+    // never resolved by unordered container iteration.
     std::string participantForOperation(std::string_view operation) const;
+
+    // Mission 11.8 project-aware selection. Chooses the participant implementing
+    // the operation for the originating session's established project: a
+    // project-bound participant associated with the session's project is chosen;
+    // engine-wide remote capabilities remain eligible for any session. An
+    // unassociated session may use engine-wide capabilities only and never
+    // acquires an arbitrary remote project association. When the session's
+    // workspace cannot be resolved, the selection fails explicitly; the engine's
+    // process working directory is never a fallback.
+    ParticipantSelection selectParticipant(std::string_view operation, const std::string& sessionId) const;
+
+    // The project-aware catalog for one session's originating identity:
+    // engine-wide capabilities, native project-aware capabilities and remote
+    // capabilities belonging to the session's project. Remote project-bound
+    // capabilities of unrelated projects are never exposed. Overlapping
+    // providers are resolved deterministically: the native implementation is
+    // preferred unless the remote declaration explicitly requires a project-bound
+    // participant, so no duplicate model-facing function name exists.
+    std::vector<CapabilityDeclaration> catalogFor(const std::string& sessionId) const;
+
+    // Whether one operation is available for the originating session's project.
+    // A project-bound operation whose correct participant is unavailable is
+    // reported explicitly rather than resolved against another project.
+    bool hasOperationForSession(std::string_view operation, const std::string& sessionId,
+                                bool& local, ProtocolError& error) const;
+
+    // The project authority and workspace resolution the registry resolves
+    // participant scopes and session projects through (Mission 11.8). Null when
+    // the engine has not established them; project-bound routing is then
+    // reported unavailable rather than invented.
+    void setProjectAuthority(const projects::ProjectRegistry* registry);
+    void setWorkspaceResolver(const projects::WorkspaceResolver* resolver);
+
+    const projects::ProjectRegistry* projectAuthority() const;
+    const projects::WorkspaceResolver* workspaceResolver() const;
+
+    // The participants whose declared workspace is not a registered project.
+    // Reported explicitly; their capabilities belong to no catalog.
+    std::vector<std::string> unregisteredWorkspaceParticipants() const;
+
+    // Observations for operator diagnostics: connected remote participants with
+    // their declared scope, and locally implemented participants.
+    std::vector<RemoteRegistration> remoteRegistrations() const;
+    std::vector<LocalRegistrationObservation> localRegistrations() const;
 
     // Invoke a locally implemented capability directly, or route a remote
     // registration through the protocol router established by the engine.
@@ -237,6 +364,12 @@ private:
 
     std::unordered_map<std::string, std::vector<LocalEntry>> localByParticipant_;
     std::unordered_map<std::string, RemoteRegistration> remoteByParticipant_;
+
+    // Mission 11.8 authorities: the established project identity registry and
+    // the one authoritative workspace resolution mechanism. Null when the
+    // engine has not established them.
+    const projects::ProjectRegistry* projectRegistry_ = nullptr;
+    const projects::WorkspaceResolver* workspaceResolver_ = nullptr;
     std::function<bool(const InvocationRequest&, InvocationOutcome&, ProtocolError&)> remoteRouter_;
     std::size_t maximumCapabilities_;
     std::size_t localCount_ = 0;

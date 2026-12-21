@@ -430,7 +430,11 @@ void InferenceRequestExecution::resolve()
 
     if (includeTools_ && capabilityRegistry_ != nullptr)
     {
-        const std::vector<protocol::CapabilityDeclaration> catalog = capabilityRegistry_->catalog();
+        // Mission 11.8: the model-facing catalog is built from the originating
+        // session's established project identity; unrelated projects' remote
+        // capabilities are never exposed.
+        const std::vector<protocol::CapabilityDeclaration> catalog =
+            capabilityRegistry_->catalogFor(sessionId_);
 
         // The universal common parameters this configuration offers. Absence is
         // not an error: the setting takes its documented default, and a value of

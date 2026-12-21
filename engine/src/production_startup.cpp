@@ -129,7 +129,12 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     context->capabilities().setRemoteRouter([context](const protocol::InvocationRequest& request,
                                                        protocol::InvocationOutcome& output,
                                                        protocol::ProtocolError& error) {
-        const std::string owner = context->capabilities().participantForOperation(request.operation);
+        // Mission 11.8: the registry established the routing target from the
+        // originating session's project identity. An empty target leaves this
+        // router's own deterministic selection for sessionless peer invocations.
+        std::string owner = request.targetParticipant;
+        if (owner.empty())
+            owner = context->capabilities().participantForOperation(request.operation);
         if (owner.empty())
         {
             error.failure = protocol::ProtocolFailure::UnknownOperation;
@@ -209,6 +214,12 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     // own establishment state machine.
     projects::ProjectRegistry projectRegistry;
     projects::WorkspaceResolver workspaceResolver(&projectRegistry);
+
+    // Mission 11.8: the capability registry resolves participant scopes and
+    // session projects through the single established authorities; no second
+    // registry or routing mechanism exists.
+    context->capabilities().setProjectAuthority(&projectRegistry);
+    context->capabilities().setWorkspaceResolver(&workspaceResolver);
 
     std::vector<projects::ProjectInfo> projectSeeds;
 
@@ -390,7 +401,31 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     identity.configurationPath = startup.engineConfigurationPath;
 
     auto diagnostics = machines.create<moriarty::engine::diagnostics::EngineDiagnostics>(
-        machines, identity, &context->diagnostics(), paths.diagnosticInterval);
+        machines, identity, &context->diagnostics(), paths.diagnosticInterval,
+        // Mission 11.8 operator observability: connected participant identity, type,
+        // associated project and workspace, connection state and registered
+        // capability namespaces and operations, published through the existing
+        // diagnostic record contract.
+        [context]() {
+            std::vector<moriarty::engine::ParticipantDiagnosticRecord> records;
+
+            for (const protocol::ParticipantObservation& observation :
+                 context->participantObservations())
+            {
+                moriarty::engine::ParticipantDiagnosticRecord record;
+                record.participant = observation.participant;
+                record.type = observation.type;
+                record.workspaceRoot = observation.workspaceRoot;
+                record.projectId = observation.projectId;
+                record.scopeState = observation.scopeState;
+                record.connectionState = observation.connectionState;
+                record.namespaces = observation.namespaces;
+                record.operations = observation.operations;
+                records.push_back(record);
+            }
+
+            return records;
+        });
 
     ::signal(SIGINT, requestProductionShutdown);
     ::signal(SIGTERM, requestProductionShutdown);

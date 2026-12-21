@@ -577,6 +577,8 @@ set(AGENT_LOOP_CHECKS
     agent-loop-settled-results-are-history
     agent-loop-bash-run
     agent-loop-bash-project-workspace
+    agent-loop-project-capability-routing
+    agent-loop-legacy-session-routing
 )
 
 foreach(check IN LISTS AGENT_LOOP_CHECKS)

@@ -507,6 +507,14 @@ struct CapabilityDeclaration
     // Where the capability is implemented and how it was registered. Reporting
     // information only; it is not part of the functional contract.
     std::string origin;
+
+    // Mission 11.8 capability precedence. True when this capability explicitly
+    // requires a project-bound participant implementation rather than a native
+    // engine-wide implementation. The distinction belongs to capability
+    // registration and routing, never to the model: the model neither selects a
+    // participant nor supplies a participant identifier. Absent on the wire when
+    // false, so an existing declaration is unchanged.
+    bool participantRequired = false;
 };
 
 //
@@ -529,6 +537,15 @@ struct Message
     // The originating participant. Set by Hello, and echoed by responses.
     std::string participant;
     bool hasParticipant = false;
+
+    // Mission 11.8 participant scope declaration. The canonical workspace root
+    // this participant declares when it connects, carried by Hello and Register.
+    // The engine resolves it against the established project registry; absence
+    // stays absence and is never inferred from connection order, the listening
+    // port, the process working directory or the display name. Absent on the
+    // wire when the participant declares no workspace.
+    std::string workspace;
+    bool hasWorkspace = false;
 
     // Dotted hierarchical operation address, e.g. "demo.echo" or
     // "demo.session.read". Preserves namespace and operation identity without

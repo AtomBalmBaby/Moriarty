@@ -294,7 +294,10 @@ void ProviderConnection::resolve()
             inference::ModelToolSettings::loadFromConfiguration(*engineConfiguration,
                                               toolSettings, settingsMessage);
 
-        adapter_.encodeCatalog(capabilityRegistry_->catalog(), sessionConfig_.tools, message,
+        // Mission 11.8: the model-facing catalog is built from the originating
+        // session's established project identity, so inference, translation and
+        // accounting agree on one catalog.
+        adapter_.encodeCatalog(capabilityRegistry_->catalogFor(sessionId_), sessionConfig_.tools, message,
                               toolSettings.offeredParameters());
 
         if (!message.empty())

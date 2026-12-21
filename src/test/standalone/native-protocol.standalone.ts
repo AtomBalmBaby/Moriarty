@@ -371,6 +371,69 @@ test("framing is incremental across arbitrary byte boundaries and coalesced fram
 })
 
 // ---------------------------------------------------------------------------
+// Mission 11.8: the participant workspace declaration and capability precedence
+// ---------------------------------------------------------------------------
+
+test("Mission 11.8: the participant workspace declaration and capability precedence survive the codec", () => {
+  // A hello announcing the participant's declared workspace root.
+  const hello = encodeMessage({ kind: "hello", participant: "extension-1", workspace: "/home/stark/source/moriarty-three" })
+
+  assert.equal(hello.failure.code, "NONE", "the workspace hello encodes")
+
+  const helloDecoded = decodeMessage(hello.payload ?? "")
+
+  assert.equal(helloDecoded.failure.code, "NONE", "the workspace hello decodes")
+  assert.equal(helloDecoded.message!.workspace, "/home/stark/source/moriarty-three", "the declared workspace root survives exactly")
+
+  // Absence stays absence: a hello without a workspace carries no workspace field.
+  const bare = encodeMessage({ kind: "hello", participant: "extension-2" })
+
+  assert.equal(bare.failure.code, "NONE", "the bare hello encodes")
+  assert.ok(!(bare.payload ?? "").includes("workspace"), "an undeclared workspace is absent, never fabricated")
+
+  const bareDecoded = decodeMessage(bare.payload ?? "")
+
+  assert.equal(bareDecoded.message!.workspace, undefined, "absence decodes as absence")
+
+  // A register message carrying declarations with the explicit participant-required precedence.
+  const register = encodeMessage({
+    kind: "register",
+    participant: "extension-1",
+    workspace: "/home/stark/source/moriarty-three",
+    declarations: [
+      {
+        namespace: "idefs",
+        description: "SYNTHETIC verification capability registered by the extension participant.",
+        origin: "typescript-extension-host",
+        operations: [{ name: "read", description: "Read.", resultType: "text", parameters: [], streamed: false, receiverDependent: false }],
+        resources: [],
+        participantRequired: true
+      },
+      {
+        namespace: "enginefs",
+        description: "SYNTHETIC verification capability registered by the extension participant.",
+        origin: "typescript-extension-host",
+        operations: [{ name: "read", description: "Read.", resultType: "text", parameters: [], streamed: false, receiverDependent: false }],
+        resources: []
+      }
+    ]
+  })
+
+  assert.equal(register.failure.code, "NONE", "the register message encodes")
+
+  const registerDecoded = decodeMessage(register.payload ?? "")
+
+  assert.equal(registerDecoded.failure.code, "NONE", "the register message decodes")
+  assert.equal(registerDecoded.message!.workspace, "/home/stark/source/moriarty-three", "the registration declares its workspace root")
+
+  const declarations = registerDecoded.message!.declarations ?? []
+
+  assert.equal(declarations.length, 2, "both declarations survive")
+  assert.equal(declarations[0].participantRequired, true, "the explicit participant requirement survives")
+  assert.equal(declarations[1].participantRequired, false, "an undeclared requirement is not required")
+})
+
+// ---------------------------------------------------------------------------
 // Identifiers, Unicode and structured data
 // ---------------------------------------------------------------------------
 

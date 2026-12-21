@@ -199,6 +199,12 @@ export const declarationForNamespace = (
     namespace: namespace.name,
     description: namespace.purpose,
     origin,
+    // Mission 11.8 capability precedence: bridged operations execute in the
+    // extension host against the participant's own workspace, so they explicitly
+    // require a project-bound participant implementation rather than a native
+    // engine-wide implementation. The distinction belongs to registration and
+    // routing, never to the model.
+    participantRequired: true,
     operations: [],
     resources: []
   }

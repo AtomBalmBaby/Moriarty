@@ -447,6 +447,11 @@ async function activateInner(context: ExtensionContext)
     host: nativeEngineSettings.host,
     port: nativeEngineSettings.port,
     manageProcess: nativeEngineSettings.manageEngine,
+    // Mission 11.8: this participant declares its actual workspace root when it
+    // connects to the engine. The engine resolves it against the established
+    // project registry; an unregistered or ambiguous identity is reported
+    // explicitly and never implicitly associated with another project.
+    workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "",
     production: true,
     storageRoot: nativeEngineStorageRoot,
     configFile: nativeEngineSettings.configFile,

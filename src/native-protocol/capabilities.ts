@@ -351,11 +351,19 @@ export class CapabilityRegistry {
     }
   }
 
-  /** Build a registration message declaring this registry's capabilities. */
-  public registrationMessage(participant: string): Message {
+  /**
+   * Build a registration message declaring this registry's capabilities.
+   *
+   * Mission 11.8: when a workspace root is supplied, the registration declares the
+   * participant's scope against it. The engine resolves the declared workspace against
+   * the established project registry; an unregistered or ambiguous identity is reported
+   * explicitly and never implicitly associated with another project.
+   */
+  public registrationMessage(participant: string, workspace?: string): Message {
     return {
       kind: "register",
       participant,
+      ...(workspace !== undefined && workspace.length > 0 ? { workspace } : {}),
       declarations: this.catalog()
     }
   }

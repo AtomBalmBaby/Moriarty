@@ -20,6 +20,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <poll.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -47,6 +48,8 @@
 #include "moriarty/engine/outgoing_inference.h"
 #include "moriarty/engine/protocol.h"
 #include "moriarty/engine/protocol_capabilities.h"
+#include "moriarty/engine/protocol_session.h"
+#include "moriarty/engine/tcp_transport.h"
 #include "moriarty/engine/project_registry.h"
 #include "moriarty/engine/provider_configuration.h"
 #include "moriarty/engine/provider_connection.h"
@@ -69,6 +72,7 @@ using namespace moriarty::engine::provider;
 using namespace moriarty::engine::database;
 using namespace moriarty::engine::session;
 using namespace moriarty::engine::context;
+using namespace moriarty::engine::transport;
 
 namespace
 {
@@ -384,6 +388,275 @@ ResponseScript finalTextScript(const std::string& text)
 }
 
 // ---------------------------------------------------------------------------
+// Mission 11.8 verification fixtures: the participant declaration builders and
+// a connected capability-providing participant over raw TCP.
+// ---------------------------------------------------------------------------
+
+// A participant declaration advertising one operation under one namespace.
+CapabilityDeclaration participantOperationDeclaration(const std::string& namespaceName,
+                                                      const std::string& origin,
+                                                      const std::string& operationName,
+                                                      bool participantRequired)
+{
+    CapabilityDeclaration declaration;
+    declaration.namespaceName = namespaceName;
+    declaration.description = "SYNTHETIC verification capability registered by a connected participant.";
+    declaration.origin = origin;
+    declaration.participantRequired = participantRequired;
+
+    OperationDeclaration operation;
+    operation.name = operationName;
+    operation.description = "Read the named path through the participant's own environment.";
+    operation.resultType = "participant_text";
+
+    ParameterDeclaration parameter;
+    parameter.name = "path";
+    parameter.type = "string";
+    parameter.description = "The path to read.";
+    parameter.required = true;
+
+    operation.parameters.push_back(parameter);
+
+    declaration.operations.push_back(operation);
+
+    return declaration;
+}
+
+// Whether one catalog carries a declaration of a namespace from one origin.
+bool catalogCarriesOrigin(const std::vector<CapabilityDeclaration>& catalog,
+                          const std::string& namespaceName, const std::string& origin)
+{
+    for (const CapabilityDeclaration& declaration : catalog)
+        if (declaration.namespaceName == namespaceName && declaration.origin == origin)
+            return true;
+
+    return false;
+}
+
+// A connected capability-providing participant over raw TCP (verification
+// fixture). It announces itself with its declared workspace root, declares its
+// capabilities and answers inbound invocations with a marker identifying the
+// participant that actually executed. Framing state is retained across reads,
+// exactly as the protocol requires: one receive need not contain exactly one
+// message. Disconnecting closes the connection; reconnecting is a fresh instance
+// announcing the same participant identity and workspace, so the established
+// project association is unchanged.
+class ProtocolParticipantClient
+{
+public:
+    ~ProtocolParticipantClient()
+    {
+        disconnect();
+    }
+
+    bool connect(std::uint16_t port, std::string& message)
+    {
+        message.clear();
+
+        descriptor_ = ::socket(AF_INET, SOCK_STREAM, 0);
+
+        if (descriptor_ < 0)
+        {
+            message = "the participant could not create a socket";
+            return false;
+        }
+
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = htons(port);
+
+        if (::connect(descriptor_, reinterpret_cast<struct sockaddr*>(&address), sizeof(address)) != 0)
+        {
+            message = "the participant could not connect";
+            ::close(descriptor_);
+            descriptor_ = -1;
+            return false;
+        }
+
+        return true;
+    }
+
+    void announce(const std::string& participant, const std::string& workspace)
+    {
+        participant_ = participant;
+
+        Message hello;
+        hello.kind = MessageKind::Hello;
+        hello.hasParticipant = true;
+        hello.participant = participant;
+
+        if (!workspace.empty())
+        {
+            hello.hasWorkspace = true;
+            hello.workspace = workspace;
+        }
+
+        send(hello);
+    }
+
+    void declare(const std::string& participant, const std::string& workspace,
+                 const std::vector<CapabilityDeclaration>& declarations)
+    {
+        participant_ = participant;
+
+        Message registration;
+        registration.kind = MessageKind::Register;
+        registration.hasParticipant = true;
+        registration.participant = participant;
+        registration.declarations = declarations;
+
+        if (!workspace.empty())
+        {
+            registration.hasWorkspace = true;
+            registration.workspace = workspace;
+        }
+
+        send(registration);
+    }
+
+    void startServing()
+    {
+        serving_.store(true);
+        serveThread_ = std::thread([this] { serveLoop(); });
+    }
+
+    void disconnect()
+    {
+        serving_.store(false);
+
+        if (descriptor_ >= 0)
+        {
+            ::shutdown(descriptor_, SHUT_RDWR);
+            ::close(descriptor_);
+            descriptor_ = -1;
+        }
+
+        if (serveThread_.joinable())
+            serveThread_.join();
+    }
+
+    std::vector<std::string> servedOperations() const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return served_;
+    }
+
+private:
+    bool send(const Message& message)
+    {
+        if (descriptor_ < 0)
+            return false;
+
+        ProtocolError error;
+        const std::string payload = encodeMessage(message, error);
+
+        if (!error.isNone())
+            return false;
+
+        FrameEncoder encoder;
+        std::string frame;
+
+        if (!encoder.encode(payload, frame, error))
+            return false;
+
+        std::size_t written = 0;
+
+        while (written < frame.size())
+        {
+            const ssize_t sent = ::send(descriptor_, frame.data() + written, frame.size() - written, 0);
+
+            if (sent <= 0)
+                return false;
+
+            written += static_cast<std::size_t>(sent);
+        }
+
+        return true;
+    }
+
+    void serveLoop()
+    {
+        while (serving_.load())
+        {
+            if (descriptor_ < 0)
+                return;
+
+            struct pollfd watch
+            {
+            };
+            watch.fd = descriptor_;
+            watch.events = POLLIN;
+
+            if (::poll(&watch, 1, 50) <= 0)
+                continue;
+
+            std::vector<char> received;
+            received.resize(8192);
+
+            const ssize_t count = ::recv(descriptor_, received.data(), received.size(), 0);
+
+            if (count <= 0)
+                return;
+
+            decoder_.feed(received.data(), static_cast<std::size_t>(count));
+
+            Frame frame;
+            ProtocolError error;
+
+            while (true)
+            {
+                const FrameDecodeStatus status = decoder_.takeFrame(frame, error);
+
+                if (status == FrameDecodeStatus::Complete)
+                {
+                    Message message;
+
+                    if (decodeMessage(frame.payload, message, error) &&
+                        message.kind == MessageKind::Invoke)
+                        answer(message);
+                }
+                else if (status == FrameDecodeStatus::Rejected)
+                    return;
+                else
+                    break;
+            }
+        }
+    }
+
+    void answer(const Message& invoke)
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            served_.push_back(invoke.operation);
+        }
+
+        Message result;
+        result.kind = MessageKind::Result;
+        result.id = invoke.id;
+        result.hasId = true;
+        result.hasSettlement = true;
+        result.succeeded = true;
+        result.resultType = "participant_echo";
+
+        Value content = Value::object();
+        content.setMember("executedBy", Value::text(participant_));
+        content.setMember("operation", Value::text(invoke.operation));
+
+        result.content = content;
+
+        send(result);
+    }
+
+    int descriptor_ = -1;
+    std::string participant_;
+    FrameDecoder decoder_{ 1u * 1024u * 1024u };
+    std::atomic<bool> serving_{ false };
+    std::thread serveThread_;
+    mutable std::mutex mutex_;
+    std::vector<std::string> served_;
+};
+// ---------------------------------------------------------------------------
 // The assembled fixture: real subsystems over one isolated storage root. The
 // AgentLoop and the ProviderConnection are admitted through the threaded
 // registry and execute on their own independent OS threads. The capability
@@ -415,6 +688,15 @@ struct AgentFixture
     // working directory through the session's project association.
     projects::ProjectRegistry projectRegistry;
         projects::WorkspaceResolver workspaceResolver{&projectRegistry};
+    // Mission 11.8: the protocol listener admitting remote participants over the
+    // existing TCP transport and protocol session infrastructure. One protocol
+    // context shares the fixture's single capability registry, so the local native
+    // capabilities and the remotely registered participants live in the same
+    // registry: no second registry or routing mechanism exists.
+    std::shared_ptr<ProtocolContext> protocolContext;
+    std::shared_ptr<ConnectionDirectory> protocolDirectory;
+    ListenerReadinessStore protocolReadiness;
+    std::shared_ptr<TcpListener> protocolListener;
     std::string scopeName = "agent-loop-test";
     std::string scratch;
     // Distinct observation identities so helper observations never consume
@@ -560,6 +842,9 @@ struct AgentFixture
 
         NativeCapabilitySettings filesystemSettings;
         filesystemSettings.baseDirectory = root;
+        // Mission 11.7/11.8: workspace-relative paths resolve through the
+        // originating session's project association, exactly as production does.
+        filesystemSettings.workspaceResolver = &workspaceResolver;
 
         filesystem = std::make_unique<NativeFilesystemCapability>(machines, filesystemSettings);
 
@@ -586,6 +871,66 @@ struct AgentFixture
             return false;
         }
 
+        // Mission 11.8: one protocol context sharing the fixture's single
+        // capability registry, with the established project authorities bound.
+        protocolContext = std::make_shared<ProtocolContext>(ProtocolSessionSettings(), &capabilities);
+        protocolContext->capabilities().setProjectAuthority(&projectRegistry);
+        protocolContext->capabilities().setWorkspaceResolver(&workspaceResolver);
+
+        protocolDirectory = std::make_shared<ConnectionDirectory>();
+
+        TcpTransportSettings protocolTransport;
+        protocolTransport.port = 0;
+        protocolTransport.transferChunkBytes = 4096;
+
+        protocolListener = machines.create<TcpListener>(protocolTransport, machines, protocolDirectory,
+                                                        protocolReadiness,
+            [this](ConnectionId id, Socket socket, Endpoint local, Endpoint remote,
+                   const std::shared_ptr<ConnectionDirectory>& connections,
+                   const TcpTransportSettings& settings) -> std::shared_ptr<TcpConnection>
+            {
+                return std::make_shared<ProtocolSession>(id, std::move(socket), local, remote,
+                                                         connections, settings, protocolContext);
+            });
+
+        // The remote router: the registry established the routing target from the
+        // originating session's project identity; the owning session routes the
+        // invocation over the participant's connection.
+        capabilities.setRemoteRouter([this](const InvocationRequest& request,
+                                            InvocationOutcome& output,
+                                            ProtocolError& error) {
+            std::string owner = request.targetParticipant;
+
+            if (owner.empty())
+                owner = capabilities.participantForOperation(request.operation);
+
+            if (owner.empty())
+            {
+                error.failure = ProtocolFailure::UnknownOperation;
+                error.message = "no capability provides " + request.operation;
+                error.executed = false;
+                return false;
+            }
+
+            const std::shared_ptr<ProtocolSession> ownerSession =
+                protocolContext->sessionForParticipant(owner);
+
+            if (ownerSession == nullptr)
+            {
+                error.failure = ProtocolFailure::ParticipantGone;
+                error.message = "the participant providing " + request.operation +
+                                " is no longer connected";
+                error.executed = false;
+                error.retryable = true;
+                return false;
+            }
+
+            if (!ownerSession->routeRemote(request, error))
+                return false;
+
+            output.deferred = true;
+            return true;
+        });
         return true;
     }
 
@@ -740,7 +1085,7 @@ struct AgentFixture
 
     // The committed records of one kind, read through the existing persistence
     // boundary with an owner-addressed observation.
-    std::vector<session::SessionRecord> recordsOf(const std::string& sessionId,
+    std::vector<SessionRecord> recordsOf(const std::string& sessionId,
                                                   const std::string& kind)
     {
         const std::string owner = "test-records-" + std::to_string(++observationCounter_);
@@ -808,6 +1153,64 @@ struct AgentFixture
         }
 
         return condition();
+    }
+
+    // Mission 11.8: the protocol listener's bound endpoint port.
+    std::uint16_t protocolPort() const
+    {
+        return protocolListener != nullptr
+            ? static_cast<std::uint16_t>(protocolListener->boundEndpoint().port)
+            : static_cast<std::uint16_t>(0);
+    }
+
+    // Mission 11.8: the protocol listener becoming ready.
+    bool protocolReady(int timeoutMs = 20000)
+    {
+        return drive([&] { return protocolReadiness.isReady(); }, timeoutMs);
+    }
+
+    // Mission 11.8: request settlement of the protocol listener and its admitted
+    // sessions, then drive the registered instances until they settle, so no
+    // session publishes against a released context during fixture teardown.
+    bool settleProtocol(int timeoutMs = 20000)
+    {
+        if (protocolListener != nullptr)
+            protocolListener->requestState(moriarty::engine::system::SHUTDOWN);
+
+        for (const ConnectionStatus& status : protocolDirectory->statuses())
+        {
+            const std::shared_ptr<TcpConnection> connection = protocolDirectory->tryAcquire(status.id);
+
+            if (connection)
+                connection->requestState(moriarty::engine::system::SHUTDOWN);
+        }
+
+        return drive([&] { return protocolDirectory->liveCount() == 0; }, timeoutMs);
+    }
+
+    // An unassociated legacy session: its persisted scope is the established
+    // absence value, and its association is recorded as that absence (Mission 11.8).
+    bool createLegacySession(const std::string& sessionId)
+    {
+        const std::string owner = "test-create-" + std::to_string(++observationCounter_);
+        auto submitted = store->createSession(sessionId, projects::unassociatedScope, sessionId,
+                                             std::string(), "{}", owner);
+
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(10000);
+        CompletedOperation record;
+
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            if (scope->takeCompletedFor(owner, record) && record.id == submitted.handle)
+                break;
+
+            std::this_thread::yield();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
+        workspaceResolver.rememberSessionProject(sessionId, projects::unassociatedScope);
+
+        return record.status == OperationStatus::Succeeded;
     }
 
     std::string readFileText(const std::string& path)
@@ -1929,11 +2332,11 @@ void checkRestartRecovery()
     require(fixture.waitForRecordCount(sessionId, recordEvent, 1, 10000),
             "the fresh settlements committed their outcome events");
 
-    const std::vector<session::SessionRecord> events = fixture.recordsOf(sessionId, recordEvent);
+    const std::vector<SessionRecord> events = fixture.recordsOf(sessionId, recordEvent);
 
     const std::string prefix = "infer-" + sessionId + "-";
 
-    for (const session::SessionRecord& event : events)
+    for (const SessionRecord& event : events)
         require(event.requestId.rfind(prefix, 0) == 0 &&
                 identitySequence(event.requestId, prefix) > 1,
                 "each arranged request identity continues from the committed position");
@@ -2095,7 +2498,7 @@ void checkIncompleteToolCall()
     require(fixture.countRecords(sessionId, recordToolInvocation) == 1,
             "the incomplete invocation was committed exactly once");
 
-    const std::vector<session::SessionRecord> invocations =
+    const std::vector<SessionRecord> invocations =
         fixture.recordsOf(sessionId, recordToolInvocation);
 
     if (!invocations.empty())
@@ -2181,7 +2584,7 @@ void checkFailedRequest()
 
     require(settled, "the failed request settled and the loop returned to waiting");
 
-    const std::vector<session::SessionRecord> events = fixture.recordsOf(sessionId, recordEvent);
+    const std::vector<SessionRecord> events = fixture.recordsOf(sessionId, recordEvent);
 
     require(events.size() == 1, "the failed request settled exactly once");
 
@@ -2216,7 +2619,7 @@ void checkFailedRequest()
             "the recovery settlement committed its records");
     bool recoveryResponse = false;
 
-    for (const session::SessionRecord& record : fixture.recordsOf(sessionId, recordAssistantResponse))
+    for (const SessionRecord& record : fixture.recordsOf(sessionId, recordAssistantResponse))
         if (record.content == "Recovered after failure.")
             recoveryResponse = true;
 
@@ -2289,7 +2692,7 @@ void checkRequestIdentityUniqueness()
 
     require(fixture.waitForRecordCount(sessionId, recordEvent, 2, 10000),
             "the interrupted and the recreated settlements each committed");
-    const std::vector<session::SessionRecord> events = fixture.recordsOf(sessionId, recordEvent);
+    const std::vector<SessionRecord> events = fixture.recordsOf(sessionId, recordEvent);
 
     require(events.size() == 2, "the interrupted and the recreated settlements each committed once");
 
@@ -2298,7 +2701,7 @@ void checkRequestIdentityUniqueness()
     bool interruptedFound = false;
     bool recreatedFound = false;
 
-    for (const session::SessionRecord& event : events)
+    for (const SessionRecord& event : events)
     {
         if (event.requestId == "infer-" + sessionId + "-1")
             interruptedFound = true;
@@ -2384,7 +2787,7 @@ void checkExistingSessionInstruction()
 
     require(fixture.waitForRecordCount(sessionId, recordEvent, 2, 10000),
             "each instruction settlement committed its records");
-    const std::vector<session::SessionRecord> events = fixture.recordsOf(sessionId, recordEvent);
+    const std::vector<SessionRecord> events = fixture.recordsOf(sessionId, recordEvent);
 
     require(events.size() == 2, "each instruction settled exactly once");
 
@@ -2504,13 +2907,13 @@ void checkRecoveryCycle()
                 "the post-recovery cycle carried the read result with its call identity");
     }
 
-    const std::vector<session::SessionRecord> events = fixture.recordsOf(sessionId, recordEvent);
+    const std::vector<SessionRecord> events = fixture.recordsOf(sessionId, recordEvent);
 
     require(events.size() == 2, "each request settled exactly once");
 
     const std::string prefix = "infer-" + sessionId + "-";
 
-    for (const session::SessionRecord& event : events)
+    for (const SessionRecord& event : events)
         require(identitySequence(event.requestId, prefix) > 0,
                 "every arranged request identity continues from the committed position");
 
@@ -2603,12 +3006,12 @@ void checkContextAuthority()
 
     // Context activity never rewrites authoritative history: the committed
     // direction remains exactly as it was committed.
-    const std::vector<session::SessionRecord> userRecords =
+    const std::vector<SessionRecord> userRecords =
         fixture.recordsOf(sessionId, recordUserMessage);
 
     bool directionRemains = false;
 
-    for (const session::SessionRecord& record : userRecords)
+    for (const SessionRecord& record : userRecords)
         if (record.id.rfind("operator-", 0) == 0 && record.content == "Plan the work.")
             directionRemains = true;
 
@@ -2656,12 +3059,12 @@ void checkContextAuthority()
     require(laterStatus.lastDeliveredContextRevision == (grown != nullptr ? grown->revision() : -1),
             "the subsequent request used the reconciled context revision");
 
-    const std::vector<session::SessionRecord> laterUserRecords =
+    const std::vector<SessionRecord> laterUserRecords =
         fixture.recordsOf(sessionId, recordUserMessage);
 
     std::size_t directionCount = 0;
 
-    for (const session::SessionRecord& record : laterUserRecords)
+    for (const SessionRecord& record : laterUserRecords)
         if (record.content == "Plan the work." || record.content == "Second direction.")
             ++directionCount;
 
@@ -2839,7 +3242,7 @@ void checkInstructionCommitOnceAcrossRecreation()
     require(fixture.waitForRecordCount(sessionId, recordUserMessage, 2, 10000),
             "the direction submitted after recreation was committed, never dropped silently");
 
-    const std::vector<session::SessionRecord> instructions =
+    const std::vector<SessionRecord> instructions =
         fixture.recordsOf(sessionId, recordUserMessage);
 
     require(instructions.size() == 2,
@@ -2933,7 +3336,7 @@ void checkBashRunEndToEnd()
 
     require(reachedWaiting, "the bash result was delivered and the loop returned to waiting");
 
-    const std::vector<session::SessionRecord> results = fixture.recordsOf(sessionId, recordToolResult);
+    const std::vector<SessionRecord> results = fixture.recordsOf(sessionId, recordToolResult);
 
     require(results.size() == 1, "the bash result was committed exactly once");
 
@@ -3066,7 +3469,7 @@ void checkBashProjectWorkspace()
         return fixture.countRecords(sessionAlpha, recordToolResult) >= 1;
     }, 30000), "the alpha bash command's result was committed");
 
-    const std::vector<session::SessionRecord> alphaResults =
+    const std::vector<SessionRecord> alphaResults =
         fixture.recordsOf(sessionAlpha, recordToolResult);
 
     require(alphaResults.size() == 1, "the alpha bash result was committed exactly once");
@@ -3101,7 +3504,7 @@ void checkBashProjectWorkspace()
         return fixture.countRecords(sessionBeta, recordToolResult) >= 1;
     }, 30000), "the beta bash command's result was committed");
 
-    const std::vector<session::SessionRecord> betaResults =
+    const std::vector<SessionRecord> betaResults =
         fixture.recordsOf(sessionBeta, recordToolResult);
 
     require(betaResults.size() == 1, "the beta bash result was committed exactly once");
@@ -3128,6 +3531,618 @@ void checkBashProjectWorkspace()
     shutDown(fixture);
     cleanup(root);
     cleanup(unrelatedRoot);
+}
+
+// Mission 11.8: project-aware capability discovery, registration and invocation
+// routing through the real AgentLoop and the protocol invocation path. Two
+// registered projects with distinct worktrees; two connected remote participants
+// advertising the same capability for their respective projects; identical
+// invocations from two sessions reaching the correct participants; project-
+// specific model-facing catalogs with deterministic native/remote overlap
+// resolution; disconnection of one participant without affecting the other
+// project; explicit unavailability rather than wrong-project fallback;
+// reconnection restoring eligibility; and execution provenance in the committed
+// records. The participants are verification fixtures over the real TCP protocol
+// path; no substitute loop, registry or router is involved.
+void checkProjectCapabilityRouting()
+{
+    std::cout << "agent-loop-project-capability-routing\n";
+
+    const std::string root = scratchRoot("project-capability-routing");
+    cleanup(root);
+
+    // Two registered projects with distinct worktrees.
+    const std::string projectAlpha = root + "/project-alpha";
+    const std::string projectBeta = root + "/project-beta";
+
+    std::filesystem::create_directories(projectAlpha);
+    std::filesystem::create_directories(projectBeta);
+
+    std::error_code canonicalError;
+
+    const std::string canonicalAlpha =
+        std::filesystem::weakly_canonical(std::filesystem::path(projectAlpha), canonicalError).string();
+
+    const std::string canonicalBeta =
+        std::filesystem::weakly_canonical(std::filesystem::path(projectBeta), canonicalError).string();
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    // Scripted per session in arrival order: alpha's routed call and its final
+    // text, beta's routed call and its final text, alpha's still-routed call
+    // after beta's disconnection and its final text, beta's re-established call
+    // and its final text.
+    const std::string readArguments = std::string("{\\\"path\\\":\\\"probe.txt\\\"}");
+
+    server.pushScript(toolCallScript("call-alpha-1", "idefs_read", readArguments));
+    server.pushScript(finalTextScript("Alpha acknowledged."));
+    server.pushScript(toolCallScript("call-beta-1", "idefs_read", readArguments));
+    server.pushScript(finalTextScript("Beta acknowledged."));
+    server.pushScript(toolCallScript("call-alpha-2", "idefs_read", readArguments));
+    server.pushScript(finalTextScript("Alpha unaffected."));
+    server.pushScript(toolCallScript("call-beta-2", "idefs_read", readArguments));
+    server.pushScript(finalTextScript("Beta re-established."));
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+    require(fixture.protocolReady(), "the protocol listener is ready");
+
+    projects::ProjectInfo alpha;
+    projects::ProjectInfo beta;
+    std::string admitMessage;
+
+    alpha.id = projects::projectIdForWorkspace(canonicalAlpha);
+    alpha.name = "project-alpha";
+    alpha.workspaceRoot = canonicalAlpha;
+    projects::projectLocalPaths(canonicalAlpha, alpha.configPath, alpha.databasePath);
+    alpha.createdAt = projects::currentTimestamp();
+
+    beta.id = projects::projectIdForWorkspace(canonicalBeta);
+    beta.name = "project-beta";
+    beta.workspaceRoot = canonicalBeta;
+    projects::projectLocalPaths(canonicalBeta, beta.configPath, beta.databasePath);
+    beta.createdAt = alpha.createdAt;
+
+    require(fixture.projectRegistry.admit(alpha, admitMessage),
+            "the alpha project registered: " + admitMessage);
+    require(fixture.projectRegistry.admit(beta, admitMessage),
+            "the beta project registered: " + admitMessage);
+    require(alpha.id != beta.id, "the two projects are distinct entities");
+
+    const std::string sessionAlpha = "mission-11-8-routing-alpha";
+    const std::string sessionBeta = "mission-11-8-routing-beta";
+
+    require(fixture.createProjectSession(sessionAlpha, alpha.id),
+            "the alpha session was created and associated");
+    require(fixture.createProjectSession(sessionBeta, beta.id),
+            "the beta session was created and associated");
+
+    // Two connected participants advertising the same capability for their
+    // respective projects, over the real protocol path. The filesystem.read
+    // declaration explicitly requires a project-bound participant, so the
+    // native/remote overlap resolves deterministically to the participant.
+    ProtocolParticipantClient alphaClient;
+    ProtocolParticipantClient betaClient;
+
+    require(alphaClient.connect(fixture.protocolPort(), message), "the alpha participant connected");
+
+    alphaClient.announce("participant-alpha", canonicalAlpha);
+    alphaClient.declare("participant-alpha", canonicalAlpha,
+                        { participantOperationDeclaration("idefs", "participant-alpha-host", "read", false),
+                          participantOperationDeclaration("filesystem", "participant-alpha-host", "read", true) });
+    alphaClient.startServing();
+
+    require(fixture.drive([&]
+    {
+        return fixture.protocolContext->sessionForParticipant("participant-alpha") != nullptr;
+    }, 10000), "the alpha participant is attached for routing");
+
+    require(betaClient.connect(fixture.protocolPort(), message), "the beta participant connected");
+
+    betaClient.announce("participant-beta", canonicalBeta);
+    betaClient.declare("participant-beta", canonicalBeta,
+                       { participantOperationDeclaration("idefs", "participant-beta-host", "read", false),
+                         participantOperationDeclaration("filesystem", "participant-beta-host", "read", true) });
+    betaClient.startServing();
+
+    require(fixture.drive([&]
+    {
+        return fixture.protocolContext->sessionForParticipant("participant-beta") != nullptr;
+    }, 10000), "the beta participant is attached for routing");
+
+    // Project-specific model-facing catalogs.
+    const std::vector<CapabilityDeclaration> alphaCatalog = fixture.capabilities.catalogFor(sessionAlpha);
+    const std::vector<CapabilityDeclaration> betaCatalog = fixture.capabilities.catalogFor(sessionBeta);
+
+    require(catalogCarriesOrigin(alphaCatalog, "idefs", "participant-alpha-host"),
+            "the alpha catalog carries the alpha participant's capability");
+    require(!catalogCarriesOrigin(alphaCatalog, "idefs", "participant-beta-host"),
+            "the alpha catalog never carries the unrelated project's capability");
+    require(catalogCarriesOrigin(betaCatalog, "idefs", "participant-beta-host"),
+            "the beta catalog carries the beta participant's capability");
+    require(!catalogCarriesOrigin(betaCatalog, "idefs", "participant-alpha-host"),
+            "the beta catalog never carries the unrelated project's capability");
+
+    // Deterministic native/remote overlap: the participant-required remote
+    // filesystem.read is chosen and the native one is not offered twice.
+    bool remoteFilesystemReadChosen = false;
+    bool nativeFilesystemReadOffered = false;
+
+    for (const CapabilityDeclaration& declaration : alphaCatalog)
+    {
+        if (declaration.namespaceName != "filesystem")
+            continue;
+
+        for (const OperationDeclaration& operation : declaration.operations)
+            if (operation.name == "read")
+            {
+                if (declaration.participantRequired)
+                    remoteFilesystemReadChosen = true;
+                else
+                    nativeFilesystemReadOffered = true;
+            }
+    }
+
+    require(remoteFilesystemReadChosen && !nativeFilesystemReadOffered,
+            "the participant-required remote implementation is chosen deterministically");
+
+    // Catalog selection, translation and the encoded request agree.
+    ModelToolAdapter adapter;
+    std::vector<Value> tools;
+    std::string encodeMessage;
+
+    const std::size_t alphaEncoded = adapter.encodeCatalog(alphaCatalog, tools, encodeMessage);
+
+    require(encodeMessage.empty(), "the alpha catalog encodes for the model");
+    require(alphaEncoded > 0, "the alpha catalog encodes at least one tool");
+    require(tools.size() == alphaEncoded, "the encoded tools match the encoded count");
+
+    ResolvedOperation resolved;
+    std::string resolveMessage;
+
+    require(adapter.resolveOperation("idefs_read", resolved, resolveMessage) &&
+            resolved.operation == "idefs.read",
+            "the model-facing name translates back to the canonical operation");
+
+    // Alpha's routed invocation reaches the alpha participant.
+    fixture.makeConnection(sessionAlpha);
+
+    std::shared_ptr<AgentLoop> alphaLoop = fixture.makeLoop(sessionAlpha);
+
+    require(fixture.drive([&]
+    {
+        return alphaLoop->initialScanComplete();
+    }, 10000), "the alpha loop completed its initial authoritative scan");
+
+    require(alphaLoop->submitUserMessage("Read probe.txt through the participant and report the result.",
+                                         "fixture-intent", "fixture-model"),
+            "the alpha direction was submitted");
+
+    require(fixture.drive([&]
+    {
+        return fixture.countRecords(sessionAlpha, recordToolResult) >= 1;
+    }, 30000), "the alpha routed invocation's result was committed");
+
+    const std::vector<SessionRecord> alphaResults = fixture.recordsOf(sessionAlpha, recordToolResult);
+
+    require(alphaResults.size() == 1, "the alpha result was committed exactly once");
+
+    if (alphaResults.size() == 1)
+    {
+        require(alphaResults.front().content.find("participant-alpha") != std::string::npos,
+                "the alpha invocation reached the alpha participant");
+        require(alphaResults.front().content.find("participant-beta") == std::string::npos,
+                "no cross-project participant contamination");
+        require(alphaResults.front().payload.find("\"executionOrigin\":\"participant-alpha\"") != std::string::npos,
+                "the committed result records the execution origin");
+        require(alphaResults.front().payload.find(alpha.id) != std::string::npos,
+                "the committed result records the execution project");
+    }
+
+    require(alphaClient.servedOperations().size() == 1 &&
+            alphaClient.servedOperations().front() == "idefs.read",
+            "the alpha participant actually served the operation");
+
+    // The alpha inference request carries the alpha catalog's tool: selection,
+    // translation and the request agree.
+    const std::vector<std::string> alphaBodies = server.requestBodies();
+
+    require(!alphaBodies.empty() && alphaBodies.front().find("idefs_read") != std::string::npos,
+            "the alpha inference request carries the alpha catalog's tool");
+
+    require(fixture.drive([&]
+    {
+        return server.connectionsHandled() >= 2 &&
+               fixture.deliveredCount(sessionAlpha) >= 2 &&
+               static_cast<StateValue>(alphaLoop->currentState()) == loop::WAIT;
+    }, 60000), "the alpha result was delivered and the loop returned to waiting");
+
+    // Catalog selection, translation and token accounting agree: the context
+    // accounting encodes the same project-aware catalog the inference request
+    // carries, so selection, translation and accounting are consistent.
+    require(fixture.contextManager->accounting(sessionAlpha, false).toolDefinitionsReported,
+            "the context accounting reports the project-aware tool catalog");
+
+    // Beta's routed invocation reaches the beta participant.
+    fixture.makeConnection(sessionBeta);
+
+    std::shared_ptr<AgentLoop> betaLoop = fixture.makeLoop(sessionBeta);
+
+    require(fixture.drive([&]
+    {
+        return betaLoop->initialScanComplete();
+    }, 10000), "the beta loop completed its initial authoritative scan");
+
+    require(betaLoop->submitUserMessage("Read probe.txt through the participant and report the result.",
+                                        "fixture-intent", "fixture-model"),
+            "the beta direction was submitted");
+
+    require(fixture.drive([&]
+    {
+        return fixture.countRecords(sessionBeta, recordToolResult) >= 1;
+    }, 30000), "the beta routed invocation's result was committed");
+
+    const std::vector<SessionRecord> betaResults = fixture.recordsOf(sessionBeta, recordToolResult);
+
+    require(betaResults.size() == 1, "the beta result was committed exactly once");
+
+    if (betaResults.size() == 1)
+    {
+        require(betaResults.front().content.find("participant-beta") != std::string::npos,
+                "the beta invocation reached the beta participant");
+        require(betaResults.front().payload.find("\"executionOrigin\":\"participant-beta\"") != std::string::npos,
+                "the committed result records the beta execution origin");
+    }
+
+    require(fixture.drive([&]
+    {
+        return server.connectionsHandled() >= 4 &&
+               fixture.deliveredCount(sessionBeta) >= 2 &&
+               static_cast<StateValue>(betaLoop->currentState()) == loop::WAIT;
+    }, 60000), "the beta result was delivered and the loop returned to waiting");
+
+    // Disconnecting one participant removes its capabilities from applicable
+    // future catalogs without affecting the other project.
+    betaClient.disconnect();
+
+    require(fixture.drive([&]
+    {
+        return fixture.protocolContext->sessionForParticipant("participant-beta") == nullptr;
+    }, 10000), "the beta participant's registration is retired on disconnection");
+
+    require(!catalogCarriesOrigin(fixture.capabilities.catalogFor(sessionBeta), "idefs", "participant-beta-host"),
+            "the disconnected participant's capability is removed from the beta catalog");
+    require(catalogCarriesOrigin(fixture.capabilities.catalogFor(sessionAlpha), "idefs", "participant-alpha-host"),
+            "the other project's catalog is unaffected by the disconnection");
+
+    // Explicit unavailability rather than wrong-project fallback: the beta
+    // session's project-bound operation is reported unavailable; it is never
+    // routed through the alpha participant.
+    bool local = false;
+    ProtocolError error;
+
+    require(!fixture.capabilities.hasOperationForSession("idefs.read", sessionBeta, local, error),
+            "the project-bound operation is unavailable for the disconnected beta session");
+    require(error.failure == ProtocolFailure::ParticipantGone,
+            "the unavailability is reported as the participant being gone");
+
+    InvocationRequest boundRequest;
+    boundRequest.operation = "idefs.read";
+    boundRequest.sessionId = sessionBeta;
+    boundRequest.arguments = Value::object();
+
+    InvocationOutcome boundOutcome;
+    ProtocolError boundError;
+
+    require(!fixture.capabilities.invoke(boundRequest, boundOutcome, boundError),
+            "the invocation is refused explicitly rather than routed to the wrong project");
+    require(boundOutcome.succeeded == false && boundOutcome.error.executed == false,
+            "nothing is invented about an unexecuted operation");
+
+    require(alphaClient.servedOperations().size() == 1,
+            "the alpha participant served nothing for the beta session");
+
+    // Alpha's session is unaffected: its invocation still routes to its own
+    // participant after beta's disconnection.
+    require(alphaLoop->submitUserMessage("Read probe.txt again and report the result.",
+                                         "fixture-intent", "fixture-model"),
+            "the second alpha direction was submitted");
+
+    require(fixture.drive([&]
+    {
+        return fixture.countRecords(sessionAlpha, recordToolResult) >= 2;
+    }, 30000), "the alpha second invocation's result was committed");
+
+    const std::vector<SessionRecord> alphaSecondResults = fixture.recordsOf(sessionAlpha, recordToolResult);
+
+    require(alphaSecondResults.size() == 2, "the alpha results were committed exactly twice");
+
+    if (alphaSecondResults.size() == 2)
+    {
+        require(alphaSecondResults.back().content.find("participant-alpha") != std::string::npos,
+                "the alpha second invocation still reached the alpha participant");
+        require(alphaSecondResults.back().content.find("participant-beta") == std::string::npos,
+                "no cross-project participant contamination after disconnection");
+    }
+
+    require(fixture.drive([&]
+    {
+        return server.connectionsHandled() >= 6 &&
+               fixture.deliveredCount(sessionAlpha) >= 4 &&
+               static_cast<StateValue>(alphaLoop->currentState()) == loop::WAIT;
+    }, 60000), "the alpha second result was delivered and the loop returned to waiting");
+
+    // Reconnection restores capability eligibility for the established project
+    // without restarting the engine or recreating the agent session.
+    ProtocolParticipantClient betaReconnect;
+
+    require(betaReconnect.connect(fixture.protocolPort(), message), "the beta participant reconnected");
+
+    betaReconnect.announce("participant-beta", canonicalBeta);
+    betaReconnect.declare("participant-beta", canonicalBeta,
+                          { participantOperationDeclaration("idefs", "participant-beta-host", "read", false),
+                            participantOperationDeclaration("filesystem", "participant-beta-host", "read", true) });
+    betaReconnect.startServing();
+
+    require(fixture.drive([&]
+    {
+        return fixture.protocolContext->sessionForParticipant("participant-beta") != nullptr;
+    }, 10000), "the reconnected beta participant is attached for routing");
+
+    require(betaLoop->submitUserMessage("Read probe.txt once more and report the result.",
+                                        "fixture-intent", "fixture-model"),
+            "the beta direction after reconnection was submitted");
+
+    require(fixture.drive([&]
+    {
+        return fixture.countRecords(sessionBeta, recordToolResult) >= 2;
+    }, 30000), "the beta re-established invocation's result was committed");
+
+    const std::vector<SessionRecord> betaSecondResults = fixture.recordsOf(sessionBeta, recordToolResult);
+
+    require(betaSecondResults.size() == 2, "the beta results were committed exactly twice");
+
+    if (betaSecondResults.size() == 2)
+    {
+        require(betaSecondResults.back().content.find("participant-beta") != std::string::npos,
+                "the re-established capability routes to the reconnecting participant");
+        require(betaSecondResults.back().payload.find("\"executionOrigin\":\"participant-beta\"") != std::string::npos,
+                "the re-established execution provenance is recorded");
+    }
+
+    require(betaReconnect.servedOperations().size() == 1 &&
+            betaReconnect.servedOperations().front() == "idefs.read",
+            "the reconnecting participant actually served the operation");
+
+    require(fixture.drive([&]
+    {
+        return server.connectionsHandled() >= 8 &&
+               fixture.deliveredCount(sessionBeta) >= 4 &&
+               static_cast<StateValue>(betaLoop->currentState()) == loop::WAIT;
+    }, 60000), "the beta re-established result was delivered and the loop returned to waiting");
+
+    // Settle the protocol sessions before the fixture's members are released,
+    // so no session publishes against a released context during teardown.
+    require(fixture.settleProtocol(), "the protocol sessions settled");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
+// Mission 11.8: standalone operation without any connected participant, native
+// workspace-relative filesystem operations through the real AgentLoop, and
+// unassociated legacy sessions. No VS Code instance or remote participant is
+// connected for the standalone phase: the engine operates with engine-wide
+// capabilities only. A project-associated session's native filesystem read of a
+// relative path resolves through the session's project workspace. After a
+// project-bound participant connects, an unassociated legacy session's catalog
+// still carries engine-wide capabilities only, and a project-bound operation is
+// explicitly unavailable rather than acquiring an arbitrary remote project
+// association.
+void checkLegacySessionRouting()
+{
+    std::cout << "agent-loop-legacy-session-routing\n";
+
+    const std::string root = scratchRoot("legacy-session-routing");
+    cleanup(root);
+
+    const std::string projectAlpha = root + "/project-alpha";
+
+    std::filesystem::create_directories(projectAlpha);
+
+    std::error_code canonicalError;
+
+    const std::string canonicalAlpha =
+        std::filesystem::weakly_canonical(std::filesystem::path(projectAlpha), canonicalError).string();
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    // Scripted per session in arrival order: alpha's workspace-relative read and
+    // its final text, the legacy session's absolute-path read and its final text.
+    const std::string relativeReadArguments = std::string("{\\\"path\\\":\\\"probe.txt\\\"}");
+    const std::string absoluteReadArguments =
+        std::string("{\\\"path\\\":\\\"") + projectAlpha + "/probe.txt\\\"}";
+
+    server.pushScript(toolCallScript("call-alpha-read", "filesystem_read", relativeReadArguments));
+    server.pushScript(finalTextScript("Alpha workspace read acknowledged."));
+    server.pushScript(toolCallScript("call-legacy-read", "filesystem_read", absoluteReadArguments));
+    server.pushScript(finalTextScript("Legacy session read acknowledged."));
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+    require(fixture.protocolReady(), "the protocol listener is ready");
+
+    projects::ProjectInfo alpha;
+    std::string admitMessage;
+
+    alpha.id = projects::projectIdForWorkspace(canonicalAlpha);
+    alpha.name = "project-alpha";
+    alpha.workspaceRoot = canonicalAlpha;
+    projects::projectLocalPaths(canonicalAlpha, alpha.configPath, alpha.databasePath);
+    alpha.createdAt = projects::currentTimestamp();
+
+    require(fixture.projectRegistry.admit(alpha, admitMessage),
+            "the alpha project registered: " + admitMessage);
+
+    const std::string sessionAlpha = "mission-11-8-legacy-alpha";
+    const std::string sessionLegacy = "mission-11-8-legacy-session";
+
+    require(fixture.createProjectSession(sessionAlpha, alpha.id),
+            "the alpha session was created and associated");
+    require(fixture.createLegacySession(sessionLegacy),
+            "the legacy session was created without a project association");
+
+    // Standalone: no participant is connected at all. The session catalog is
+    // engine-wide native capabilities only.
+    require(fixture.capabilities.catalogFor(sessionAlpha).size() ==
+            fixture.capabilities.catalog().size(),
+            "with no participant connected, the session catalog is engine-wide native");
+
+    // The file exists in the project workspace before the read.
+    {
+        std::ofstream stream(projectAlpha + "/probe.txt");
+        stream << "legacy workspace probe";
+    }
+
+    fixture.makeConnection(sessionAlpha);
+
+    std::shared_ptr<AgentLoop> alphaLoop = fixture.makeLoop(sessionAlpha);
+
+    require(fixture.drive([&]
+    {
+        return alphaLoop->initialScanComplete();
+    }, 10000), "the alpha loop completed its initial authoritative scan");
+
+    require(alphaLoop->submitUserMessage("Read probe.txt and report its content.",
+                                         "fixture-intent", "fixture-model"),
+            "the alpha direction was submitted");
+
+    require(fixture.drive([&]
+    {
+        return fixture.countRecords(sessionAlpha, recordToolResult) >= 1;
+    }, 30000), "the alpha workspace-relative read result was committed");
+
+    const std::vector<SessionRecord> alphaResults = fixture.recordsOf(sessionAlpha, recordToolResult);
+
+    require(alphaResults.size() == 1, "the alpha read result was committed exactly once");
+
+    if (alphaResults.size() == 1)
+    {
+        require(alphaResults.front().content.find("legacy workspace probe") != std::string::npos,
+                "the relative path resolved through the session's project workspace");
+        require(alphaResults.front().payload.find("\"executionOrigin\":\"native-engine\"") != std::string::npos,
+                "the native execution origin is recorded");
+        require(alphaResults.front().payload.find(alpha.id) != std::string::npos,
+                "the native execution acted against the session's project");
+    }
+
+    require(fixture.drive([&]
+    {
+        return server.connectionsHandled() >= 2 &&
+               fixture.deliveredCount(sessionAlpha) >= 2 &&
+               static_cast<StateValue>(alphaLoop->currentState()) == loop::WAIT;
+    }, 60000), "the alpha result was delivered and the loop returned to waiting");
+
+    // A project-bound participant connects. The legacy session's catalog still
+    // carries engine-wide capabilities only, and the project-bound operation is
+    // explicitly unavailable: no arbitrary remote project association is acquired.
+    ProtocolParticipantClient alphaClient;
+
+    require(alphaClient.connect(fixture.protocolPort(), message), "the alpha participant connected");
+
+    alphaClient.announce("participant-alpha", canonicalAlpha);
+    alphaClient.declare("participant-alpha", canonicalAlpha,
+                        { participantOperationDeclaration("idefs", "participant-alpha-host", "read", false) });
+    alphaClient.startServing();
+
+    require(fixture.drive([&]
+    {
+        return fixture.protocolContext->sessionForParticipant("participant-alpha") != nullptr;
+    }, 10000), "the alpha participant is attached for routing");
+
+    const std::vector<CapabilityDeclaration> legacyCatalog = fixture.capabilities.catalogFor(sessionLegacy);
+
+    bool legacyProjectBoundOffered = false;
+
+    for (const CapabilityDeclaration& declaration : legacyCatalog)
+        if (declaration.origin != nativeHostingOrigin)
+            legacyProjectBoundOffered = true;
+
+    require(!legacyProjectBoundOffered,
+            "the legacy session's catalog carries engine-wide capabilities only");
+
+    InvocationRequest boundRequest;
+    boundRequest.operation = "idefs.read";
+    boundRequest.sessionId = sessionLegacy;
+    boundRequest.arguments = Value::object();
+
+    InvocationOutcome boundOutcome;
+    ProtocolError boundError;
+
+    require(!fixture.capabilities.invoke(boundRequest, boundOutcome, boundError),
+            "the project-bound operation is explicitly unavailable for the legacy session");
+    require(boundOutcome.succeeded == false && boundOutcome.error.executed == false,
+            "nothing is invented about an unexecuted operation");
+
+    // The legacy session remains accessible through its engine-wide capabilities:
+    // an absolute-path read runs natively for it through the real AgentLoop.
+    fixture.makeConnection(sessionLegacy);
+
+    std::shared_ptr<AgentLoop> legacyLoop = fixture.makeLoop(sessionLegacy);
+
+    require(fixture.drive([&]
+    {
+        return legacyLoop->initialScanComplete();
+    }, 10000), "the legacy loop completed its initial authoritative scan");
+
+    require(legacyLoop->submitUserMessage("Read the probe file and report its content.",
+                                          "fixture-intent", "fixture-model"),
+            "the legacy direction was submitted");
+
+    require(fixture.drive([&]
+    {
+        return fixture.countRecords(sessionLegacy, recordToolResult) >= 1;
+    }, 30000), "the legacy session's read result was committed");
+
+    const std::vector<SessionRecord> legacyResults = fixture.recordsOf(sessionLegacy, recordToolResult);
+
+    require(legacyResults.size() == 1, "the legacy read result was committed exactly once");
+
+    if (legacyResults.size() == 1)
+    {
+        require(legacyResults.front().content.find("legacy workspace probe") != std::string::npos,
+                "the legacy session executed its engine-wide native read");
+        require(legacyResults.front().payload.find("\"executionOrigin\":\"native-engine\"") != std::string::npos,
+                "the legacy execution origin is recorded natively");
+    }
+
+    require(fixture.drive([&]
+    {
+        return server.connectionsHandled() >= 4 &&
+               fixture.deliveredCount(sessionLegacy) >= 2 &&
+               static_cast<StateValue>(legacyLoop->currentState()) == loop::WAIT;
+    }, 60000), "the legacy result was delivered and the loop returned to waiting");
+
+    // Settle the protocol sessions before the fixture's members are released,
+    // so no session publishes against a released context during teardown.
+    require(fixture.settleProtocol(), "the protocol sessions settled");
+
+    shutDown(fixture);
+    cleanup(root);
 }
 
 int main(int argc, char** argv)
@@ -3174,6 +4189,10 @@ int main(int argc, char** argv)
         checkBashRunEndToEnd();
     else if (check == "agent-loop-bash-project-workspace")
         checkBashProjectWorkspace();
+    else if (check == "agent-loop-project-capability-routing")
+        checkProjectCapabilityRouting();
+    else if (check == "agent-loop-legacy-session-routing")
+        checkLegacySessionRouting();
     else
     {
         std::cerr << "unknown check: " << check << '\n';

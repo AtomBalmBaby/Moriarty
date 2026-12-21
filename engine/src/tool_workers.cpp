@@ -8,6 +8,7 @@
 //
 
 #include "moriarty/engine/tool_workers.h"
+#include "moriarty/engine/project_registry.h"
 
 #include <chrono>
 #include <cstdio>
@@ -182,10 +183,10 @@ void ToolWorker::execute()
             bool local = false;
             protocol::ProtocolError error;
 
-            if (!registry_->hasOperation(operation_, local, error))
+            if (!registry_->hasOperationForSession(operation_, sessionId_, local, error))
             {
                 resultStatus_ = "unrecognized";
-                resultContent_ = "the operation was not recognized by the capability registry";
+                resultContent_ = "the operation was not available for this session's project: " + error.describe();
                 state = worker::PUBLISH_RESULT;
                 break;
             }
@@ -217,6 +218,14 @@ void ToolWorker::execute()
                 state = worker::PUBLISH_RESULT;
                 break;
             }
+
+            // Mission 11.8 execution provenance: established by the registry at
+            // dispatch — the participant that actually executed and the project it
+            // acted against. A deferred settlement later reports what happened;
+            // the provenance is this dispatch's established fact.
+
+            executionOrigin_ = outcome.executionOrigin;
+            executionProject_ = outcome.executionProject;
 
             if (outcome.deferred)
             {
@@ -306,8 +315,20 @@ void ToolWorker::publishStep()
                     content = resultContent_;
                 }
 
+                // Mission 11.8: the execution origin is recorded through the
+                // existing result metadata, so the operator can establish whether
+                // the operation ran natively or through a particular connected
+                // participant. Absence stays absence.
+                protocol::Value metadata = protocol::Value::object();
+
+                if (!executionOrigin_.empty())
+                    metadata.setMember("executionOrigin", protocol::Value::text(executionOrigin_));
+
+                if (!executionProject_.empty())
+                    metadata.setMember("executionProject", protocol::Value::text(executionProject_));
+
                 resultSubmission_ = store_->recordToolResult(sessionId_, invocationRecordId_,
-                                                              status, content, "{}",
+                                                              status, content, metadata.serialize(),
                                                               resultOwner_);
 
                 if (!resultSubmission_.submitted())
@@ -576,8 +597,23 @@ void BashSessionWorker::execute()
             {
                 const std::string owner = "bash-result-" + currentWork_.invocationRecordId;
 
+                // Mission 11.8: the persistent Bash session executes natively in
+                // the engine; its execution origin and the project its working
+                // directory belongs to are recorded through the existing result
+                // metadata. Absence stays absence.
+                protocol::Value metadata = protocol::Value::object();
+                metadata.setMember("executionOrigin", protocol::Value::text("native-engine"));
+
+                if (!workingDirectory_.empty())
+                {
+                    const std::string projectId = projects::projectIdForWorkspace(workingDirectory_);
+
+                    if (!projectId.empty())
+                        metadata.setMember("executionProject", protocol::Value::text(projectId));
+                }
+
                 auto submitted = store_->recordToolResult(sessionId_, currentWork_.invocationRecordId,
-                                                           currentStatus_, currentContent_, "{}", owner);
+                                                           currentStatus_, currentContent_, metadata.serialize(), owner);
 
                 if (submitted.submitted())
                 {
