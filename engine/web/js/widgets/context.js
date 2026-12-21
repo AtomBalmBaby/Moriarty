@@ -30,18 +30,36 @@ function initContext(app)
     {
         if (summaryValue === null || summaryValue === undefined)
             return null;
-        const consumed = finiteNumber(summaryValue.consumedEstimatedTokens);
-        const capacity = finiteNumber(summaryValue.capacityTokens);
+
+        // The engine's accounting is the source: total capacity, occupied
+        // tokens, generation reserve, estimation margin and remaining capacity.
+        // The browser presents reported values; it never computes composition.
+        const accounting = summaryValue.accounting ?? null;
+        const consumed = finiteNumber(accounting?.occupiedTokens)
+            ?? finiteNumber(summaryValue.consumedEstimatedTokens);
+        const capacity = finiteNumber(accounting?.capacityTokens)
+            ?? finiteNumber(summaryValue.capacityTokens);
+
         if (consumed === null || capacity === null || capacity <= 0)
             return null;
-        const reserve = Math.max(0, finiteNumber(summaryValue.generationReserveTokens) ?? 0)
-            + Math.max(0, finiteNumber(summaryValue.estimateMarginTokens) ?? 0);
+
+        const reserve = Math.max(0, finiteNumber(accounting?.generationReserveTokens)
+                ?? finiteNumber(summaryValue.generationReserveTokens) ?? 0)
+            + Math.max(0, finiteNumber(accounting?.estimateMarginTokens)
+                ?? finiteNumber(summaryValue.estimateMarginTokens) ?? 0);
         const reserved = Math.min(Math.max(0, reserve), Math.max(0, capacity - consumed));
         const unused = Math.max(0, capacity - consumed - reserved);
+
         return {
             consumed: Math.max(0, consumed), capacity, reserved, unused,
-            estimated: summaryValue.tokenEstimated === true,
-            itemCount: finiteNumber(summaryValue.itemCount) ?? 0
+            estimated: accounting !== null
+                ? accounting.countingIsEstimate === true
+                : summaryValue.tokenEstimated === true,
+            itemCount: finiteNumber(summaryValue.itemCount) ?? 0,
+            remainingCapacity: finiteNumber(accounting?.remainingCapacityTokens) ?? 0,
+            categories: Array.isArray(accounting?.categoryBreakdown)
+                ? accounting.categoryBreakdown
+                : []
         };
     }
 
@@ -375,11 +393,45 @@ function initContext(app)
                 contentContainer.appendChild(reduction);
             }
 
+            // The category breakdown is engine accounting, not browser math.
+            const breakdown = document.createElement("div");
+
+            const categories = context.active?.accounting?.categoryBreakdown ?? [];
+
+            if (Array.isArray(categories) && categories.length > 0)
+            {
+                breakdown.className = "context-breakdown";
+
+                for (const category of categories)
+                {
+                    const line = document.createElement("div");
+                    line.className = "hint";
+                    line.textContent = String(category.category) + ": "
+                        + formatTokens(category.tokens ?? 0)
+                        + " tokens / " + (category.records ?? 0) + " records / "
+                        + (Number.isFinite(Number(category.percentage))
+                            ? Number(category.percentage).toFixed(1)
+                            : "0.0") + "%";
+                    breakdown.appendChild(line);
+                }
+            }
+            else
+            {
+                breakdown.className = "hint";
+                breakdown.textContent =
+                    "Category breakdown unavailable: no established active context projection.";
+            }
+
+            contentContainer.appendChild(breakdown);
+
             const estimate = document.createElement("div");
             estimate.className = "hint";
-            const estimated = context.active?.tokenEstimated === true || context.candidate?.tokenEstimated === true;
-            estimate.textContent = (estimated ? "Estimated token counts are labelled as estimates. " : "Token counts are engine reported. ")
-                + "Missing protocol fields: categoryBreakdown (category, tokens, percentage, recordCount). Occupied, reserved and unused segments are from reported budget fields only.";
+            const estimated = context.active?.accounting?.countingIsEstimate === true
+                || context.candidate?.accounting?.countingIsEstimate === true;
+            estimate.textContent =
+                (estimated ? "Estimated token counts are labelled as estimates. "
+                           : "Token counts are engine reported. ")
+                + "Context composition comes from the engine's accounting; the browser does not compute it.";
             contentContainer.appendChild(estimate);
 
             const line = document.createElement("div");

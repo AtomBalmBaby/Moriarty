@@ -2389,6 +2389,107 @@ void checkPurposePersistence()
 }
 }
 
+
+// Mission 11.6: promotion changes the projected inference messages without
+// changing WAS. The promoted projection incorporates committed information;
+// authoritative history is untouched.
+void checkPromotionChangesProjectionWithoutChangingWas()
+{
+    std::cout << "session-promotion-changes-projection-without-changing-was\n";
+
+    const std::string root = scratchRoot("promotion-projection");
+
+    SessionFixture fixture;
+
+    require(makeFixture(root, nullptr, fixture), "the session fixture was established");
+
+    SessionStore& store = *fixture.store;
+
+    auto created = store.createSession("session-projection", "default", "Projection", "", "{}",
+                                       "test-pp1");
+
+    require(runStoreOperation(store, created), "the session was created");
+
+    auto first = store.appendRecord("session-projection", "first-1", recordUserMessage,
+                                    "user", "", "", "First direction", "{}", "test-pp2");
+
+    require(runStoreOperation(store, first), "the first direction was committed");
+
+    StateMachineList machines;
+    TestBoundaryProbe probe;
+    SessionReadinessStore storeReadiness;
+    NowTracker nowTracker;
+
+    storeReadiness.publishReady(engineScopeName, fixture.store);
+
+    auto managerInstance = std::make_shared<ContextManager>(machines, nullptr, engineScopeName,
+                                                            storeReadiness, &nowTracker, &probe,
+                                                            ContextSelectionPolicy());
+
+    machines.admit(managerInstance);
+
+    ContextManager& manager = *managerInstance;
+
+    ContextBudget budget;
+
+    budget.configuredBudgetTokens = 12000;
+
+    // The active context is established for the session.
+    require(manager.requestConstruction("session-projection", budget, true, nullptr, ""),
+            "the promoting construction was requested");
+
+    require(driveUntil(machines, [&manager] { return manager.activeContext("session-projection") != nullptr; }),
+            "the active context was constructed for the session");
+
+    const std::shared_ptr<InferenceContext> initial = manager.activeContext("session-projection");
+
+    require(initial != nullptr && initial->revision() > 0,
+            "the active context carries an immutable revision");
+    require(initial != nullptr && initial->canonicalMessages().size() == 1,
+            "the active context projects exactly the one committed direction");
+
+    // Information committed since the active context's construction.
+    auto second = store.appendRecord("session-projection", "second-1", recordUserMessage,
+                                     "user", "", "", "Second direction", "{}", "test-pp3");
+
+    require(runStoreOperation(store, second), "the second direction was committed");
+
+    // A coherent candidate incorporates the committed information and is
+    // reconciled and promoted at a safe inference request boundary.
+    require(manager.requestConstruction("session-projection", budget, false, nullptr, ""),
+            "the candidate construction was requested");
+
+    require(driveUntil(machines, [&manager] { return manager.candidateContext("session-projection") != nullptr; }),
+            "the candidate was constructed");
+
+    std::string message;
+
+    require(manager.promoteCandidate("session-projection", message),
+            "the reconciled candidate promotes at the safe boundary");
+
+    const std::shared_ptr<InferenceContext> promoted = manager.activeContext("session-projection");
+
+    require(promoted != nullptr && promoted->revision() > initial->revision(),
+            "the promoted projection carries a newer immutable revision");
+
+    require(promoted != nullptr && promoted->canonicalMessages().size() == 2,
+            "promotion changes the projected inference messages: the committed direction is now included");
+
+    // WAS is authoritative historical information and remains untouched: the
+    // promotion neither rewrites nor erases any committed record.
+    auto history = store.fetchHistory("session-projection", 0, "", 0, "test-pp4");
+
+    require(runStoreOperation(store, history) && history.outcome != nullptr,
+            "the authoritative history was retrieved");
+
+    if (history.outcome != nullptr)
+        require(history.outcome->records.size() == 2,
+                "promotion did not change authoritative history: both committed directions remain");
+
+    fixture.scope->shutdown();
+    cleanup(root);
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2)
@@ -2411,6 +2512,7 @@ int main(int argc, char** argv)
     else if (check == "session-active-candidate-coexistence") checkActiveCandidateCoexistence();
     else if (check == "session-candidate-reconciliation-before-promotion") checkCandidateReconciliationBeforePromotion();
     else if (check == "session-promotion-safe-boundary") checkPromotionSafeBoundary();
+    else if (check == "session-promotion-changes-projection-without-changing-was") checkPromotionChangesProjectionWithoutChangingWas();
     else if (check == "session-compaction-economics") checkCompactionEconomics();
     else if (check == "session-handoff-preserves-session") checkHandoffPreservesSession();
     else if (check == "session-handoff-pending-execution-identities") checkHandoffPendingExecutionIdentities();

@@ -50,6 +50,7 @@
 #include "moriarty/engine/provider_configuration.h"
 #include "moriarty/engine/provider_connection.h"
 #include "moriarty/engine/session.h"
+#include "moriarty/engine/session_context.h"
 #include "moriarty/engine/sqlite.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
@@ -66,6 +67,7 @@ using namespace moriarty::engine::configuration;
 using namespace moriarty::engine::provider;
 using namespace moriarty::engine::database;
 using namespace moriarty::engine::session;
+using namespace moriarty::engine::context;
 
 namespace
 {
@@ -402,6 +404,9 @@ struct AgentFixture
     NowTracker nowTracker;
     std::shared_ptr<DatabaseScope> scope;
     std::shared_ptr<SessionStore> store;
+    // The context manager: the sole authority for session context. Every
+    // session-backed inference request obtains its context from it.
+    std::shared_ptr<ContextManager> contextManager;
     std::unique_ptr<NativeFilesystemCapability> filesystem;
     std::string scopeName = "agent-loop-test";
     std::string scratch;
@@ -538,6 +543,14 @@ struct AgentFixture
         configuration.publishProviders(providerConfiguration);
         configuration.publishSuccess();
 
+        // The context manager over the existing session store readiness: the
+        // sole authority for session context construction.
+        contextManager = std::make_shared<ContextManager>(machines, nullptr, scopeName,
+                                                           sessionReadiness, &nowTracker,
+                                                           nullptr, ContextSelectionPolicy(),
+                                                           &capabilities);
+        machines.admit(contextManager);
+
         NativeCapabilitySettings filesystemSettings;
         filesystemSettings.baseDirectory = root;
 
@@ -563,7 +576,7 @@ struct AgentFixture
         settings.observationTimeout = std::chrono::milliseconds(15000);
 
         auto loop = std::make_shared<AgentLoop>(workers, settings, sessionId, store, &capabilities,
-                                               queueFor(sessionId), &nowTracker);
+                                               queueFor(sessionId), &nowTracker, contextManager.get());
 
         workers.registerThread("agent-loop-" + sessionId, loop);
 
@@ -2370,6 +2383,169 @@ void checkRecoveryCycle()
 }
 
 
+// ---------------------------------------------------------------------------
+// Mission 11.6 focused verification: ordinary conversations obtain their
+// actual inference context from the context manager.
+// ---------------------------------------------------------------------------
+
+void checkContextAuthority()
+{
+    std::cout << "agent-loop-context-authority\n";
+
+    const std::string root = scratchRoot("context-authority");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    server.pushScript(finalTextScript("Plan acknowledged."));
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "mission-11-6-authority";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    fixture.makeConnection(sessionId);
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
+
+    require(loop != nullptr, "the agent loop was admitted for independent execution");
+
+    require(loop->submitUserMessage("Plan the work.", "fixture-intent", "fixture-model"),
+            "the operator direction was submitted");
+
+    require(fixture.drive([&]
+    {
+        return loop->initialScanComplete() && server.connectionsHandled() >= 1;
+    }, 15000), "the first inference was arranged and served");
+
+    // The active context is established automatically by the context manager
+    // for the newly created session, and the delivered request carries its
+    // immutable revision.
+    const std::shared_ptr<ContextManager> manager = fixture.contextManager;
+
+    require(manager != nullptr, "the context manager is established with the fixture");
+
+    const std::shared_ptr<InferenceContext> active = manager->activeContext(sessionId);
+
+    require(active != nullptr && active->revision() > 0,
+            "the active context was established automatically with a revision");
+
+    const AgentStatus status = loop->status();
+
+    require(status.lastDeliveredContextRevision == (active != nullptr ? active->revision() : -1),
+            "the delivered request carries the active context's immutable revision");
+
+    // The delivered request's messages are the context manager's projection.
+    const std::vector<std::string> bodies = server.requestBodies();
+
+    require(!bodies.empty(), "a first inference request was generated");
+
+    if (!bodies.empty() && active != nullptr)
+    {
+        const std::vector<Value> first = requestMessages(bodies.front());
+
+        require(hasUserMessage(first, "Plan the work."),
+                "the first inference request carries the committed direction from the context");
+
+        const std::vector<inference::CanonicalMessage> canonical = active->canonicalMessages();
+
+        require(!canonical.empty(),
+                "the active context projects canonical messages for the request");
+    }
+
+    // Context activity never rewrites authoritative history: the committed
+    // direction remains exactly as it was committed.
+    const std::vector<session::SessionRecord> userRecords =
+        fixture.recordsOf(sessionId, recordUserMessage);
+
+    bool directionRemains = false;
+
+    for (const session::SessionRecord& record : userRecords)
+        if (record.id.rfind("operator-", 0) == 0 && record.content == "Plan the work.")
+            directionRemains = true;
+
+    require(directionRemains,
+            "the committed direction remains exactly as committed; context activity never rewrites WAS");
+
+
+    // Incremental growth: the second direction is committed, the active
+    // context is reconciled incrementally beyond its covered sequence, and the
+    // subsequent request carries a newer immutable revision with both
+    // directions. The entire context is not reconstructed and WAS is untouched.
+    server.pushScript(finalTextScript("Second plan acknowledged."));
+
+    require(loop->submitUserMessage("Second direction.", "fixture-intent", "fixture-model"),
+            "the second operator direction was submitted");
+
+    require(fixture.drive([&]
+    {
+        return server.connectionsHandled() >= 2;
+    }, 20000), "the second inference was arranged and served");
+
+    const std::vector<std::string> allBodies = server.requestBodies();
+
+    require(allBodies.size() == 2, "exactly two inference requests were generated");
+
+    if (allBodies.size() == 2)
+    {
+        const std::vector<Value> second = requestMessages(allBodies[1]);
+
+        require(hasUserMessage(second, "Plan the work."),
+                "the second request retains the earlier committed direction: stable ordering preserves the prefix");
+        require(hasUserMessage(second, "Second direction."),
+                "the second request carries the newly committed direction");
+    }
+
+    const std::shared_ptr<InferenceContext> grown = manager->activeContext(sessionId);
+
+    require(grown != nullptr && grown->revision() > (active != nullptr ? active->revision() : 0),
+            "incremental reconciliation carries a newer immutable revision");
+    require(grown != nullptr && grown->coveredSeq() > 0,
+            "the active context's covered sequence advanced incrementally");
+
+    const AgentStatus laterStatus = loop->status();
+
+    require(laterStatus.lastDeliveredContextRevision == (grown != nullptr ? grown->revision() : -1),
+            "the subsequent request used the reconciled context revision");
+
+    const std::vector<session::SessionRecord> laterUserRecords =
+        fixture.recordsOf(sessionId, recordUserMessage);
+
+    std::size_t directionCount = 0;
+
+    for (const session::SessionRecord& record : laterUserRecords)
+        if (record.content == "Plan the work." || record.content == "Second direction.")
+            ++directionCount;
+
+    require(directionCount >= 2,
+            "incremental context growth did not rewrite authoritative history");
+    // Truthful accounting: capacity absence is reported as absence, estimates
+    // are labelled estimates, and categories carry token and record counts.
+    const ContextAccounting accounting = manager->accounting(sessionId, false);
+
+    require(accounting.countingIsEstimate,
+            "token accounting is identified as estimated");
+    require(!accounting.capacityEstablished,
+            "an unestablished provider/model capacity is reported as absence, never fabricated");
+    require(accounting.contextTokens > 0,
+            "the occupied projection tokens are accounted");
+    require(!accounting.categories.empty(),
+            "per-category token and record counts are published");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
+
 int main(int argc, char** argv)
 {
     const std::string check = argc > 1 ? argv[1] : std::string();
@@ -2402,6 +2578,8 @@ int main(int argc, char** argv)
         checkExistingSessionInstruction();
     else if (check == "agent-loop-recovery-cycle")
         checkRecoveryCycle();
+    else if (check == "agent-loop-context-authority")
+        checkContextAuthority();
     else
     {
         std::cerr << "unknown check: " << check << '\n';

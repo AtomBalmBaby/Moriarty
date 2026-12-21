@@ -60,6 +60,11 @@ struct OutgoingInferenceRequest
     // The model-facing message projection, in session order.
     std::vector<inference::CanonicalMessage> messages;
 
+    // The immutable context revision this request's messages came from, when
+    // the context manager is the authority for the session context. Zero means
+    // no context revision was established for the request.
+
+    std::int64_t contextRevision = 0;
     // Whether model tool descriptors are encoded for the request.
     bool includeTools = true;
 

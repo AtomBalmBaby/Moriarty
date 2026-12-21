@@ -383,6 +383,17 @@ public:
     // Called by one of its own discovery executions when it settles.
     void recordDiscoverySettled();
 
+    // Connects the context manager so that discovery publishes the reported
+    // model context capacity through the existing context accounting. Null
+    // means the engine operates without it; the absence is reported by its
+    // absence.
+    void setContextManager(context::ContextManager* manager);
+
+    // Called by one of its own discovery executions when it settles: publishes
+    // each discovered model's reported context capacity to the context manager.
+
+    void publishDiscoveredCapacities(const std::vector<inference::DiscoveredModel>& models);
+
     // Request cancellation of every execution this capability spawned that is
     // still in flight. Used by the engine's graceful shutdown so outstanding
     // obligations settle through their own states instead of burning the
@@ -416,6 +427,10 @@ private:
     session::SessionReadinessStore& sessionStoreReadiness_;
     std::string sessionScopeName_;
     session::NowTracker* nowTracker_ = nullptr;
+
+    // The context manager that receives discovered model capacities. Null when
+    // none is established.
+    context::ContextManager* contextManager_ = nullptr;
 
     // Weak references to spawned executions, for graceful shutdown only.
     std::vector<std::weak_ptr<InferenceRequestExecution>> spawnedExecutions_;

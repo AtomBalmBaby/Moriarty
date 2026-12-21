@@ -102,7 +102,7 @@ test("active and candidate donuts use physical capacity rather than consumed plu
     assert.ok(text.includes("/ 1,000"));
     assert.ok(text.includes("50.0%"));
     assert.ok(text.includes("Potential reduction: 100 tokens / 20.0%"));
-    assert.ok(text.includes("Missing protocol fields: categoryBreakdown"));
+    assert.ok(text.includes("Context composition comes from the engine's accounting"));
 });
 
 test("missing and stale candidates are unavailable and stale is not invented", () =>
@@ -112,6 +112,45 @@ test("missing and stale candidates are unavailable and stale is not invented", (
 
     const stale = harness({ active: projection(), candidate: projection({ kind: "candidate" }), candidateStale: true, promotionCount: 0, rebuildCount: 0, lastConstructionFailure: "" });
     assert.ok(stale.dom.byId("context-body").textContent.includes("Stale"));
+});
+
+test("the category breakdown is presented from the engine's accounting", () =>
+{
+    const contextValue = {
+        active: {
+            ...projection({ consumedEstimatedTokens: 500 }),
+            accounting: {
+                capacityEstablished: true,
+                capacityTokens: 1000,
+                occupiedTokens: 500,
+                contextTokens: 400,
+                toolDefinitionTokens: 80,
+                commonInstructionTokens: 20,
+                toolDefinitionsReported: true,
+                commonInstructionsReported: true,
+                generationReserveTokens: 100,
+                estimateMarginTokens: 50,
+                remainingCapacityTokens: 350,
+                countingIsEstimate: true,
+                categoryBreakdown: [
+                    { category: "tool_definitions", tokens: 80, records: 3, percentage: 16 },
+                    { category: "user_messages", tokens: 420, records: 9, percentage: 84 }
+                ]
+            }
+        },
+        candidate: null,
+        candidateStale: false,
+        promotionCount: 0,
+        rebuildCount: 1,
+        lastProjectionFailure: ""
+    };
+    const { dom } = harness(contextValue);
+    const text = dom.byId("context-body").textContent;
+
+    assert.ok(text.includes("tool_definitions: 80 tokens / 3 records / 16.0%"));
+    assert.ok(text.includes("user_messages: 420 tokens / 9 records / 84.0%"));
+    assert.ok(text.includes("500"));
+    assert.ok(text.includes("/ 1,000"));
 });
 
 test("candidate SVG is keyboard and pointer accessible and no separate promote button is rendered", () =>

@@ -20,6 +20,8 @@
 #include <sstream>
 
 #include "moriarty/engine/json.h"
+#include "moriarty/engine/configuration_loader.h"
+#include "moriarty/engine/model_tool_adapter.h"
 
 namespace moriarty::engine::context
 {
@@ -385,6 +387,10 @@ ContextBuildResult ContextBuilder::build(const std::string& sessionId,
         if (item.seq > newestRecordSeq)
             newestRecordSeq = item.seq;
 
+    // The projection's covered sequence is the greatest authoritative record
+    // sequence it incorporates; incremental maintenance appends beyond it.
+    context.setCoveredSeq(newestRecordSeq > 0 ? newestRecordSeq : 0);
+
     const std::int64_t windowStartSeq = newestRecordSeq - windowSize + 1;
 
     std::int64_t lastUserMessageSeq = -1;
@@ -592,6 +598,149 @@ ContextBuildResult ContextBuilder::build(const std::string& sessionId,
     return result;
 }
 
+ContextBuildResult ContextBuilder::extend(const std::string& sessionId,
+                                          const InferenceContext& active,
+                                          const std::vector<session::SessionRecord>& newRecords,
+                                          const ContextBudget& budget)
+{
+    ContextBuildResult result;
+
+    InferenceContext context = active;
+
+    context.sessionId_ = sessionId;
+    context.budget_ = budget;
+    context.builtAt_ = std::chrono::system_clock::now();
+
+    std::unordered_set<std::string> knownIds;
+
+    for (const ContextItem& item : context.items_)
+        knownIds.insert(item.recordId);
+
+    for (const ContextItem& item : context.excluded_)
+        knownIds.insert(item.recordId);
+
+    // Convert the committed records beyond the covered sequence. Thinking and
+    // outcome events are not model input; they are never appended.
+    std::vector<ContextItem> appended;
+    std::int64_t greatestSeq = context.coveredSeq_;
+
+    for (const session::SessionRecord& record : newRecords)
+    {
+        // The covered sequence advances to the observed authoritative position
+        // even when the record is already known or excluded: reconciliation
+        // never livelocks on records the projection already carries.
+        if (record.seq > greatestSeq)
+            greatestSeq = record.seq;
+
+        if (record.seq <= context.coveredSeq_ || knownIds.count(record.id) != 0)
+            continue;
+
+        if (record.kind == session::recordThinking || record.kind == session::recordEvent)
+            continue;
+
+        ContextItem item;
+
+        item.recordId = record.id;
+        item.seq = record.seq;
+        item.kind = record.kind;
+        item.role = record.role;
+        item.requestId = record.requestId;
+        item.parentId = record.parentId;
+        item.content = record.content;
+        item.payload = record.payload;
+        item.estimatedTokens = TokenEstimator::estimate(record.content) +
+                                TokenEstimator::estimate(record.payload) / 2;
+
+        if (record.kind == session::recordToolInvocation)
+            item.purpose = payloadMember(parsePayload(record.payload), "purpose");
+
+        item.origin = ItemOrigin::Included;
+
+        appended.push_back(std::move(item));
+
+    }
+
+    // The covered sequence advances to the observed authoritative position even
+    // when ordinary overflow is excluded: excluded information remains
+    // accessible through the database and is never silently re-attempted.
+    context.setCoveredSeq(greatestSeq);
+
+    const std::int64_t ceiling = budget.effectiveInputCeiling();
+
+    // The essential latest direction must fit; it is never silently exceeded.
+    std::int64_t lastUserSeq = -1;
+
+    for (const ContextItem& item : appended)
+        if (item.kind == session::recordUserMessage && item.seq > lastUserSeq)
+            lastUserSeq = item.seq;
+
+    std::int64_t essentialTotal = context.consumedEstimatedTokens_;
+
+    for (const ContextItem& item : appended)
+        if ((item.kind == session::recordUserMessage && item.seq == lastUserSeq) ||
+            item.kind == session::recordMissionInstruction)
+            essentialTotal += item.estimatedTokens;
+
+    if (ceiling > 0 && essentialTotal > ceiling)
+    {
+        result.failure.essentialInformationCannotFit = true;
+        result.failure.message =
+            "the essential latest direction (" + std::to_string(essentialTotal) +
+            " estimated tokens) exceeds the effective input ceiling (" +
+            std::to_string(ceiling) + " tokens). Reconstruct or promote a candidate; "
+            "the context is never silently exceeded";
+        return result;
+    }
+
+    // Include appended information newest-first while it fits, preserving the
+    // existing prefix and stable ordering for provider cache retention.
+    std::vector<size_t> positions;
+
+    for (size_t position = 0; position < appended.size(); ++position)
+        positions.push_back(position);
+
+    std::sort(positions.begin(), positions.end(),
+              [&appended](size_t left, size_t right) { return appended[left].seq > appended[right].seq; });
+
+    std::int64_t consumed = context.consumedEstimatedTokens_;
+
+    std::vector<std::string> categories = context.excludedCategories();
+
+    for (const size_t position : positions)
+    {
+        ContextItem item = appended[position];
+
+        if (ceiling > 0 && consumed + item.estimatedTokens > ceiling)
+        {
+            item.origin = ItemOrigin::Excluded;
+            item.exclusionCategory = "budget_ceiling";
+            item.exclusionReason = "the effective input ceiling is reached; excluded information "
+                                   "remains accessible through the database";
+            context.excluded_.push_back(std::move(item));
+
+            if (std::find(categories.begin(), categories.end(), "budget_ceiling") == categories.end())
+                categories.push_back("budget_ceiling");
+
+            continue;
+        }
+
+        consumed += item.estimatedTokens;
+        context.items_.push_back(std::move(item));
+    }
+
+    std::sort(context.items_.begin(), context.items_.end(),
+              [](const ContextItem& left, const ContextItem& right) { return left.seq < right.seq; });
+
+    context.consumedEstimatedTokens_ = consumed;
+    context.tokenEstimated_ = TokenEstimator::countingIsEstimate;
+    context.setExcludedCategories(std::move(categories));
+
+    result.succeeded = true;
+    result.context = std::move(context);
+
+    return result;
+}
+
 // ---------------------------------------------------------------------------
 // CompactionEvaluator
 // ---------------------------------------------------------------------------
@@ -714,20 +863,25 @@ CompactionDecision CompactionEvaluator::evaluate(const CompactionInputs& inputs)
 ContextManager::ContextManager(StateMachineList& machines,
                                notifications::ChangeDispatcher* changeNotifications,
                                std::string scopeName,
-                                                               session::SessionReadinessStore& storeReadiness,
+                               session::SessionReadinessStore& storeReadiness,
                                session::NowTracker* nowTracker,
                                InferenceBoundaryProbe* boundaryProbe,
-                               ContextSelectionPolicy policy)
+                               ContextSelectionPolicy policy,
+                               protocol::CapabilityRegistry* capabilityRegistry,
+                               configuration::ConfigurationStore* configurationStore)
     : StateMachine(contextMgr::OBSERVE),
       machines_(machines),
       changeDispatcher_(changeNotifications),
       scopeName_(std::move(scopeName)),
-             storeReadiness_(storeReadiness),
+      storeReadiness_(storeReadiness),
       nowTracker_(nowTracker),
       boundaryProbe_(boundaryProbe),
-      policy_(std::move(policy))
+      policy_(std::move(policy)),
+      capabilityRegistry_(capabilityRegistry),
+      configurationStore_(configurationStore)
 {
 }
+
 
 ContextManager::~ContextManager()
 {
@@ -775,8 +929,10 @@ void ContextManager::observeNotifications()
         notifications::SubscriptionInterest interest;
 
         interest.scopeName = scopeName_;
-        interest.categories = { "session_records", "session_executions",
-                               "context_projections", "handoffs" };
+    // The manager's own projection descriptions are not authoritative
+    // information changes: committing a projection description never
+    // invalidates a candidate. Authoritative committed information does.
+    interest.categories = { "session_records", "session_executions", "handoffs" };
 
         std::string message;
 
@@ -865,8 +1021,19 @@ bool ContextManager::requestConstruction(const std::string& sessionId,
                                          std::string correlationId,
                                          std::string handoffId)
 {
-        if (storeReadiness_.tryAcquire(scopeName_) == nullptr)
+    if (storeReadiness_.tryAcquire(scopeName_) == nullptr)
         return false;
+
+    // A construction for this session already in progress: committed changes
+    // never cause indiscriminate continuous reconstruction.
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+
+        if (pendingConstructions_.count(sessionId) != 0)
+            return false;
+
+        pendingConstructions_.insert(sessionId);
+    }
 
     machines_.create<ContextConstructionExecution>(machines_, *this, sessionId, budget,
                                                   promote, emitter, std::move(correlationId),
@@ -876,6 +1043,264 @@ bool ContextManager::requestConstruction(const std::string& sessionId,
 
     return true;
 }
+
+void ContextManager::establishCapacity(const std::string& sessionId, std::int64_t capacityTokens)
+{
+    if (capacityTokens <= 0)
+        return;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    establishedCapacity_[sessionId] = capacityTokens;
+}
+
+std::optional<std::int64_t> ContextManager::establishedCapacity(const std::string& sessionId) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    const auto found = establishedCapacity_.find(sessionId);
+
+    return found == establishedCapacity_.end() ? std::nullopt
+                                               : std::optional<std::int64_t>(found->second);
+}
+
+void ContextManager::establishModelCapacity(const std::string& modelId, std::int64_t capacityTokens)
+{
+    if (modelId.empty() || capacityTokens <= 0)
+        return;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    modelCapacities_[modelId] = capacityTokens;
+}
+
+ContextBudget ContextManager::budgetFor(const std::string& sessionId, const std::string& model) const
+{
+    ContextBudget budget;
+
+    const std::optional<std::int64_t> established = establishedCapacity(sessionId);
+
+    if (established.has_value())
+        budget.capacityTokens = established;
+    else if (!model.empty())
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+
+        const auto found = modelCapacities_.find(model);
+
+        if (found != modelCapacities_.end())
+            budget.capacityTokens = found->second;
+    }
+
+    return budget;
+}
+
+bool ContextManager::constructionPending(const std::string& sessionId) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    return pendingConstructions_.count(sessionId) != 0;
+}
+
+bool ContextManager::requestReconciliation(const std::string& sessionId,
+                                           const ContextBudget& budget,
+                                           protocol::InvocationEmitter* emitter,
+                                           std::string correlationId)
+{
+    const std::shared_ptr<InferenceContext> active = activeContext(sessionId);
+
+    if (active == nullptr)
+        return false;
+
+    if (storeReadiness_.tryAcquire(scopeName_) == nullptr)
+        return false;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+
+        if (pendingConstructions_.count(sessionId) != 0)
+            return false;
+
+        pendingConstructions_.insert(sessionId);
+    }
+
+    machines_.create<ContextConstructionExecution>(machines_, *this, sessionId, budget,
+                                                  false, emitter, std::move(correlationId),
+                                                  std::string(), active->coveredSeq());
+
+    ++constructionCount_;
+
+    return true;
+}
+
+void ContextManager::reportConstructionSettled(const std::string& sessionId)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    pendingConstructions_.erase(sessionId);
+}
+
+void ContextManager::reportProjectionFailure(const std::string& sessionId,
+                                             const std::string& message)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    sessions_[sessionId].lastProjectionFailure = message;
+}
+
+namespace
+{
+
+// The accounting category of one committed record kind. Thinking and outcome
+// events are not model input; they never appear in a projection's included
+// items, so they are never accounted here.
+std::string accountingCategory(const std::string& kind)
+{
+    if (kind == session::recordUserMessage)
+        return "user_messages";
+    if (kind == session::recordAssistantResponse)
+        return "assistant_responses";
+    if (kind == session::recordToolInvocation)
+        return "tool_invocations";
+    if (kind == session::recordToolResult)
+        return "tool_results";
+    if (kind == session::recordMissionInstruction)
+        return "instructions";
+    if (kind == "handoff_report")
+        return "handoff";
+    if (kind == "todo")
+        return "todos";
+
+    return kind.empty() ? std::string("other") : kind;
+}
+
+}
+
+ContextAccounting ContextManager::accounting(const std::string& sessionId, bool candidate) const
+{
+    ContextAccounting accounting;
+
+    const std::shared_ptr<InferenceContext> context =
+        candidate ? candidateContext(sessionId) : activeContext(sessionId);
+
+    ContextBudget budget;
+
+    if (context != nullptr)
+    {
+        budget = context->budget();
+        accounting.contextTokens = context->consumedEstimatedTokens();
+        accounting.countingIsEstimate = context->tokenEstimated();
+    }
+
+    std::optional<std::int64_t> capacity = budget.capacityTokens;
+
+    if (!capacity.has_value())
+        capacity = establishedCapacity(sessionId);
+
+    if (context != nullptr)
+    {
+        std::unordered_map<std::string, ContextCategoryAccounting> byCategory;
+
+        for (const ContextItem& item : context->items())
+        {
+            const std::string category = accountingCategory(item.kind);
+            ContextCategoryAccounting& entry = byCategory[category];
+
+            entry.category = category;
+            entry.tokens += item.estimatedTokens;
+            ++entry.records;
+        }
+
+        // Model-facing tool definitions and the common instruction are
+        // accounted when the catalog is available. Unavailability is reported
+        // as absence, never fabricated.
+        if (capabilityRegistry_ != nullptr)
+        {
+            inference::ModelToolSettings toolSettings;
+            std::string settingsMessage;
+
+            const auto engineConfiguration = configurationStore_ != nullptr
+                ? configurationStore_->tryAcquireEngine()
+                : nullptr;
+
+            if (engineConfiguration != nullptr)
+                inference::ModelToolSettings::loadFromConfiguration(*engineConfiguration,
+                                                                      toolSettings, settingsMessage);
+
+            inference::ModelToolAdapter adapter;
+            std::vector<protocol::Value> tools;
+            std::string encodeMessage;
+
+            adapter.encodeCatalog(capabilityRegistry_->catalog(), tools, encodeMessage,
+                                  toolSettings.offeredParameters());
+
+            if (encodeMessage.empty())
+            {
+                accounting.toolDefinitionsReported = true;
+
+                std::int64_t tokens = 0;
+
+                for (const protocol::Value& tool : tools)
+                    tokens += TokenEstimator::estimate(tool.serialize());
+
+                accounting.toolDefinitionTokens = tokens;
+
+                ContextCategoryAccounting entry;
+                entry.category = "tool_definitions";
+                entry.tokens = tokens;
+                entry.records = static_cast<std::int64_t>(tools.size());
+                byCategory[entry.category] = entry;
+            }
+
+            const std::string instruction = adapter.commonParameterSection();
+
+            if (!instruction.empty())
+            {
+                accounting.commonInstructionsReported = true;
+                accounting.commonInstructionTokens = TokenEstimator::estimate(instruction);
+
+                ContextCategoryAccounting entry;
+                entry.category = "common_instructions";
+                entry.tokens = accounting.commonInstructionTokens;
+                entry.records = 1;
+                byCategory[entry.category] = entry;
+            }
+        }
+
+        accounting.occupiedTokens = accounting.contextTokens +
+                                    accounting.toolDefinitionTokens +
+                                    accounting.commonInstructionTokens;
+
+        for (auto& pair : byCategory)
+            if (accounting.occupiedTokens > 0)
+                pair.second.percentage =
+                    static_cast<double>(pair.second.tokens) * 100.0 /
+                    static_cast<double>(accounting.occupiedTokens);
+
+        for (const auto& pair : byCategory)
+            accounting.categories.push_back(pair.second);
+
+        std::sort(accounting.categories.begin(), accounting.categories.end(),
+                  [](const ContextCategoryAccounting& left, const ContextCategoryAccounting& right) {
+                      return left.category < right.category;
+                  });
+    }
+
+    accounting.generationReserveTokens = budget.generationReserveTokens;
+    accounting.estimateMarginTokens = budget.estimateMarginTokens;
+
+    if (capacity.has_value() && *capacity > 0)
+    {
+        accounting.capacityEstablished = true;
+        accounting.capacityTokens = *capacity;
+        accounting.remainingCapacityTokens = *capacity - accounting.occupiedTokens -
+                                            accounting.generationReserveTokens -
+                                            accounting.estimateMarginTokens;
+    }
+
+    return accounting;
+}
+
 
 std::shared_ptr<InferenceContext> ContextManager::activeContext(const std::string& sessionId) const
 {
@@ -1062,12 +1487,21 @@ std::size_t ContextManager::constructionCount() const
 }
 
 bool ContextManager::incorporateConstruction(const std::string& sessionId,
-                                             const ContextBuildResult& result, bool promote,
-                                             std::int64_t& revisionOut)
+                                             const ContextBuildResult& result,
+                                             ConstructionPlacement placement,
+                                             std::int64_t& revisionOut,
+                                             std::string& projectionOwnerOut)
 {
+    projectionOwnerOut.clear();
+
     std::lock_guard<std::mutex> lock(mutex_);
 
     SessionContextState& state = sessions_[sessionId];
+
+    // The construction opportunity is consumed once its result is incorporated,
+    // so committed changes never cause indiscriminate continuous reconstruction
+    // while a later construction remains legitimately requestable.
+    pendingConstructions_.erase(sessionId);
 
     if (!result.succeeded)
     {
@@ -1080,7 +1514,7 @@ bool ContextManager::incorporateConstruction(const std::string& sessionId,
         return false;
     }
 
-        InferenceContext context = result.context;
+    InferenceContext context = result.context;
 
     const std::int64_t previousRevision =
         state.active != nullptr ? state.active->revision()
@@ -1089,16 +1523,25 @@ bool ContextManager::incorporateConstruction(const std::string& sessionId,
     context.setRevision(previousRevision + 1);
     revisionOut = context.revision();
 
-    // Persist the reconstruction record through the existing scope boundary.
-    // It describes the projection; it is never authoritative history.
+    // Persist the projection description through the existing scope boundary.
+    // It describes the projection with its truthful placement; it is never
+    // authoritative history and never a complete projection.
     const std::shared_ptr<session::SessionStore> store = storeReadiness_.tryAcquire(scopeName_);
 
     if (store != nullptr)
     {
-        const std::string projectionId = "projection-" + sessionId + "-" + std::to_string(context.revision());
+        const std::string projectionId =
+            "projection-" + sessionId + "-" + std::to_string(context.revision());
 
-                store->recordContextProjection(
-            sessionId, projectionId, context.kind(), context.handoffId(),
+        projectionOwnerOut = "context-projection-" + projectionId;
+
+        const std::string placementKind =
+            placement == ConstructionPlacement::Candidate
+                ? std::string("candidate")
+                : (context.kind() == "handoff" ? context.kind() : std::string("active"));
+
+        store->recordContextProjection(
+            sessionId, projectionId, placementKind, context.handoffId(),
             context.budget().configuredBudgetTokens,
             context.budget().capacityTokens.value_or(0),
             context.budget().generationReserveTokens,
@@ -1107,12 +1550,12 @@ bool ContextManager::incorporateConstruction(const std::string& sessionId,
             static_cast<std::int64_t>(context.items().size()),
             excludedCategoriesJson(context.excludedCategories()),
             context.constructionMs(),
-            "context-projection-" + projectionId);
+            projectionOwnerOut);
     }
 
     ++state.rebuildCount;
 
-    if (promote)
+    if (placement == ConstructionPlacement::Promote)
     {
         if (boundaryProbe_ != nullptr && !boundaryProbe_->requestBoundarySafe(sessionId))
         {
@@ -1121,7 +1564,7 @@ bool ContextManager::incorporateConstruction(const std::string& sessionId,
             state.candidate = std::make_shared<InferenceContext>(context);
             state.candidateStale = false;
             state.candidateBuiltAtMs = systemMillis();
-                    return false;
+            return false;
         }
 
         state.active = std::make_shared<InferenceContext>(context);
@@ -1130,7 +1573,17 @@ bool ContextManager::incorporateConstruction(const std::string& sessionId,
         state.lastConstructionFailure.clear();
         ++state.promotionCount;
         ++promotionCount_;
-                return true;
+        return true;
+    }
+
+    if (placement == ConstructionPlacement::Active)
+    {
+        // Incremental maintenance replaces the active context with the appended
+        // revision. Every outgoing request carries its own immutable revision,
+        // so an in-flight request is never mutated underneath.
+        state.active = std::make_shared<InferenceContext>(context);
+        state.lastConstructionFailure.clear();
+        return true;
     }
 
     state.candidate = std::make_shared<InferenceContext>(context);
@@ -1151,7 +1604,8 @@ ContextConstructionExecution::ContextConstructionExecution(StateMachineList& mac
                                                             bool promote,
                                                             protocol::InvocationEmitter* emitter,
                                                             std::string correlationId,
-                                                            std::string handoffId)
+                                                            std::string handoffId,
+                                                            std::int64_t reconcileAfterSeq)
     : machines_(machines),
       manager_(manager),
       sessionId_(std::move(sessionId)),
@@ -1160,7 +1614,8 @@ ContextConstructionExecution::ContextConstructionExecution(StateMachineList& mac
       emitter_(emitter),
       correlationId_(std::move(correlationId)),
       handoffId_(std::move(handoffId)),
-      startedAt_(std::chrono::steady_clock::now())
+      startedAt_(std::chrono::steady_clock::now()),
+      reconcileAfterSeq_(reconcileAfterSeq)
 {
     state = contextExecution::SUBMIT;
 }
@@ -1187,6 +1642,15 @@ std::string ContextConstructionExecution::describeState(StateValue value) const
 
         case contextExecution::SETTLE:
             return "context:SETTLE";
+
+        case contextExecution::RECOVER:
+            return "context:RECOVER";
+
+        case contextExecution::AWAIT_RECOVERY:
+            return "context:AWAIT_RECOVERY";
+
+        case contextExecution::AWAIT_PROJECTION:
+            return "context:AWAIT_PROJECTION";
 
         default:
             return StateMachine::describeState(value);
@@ -1223,6 +1687,95 @@ void ContextConstructionExecution::execute()
                 return;
             }
 
+            if (reconcileAfterSeq_ >= 0)
+            {
+                // Incremental reconciliation: retrieve the authoritative records
+                // committed after the active context's covered sequence.
+                history_ = store_->fetchHistory(sessionId_, reconcileAfterSeq_,
+                                                std::string(), 0, owner_);
+
+                if (!history_.submitted())
+                {
+                    failureMessage_ = history_.failureMessage;
+                    state = contextExecution::SETTLE;
+                }
+                else
+                    state = contextExecution::AWAIT_SOURCE;
+
+                return;
+            }
+
+            // Capacity recovery: when nothing established the provider/model
+            // capacity, the latest persisted projection summary is retrieved
+            // through the existing persistence architecture. The summary row is
+            // a description of a projection; it is never treated as a complete
+            // context projection and never as authoritative history.
+            if (!budget_.capacityTokens.has_value() &&
+                !manager_.establishedCapacity(sessionId_).has_value())
+            {
+                recoveryOwner_ = "context-recovery-" + sessionId_ + "-" +
+                                 std::to_string(constructionCounter.fetch_add(1) + 1);
+
+                recovery_ = store_->fetchLatestProjection(sessionId_, std::string(),
+                                                           recoveryOwner_);
+
+                if (recovery_.submitted())
+                {
+                    state = contextExecution::AWAIT_RECOVERY;
+                    return;
+                }
+
+                // The recovery could not be submitted; its absence is reported by
+                // its absence and the construction proceeds with no established
+                // capacity, truthfully.
+            }
+
+            source_ = store_->fetchContextSource(sessionId_, 0, owner_);
+
+            if (!source_.submitted())
+            {
+                failureMessage_ = source_.failureMessage;
+                state = contextExecution::SETTLE;
+            }
+            else
+                state = contextExecution::AWAIT_SOURCE;
+        }
+
+        break;
+
+        case contextExecution::AWAIT_RECOVERY:
+        {
+            // Own waiting and own timeout. The completion is observed, never
+            // called back.
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - startedAt_);
+
+            if (elapsed >= ownTimeout_)
+            {
+                failureMessage_ = "the projection summary recovery did not complete within this "
+                                  "execution's own bound";
+                state = contextExecution::SETTLE;
+                return;
+            }
+
+            database::CompletedOperation record;
+
+            if (!store_->scope()->takeCompletedFor(recoveryOwner_, record))
+                return;
+
+            if (record.status == database::OperationStatus::Succeeded &&
+                recovery_.outcome != nullptr && recovery_.outcome->succeeded &&
+                recovery_.outcome->found && recovery_.outcome->projection.capacityTokens > 0)
+            {
+                // The capacity is recovered from the latest persisted projection
+                // summary. The summary describes a projection; it is never a
+                // complete projection and never authoritative history.
+                budget_.capacityTokens = recovery_.outcome->projection.capacityTokens;
+                manager_.establishCapacity(sessionId_, *budget_.capacityTokens);
+            }
+
+            recovery_.outcome.reset();
+
             source_ = store_->fetchContextSource(sessionId_, 0, owner_);
 
             if (!source_.submitted())
@@ -1253,16 +1806,30 @@ void ContextConstructionExecution::execute()
 
             database::CompletedOperation record;
 
-                        if (!store_->scope()->takeCompletedFor(owner_, record))
+            if (!store_->scope()->takeCompletedFor(owner_, record))
                 return;
 
-            if (record.status != database::OperationStatus::Succeeded ||
-                source_.outcome == nullptr || !source_.outcome->succeeded)
+            if (reconcileAfterSeq_ >= 0)
             {
-                failureMessage_ = source_.outcome != nullptr && !source_.outcome->message.empty()
-                                     ? source_.outcome->message : record.message;
-                state = contextExecution::SETTLE;
-                return;
+                if (record.status != database::OperationStatus::Succeeded ||
+                    history_.outcome == nullptr || !history_.outcome->succeeded)
+                {
+                    failureMessage_ = history_.outcome != nullptr && !history_.outcome->message.empty()
+                                          ? history_.outcome->message : record.message;
+                    state = contextExecution::SETTLE;
+                    return;
+                }
+            }
+            else
+            {
+                if (record.status != database::OperationStatus::Succeeded ||
+                    source_.outcome == nullptr || !source_.outcome->succeeded)
+                {
+                    failureMessage_ = source_.outcome != nullptr && !source_.outcome->message.empty()
+                                          ? source_.outcome->message : record.message;
+                    state = contextExecution::SETTLE;
+                    return;
+                }
             }
 
             state = contextExecution::BUILD;
@@ -1275,15 +1842,70 @@ void ContextConstructionExecution::execute()
             // Deterministic construction over authoritative records. Excluded
             // information remains accessible through the database; nothing here
             // deletes or overwrites authoritative history.
-            ContextBuildResult built = ContextBuilder::build(
-                sessionId_, source_.outcome->records, source_.outcome->todos,
-                source_.outcome->handoffs, manager_.policyForConstruction(), budget_,
-                !handoffId_.empty(), handoffId_);
+            ContextBuildResult built;
 
-                        becameActive_ = manager_.incorporateConstruction(sessionId_, built, promote_, builtRevision_);
+            if (reconcileAfterSeq_ >= 0)
+            {
+                const std::shared_ptr<InferenceContext> active = manager_.activeContext(sessionId_);
+
+                if (active == nullptr)
+                {
+                    failureMessage_ = "the active context no longer exists; reconciliation "
+                                      "cannot extend it";
+                    state = contextExecution::SETTLE;
+                    return;
+                }
+
+                built = ContextBuilder::extend(sessionId_, *active,
+                                              history_.outcome->records, budget_);
+            }
+            else
+            {
+                built = ContextBuilder::build(
+                    sessionId_, source_.outcome->records, source_.outcome->todos,
+                    source_.outcome->handoffs, manager_.policyForConstruction(), budget_,
+                    !handoffId_.empty(), handoffId_);
+            }
+
+            const ConstructionPlacement placement =
+                reconcileAfterSeq_ >= 0 ? ConstructionPlacement::Active
+                    : (promote_ ? ConstructionPlacement::Promote
+                                : ConstructionPlacement::Candidate);
+
+            becameActive_ = manager_.incorporateConstruction(sessionId_, built, placement,
+                                                             builtRevision_, projectionOwner_);
 
             if (!built.succeeded)
                 failureMessage_ = built.failure.message.empty() ? built.message : built.failure.message;
+
+            if (built.succeeded && !projectionOwner_.empty())
+                state = contextExecution::AWAIT_PROJECTION;
+            else
+                state = contextExecution::SETTLE;
+        }
+
+        break;
+
+        case contextExecution::AWAIT_PROJECTION:
+        {
+            // Observe the projection persistence completion. The failure is
+            // reported truthfully; the constructed context remains in memory and
+            // the failure is never accommodated.
+            database::CompletedOperation record;
+
+            if (!store_->scope()->takeCompletedFor(projectionOwner_, record))
+                return;
+
+            if (record.status != database::OperationStatus::Succeeded)
+            {
+                projectionConfirmed_ = false;
+                projectionMessage_ = record.message;
+                manager_.reportProjectionFailure(sessionId_, record.message);
+            }
+            else
+            {
+                projectionConfirmed_ = true;
+            }
 
             state = contextExecution::SETTLE;
         }
@@ -1293,6 +1915,9 @@ void ContextConstructionExecution::execute()
         case contextExecution::SETTLE:
         {
             settled_ = true;
+
+            // The pending-construction guard reflects actual progress.
+            manager_.reportConstructionSettled(sessionId_);
 
             if (emitter_ != nullptr && !correlationId_.empty())
             {
@@ -1310,6 +1935,10 @@ void ContextConstructionExecution::execute()
                     value.setMember("kind", protocol::Value::text(promote_ ? "active" : "candidate"));
                     value.setMember("promoted", protocol::Value::boolean(becameActive_));
                     value.setMember("tokenEstimated", protocol::Value::boolean(true));
+                    value.setMember("projectionConfirmed", protocol::Value::boolean(projectionConfirmed_));
+
+                    if (!projectionMessage_.empty())
+                        value.setMember("projectionMessage", protocol::Value::text(projectionMessage_));
 
                     if (!handoffId_.empty())
                         value.setMember("handoffId", protocol::Value::text(handoffId_));

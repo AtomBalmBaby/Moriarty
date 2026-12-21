@@ -18,6 +18,10 @@
 
 const LAYOUT_STORAGE_KEY = "moriarty-web-layout";
 
+// The selected session survives browser reloads as an interface preference only;
+// it is never authoritative state.
+const SESSION_STORAGE_KEY = "moriarty-web-selected-session";
+
 // Default canvas arrangement. Every panel is draggable and resizable; the
 // arrangement is persisted in local storage as an interface preference only.
 const DEFAULT_LAYOUT =
@@ -256,6 +260,18 @@ async function selectSession(sessionId, quiet = false)
 {
     app.state.selectedSession = sessionId;
 
+    try
+    {
+        if (sessionId === "")
+            window.localStorage.removeItem(SESSION_STORAGE_KEY);
+        else
+            window.localStorage.setItem(SESSION_STORAGE_KEY, sessionId);
+    }
+    catch (error)
+    {
+        // A storage failure does not affect the engine's selection.
+    }
+
     await app.widgets.conversation.loadHistory().catch(() => {});
     await app.widgets.current_activity.loadNow().catch(() => {});
     await app.widgets.agent.refreshStatus().catch(() => {});
@@ -306,6 +322,17 @@ function startPolling()
         {
         }
     }, 1500);
+
+    // The context widget is connected to current context state through the
+    // existing load mechanism: the engine's accounting is re-read on its own
+    // cadence while a session is selected.
+    window.setInterval(async () =>
+    {
+        if (app.state.selectedSession === "" || !app.client.connected)
+            return;
+
+        await app.widgets.context.load().catch(() => {});
+    }, 2000);
 }
 
 // ---------------------------------------------------------------------------
@@ -352,6 +379,21 @@ function boot()
         app.widgets[name].mount();
 
     startPolling();
+    // The session selection is preserved across reloads: the stored preference
+    // is restored before connecting, and reconnecting re-selects it against the
+    // engine's authoritative session list.
+    try
+    {
+        const stored = window.localStorage.getItem(SESSION_STORAGE_KEY);
+
+        if (stored !== null && stored !== "")
+            app.state.selectedSession = stored;
+    }
+    catch (error)
+    {
+        // A corrupt preference is discarded, never accommodated.
+    }
+
     app.client.connect();
 }
 

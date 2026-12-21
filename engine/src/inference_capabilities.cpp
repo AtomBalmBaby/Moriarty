@@ -1295,6 +1295,11 @@ void ModelDiscoveryExecution::settle()
         message = discovered.second;
     }
 
+    // The discovered models' reported context capacities are published through
+    // the existing context accounting when a context manager is established.
+    if (owner_ != nullptr)
+        owner_->publishDiscoveredCapacities(models);
+
     if (models.empty() && !message.empty())
     {
         outcome_.succeeded = false;
@@ -1565,6 +1570,22 @@ void NativeInferenceCapability::recordDiscoverySettled()
 {
     if (inFlightDiscoveries_ > 0)
         --inFlightDiscoveries_;
+}
+
+void NativeInferenceCapability::setContextManager(context::ContextManager* manager)
+{
+    contextManager_ = manager;
+}
+
+void NativeInferenceCapability::publishDiscoveredCapacities(
+    const std::vector<inference::DiscoveredModel>& models)
+{
+    if (contextManager_ == nullptr)
+        return;
+
+    for (const inference::DiscoveredModel& model : models)
+        if (model.contextTokens.has_value())
+            contextManager_->establishModelCapacity(model.id, *model.contextTokens);
 }
 
 bool NativeInferenceCapability::requestBoundarySafe(const std::string& sessionId) const

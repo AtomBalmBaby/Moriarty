@@ -522,6 +522,7 @@ set(SESSION_CHECKS
     session-active-candidate-coexistence
     session-candidate-reconciliation-before-promotion
     session-promotion-safe-boundary
+    session-promotion-changes-projection-without-changing-was
     session-compaction-economics
     session-handoff-preserves-session
     session-handoff-pending-execution-identities
@@ -566,6 +567,7 @@ set(AGENT_LOOP_CHECKS
     agent-loop-request-identity-uniqueness
     agent-loop-existing-session-instruction
     agent-loop-recovery-cycle
+    agent-loop-context-authority
 )
 
 foreach(check IN LISTS AGENT_LOOP_CHECKS)

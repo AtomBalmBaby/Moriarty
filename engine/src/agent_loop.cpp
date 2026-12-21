@@ -107,19 +107,21 @@ void readNodeBoolean(const json::Node& node, bool& output)
 }
 
 AgentLoop::AgentLoop(ThreadedRegistry& workers,
-                      AgentLoopSettings settings,
-                      std::string sessionId,
-                      std::shared_ptr<session::SessionStore> store,
-                      protocol::CapabilityRegistry* registry,
-                      queue::OutgoingInferenceQueue* outgoing,
-                      session::NowTracker* nowTracker)
+                     AgentLoopSettings settings,
+                     std::string sessionId,
+                     std::shared_ptr<session::SessionStore> store,
+                     protocol::CapabilityRegistry* registry,
+                     queue::OutgoingInferenceQueue* outgoing,
+                     session::NowTracker* nowTracker,
+                     context::ContextManager* contextManager)
     : workers_(workers),
       settings_(std::move(settings)),
       sessionId_(std::move(sessionId)),
       store_(std::move(store)),
       registry_(registry),
       outgoing_(outgoing),
-      nowTracker_(nowTracker)
+      nowTracker_(nowTracker),
+      contextManager_(contextManager)
 {
     state = loop::WAIT;
     lastObserveAt_ = std::chrono::steady_clock::now();
@@ -336,6 +338,7 @@ AgentStatus AgentLoop::status() const
     status.stopped = stopped_.load();
     status.interventionReason = interventionReason_;
     status.deliveredRequestCount = deliveredRequestIds_.size();
+    status.lastDeliveredContextRevision = lastDeliveredContextRevision_;
 
     for (const std::string& invocationId : dispatchedInvocationIds_)
         if (knownResultInvocations_.count(invocationId) == 0)
@@ -453,8 +456,6 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
 
             if (!record.content.empty())
             {
-                messageLog_.push_back(inference::CanonicalMessage{
-                    inference::MessageRole::User, record.content, "", "", "" });
                 lastUserContent_ = record.content;
 
                 // Pre-existing directions are not re-delivered after restart.
@@ -510,10 +511,6 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
             if (const json::Node* argumentsNode = root.member("arguments"))
                 candidate.arguments = jsonNodeToValue(*argumentsNode);
 
-            messageLog_.push_back(inference::CanonicalMessage{
-                inference::MessageRole::Assistant, std::string(), callId, functionName,
-                candidate.arguments.serialize() });
-
             if (dispatchedInvocationIds_.count(record.id) != 0)
                 continue;
 
@@ -544,8 +541,6 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
             if (nowTracker_ != nullptr)
                 nowTracker_->toolResult(sessionId_, toolCallId, status, record.content);
 
-            messageLog_.push_back(inference::CanonicalMessage{
-                inference::MessageRole::Tool, record.content, toolCallId, "", "" });
             // Withheld results await the operator's decision and deleted
             // results are excluded permanently; both are excluded from every
             // delivered request while the truthful record remains committed.
@@ -565,11 +560,6 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
             // settled after the observation, by the position of the last
             // settled request; earlier results are history.
             uncarriedResultSeqs.push_back(record.seq);
-        }
-        else if (record.kind == session::recordAssistantResponse && !record.content.empty())
-        {
-            messageLog_.push_back(inference::CanonicalMessage{
-                inference::MessageRole::Assistant, record.content, "", "", "" });
         }
 
         // Thinking is not model input. A settled request marks the position up to
@@ -697,10 +687,93 @@ void AgentLoop::arrangeDelivery()
         return;
     }
 
+    // The context manager is the sole authority for session context
+    // construction. The loop obtains the request's messages and its immutable
+    // revision from it; it never assembles an inference context itself.
+    if (contextManager_ == nullptr)
+    {
+        requestInterruption("the context manager is not established; a session-backed "
+                            "request cannot obtain its context");
+        deliveryNeeded_ = false;
+        return;
+    }
+
+    std::shared_ptr<context::InferenceContext> active = contextManager_->activeContext(sessionId_);
+
+    if (active == nullptr)
+    {
+        // Establish the active context automatically through the context
+        // manager, including the first request of a newly created session. The
+        // delivery remains needed until the construction settles.
+        const context::ContextBudget budget = contextManager_->budgetFor(sessionId_, selectedModel_);
+
+        contextManager_->requestConstruction(sessionId_, budget, true, nullptr, "");
+
+        return;
+    }
+
+    if (active->coveredSeq() < observedSeq_)
+    {
+        // Incremental maintenance: reconcile the active context with the
+        // authoritative records committed since its covered sequence. The
+        // existing prefix and stable ordering are preserved for cache
+        // retention; the entire context is not reconstructed on every
+        // inference request.
+        const context::ContextBudget budget = contextManager_->budgetFor(sessionId_, selectedModel_);
+
+        contextManager_->requestReconciliation(sessionId_, budget, nullptr, "");
+
+        return;
+    }
+
+    // Ceiling pressure: construct a candidate independently; its promotion is
+    // evaluated and occurs at this arrangement boundary, affecting the actual
+    // subsequent request.
+    const std::int64_t ceiling = active->budget().effectiveInputCeiling();
+
+    if (ceiling > 0 && active->remainingHeadroom() <= 0 &&
+        contextManager_->candidateContext(sessionId_) == nullptr)
+    {
+        const context::ContextBudget budget = contextManager_->budgetFor(sessionId_, selectedModel_);
+
+        contextManager_->requestConstruction(sessionId_, budget, false, nullptr, "");
+    }
+
+    const context::SessionContextState* contextState = contextManager_->sessionState(sessionId_);
+
+    if (contextState != nullptr && contextState->candidate != nullptr &&
+        !contextState->candidateStale)
+    {
+        const context::CompactionDecision decision = contextManager_->evaluateCompaction(sessionId_);
+
+        if (decision.promote)
+        {
+            std::string message;
+
+            if (contextManager_->promoteCandidate(sessionId_, message))
+                active = contextManager_->activeContext(sessionId_);
+        }
+    }
+
+    if (active == nullptr)
+        return;
+
+    if (active->coveredSeq() < observedSeq_)
+    {
+        // The reconciled or promoted context still trails the committed
+        // position; reconciliation continues on the next opportunity.
+        const context::ContextBudget budget = contextManager_->budgetFor(sessionId_, selectedModel_);
+
+        contextManager_->requestReconciliation(sessionId_, budget, nullptr, "");
+
+        return;
+    }
+
     // A new user message and an eligible completed tool result cause an
     // ordinary request through the one queue. There is no separate, special
     // continuation implementation for tool results. Withheld and deleted
-    // results are excluded from the delivered projection.
+    // results are excluded from the delivered projection while the truthful
+    // record remains committed.
     queue::OutgoingInferenceRequest request;
     std::string requestId;
 
@@ -709,7 +782,7 @@ void AgentLoop::arrangeDelivery()
 
         std::vector<inference::CanonicalMessage> messages;
 
-        for (const inference::CanonicalMessage& message : messageLog_)
+        for (const inference::CanonicalMessage& message : active->canonicalMessages())
         {
             if (message.role == inference::MessageRole::Tool &&
                 !message.toolCallId.empty() &&
@@ -732,8 +805,11 @@ void AgentLoop::arrangeDelivery()
         request.model = selectedModel_;
         request.prompt = lastUserContent_;
         request.messages = std::move(messages);
+        request.contextRevision = active->revision();
         request.includeTools = true;
         request.createdAt = std::chrono::steady_clock::now();
+
+        lastDeliveredContextRevision_ = active->revision();
     }
 
     const queue::QueueSubmission submission = outgoing_->submit(std::move(request));

@@ -190,7 +190,45 @@ protocol::Value handoffValue(const session::HandoffRecord& handoff)
     return value;
 }
 
-protocol::Value contextSummaryValue(const std::shared_ptr<context::InferenceContext>& context)
+protocol::Value accountingValue(const context::ContextAccounting& accounting)
+{
+    protocol::Value value = protocol::Value::object();
+
+    value.setMember("capacityEstablished", protocol::Value::boolean(accounting.capacityEstablished));
+    value.setMember("capacityTokens", accounting.capacityEstablished
+        ? protocol::Value::integer(accounting.capacityTokens) : protocol::Value::null());
+    value.setMember("occupiedTokens", protocol::Value::integer(accounting.occupiedTokens));
+    value.setMember("contextTokens", protocol::Value::integer(accounting.contextTokens));
+    value.setMember("toolDefinitionTokens", protocol::Value::integer(accounting.toolDefinitionTokens));
+    value.setMember("commonInstructionTokens", protocol::Value::integer(accounting.commonInstructionTokens));
+    value.setMember("toolDefinitionsReported", protocol::Value::boolean(accounting.toolDefinitionsReported));
+    value.setMember("commonInstructionsReported", protocol::Value::boolean(accounting.commonInstructionsReported));
+    value.setMember("generationReserveTokens", protocol::Value::integer(accounting.generationReserveTokens));
+    value.setMember("estimateMarginTokens", protocol::Value::integer(accounting.estimateMarginTokens));
+    value.setMember("remainingCapacityTokens", protocol::Value::integer(accounting.remainingCapacityTokens));
+    value.setMember("countingIsEstimate", protocol::Value::boolean(accounting.countingIsEstimate));
+
+    protocol::Value categories = protocol::Value::array(std::vector<protocol::Value>());
+
+    for (const context::ContextCategoryAccounting& category : accounting.categories)
+    {
+        protocol::Value entry = protocol::Value::object();
+
+        entry.setMember("category", protocol::Value::text(category.category));
+        entry.setMember("tokens", protocol::Value::integer(category.tokens));
+        entry.setMember("records", protocol::Value::integer(category.records));
+        entry.setMember("percentage", protocol::Value::number(category.percentage));
+
+        categories.push(std::move(entry));
+    }
+
+    value.setMember("categoryBreakdown", std::move(categories));
+
+    return value;
+}
+
+protocol::Value contextSummaryValue(const std::shared_ptr<context::InferenceContext>& context,
+                                    const context::ContextManager* manager, bool candidate)
 {
     if (context == nullptr)
         return protocol::Value::null();
@@ -211,6 +249,16 @@ protocol::Value contextSummaryValue(const std::shared_ptr<context::InferenceCont
     value.setMember("estimateMarginTokens", protocol::Value::integer(context->budget().estimateMarginTokens));
     value.setMember("itemCount", protocol::Value::integer(static_cast<std::int64_t>(context->items().size())));
     value.setMember("excludedCount", protocol::Value::integer(static_cast<std::int64_t>(context->excluded().size())));
+    value.setMember("coveredSeq", protocol::Value::integer(context->coveredSeq()));
+
+    // Truthful accounting from the context manager: total capacity, occupied
+    // tokens, generation reserve, estimation margin, remaining capacity and
+    // per-category token and record counts, including model-facing tool
+    // definitions and the common instruction. Estimates are distinguished from
+    // measured values; unavailable information is reported as unavailable.
+    if (manager != nullptr)
+        value.setMember("accounting",
+            accountingValue(manager->accounting(context->sessionId(), candidate)));
 
     protocol::Value categories = protocol::Value::array(std::vector<protocol::Value>());
 
@@ -969,7 +1017,8 @@ std::shared_ptr<agent::AgentLoop> NativeSessionCapability::ensureAgentLoop(const
 
     agent::AgentLoopSettings settings;
     std::shared_ptr<agent::AgentLoop> loop = std::make_shared<agent::AgentLoop>(
-        *workers_, settings, sessionId, store, capabilityRegistry_, queue.get(), nowTracker_);
+        *workers_, settings, sessionId, store, capabilityRegistry_, queue.get(), nowTracker_,
+        contextManager_);
 
     workers_->registerThread("agent-loop-" + sessionId, loop);
 
@@ -1532,8 +1581,10 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
         protocol::Value value = protocol::Value::object();
 
         value.setMember("sessionId", protocol::Value::text(sessionId));
-        value.setMember("active", contextSummaryValue(contextManager_->activeContext(sessionId)));
-        value.setMember("candidate", contextSummaryValue(contextManager_->candidateContext(sessionId)));
+        value.setMember("active", contextSummaryValue(contextManager_->activeContext(sessionId),
+                                                      contextManager_, false));
+        value.setMember("candidate", contextSummaryValue(contextManager_->candidateContext(sessionId),
+                                                      contextManager_, true));
 
         const context::SessionContextState* contextState = contextManager_->sessionState(sessionId);
 
@@ -1549,6 +1600,10 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
             if (!contextState->lastConstructionFailure.empty())
                 value.setMember("lastConstructionFailure",
                                protocol::Value::text(contextState->lastConstructionFailure));
+
+            if (!contextState->lastProjectionFailure.empty())
+                value.setMember("lastProjectionFailure",
+                               protocol::Value::text(contextState->lastProjectionFailure));
         }
 
         outcome.result = std::move(value);
@@ -1869,8 +1924,15 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
     }
     else if (suffix == "rebuild")
     {
-        // Routine budget enforcement and candidate construction. The
-        // construction execution settles this invocation when it completes.
+        // Routine budget enforcement and candidate construction. The capacity
+        // argument establishes the provider/model capacity for this session
+        // through the existing context accounting. The construction execution
+        // settles this invocation when it completes.
+        const std::optional<std::int64_t> capacity = integerArgument(request.arguments, "capacityTokens");
+
+        if (capacity.has_value() && *capacity > 0)
+            contextManager_->establishCapacity(sessionId, *capacity);
+
         if (!contextManager_->requestConstruction(sessionId, budgetFromArguments(request.arguments),
                                                  booleanArgument(request.arguments, "promote", false),
                                                  request.emitter, request.correlationId))

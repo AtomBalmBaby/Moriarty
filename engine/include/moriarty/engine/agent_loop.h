@@ -52,6 +52,7 @@
 #include "moriarty/engine/outgoing_inference.h"
 #include "moriarty/engine/protocol_capabilities.h"
 #include "moriarty/engine/session.h"
+#include "moriarty/engine/session_context.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/threaded_registry.h"
 #include "moriarty/engine/tool_workers.h"
@@ -103,6 +104,9 @@ struct AgentStatus
 
     // Count of arranged outgoing inference requests. Orthogonal accounting.
     std::size_t deliveredRequestCount = 0;
+
+    // The immutable context revision the last arranged request carried.
+    std::int64_t lastDeliveredContextRevision = 0;
 };
 
 namespace loop
@@ -144,7 +148,8 @@ public:
               std::shared_ptr<session::SessionStore> store,
               protocol::CapabilityRegistry* registry,
               queue::OutgoingInferenceQueue* outgoing,
-              session::NowTracker* nowTracker = nullptr);
+              session::NowTracker* nowTracker = nullptr,
+              context::ContextManager* contextManager = nullptr);
 
     ~AgentLoop() override;
 
@@ -236,11 +241,11 @@ private:
     std::chrono::steady_clock::time_point lastObserveAt_{};
     std::atomic<bool> initialScanDone_{ false };
 
-    // The model-facing message projection, in session order, assembled from
-    // the authoritative committed records the loop observes. This is the
-    // information arranged into outgoing requests; the context manager remains
-    // the engine's context construction and budget infrastructure.
-    std::vector<inference::CanonicalMessage> messageLog_;
+    // The context manager is the sole authority for session context
+    // construction. The loop obtains every session-backed request's messages
+    // and its immutable revision from it; it never assembles an inference
+    // context itself and keeps no alternative message-log authority.
+    context::ContextManager* contextManager_;
     std::unordered_set<std::string> processedRecordIds_;
     std::string lastUserContent_;
 
@@ -279,6 +284,9 @@ private:
     // Stable outgoing request identity sequence.
     std::uint64_t requestSeq_ = 0;
     std::uint64_t operatorSeq_ = 0;
+
+    // The immutable context revision the last arranged request carried.
+    std::int64_t lastDeliveredContextRevision_ = 0;
 
     // Persistent workers this loop spawned, for cancellation and identity.
     std::unordered_map<std::string, std::weak_ptr<workers::BashSessionWorker>> bashWorkers_;

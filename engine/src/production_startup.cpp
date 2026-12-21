@@ -238,7 +238,13 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     // probe: promotion occurs only at a safe inference request boundary.
     auto contextManager = machines.create<context::ContextManager>(
         machines, &changeDispatcher, database::engineScopeName, sessionStoreReadiness,
-        &nowTracker, inferenceCapability.get(), context::ContextSelectionPolicy());
+        &nowTracker, inferenceCapability.get(), context::ContextSelectionPolicy(),
+        &context->capabilities(), &configurationStore);
+
+    // Discovery publishes the reported model context capacity through the
+    // existing context accounting when a context manager is established.
+    if (inferenceCapability)
+        inferenceCapability->setContextManager(contextManager.get());
 
     // --- Native session capability ------------------------------------------
     //
