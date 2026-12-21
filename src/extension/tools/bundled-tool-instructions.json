@@ -68,7 +68,7 @@
       },
       {
         "name": "expected_hash",
-        "description": "Prefixed content_hash from read_file; legacy unprefixed 64-character SHA-256 is accepted.",
+        "description": "content_hash from read_file.",
         "type": "string"
       },
       {
@@ -104,7 +104,7 @@
           "description": "Line operations in any order, all against the original snapshot.",
           "items": {
             "type": "object",
-            "description": "replace and delete use start_line and end_line (inclusive, 1-based), or line as shorthand for both; never combine line with start_line or end_line. insert_before and insert_after use line. replace_text is line-specific (line plus exact old_text/content) or document-wide unique (match_scope=\"unique\" plus exact old_text/content without line). replace and inserts require content, an array of complete lines.",
+            "description": "replace and delete use start_line and end_line. insert_before and insert_after use line. replace_text is line-specific (line plus exact old_text/content). replace and inserts require content, an array of complete lines.",
             "required": [
               "operation"
             ],
@@ -320,7 +320,7 @@
   },
   {
     "name": "browser",
-    "description": "Operate registered browser tabs and page resources through hierarchical Browser expressions.",
+    "description": "Operate registered browser tabs and page resources.",
     "guidance": "Use browser.man() for scoped instructions and registered browser operations. Resource identities and authorization remain domain-controlled.",
     "parameters": [
       {
