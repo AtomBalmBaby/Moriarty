@@ -305,3 +305,67 @@ unrelated legacy TypeScript repairs remain future work. Mission 11.9 is not begu
 Commits use `Moriarty <moriarty@vandebelt.org>` applied through environment variables for that
 invocation only; do not modify persistent Git identity configuration. Do not force-push or
 rewrite history.
+
+## 8. Completion — production capability-provider initialization (committed)
+
+The registration-timing correction at `dedcc9c5` identified the second architectural
+defect: the extension's capability inventory depended on the legacy chat toolset's
+initialization. This completion removes that dependency. The native engine can use a
+connected VS Code instance as a capability provider without that instance ever opening,
+initializing or submitting a prompt through the legacy chat interface.
+
+- **Declarations independent of the legacy chat lifecycle:** production activation calls
+  the capability-provider initialization (`src/extension/native-engine/capability-provider.ts`)
+  when the engine integration exposes extension tools. The bash, git, bootstrap and
+  browser namespaces are declared into the one authoritative hierarchical registry at
+  activation, so the declarations are available when the participant connects. Bootstrap
+  and browser are declared only when the host holds them, so an absent capability stays
+  absent, exactly as the legacy offering rule states.
+- **One authoritative inventory:** each tool module exposes its namespace contract once
+  (`declare*Capabilities` establishes the declaration; `bind*Handlers` binds the
+  implementation). `register*Hierarchy` remains declaration plus binding, so existing
+  consumers keep their own binding exactly as before and the registry's contract
+  conflict rules keep the two paths from disagreeing. No duplicate tool implementations
+  and no parallel registry exist.
+- **Event-driven registration:** the registry announces its own inventory changes
+  (`onChange`); the bridge subscribes to them and the engine host re-registers when the
+  inventory changes. The periodic re-sync interval of the `dedcc9c5` correction is
+  removed: registration is event-driven, not polled.
+- **Removal and change accounted:** synchronization registers additions, retires
+  removals and replaces changed declarations (`CapabilityInventorySync`). An emptied
+  inventory retracts the participant's registrations
+  (`NativeProtocolClient.retractCapabilities`) so nothing stale remains answerable.
+  `unregisterNamespace` removes a namespace and everything under it.
+- **Lazy implementations:** a declared capability binds its implementation once upon
+  invocation (`registerImplementationInitializer`); a declared capability with no
+  initializer reports its own absence rather than guessing. The chat-independent bash
+  implementation is a managed execution engine with the documented defaults scoped and
+  authorized to the participant's own workspace roots, with the participant identity as
+  the execution provenance — never fabricated as a chat conversation. Git bindings read
+  the participant's own repository; mutations without host authorization are refused
+  truthfully. Browser mutations without approval wiring are refused truthfully; reads
+  need none.
+- **Operator observability:** the engine diagnostics widget presents connected
+  participants with their identity, type, scope and connection state, workspace
+  association and project, registered namespaces and operation count. Absence states
+  absence; nothing is invented.
+- **Verification:** production capability-provider initialization, engine connection
+  and participant registration were exercised without any legacy chat session:
+  the real engine's diagnostic records report the connected participant's bash and git
+  namespaces and its declared workspace, and the lazily initialized bash and git
+  capabilities answer real TCP invocations. build-tests exit 0; native-capability-bridge
+  standalone 9/9 exit 0 (including the bidirectional inventory accounting and the
+  lazy-initialization checks); hierarchical-tools 25/25 exit 0; native protocol,
+  diagnostics, inference and session-context 41/41 exit 0; git suites 205 pass with
+  three failures verified pre-existing on the committed head; tool suites 145 pass with
+  two failures verified pre-existing on the committed head; chat-tools five failures
+  verified pre-existing on the committed head; the browser/production/bootstrap batch
+  passes 113 with the documented pre-existing stale configuration failure; web tests
+  58/58 exit 0 including four new participant widget checks. Engine code is unchanged,
+  so the native CTest suite is unaffected. All verification ran against isolated
+  temporary directories and databases; the operator's real configuration and databases
+  were never touched.
+
+The head of `feature/native-engine` after this completion is the capability-provider
+initialization commit; the remaining work is operator-level acceptance. Mission 11.9
+is not begun.

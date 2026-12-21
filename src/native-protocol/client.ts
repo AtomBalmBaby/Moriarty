@@ -764,12 +764,23 @@ export class NativeProtocolClient extends EventEmitter {
    * capabilities rather than a stale one-shot snapshot taken at connection.
    * Mission 11.8 live-acceptance correction: the editor tool inventory populates
    * lazily as the toolset is built, after the connection, so registration must be
-   * re-announced when the inventory grows rather than captured once at connect.
+   * re-announced when the inventory changes in either direction — growth, removal
    */
   public announceCapabilities(): ProtocolFailure | null
   {
     return this.send(this.registry.registrationMessage(this.participant,
       this.workspaceRoot.length > 0 ? this.workspaceRoot : undefined))
+  }
+
+  /**
+   * Retire every capability this participant registered through the universal
+   * registration contract. Used when the participant's inventory becomes empty:
+   * a registration without declarations cannot be announced, and a stale
+   * registration must never remain answerable. Mission 11.8 completion.
+   */
+  public retractCapabilities(): ProtocolFailure | null
+  {
+    return this.send({ kind: "unregister", participant: this.participant })
   }
 
   /**

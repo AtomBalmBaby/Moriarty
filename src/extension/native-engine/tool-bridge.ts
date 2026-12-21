@@ -27,6 +27,7 @@
 
 import {
   MoriartyHierarchyRegistry,
+  type MoriartyInventoryChange,
   type MoriartyInvocation,
   type MoriartyMethodContract,
   type MoriartyNamespaceContract,
@@ -60,6 +61,21 @@ export interface ExtensionToolBridgeOptions {
   /** Where the capability is implemented. Defaults to the extension host. */
   origin?: string
 }
+/**
+ * The registration-state change of one synchronization: the namespaces added,
+ * removed or contract-changed. Registration accounts for removed and changed
+ * capabilities, not merely inventory growth (Mission 11.8 completion).
+ */
+export interface CapabilityInventorySync
+{
+  added: string[]
+  removed: string[]
+  changed: string[]
+}
+
+/** Whether one synchronization changed any registration state. */
+export const capabilitySyncChanged = (sync: CapabilityInventorySync): boolean =>
+  sync.added.length > 0 || sync.removed.length > 0 || sync.changed.length > 0
 
 /** Tool-level failure codes the universal contract can name directly. */
 const DIRECT_CODES: readonly ProtocolFailureCode[] = [
@@ -268,20 +284,80 @@ export class ExtensionToolBridge {
   }
 
   /**
-   * Re-register the registry's current namespaces through the universal contract
-   * and report inventory growth. Returns the number of namespaces newly registered,
-   * so a caller can detect that the capability inventory changed and re-announce
-   * it to the peer. Re-registration replaces rather than accumulates, so a
-   * re-synced participant establishes its current state. Mission 11.8 live-acceptance
-   * correction: the editor tool inventory populates lazily as the toolset is built,
-   * after the connection, so registration must track the current inventory rather
-   * than being a one-shot snapshot taken at connect.
+   * Synchronize the hierarchy's current inventory against the target registry,
+   * accounting for additions, removals and contract changes — not merely growth.
+   *
+   * Mission 11.8 completion: capability declarations are established independently
+   * of the legacy chat lifecycle, and the inventory evolves through registry events.
+   * One synchronization registers additions, retires removals and replaces changed
+   * declarations, so the participant's registration states its current capabilities
+   * in either direction. Re-registration replaces rather than accumulates, so a
+   * reconnecting participant establishes its current state.
    */
-  public sync(target: CapabilityRegistry): number
+  public sync(target: CapabilityRegistry): CapabilityInventorySync
   {
-    const before = this.registeredNamespaces.size
-    this.register(target)
-    return this.registeredNamespaces.size - before
+    const current = new Map<string, CapabilityDeclaration>()
+    for (const declaration of this.declarations())
+      current.set(declaration.namespace, declaration)
+
+    const registered = new Map<string, CapabilityDeclaration>()
+    for (const entry of target.catalog())
+      registered.set(entry.namespace, entry)
+
+    const added: string[] = []
+    const removed: string[] = []
+    const changed: string[] = []
+
+    // Removals: namespaces this bridge registered that no longer exist in the hierarchy.
+    // A stale capability is retired, never left answerable.
+    for (const namespace of [...this.registeredNamespaces])
+    {
+      if (!current.has(namespace))
+      {
+        target.unregister(namespace)
+        this.registeredNamespaces.delete(namespace)
+        removed.push(namespace)
+      }
+    }
+
+    for (const declaration of current.values())
+    {
+      const existing = registered.get(declaration.namespace)
+
+      if (existing === undefined)
+      {
+        const problem = target.register(declaration, this.implementationFor(declaration))
+        if (problem === null)
+        {
+          this.registeredNamespaces.add(declaration.namespace)
+          added.push(declaration.namespace)
+        }
+        else this.refusedRegistrations += 1
+        continue
+      }
+
+      if (JSON.stringify(existing) !== JSON.stringify(declaration))
+      {
+        const problem = target.register(declaration, this.implementationFor(declaration))
+        if (problem === null)
+        {
+          this.registeredNamespaces.add(declaration.namespace)
+          changed.push(declaration.namespace)
+        }
+        else this.refusedRegistrations += 1
+      }
+      else this.registeredNamespaces.add(declaration.namespace)
+    }
+
+    return { added, removed, changed }
+  }
+
+  /** Subscribe to the underlying hierarchy's authoritative inventory changes, so
+   *  event-driven consumers re-register when the inventory changes rather than
+   *  polling it on an interval. */
+  public subscribeInventoryChange(listener: (change: MoriartyInventoryChange) => void): () => void
+  {
+    return this.tools.onChange(listener)
   }
 
   /** Retire the namespaces this bridge registered. Idempotent. */

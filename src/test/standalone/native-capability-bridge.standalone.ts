@@ -21,7 +21,7 @@
  */
 
 import assert from "node:assert/strict"
-import { spawn, type ChildProcess } from "node:child_process"
+import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import fs from "node:fs"
 import net from "node:net"
 import os from "node:os"
@@ -40,9 +40,10 @@ import {
   translateToolFailure,
   translateToolResult
 } from "../../extension/native-engine/tool-bridge"
-import { MoriartyHierarchyRegistry, moriartyHierarchy } from "../../extension/hierarchical/registry"
+import { MoriartyHierarchyRegistry, moriartyHierarchy, type MoriartyInventoryChange } from "../../extension/hierarchical/registry"
 import { registerBashHierarchy } from "../../extension/bash/tool"
 import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
+import { initializeProductionCapabilityProvider } from "../../extension/native-engine/capability-provider"
 import type {
   AuthorizationSnapshot,
   ManagedCommandConfig,
@@ -680,24 +681,27 @@ test("the extension and the actual native engine integrate capabilities over TCP
 const productionRegistry = (): MoriartyHierarchyRegistry => moriartyHierarchy
 
 /**
- * Mission 11.8 live-acceptance correction: a lazily registered capability inventory is
- * detected as growth and registered.
- *
- * The editor toolset populates lazily, after the connection, so a registration snapshot
- * taken at connect misses it. Re-syncing the bridge against the hierarchy detects the
- * namespaces added after the connection as growth, and they are registered through the
- * universal contract — never left as a stale one-shot snapshot.
+ * Mission 11.8 completion: registration accounts for inventory changes in both
+ * directions through the authoritative registry's own events — growth, removal
+ * and contract change — rather than a periodic re-sync, and capability
+ * declarations are established independently of the legacy chat lifecycle.
  */
-test("Mission 11.8 live-acceptance correction: a lazily registered capability inventory is detected as growth and registered", () => {
+test("Mission 11.8 completion: inventory changes are accounted in both directions", () => {
   const hierarchy = new MoriartyHierarchyRegistry()
   const bridge = new ExtensionToolBridge(hierarchy)
   const target = new CapabilityRegistry()
 
   // The inventory at connection is empty: nothing is registered.
-  assert.equal(bridge.sync(target), 0, "an empty inventory registers nothing")
+  const initial = bridge.sync(target)
+  assert.equal(initial.added.length, 0, "an empty inventory registers nothing")
+  assert.equal(initial.removed.length, 0, "nothing is retired from an empty inventory")
   assert.equal(target.capabilityCount(), 0, "no capability is registered from an empty inventory")
 
-  // The editor toolset populates lazily, after the connection.
+  // The inventory grows after the connection, and the registry announces the
+  // change as it happens: event-driven registration, not periodic polling.
+  const events: MoriartyInventoryChange[] = []
+  const unsubscribe = bridge.subscribeInventoryChange((change) => events.push(change))
+
   hierarchy.registerNamespace({
     name: "lazydemo",
     purpose: "SYNTHETIC verification namespace added after the connection.",
@@ -713,15 +717,245 @@ test("Mission 11.8 live-acceptance correction: a lazily registered capability in
     ]
   })
 
-  // The re-sync detects the growth and registers the lazily added capability.
-  assert.equal(bridge.sync(target), 1, "the namespace added after the connection is detected as growth")
+  assert.equal(events.length, 1, "the registry announces the addition as it happens")
+  assert.deepEqual(events[0].added, ["lazydemo"], "the announced change is the added namespace")
+
+  const grown = bridge.sync(target)
+  assert.deepEqual(grown.added, ["lazydemo"], "the namespace added after the connection is registered")
+  assert.equal(grown.removed.length, 0, "nothing is retired while the inventory holds it")
   assert.equal(target.capabilityCount(), 1, "the lazily added capability is registered")
 
   const catalog = target.catalog()
-
-  assert.equal(catalog.length, 1, "the catalog holds exactly one capability")
   assert.equal(catalog[0].namespace, "lazydemo", "the registered capability is the namespace added after the connection")
   assert.equal(catalog[0].participantRequired, true, "a bridged capability explicitly requires a project-bound participant")
-  assert.equal(catalog[0].operations[0].name, "ping", "the operation of the namespace added after the connection is declared")
-  assert.equal(catalog[0].origin, EXTENSION_TOOL_ORIGIN, "the hosting location of the lazily added capability is reportable")
+  assert.equal(catalog[0].origin, EXTENSION_TOOL_ORIGIN, "the hosting location of the added capability is reportable")
+
+  // A contract change is accounted, not merely growth.
+  hierarchy.registerMethod("lazydemo", {
+    name: "pong",
+    purpose: "Return a synthetic reply.",
+    parameters: [],
+    resultType: "lazy_pong",
+    manual: "lazydemo.pong()"
+  }, async () => ({ ok: true, resultType: "lazy_pong", result: {} }))
+
+  const changed = bridge.sync(target)
+  assert.deepEqual(changed.changed, ["lazydemo"], "the contract change is accounted")
+  assert.equal(target.catalog()[0].operations.length, 2, "the changed declaration carries the new operation")
+
+  // A removed capability is retired, never left answerable.
+  assert.equal(hierarchy.unregisterNamespace("lazydemo"), true, "the namespace is removed from the authoritative inventory")
+
+  const removed = bridge.sync(target)
+  assert.deepEqual(removed.removed, ["lazydemo"], "the removed capability is retired")
+  assert.equal(target.capabilityCount(), 0, "no capability remains registered")
+
+  const afterRemoval = target.findOperation("lazydemo.ping")
+  assert.equal(afterRemoval, null, "a retired capability is not resolvable")
+
+  unsubscribe()
+})
+
+/**
+ * Mission 11.8 completion: a declared capability initializes its implementation
+ * lazily upon invocation. The declaration is available when the participant
+ * connects; the implementation binds when the capability is first invoked — the
+ * legacy chat lifecycle never has to build a toolset first. A declared capability
+ * with no initializer reports its own absence rather than guessing.
+ */
+test("Mission 11.8 completion: a declared capability initializes its implementation lazily upon invocation", async () => {
+  const contract = () => ({
+    name: "lazybind",
+    purpose: "SYNTHETIC verification namespace declared without an implementation.",
+    manual: "lazybind.ping() returns a synthetic acknowledgement.",
+    methods: [
+      {
+        name: "ping",
+        purpose: "Return a synthetic acknowledgement.",
+        parameters: [],
+        resultType: "lazy_ping",
+        manual: "lazybind.ping()"
+      }
+    ]
+  })
+
+  const hierarchy = new MoriartyHierarchyRegistry()
+  hierarchy.registerNamespace(contract())
+
+  let bound = 0
+  hierarchy.registerImplementationInitializer("lazybind", async () => {
+    bound += 1
+    hierarchy.registerNamespace(contract(), {
+      ping: async () => ({ ok: true, resultType: "lazy_ping", result: { pong: true } })
+    })
+  })
+
+  // Declared but not bound: the invocation initializes the implementation once.
+  const first = await hierarchy.invoke({ expression: "lazybind.ping()", namespace: "lazybind", method: "ping", arguments: {} })
+  assert.equal(bound, 1, "the implementation initialized upon the first invocation")
+  assert.deepEqual(first, { ok: true, resultType: "lazy_ping", result: { pong: true } }, "the lazily bound implementation answers the invocation")
+
+  // The binding happens once; a second invocation reuses it.
+  await hierarchy.invoke({ expression: "lazybind.ping()", namespace: "lazybind", method: "ping", arguments: {} })
+  assert.equal(bound, 1, "the implementation is not re-initialized on a later invocation")
+
+  // A declared capability with no initializer reports its own absence.
+  const bare = new MoriartyHierarchyRegistry()
+  bare.registerNamespace(contract())
+
+  await assert.rejects(
+    () => bare.invoke({ expression: "lazybind.ping()", namespace: "lazybind", method: "ping", arguments: {} }),
+    /implementation is not bound/
+  )
+
+  const chained = await bare.invokeChain({ invocations: [{ expression: "lazybind.ping()", namespace: "lazybind", method: "ping", arguments: {} }], composition: [] })
+  assert.equal((chained as { ok?: boolean }).ok, false, "the chain reports the absence instead of guessing")
+})
+
+/**
+ * Mission 11.8 completion: production capability-provider initialization.
+ *
+ * The production extension activation path declares the capability inventory
+ * independently of the legacy chat lifecycle: no legacy chat toolset is built,
+ * no chat session is opened, initialized or submitted anywhere in this test,
+ * and yet the connected participant's declarations reach the actual native
+ * engine over real TCP. The engine's own diagnostic records report the
+ * connected participant with its registered namespaces and workspace
+ * association, and a bridged capability initializes its implementation lazily
+ * upon invocation. Every filesystem effect runs inside isolated temporary
+ * directories; the operator's real configuration and databases are untouched.
+ */
+test("Mission 11.8 completion: production capability-provider initialization reaches the engine without a legacy chat session", async () => {
+  assert.ok(fs.existsSync(enginePath), "the native engine development executable is built")
+
+  const port = await reserveFreePort()
+  const storageRoot = scratch("moriarty-provider-production-")
+  const workspace = scratch("moriarty-provider-workspace-")
+
+  // The workspace is a real repository, so a lazily initialized Git reading
+  // reports an actual result rather than an absence.
+  const initialized = spawnSync("git", ["init"], { cwd: workspace, encoding: "utf8" })
+  assert.equal(initialized.status, 0, "the isolated workspace can be initialized as a repository")
+
+  const output: string[] = []
+
+  const engine: ChildProcess = spawn(
+    enginePath,
+    ["--engine", `--engine-port=${port}`, `--engine-storage-root=${storageRoot}`],
+    { stdio: ["ignore", "pipe", "pipe"], shell: false }
+  )
+
+  engine.stdout?.on("data", (chunk: Buffer) => output.push(chunk.toString("utf8")))
+  engine.stderr?.on("data", (chunk: Buffer) => output.push(chunk.toString("utf8")))
+
+  let engineExited = false
+  let engineExitCode: number | null = null
+
+  engine.on("exit", (code) => {
+    engineExited = true
+    engineExitCode = code
+  })
+
+  // Production capability-provider initialization: the declarations are
+  // established on the one authoritative inventory without the legacy chat
+  // lifecycle ever building a toolset.
+  const hierarchy = new MoriartyHierarchyRegistry()
+  const declared = initializeProductionCapabilityProvider({
+    workspaceRoot: workspace,
+    participant: "bridge-production-extension"
+  }, hierarchy)
+
+  assert.ok(declared.includes("bash"), "the bash capability is declared independently of the legacy chat lifecycle")
+  assert.ok(declared.includes("git"), "the git capability is declared when a workspace root exists")
+
+  // The declarations are available before any connection: the inventory carries
+  // them at the point the participant connects, with no legacy chat session
+  // initialized anywhere in this test.
+  const namespaces = hierarchy.getNamespaces().map((namespace) => namespace.name)
+  assert.ok(namespaces.includes("bash") && namespaces.includes("git"),
+    "the declared namespaces are present in the authoritative inventory before connection")
+
+  const bridge = new ExtensionToolBridge(hierarchy)
+  const registry = new CapabilityRegistry()
+  bridge.register(registry)
+  assert.ok(registry.capabilityCount() >= 2, "the declarations are registered through the universal contract")
+
+  const client = new NativeProtocolClient({
+    host: "127.0.0.1",
+    port,
+    participant: "bridge-production-extension",
+    workspaceRoot: workspace
+  }, registry)
+
+  const streamEvents: StreamEvent[] = []
+  client.on("stream", (event: StreamEvent) => streamEvents.push(event))
+
+  try
+  {
+    client.connect()
+
+    const connected = await until(() => client.isConnected(), 15000)
+    assert.equal(connected, true,
+      `the client connected to the production engine on port ${port} (state=${client.connectionState()} error=[${client.status().lastError}] exitCode=${engineExitCode}): ${output.join("").trim()}`)
+    assert.equal(engineExited, false, "the engine process is running")
+
+    // The participant's diagnostic subscription.
+    const subscription = await invokeWithin(client, "diagnostics.subscribe", {})
+    assert.equal(subscription.succeeded, true, "the diagnostic subscription was established")
+
+    // The engine's own diagnostic records report the connected participant with
+    // its registered namespaces and workspace association. A record published
+    // before the participant registered does not carry it, so the wait runs
+    // until a record actually reports the participant.
+    assert.equal(await until(() => streamEvents.some((event) => {
+      const content = event.content as Record<string, unknown> | null
+      if (content === null || content.type !== "moriarty-diagnostic") return false
+      const participants = Array.isArray(content.participants) ? content.participants : []
+      return participants.some((entry) => typeof entry === "object" && entry !== null
+        && (entry as Record<string, unknown>).participant === "bridge-production-extension")
+    }), 20000), true,
+      `the engine reported the connected participant in its diagnostic records (client error=[${client.status().lastError}] engine output: ${output.join("").trim()})`)
+
+    const records = streamEvents
+      .map((event) => event.content)
+      .filter((content) => content !== undefined && content !== null && typeof content === "object"
+        && (content as Record<string, unknown>).type === "moriarty-diagnostic") as Array<Record<string, unknown>>
+
+    const participantRecord = records
+      .map((record) => (Array.isArray(record.participants) ? record.participants : []))
+      .flat()
+      .find((entry) => typeof entry === "object" && entry !== null
+        && (entry as Record<string, unknown>).participant === "bridge-production-extension") as Record<string, unknown> | undefined
+
+    assert.ok(participantRecord !== undefined, "the engine reports the connected participant in its diagnostic records")
+    const participantNamespaces = Array.isArray(participantRecord.namespaces) ? participantRecord.namespaces as string[] : []
+    assert.ok(participantNamespaces.includes("bash"), "the registered bash namespace is reported by the engine")
+    assert.ok(participantNamespaces.includes("git"), "the registered git namespace is reported by the engine")
+    assert.equal(typeof participantRecord.workspaceRoot, "string", "the workspace association is reported")
+    assert.ok(String(participantRecord.workspaceRoot).length > 0, "the declared workspace is reported, never absence")
+
+    // Lazy initialization upon invocation: the bridged Bash capability answers
+    // through the chat-independent managed execution engine, initialized when
+    // the invocation arrived — not by the legacy chat lifecycle.
+    const bridged = await invokeWithin(client, "bash.sessions", {})
+    assert.equal(bridged.succeeded, true, "the engine routed the invocation to the participant and its implementation initialized lazily")
+
+    // A lazily initialized Git reading reports the actual isolated repository.
+    const gitStatus = await invokeWithin(client, "git.status", {})
+    assert.equal(gitStatus.succeeded, true, "the lazily initialized Git reading succeeded against the isolated repository")
+  }
+  finally
+  {
+    client.dispose()
+
+    engine.kill("SIGTERM")
+
+    await until(() => engineExited, 30000)
+
+    assert.equal(engineExited, true,
+      `the engine shut down cleanly (exitCode=${engineExitCode}): ${output.join("").trim()}`)
+
+    fs.rmSync(storageRoot, { recursive: true, force: true })
+    fs.rmSync(workspace, { recursive: true, force: true })
+  }
 })

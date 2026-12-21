@@ -6,6 +6,10 @@
 // instance identity, implementation, current state and state elapsed time —
 // the established record contract, unchanged. Nothing is invented here.
 //
+// Mission 11.8 completion: connected participants, their registered namespaces and
+// their workspace associations are exposed from the record's participants section.
+// Absence states absence; nothing is invented here.
+//
 // Elapsed time rendered as whole clock units. The engine publishes elapsed
 // milliseconds and that reported value is unchanged; only the display is
 // converted. The millisecond fraction is dropped rather than rounded into a
@@ -123,6 +127,44 @@ function initDiagnostics(app)
                     ? " · config: " + engine.configurationPath
                     : "");
             contentContainer.appendChild(locations);
+        }
+
+        // Connected participants with their registered namespaces and workspace
+        // associations (Mission 11.8 completion). A participant without a declared
+        // workspace is engine-wide; a participant without a project association
+        // states none; empty namespaces state none. Nothing is invented.
+        const participants = record.participants || [];
+        if (participants.length > 0)
+        {
+            const heading = document.createElement("div");
+            heading.className = "hint";
+            heading.textContent = "Connected participants:";
+            contentContainer.appendChild(heading);
+
+            for (const participant of participants)
+            {
+                const entry = document.createElement("div");
+                entry.className = "hint";
+
+                const namespaces = Array.isArray(participant.namespaces) ? participant.namespaces : [];
+                const operations = Array.isArray(participant.operations) ? participant.operations : [];
+
+                entry.textContent =
+                    String(participant.participant) +
+                    " [" + String(participant.type ?? "") + "] " +
+                    (typeof participant.workspaceRoot === "string" && participant.workspaceRoot !== ""
+                        ? "workspace: " + participant.workspaceRoot
+                        : "engine-wide") +
+                    (typeof participant.projectId === "string" && participant.projectId !== ""
+                        ? " · project: " + participant.projectId
+                        : "") +
+                    " · " + String(participant.scopeState ?? "") +
+                    " · " + String(participant.connectionState ?? "") +
+                    " · namespaces: " + (namespaces.length > 0 ? namespaces.join(", ") : "(none)") +
+                    " · operations: " + String(operations.length);
+
+                contentContainer.appendChild(entry);
+            }
         }
 
         const table = document.createElement("table");

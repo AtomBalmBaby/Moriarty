@@ -28,7 +28,7 @@ import { formatMs, logger } from "./common/logger"
 import type { EntireChatAction } from "./common/messaging/protocol"
 import { getLineBreakCount } from "./common/text"
 import { ContextItem, SelectionContextItem } from "./common/types"
-import { BootstrapService, getBootstrapRuntime, setBootstrapRuntime } from "./extension/bootstrap/service"
+import { BootstrapService, bootstrapEnabled, getBootstrapRuntime, setBootstrapRuntime } from "./extension/bootstrap/service"
 import { getActiveConversationHistory } from "./extension/chat/conversation-history"
 import { ChatGPTPlanSession } from "./extension/chatgpt-plan/session"
 import { FileInteractionCache } from "./extension/completion/file-interaction"
@@ -88,6 +88,11 @@ import {
 } from "./extension/native-engine/provider-configuration"
 import { readNativeEngineSettings } from "./extension/native-engine/engine-settings"
 import { ExtensionToolBridge } from "./extension/native-engine/tool-bridge"
+import { bindBootstrapHandlers } from "./extension/bootstrap/tool"
+import { bindBrowserHandlers } from "./extension/browser/tool"
+import { hostHasBrowserCapability, vscodeBrowserHost } from "./extension/browser/host-vscode"
+import { NativeBrowserAdapter } from "./extension/browser/adapter"
+import { initializeProductionCapabilityProvider } from "./extension/native-engine/capability-provider"
 import { moriartyHierarchy } from "./extension/hierarchical/registry"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
@@ -466,6 +471,53 @@ async function activateInner(context: ExtensionContext)
     toolBridge: exposeExtensionTools ? new ExtensionToolBridge(moriartyHierarchy) : undefined
   })
   context.subscriptions.push(nativeEngineHost)
+
+  // Mission 11.8 completion: production capability-provider initialization. The
+  // capability declarations are established independently of the legacy chat
+  // lifecycle, so the native engine can use this connected VS Code instance as a
+  // capability provider without the extension ever opening, initializing or
+  // submitting a prompt through the legacy chat interface. Implementations bind
+  // lazily upon invocation; the single authoritative inventory is shared with the
+  // existing consumers, and Bootstrap and the browser are declared only when the
+  // host holds them, so an absent capability stays absent.
+  if (exposeExtensionTools)
+  {
+    const bootstrapAvailable = bootstrapEnabled({
+      get: (section, key, fallback) => workspace.getConfiguration(section).get<boolean>(key, fallback)
+    })
+    let browserAvailable = false
+    try { browserAvailable = hostHasBrowserCapability(vscodeBrowserHost()) }
+    catch { browserAvailable = false }
+
+    const declared = initializeProductionCapabilityProvider({
+      workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "",
+      participant: nativeEngineHost.participantIdentity(),
+      ...(bootstrapAvailable
+        ? {
+            bindBootstrap: async () => {
+              if (!bootstrapEnabled({ get: (section, key, fallback) => workspace.getConfiguration(section).get<boolean>(key, fallback) }))
+                throw new Error("bootstrap is disabled by its availability setting")
+              const runtime = getBootstrapRuntime()
+              if (!runtime) throw new Error("no bootstrap runtime for this host")
+              bindBootstrapHandlers(runtime, {})
+            }
+          }
+        : {}),
+      ...(browserAvailable
+        ? {
+            bindBrowser: async () => {
+              const host = vscodeBrowserHost()
+              if (!hostHasBrowserCapability(host)) throw new Error("this host exposes no native browser capability")
+              bindBrowserHandlers(new NativeBrowserAdapter(host, {
+                coordinateScaleFactor: () => workspace.getConfiguration("moriarty").get<number>("browser.coordinateScaleFactor", 0)
+              }))
+            }
+          }
+        : {})
+    })
+    logger.info(`Native engine capability provider declared at activation: ${declared.join(", ")}`)
+  }
+
 
   const statusBar = new MoriartyStatusBar(
     window.createStatusBarItem(StatusBarAlignment.Right),

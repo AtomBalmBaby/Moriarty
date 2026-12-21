@@ -1,5 +1,5 @@
 import path from "path"
-import { moriartyHierarchy } from "../hierarchical/registry"
+import { moriartyHierarchy, type MoriartyHierarchyRegistry, type MoriartyNamespaceContract } from "../hierarchical/registry"
 import { registerUniversalParameterVocabulary } from "../hierarchical/vocabulary"
 import type { Tool, ToolContext, ToolResult } from "../tools/workspace"
 import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
@@ -86,26 +86,12 @@ const runRegisteredGit = async (service: ReturnType<typeof createHierarchicalGit
   return { ok: false, error: { code: "GIT_COMMAND_FAILED", message: `Git ${parts[0]} failed`, recovery, executed: true, exitCode: answer.exitCode, output: answer.output } }
 }
 
-const registerGitHierarchy = (service: ReturnType<typeof createHierarchicalGitExecutionService>, view: WorkspaceView, context?: ToolContext, hostKey = ""): void => {
-  const vocabulary = moriartyHierarchy
-  registerUniversalParameterVocabulary(vocabulary)
-  vocabulary.registerParameter({ name: "address", type: "string", description: "A dotted address selecting a namespace or method contract for discovery.", units: "address", constraints: "A dotted name such as git or git.commit; empty names the root." })
-  vocabulary.registerParameter({ name: "operationId", type: "string", description: "The identifier returned when a commit or transaction was prepared." })
-  vocabulary.registerParameter({ name: "action", type: "string", description: "A practical sub-operation: list/create/switch/rename/delete for branch and remote/tag/worktree variants; list/push/pop/apply/drop/clear for stash; continue/abort/skip for rebase or continuation lifecycles." })
-  vocabulary.registerParameter({ name: "newName", type: "string", description: "The target name for branch rename." })
-  vocabulary.registerParameter({ name: "url", type: "string", description: "A URL or URI used to identify a browser destination or Git remote." })
-  vocabulary.registerParameter({ name: "upstream", type: "string", description: "The upstream branch or commit for rebase." })
-  vocabulary.registerParameter({ name: "repository", type: "string", description: "An optional repository name or path." })
-  vocabulary.registerParameter({ name: "message", type: "string", description: "The commit message text." })
-  vocabulary.registerParameter({ name: "branch", type: "string", description: "A local branch name." })
-  vocabulary.registerParameter({ name: "remote", type: "string", description: "A configured Git remote name." })
-  vocabulary.registerParameter({ name: "commitSha", type: "string", description: "A commit object identity." }); vocabulary.registerParameter({ name: "revision", type: "string", description: "A branch, tag or commit revision selector." }); vocabulary.registerParameter({ name: "range", type: "string", description: "A revision range such as main..week51." }); vocabulary.registerParameter({ name: "prune", type: "boolean", description: "Remove stale remote-tracking references where supported." }); vocabulary.registerParameter({ name: "tags", type: "boolean", description: "Fetch or include tags where supported." }); vocabulary.registerParameter({ name: "setUpstream", type: "boolean", description: "Set or update the tracking branch where supported." });
-  vocabulary.registerParameter({ name: "expression", type: "string", description: "A safe JavaScript-like hierarchical invocation expression." })
-  vocabulary.registerParameter({ name: "explicitChoice", type: "boolean", description: "An explicit authorship choice for the exact named paths: the named scope is committed as the operator stated it, and the recorded ownership is retained for inspection rather than used to override that stated scope." })
-  vocabulary.registerParameter({ name: "noFastForward", type: "boolean", description: "Ask for a merge commit even where a fast-forward is possible. Absent means the merge takes a fast-forward when one is possible.", constraints: "A plain boolean; never combined with `onlyFastForward` in one call." })
-  vocabulary.registerParameter({ name: "onlyFastForward", type: "boolean", description: "Refuse to merge unless a fast-forward is possible. Absent means a merge commit may be made when the merge needs one.", constraints: "A plain boolean; never combined with `noFastForward` in one call." })
-  vocabulary.registerParameter({ name: "remoteBranch", type: "string", description: "A remote-tracking branch reference: the remote and the branch it holds, such as origin/feature/example. Distinct from `branch`, which names a local branch.", constraints: "A plain string naming one ref; never combined with `branch` in one call." })
-  vocabulary.registerNamespace({
+/**
+ * The git namespace contract: its declaration. One contract is read by both the
+ * declaration-only path and the implementation binding, so no second description of
+ * the capability exists and existing consumers read the same inventory.
+ */
+export const gitNamespaceContract = (): MoriartyNamespaceContract => ({
     name: "git",
     purpose: "Repository inspection and Moriarty-authorized Git mutations.",
     manual: "Use git.status(), git.inspect(), git.log(), git.diff(), git.fetch(), git.pull(), git.push(), git.remote(), git.branch(), git.commit(), git.prepare_commit(), git.merge(), git.restore(), git.reset(), git.rebase(), git.cherry_pick(), git.revert(), git.stash(), git.tag(), git.worktree(), or git.blame(). Call git.man() for discovery.",
@@ -142,7 +128,16 @@ const registerGitHierarchy = (service: ReturnType<typeof createHierarchicalGitEx
       { name: "merge", purpose: "Merge a branch into the checked-out branch.", parameters: [{ name: "branch", optional: true, type: "string", shorthandIndex: 0 }, { name: "remoteBranch", optional: true, type: "string" }, { name: "repository", optional: true }, { name: "message", optional: true, type: "string" }, { name: "noFastForward", optional: true, type: "boolean" }, { name: "onlyFastForward", optional: true, type: "boolean" }], resultType: "git_merge", manual: "Merges the named branch into the checked-out branch, naming exactly one of `branch` (a local branch) or `remoteBranch` (a remote-tracking ref such as origin/feature/example). A conflict is what the merge came to: the reading reports the unsettled paths, their kinds, and the continuation operations. Unrelated working-tree work is never stashed or discarded. git.merge(\"feature/example\") names the branch directly." },
       { name: "man", purpose: "Retrieve scoped Git usage instructions.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "moriarty_manual", manual: "Use git.man() or git.commit.man()." }
     ]
-  }, {
+})
+
+/** The git implementation handlers, bound onto the declared contract by existing
+ *  consumers and by a capability provider's lazy initialization upon invocation. */
+const gitHandlers = (
+  service: ReturnType<typeof createHierarchicalGitExecutionService>,
+  view: WorkspaceView,
+  context?: ToolContext,
+  hostKey = ""
+): Record<string, (args: Record<string, unknown>) => Promise<unknown>> => ({
     status: async (args) => { const result = await service.status(typeof args.repository === "string" ? args.repository : undefined, context?.signal); return envelope("git_status", result) },
     inspect: async (args) => { const paths = Array.isArray(args.paths) ? args.paths as string[] : []; const result = await service.inspect(paths, typeof args.repository === "string" ? args.repository : undefined, context?.signal); return envelope("git_inspect", result) },
     prepare_commit: async (args) => { const paths = Array.isArray(args.paths) ? args.paths as string[] : []; const result = await service.prepareCommit({ paths, repository: typeof args.repository === "string" ? args.repository : undefined, message: typeof args.message === "string" ? args.message : undefined, explicitChoice: args.explicitChoice === true }, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return envelope("git_commit_prepared", result) },
@@ -187,24 +182,74 @@ const registerGitHierarchy = (service: ReturnType<typeof createHierarchicalGitEx
     merge: async (args) => { const call: GitMergeCall = { repository: typeof args.repository === "string" ? args.repository : undefined, branch: typeof args.branch === "string" ? args.branch : undefined, remoteBranch: typeof args.remoteBranch === "string" ? args.remoteBranch : undefined, message: typeof args.message === "string" ? args.message : undefined, noFastForward: args.noFastForward === true, onlyFastForward: args.onlyFastForward === true }; const result = await service.merge(call, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal); return envelope("git_merge", result) },
     man: async (args) => moriartyHierarchy.man(typeof args.address === "string" ? args.address : "git")
   })
-  vocabulary.registerReceiverHandler("git", "merge.continue", async (args) => {
+/**
+ * Declare the git capability without binding any implementation: the declaration is
+ * established independently of the legacy chat lifecycle, so a capability provider can
+ * declare it at activation and the participant can announce it when it connects.
+ */
+export const declareGitCapabilities = (hierarchy: MoriartyHierarchyRegistry = moriartyHierarchy): void =>
+{
+  registerUniversalParameterVocabulary(hierarchy)
+  hierarchy.registerParameter({ name: "address", type: "string", description: "A dotted address selecting a namespace or method contract for discovery.", units: "address", constraints: "A dotted name such as git or git.commit; empty names the root." })
+  hierarchy.registerParameter({ name: "operationId", type: "string", description: "The identifier returned when a commit or transaction was prepared." })
+  hierarchy.registerParameter({ name: "action", type: "string", description: "A practical sub-operation: list/create/switch/rename/delete for branch and remote/tag/worktree variants; list/push/pop/apply/drop/clear for stash; continue/abort/skip for rebase or continuation lifecycles." })
+  hierarchy.registerParameter({ name: "newName", type: "string", description: "The target name for branch rename." })
+  hierarchy.registerParameter({ name: "url", type: "string", description: "A URL or URI used to identify a browser destination or Git remote." })
+  hierarchy.registerParameter({ name: "upstream", type: "string", description: "The upstream branch or commit for rebase." })
+  hierarchy.registerParameter({ name: "repository", type: "string", description: "An optional repository name or path." })
+  hierarchy.registerParameter({ name: "message", type: "string", description: "The commit message text." })
+  hierarchy.registerParameter({ name: "branch", type: "string", description: "A local branch name." })
+  hierarchy.registerParameter({ name: "remote", type: "string", description: "A configured Git remote name." })
+  hierarchy.registerParameter({ name: "commitSha", type: "string", description: "A commit object identity." }); hierarchy.registerParameter({ name: "revision", type: "string", description: "A branch, tag or commit revision selector." }); hierarchy.registerParameter({ name: "range", type: "string", description: "A revision range such as main..week51." }); hierarchy.registerParameter({ name: "prune", type: "boolean", description: "Remove stale remote-tracking references where supported." }); hierarchy.registerParameter({ name: "tags", type: "boolean", description: "Fetch or include tags where supported." }); hierarchy.registerParameter({ name: "setUpstream", type: "boolean", description: "Set or update the tracking branch where supported." });
+  hierarchy.registerParameter({ name: "expression", type: "string", description: "A safe JavaScript-like hierarchical invocation expression." })
+  hierarchy.registerParameter({ name: "explicitChoice", type: "boolean", description: "An explicit authorship choice for the exact named paths: the named scope is committed as the operator stated it, and the recorded ownership is retained for inspection rather than used to override that stated scope." })
+  hierarchy.registerParameter({ name: "noFastForward", type: "boolean", description: "Ask for a merge commit even where a fast-forward is possible. Absent means the merge takes a fast-forward when one is possible.", constraints: "A plain boolean; never combined with `onlyFastForward` in one call." })
+  hierarchy.registerParameter({ name: "onlyFastForward", type: "boolean", description: "Refuse to merge unless a fast-forward is possible. Absent means the merge takes a fast-forward when one is possible.", constraints: "A plain boolean; never combined with `noFastForward` in one call." })
+  hierarchy.registerParameter({ name: "remoteBranch", type: "string", description: "A remote-tracking branch reference: the remote and the branch it holds, such as origin/feature/example. Distinct from `branch`, which names a local branch.", constraints: "A plain string naming one ref; never combined with `branch` in one call." })
+  hierarchy.registerNamespace(gitNamespaceContract())
+  hierarchy.registerResult({ type: "git_status", fields: ["branch", "changed", "untracked"], operations: ["man"], manual: "Repository status result." })
+  hierarchy.registerResult({ type: "git_commit", fields: ["operationId", "state", "commit", "omittedFiles"], operations: ["man"], manual: "Commit result with exact committed and omitted inventories." })
+  hierarchy.registerResult({ type: "git_merge", fields: ["outcome", "sourceBranch", "destinationBranch", "previousHead", "head", "mergeCommit", "inProgress", "conflicts", "continuation"], operations: ["man"], manual: "Merge result: the outcome, what HEAD held before and holds now, and whether the merge is still in progress." })
+}
+
+/** Bind the git implementation onto the declared contract. Existing consumers keep
+ *  their own binding exactly as before; a capability provider binds lazily upon invocation. */
+export const bindGitHandlers = (
+  service: ReturnType<typeof createHierarchicalGitExecutionService>,
+  view: WorkspaceView,
+  context?: ToolContext,
+  hostKey = "",
+  hierarchy: MoriartyHierarchyRegistry = moriartyHierarchy
+): void =>
+{
+  hierarchy.registerNamespace(gitNamespaceContract(), gitHandlers(service, view, context, hostKey))
+  hierarchy.registerReceiverHandler("git", "merge.continue", async (args) => {
     const call: GitMergeCall = { repository: typeof args.repository === "string" ? args.repository : undefined, paths: Array.isArray(args.paths) ? args.paths as string[] : undefined, message: typeof args.message === "string" ? args.message : undefined }
     const result = await service.mergeContinue(call, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal)
     return envelope("git_merge", result)
   })
-  vocabulary.registerReceiverHandler("git", "merge.abort", async (args) => {
+  hierarchy.registerReceiverHandler("git", "merge.abort", async (args) => {
     const call: GitMergeCall = { repository: typeof args.repository === "string" ? args.repository : undefined }
     const result = await service.mergeAbort(call, context?.write, { invocationId: context?.diagnostic?.requestId, executionId: context?.diagnostic?.operationId }, context?.signal)
     return envelope("git_merge", result)
   })
-  vocabulary.registerReceiverHandler("git", "merge.status", async (args) => {
+  hierarchy.registerReceiverHandler("git", "merge.status", async (args) => {
     const result = await service.mergeStatus({ repository: typeof args.repository === "string" ? args.repository : undefined }, context?.signal)
     return envelope("git_merge", result)
   })
-  vocabulary.registerResult({ type: "git_status", fields: ["branch", "changed", "untracked"], operations: ["man"], manual: "Repository status result." })
-  vocabulary.registerResult({ type: "git_commit", fields: ["operationId", "state", "commit", "omittedFiles"], operations: ["man"], manual: "Commit result with exact committed and omitted inventories." })
-  vocabulary.registerResult({ type: "git_merge", fields: ["outcome", "sourceBranch", "destinationBranch", "previousHead", "head", "mergeCommit", "inProgress", "conflicts", "continuation"], operations: ["man"], manual: "Merge result: the outcome, what HEAD held before and holds now, and whether the merge is still in progress." })
 }
+
+export const registerGitHierarchy = (
+  service: ReturnType<typeof createHierarchicalGitExecutionService>,
+  view: WorkspaceView,
+  context?: ToolContext,
+  hostKey = ""
+): void =>
+{
+  declareGitCapabilities()
+  bindGitHandlers(service, view, context, hostKey)
+}
+
 
 export const gitV2 = (view: WorkspaceView, options: Omit<GitServiceOptions, "view"> = {}): Tool => {
   const service = createHierarchicalGitExecutionService({ ...options, view })

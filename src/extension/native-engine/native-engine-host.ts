@@ -44,7 +44,7 @@ import { spawn, type ChildProcess } from "node:child_process"
 
 import { NativeEngineDiagnosticModel, NATIVE_DIAGNOSTIC_LINE_PREFIX, type NativeEngineConnection, type NativeEngineDiagnosticView, type NativeEngineOperationalView } from "../../common/native-engine-diagnostics"
 import { DEFAULT_ENDPOINT_HOST, DEFAULT_ENDPOINT_PORT, NativeProtocolClient, type StreamEvent } from "../../native-protocol"
-import { type ExtensionToolBridge } from "./tool-bridge"
+import { capabilitySyncChanged, type ExtensionToolBridge } from "./tool-bridge"
 import { NativeInferenceService } from "./inference-service"
 import { NativeSessionContextService } from "./session-context-service"
 import { NativeAgentChatService } from "./agent-chat-service"
@@ -59,17 +59,6 @@ export const NATIVE_ENGINE_DIAGNOSTICS_DEMO_ARGUMENT = "--diagnostics-demo"
 
 /** The production startup argument of the native engine. */
 export const NATIVE_ENGINE_PRODUCTION_ARGUMENT = "--engine"
-
-/**
- * Capability re-sync interval (Mission 11.8 live-acceptance correction). The
- * editor tool inventory populates lazily as the toolset is built, after the
- * connection, so registrations are re-synced against the hierarchy on a bounded
- * interval and re-announced when the inventory grows, rather than being a
- * one-shot snapshot taken at connect. The re-sync is cheap (reading the hierarchy
- * and idempotent re-registration), so the interval catches growth promptly
- * without wasting resources.
- */
-export const CAPABILITY_RESYNC_INTERVAL_MS = 5000
 
 /**
  * Production startup arguments for a managed engine launch. The provider
@@ -189,7 +178,7 @@ export class NativeEngineDiagnosticHost {
   private reconnectTimer: NodeJS.Timeout | null = null
   private reconnectDeadlineAt = 0
   private killFallbackTimer: NodeJS.Timeout | null = null
-  private capabilityResyncTimer: NodeJS.Timeout | null = null
+  private inventoryUnsubscribe: (() => void) | null = null
 
   public constructor(options: NativeEngineHostOptions) {
     this.options = options
@@ -401,7 +390,7 @@ export class NativeEngineDiagnosticHost {
    */
   public stop(): void {
     this.intentActive = false
-    this.stopCapabilityResync()
+    this.unsubscribeInventoryChanges()
     this.inferenceService.detach()
     this.sessionContextService.detach()
     this.agentChatService.detach()
@@ -433,7 +422,7 @@ export class NativeEngineDiagnosticHost {
   /** Disconnect without terminating anything. An independently running engine keeps operating. */
   public disconnect(): void {
     this.intentActive = false
-    this.stopCapabilityResync()
+    this.unsubscribeInventoryChanges()
     this.cancelReconnection()
     this.client?.dispose()
     this.subscribed = false
@@ -562,16 +551,17 @@ export class NativeEngineDiagnosticHost {
     // connection failures; they are no longer current facts.
     this.lastError = ""
 
-      // The bridged inventory is (re)established with this connection. Sync the
-      // current inventory so the registration carries it, and track later growth:
-      // the editor toolset populates lazily, after the connection (Mission 11.8
-      // live-acceptance correction). The hello registration carries the synced
-      // inventory; the periodic re-sync re-announces it when the inventory grows.
+      // The bridged inventory is (re)established with this connection. The declarations
+      // were established independently of the legacy chat lifecycle at activation, so
+      // the registration carries the current inventory when the participant connects.
+      // Later inventory changes are tracked through the authoritative registry's own
+      // change events (Mission 11.8 completion), not a periodic re-sync interval.
       if (this.toolBridge)
       {
-        this.toolBridge.sync(client.capabilities())
+        const sync = this.toolBridge.sync(client.capabilities())
         this.bridgedCapabilities = this.toolBridge.capabilityCount()
-        this.startCapabilityResync()
+        if (capabilitySyncChanged(sync)) client.announceCapabilities()
+        this.subscribeInventoryChanges()
       }
 
       this.model.setConnection("connected")
@@ -588,9 +578,9 @@ export class NativeEngineDiagnosticHost {
     }
 
     // Retired with the connection: capabilities this participant provided no longer exist,
-    // and a stale registration must never be answerable afterwards. The capability
-    // re-sync stops with the connection: there is nothing to track while disconnected.
-    this.stopCapabilityResync()
+    // and a stale registration must never be answerable afterwards. The inventory-change
+    // subscription ends with the connection: there is nothing to track while disconnected.
+    this.unsubscribeInventoryChanges()
     if (this.toolBridge && this.bridgedCapabilities > 0)
       this.bridgedCapabilities -= this.toolBridge.retire(client.capabilities())
 
@@ -646,38 +636,54 @@ export class NativeEngineDiagnosticHost {
   }
 
   /**
-   * Re-sync the bridged capability inventory against the hierarchy and re-announce
-   * it to the peer when the inventory grows. Mission 11.8 live-acceptance correction:
-   * the editor toolset populates lazily, after the connection, so a one-shot
-   * registration at connect misses it. The re-sync is bounded and cheap; growth is
-   * re-announced through the universal registration contract, never invented.
+   * Track the authoritative inventory through its own change events and re-register
+   * when it changes (Mission 11.8 completion). Growth, removal and contract change
+   * are all accounted for: an emptied inventory retracts the participant's
+   * registrations so nothing stale remains answerable, and any other change
+   * re-announces the current inventory through the universal registration contract.
    */
-  private resyncCapabilities(): void {
+  private onInventoryChange(): void
+  {
     const client = this.client
     if (!client || !this.toolBridge || !client.isConnected()) return
 
-    const growth = this.toolBridge.sync(client.capabilities())
+    const sync = this.toolBridge.sync(client.capabilities())
     this.bridgedCapabilities = this.toolBridge.capabilityCount()
 
-    if (growth > 0)
-      client.announceCapabilities()
+    if (this.bridgedCapabilities === 0)
+    {
+      if (capabilitySyncChanged(sync)) client.retractCapabilities()
+      return
+    }
+
+    if (capabilitySyncChanged(sync)) client.announceCapabilities()
   }
 
-  private startCapabilityResync(): void {
-    if (this.capabilityResyncTimer) return
-    this.capabilityResyncTimer = setInterval(() => this.resyncCapabilities(), CAPABILITY_RESYNC_INTERVAL_MS)
+  private subscribeInventoryChanges(): void
+  {
+    if (!this.toolBridge || this.inventoryUnsubscribe) return
+    this.inventoryUnsubscribe = this.toolBridge.subscribeInventoryChange(() => this.onInventoryChange())
   }
 
-  private stopCapabilityResync(): void {
-    if (this.capabilityResyncTimer) {
-      clearInterval(this.capabilityResyncTimer)
-      this.capabilityResyncTimer = null
+  private unsubscribeInventoryChanges(): void
+  {
+    if (this.inventoryUnsubscribe)
+    {
+      this.inventoryUnsubscribe()
+      this.inventoryUnsubscribe = null
     }
   }
 
   /** The number of extension capabilities currently registered through the universal contract. */
   public bridgedCapabilityCount(): number {
     return this.bridgedCapabilities
+  }
+
+  /** The participant identity this instance announces when it connects, so capability
+   *  provider provenance can name the participant that executes on its behalf. */
+  public participantIdentity(): string
+  {
+    return this.participant
   }
 
   public dispose(): void {

@@ -19,7 +19,7 @@
  */
 import { logger } from "../../common/logger"
 import { hierarchicalToolActivity } from "../../common/tool-activity"
-import { moriartyHierarchy } from "../hierarchical/registry"
+import { moriartyHierarchy, type MoriartyHierarchyRegistry, type MoriartyNamespaceContract } from "../hierarchical/registry"
 import { registerUniversalParameterVocabulary } from "../hierarchical/vocabulary"
 import type { ToolArguments, ToolErrorCode } from "../tools/arguments"
 import type { Tool, ToolContext, ToolResult } from "../tools/workspace"
@@ -54,13 +54,12 @@ export interface BootstrapToolOptions {
   reloadDelayMs?: number
 }
 
-const registerBootstrapHierarchy = (service: BootstrapService, options: BootstrapToolOptions): void => {
-  const vocabulary = moriartyHierarchy
-  registerUniversalParameterVocabulary(vocabulary)
-  // `message` is published as this method's applicable parameter; the central vocabulary
-  // already holds a `message` concept for another domain, and a concept is never re-registered
-  // with a different meaning here.
-  vocabulary.registerNamespace({
+/**
+ * The bootstrap namespace contract: its declaration. One contract is read by both the
+ * declaration-only path and the implementation binding, so no second description of
+ * the capability exists and existing consumers read the same inventory.
+ */
+export const bootstrapNamespaceContract = (): MoriartyNamespaceContract => ({
     name: "bootstrap",
     purpose: "Extension lifecycle for this editor instance: install local VSIX packages, arm a one-shot continuation of the originating conversation across a reload, reload the window, and compare the running and installed Moriarty extension hashes.",
     manual: "Use bootstrap.install(), bootstrap.enable(), bootstrap.disable(), bootstrap.reload(), bootstrap.query(), and bootstrap.man(). Installation, arming and reloading are separate operations.",
@@ -72,7 +71,14 @@ const registerBootstrapHierarchy = (service: BootstrapService, options: Bootstra
       { name: "query", purpose: "Report the running and installed Moriarty extension hashes and the pending continuation.", parameters: [], resultType: "bootstrap_status", manual: "bootstrap.query() reports runningHash (computed at activation, unchanged until the extension activates again), installedHash (the extension the host currently installs, including a replacement in a different directory), matches, pending, and the pending message when present. No per-operation approval is required for any Bootstrap operation." },
       { name: "man", purpose: "Retrieve scoped Bootstrap usage instructions.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "moriarty_manual", manual: "Use bootstrap.man() or bootstrap.install.man()." }
     ]
-  }, {
+})
+
+/** The bootstrap implementation handlers, bound onto the declared contract by existing
+ *  consumers and by a capability provider's lazy initialization upon invocation. */
+const bootstrapHandlers = (
+  service: BootstrapService,
+  options: BootstrapToolOptions
+): Record<string, (args: Record<string, unknown>) => Promise<unknown>> => ({
     install: async (args) => {
       const result = await service.install(firstText(args, ["pathname", "path"]) ?? "")
       if (!result.ok) return { ok: false, error: result.error! }
@@ -102,11 +108,43 @@ const registerBootstrapHierarchy = (service: BootstrapService, options: Bootstra
     query: async () => ({ ok: true, resultType: "bootstrap_status", result: await service.status() }),
     man: async (args) => moriartyHierarchy.man(typeof args.address === "string" ? args.address : "bootstrap")
   })
-  vocabulary.registerResult({ type: "bootstrap_install", fields: ["installed", "pathname"], operations: ["query", "grep", "man"], manual: "One installed VSIX package, named by the pathname installed." })
-  vocabulary.registerResult({ type: "bootstrap_continuation", fields: ["armed", "conversationId", "message", "pending"], operations: ["query", "grep", "man"], manual: "The state of the armed one-shot continuation for this instance." })
-  vocabulary.registerResult({ type: "bootstrap_reload", fields: ["reloadScheduled", "pending"], operations: ["query", "grep", "man"], manual: "The scheduled host reload, and whether a continuation was pending when it was scheduled." })
-  vocabulary.registerResult({ type: "bootstrap_status", fields: ["runningHash", "installedHash", "matches", "pending", "message"], operations: ["query", "grep", "man"], manual: "The running and installed Moriarty extension hashes, whether they match, and the pending continuation state." })
+/**
+ * Declare the bootstrap capability without binding any implementation: the declaration is
+ * established independently of the legacy chat lifecycle, so a capability provider can
+ * declare it at activation and the participant can announce it when it connects. A
+ * disabled Bootstrap stays absent: the declaration is made only when the availability
+ * setting holds it.
+ */
+export const declareBootstrapCapabilities = (hierarchy: MoriartyHierarchyRegistry = moriartyHierarchy): void =>
+{
+  registerUniversalParameterVocabulary(hierarchy)
+  // `message` is published as this method's applicable parameter; the central vocabulary
+  // already holds a `message` concept for another domain, and a concept is never re-registered
+  // with a different meaning here.
+  hierarchy.registerNamespace(bootstrapNamespaceContract())
+  hierarchy.registerResult({ type: "bootstrap_install", fields: ["installed", "pathname"], operations: ["query", "grep", "man"], manual: "One installed VSIX package, named by the pathname installed." })
+  hierarchy.registerResult({ type: "bootstrap_continuation", fields: ["armed", "conversationId", "message", "pending"], operations: ["query", "grep", "man"], manual: "The state of the armed one-shot continuation for this instance." })
+  hierarchy.registerResult({ type: "bootstrap_reload", fields: ["reloadScheduled", "pending"], operations: ["query", "grep", "man"], manual: "The scheduled host reload, and whether a continuation was pending when it was scheduled." })
+  hierarchy.registerResult({ type: "bootstrap_status", fields: ["runningHash", "installedHash", "matches", "pending", "message"], operations: ["query", "grep", "man"], manual: "The running and installed Moriarty extension hashes, whether they match, and the pending continuation state." })
 }
+
+/** Bind the bootstrap implementation onto the declared contract. Existing consumers keep
+ *  their own binding exactly as before; a capability provider binds lazily upon invocation. */
+export const bindBootstrapHandlers = (
+  service: BootstrapService,
+  options: BootstrapToolOptions = {},
+  hierarchy: MoriartyHierarchyRegistry = moriartyHierarchy
+): void =>
+{
+  hierarchy.registerNamespace(bootstrapNamespaceContract(), bootstrapHandlers(service, options))
+}
+
+export const registerBootstrapHierarchy = (service: BootstrapService, options: BootstrapToolOptions): void =>
+{
+  declareBootstrapCapabilities()
+  bindBootstrapHandlers(service, options)
+}
+
 
 const READ_METHODS = new Set(["query", "grep", "man"])
 

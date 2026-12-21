@@ -111,12 +111,30 @@ const failed = (envelope: unknown): boolean =>
   Boolean(envelope) && typeof envelope === "object" && (envelope as { ok?: unknown }).ok === false
 
 
+/** One authoritative inventory change: the namespaces added, removed or contract-changed. */
+export interface MoriartyInventoryChange
+{
+  added: string[]
+  removed: string[]
+  changed: string[]
+}
+
+/** A declared capability whose implementation binds lazily upon invocation. */
+interface ImplementationInitializer
+{
+  bind: () => Promise<void>
+  pending: Promise<void> | null
+  failed: string | null
+}
+
 export class MoriartyHierarchyRegistry {
   private readonly namespaces = new Map<string, MoriartyNamespaceContract>()
   private readonly vocabulary = new Map<string, MoriartyParameterConcept>()
   private readonly resources = new Map<string, MoriartyResourceContract>()
   private readonly methodHandlers = new Map<string, (args: Record<string, unknown>) => Promise<unknown>>()
   private readonly resultContracts = new Map<string, MoriartyResultContract>()
+  private readonly inventoryListeners = new Set<(change: MoriartyInventoryChange) => void>()
+  private readonly implementationInitializers = new Map<string, ImplementationInitializer>()
 
   registerParameter(concept: MoriartyParameterConcept): void {
     const existing = this.vocabulary.get(concept.name)
@@ -134,6 +152,7 @@ export class MoriartyHierarchyRegistry {
   registerNamespace(contract: MoriartyNamespaceContract, handlers: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = {}): void {
     const existing = this.namespaces.get(contract.name)
     if (existing) {
+      const addedMethods: string[] = []
       for (const method of contract.methods) {
         const prior = existing.methods.find((entry) => entry.name === method.name)
         if (prior) {
@@ -141,6 +160,7 @@ export class MoriartyHierarchyRegistry {
             throw new Error(`Moriarty method contract conflict for ${contract.name}.${method.name}`)
         } else {
           existing.methods.push(method)
+          addedMethods.push(method.name)
         }
       }
       for (const resource of contract.resources ?? []) this.registerResource(resource)
@@ -148,9 +168,15 @@ export class MoriartyHierarchyRegistry {
         if (!existing.selectors?.some((entry) => JSON.stringify(entry) === JSON.stringify(selector)))
           existing.selectors = [...(existing.selectors ?? []), selector]
       }
+      // A contract change is an inventory change, so event-driven consumers re-register
+      // the changed namespace rather than keeping a stale declaration.
+      if (addedMethods.length > 0)
+        this.emitInventoryChange({ added: [], removed: [], changed: [contract.name] })
     } else {
       this.namespaces.set(contract.name, contract)
       for (const resource of contract.resources ?? []) this.registerResource(resource)
+      // A newly declared namespace is an inventory change, announced as it happens.
+      this.emitInventoryChange({ added: [contract.name], removed: [], changed: [] })
     }
     for (const method of contract.methods) {
       const key = `${contract.name}.${method.name}`
@@ -181,6 +207,7 @@ export class MoriartyHierarchyRegistry {
     if (contract.methods.some((entry) => entry.name === method.name)) throw new Error(`Moriarty method already registered: ${namespace}.${method.name}`)
     contract.methods.push(method)
     this.methodHandlers.set(`${namespace}.${method.name}`, handler)
+    this.emitInventoryChange({ added: [], removed: [], changed: [namespace] })
   }
 
   registerResource(resource: MoriartyResourceContract): void {
@@ -212,6 +239,78 @@ export class MoriartyHierarchyRegistry {
 
   getNamespaces(): readonly MoriartyNamespaceContract[] {
     return [...this.namespaces.values()]
+  }
+
+  /**
+   * Subscribe to authoritative inventory changes: the namespaces added, removed or
+   * contract-changed. Event-driven consumers re-register when the inventory changes
+   * rather than polling it on an interval.
+   */
+  onChange(listener: (change: MoriartyInventoryChange) => void): () => void
+  {
+    this.inventoryListeners.add(listener)
+    return () => { this.inventoryListeners.delete(listener) }
+  }
+
+  private emitInventoryChange(change: MoriartyInventoryChange): void
+  {
+    if (!change.added.length && !change.removed.length && !change.changed.length) return
+    for (const listener of [...this.inventoryListeners]) listener(change)
+  }
+
+  /**
+   * Remove one declared namespace and everything under it: its resources, its method
+   * handlers and its implementation initializer. Removal is an inventory change, so
+   * event-driven consumers reflect it instead of keeping a stale capability.
+   */
+  unregisterNamespace(name: string): boolean
+  {
+    if (!this.namespaces.delete(name)) return false
+
+    for (const key of [...this.resources.keys()])
+      if (key === name || key.startsWith(`${name}.`)) this.resources.delete(key)
+
+    for (const key of [...this.methodHandlers.keys()])
+      if (key.startsWith(`${name}.`)) this.methodHandlers.delete(key)
+
+    this.implementationInitializers.delete(name)
+
+    this.emitInventoryChange({ added: [], removed: [name], changed: [] })
+    return true
+  }
+
+  /**
+   * Declare that a namespace's implementation binds lazily upon invocation: the binder
+   * attaches the handlers when the capability is first invoked. The declaration is
+   * already available, so nothing here waits for the legacy chat lifecycle to build a
+   * toolset; a capability provider declares and this binding happens when asked.
+   */
+  registerImplementationInitializer(namespace: string, bind: () => Promise<void>): void
+  {
+    this.implementationInitializers.set(namespace, { bind, pending: null, failed: null })
+  }
+
+  /**
+   * Bind a declared capability's implementation once, upon invocation. Concurrent
+   * invocations share the same binding attempt; a failed one is reported with its own
+   * reason rather than retried silently. Returns the failure reason when the binding
+   * failed, and nothing when the implementation is bound or no initializer exists.
+   */
+  private async ensureImplementation(namespace: string): Promise<string | undefined>
+  {
+    const initializer = this.implementationInitializers.get(namespace)
+    if (!initializer) return undefined
+    if (initializer.failed !== null) return initializer.failed
+    if (!initializer.pending)
+      initializer.pending = initializer.bind().then(
+        () => { initializer.pending = null },
+        (error) => {
+          initializer.failed = error instanceof Error ? error.message : String(error)
+          initializer.pending = null
+        }
+      )
+    await initializer.pending
+    return initializer.failed ?? undefined
   }
 
   validateConformance(): void {
@@ -791,10 +890,28 @@ export class MoriartyHierarchyRegistry {
     return invocations.length || composition.length ? { invocations, composition } : undefined
   }
 
-  async invoke(invocation: MoriartyInvocation): Promise<unknown> {
+  async invoke(invocation: MoriartyInvocation): Promise<unknown>
+  {
     const receiverAddress = invocation.address?.slice(1).join(".")
-    const handler = (receiverAddress ? this.methodHandlers.get(`${invocation.namespace}.${receiverAddress}.${invocation.method}`) : undefined) ??
+    const lookup = (): ((args: Record<string, unknown>) => Promise<unknown>) | undefined =>
+      (receiverAddress ? this.methodHandlers.get(`${invocation.namespace}.${receiverAddress}.${invocation.method}`) : undefined) ??
       this.methodHandlers.get(`${invocation.namespace}.${invocation.method}`)
+
+    let handler = lookup()
+
+    // A declared capability whose implementation is not yet bound initializes lazily
+    // upon invocation, so a capability provider never depends on the legacy chat
+    // lifecycle to have built a toolset before its declarations can be served.
+    if (!handler && this.namespaces.has(invocation.namespace))
+    {
+      const failure = await this.ensureImplementation(invocation.namespace)
+      handler = lookup()
+      if (!handler)
+        throw new Error(failure
+          ? `the capability ${invocation.namespace}.${invocation.method} is declared but its implementation could not be initialized: ${failure}`
+          : `the capability ${invocation.namespace}.${invocation.method} is declared but its implementation is not bound`)
+    }
+
     if (!handler) throw new Error(`Unknown method ${invocation.namespace}.${invocation.method}`)
     const validation = this.validate(invocation.namespace, invocation.method, invocation.arguments, invocation.address)
     if (!validation.ok) return { ok: false, error: validation.error }
@@ -817,8 +934,17 @@ export class MoriartyHierarchyRegistry {
       const validation = this.validate(invocation.namespace, invocation.method, invocation.arguments, invocation.address)
       if (!validation.ok) return { ok: false, error: validation.error }
       const receiverAddress = invocation.address?.slice(1).join(".")
-      const handler = (receiverAddress ? this.methodHandlers.get(`${invocation.namespace}.${receiverAddress}.${invocation.method}`) : undefined) ??
+      const lookup = (): ((args: Record<string, unknown>) => Promise<unknown>) | undefined =>
+        (receiverAddress ? this.methodHandlers.get(`${invocation.namespace}.${receiverAddress}.${invocation.method}`) : undefined) ??
         this.methodHandlers.get(`${invocation.namespace}.${invocation.method}`)
+      let handler = lookup()
+      if (!handler && this.namespaces.has(invocation.namespace))
+      {
+        const failure = await this.ensureImplementation(invocation.namespace)
+        handler = lookup()
+        if (!handler)
+          return { ok: false, error: { code: failure ? "IMPLEMENTATION_UNAVAILABLE" : "UNKNOWN_METHOD", message: failure ?? `Unknown method ${invocation.namespace}.${invocation.method}`, retryable: false } }
+      }
       if (!handler) return { ok: false, error: { code: "UNKNOWN_METHOD", message: `Unknown method ${invocation.namespace}.${invocation.method}`, retryable: false } }
       receiver = await handler(invocation.arguments)
       // A stage that failed stops the chain, so no dependent stage runs on a failure it cannot see through.

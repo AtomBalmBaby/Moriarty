@@ -9,7 +9,7 @@ import type {
 } from "../../common/managed-command-contract"
 import { ManagedSessionBusyError, type ManagedExecutionEngine } from "../command/managed-execution"
 import { parseSimpleCommands } from "../command/command-policy"
-import { moriartyHierarchy } from "../hierarchical/registry"
+import { moriartyHierarchy, type MoriartyHierarchyRegistry, type MoriartyNamespaceContract } from "../hierarchical/registry"
 import { registerUniversalParameterVocabulary } from "../hierarchical/vocabulary"
 import { hierarchicalToolActivity, type HierarchicalExecutionActivity } from "../../common/tool-activity"
 
@@ -117,13 +117,13 @@ const handlersFor = (options: BashToolManagedOptions): Record<string, (args: Rec
   man: async (args) => moriartyHierarchy.man(text(args, ["address"]) ?? "bash")
 })
 
-const registerOutputHandlers = (options: BashToolManagedOptions): void => {
+const registerOutputHandlers = (options: BashToolManagedOptions, hierarchy: MoriartyHierarchyRegistry = moriartyHierarchy): void => {
   const validOrigin = (value: unknown): "SEEK_SET" | "SEEK_CUR" | "SEEK_END" | undefined =>
     value === "SEEK_SET" || value === "SEEK_CUR" || value === "SEEK_END" ? value : undefined
 
   for (const receiver of ["output", "executions.output", "execution.output", "exec.output", "exec.stdout", "exec.stderr"]) {
     const fixedStream = receiver.endsWith(".stdout") ? "stdout" : receiver.endsWith(".stderr") ? "stderr" : receiver.endsWith(".output") ? "terminal" : undefined
-    moriartyHierarchy.registerReceiverHandler("bash", `${receiver}.seek`, async (args) => {
+    hierarchy.registerReceiverHandler("bash", `${receiver}.seek`, async (args) => {
       const executionId = text(args, ["executionId", "execution_id"])
       const sessionId = text(args, ["sessionId", "session_id"])
       const stream = fixedStream ?? streamName(args.stream)
@@ -142,7 +142,7 @@ const registerOutputHandlers = (options: BashToolManagedOptions): void => {
       }
       return failure("MISSING_ARGUMENT", "seek needs execution or session identity", "Address a session or execution output resource.")
     })
-    moriartyHierarchy.registerReceiverHandler("bash", `${receiver}.tell`, async (args) => {
+    hierarchy.registerReceiverHandler("bash", `${receiver}.tell`, async (args) => {
       const executionId = text(args, ["executionId", "execution_id"])
       const sessionId = text(args, ["sessionId", "session_id"])
       const stream = fixedStream ?? streamName(args.stream)
@@ -153,7 +153,7 @@ const registerOutputHandlers = (options: BashToolManagedOptions): void => {
         return envelope("bash_output_position", { sessionId, stream, readerId, position: options.engine.tellSessionOutput(sessionId as never, stream, readerId) })
       return failure("MISSING_ARGUMENT", "tell needs execution or session identity", "Address a session or execution output resource.")
     })
-    moriartyHierarchy.registerReceiverHandler("bash", `${receiver}.read`, async (args) => {
+    hierarchy.registerReceiverHandler("bash", `${receiver}.read`, async (args) => {
       const executionId = text(args, ["executionId", "execution_id"])
       const sessionId = text(args, ["sessionId", "session_id"])
       const stream = fixedStream ?? streamName(args.stream)
@@ -216,7 +216,7 @@ const registerOutputHandlers = (options: BashToolManagedOptions): void => {
       }
       return failure("MISSING_ARGUMENT", "read needs execution or session identity", "Address a session or execution output resource.")
     })
-    moriartyHierarchy.registerReceiverHandler("bash", `${receiver}.grep`, async (args) => {
+    hierarchy.registerReceiverHandler("bash", `${receiver}.grep`, async (args) => {
       const executionId = text(args, ["executionId", "execution_id"])
       const sessionId = text(args, ["sessionId", "session_id"])
       const stream = fixedStream ?? streamName(args.stream)
@@ -237,9 +237,6 @@ const registerOutputHandlers = (options: BashToolManagedOptions): void => {
       return failure("MISSING_ARGUMENT", "grep needs execution or session identity", "Address a session or execution output resource.")
     })
   }
-  moriartyHierarchy.registerResult({ type: "bash_output_position", fields: ["executionId", "sessionId", "stream", "readerId", "position"], operations: ["man"], manual: "Signed byte position for a stream reader." })
-  moriartyHierarchy.registerResult({ type: "bash_output_page", fields: ["executionId", "sessionId", "stream", "readerId", "position", "text", "bytesRead", "captureComplete", "deliveryComplete", "availableBytes"], operations: ["grep", "man"], manual: "A bounded textual retained-output page." })
-  moriartyHierarchy.registerResult({ type: "bash_output_search", fields: [], operations: ["man"], manual: "A JSON array of complete matching retained-output lines; grep has no cursor or pagination." })
 }
 
 const text = (args: Record<string, unknown>, names: readonly string[]): string | undefined => {
@@ -299,22 +296,12 @@ const streamName = (value: unknown): "stdout" | "stderr" | "terminal" =>
 const readerName = (args: Record<string, unknown>): string =>
   text(args, ["readerId", "reader_id"]) ?? "default"
 
-export const registerBashHierarchy = (options: BashToolManagedOptions): void => {
-  const hierarchy = moriartyHierarchy
-  registerUniversalParameterVocabulary(hierarchy)
-  hierarchy.registerParameter({ name: "sessionId", type: "string", description: "Persistent Bash session identity." })
-  hierarchy.registerParameter({ name: "executionId", type: "string", description: "Managed Bash execution identity." })
-  hierarchy.registerParameter({ name: "executionIds", type: "array", description: "Managed Bash execution identities." })
-  hierarchy.registerParameter({ name: "cwd", type: "string", description: "Authorized working directory." })
-  hierarchy.registerParameter({ name: "temporary", type: "boolean", description: "Whether to create an isolated temporary session." })
-  hierarchy.registerParameter({ name: "stream", type: "string", description: "stdout, stderr or terminal." })
-  hierarchy.registerParameter({ name: "offset", type: "integer", description: "Signed byte offset." })
-  hierarchy.registerParameter({ name: "origin", type: "string", description: "SEEK_SET, SEEK_CUR or SEEK_END." })
-  hierarchy.registerParameter({ name: "readerId", type: "string", description: "Independent retained-output reader identity." })
-  hierarchy.registerParameter({ name: "command", type: "string", description: "One Bash command with no redirection, pipe, sleep or chain." })
-  hierarchy.registerParameter({ name: "condition", type: "string", description: "one, any or all managed executions." })
-
-  hierarchy.registerNamespace({
+/**
+ * The bash namespace contract: its declaration. One contract is read by both the
+ * declaration-only path and the implementation binding, so no second description of
+ * the capability exists and existing consumers read the same inventory.
+ */
+export const bashNamespaceContract = (): MoriartyNamespaceContract => ({
     name: "bash",
     purpose: "Authoritative managed Bash execution, persistent sessions, status, waits, retained output and retained-output search.",
     manual: "Use bash.run() for one command or bash(sessId).run(command) for a selected persistent session. Use bash.sessions() to discover or create session IDs, bash.status() for execution state, and bash.exec(execId).stdout/stderr/output for retained output.",
@@ -428,9 +415,47 @@ export const registerBashHierarchy = (options: BashToolManagedOptions): void => 
       { name: "close", purpose: "Close a persistent session.", parameters: [{ name: "sessionId", optional: false, type: "string", shorthandIndex: 0 }], resultType: "bash_session", manual: "bash(sessId).close() closes the selected session; bash.close(\"session-id\") remains accepted for compatibility." },
       { name: "man", purpose: "Retrieve scoped Bash usage instructions.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "moriarty_manual", manual: "bash.man()." }
     ]
-  }, handlersFor(options))
-  registerOutputHandlers(options)
+})
+
+/**
+ * Declare the bash capability without binding any implementation: the declaration is
+ * established independently of the legacy chat lifecycle, so a capability provider can
+ * declare it at activation and the participant can announce it when it connects.
+ */
+export const declareBashCapabilities = (hierarchy: MoriartyHierarchyRegistry = moriartyHierarchy): void =>
+{
+  registerUniversalParameterVocabulary(hierarchy)
+  hierarchy.registerParameter({ name: "sessionId", type: "string", description: "Persistent Bash session identity." })
+  hierarchy.registerParameter({ name: "executionId", type: "string", description: "Managed Bash execution identity." })
+  hierarchy.registerParameter({ name: "executionIds", type: "array", description: "Managed Bash execution identities." })
+  hierarchy.registerParameter({ name: "cwd", type: "string", description: "Authorized working directory." })
+  hierarchy.registerParameter({ name: "temporary", type: "boolean", description: "Whether to create an isolated temporary session." })
+  hierarchy.registerParameter({ name: "stream", type: "string", description: "stdout, stderr or terminal." })
+  hierarchy.registerParameter({ name: "offset", type: "integer", description: "Signed byte offset." })
+  hierarchy.registerParameter({ name: "origin", type: "string", description: "SEEK_SET, SEEK_CUR or SEEK_END." })
+  hierarchy.registerParameter({ name: "readerId", type: "string", description: "Independent retained-output reader identity." })
+  hierarchy.registerParameter({ name: "command", type: "string", description: "One Bash command with no redirection, pipe, sleep or chain." })
+  hierarchy.registerParameter({ name: "condition", type: "string", description: "one, any or all managed executions." })
+  hierarchy.registerNamespace(bashNamespaceContract())
+  hierarchy.registerResult({ type: "bash_output_position", fields: ["executionId", "sessionId", "stream", "readerId", "position"], operations: ["man"], manual: "Signed byte position for a stream reader." })
+  hierarchy.registerResult({ type: "bash_output_page", fields: ["executionId", "sessionId", "stream", "readerId", "position", "text", "bytesRead", "captureComplete", "deliveryComplete", "availableBytes"], operations: ["grep", "man"], manual: "A bounded textual retained-output page." })
+  hierarchy.registerResult({ type: "bash_output_search", fields: [], operations: ["man"], manual: "A JSON array of complete matching retained-output lines; grep has no cursor or pagination." })
 }
+
+/** Bind the bash implementation onto the declared contract. Existing consumers keep
+ *  their own binding exactly as before; a capability provider binds lazily upon invocation. */
+export const bindBashHandlers = (options: BashToolManagedOptions, hierarchy: MoriartyHierarchyRegistry = moriartyHierarchy): void =>
+{
+  hierarchy.registerNamespace(bashNamespaceContract(), handlersFor(options))
+  registerOutputHandlers(options, hierarchy)
+}
+
+export const registerBashHierarchy = (options: BashToolManagedOptions): void =>
+{
+  declareBashCapabilities()
+  bindBashHandlers(options)
+}
+
 
 const executionActivity = (resultType: string | undefined, result: unknown): HierarchicalExecutionActivity | undefined =>
   {
