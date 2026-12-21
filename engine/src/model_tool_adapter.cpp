@@ -250,6 +250,13 @@ std::size_t ModelToolAdapter::encodeCatalog(const std::vector<protocol::Capabili
         for (const protocol::OperationDeclaration& operation : declaration.operations)
         {
             const std::string functionName = modelFunctionName(declaration.namespaceName + "." + operation.name);
+            // A model-facing function name is offered exactly once: a second
+            // declaration carrying the same name would duplicate the tool and
+            // contradict the single mapping, so it is skipped rather than
+            // offered twice. This keeps a locally registered namespace from
+            // colliding with a remotely bridged one carrying the same name.
+            if (mapping_.count(functionName) != 0)
+                continue;
 
             protocol::Value tool = protocol::Value::object();
             tool.setMember("type", protocol::Value::text("function"));
@@ -287,6 +294,9 @@ std::size_t ModelToolAdapter::encodeCatalog(const std::vector<protocol::Capabili
             {
                 const std::string address = declaration.namespaceName + "." + resource.name + "." + operation.name;
                 const std::string functionName = modelFunctionName(address);
+                // The same name is offered exactly once across every declaration.
+                if (mapping_.count(functionName) != 0)
+                    continue;
 
                 protocol::Value tool = protocol::Value::object();
                 tool.setMember("type", protocol::Value::text("function"));

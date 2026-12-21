@@ -408,6 +408,7 @@ struct AgentFixture
     // session-backed inference request obtains its context from it.
     std::shared_ptr<ContextManager> contextManager;
     std::unique_ptr<NativeFilesystemCapability> filesystem;
+    std::unique_ptr<NativeBashCapability> bashCapability;
     std::string scopeName = "agent-loop-test";
     std::string scratch;
     // Distinct observation identities so helper observations never consume
@@ -562,6 +563,20 @@ struct AgentFixture
                                         registrationError))
         {
             std::cout << "  filesystem registration failed: " << registrationError.describe() << '\n';
+            return false;
+        }
+
+        // The engine's own bash capability: its registration puts bash.run into the
+        // model-facing catalog, so a model-originated bash_run call resolves against
+        // the engine itself rather than depending on a bridged participant.
+        bashCapability = std::make_unique<NativeBashCapability>(machines, NativeBashSettings());
+
+        ProtocolError bashRegistrationError;
+
+        if (!capabilities.registerLocal("native-engine", bashCapability->declaration(),
+                                         bashCapability.get(), bashRegistrationError))
+        {
+            std::cout << "  bash registration failed: " << bashRegistrationError.describe() << '\n';
             return false;
         }
 
@@ -1895,6 +1910,98 @@ void checkRestartRecovery()
     cleanup(root);
 }
 
+// A fresh loop over an existing conversation never re-reports results its
+// prior settled requests already carried as awaiting the operator's delivery
+// decision: settled results are history. Only a result committed after the
+// last settled position is an outstanding delivery obligation, and it is
+// delivered automatically while the loop is not paused.
+void checkSettledResultsAreHistory()
+{
+    std::cout << "agent-loop-settled-results-are-history\n";
+
+    const std::string root = scratchRoot("settled-results-history");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "mission-11-6-settled-history";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    // An interrupted prior process left a committed tool result that a settled
+    // request already carried, its outcome event, and a further result
+    // committed after the settled position.
+    require(fixture.commitRecord(sessionId, "infer-" + sessionId + "-1:tool:0",
+                                recordToolResult, "tool", "infer-" + sessionId + "-1",
+                                sessionId + ":tool:0", "settled result",
+                                "{\"status\":\"succeeded\"}"),
+            "the carried tool result was committed");
+    require(fixture.commitRecord(sessionId, "infer-" + sessionId + "-1:event",
+                                recordEvent, "", "infer-" + sessionId + "-1", "", "",
+                                "{\"succeeded\":true,\"finishReason\":\"stop\"}"),
+            "the carrying request's outcome event was committed");
+    require(fixture.commitRecord(sessionId, "infer-" + sessionId + "-2:tool:1",
+                                recordToolResult, "tool", "infer-" + sessionId + "-2",
+                                sessionId + ":tool:1", "uncarried result",
+                                "{\"status\":\"succeeded\"}"),
+            "the result after the settled position was committed");
+
+    server.pushScript(finalTextScript("Continued over the existing conversation."));
+
+    fixture.makeConnection(sessionId);
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
+
+    require(loop != nullptr, "a fresh agent loop was admitted over the existing conversation");
+
+    // Pause gates automatic delivery, so the observation is inspected before
+    // any arrangement can settle the outstanding result.
+    loop->pause();
+
+    require(fixture.drive([&]
+    {
+        return loop->initialScanComplete();
+    }, 10000), "the fresh loop completed its initial authoritative scan");
+
+    const AgentStatus afterScan = loop->status();
+
+    require(afterScan.pendingResultIds.size() == 1 &&
+            afterScan.pendingResultIds.front() == sessionId + ":tool:1",
+            "only the result after the settled position awaits a delivery decision;");
+
+    require(afterScan.pendingResultCount == 0,
+            "no withheld result is reported as awaiting the operator's decision");
+
+    loop->resume();
+
+    const bool reachedWaiting = fixture.drive(
+    [&]
+    {
+        return server.connectionsHandled() >= 1 &&
+               fixture.deliveredCount(sessionId) >= 1 &&
+               static_cast<StateValue>(loop->currentState()) == loop::WAIT;
+    }, 60000);
+
+    require(reachedWaiting, "the outstanding result was delivered and the loop returned to waiting");
+
+    require(loop->status().pendingResultIds.empty(),
+            "the delivered result's obligation is settled; nothing remains awaiting decision");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
+
 // A model-generated invocation whose argument text never completes into valid
 // JSON. It must be preserved in WAS as incomplete with its available
 // arguments, identity and problem, and must never be executed.
@@ -2727,6 +2834,85 @@ void checkInstructionCommitOnceAcrossRecreation()
 
 
 
+// A model-originated bash_run call resolves against the engine's own bash capability,
+// is dispatched to the persistent bash worker, its result is committed exactly once,
+// and delivery continues to the model. This reproduces the stall in which a standalone
+// engine offered no shell tool and every bash_run call was recorded incomplete and
+// never executed, leaving the task unachievable.
+void checkBashRunEndToEnd()
+{
+    std::cout << "agent-loop-bash-run\n";
+
+    const std::string root = scratchRoot("bash-run");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    const std::string command = "echo agent-bash-result";
+    const std::string bashArguments =
+        std::string("{\\\"command\\\":\\\"") + command + "\\\"}";
+
+    server.pushScript(toolCallScript("call-bash", "bash_run", bashArguments));
+    server.pushScript(finalTextScript("Bash result acknowledged."));
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "mission-11-6-bash";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    fixture.makeConnection(sessionId);
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
+
+    require(fixture.drive([&]
+    {
+        return loop->initialScanComplete();
+    }, 10000), "the loop completed its initial authoritative scan");
+
+    require(loop->submitUserMessage("Run a command and report its result.", "fixture-intent", "fixture-model"),
+            "the direction was submitted");
+
+    // The bash invocation resolves against the engine's own capability, is dispatched
+    // to the persistent bash worker, and its result is committed.
+    const bool resultCommitted = fixture.drive(
+    [&]
+    {
+        return fixture.countRecords(sessionId, recordToolResult) >= 1;
+    }, 30000);
+
+    require(resultCommitted, "the bash command's result was committed");
+
+    const bool reachedWaiting = fixture.drive(
+    [&]
+    {
+        return server.connectionsHandled() >= 2 &&
+               fixture.deliveredCount(sessionId) >= 2 &&
+               static_cast<StateValue>(loop->currentState()) == loop::WAIT;
+    }, 60000);
+
+    require(reachedWaiting, "the bash result was delivered and the loop returned to waiting");
+
+    const std::vector<session::SessionRecord> results = fixture.recordsOf(sessionId, recordToolResult);
+
+    require(results.size() == 1, "the bash result was committed exactly once");
+
+    if (results.size() == 1)
+        require(results.front().content.find("agent-bash-result") != std::string::npos,
+                "the committed result carries the command's output");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
 int main(int argc, char** argv)
 {
     const std::string check = argc > 1 ? argv[1] : std::string();
@@ -2763,8 +2949,12 @@ int main(int argc, char** argv)
         checkContextAuthority();
     else if (check == "agent-loop-instruction-commit-once")
         checkInstructionCommitOnceAcrossRecreation();
+    else if (check == "agent-loop-settled-results-are-history")
+        checkSettledResultsAreHistory();
     else if (check == "agent-loop-capacity-communication")
         checkCapacityCommunication();
+    else if (check == "agent-loop-bash-run")
+        checkBashRunEndToEnd();
     else
     {
         std::cerr << "unknown check: " << check << '\n';

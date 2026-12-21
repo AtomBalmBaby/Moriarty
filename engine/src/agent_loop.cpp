@@ -463,7 +463,7 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
     // admitted after the whole observation: an invocation whose result is not
     // committed, and a result that no settled request has carried yet.
     std::vector<InvocationCandidate> outstandingInvocations;
-    std::vector<std::int64_t> uncarriedResultSeqs;
+    std::vector<std::pair<std::int64_t, std::string>> unsettledResults;
     std::int64_t lastSettledSeq = 0;
 
     for (const session::SessionRecord& record : records)
@@ -594,8 +594,9 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
 
             // Whether this result is an outstanding delivery obligation is
             // settled after the observation, by the position of the last
-            // settled request; earlier results are history.
-            uncarriedResultSeqs.push_back(record.seq);
+            // settled request; earlier results are history whose obligation
+            // is settled and is never re-reported as awaiting a decision.
+            unsettledResults.emplace_back(record.seq, record.parentId);
         }
 
         // Thinking is not model input. A settled request marks the position up to
@@ -616,14 +617,16 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
             ++recoveredCount;
         }
 
-    // A committed result that no settled request has carried yet is an
-    // outstanding delivery obligation, so progression continues.
-    for (const std::int64_t seq : uncarriedResultSeqs)
-        if (seq > lastSettledSeq)
-        {
+    // The position of the last settled request decides each result's
+    // standing: a result it has already carried is history, so its delivery
+    // obligation is settled here and it is never re-reported as awaiting the
+    // operator's decision after a recreation; a result after that position is
+    // an outstanding delivery obligation, so progression continues.
+    for (const std::pair<std::int64_t, std::string>& entry : unsettledResults)
+        if (entry.first > lastSettledSeq)
             deliveryNeeded_ = true;
-            break;
-        }
+        else
+            deliveredResults_.insert(entry.second);
 
     if (recoveredCount > 0)
         interventionReason_ = std::to_string(recoveredCount) +

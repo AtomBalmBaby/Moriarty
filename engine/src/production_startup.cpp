@@ -193,6 +193,21 @@ int runProductionEngine(const ProductionEnginePaths& paths)
         std::cout << "the filesystem capability could not be registered: " << registrationError.describe() << '\n';
         return 1;
     }
+    // --- Native bash capability ---------------------------------------------
+    //
+    // The engine's own shell execution, declared and served through the same universal
+    // capability contract as the filesystem capability. A registration failure is
+    // reported, never accommodated; the engine continues without it and reports its
+    // absence rather than inventing a capability it does not hold.
+    auto bashCapability = std::make_unique<capabilities::NativeBashCapability>(
+        machines, capabilities::NativeBashSettings());
+
+    if (!context->capabilities().registerLocal("native-engine", bashCapability->declaration(),
+                                              bashCapability.get(), registrationError))
+    {
+        std::cout << "the bash capability could not be registered: " << registrationError.describe()
+                  << "\n; the engine continues without the bash capability.\n";
+    }
     // --- Inference provider registry and inference capability --------------
     //
     // Providers are drivers registered independently of the engine's architecture.

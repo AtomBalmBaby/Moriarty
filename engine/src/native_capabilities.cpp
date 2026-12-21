@@ -23,6 +23,10 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace moriarty::engine::capabilities
 {
@@ -1111,6 +1115,647 @@ protocol::InvocationOutcome NativeFilesystemCapability::invoke(const protocol::I
     const std::shared_ptr<FilesystemWorker> worker = machines_.create<FilesystemWorker>(
         machines_, settings_, this, operation, path, request.arguments, request.correlationId,
         request.emitter);
+
+    *workerReference = worker;
+
+    ++spawnedExecutionCount_;
+    ++inFlight_;
+
+    protocol::InvocationOutcome outcome;
+
+    outcome.deferred = true;
+
+    return outcome;
+}
+
+// ---------------------------------------------------------------------------
+// The native bash capability implementation
+//
+// The command runs as an independent child process with a non-blocking output pipe, so
+// bounded output reads never obstruct the processing context and never block the
+// invocation. Every actual execution result is reported, including a genuine command
+// failure, and the reported output is bounded by the configuration rather than silent.
+// ---------------------------------------------------------------------------
+
+bool NativeBashSettings::validate(std::string& message) const
+{
+    if (transferChunkBytes == 0)
+    {
+        message = "the bash output transfer chunk must be positive";
+        return false;
+    }
+
+    if (maximumOutputBytes == 0)
+    {
+        message = "the bash output bound must be positive";
+        return false;
+    }
+
+    if (maximumConcurrentWorkers == 0)
+    {
+        message = "the concurrent bash execution bound must be positive";
+        return false;
+    }
+
+    if (operationTimeout.count() <= 0)
+    {
+        message = "the bash execution timeout must be positive";
+        return false;
+    }
+
+    return true;
+}
+
+BashExecutionWorker::BashExecutionWorker(const StateMachineList& machines,
+                                         NativeBashSettings settings,
+                                         NativeBashCapability* owner,
+                                         std::string command,
+                                         std::string correlationId,
+                                         protocol::InvocationEmitter* emitter)
+    : machines_(machines),
+      settings_(std::move(settings)),
+      owner_(owner),
+      command_(std::move(command)),
+      correlationId_(std::move(correlationId)),
+      emitter_(emitter)
+{
+    state = bashExecution::VALIDATE;
+}
+
+BashExecutionWorker::~BashExecutionWorker()
+{
+    // Settlement releases the owned descriptor. The destructor only guards against a
+    // leaked descriptor should the execution never settle.
+    if (outputFd_ != -1)
+        ::close(outputFd_);
+}
+
+std::string BashExecutionWorker::implementationName() const
+{
+    return "native-bash-execution-worker";
+}
+
+std::string BashExecutionWorker::describeState(StateValue value) const
+{
+    switch (value)
+    {
+        case bashExecution::VALIDATE:
+            return "validate: requiring a non-empty command";
+
+        case bashExecution::START:
+            return "start: starting the command as an independent child";
+
+        case bashExecution::PROGRESS:
+            return "progress: reading bounded command output and reaping the child";
+
+        case bashExecution::SETTLE:
+            return "settle: reporting the known outcome and releasing owned resources";
+
+        case moriarty::engine::system::SHUTDOWN:
+            return "shutdown";
+
+        case moriarty::engine::system::ERROR:
+            return "error";
+
+        case moriarty::engine::system::FINISHED:
+            return "finished";
+
+        default:
+            return "unknown";
+    }
+}
+
+void BashExecutionWorker::requestCancellation()
+{
+    cancellationRequested_.store(true);
+}
+
+bool BashExecutionWorker::cancellationRequested() const
+{
+    return cancellationRequested_.load();
+}
+
+std::size_t BashExecutionWorker::bytesRead() const
+{
+    return bytesRead_;
+}
+
+bool BashExecutionWorker::settled() const
+{
+    return settled_;
+}
+
+protocol::InvocationOutcome BashExecutionWorker::outcome() const
+{
+    return outcome_;
+}
+
+bool BashExecutionWorker::timedOut() const
+{
+    if (!started_ || reaped_)
+        return false;
+
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>
+        (std::chrono::steady_clock::now() - startedAt_);
+
+    return elapsed >= settings_.operationTimeout;
+}
+
+void BashExecutionWorker::terminateChild()
+{
+    if (childPid_ > 0)
+        ::kill(childPid_, SIGKILL);
+}
+
+void BashExecutionWorker::validate()
+{
+    if (command_.empty())
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::InvalidArgument,
+                                 "a non-empty command is required", false, false);
+    }
+}
+
+void BashExecutionWorker::start()
+{
+    int descriptors[2];
+
+    if (::pipe(descriptors) != 0)
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::Internal,
+                                 "the command output pipe could not be created: " +
+                                 posixError(errno), false, false);
+        return;
+    }
+
+    const pid_t child = ::fork();
+
+    if (child < 0)
+    {
+        ::close(descriptors[0]);
+        ::close(descriptors[1]);
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::Internal,
+                                 "the command could not be started: " + posixError(errno),
+                                 false, false);
+        return;
+    }
+
+    if (child == 0)
+    {
+        // The child performs only async-signal-safe work until its exec.
+        ::dup2(descriptors[1], STDOUT_FILENO);
+        ::dup2(descriptors[1], STDERR_FILENO);
+        ::close(descriptors[0]);
+        ::close(descriptors[1]);
+        ::execlp("/bin/sh", "sh", "-c", command_.c_str());
+        ::_exit(127);
+    }
+
+    // The parent keeps only the read end, made non-blocking so bounded reads never
+    // obstruct the processing context.
+    ::close(descriptors[1]);
+
+    const int flags = ::fcntl(descriptors[0], F_GETFL, 0);
+    ::fcntl(descriptors[0], F_SETFL, flags | O_NONBLOCK);
+
+    childPid_ = static_cast<int>(child);
+    outputFd_ = descriptors[0];
+    started_ = true;
+    startedAt_ = std::chrono::steady_clock::now();
+}
+
+void BashExecutionWorker::progress()
+{
+    // A cancellation request reaches the child directly. The execution reports what
+    // actually happened rather than asserting that cancellation succeeded.
+    if (cancellationRequested_.load() && childPid_ > 0 && !reaped_)
+    {
+        terminateChild();
+
+        int status = 0;
+        ::waitpid(childPid_, &status, 0);
+        reaped_ = true;
+        pipeClosed_ = true;
+    }
+
+    // Bounded non-blocking output read. Output beyond the bound is drained so the
+    // command is never obstructed, but it is not accumulated, and the settlement
+    // states that the reported output was bounded.
+    char buffer[4096];
+
+    const std::size_t chunk = settings_.transferChunkBytes < sizeof(buffer)
+                            ? settings_.transferChunkBytes : sizeof(buffer);
+
+    const ssize_t received = ::read(outputFd_, buffer, chunk);
+
+    if (received > 0)
+    {
+        bytesRead_ += static_cast<std::size_t>(received);
+
+        if (output_.size() < settings_.maximumOutputBytes)
+        {
+            const std::size_t remaining = settings_.maximumOutputBytes - output_.size();
+            const std::size_t take = static_cast<std::size_t>(received) < remaining
+                                   ? static_cast<std::size_t>(received) : remaining;
+
+            output_.append(buffer, take);
+
+            if (output_.size() >= settings_.maximumOutputBytes)
+                outputBounded_ = true;
+        }
+        else
+        {
+            outputBounded_ = true;
+        }
+    }
+    else if (received == 0)
+    {
+        pipeClosed_ = true;
+    }
+    else if (errno != EAGAIN && errno != EINTR)
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::Internal,
+                                 "the command output could not be read: " +
+                                 posixError(errno), true, false);
+        pipeClosed_ = true;
+    }
+
+    // Reap without blocking.
+    if (!reaped_ && childPid_ > 0)
+    {
+        int status = 0;
+        const pid_t reaped = ::waitpid(childPid_, &status, WNOHANG);
+
+        if (reaped == childPid_)
+        {
+            reaped_ = true;
+
+            if (WIFEXITED(status))
+            {
+                exitedNormally_ = true;
+                exitStatus_ = WEXITSTATUS(status);
+            }
+            else if (WIFSIGNALED(status))
+            {
+                exitedNormally_ = false;
+                exitStatus_ = WTERMSIG(status);
+            }
+        }
+    }
+
+    // A timeout ends the execution: the child is terminated and the timeout is
+    // reported truthfully rather than waiting indefinitely for a command that never
+    // settles.
+    if (!reaped_ && timedOut())
+    {
+        terminateChild();
+
+        int status = 0;
+        ::waitpid(childPid_, &status, 0);
+        reaped_ = true;
+        pipeClosed_ = true;
+
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::Internal,
+                                 "the command execution exceeded its timeout of " +
+                                 std::to_string(settings_.operationTimeout.count()) +
+                                 " milliseconds", true, false);
+    }
+
+    // The child is reaped and its output pipe is drained: the outcome is known.
+    if (reaped_ && pipeClosed_)
+        state = bashExecution::SETTLE;
+}
+
+void BashExecutionWorker::settle(const protocol::InvocationOutcome& settledOutcome)
+{
+    if (settled_)
+        return;
+
+    settled_ = true;
+    outcome_ = settledOutcome;
+
+    // Owned runtime resources are released before the outcome is reported, so a
+    // settled execution accounts for what it owns.
+    if (outputFd_ != -1)
+    {
+        ::close(outputFd_);
+        outputFd_ = -1;
+    }
+
+    if (emitter_ != nullptr && !correlationId_.empty())
+        emitter_->settle(correlationId_, outcome_);
+
+    if (owner_ != nullptr)
+        owner_->recordExecutionSettled();
+}
+
+void BashExecutionWorker::execute()
+{
+    switch (state)
+    {
+        case bashExecution::VALIDATE:
+        {
+            validate();
+
+            if (!outcome_.error.isNone())
+                state = bashExecution::SETTLE;
+            else
+                state = bashExecution::START;
+        }
+
+        break;
+
+        case bashExecution::START:
+        {
+            start();
+
+            if (!outcome_.error.isNone())
+                state = bashExecution::SETTLE;
+            else
+                state = bashExecution::PROGRESS;
+        }
+
+        break;
+
+        case bashExecution::PROGRESS:
+        {
+            progress();
+
+            if (!outcome_.error.isNone())
+                state = bashExecution::SETTLE;
+        }
+
+        break;
+
+        case bashExecution::SETTLE:
+        {
+            // The outcome is composed from the known facts, never invented.
+            protocol::InvocationOutcome settledOutcome;
+
+            if (!outcome_.error.isNone())
+            {
+                settledOutcome = outcome_;
+            }
+            else if (reaped_ && exitedNormally_ && exitStatus_ == 0)
+            {
+                settledOutcome.succeeded = true;
+                settledOutcome.resultType = "bash_run";
+
+                protocol::Value result = protocol::Value::object();
+                result.setMember("exitStatus", protocol::Value::integer(exitStatus_));
+                result.setMember("output", protocol::Value::text(output_));
+                result.setMember("bounded", protocol::Value::boolean(outputBounded_));
+
+                settledOutcome.result = std::move(result);
+            }
+            else if (reaped_)
+            {
+                settledOutcome.succeeded = false;
+
+                const std::string cause = exitedNormally_
+                    ? "the command exited with status " + std::to_string(exitStatus_)
+                    : "the command was terminated by signal " + std::to_string(exitStatus_);
+
+                settledOutcome.error =
+                    failure(protocol::ProtocolFailure::Internal, cause, true, false);
+            }
+            else
+            {
+                settledOutcome.succeeded = false;
+                settledOutcome.error =
+                    failure(protocol::ProtocolFailure::Internal,
+                            "the command execution ended without a settled outcome",
+                            started_, false);
+            }
+
+            settle(settledOutcome);
+
+            state = moriarty::engine::system::FINISHED;
+        }
+
+        break;
+
+        case moriarty::engine::system::SHUTDOWN:
+        {
+            // Shutdown does not relieve an execution of settling its responsibilities.
+            if (!settled_)
+            {
+                protocol::InvocationOutcome settledOutcome;
+
+                settledOutcome.succeeded = false;
+                settledOutcome.error =
+                    failure(protocol::ProtocolFailure::Internal,
+                            "the bash execution was shut down before it settled",
+                            started_, false);
+
+                if (childPid_ > 0)
+                    terminateChild();
+
+                settle(settledOutcome);
+            }
+
+            state = moriarty::engine::system::FINISHED;
+        }
+
+        break;
+
+        case moriarty::engine::system::ERROR:
+        {
+            if (!settled_)
+            {
+                protocol::InvocationOutcome settledOutcome;
+
+                settledOutcome.succeeded = false;
+                settledOutcome.error =
+                    failure(protocol::ProtocolFailure::Internal,
+                            "the bash execution entered error handling",
+                            started_, false);
+
+                settle(settledOutcome);
+            }
+
+            state = moriarty::engine::system::FINISHED;
+        }
+
+        break;
+
+        default:
+        {
+            state = moriarty::engine::system::ERROR;
+        }
+
+        break;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The native bash capability
+// ---------------------------------------------------------------------------
+
+NativeBashCapability::NativeBashCapability(StateMachineList& machines,
+                                           NativeBashSettings settings)
+    : machines_(machines), settings_(std::move(settings))
+{
+}
+
+const protocol::CapabilityDeclaration& NativeBashCapability::declaration() const
+{
+    static const protocol::CapabilityDeclaration declared = [] {
+        protocol::CapabilityDeclaration declaration;
+
+        declaration.namespaceName = bashNamespace;
+        declaration.description =
+            "Native shell execution performed by the C++ engine against the machine hosting the "
+            "engine. One command runs as an independent child; its output and exit status are "
+            "reported truthfully. No editor command policy is applied.";
+        declaration.origin = nativeHostingOrigin;
+
+        declaration.operations.push_back(operation(
+            "run",
+            "Run one command and report its output and exit status. The command runs in its own "
+            "independent execution; bounded output is accumulated and reported.",
+            "bash_run",
+            {
+                parameter("command", "string", "The command to run.", true)
+            },
+            false));
+
+        return declaration;
+    }();
+
+    return declared;
+}
+
+std::size_t NativeBashCapability::invocationCount() const
+{
+    return invocationCount_;
+}
+
+std::size_t NativeBashCapability::spawnedExecutionCount() const
+{
+    return spawnedExecutionCount_;
+}
+
+std::size_t NativeBashCapability::settledExecutionCount() const
+{
+    return settledExecutionCount_;
+}
+
+std::size_t NativeBashCapability::refusedExecutionCount() const
+{
+    return refusedExecutionCount_;
+}
+
+std::size_t NativeBashCapability::maximumConcurrentExecutions() const
+{
+    return settings_.maximumConcurrentWorkers;
+}
+
+void NativeBashCapability::recordExecutionSettled()
+{
+    if (inFlight_ > 0)
+        --inFlight_;
+
+    ++settledExecutionCount_;
+}
+
+protocol::InvocationOutcome NativeBashCapability::invoke(const protocol::InvocationRequest& request,
+                                                          protocol::ProtocolError& error)
+{
+    error = protocol::ProtocolError();
+
+    ++invocationCount_;
+
+    std::string message;
+
+    if (!settings_.validate(message))
+    {
+        ++refusedExecutionCount_;
+
+        return refusal(error, protocol::ProtocolFailure::Internal, message, false, false);
+    }
+
+    // The operation is dispatched on its own name within the namespace, so one
+    // registration serves the operation and no separate protocol path exists.
+    const std::string suffix = request.operation.size() > std::string(bashNamespace).size() + 1
+                                ? request.operation.substr(std::string(bashNamespace).size() + 1)
+                                : std::string();
+
+    if (suffix != "run")
+    {
+        ++refusedExecutionCount_;
+
+        return refusal(error, protocol::ProtocolFailure::UnknownOperation,
+                        "the bash capability does not provide " + request.operation,
+                        false, false);
+    }
+
+    const std::string command = stringArgument(request.arguments, "command", std::string());
+
+    if (command.empty())
+    {
+        ++refusedExecutionCount_;
+
+        return refusal(error, protocol::ProtocolFailure::InvalidArgument,
+                        "a non-empty command is required", false, false);
+    }
+
+    // The explicit concurrency boundary. An execution beyond it is refused explicitly
+    // rather than accommodated, and nothing is invented about it.
+    if (inFlight_ >= settings_.maximumConcurrentWorkers)
+    {
+        ++refusedExecutionCount_;
+
+        return refusal(error, protocol::ProtocolFailure::CapacityExhausted,
+                        "the concurrent bash execution bound of " +
+                        std::to_string(settings_.maximumConcurrentWorkers) + " is exhausted",
+                        false, true);
+    }
+
+    if (request.emitter == nullptr)
+    {
+        ++refusedExecutionCount_;
+
+        return refusal(error, protocol::ProtocolFailure::Internal,
+                        "this invocation provides no emitter to settle its outcome",
+                        false, false);
+    }
+
+    if (request.correlationId.empty())
+    {
+        ++refusedExecutionCount_;
+
+        return refusal(error, protocol::ProtocolFailure::InvalidMessage,
+                        "this invocation carries no correlation identity to settle",
+                        false, false);
+    }
+
+    // The identity is claimed before any execution is admitted, so an execution can never
+    // exist whose outcome has no correlated destination.
+    auto workerReference = std::make_shared<std::weak_ptr<BashExecutionWorker>>();
+
+    if (!request.emitter->defer(request.correlationId, [workerReference] {
+            const std::shared_ptr<BashExecutionWorker> execution = workerReference->lock();
+
+            if (execution != nullptr)
+                execution->requestCancellation();
+        }))
+    {
+        ++refusedExecutionCount_;
+
+        return refusal(error, protocol::ProtocolFailure::CapacityExhausted,
+                        "the deferred settlement capacity is exhausted", false, true);
+    }
+
+    // One independent execution per invocation. It owns its own progression, timing,
+    // result and cleanup, and it settles this identity when it finishes.
+    const std::shared_ptr<BashExecutionWorker> worker = machines_.create<BashExecutionWorker>(
+        machines_, settings_, this, command, request.correlationId, request.emitter);
 
     *workerReference = worker;
 

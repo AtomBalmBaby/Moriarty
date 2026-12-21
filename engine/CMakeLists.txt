@@ -463,7 +463,8 @@ set(NATIVE_CAPABILITY_CHECKS
     native-filesystem-bounded-concurrency
     native-filesystem-registration-and-discovery
     native-filesystem-diagnostic-visibility
-    native-filesystem-session-integration)
+    native-filesystem-session-integration
+    native-bash-run)
 
 foreach(check IN LISTS NATIVE_CAPABILITY_CHECKS)
     add_test(NAME ${check} COMMAND engine_native_capabilities_test ${check})
@@ -571,6 +572,8 @@ set(AGENT_LOOP_CHECKS
     agent-loop-context-authority
     agent-loop-capacity-communication
     agent-loop-instruction-commit-once
+    agent-loop-settled-results-are-history
+    agent-loop-bash-run
 )
 
 foreach(check IN LISTS AGENT_LOOP_CHECKS)

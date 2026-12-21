@@ -248,6 +248,181 @@ private:
     std::size_t inFlight_ = 0;
 };
 
+
+// ---------------------------------------------------------------------------
+// The native bash capability (native Bash capability migration).
+//
+// The engine's own shell execution. It is declared and invoked through exactly the same
+// universal capability contract as the filesystem capability and any bridged capability, so
+// the model-facing catalog offers it and the agentic loop can dispatch it. Nothing here
+// reproduces the extension host's bash policy; the operating system and this capability's
+// own explicit resource boundaries apply. Every actual execution result is reported,
+// including a genuine command failure.
+//
+// Each execution owns its own progression, timing, result and cleanup: one independent
+// state machine per invocation, progressed in bounded non-blocking increments across
+// ordinary scheduling opportunities. Blocking command work never obstructs unrelated state
+// machines and never blocks the processing context.
+//
+// The capability identity. Hierarchical, not a flat function name.
+constexpr const char* bashNamespace = "bash";
+
+// Explicit resource boundaries of one bash execution.
+struct NativeBashSettings
+{
+    // Bounded increment of command output read per execution opportunity.
+    std::size_t transferChunkBytes = 64u * 1024u;
+
+    // Bound on the command output accumulated and reported. Output beyond it is
+    // drained so the command is never obstructed, but not accumulated, and the
+    // settlement states that the reported output was bounded.
+    std::size_t maximumOutputBytes = 1u * 1024u * 1024u;
+
+    // Bounded number of simultaneously running bash executions.
+    std::size_t maximumConcurrentWorkers = 32;
+
+    // The execution's own timeout. Each execution owns and checks it.
+    std::chrono::milliseconds operationTimeout{ 30000 };
+
+    bool validate(std::string& message) const;
+};
+
+// Implementation-specific states of one native bash execution.
+namespace bashExecution
+{
+
+enum State : StateValue
+{
+    // Require a non-empty command.
+    VALIDATE = 0x0100,
+
+    // Start the command as an independent child with a non-blocking output pipe.
+    START = 0x0101,
+
+    // Continue bounded non-blocking output reads and reap the child without blocking.
+    PROGRESS = 0x0102,
+
+    // Account for the known outcome, report it and release owned resources.
+    SETTLE = 0x0103
+};
+
+}
+
+class NativeBashCapability;
+
+//
+// One native bash execution.
+//
+// It owns its identity, state, timing, result and cleanup. Several instances coexist, so
+// several commands remain in flight independently and each progresses on its own. A
+// cancellation request reaches this execution directly; it requests cancellation, it does
+// not assert it, and the execution reports what actually happened.
+//
+class BashExecutionWorker final : public StateMachine
+{
+public:
+    BashExecutionWorker(const StateMachineList& machines,
+                        NativeBashSettings settings,
+                        NativeBashCapability* owner,
+                        std::string command,
+                        std::string correlationId,
+                        protocol::InvocationEmitter* emitter);
+
+    ~BashExecutionWorker() override;
+
+    BashExecutionWorker(const BashExecutionWorker&) = delete;
+    BashExecutionWorker& operator=(const BashExecutionWorker&) = delete;
+
+    std::string implementationName() const override;
+    std::string describeState(StateValue value) const override;
+
+    // Cancellation reaches this execution. It requests cancellation; it does not assert it.
+    void requestCancellation();
+    bool cancellationRequested() const;
+
+    // Accounting for verification only. Counts and the settled outcome, never invented facts.
+    std::size_t bytesRead() const;
+    bool settled() const;
+    protocol::InvocationOutcome outcome() const;
+
+protected:
+    void execute() override;
+
+private:
+    void validate();
+    void start();
+    void progress();
+    void settle(const protocol::InvocationOutcome& settledOutcome);
+    void terminateChild();
+    bool timedOut() const;
+
+    const StateMachineList& machines_;
+    NativeBashSettings settings_;
+    NativeBashCapability* owner_;
+    std::string command_;
+    std::string correlationId_;
+    protocol::InvocationEmitter* emitter_;
+
+    // Owned runtime resources of this execution, released when it settles.
+    int childPid_ = -1;
+    int outputFd_ = -1;
+    bool started_ = false;
+    bool pipeClosed_ = false;
+    bool reaped_ = false;
+    bool exitedNormally_ = false;
+    int exitStatus_ = -1;
+
+    std::string output_;
+    std::size_t bytesRead_ = 0;
+    bool outputBounded_ = false;
+
+    std::chrono::steady_clock::time_point startedAt_{};
+
+    std::atomic<bool> cancellationRequested_{ false };
+    bool settled_ = false;
+    protocol::InvocationOutcome outcome_;
+};
+
+//
+// One registration describes the operation. An invocation claims its correlation identity
+// for deferred settlement, admits one independent execution and returns: the terminal
+// response arrives later from that execution, correlated to the identity that produced it.
+// The capability performs no blocking work inside the invocation itself.
+//
+class NativeBashCapability final : public protocol::CapabilityImplementation
+{
+public:
+    NativeBashCapability(StateMachineList& machines, NativeBashSettings settings);
+
+    const protocol::CapabilityDeclaration& declaration() const override;
+
+    protocol::InvocationOutcome invoke(const protocol::InvocationRequest& request,
+                                       protocol::ProtocolError& error) override;
+
+    // Accounting for verification only. Counts, never contents.
+    std::size_t invocationCount() const;
+    std::size_t spawnedExecutionCount() const;
+    std::size_t settledExecutionCount() const;
+    std::size_t refusedExecutionCount() const;
+
+    std::size_t maximumConcurrentExecutions() const;
+
+    // Called by one of its own executions when it settles, so the in-flight count reflects
+    // executions that have actually settled rather than those merely spawned.
+    void recordExecutionSettled();
+
+private:
+    StateMachineList& machines_;
+    NativeBashSettings settings_;
+
+    std::size_t invocationCount_ = 0;
+    std::size_t spawnedExecutionCount_ = 0;
+    std::size_t settledExecutionCount_ = 0;
+    std::size_t refusedExecutionCount_ = 0;
+
+    // Executions currently in flight, so the concurrency bound is observable.
+    std::size_t inFlight_ = 0;
+};
 }
 
 #endif // MORIARTY_ENGINE_NATIVE_CAPABILITIES_H
