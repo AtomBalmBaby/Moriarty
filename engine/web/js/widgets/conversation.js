@@ -139,6 +139,42 @@ function initConversation(app)
                 text += (text !== "" ? "\n" : "") + record.payload;
             }
         }
+        else if (record.kind === "assistant_response" && text === "" &&
+                 record.payload !== undefined && record.payload !== "" && record.payload !== "{}")
+        {
+            // A response that carried no text still reports how its request
+            // finished and the usage the provider reported. Those committed
+            // facts are stated, never dropped.
+            try
+            {
+                const payload = JSON.parse(record.payload);
+                const parts = [];
+
+                if (typeof payload.finishReason === "string" && payload.finishReason !== "")
+                    parts.push("finish: " + payload.finishReason);
+
+                if (payload.usageReported === true)
+                {
+                    const counters = [];
+
+                    if (typeof payload.promptTokens === "number")
+                        counters.push(payload.promptTokens.toLocaleString("en-US") + " prompt");
+                    if (typeof payload.completionTokens === "number")
+                        counters.push(payload.completionTokens.toLocaleString("en-US") + " completion");
+                    if (typeof payload.totalTokens === "number")
+                        counters.push(payload.totalTokens.toLocaleString("en-US") + " total");
+
+                    if (counters.length > 0)
+                        parts.push(counters.join(" / ") + " tokens");
+                }
+
+                text = parts.join(" · ");
+            }
+            catch (parseError)
+            {
+                text = record.payload;
+            }
+        }
 
         return text;
     }
@@ -289,9 +325,9 @@ function initConversation(app)
         {
             const text = recordText(record);
 
-            // A record that renders no text is not a message. An empty response is
-            // committed information but renders nothing; an outcome event states
-            // its settlement, so every request settlement is recorded.
+            // A record that renders no text is not a message. A text-less response
+            // states its reported finish and usage when it carries them; an outcome
+            // event states its settlement, so every request settlement is recorded.
             if (text === "")
                 continue;
 

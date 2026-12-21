@@ -443,7 +443,7 @@ test("outcome events are recorded in the conversation log", () =>
                 arguments: { command: "rm /tmp/lorem_100words.txt" }, complete: true }),
             recordedAt: "2026-12-20T22:41:08Z" },
         { id: "rec-63", seq: 63, kind: "assistant_response", role: "assistant", content: "",
-            payload: "{\"finishReason\":\"tool_calls\"}", recordedAt: "2026-12-20T22:41:08Z" },
+            payload: "{\"finishReason\":\"tool_calls\",\"usageReported\":true,\"promptTokens\":18167,\"completionTokens\":66,\"totalTokens\":18233}", recordedAt: "2026-12-20T22:41:08Z" },
         { id: "rec-64", seq: 64, kind: "event", role: "", content: "",
             payload: "{\"succeeded\":true,\"finishReason\":\"tool_calls\"}", recordedAt: "2026-12-20T22:41:08Z" },
         { id: "rec-65", seq: 65, kind: "tool_result", role: "tool", content: "ls exit: 2",
@@ -470,9 +470,14 @@ test("outcome events are recorded in the conversation log", () =>
     assert.ok(messageFor(dom, "rec-62") !== null);
     assert.ok(messageFor(dom, "rec-65") !== null);
 
-    // An empty response still renders no text and is not a message; its
-    // settlement is stated by the event above it.
-    assert.equal(messageFor(dom, "rec-63"), null);
+    // The deletion request's text-less response is recorded with its reported
+    // facts: how it finished and the usage the provider reported.
+    const textLess = messageFor(dom, "rec-63");
+
+    assert.ok(textLess !== null, "the text-less response is rendered, not omitted");
+    assert.match(textLess.querySelector(".message-body").textContent, /finish: tool_calls/);
+    assert.match(textLess.querySelector(".message-body").textContent, /18,167 prompt/);
+    assert.match(textLess.querySelector(".message-body").textContent, /66 completion/);
 });
 
 test("a failed settlement is stated and an outcome without facts presents its payload", () =>
@@ -502,4 +507,31 @@ test("a failed settlement is stated and an outcome without facts presents its pa
 
     assert.ok(unknown !== null);
     assert.equal(unknown.querySelector(".message-body").textContent, "{\"reported\":\"yes\"}");
+});
+
+test("a text-less response states its reported facts and a fact-less one is not a message", () =>
+{
+    const history =
+    [
+        { id: "rec-1", seq: 1, kind: "assistant_response", role: "assistant", content: "",
+          payload: JSON.stringify({ finishReason: "tool_calls", usageReported: true, promptTokens: 18167, completionTokens: 66, totalTokens: 18233 }),
+          recordedAt: "" },
+        { id: "rec-2", seq: 2, kind: "assistant_response", role: "assistant", content: "",
+          payload: "{}", recordedAt: "" }
+    ];
+
+    const { dom, app } = createHarness(history);
+
+    app.widgets.conversation.refresh();
+
+    const reported = messageFor(dom, "rec-1");
+
+    assert.ok(reported !== null, "the text-less response is rendered with its reported facts");
+    assert.match(reported.querySelector(".message-body").textContent, /finish: tool_calls/);
+    assert.match(reported.querySelector(".message-body").textContent, /18,167 prompt/);
+    assert.match(reported.querySelector(".message-body").textContent, /66 completion/);
+    assert.match(reported.querySelector(".message-body").textContent, /18,233 total/);
+
+    // A response carrying no facts renders nothing and is not a message.
+    assert.equal(messageFor(dom, "rec-2"), null);
 });
