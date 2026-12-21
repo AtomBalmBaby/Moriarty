@@ -61,6 +61,17 @@ export const NATIVE_ENGINE_DIAGNOSTICS_DEMO_ARGUMENT = "--diagnostics-demo"
 export const NATIVE_ENGINE_PRODUCTION_ARGUMENT = "--engine"
 
 /**
+ * Capability re-sync interval (Mission 11.8 live-acceptance correction). The
+ * editor tool inventory populates lazily as the toolset is built, after the
+ * connection, so registrations are re-synced against the hierarchy on a bounded
+ * interval and re-announced when the inventory grows, rather than being a
+ * one-shot snapshot taken at connect. The re-sync is cheap (reading the hierarchy
+ * and idempotent re-registration), so the interval catches growth promptly
+ * without wasting resources.
+ */
+export const CAPABILITY_RESYNC_INTERVAL_MS = 5000
+
+/**
  * Production startup arguments for a managed engine launch. The provider
  * configuration is handed through the engine's documented explicit path when
  * one is named; a resolver function is evaluated fresh, so provider edits are
@@ -178,6 +189,7 @@ export class NativeEngineDiagnosticHost {
   private reconnectTimer: NodeJS.Timeout | null = null
   private reconnectDeadlineAt = 0
   private killFallbackTimer: NodeJS.Timeout | null = null
+  private capabilityResyncTimer: NodeJS.Timeout | null = null
 
   public constructor(options: NativeEngineHostOptions) {
     this.options = options
@@ -389,6 +401,7 @@ export class NativeEngineDiagnosticHost {
    */
   public stop(): void {
     this.intentActive = false
+    this.stopCapabilityResync()
     this.inferenceService.detach()
     this.sessionContextService.detach()
     this.agentChatService.detach()
@@ -420,6 +433,7 @@ export class NativeEngineDiagnosticHost {
   /** Disconnect without terminating anything. An independently running engine keeps operating. */
   public disconnect(): void {
     this.intentActive = false
+    this.stopCapabilityResync()
     this.cancelReconnection()
     this.client?.dispose()
     this.subscribed = false
@@ -548,10 +562,17 @@ export class NativeEngineDiagnosticHost {
     // connection failures; they are no longer current facts.
     this.lastError = ""
 
-      // The bridged inventory is (re)established with this connection, so a reconnecting
-      // participant declares its current state rather than an obsolete one.
-      if (this.toolBridge && this.bridgedCapabilities === 0)
-        this.bridgedCapabilities = this.toolBridge.register(client.capabilities())
+      // The bridged inventory is (re)established with this connection. Sync the
+      // current inventory so the registration carries it, and track later growth:
+      // the editor toolset populates lazily, after the connection (Mission 11.8
+      // live-acceptance correction). The hello registration carries the synced
+      // inventory; the periodic re-sync re-announces it when the inventory grows.
+      if (this.toolBridge)
+      {
+        this.toolBridge.sync(client.capabilities())
+        this.bridgedCapabilities = this.toolBridge.capabilityCount()
+        this.startCapabilityResync()
+      }
 
       this.model.setConnection("connected")
       this.subscribeDiagnostics()
@@ -567,7 +588,9 @@ export class NativeEngineDiagnosticHost {
     }
 
     // Retired with the connection: capabilities this participant provided no longer exist,
-    // and a stale registration must never be answerable afterwards.
+    // and a stale registration must never be answerable afterwards. The capability
+    // re-sync stops with the connection: there is nothing to track while disconnected.
+    this.stopCapabilityResync()
     if (this.toolBridge && this.bridgedCapabilities > 0)
       this.bridgedCapabilities -= this.toolBridge.retire(client.capabilities())
 
@@ -619,6 +642,36 @@ export class NativeEngineDiagnosticHost {
     if (this.reconnectTimer) {
       clearInterval(this.reconnectTimer)
       this.reconnectTimer = null
+    }
+  }
+
+  /**
+   * Re-sync the bridged capability inventory against the hierarchy and re-announce
+   * it to the peer when the inventory grows. Mission 11.8 live-acceptance correction:
+   * the editor toolset populates lazily, after the connection, so a one-shot
+   * registration at connect misses it. The re-sync is bounded and cheap; growth is
+   * re-announced through the universal registration contract, never invented.
+   */
+  private resyncCapabilities(): void {
+    const client = this.client
+    if (!client || !this.toolBridge || !client.isConnected()) return
+
+    const growth = this.toolBridge.sync(client.capabilities())
+    this.bridgedCapabilities = this.toolBridge.capabilityCount()
+
+    if (growth > 0)
+      client.announceCapabilities()
+  }
+
+  private startCapabilityResync(): void {
+    if (this.capabilityResyncTimer) return
+    this.capabilityResyncTimer = setInterval(() => this.resyncCapabilities(), CAPABILITY_RESYNC_INTERVAL_MS)
+  }
+
+  private stopCapabilityResync(): void {
+    if (this.capabilityResyncTimer) {
+      clearInterval(this.capabilityResyncTimer)
+      this.capabilityResyncTimer = null
     }
   }
 

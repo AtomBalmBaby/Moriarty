@@ -267,6 +267,23 @@ export class ExtensionToolBridge {
     return registered
   }
 
+  /**
+   * Re-register the registry's current namespaces through the universal contract
+   * and report inventory growth. Returns the number of namespaces newly registered,
+   * so a caller can detect that the capability inventory changed and re-announce
+   * it to the peer. Re-registration replaces rather than accumulates, so a
+   * re-synced participant establishes its current state. Mission 11.8 live-acceptance
+   * correction: the editor tool inventory populates lazily as the toolset is built,
+   * after the connection, so registration must track the current inventory rather
+   * than being a one-shot snapshot taken at connect.
+   */
+  public sync(target: CapabilityRegistry): number
+  {
+    const before = this.registeredNamespaces.size
+    this.register(target)
+    return this.registeredNamespaces.size - before
+  }
+
   /** Retire the namespaces this bridge registered. Idempotent. */
   public retire(target: CapabilityRegistry): number {
     let retired = 0

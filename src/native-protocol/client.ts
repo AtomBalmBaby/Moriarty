@@ -438,9 +438,10 @@ export class NativeProtocolClient extends EventEmitter {
 
         // Declare this participant's capabilities as soon as it is known, so a peer can
         // discover and invoke them. The declared workspace root accompanies the
-        // registration (Mission 11.8).
-        this.send(this.registry.registrationMessage(this.participant,
-          this.workspaceRoot.length > 0 ? this.workspaceRoot : undefined))
+        // registration (Mission 11.8). Re-announced whenever the capability inventory
+        // changes, so the peer reflects the participant's current capabilities rather
+        // than a stale one-shot snapshot taken at connection.
+        this.announceCapabilities()
         break
       }
 
@@ -754,6 +755,21 @@ export class NativeProtocolClient extends EventEmitter {
       })
 
     this.outstanding.clear()
+  }
+
+  /**
+   * Announce this participant's capabilities to the peer through the universal
+   * registration contract. Called on hello and re-called whenever the capability
+   * inventory changes, so the peer's registry reflects the participant's current
+   * capabilities rather than a stale one-shot snapshot taken at connection.
+   * Mission 11.8 live-acceptance correction: the editor tool inventory populates
+   * lazily as the toolset is built, after the connection, so registration must be
+   * re-announced when the inventory grows rather than captured once at connect.
+   */
+  public announceCapabilities(): ProtocolFailure | null
+  {
+    return this.send(this.registry.registrationMessage(this.participant,
+      this.workspaceRoot.length > 0 ? this.workspaceRoot : undefined))
   }
 
   /**

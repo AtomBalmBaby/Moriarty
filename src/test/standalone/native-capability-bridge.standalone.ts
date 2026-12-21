@@ -678,3 +678,50 @@ test("the extension and the actual native engine integrate capabilities over TCP
  * into, so no second catalog exists and no manual synchronization is required.
  */
 const productionRegistry = (): MoriartyHierarchyRegistry => moriartyHierarchy
+
+/**
+ * Mission 11.8 live-acceptance correction: a lazily registered capability inventory is
+ * detected as growth and registered.
+ *
+ * The editor toolset populates lazily, after the connection, so a registration snapshot
+ * taken at connect misses it. Re-syncing the bridge against the hierarchy detects the
+ * namespaces added after the connection as growth, and they are registered through the
+ * universal contract — never left as a stale one-shot snapshot.
+ */
+test("Mission 11.8 live-acceptance correction: a lazily registered capability inventory is detected as growth and registered", () => {
+  const hierarchy = new MoriartyHierarchyRegistry()
+  const bridge = new ExtensionToolBridge(hierarchy)
+  const target = new CapabilityRegistry()
+
+  // The inventory at connection is empty: nothing is registered.
+  assert.equal(bridge.sync(target), 0, "an empty inventory registers nothing")
+  assert.equal(target.capabilityCount(), 0, "no capability is registered from an empty inventory")
+
+  // The editor toolset populates lazily, after the connection.
+  hierarchy.registerNamespace({
+    name: "lazydemo",
+    purpose: "SYNTHETIC verification namespace added after the connection.",
+    manual: "lazydemo.ping() returns a synthetic acknowledgement.",
+    methods: [
+      {
+        name: "ping",
+        purpose: "Return a synthetic acknowledgement.",
+        parameters: [],
+        resultType: "lazy_ping",
+        manual: "lazydemo.ping()"
+      }
+    ]
+  })
+
+  // The re-sync detects the growth and registers the lazily added capability.
+  assert.equal(bridge.sync(target), 1, "the namespace added after the connection is detected as growth")
+  assert.equal(target.capabilityCount(), 1, "the lazily added capability is registered")
+
+  const catalog = target.catalog()
+
+  assert.equal(catalog.length, 1, "the catalog holds exactly one capability")
+  assert.equal(catalog[0].namespace, "lazydemo", "the registered capability is the namespace added after the connection")
+  assert.equal(catalog[0].participantRequired, true, "a bridged capability explicitly requires a project-bound participant")
+  assert.equal(catalog[0].operations[0].name, "ping", "the operation of the namespace added after the connection is declared")
+  assert.equal(catalog[0].origin, EXTENSION_TOOL_ORIGIN, "the hosting location of the lazily added capability is reportable")
+})
