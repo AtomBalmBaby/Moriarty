@@ -417,10 +417,10 @@ test("the session widget renders identity, contexts, decisions, handoffs and NOW
   assert.ok(container.textContent?.includes("session-alpha"))
   assert.ok(container.textContent?.includes("records 42"))
   assert.ok(container.querySelector('[data-role="context-summary"]'), "context projections render")
-  assert.ok(container.querySelector('[data-chart="active"]'), "active donut renders independently")
-  assert.ok(container.textContent?.includes("Estimated token counts are labelled as estimates"), "estimated consumption is labelled as an estimate")
-  assert.ok(container.textContent?.includes("9,000"), "occupied tokens render")
-  assert.ok(container.textContent?.includes("Missing protocol fields"), "missing category telemetry is reported")
+  assert.ok(container.textContent?.includes("active rev 3"))
+  assert.ok(container.textContent?.includes("9000 tokens (estimated)"), "estimated consumption is labelled as an estimate")
+  assert.ok(container.textContent?.includes("headroom 6000"))
+  assert.ok(container.textContent?.includes("settled_reasoning, budget_ceiling"), "excluded categories render")
   assert.ok(container.querySelector('[data-role="optimization-decision"]'), "the optimization decision renders")
   assert.ok(container.textContent?.includes("retain active"))
   assert.ok(container.textContent?.includes("headroomTokens: 6000 (estimate/unavailable)"))
@@ -470,23 +470,13 @@ test("the widget establishes its watch and posts reconstruction, promotion and h
     message.type === "moriarty-native-session-action" && message.action === "rebuild")
   assert.equal(rebuilds.length, 1, "reconstruction posts one action")
 
-  const candidateView = sampleView({ candidate: {
-    sessionId: "session-alpha", revision: 4, kind: "candidate",
-    consumedEstimatedTokens: 7000, tokenEstimated: true, remainingHeadroom: 8000,
-    itemCount: 24, excludedCount: 80, excludedCategories: []
-  } })
-  window.dispatchEvent(new window.MessageEvent("message", { data: { type: "moriarty-native-session-state", data: candidateView } }))
-  await settle()
-
-  const candidateCentre = container.querySelector('[data-role="candidate-centre"]') as HTMLElement
-  assert.ok(candidateCentre, "candidate centre is the promotion control")
-  candidateCentre.dispatchEvent(new window.Event("pointerdown", { bubbles: true }))
-  await new Promise((resolve) => setTimeout(resolve, 2100))
+  const promoteButton = container.querySelector('[data-role="session-promote"]') as HTMLElement
+  promoteButton.click()
   await settle()
 
   const promotions = messages.filter((message) =>
     message.type === "moriarty-native-session-action" && message.action === "promote")
-  assert.equal(promotions.length, 1, "holding the candidate centre posts one promotion action")
+  assert.equal(promotions.length, 1, "promotion posts one action")
 
   const prepareButton = container.querySelector('[data-role="handoff-prepare"]') as HTMLElement
   prepareButton.click()

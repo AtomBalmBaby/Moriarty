@@ -1,11 +1,7 @@
+// context.js — native engine context projection dashboard.
 //
-// context.js — existing context-management capability exposure.
-//
-// Active and candidate projections, reconstruction, promotion and the economic
-// evaluation are existing engine operations issued through the universal
-// contract. This widget is secondary to making the agent usable; it never
-// delays verification of the basic autonomous cycle.
-//
+// This widget only presents settled session.context state and posts existing
+// session.rebuild, session.promote and session.optimize operations.
 
 function initContext(app)
 {
@@ -14,12 +10,132 @@ function initContext(app)
     let error = "";
     let contentContainer = null;
     let errorContainer = null;
+    let promotionStatus = "idle";
+    let promotionProgress = 0;
+    let promotionTimer = null;
+    let promotionRequested = false;
+    let promotionBaseline = 0;
+
+    function formatTokens(value)
+    {
+        return Number(value).toLocaleString("en-US");
+    }
+
+    function finiteNumber(value)
+    {
+        return typeof value === "number" && Number.isFinite(value) ? value : null;
+    }
+
+    function capacityFor(summaryValue)
+    {
+        if (summaryValue === null || summaryValue === undefined)
+            return null;
+        const consumed = finiteNumber(summaryValue.consumedEstimatedTokens);
+        const capacity = finiteNumber(summaryValue.capacityTokens);
+        if (consumed === null || capacity === null || capacity <= 0)
+            return null;
+        const reserve = Math.max(0, finiteNumber(summaryValue.generationReserveTokens) ?? 0)
+            + Math.max(0, finiteNumber(summaryValue.estimateMarginTokens) ?? 0);
+        const reserved = Math.min(Math.max(0, reserve), Math.max(0, capacity - consumed));
+        const unused = Math.max(0, capacity - consumed - reserved);
+        return {
+            consumed: Math.max(0, consumed), capacity, reserved, unused,
+            estimated: summaryValue.tokenEstimated === true,
+            itemCount: finiteNumber(summaryValue.itemCount) ?? 0
+        };
+    }
+
+    function svgElement(name, attributes)
+    {
+        const element = typeof document.createElementNS === "function"
+            ? document.createElementNS("http://www.w3.org/2000/svg", name)
+            : document.createElement(name);
+        for (const key in attributes)
+            element.setAttribute(key, attributes[key]);
+        return element;
+    }
+
+    function addSvgElement(svg, name, attributes)
+    {
+        const element = svgElement(name, attributes);
+        svg.appendChild(element);
+        return element;
+    }
+
+    function describeSegment(category, tokens, percent, extra)
+    {
+        return category + ": " + formatTokens(tokens) + " tokens, "
+            + percent.toFixed(1) + "%" + (extra ? "; " + extra : "");
+    }
+
+    function setPromotionStatus(status)
+    {
+        promotionStatus = status;
+        app.requestRender("context");
+    }
+
+    function resetPromotionHold()
+    {
+        if (promotionTimer !== null)
+        {
+            clearInterval(promotionTimer);
+            promotionTimer = null;
+        }
+        promotionProgress = 0;
+        promotionRequested = false;
+        if (promotionStatus !== "pending")
+            setPromotionStatus("idle");
+    }
+
+    function beginPromotionHold(candidate, stale)
+    {
+        if (candidate === null || candidate === undefined || stale || promotionRequested
+            || promotionStatus === "pending")
+            return;
+        promotionRequested = true;
+        promotionBaseline = app.state.context?.promotionCount ?? 0;
+        promotionProgress = 0;
+        setPromotionStatus("holding");
+        const started = Date.now();
+        promotionTimer = setInterval(() =>
+        {
+            promotionProgress = Math.min(1, (Date.now() - started) / 2000);
+            app.requestRender("context");
+            if (promotionProgress >= 1 && promotionTimer !== null)
+            {
+                clearInterval(promotionTimer);
+                promotionTimer = null;
+                setPromotionStatus("pending");
+                promoteCandidate();
+            }
+        }, 16);
+    }
+
+    async function promoteCandidate()
+    {
+        if (!promotionRequested)
+            return;
+        try
+        {
+            await app.invoke("session.promote", { sessionId: app.state.selectedSession });
+            await load();
+            const promoted = (app.state.context?.promotionCount ?? 0) > promotionBaseline;
+            setPromotionStatus(promoted ? "confirmed" : "pending");
+            promotionRequested = false;
+        }
+        catch (invocationError)
+        {
+            error = invocationError.message;
+            promotionRequested = false;
+            setPromotionStatus("rejected");
+            app.requestRender("context");
+        }
+    }
 
     async function load()
     {
         if (app.state.selectedSession === "")
             return;
-
         try
         {
             const result = await app.invoke("session.context", { sessionId: app.state.selectedSession });
@@ -30,7 +146,6 @@ function initContext(app)
         {
             error = invocationError.message;
         }
-
         app.requestRender("context");
     }
 
@@ -42,7 +157,6 @@ function initContext(app)
             app.requestRender("context");
             return;
         }
-
         try
         {
             await app.invoke(operation, { sessionId: app.state.selectedSession });
@@ -52,7 +166,6 @@ function initContext(app)
         {
             error = invocationError.message;
         }
-
         await load();
     }
 
@@ -60,65 +173,163 @@ function initContext(app)
     {
         const controls = document.createElement("div");
         controls.className = "row";
-
-        const buttons =
-        [
-            { text: "Rebuild context", operation: "session.rebuild" },
-            { text: "Promote candidate", operation: "session.promote" },
-            { text: "Evaluate optimization", operation: "session.optimize" }
-        ];
-
-        for (const button of buttons)
+        for (const item of
+            [{ text: "Rebuild context", operation: "session.rebuild" },
+             { text: "Evaluate optimization", operation: "session.optimize" }])
         {
-            const element = document.createElement("button");
-            element.textContent = button.text;
-            element.addEventListener("click", () => command(button.operation));
-            controls.appendChild(element);
+            const button = document.createElement("button");
+            button.textContent = item.text;
+            button.addEventListener("click", () => command(item.operation));
+            controls.appendChild(button);
         }
-
         body.appendChild(controls);
-
         contentContainer = document.createElement("div");
         body.appendChild(contentContainer);
-
         errorContainer = document.createElement("div");
         body.appendChild(errorContainer);
     }
 
-    function summary(summaryValue, label)
+    function addCenterText(svg, y, text, className)
     {
-        const heading = document.createElement("div");
-        heading.className = "hint";
-        heading.textContent = label;
-        contentContainer.appendChild(heading);
+        const textElement = addSvgElement(svg, "text",
+            { x: "110", y: String(y), "text-anchor": "middle", class: className });
+        textElement.textContent = text;
+        return textElement;
+    }
 
-        if (summaryValue === null || summaryValue === undefined)
+    function drawDonut(label, summaryValue, candidate, stale)
+    {
+        const chart = document.createElement("div");
+        chart.className = "context-donut";
+        chart.dataset.chart = candidate ? "candidate" : "active";
+        const heading = document.createElement("div");
+        heading.className = "context-donut-title";
+        heading.textContent = label;
+        chart.appendChild(heading);
+
+        const svg = document.createElement("svg");
+        svg.setAttribute("viewBox", "0 0 220 220");
+        svg.setAttribute("role", "img");
+        svg.setAttribute("aria-label", label + " context chart");
+        chart.appendChild(svg);
+
+        const data = capacityFor(summaryValue);
+        addSvgElement(svg, "circle",
+            { cx: "110", cy: "110", r: "68", fill: "none", stroke: "#303030", "stroke-width": "56" });
+
+        if (data !== null)
         {
-            const line = document.createElement("div");
-            line.className = "hint";
-            line.textContent = "none";
-            contentContainer.appendChild(line);
-            return;
+            const circumference = 2 * Math.PI * 68;
+            const occupiedPercent = data.consumed / data.capacity * 100;
+            const reservedPercent = data.reserved / data.capacity * 100;
+            const unusedPercent = data.unused / data.capacity * 100;
+            const occupiedLength = circumference * occupiedPercent / 100;
+            const reservedLength = circumference * reservedPercent / 100;
+
+            const occupied = addSvgElement(svg, "circle",
+                { cx: "110", cy: "110", r: "68", fill: "none", stroke: "#5b8ff9",
+                  "stroke-width": "56", "stroke-dasharray": occupiedLength + " " + (circumference - occupiedLength),
+                  "stroke-dashoffset": "0", transform: "rotate(-90 110 110)" });
+            const occupiedTitle = document.createElement("title");
+            occupiedTitle.textContent = describeSegment("Occupied context", data.consumed, occupiedPercent,
+                (data.estimated ? "estimated" : "measured") + "; records " + data.itemCount);
+            occupied.appendChild(occupiedTitle);
+
+            if (reservedPercent > 0)
+            {
+                const reservedCircle = addSvgElement(svg, "circle",
+                    { cx: "110", cy: "110", r: "68", fill: "none", stroke: "#f2c94c",
+                      "stroke-width": "56", "stroke-dasharray": reservedLength + " " + (circumference - reservedLength),
+                      "stroke-dashoffset": -occupiedLength, transform: "rotate(-90 110 110)" });
+                const reservedTitle = document.createElement("title");
+                reservedTitle.textContent = describeSegment("Reserved capacity", data.reserved, reservedPercent);
+                reservedCircle.appendChild(reservedTitle);
+            }
+
+            if (unusedPercent > 0)
+            {
+                const unusedLength = circumference * unusedPercent / 100;
+                const usedBeforeUnused = occupiedLength + reservedLength;
+                const unusedCircle = addSvgElement(svg, "circle",
+                    { cx: "110", cy: "110", r: "68", fill: "none", stroke: "#303030",
+                      "stroke-width": "56", "stroke-dasharray": unusedLength + " " + (circumference - unusedLength),
+                      "stroke-dashoffset": -usedBeforeUnused, transform: "rotate(-90 110 110)" });
+                const unusedTitle = document.createElement("title");
+                unusedTitle.textContent = describeSegment("Unused capacity", data.unused, unusedPercent);
+                unusedCircle.appendChild(unusedTitle);
+            }
+
+            addCenterText(svg, 91, formatTokens(data.consumed), "context-center-value");
+            addCenterText(svg, 108, "/ " + formatTokens(data.capacity), "context-center-total");
+            addCenterText(svg, 125, occupiedPercent.toFixed(1) + "%", "context-center-percent");
+        }
+        else
+        {
+            addCenterText(svg, 112, "Unavailable", "context-center-value");
         }
 
-        const line = document.createElement("div");
-        line.className = "hint";
-        line.textContent =
-            "revision " + summaryValue.revision +
-            " · kind " + summaryValue.kind +
-            " · consumed ≈ " + summaryValue.consumedEstimatedTokens +
-            (summaryValue.tokenEstimated === true ? " (estimated)" : " (measured)") +
-            " · headroom " + summaryValue.remainingHeadroom +
-            " · items " + summaryValue.itemCount;
-        contentContainer.appendChild(line);
+        if (candidate)
+        {
+            const unavailable = summaryValue === null || summaryValue === undefined || stale || data === null;
+            let centreLabel = unavailable ? (stale ? "Stale" : "Unavailable") : "Promote";
+            if (!unavailable)
+            {
+                if (promotionStatus === "holding") centreLabel = "Hold";
+                if (promotionStatus === "pending") centreLabel = "Pending";
+                if (promotionStatus === "rejected") centreLabel = "Rejected";
+                if (promotionStatus === "confirmed") centreLabel = "Promoted";
+            }
+
+            if (!unavailable)
+            {
+                addSvgElement(svg, "circle",
+                    { cx: "110", cy: "110", r: "49", fill: "none",
+                      stroke: "var(--panel-border)", "stroke-width": "3" });
+                addSvgElement(svg, "circle",
+                    { cx: "110", cy: "110", r: "49", fill: "none", stroke: "#ffb86c",
+                      "stroke-width": "4",
+                      "stroke-dasharray": (2 * Math.PI * 49 * promotionProgress) + " " + (2 * Math.PI * 49),
+                      transform: "rotate(-90 110 110)" });
+            }
+            addCenterText(svg, 147, centreLabel, "context-center-promote");
+
+            if (!unavailable)
+            {
+                svg.setAttribute("tabindex", "0");
+                svg.setAttribute("role", "button");
+                svg.setAttribute("aria-label", "Hold candidate context to promote");
+                svg.addEventListener("pointerdown", () => beginPromotionHold(summaryValue, stale));
+                svg.addEventListener("pointerup", resetPromotionHold);
+                svg.addEventListener("pointerleave", resetPromotionHold);
+                svg.addEventListener("keydown", (event) =>
+                {
+                    if (event.key === " " || event.key === "Enter")
+                    {
+                        event.preventDefault();
+                        beginPromotionHold(summaryValue, stale);
+                    }
+                });
+                svg.addEventListener("keyup", (event) =>
+                {
+                    if (event.key === " " || event.key === "Enter")
+                    {
+                        event.preventDefault();
+                        resetPromotionHold();
+                    }
+                });
+            }
+            else
+            {
+                svg.setAttribute("aria-disabled", "true");
+            }
+        }
+        contentContainer.appendChild(chart);
     }
 
     function refresh()
     {
         contentContainer.textContent = "";
-
         const context = app.state.context;
-
         if (app.state.selectedSession === "")
         {
             const hint = document.createElement("div");
@@ -135,15 +346,47 @@ function initContext(app)
         }
         else
         {
-            summary(context.active, "Active projection:");
-            summary(context.candidate, "Candidate projection:");
+            const charts = document.createElement("div");
+            charts.className = "context-donuts";
+            contentContainer.appendChild(charts);
+            const oldContainer = contentContainer;
+            contentContainer = charts;
+            drawDonut("Active context", context.active, false, false);
+            drawDonut("Candidate context", context.candidate, true, context.candidateStale === true);
+            contentContainer = oldContainer;
+
+            if (context.active && context.candidate)
+            {
+                const activeCapacity = capacityFor(context.active);
+                const candidateCapacity = capacityFor(context.candidate);
+                const reduction = document.createElement("div");
+                reduction.className = "context-reduction";
+                if (activeCapacity !== null && candidateCapacity !== null && activeCapacity.consumed > 0)
+                {
+                    const tokenReduction = Math.max(0, activeCapacity.consumed - candidateCapacity.consumed);
+                    const percentReduction = tokenReduction / activeCapacity.consumed * 100;
+                    reduction.textContent = "Potential reduction: " + formatTokens(tokenReduction)
+                        + " tokens / " + percentReduction.toFixed(1) + "%";
+                }
+                else
+                {
+                    reduction.textContent = "Potential reduction unavailable: model context capacity is not reported.";
+                }
+                contentContainer.appendChild(reduction);
+            }
+
+            const estimate = document.createElement("div");
+            estimate.className = "hint";
+            const estimated = context.active?.tokenEstimated === true || context.candidate?.tokenEstimated === true;
+            estimate.textContent = (estimated ? "Estimated token counts are labelled as estimates. " : "Token counts are engine reported. ")
+                + "Missing protocol fields: categoryBreakdown (category, tokens, percentage, recordCount). Occupied, reserved and unused segments are from reported budget fields only.";
+            contentContainer.appendChild(estimate);
 
             const line = document.createElement("div");
             line.className = "hint";
-            line.textContent =
-                "promotions: " + (context.promotionCount ?? 0) +
-                " · rebuilds: " + (context.rebuildCount ?? 0) +
-                (context.candidateStale === true ? " · candidate stale" : "");
+            line.textContent = "promotions: " + (context.promotionCount ?? 0)
+                + " · rebuilds: " + (context.rebuildCount ?? 0)
+                + (context.candidateStale === true ? " · candidate stale" : "");
             contentContainer.appendChild(line);
 
             if (context.lastConstructionFailure !== undefined && context.lastConstructionFailure !== "")
@@ -158,6 +401,7 @@ function initContext(app)
         if (error !== "")
         {
             errorContainer.className = "error-text";
+            errorContainer.textContent = "";
             errorContainer.textContent = error;
         }
         else

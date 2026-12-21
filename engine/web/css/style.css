@@ -233,6 +233,101 @@ button.issued
     margin-top: 6px;
 }
 
+.context-donuts
+{
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    align-items: start;
+}
+
+.context-donut
+{
+    min-width: 0;
+    text-align: center;
+}
+
+.context-donut-title
+{
+    font-weight: 600;
+    margin-bottom: 2px;
+}
+
+.context-donut svg
+{
+    width: 100%;
+    max-width: 220px;
+    aspect-ratio: 1;
+    overflow: visible;
+}
+
+.context-center-value
+{
+    fill: var(--text);
+    font-size: 18px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.context-center-total
+{
+    fill: var(--text-dim);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+}
+
+.context-center-percent
+{
+    fill: var(--text);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.context-center-promote
+{
+    fill: #ffb86c;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+}
+
+.context-donut svg[role="button"]
+{
+    cursor: pointer;
+    outline: none;
+}
+
+.context-donut svg[role="button"]:focus
+{
+    filter: brightness(1.2);
+}
+
+.context-donut svg[aria-disabled="true"]
+{
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
+.context-reduction
+{
+    font-weight: 600;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.context-donut .context-center-promote
+{
+    pointer-events: none;
+}
+
+@media (max-width: 520px)
+{
+    .context-donuts
+    {
+        grid-template-columns: 1fr;
+    }
+}
+
 .error-text
 {
     color: var(--error);

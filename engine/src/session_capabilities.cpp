@@ -203,6 +203,12 @@ protocol::Value contextSummaryValue(const std::shared_ptr<context::InferenceCont
     value.setMember("consumedEstimatedTokens", protocol::Value::integer(context->consumedEstimatedTokens()));
     value.setMember("tokenEstimated", protocol::Value::boolean(context->tokenEstimated()));
     value.setMember("remainingHeadroom", protocol::Value::integer(context->remainingHeadroom()));
+    if (context->budget().capacityTokens.has_value())
+        value.setMember("capacityTokens", protocol::Value::integer(*context->budget().capacityTokens));
+    else
+        value.setMember("capacityTokens", protocol::Value::null());
+    value.setMember("generationReserveTokens", protocol::Value::integer(context->budget().generationReserveTokens));
+    value.setMember("estimateMarginTokens", protocol::Value::integer(context->budget().estimateMarginTokens));
     value.setMember("itemCount", protocol::Value::integer(static_cast<std::int64_t>(context->items().size())));
     value.setMember("excludedCount", protocol::Value::integer(static_cast<std::int64_t>(context->excluded().size())));
 
