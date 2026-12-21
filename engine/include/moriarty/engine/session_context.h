@@ -113,6 +113,11 @@ struct ContextItem
     std::string parentId;
     std::string content;
     std::string payload;
+    // The intended operation the model stated for a committed tool invocation,
+    // carried as committed information. Empty when the record states none: a
+    // missing purpose is never fabricated and never affects selection.
+    std::string purpose;
+
 
     std::int64_t estimatedTokens = 0;
 

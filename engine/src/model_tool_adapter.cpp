@@ -9,6 +9,7 @@
 // parameter carried as a permissive description so no information is dropped.
 //
 
+#include <unordered_set>
 #include "moriarty/engine/model_tool_adapter.h"
 
 #include "moriarty/engine/json.h"
@@ -74,26 +75,77 @@ protocol::Value parameterSchema(const protocol::ParameterDeclaration& parameter)
     return schema;
 }
 
+// The operation arguments a model call carries. A universal common parameter is
+// invocation metadata, not an operation argument, so it is not carried here and
+// no tool implementation ever receives it.
+protocol::Value withoutUniversalParameters(const protocol::Value& arguments)
+{
+    if (!arguments.isObject())
+        return arguments;
+
+    const std::vector<CommonParameterDeclaration> universal = universalCommonParameters();
+
+    protocol::Value retained = protocol::Value::object();
+
+    for (const std::string& key : arguments.keys())
+    {
+        bool offered = false;
+
+        for (const CommonParameterDeclaration& parameter : universal)
+            if (parameter.name == key)
+                offered = true;
+
+        if (offered)
+            continue;
+
+        const protocol::Value* value = arguments.member(key);
+
+        if (value != nullptr)
+            retained.setMember(key, *value);
+    }
+
+    return retained;
+}
+
 protocol::Value functionSchema(const std::string& name, const std::string& description,
-                               const std::vector<protocol::ParameterDeclaration>& parameters)
+                               const std::vector<protocol::ParameterDeclaration>& parameters,
+                               const std::vector<CommonParameterDeclaration>& commonParameters)
 {
     protocol::Value function = protocol::Value::object();
 
     function.setMember("name", protocol::Value::text(name));
 
+    // A tool's own description never carries a universal parameter's instruction:
+    // the common section states each one exactly once for every tool.
     if (!description.empty())
         function.setMember("description", protocol::Value::text(description));
 
     protocol::Value schema = protocol::Value::object();
     protocol::Value properties = protocol::Value::object();
     std::vector<protocol::Value> required;
+    std::unordered_set<std::string> declared;
 
     for (const protocol::ParameterDeclaration& parameter : parameters)
     {
         properties.setMember(parameter.name, parameterSchema(parameter));
+        declared.insert(parameter.name);
 
         if (parameter.required)
             required.push_back(protocol::Value::text(parameter.name));
+    }
+
+    // Every universal common parameter is offered to this operation as a
+    // permissive property. It is never a required property, and an operation that
+    // declares the same name keeps its own declaration.
+    for (const CommonParameterDeclaration& common : commonParameters)
+    {
+        if (common.name.empty() || declared.count(common.name) != 0)
+            continue;
+
+        protocol::Value property = protocol::Value::object();
+        property.setMember("type", protocol::Value::text(common.schemaType));
+
+        properties.setMember(common.name, std::move(property));
     }
 
     schema.setMember("type", protocol::Value::text("object"));
@@ -107,6 +159,65 @@ protocol::Value functionSchema(const std::string& name, const std::string& descr
 
 }
 
+// The universal common parameters, declared once here and offered to every
+// applicable tool schema. Purpose is descriptive metadata: it is never an
+// execution prerequisite.
+std::vector<CommonParameterDeclaration> universalCommonParameters()
+{
+    std::vector<CommonParameterDeclaration> parameters;
+
+    CommonParameterDeclaration purpose;
+    purpose.name = invocationPurposeParameter;
+    purpose.schemaType = "string";
+    purpose.instruction = "purpose: Provide for all tool calls. Describe the intended operation in 8 words or less.";
+    parameters.push_back(std::move(purpose));
+
+    return parameters;
+}
+
+std::string commonParameterInstruction(const std::vector<CommonParameterDeclaration>& parameters)
+{
+    std::vector<std::string> lines;
+    lines.reserve(parameters.size());
+
+    for (const CommonParameterDeclaration& parameter : parameters)
+        if (!parameter.instruction.empty())
+            lines.push_back(parameter.instruction);
+
+    // Nothing offered states nothing to the model.
+    if (lines.empty())
+        return std::string();
+
+    std::string section = "Common tool parameters, offered with every tool call:\n";
+
+    for (const std::string& line : lines)
+        section += line + "\n";
+
+    return section;
+}
+
+bool ModelToolSettings::validate(std::string& message) const
+{
+    // Every universal parameter is optional by instruction, so there is no
+    // purpose validity this setting could reject.
+    message.clear();
+    return true;
+}
+
+bool ModelToolSettings::loadFromConfiguration(const configuration::Configuration& engineConfiguration,
+                                              ModelToolSettings& output, std::string& message)
+{
+    message.clear();
+
+    // An absent section is not an error: the setting takes its documented default.
+    return engineConfiguration.optionalBoolean("tools.invocationPurpose", output.invocationPurpose,
+                                              output.invocationPurpose, message);
+}
+
+std::vector<CommonParameterDeclaration> ModelToolSettings::offeredParameters() const
+{
+    return invocationPurpose ? universalCommonParameters() : std::vector<CommonParameterDeclaration>();
+}
 std::string modelFunctionName(std::string_view operation)
 {
     return sanitize(operation);
@@ -114,10 +225,17 @@ std::string modelFunctionName(std::string_view operation)
 
 std::size_t ModelToolAdapter::encodeCatalog(const std::vector<protocol::CapabilityDeclaration>& catalog,
                                             std::vector<protocol::Value>& tools,
-                                            std::string& message)
+                                            std::string& message,
+                                            const std::vector<CommonParameterDeclaration>& commonParameters)
 {
     message.clear();
     reset();
+
+    // The universal parameters this encoding offers, and the one instruction
+    // section declaring them. Their validity is never checked and their absence
+    // never blocks an operation.
+    offeredParameters_ = commonParameters;
+    instruction_ = commonParameterInstruction(commonParameters);
 
     tools.clear();
 
@@ -135,7 +253,7 @@ std::size_t ModelToolAdapter::encodeCatalog(const std::vector<protocol::Capabili
 
             protocol::Value tool = protocol::Value::object();
             tool.setMember("type", protocol::Value::text("function"));
-            tool.setMember("function", functionSchema(functionName, operation.description, operation.parameters));
+            tool.setMember("function", functionSchema(functionName, operation.description, operation.parameters, commonParameters));
 
             tools.push_back(std::move(tool));
 
@@ -172,7 +290,7 @@ std::size_t ModelToolAdapter::encodeCatalog(const std::vector<protocol::Capabili
 
                 protocol::Value tool = protocol::Value::object();
                 tool.setMember("type", protocol::Value::text("function"));
-                tool.setMember("function", functionSchema(functionName, operation.description, operation.parameters));
+                tool.setMember("function", functionSchema(functionName, operation.description, operation.parameters, commonParameters));
 
                 // The receiver selector becomes an explicit required parameter so
                 // the receiver instance is supplied rather than inferred.
@@ -277,7 +395,19 @@ CanonicalToolCall ModelToolAdapter::translateCall(std::int64_t index, const std:
         return call;
     }
 
+    // The model's own statement of its intended operation is invocation
+    // metadata, not an operation argument: it is extracted here and the
+    // operation arguments carry no universal parameter, so no tool implementation
+    // receives it. A missing, empty, excessive or malformed purpose is reported
+    // as absence and never affects this call.
     call.arguments = protocol::valueFromJson(document.root());
+
+    const protocol::Value* purpose = call.arguments.member(invocationPurposeParameter);
+
+    if (purpose != nullptr && purpose->isString())
+        purpose->asString(call.purpose);
+
+    call.arguments = withoutUniversalParameters(call.arguments);
     call.argumentsParsed = true;
 
     // A receiver-dependent call must supply its discriminator, otherwise the
@@ -302,11 +432,27 @@ CanonicalToolCall ModelToolAdapter::translateCall(std::int64_t index, const std:
 
     return call;
 }
+const std::string& ModelToolAdapter::commonParameterSection() const
+{
+    return instruction_;
+}
+
+void ModelToolAdapter::applyCommonParameterInstruction(std::vector<inference::CanonicalMessage>& messages) const
+{
+    if (instruction_.empty())
+        return;
+
+    // The section leads the messages, so the request prefix stays identical
+    // across every turn of the tool loop.
+    messages.insert(messages.begin(), inference::CanonicalMessage{ inference::MessageRole::System, instruction_, "", "", "" });
+}
 
 void ModelToolAdapter::reset()
 {
     mapping_.clear();
     encodedToolCount_ = 0;
+    offeredParameters_.clear();
+    instruction_.clear();
 }
 
 }

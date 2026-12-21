@@ -100,6 +100,12 @@ function initConversation(app)
                     text += (text !== "" ? "\n" : "") + "arguments " + payload.arguments;
                 else
                     text += (text !== "" ? "\n" : "") + record.payload;
+                // The intended operation the model stated for this invocation is
+                // presented alongside it when the committed record states one. A
+                // record that states none presents nothing extra: no indicator of
+                // an absent purpose.
+                if (typeof payload.purpose === "string" && payload.purpose !== "")
+                    text += (text !== "" ? "\n" : "") + "purpose: " + payload.purpose;
             }
             catch (parseError)
             {

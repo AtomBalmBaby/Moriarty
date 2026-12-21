@@ -50,6 +50,26 @@ function committedOperation(payload)
     }
 }
 
+// The intended operation a committed payload states, when it states one. A
+// record that states none carries none: nothing is invented from it.
+function committedPurpose(payload)
+{
+    if (typeof payload !== "string" || payload === "" || payload === "{}")
+        return "";
+
+    try
+    {
+        const parsed = JSON.parse(payload);
+
+        return parsed !== null && typeof parsed.purpose === "string" ? parsed.purpose : "";
+    }
+    catch (parseError)
+    {
+        // An unparsable payload states no purpose; nothing is invented from it.
+        return "";
+    }
+}
+
 // The phase an evolving request reports. It is the request's own reported state,
 // never inferred from committed history.
 function activityPhase(activity)
@@ -89,12 +109,20 @@ function subjectFromRecord(record)
     if (typeof record.recordedAt === "string" && record.recordedAt !== "")
         facts.push(record.recordedAt);
 
+    // The intended operation the model stated for this invocation, presented
+    // alongside its identity when the record actually committed one.
+    const purpose = committedPurpose(record.payload);
+
+    if (purpose !== "")
+        facts.push("purpose: " + purpose);
+
     const subject =
     {
         key: FlexToolContentRegistry.recordIdentity(record),
         kind: typeof record.kind === "string" ? record.kind : "",
         provenance: CONTENT_SOURCE_COMMITTED,
         operation: committedOperation(record.payload),
+        purpose: committedPurpose(record.payload),
         // A committed tool invocation carries its function name as content.
         functionName: record.kind === "tool_invocation" && typeof record.content === "string" ? record.content : "",
         text: typeof record.content === "string" ? record.content : "",
@@ -125,6 +153,10 @@ function subjectFromActivity(activity, trackedCount)
         if (typeof call.resultStatus !== "string" || call.resultStatus === "")
             active = call;
 
+    // The intended operation the model stated for the call in progress, when
+    // the engine reported one. Absence stays absence.
+    const purpose = active !== null && typeof active.purpose === "string" ? active.purpose : "";
+
     const facts = [activityPhase(activity)];
 
     if (typeof activity.requestId === "string" && activity.requestId !== "")
@@ -140,6 +172,9 @@ function subjectFromActivity(activity, trackedCount)
     // presented are stated rather than hidden.
     if (trackedCount > 1)
         facts.push(trackedCount + " tracked requests");
+
+    if (purpose !== "")
+        facts.push("purpose: " + purpose);
 
     const evolving = { phase: activityPhase(activity) };
 
@@ -190,6 +225,7 @@ function subjectFromActivity(activity, trackedCount)
         kind: "current_activity",
         provenance: CONTENT_SOURCE_EVOLVING,
         operation: "",
+        purpose,
         functionName: active !== null && typeof active.functionName === "string" ? active.functionName : "",
         text: typeof activity.content === "string" ? activity.content : "",
         payload: JSON.stringify(evolving, null, 2),

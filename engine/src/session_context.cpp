@@ -277,6 +277,11 @@ ContextBuildResult ContextBuilder::build(const std::string& sessionId,
         item.payload = record.payload;
         item.estimatedTokens = TokenEstimator::estimate(record.content) +
                                 TokenEstimator::estimate(record.payload) / 2;
+        // The intended operation the model stated is available to context
+        // management as committed information. A record that states none carries
+        // none: it is never fabricated and never affects selection.
+        if (record.kind == session::recordToolInvocation)
+            item.purpose = payloadMember(parsePayload(record.payload), "purpose");
         item.origin = ItemOrigin::Excluded;
 
         items.push_back(std::move(item));

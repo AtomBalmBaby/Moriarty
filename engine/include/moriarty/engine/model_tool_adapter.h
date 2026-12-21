@@ -30,6 +30,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "moriarty/engine/configuration.h"
 #include "moriarty/engine/inference_provider.h"
 #include "moriarty/engine/protocol.h"
 
@@ -53,6 +54,57 @@ struct ResolvedOperation
     std::string receiverSelector;
 };
 
+// The universal common parameter a model-originated tool call may carry.
+//
+// One declaration site serves every tool: a future universal parameter joins this
+// collection, so no capability declaration, no individual tool declaration and no
+// tool implementation changes when the model-facing contract grows.
+struct CommonParameterDeclaration
+{
+    // The parameter name the model writes.
+    std::string name;
+
+    // Its model-facing JSON Schema type.
+    std::string schemaType = "string";
+
+    // Its single instruction line, stated exactly once for every tool.
+    std::string instruction;
+};
+
+// The universal parameter the model describes its intended operation with.
+// Descriptive metadata, never an execution prerequisite.
+constexpr const char* invocationPurposeParameter = "purpose";
+
+// Every universal parameter the model-facing contract offers when it is enabled,
+// in instruction order. Declared here once, and nowhere else.
+std::vector<CommonParameterDeclaration> universalCommonParameters();
+
+// The model-facing common tool parameters instruction section: its heading
+// followed by every offered parameter's instruction line, each stated exactly
+// once. Empty when nothing is offered, so a disabled configuration states
+// nothing to the model. No instruction is duplicated across individual tool
+// declarations.
+std::string commonParameterInstruction(const std::vector<CommonParameterDeclaration>& parameters);
+
+// The engine setting surface for the model-facing universal common parameters.
+struct ModelToolSettings
+{
+    // tools.invocationPurpose: whether every model-originated tool call is asked
+    // to state its intended operation. Enabled by default.
+    bool invocationPurpose = true;
+
+    bool validate(std::string& message) const;
+
+    // Loads through the existing engine configuration infrastructure. An absent
+    // section is not an error: the value takes its documented default. A present
+    // value of another kind is reported rather than coerced.
+    static bool loadFromConfiguration(const configuration::Configuration& engineConfiguration,
+                                      ModelToolSettings& output, std::string& message);
+
+    // The universal parameters this configuration offers, in instruction order.
+    std::vector<CommonParameterDeclaration> offeredParameters() const;
+};
+
 class ModelToolAdapter
 {
 public:
@@ -64,10 +116,13 @@ public:
     // Encode the registered capability catalog into the conventional
     // OpenAI-compatible tools array, recording the name-to-operation mapping.
     // Reports a malformed declaration explicitly rather than dropping it
-    // silently. Returns the number of encoded tools.
+    // silently. Every applicable schema carries the offered universal common
+    // parameters, which are never required properties. Returns the number of
+    // encoded tools.
     std::size_t encodeCatalog(const std::vector<protocol::CapabilityDeclaration>& catalog,
                               std::vector<protocol::Value>& tools,
-                              std::string& message);
+                              std::string& message,
+                              const std::vector<CommonParameterDeclaration>& commonParameters = {});
 
     // The number of encoded tools and the recorded mapping extent.
     std::size_t encodedToolCount() const;
@@ -76,6 +131,16 @@ public:
     // Returns false when the name was never encoded; the message names it.
     bool resolveOperation(std::string_view functionName, ResolvedOperation& resolved,
                          std::string& message) const;
+
+    // The instruction section for the universal parameters the most recent
+    // encoding offered. Empty when that encoding offered none.
+    const std::string& commonParameterSection() const;
+
+    // Apply that instruction section to the request messages when the encoding
+    // offered the universal common parameters. It leads the messages, so the
+    // request prefix stays identical across every turn of the tool loop and the
+    // instruction is never repeated per tool.
+    void applyCommonParameterInstruction(std::vector<inference::CanonicalMessage>& messages) const;
 
     // Translate a completed model tool call: resolve the operation and parse
     // the accumulated argument text into canonical arguments. The returned
@@ -90,6 +155,11 @@ public:
 private:
     std::unordered_map<std::string, ResolvedOperation> mapping_;
     std::size_t encodedToolCount_ = 0;
+    // The universal parameters the most recent encoding offered, and the
+    // instruction section that declares them. Tied to the encoding itself, so a
+    // configuration that offers nothing states nothing to the model.
+    std::vector<CommonParameterDeclaration> offeredParameters_;
+    std::string instruction_;
 };
 
 }

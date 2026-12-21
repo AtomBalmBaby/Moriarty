@@ -535,3 +535,71 @@ test("a text-less response states its reported facts and a fact-less one is not 
     // A response carrying no facts renders nothing and is not a message.
     assert.equal(messageFor(dom, "rec-2"), null);
 });
+
+test("purpose is presented alongside the identity when a record states one", () =>
+{
+    const history =
+    [
+        { id: "rec-1", seq: 1, kind: "tool_invocation", role: "assistant", content: "bash_run",
+            payload: JSON.stringify({ index: 0, callId: "call-1", functionName: "bash_run", operation: "bash.run",
+                purpose: "List the workspace root", arguments: { command: "ls" }, complete: true }),
+            recordedAt: "2026-12-20T22:41:08Z" },
+        { id: "rec-2", seq: 2, kind: "tool_invocation", role: "assistant", content: "bash_run",
+            payload: JSON.stringify({ index: 0, callId: "call-2", functionName: "bash_run", operation: "bash.run",
+                arguments: { command: "ls" }, complete: true }),
+            recordedAt: "2026-12-20T22:41:09Z" }
+    ];
+
+    const { dom, app, loaded } = createHarness(history);
+
+    app.widgets.conversation.refresh();
+
+    // The stated purpose is presented alongside its invocation.
+    const stated = messageFor(dom, "rec-1");
+
+    assert.ok(stated !== null);
+    assert.match(stated.querySelector(".message-body").textContent, /purpose: List the workspace root/);
+
+    // An invocation that stated no purpose presents nothing extra: no missing-
+    // purpose indicator, and the existing presentation is retained.
+    const absent = messageFor(dom, "rec-2");
+
+    assert.ok(absent !== null);
+    assert.ok(!absent.querySelector(".message-body").textContent.includes("purpose"));
+
+    // The normalized subject carries the purpose as data for either provenance.
+    assert.equal(loaded.subjectFromRecord(history[0]).purpose, "List the workspace root");
+    assert.ok(loaded.subjectFromRecord(history[0]).facts.includes("purpose: List the workspace root"));
+    assert.equal(loaded.subjectFromRecord(history[1]).purpose, "");
+    assert.ok(!loaded.subjectFromRecord(history[1]).facts.some((fact) => fact.startsWith("purpose:")));
+
+    // An unparsable payload states no purpose; nothing is invented from it.
+    assert.equal(loaded.subjectFromRecord({ id: "rec-3", seq: 3, kind: "tool_invocation",
+        role: "assistant", content: "bash_run", payload: "{not json", recordedAt: "" }).purpose, "");
+});
+
+test("NOW carries the stated purpose of the call in progress", () =>
+{
+    const dom = createDom();
+    const { subjectFromActivity } = loadInterface(dom);
+
+    const stated =
+        subjectFromActivity(
+            { requestId: "req-1", provider: "openai", model: "gpt-4o", submitted: true, terminal: false,
+              toolCalls: [{ index: 0, callId: "call-1", functionName: "bash_run",
+                  purpose: "List the workspace root", complete: true }] },
+            1);
+
+    assert.equal(stated.purpose, "List the workspace root");
+    assert.ok(stated.facts.includes("purpose: List the workspace root"));
+
+    // A call that stated no purpose carries none and presents nothing extra.
+    const absent =
+        subjectFromActivity(
+            { requestId: "req-2", provider: "openai", model: "gpt-4o", submitted: true, terminal: false,
+              toolCalls: [{ index: 0, callId: "call-2", functionName: "bash_run", complete: true }] },
+            1);
+
+    assert.equal(absent.purpose, "");
+    assert.ok(!absent.facts.some((fact) => fact.startsWith("purpose:")));
+});
