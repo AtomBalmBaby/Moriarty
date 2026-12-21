@@ -166,3 +166,43 @@ exit 0.
   and no automatic reload, consistent with the existing configuration infrastructure.
 - Live provider acceptance of the common instruction section is operator-level work: no live
   inference was performed for this mission.
+
+## 6. Presentation correction after live acceptance
+
+Live acceptance confirmed the purpose is committed correctly in WAS: the live session's
+deletion invocation carries `"purpose":"Delete temporary lorem file"` alongside its canonical
+metadata, and the listings of the same session state none. FlexTool showed it in the raw
+payload, but the conversation entry did not visibly present it — the presentation was a
+separate `purpose: …` line and the served asset still carried the previous cache key.
+
+The presentation is now the operation name carrying the purpose it states:
+
+```text
+filesystem_delete — Delete temporary lorem file
+```
+
+- `conversation.js` composes the entry's first line from the record's own content (the
+  operation name) and the payload's committed `purpose` member — canonical invocation
+  metadata, never the operation arguments, and never a generated replacement description.
+  The existing argument display is retained unchanged until a dedicated content widget exists
+  for that operation. When purpose is absent, the operation name stands alone with nothing
+  added: no missing-purpose indicator and no warning.
+- `content-subject.js` carries the same presentation as subject data: `identity` is the
+  operation name with the purpose it states, for both provenances, so NOW applies the same
+  principle through the shared content host. The purpose is no longer stated as a separate
+  fact, so it is presented exactly once.
+- `content-default.js` renders `subject.identity` when the information carries one and presents
+  nothing when it does not, so an absent purpose states nothing and a subject carrying neither
+  an operation name nor a purpose presents no identity element.
+- `.content-subject-identity` in `style.css` presents it as data through text nodes only.
+- The served asset cache keys of `conversation.js`, `content-subject.js` and
+  `content-default.js` are bumped, so a cached copy of the previous presentation cannot
+  survive the correction. The engine reads each asset per request, so no restart is required
+  beyond the browser revalidating.
+
+Focused coverage: the conversation entry renders `filesystem_delete — Delete temporary lorem
+file` with its arguments retained and renders the operation name alone for a record that states
+no purpose; a subject reads an argument-level `purpose` as no invocation metadata and an
+unparsable payload as stating none; the universal widget presents the identity and presents
+nothing for a subject that carries neither. `npm run test:web` 37/37 passed exit 0. No engine
+code changed, so the native suite is unaffected by this correction.

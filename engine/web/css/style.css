@@ -490,6 +490,17 @@ th
     word-break: break-word;
 }
 
+/* The operation name presented with the purpose it states. Presented only when the
+   information carries one, so an absent purpose states nothing. */
+
+.content-subject-identity
+{
+    font-size: 13px;
+    font-family: var(--mono);
+    margin-bottom: 6px;
+    word-break: break-word;
+}
+
 .content-subject-text
 {
     white-space: pre-wrap;

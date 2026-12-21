@@ -536,49 +536,70 @@ test("a text-less response states its reported facts and a fact-less one is not 
     assert.equal(messageFor(dom, "rec-2"), null);
 });
 
-test("purpose is presented alongside the identity when a record states one", () =>
+test("the committed purpose is presented alongside the operation name", () =>
 {
+    // The committed records of the live session: the deletion invocation carries
+    // its stated purpose, and the listing invocation states none.
     const history =
     [
-        { id: "rec-1", seq: 1, kind: "tool_invocation", role: "assistant", content: "bash_run",
-            payload: JSON.stringify({ index: 0, callId: "call-1", functionName: "bash_run", operation: "bash.run",
-                purpose: "List the workspace root", arguments: { command: "ls" }, complete: true }),
+        { id: "rec-18", seq: 18, kind: "tool_invocation", role: "assistant", content: "filesystem_delete",
+            payload: JSON.stringify({ index: 0, callId: "call-1", functionName: "filesystem_delete",
+                operation: "filesystem.delete", arguments: { path: "/tmp/lorem_100.txt" },
+                argumentsParsed: true, complete: true, problem: "", purpose: "Delete temporary lorem file" }),
             recordedAt: "2026-12-20T22:41:08Z" },
-        { id: "rec-2", seq: 2, kind: "tool_invocation", role: "assistant", content: "bash_run",
-            payload: JSON.stringify({ index: 0, callId: "call-2", functionName: "bash_run", operation: "bash.run",
-                arguments: { command: "ls" }, complete: true }),
-            recordedAt: "2026-12-20T22:41:09Z" }
+        { id: "rec-9", seq: 9, kind: "tool_invocation", role: "assistant", content: "bash_run",
+            payload: JSON.stringify({ index: 0, callId: "call-2", functionName: "bash_run",
+                operation: "bash.run", arguments: { command: "wc -w /tmp/lorem_100.txt" },
+                argumentsParsed: true, complete: true, problem: "" }),
+            recordedAt: "2026-12-20T22:41:07Z" }
     ];
 
     const { dom, app, loaded } = createHarness(history);
 
     app.widgets.conversation.refresh();
 
-    // The stated purpose is presented alongside its invocation.
-    const stated = messageFor(dom, "rec-1");
+    // The purpose is presented alongside the tool's operation name, and the
+    // existing argument display is retained.
+    const stated = messageFor(dom, "rec-18");
 
     assert.ok(stated !== null);
-    assert.match(stated.querySelector(".message-body").textContent, /purpose: List the workspace root/);
+    assert.equal(stated.querySelector(".message-body").textContent,
+        "filesystem_delete — Delete temporary lorem file\narguments {\"path\":\"/tmp/lorem_100.txt\"}");
 
-    // An invocation that stated no purpose presents nothing extra: no missing-
-    // purpose indicator, and the existing presentation is retained.
-    const absent = messageFor(dom, "rec-2");
+    // When purpose is absent the operation name stands alone: no missing-purpose
+    // indicator, no generated replacement description, and the arguments remain.
+    const absent = messageFor(dom, "rec-9");
 
     assert.ok(absent !== null);
-    assert.ok(!absent.querySelector(".message-body").textContent.includes("purpose"));
+    assert.equal(absent.querySelector(".message-body").textContent,
+        "bash_run\narguments {\"command\":\"wc -w /tmp/lorem_100.txt\"}");
 
-    // The normalized subject carries the purpose as data for either provenance.
-    assert.equal(loaded.subjectFromRecord(history[0]).purpose, "List the workspace root");
-    assert.ok(loaded.subjectFromRecord(history[0]).facts.includes("purpose: List the workspace root"));
-    assert.equal(loaded.subjectFromRecord(history[1]).purpose, "");
-    assert.ok(!loaded.subjectFromRecord(history[1]).facts.some((fact) => fact.startsWith("purpose:")));
+    // The normalized subject carries the canonical invocation metadata for either
+    // provenance, and presents the name with the purpose it states.
+    const statedSubject = loaded.subjectFromRecord(history[0]);
 
-    // An unparsable payload states no purpose; nothing is invented from it.
+    assert.equal(statedSubject.purpose, "Delete temporary lorem file");
+    assert.equal(statedSubject.identity, "filesystem_delete — Delete temporary lorem file");
+    assert.ok(!statedSubject.facts.some((fact) => fact.startsWith("purpose:")));
+
+    const absentSubject = loaded.subjectFromRecord(history[1]);
+
+    assert.equal(absentSubject.purpose, "");
+    assert.equal(absentSubject.identity, "bash_run");
+
+    // The purpose is read from the record's own canonical metadata, never from
+    // the operation arguments, and an unparsable payload states none.
     assert.equal(loaded.subjectFromRecord({ id: "rec-3", seq: 3, kind: "tool_invocation",
-        role: "assistant", content: "bash_run", payload: "{not json", recordedAt: "" }).purpose, "");
+        role: "assistant", content: "filesystem_delete",
+        payload: JSON.stringify({ arguments: { purpose: "not invocation metadata" } }),
+        recordedAt: "" }).identity, "filesystem_delete");
+
+    assert.equal(loaded.subjectFromRecord({ id: "rec-4", seq: 4, kind: "tool_invocation",
+        role: "assistant", content: "filesystem_delete", payload: "{not json",
+        recordedAt: "" }).purpose, "");
 });
 
-test("NOW carries the stated purpose of the call in progress", () =>
+test("NOW presents the operation name with the purpose it states", () =>
 {
     const dom = createDom();
     const { subjectFromActivity } = loadInterface(dom);
@@ -586,14 +607,14 @@ test("NOW carries the stated purpose of the call in progress", () =>
     const stated =
         subjectFromActivity(
             { requestId: "req-1", provider: "openai", model: "gpt-4o", submitted: true, terminal: false,
-              toolCalls: [{ index: 0, callId: "call-1", functionName: "bash_run",
-                  purpose: "List the workspace root", complete: true }] },
+              toolCalls: [{ index: 0, callId: "call-1", functionName: "filesystem_delete",
+                  purpose: "Delete temporary lorem file", complete: true }] },
             1);
 
-    assert.equal(stated.purpose, "List the workspace root");
-    assert.ok(stated.facts.includes("purpose: List the workspace root"));
+    assert.equal(stated.purpose, "Delete temporary lorem file");
+    assert.equal(stated.identity, "filesystem_delete — Delete temporary lorem file");
 
-    // A call that stated no purpose carries none and presents nothing extra.
+    // A call that stated no purpose presents the operation name alone.
     const absent =
         subjectFromActivity(
             { requestId: "req-2", provider: "openai", model: "gpt-4o", submitted: true, terminal: false,
@@ -601,5 +622,42 @@ test("NOW carries the stated purpose of the call in progress", () =>
             1);
 
     assert.equal(absent.purpose, "");
-    assert.ok(!absent.facts.some((fact) => fact.startsWith("purpose:")));
+    assert.equal(absent.identity, "bash_run");
+});
+
+// The universal widget presents the subject's identity when it carries one and
+// presents nothing when it does not.
+test("the universal widget presents the identity and nothing for an absent one", () =>
+{
+    const dom = createDom();
+    const { createContentDefaultWidget, subjectFromRecord } = loadInterface(dom);
+
+    const widget = createContentDefaultWidget();
+    const container = dom.document.createElement("div");
+
+    widget.mount(container);
+
+    widget.update(subjectFromRecord({ id: "rec-1", seq: 1, kind: "tool_invocation", role: "assistant",
+        content: "filesystem_delete", recordedAt: "",
+        payload: JSON.stringify({ operation: "filesystem.delete", purpose: "Delete temporary lorem file" }) }));
+
+    const identity = container.querySelector(".content-subject-identity");
+
+    assert.ok(identity !== null);
+    assert.equal(identity.textContent, "filesystem_delete — Delete temporary lorem file");
+    assert.notEqual(identity.style.display, "none");
+
+    // Without a purpose the identity is the operation name alone; a subject that
+    // carries neither presents no identity element at all.
+    widget.update(subjectFromRecord({ id: "rec-2", seq: 2, kind: "tool_invocation", role: "assistant",
+        content: "bash_run", recordedAt: "", payload: "{}" }));
+
+    assert.equal(identity.textContent, "bash_run");
+
+    widget.update(subjectFromRecord({ id: "rec-3", seq: 3, kind: "user_message", role: "user",
+        content: "delete it", recordedAt: "", payload: "{}" }));
+
+    assert.equal(identity.style.display, "none");
+
+    widget.dispose();
 });

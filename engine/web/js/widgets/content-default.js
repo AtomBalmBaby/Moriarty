@@ -16,6 +16,7 @@ function createContentDefaultWidget()
 {
     let container = null;
     let headElement = null;
+    let identityElement = null;
     let contentElement = null;
     let payloadElement = null;
     let mounted = false;
@@ -28,6 +29,10 @@ function createContentDefaultWidget()
         headElement = document.createElement("div");
         headElement.className = "content-subject-head";
         target.appendChild(headElement);
+
+        identityElement = document.createElement("div");
+        identityElement.className = "content-subject-identity";
+        target.appendChild(identityElement);
 
         contentElement = document.createElement("div");
         contentElement.className = "content-subject-text";
@@ -50,8 +55,16 @@ function createContentDefaultWidget()
         const payload = subject.payload;
 
         headElement.textContent = subject.facts.join("  ·  ");
-        contentElement.textContent = content;
 
+        // The operation name presented with the purpose it states, when the
+        // information carries one. Absence stays absence: nothing is presented and
+        // no replacement description is generated.
+        const identity = typeof subject.identity === "string" ? subject.identity : "";
+
+        identityElement.textContent = identity;
+        identityElement.style.display = identity === "" ? "none" : "block";
+
+        contentElement.textContent = content;
         payloadElement.textContent = payload;
         payloadElement.style.display = payload === "" ? "none" : "block";
     }
@@ -64,6 +77,7 @@ function createContentDefaultWidget()
             container.replaceChildren();
 
         headElement = null;
+        identityElement = null;
         contentElement = null;
         payloadElement = null;
         container = null;

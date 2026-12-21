@@ -70,6 +70,17 @@ function committedPurpose(payload)
     }
 }
 
+// The operation name presented with the purpose it states. A subject that states
+// no purpose presents the name alone, and a subject with no name presents nothing:
+// no replacement description is ever generated.
+function identityLine(name, purpose)
+{
+    if (typeof name !== "string" || name === "")
+        return "";
+
+    return typeof purpose === "string" && purpose !== "" ? name + " — " + purpose : name;
+}
+
 // The phase an evolving request reports. It is the request's own reported state,
 // never inferred from committed history.
 function activityPhase(activity)
@@ -109,12 +120,15 @@ function subjectFromRecord(record)
     if (typeof record.recordedAt === "string" && record.recordedAt !== "")
         facts.push(record.recordedAt);
 
-    // The intended operation the model stated for this invocation, presented
-    // alongside its identity when the record actually committed one.
+    // The committed purpose is canonical invocation metadata: read from the
+    // record's own purpose member, never from the operation arguments, and never
+    // replaced by a generated description.
     const purpose = committedPurpose(record.payload);
 
-    if (purpose !== "")
-        facts.push("purpose: " + purpose);
+    // A committed tool invocation carries its function name as content.
+    const name = record.kind === "tool_invocation" && typeof record.content === "string"
+        ? record.content
+        : "";
 
     const subject =
     {
@@ -122,9 +136,10 @@ function subjectFromRecord(record)
         kind: typeof record.kind === "string" ? record.kind : "",
         provenance: CONTENT_SOURCE_COMMITTED,
         operation: committedOperation(record.payload),
-        purpose: committedPurpose(record.payload),
-        // A committed tool invocation carries its function name as content.
-        functionName: record.kind === "tool_invocation" && typeof record.content === "string" ? record.content : "",
+        purpose,
+        functionName: name,
+        // The operation name presented with the purpose it states.
+        identity: identityLine(name, purpose),
         text: typeof record.content === "string" ? record.content : "",
         payload: readablePayload(record.payload),
         // A committed record carries no evolving prefill progress.
@@ -157,6 +172,11 @@ function subjectFromActivity(activity, trackedCount)
     // the engine reported one. Absence stays absence.
     const purpose = active !== null && typeof active.purpose === "string" ? active.purpose : "";
 
+    // The call in progress carries its function name as presented.
+    const activeName = active !== null && typeof active.functionName === "string"
+        ? active.functionName
+        : "";
+
     const facts = [activityPhase(activity)];
 
     if (typeof activity.requestId === "string" && activity.requestId !== "")
@@ -173,8 +193,8 @@ function subjectFromActivity(activity, trackedCount)
     if (trackedCount > 1)
         facts.push(trackedCount + " tracked requests");
 
-    if (purpose !== "")
-        facts.push("purpose: " + purpose);
+    // The stated purpose is presented alongside the operation name in the
+    // subject's own identity, not as a separate fact.
 
     const evolving = { phase: activityPhase(activity) };
 
@@ -226,7 +246,8 @@ function subjectFromActivity(activity, trackedCount)
         provenance: CONTENT_SOURCE_EVOLVING,
         operation: "",
         purpose,
-        functionName: active !== null && typeof active.functionName === "string" ? active.functionName : "",
+        functionName: activeName,
+        identity: identityLine(activeName, purpose),
         text: typeof activity.content === "string" ? activity.content : "",
         payload: JSON.stringify(evolving, null, 2),
         prefill,
