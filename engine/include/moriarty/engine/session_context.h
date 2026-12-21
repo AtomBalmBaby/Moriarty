@@ -403,6 +403,12 @@ struct ContextAccounting
     // capacityEstablished reports that nothing was established.
     std::int64_t remainingCapacityTokens = 0;
 
+    // The effective admission budget: the ceiling information may actually reach.
+    // It is distinct from the occupied tokens and from the provider's physical
+    // context capacity, and the three are never conflated. Zero reports that
+    // nothing was established, so no enforcement is possible.
+    std::int64_t effectiveAdmissionTokens = 0;
+
     bool countingIsEstimate = TokenEstimator::countingIsEstimate;
 
     std::vector<ContextCategoryAccounting> categories;

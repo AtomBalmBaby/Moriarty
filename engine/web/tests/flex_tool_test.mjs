@@ -19,6 +19,9 @@ import { fileURLToPath } from "node:url";
 import { createDom } from "./dom-shim.mjs";
 
 const widgetDirectory = path.join(fileURLToPath(new URL("..", import.meta.url)), "js", "widgets");
+// The shared presentation boundary is loaded exactly as the page loads it, before
+// the widgets that present through it.
+const scriptDirectory = path.join(fileURLToPath(new URL("..", import.meta.url)), "js");
 
 const widgetFiles = ["flextool-registry.js", "content-subject.js", "content-default.js", "content-host.js", "conversation.js", "flextool.js", "current_activity.js"];
 
@@ -28,11 +31,14 @@ function loadInterface(dom)
 {
     const context = vm.createContext({ document: dom.document, window: dom.window });
 
+    for (const file of ["time-format.js"])
+        vm.runInContext(readFileSync(path.join(scriptDirectory, file), "utf8"), context, { filename: file });
+
     for (const file of widgetFiles)
         vm.runInContext(readFileSync(path.join(widgetDirectory, file), "utf8"), context, { filename: file });
 
     vm.runInContext(
-        "globalThis.loaded = { FlexToolContentRegistry, ContentDefaultWidgetSpecification, createContentDefaultWidget, subjectFromRecord, subjectFromActivity, initConversation, initFlexTool, initCurrentActivity };",
+        "globalThis.loaded = { FlexToolContentRegistry, ContentDefaultWidgetSpecification, createContentDefaultWidget, subjectFromRecord, subjectFromActivity, initConversation, initFlexTool, initCurrentActivity, formatEpochMillis, formatRecordTimestamp, timestampIsOrigin };",
         context);
 
     return context.loaded;
@@ -147,7 +153,7 @@ test("the registry resolves a canonical operation identity and falls back univer
 test("the default widget presents complete contents for every record kind", () =>
 {
     const dom = createDom();
-    const { createContentDefaultWidget, subjectFromRecord } = loadInterface(dom);
+    const { createContentDefaultWidget, subjectFromRecord, formatEpochMillis } = loadInterface(dom);
 
     const records =
     [
@@ -207,7 +213,20 @@ test("the default widget presents complete contents for every record kind", () =
         {
             assert.match(head.textContent, /user_message/);
             assert.match(head.textContent, /#1/);
-            assert.match(head.textContent, /2026-12-20T10:00:00Z/);
+
+            // The record presents its own originating creation timestamp through
+            // the one presentation boundary, formatted in the operator's browser-
+            // local timezone. The stored UTC string is not repeated, and the raw
+            // commitment text is no longer a fact beside the other facts.
+            const timestamp = container.querySelector(".content-subject-timestamp");
+
+            assert.ok(timestamp !== null, "the timestamp element is presented");
+            assert.equal(timestamp.textContent,
+                formatEpochMillis(Date.parse(record.recordedAt)));
+            assert.ok(timestamp.textContent !== record.recordedAt,
+                "the stored UTC string is not presented as stored");
+            assert.ok(!head.textContent.includes(record.recordedAt),
+                "the commitment text is not repeated among the facts");
         }
 
         if (record.kind === "tool_result")

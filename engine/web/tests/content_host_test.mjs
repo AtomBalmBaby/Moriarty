@@ -21,6 +21,8 @@ import { fileURLToPath } from "node:url";
 import { createDom } from "./dom-shim.mjs";
 
 const widgetDirectory = path.join(fileURLToPath(new URL("..", import.meta.url)), "js", "widgets");
+// The shared presentation boundary, loaded exactly as the page loads it.
+const scriptDirectory = path.join(fileURLToPath(new URL("..", import.meta.url)), "js");
 
 const widgetFiles =
 [
@@ -36,6 +38,9 @@ const widgetFiles =
 function loadInterface(dom)
 {
     const context = vm.createContext({ document: dom.document, window: dom.window });
+
+    vm.runInContext(readFileSync(path.join(scriptDirectory, "time-format.js"), "utf8"), context,
+                    { filename: "time-format.js" });
 
     for (const file of widgetFiles)
         vm.runInContext(readFileSync(path.join(widgetDirectory, file), "utf8"), context, { filename: file });

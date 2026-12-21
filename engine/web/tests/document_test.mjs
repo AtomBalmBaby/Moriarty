@@ -12,7 +12,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -58,6 +58,37 @@ test("every referenced script exists on disk", () =>
 
         assert.ok(existsSync(path.join(webRoot, file)), "the referenced script exists: " + file);
     }
+});
+
+// Every widget the page needs must actually be referenced, and no script is
+// referenced twice: a lost reference leaves a widget undefined at boot and a
+// duplicated one loads the same file twice under two cache keys.
+test("every widget script is referenced exactly once", () =>
+{
+    const referenced = (documentText.match(/<script src="([^"]+)"><\/script>/g) ?? [])
+        .map((tag) => /<script src="([^"]+)"><\/script>/.exec(tag)[1].split("?")[0]);
+
+    const widgetDirectory = path.join(webRoot, "js", "widgets");
+    const onDisk = readdirSync(widgetDirectory)
+        .filter((file) => file.endsWith(".js"))
+        .map((file) => "js/widgets/" + file);
+
+    for (const file of onDisk)
+    {
+        const count = referenced.filter((source) => source === file).length;
+
+        assert.equal(count, 1, "the widget script is referenced exactly once: " + file);
+    }
+
+    // The shared presentation boundary is referenced once, before the widgets
+    // that present through it.
+    const boundary = referenced.filter((source) => source === "js/time-format.js").length;
+
+    assert.equal(boundary, 1, "the shared timestamp boundary is referenced exactly once");
+
+    assert.ok(referenced.indexOf("js/time-format.js") <
+        referenced.indexOf("js/widgets/content-subject.js"),
+        "the presentation boundary is loaded before the widgets that use it");
 });
 
 test("every canvas panel is covered by the layout data that positions it", () =>

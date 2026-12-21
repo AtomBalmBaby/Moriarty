@@ -253,11 +253,19 @@ button.issued
     margin-bottom: 2px;
 }
 
+/*
+ * The chart is an SVG element in the SVG namespace. It is sized from its own
+ * viewBox ratio so both charts stay equal-sized circles inside their columns.
+ */
+
 .context-donut svg
 {
+    display: block;
     width: 100%;
+    height: auto;
     max-width: 220px;
-    aspect-ratio: 1;
+    aspect-ratio: 1 / 1;
+    margin: 0 auto;
     overflow: visible;
 }
 
@@ -319,6 +327,52 @@ button.issued
 {
     pointer-events: none;
 }
+/*
+ * Context charts. Two equal-sized circular donuts side by side: the active and
+ * the candidate context. Each accounted category keeps one consistent colour and
+ * unused capacity is dark grey, so the same colour means the same category in
+ * both charts and in the legend.
+ */
+
+.context-legend
+{
+    margin-top: 8px;
+    font-size: 11px;
+    color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
+}
+
+.context-legend-item
+{
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 3px;
+    word-break: break-word;
+}
+
+.context-legend-swatch
+{
+    flex: 0 0 auto;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    border: 1px solid var(--panel-border);
+}
+
+/* Occupied tokens, the effective admission budget and the provider's physical
+   context capacity are stated separately so they are never conflated. */
+
+.context-quantities
+{
+    margin-top: 6px;
+    font-size: 11px;
+    color: var(--text-dim);
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    word-break: break-word;
+}
+
 
 @media (max-width: 520px)
 {
@@ -595,6 +649,33 @@ th
     margin-bottom: 6px;
     word-break: break-word;
 }
+/* The item's own originating creation timestamp, formatted in the operator's
+   browser-local timezone at the presentation boundary. Presented only when an
+   originating timestamp was actually captured; an absent one states nothing. */
+
+.content-subject-timestamp
+{
+    font-size: 11px;
+    color: var(--text-dim);
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    margin-bottom: 6px;
+    word-break: break-word;
+}
+
+/* The originating timestamps of the item's own constituents: reasoning, the
+   response, prefill, every tool call and its result, and the settlement. */
+
+.content-subject-timestamps
+{
+    font-size: 11px;
+    color: var(--text-dim);
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    margin-bottom: 6px;
+    word-break: break-word;
+}
+
 
 .content-subject-text
 {

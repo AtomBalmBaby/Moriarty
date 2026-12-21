@@ -106,6 +106,9 @@ void readNodeBoolean(const json::Node& node, bool& output)
 
 }
 
+// Process-wide discriminator for loop instance identity tags.
+std::atomic<std::uint64_t> AgentLoop::instanceCounter{ 0 };
+
 AgentLoop::AgentLoop(ThreadedRegistry& workers,
                      AgentLoopSettings settings,
                      std::string sessionId,
@@ -125,6 +128,17 @@ AgentLoop::AgentLoop(ThreadedRegistry& workers,
 {
     state = loop::WAIT;
     lastObserveAt_ = std::chrono::steady_clock::now();
+
+    // This instance's own identity tag: when it was created, plus a
+    // process-wide discriminator. Every operator record identity carries it,
+    // so a recreated loop never emits an identity the authoritative history
+    // already carries.
+    const std::uint64_t millis = static_cast<std::uint64_t>
+        (std::chrono::duration_cast<std::chrono::milliseconds>
+         (std::chrono::system_clock::now().time_since_epoch()).count());
+
+    instanceTag_ = "loop-" + std::to_string(millis) + "-"
+                 + std::to_string(instanceCounter.fetch_add(1) + 1);
 }
 
 AgentLoop::~AgentLoop() = default;
@@ -207,10 +221,16 @@ void AgentLoop::requestCancellation()
 
 bool AgentLoop::submitUserMessage(const std::string& content,
                                   const std::string& provider,
-                                  const std::string& model)
+                                  const std::string& model,
+                                  std::string& failureMessage)
 {
+    failureMessage.clear();
+
     if (content.empty())
+    {
+        failureMessage = "a non-empty user message is required";
         return false;
+    }
 
     std::string recordId;
 
@@ -222,26 +242,34 @@ bool AgentLoop::submitUserMessage(const std::string& content,
         if (!model.empty())
             selectedModel_ = model;
 
-        recordId = "operator-" + sessionId_ + "-" + std::to_string(++operatorSeq_);
+        // The identity carries this instance's own tag, so a recreated loop
+        // never re-emits an operator record identity the authoritative history
+        // already carries. Commit-once therefore never suppresses an accepted
+        // instruction as a duplicate of one an earlier instance committed.
+        recordId = "operator-" + sessionId_ + "-" + instanceTag_ + "-"
+                 + std::to_string(++operatorSeq_);
     }
 
     if (store_ == nullptr)
     {
-        requestInterruption("the session store is unavailable; the direction cannot be committed");
+        failureMessage = "the session store is unavailable; the direction cannot be committed";
+        requestInterruption(failureMessage);
         return false;
     }
 
     // The direction becomes a durable user message. The loop observes it in
     // the authoritative records and arranges its delivery through the one
-    // outgoing inference queue.
+    // outgoing inference queue. Its originating timestamp is the acceptance
+    // time, captured when the information is created.
     const auto submitted = store_->appendRecord(sessionId_, recordId, session::recordUserMessage,
                                                 "user", "", "", content, "{}",
                                                 "agent-operator-" + recordId);
 
     if (!submitted.submitted())
     {
-        requestInterruption("the operator direction could not be committed: " +
-                            submitted.failureMessage);
+        failureMessage = "the operator direction could not be committed: " +
+                         submitted.failureMessage;
+        requestInterruption(failureMessage);
         return false;
     }
 
@@ -254,6 +282,14 @@ bool AgentLoop::submitUserMessage(const std::string& content,
     }
 
     return true;
+}
+
+bool AgentLoop::submitUserMessage(const std::string& content,
+                                  const std::string& provider,
+                                  const std::string& model)
+{
+    std::string failureMessage;
+    return submitUserMessage(content, provider, model, failureMessage);
 }
 
 bool AgentLoop::sendPendingResult(const std::string& invocationId)

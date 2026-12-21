@@ -175,6 +175,12 @@ public:
                            const std::string& provider = std::string(),
                            const std::string& model = std::string());
 
+    // The same submission, reporting what actually happened. A direction that
+    // could not be committed is refused with its real reason; acceptance is
+    // never reported for a commitment that did not occur.
+    bool submitUserMessage(const std::string& content, const std::string& provider,
+                           const std::string& model, std::string& failureMessage);
+
     bool sendPendingResult(const std::string& invocationId);
     bool withholdPendingResult(const std::string& invocationId);
     bool deletePendingResult(const std::string& invocationId);
@@ -217,6 +223,9 @@ private:
     bool deliveryReady() const;
     std::shared_ptr<workers::BashSessionWorker> ensureBashWorker();
     void requestInterruption(const std::string& reason);
+    // The stable identity of one operator direction. It carries this instance's
+    // own tag, so an identity is never reused across loop recreations.
+    // It advances the operator sequence under the loop mutex.
 
     ThreadedRegistry& workers_;
     AgentLoopSettings settings_;
@@ -284,6 +293,17 @@ private:
     // Stable outgoing request identity sequence.
     std::uint64_t requestSeq_ = 0;
     std::uint64_t operatorSeq_ = 0;
+
+    // This instance's own identity tag, established when the loop was created.
+    // Every operator record identity carries it, so a recreated instance never
+    // reuses an operator record identity the authoritative history already
+    // carries, and commit-once never suppresses an accepted instruction as a
+    // duplicate of one an earlier instance committed.
+    std::string instanceTag_;
+
+    // Process-wide discriminator, so instance tags stay distinct for instances
+    // created within the same millisecond.
+    static std::atomic<std::uint64_t> instanceCounter;
 
     // The immutable context revision the last arranged request carried.
     std::int64_t lastDeliveredContextRevision_ = 0;

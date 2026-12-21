@@ -65,7 +65,7 @@ function committedPurpose(payload)
     }
     catch (parseError)
     {
-        // An unparsable payload states no purpose; nothing is invented from it.
+        // A payload that states no purpose states none; nothing is invented.
         return "";
     }
 }
@@ -97,6 +97,62 @@ function activityPhase(activity)
     return "assembling";
 }
 
+// The timestamp one evolving activity presents: when the request was submitted to
+// the provider, and when it was queued when it was never submitted. Absence stays
+// absence: an activity whose origin was never captured states nothing.
+function activityTimestamp(activity)
+{
+    return formatEpochMillis(activity.submittedAtMs) || formatEpochMillis(activity.queuedAtMs);
+}
+
+// The originating timestamps of one evolving activity's own constituents. Each
+// states when it actually originated: reasoning when its generation began, the
+// response when its generation began, prefill when it began, every tool call when
+// its generation began and when its result originated, and the settlement when it
+// occurred. Nothing is substituted and nothing earlier is invented.
+function activityTimestampFacts(activity, calls)
+{
+    const facts = [];
+
+    const reasoning = formatEpochMillis(activity.thinkingStartedAtMs);
+
+    if (reasoning !== "")
+        facts.push("reasoning began " + reasoning);
+
+    const response = formatEpochMillis(activity.contentStartedAtMs);
+
+    if (response !== "")
+        facts.push("response began " + response);
+
+    const prefillStart = formatEpochMillis(activity.prefillStartedAtMs);
+
+    if (prefillStart !== "")
+        facts.push("prefill began " + prefillStart);
+
+    for (const call of calls)
+    {
+        const started = formatEpochMillis(call.startedAtMs);
+        const name = typeof call.functionName === "string" && call.functionName !== ""
+            ? call.functionName
+            : "tool call";
+
+        if (started !== "")
+            facts.push(name + " began " + started);
+
+        const result = formatEpochMillis(call.resultAtMs);
+
+        if (result !== "")
+            facts.push(name + " result " + result);
+    }
+
+    const settled = formatEpochMillis(activity.settledAtMs);
+
+    if (settled !== "")
+        facts.push("settled " + settled);
+
+    return facts;
+}
+
 // A committed WAS record, presented exactly as committed.
 function subjectFromRecord(record)
 {
@@ -117,8 +173,13 @@ function subjectFromRecord(record)
     if (typeof record.parentId === "string" && record.parentId !== "")
         facts.push("parent " + record.parentId);
 
-    if (typeof record.recordedAt === "string" && record.recordedAt !== "")
-        facts.push(record.recordedAt);
+    // The record's own originating creation timestamp, formatted in the operator's
+    // browser-local timezone through the one presentation boundary. Where the
+    // origin was never captured the actual recorded timestamp is used; an earlier
+    // value is never invented and commitment time never stands in for origin. It
+    // is carried as its own subject member rather than among the other facts, so
+    // one widget presents it once for both provenances.
+    const timestamp = formatRecordTimestamp(record);
 
     // The committed purpose is canonical invocation metadata: read from the
     // record's own purpose member, never from the operation arguments, and never
@@ -145,7 +206,12 @@ function subjectFromRecord(record)
         // A committed record carries no evolving prefill progress.
         prefill: null,
         facts,
-        recordedAt: typeof record.recordedAt === "string" ? record.recordedAt : ""
+        recordedAt: typeof record.recordedAt === "string" ? record.recordedAt : "",
+        // The timestamp this record presents, and whether it is the record's own
+        // origin or its actual recorded time.
+        timestamp,
+        timestampSource: timestampIsOrigin(record) ? "origin" : "recorded",
+        timestampFacts: []
     };
 
     return subject;
@@ -252,7 +318,14 @@ function subjectFromActivity(activity, trackedCount)
         payload: JSON.stringify(evolving, null, 2),
         prefill,
         facts,
-        recordedAt: ""
+        recordedAt: "",
+        // The evolving item's own originating timestamps, formatted consistently
+        // with committed records through the same presentation boundary.
+        timestamp: activityTimestamp(activity),
+        timestampSource: typeof activity.submittedAtMs === "number" && activity.submittedAtMs > 0
+            ? "submitted"
+            : "queued",
+        timestampFacts: activityTimestampFacts(activity, calls)
     };
 
     return subject;

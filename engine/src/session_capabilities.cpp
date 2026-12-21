@@ -190,6 +190,14 @@ protocol::Value handoffValue(const session::HandoffRecord& handoff)
     return value;
 }
 
+// Report one originating timestamp. Absence stays absence: an item whose
+// origin was never captured reports no timestamp rather than a substituted one.
+void setOriginMillis(protocol::Value& value, const char* name, std::uint64_t millis)
+{
+    if (millis > 0)
+        value.setMember(name, protocol::Value::integer(static_cast<std::int64_t>(millis)));
+}
+
 protocol::Value accountingValue(const context::ContextAccounting& accounting)
 {
     protocol::Value value = protocol::Value::object();
@@ -206,6 +214,13 @@ protocol::Value accountingValue(const context::ContextAccounting& accounting)
     value.setMember("generationReserveTokens", protocol::Value::integer(accounting.generationReserveTokens));
     value.setMember("estimateMarginTokens", protocol::Value::integer(accounting.estimateMarginTokens));
     value.setMember("remainingCapacityTokens", protocol::Value::integer(accounting.remainingCapacityTokens));
+    value.setMember("remainingCapacityTokens", protocol::Value::integer(accounting.remainingCapacityTokens));
+    // The effective admission budget: the ceiling information may actually reach,
+    // which is distinct from the occupied tokens and from the provider's physical
+    // context capacity. All three are reported as their own quantities and are
+    // never conflated. Zero means nothing was established, which is reported.
+    value.setMember("effectiveAdmissionTokens", protocol::Value::integer(accounting.effectiveAdmissionTokens));
+    value.setMember("countingIsEstimate", protocol::Value::boolean(accounting.countingIsEstimate));
     value.setMember("countingIsEstimate", protocol::Value::boolean(accounting.countingIsEstimate));
 
     protocol::Value categories = protocol::Value::array(std::vector<protocol::Value>());
@@ -250,6 +265,11 @@ protocol::Value contextSummaryValue(const std::shared_ptr<context::InferenceCont
     value.setMember("itemCount", protocol::Value::integer(static_cast<std::int64_t>(context->items().size())));
     value.setMember("excludedCount", protocol::Value::integer(static_cast<std::int64_t>(context->excluded().size())));
     value.setMember("coveredSeq", protocol::Value::integer(context->coveredSeq()));
+    value.setMember("coveredSeq", protocol::Value::integer(context->coveredSeq()));
+    // The effective admission budget of this projection, distinct from its
+    // occupied tokens and from the physical context capacity.
+    value.setMember("effectiveAdmissionTokens",
+                   protocol::Value::integer(context->budget().effectiveInputCeiling()));
 
     // Truthful accounting from the context manager: total capacity, occupied
     // tokens, generation reserve, estimation margin, remaining capacity and
@@ -1402,10 +1422,19 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
                 providerMember->asString(provider);
             if (modelMember != nullptr)
                 modelMember->asString(model);
-            if (contentMember == nullptr || !contentMember->asString(content) ||
-                !loop->submitUserMessage(content, provider, model))
+            if (contentMember == nullptr || !contentMember->asString(content) || content.empty())
                 return refuse(error, protocol::ProtocolFailure::InvalidArgument,
                               "a non-empty user message is required", false, true);
+
+            // A direction that could not be committed is reported with its real
+            // reason. Acceptance is never reported for a commitment that did
+            // not occur, so an accepted instruction is committed exactly once.
+            std::string failureMessage;
+
+            if (!loop->submitUserMessage(content, provider, model, failureMessage))
+                return refuse(error, protocol::ProtocolFailure::Internal,
+                              "the operator direction could not be committed: " + failureMessage,
+                              false, true);
         }
         else if (suffix == "agent.pending.send")
         {
@@ -1512,6 +1541,18 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
                 entry.setMember("prefillTotal", protocol::Value::integer(tracked.prefillTotal));
                 entry.setMember("prefillTimeMs", protocol::Value::integer(tracked.prefillTimeMs));
 
+                // The originating timestamps of this request's own information:
+                // when it was queued and submitted, when its reasoning and its
+                // response began to be generated, when its prefill began and
+                // when it settled. Absence stays absence and is never replaced
+                // by queueing, commitment or session creation time.
+                setOriginMillis(entry, "queuedAtMs", tracked.queuedAtMs);
+                setOriginMillis(entry, "submittedAtMs", tracked.submittedAtMs);
+                setOriginMillis(entry, "thinkingStartedAtMs", tracked.thinkingStartedAtMs);
+                setOriginMillis(entry, "contentStartedAtMs", tracked.contentStartedAtMs);
+                setOriginMillis(entry, "prefillStartedAtMs", tracked.prefillStartedAtMs);
+                setOriginMillis(entry, "settledAtMs", tracked.settledAtMs);
+
                 protocol::Value toolCalls = protocol::Value::array(std::vector<protocol::Value>());
 
                 for (const session::NowToolCall& call : tracked.toolCalls)
@@ -1538,6 +1579,11 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
 
                     if (!call.resultContent.empty())
                         callEntry.setMember("resultContent", protocol::Value::text(call.resultContent));
+
+                    // When this call's generation began and when its result
+                    // originated. Absence stays absence; nothing is invented.
+                    setOriginMillis(callEntry, "startedAtMs", call.startedAtMs);
+                    setOriginMillis(callEntry, "resultAtMs", call.resultAtMs);
 
                     toolCalls.push(std::move(callEntry));
                 }

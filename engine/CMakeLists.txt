@@ -529,6 +529,7 @@ set(SESSION_CHECKS
     session-repetition-detection
     session-todos
     session-now-observability
+    session-now-origin-timestamps
     session-restart-recovery
     session-independent-progression
     session-graceful-shutdown
@@ -568,6 +569,8 @@ set(AGENT_LOOP_CHECKS
     agent-loop-existing-session-instruction
     agent-loop-recovery-cycle
     agent-loop-context-authority
+    agent-loop-capacity-communication
+    agent-loop-instruction-commit-once
 )
 
 foreach(check IN LISTS AGENT_LOOP_CHECKS)

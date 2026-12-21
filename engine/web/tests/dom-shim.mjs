@@ -186,7 +186,10 @@ export class Element
                 if (child instanceof Element && matches(child, selector))
                     found.push(child);
 
-                walk(child);
+                // Selector matching applies to elements only; a text node has no
+                // children to descend into.
+                if (child instanceof Element)
+                    walk(child);
             }
         };
 
@@ -230,6 +233,17 @@ export function createDom(storage = createStorage())
     const document =
     {
         createElement: (tagName) => new Element(tagName),
+        // The shim implements the same element surface the widgets use, including
+        // The shim implements the same element surface the widgets use, including
+        // namespaced creation: an element created outside the HTML namespace is
+        // recorded with its namespace, so a chart drawn outside the SVG namespace
+        // is detectable rather than silently invisible.
+        createElementNS: (namespace, tagName) =>
+        {
+            const element = new Element(tagName);
+            element.namespace = namespace;
+            return element;
+        },
         createTextNode: (text) => new TextNode(text),
         getElementById: (id) => byId.get(id) ?? null
     };

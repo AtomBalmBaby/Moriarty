@@ -1632,6 +1632,82 @@ void checkNowObservability()
     require(!retiredNow.has_value() || retiredNow->requests.empty(),
             "successful WAS commitment retires the resolved NOW request");
 }
+// Every NOW item states when it actually originated. These timestamps are captured
+// when each item originated and are never substituted by queueing, commitment or
+// session creation time; an item whose origin was never captured stays absent.
+void checkNowOriginTimestamps()
+{
+    std::cout << "session-now-origin-timestamps\n";
+
+    NowTracker tracker;
+
+    tracker.queueRequest("session-origin", "req-origin-1", "fixture", "fixture-model");
+
+    const std::uint64_t queuedAt = tracker.snapshot("session-origin")->requests.front().queuedAtMs;
+
+    require(queuedAt > 0, "a queued request states when it was queued");
+
+    // A later observation does not replace the captured queueing instant.
+    tracker.beginRequest("session-origin", "req-origin-1", "fixture", "fixture-model");
+
+    const std::optional<SessionNow> submitted = tracker.snapshot("session-origin");
+
+    require(submitted.has_value() && !submitted->requests.empty() &&
+            submitted->requests.front().submittedAtMs >= queuedAt &&
+            submitted->requests.front().queuedAtMs == queuedAt,
+            "submission states when it was submitted and does not overwrite the queueing instant");
+
+    tracker.observeThinking("session-origin", "req-origin-1", "Deliberating ");
+    tracker.observeContent("session-origin", "req-origin-1", "Working ");
+
+    inference::ProviderProgress progress;
+
+    progress.reported = true;
+    progress.total = 1000;
+    progress.cache = 400;
+    progress.processed = 700;
+    progress.timeMs = 250;
+
+    tracker.observePrefill("session-origin", "req-origin-1", progress);
+
+    tracker.toolStarted("session-origin", "req-origin-1", 0, "call-1", "filesystem_read");
+
+    const std::optional<SessionNow> evolving = tracker.snapshot("session-origin");
+
+    require(evolving.has_value() && !evolving->requests.empty(), "the evolving observation exists");
+
+    if (evolving.has_value() && !evolving->requests.empty())
+    {
+        const NowRequest& request = evolving->requests.front();
+
+        require(request.thinkingStartedAtMs > 0 && request.contentStartedAtMs > 0,
+                "reasoning and the response each state when their generation began");
+        require(request.prefillStartedAtMs > 0, "prefill states when it began");
+
+        require(!request.toolCalls.empty() && request.toolCalls.front().startedAtMs > 0,
+                "the tool call states when its generation began");
+        require(request.toolCalls.front().resultAtMs == 0,
+                "a call without a result states no result instant: absence stays absence");
+    }
+
+    tracker.toolResult("session-origin", "call-1", "succeeded", "the file was read");
+
+    const std::optional<SessionNow> resourced = tracker.snapshot("session-origin");
+
+    require(resourced.has_value() && !resourced->requests.empty() &&
+            !resourced->requests.empty() &&
+            resourced->requests.front().toolCalls.front().resultAtMs > 0,
+            "the tool result states when the result originated");
+
+    tracker.settleRequest("session-origin", "req-origin-1", true, "succeeded");
+
+    const std::optional<SessionNow> settled = tracker.snapshot("session-origin");
+
+    require(settled.has_value() && !settled->requests.empty() &&
+            settled->requests.front().settledAtMs > 0,
+            "the settlement states when the event occurred");
+}
+
 
 void checkRestartRecovery()
 {
@@ -2519,6 +2595,7 @@ int main(int argc, char** argv)
     else if (check == "session-repetition-detection") checkRepetitionDetection();
     else if (check == "session-todos") checkTodos();
     else if (check == "session-now-observability") checkNowObservability();
+    else if (check == "session-now-origin-timestamps") checkNowOriginTimestamps();
     else if (check == "session-restart-recovery") checkRestartRecovery();
     else if (check == "session-independent-progression") checkIndependentProgression();
     else if (check == "session-graceful-shutdown") checkGracefulShutdown();

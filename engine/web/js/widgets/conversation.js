@@ -263,9 +263,13 @@ function initConversation(app)
 
         const head = message.querySelector(".message-head");
         const label = KIND_LABELS[record.kind] !== undefined ? KIND_LABELS[record.kind] : record.kind;
+        // Each entry displays its own originating creation timestamp formatted in
+        // the operator's browser-local timezone; where the origin was never
+        // captured the actual recorded timestamp is used and nothing earlier is
+        // invented in its place.
         const headText = "WAS · " + label +
             (record.seq !== undefined && record.seq !== null ? " #" + record.seq : "") +
-            (record.recordedAt !== undefined && record.recordedAt !== "" ? " · " + record.recordedAt : "");
+            (formatRecordTimestamp(record) !== "" ? " · " + formatRecordTimestamp(record) : "");
         if (head.textContent !== headText)
             head.textContent = headText;
 

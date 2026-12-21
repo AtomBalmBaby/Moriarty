@@ -17,6 +17,8 @@ function createContentDefaultWidget()
     let container = null;
     let headElement = null;
     let identityElement = null;
+    let timestampElement = null;
+    let timestampsElement = null;
     let contentElement = null;
     let payloadElement = null;
     let mounted = false;
@@ -33,6 +35,19 @@ function createContentDefaultWidget()
         identityElement = document.createElement("div");
         identityElement.className = "content-subject-identity";
         target.appendChild(identityElement);
+
+        // The item's own originating creation timestamp, formatted in the
+        // operator's browser-local timezone through the one presentation
+        // boundary. Absence stays absence: nothing is presented when none was
+        // captured, and no earlier value is invented.
+        timestampElement = document.createElement("div");
+        timestampElement.className = "content-subject-timestamp";
+        target.appendChild(timestampElement);
+
+        // The originating timestamps of the item's own constituents.
+        timestampsElement = document.createElement("div");
+        timestampsElement.className = "content-subject-timestamps";
+        target.appendChild(timestampsElement);
 
         contentElement = document.createElement("div");
         contentElement.className = "content-subject-text";
@@ -64,6 +79,17 @@ function createContentDefaultWidget()
         identityElement.textContent = identity;
         identityElement.style.display = identity === "" ? "none" : "block";
 
+        // The item's own originating timestamp, stated once for both provenances.
+        const timestamp = typeof subject.timestamp === "string" ? subject.timestamp : "";
+
+        timestampElement.textContent = timestamp;
+        timestampElement.style.display = timestamp === "" ? "none" : "block";
+
+        const constituents = Array.isArray(subject.timestampFacts) ? subject.timestampFacts : [];
+
+        timestampsElement.textContent = constituents.join("  ·  ");
+        timestampsElement.style.display = constituents.length === 0 ? "none" : "block";
+
         contentElement.textContent = content;
         payloadElement.textContent = payload;
         payloadElement.style.display = payload === "" ? "none" : "block";
@@ -78,6 +104,8 @@ function createContentDefaultWidget()
 
         headElement = null;
         identityElement = null;
+        timestampElement = null;
+        timestampsElement = null;
         contentElement = null;
         payloadElement = null;
         container = null;

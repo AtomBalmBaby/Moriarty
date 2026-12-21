@@ -2374,6 +2374,8 @@ void NowTracker::queueRequest(const std::string& sessionId, const std::string& r
     request.errorMessage.clear();
     request.errorExecuted = false;
     request.updatedAtMs = nowMs();
+    request.updatedAtMs = nowMs();
+    request.queuedAtMs = request.queuedAtMs == 0 ? nowMs() : request.queuedAtMs;
 }
 
 void NowTracker::beginRequest(const std::string& sessionId, const std::string& requestId,
@@ -2393,6 +2395,9 @@ void NowTracker::beginRequest(const std::string& sessionId, const std::string& r
     request.errorMessage.clear();
     request.errorExecuted = false;
     request.updatedAtMs = nowMs();
+    request.updatedAtMs = nowMs();
+    if (request.submittedAtMs == 0)
+        request.submittedAtMs = nowMs();
 }
 void NowTracker::observeThinking(const std::string& sessionId, const std::string& requestId,
                                  const std::string& text)
@@ -2418,8 +2423,10 @@ void NowTracker::observeThinking(const std::string& sessionId, const std::string
     entry.origin.seq = ++request.originSeqCounter;
     request.timeline.push_back(std::move(entry));
     request.updatedAtMs = nowMs();
+    // The reasoning began to be generated when its first information was observed.
+    if (request.thinkingStartedAtMs == 0)
+        request.thinkingStartedAtMs = nowMs();
 }
-
 void NowTracker::observeContent(const std::string& sessionId, const std::string& requestId,
                                 const std::string& text)
 {
@@ -2444,8 +2451,10 @@ void NowTracker::observeContent(const std::string& sessionId, const std::string&
     entry.origin.seq = ++request.originSeqCounter;
     request.timeline.push_back(std::move(entry));
     request.updatedAtMs = nowMs();
+    // The response began to be generated when its first information was observed.
+    if (request.contentStartedAtMs == 0)
+        request.contentStartedAtMs = nowMs();
 }
-
 void NowTracker::observePrefill(const std::string& sessionId, const std::string& requestId,
                                 const inference::ProviderProgress& progress)
 {
@@ -2460,6 +2469,9 @@ void NowTracker::observePrefill(const std::string& sessionId, const std::string&
     request.prefillProcessed = progress.processed;
     request.prefillTimeMs = progress.timeMs;
     request.updatedAtMs = nowMs();
+    // Prefill began when this progress was first reported for this request.
+    if (request.prefillStartedAtMs == 0)
+        request.prefillStartedAtMs = nowMs();
 }
 
 void NowTracker::toolStarted(const std::string& sessionId, const std::string& requestId,
@@ -2486,17 +2498,18 @@ void NowTracker::toolStarted(const std::string& sessionId, const std::string& re
     timelineEntry.origin.atMs = nowMs();
     timelineEntry.origin.seq = ++request.originSeqCounter;
     request.timeline.push_back(std::move(timelineEntry));
-    request.updatedAtMs = nowMs();
+
+    // This call's generation began when it was first observed.
     NowToolCall call;
 
     call.index = index;
     call.callId = callId;
     call.functionName = functionName;
+    call.startedAtMs = nowMs();
 
     request.toolCalls.push_back(std::move(call));
     request.updatedAtMs = nowMs();
 }
-
 void NowTracker::toolArguments(const std::string& sessionId, const std::string& requestId,
                                std::int64_t index, const std::string& text)
 {
@@ -2564,6 +2577,7 @@ void NowTracker::toolResult(const std::string& sessionId, const std::string& cal
             {
                 call.resultStatus = status;
                 call.resultContent = content;
+                call.resultAtMs = nowMs();
                 NowTimelineEntry timelineEntry;
                 timelineEntry.id = call.callId + ":result";
                 timelineEntry.kind = recordToolResult;
@@ -2607,6 +2621,8 @@ void NowTracker::settleRequest(const std::string& sessionId, const std::string& 
             request.errorMessage = succeeded ? "" : errorMessage;
             request.errorExecuted = succeeded ? false : errorExecuted;
             request.updatedAtMs = nowMs();
+            request.updatedAtMs = nowMs();
+            request.settledAtMs = nowMs();
             return;
         }
 }

@@ -718,6 +718,11 @@ struct NowToolCall
     std::string problem;
     std::string resultStatus;
     std::string resultContent;
+
+    // When this call's generation began, and when its result originated.
+    // Timezone-independent epoch milliseconds; absence stays absence.
+    std::uint64_t startedAtMs = 0;
+    std::uint64_t resultAtMs = 0;
 };
 
 struct NowTimelineEntry
@@ -764,6 +769,19 @@ struct NowRequest
     bool errorExecuted = false;
 
     std::uint64_t updatedAtMs = 0;
+
+    // The originating timestamps of this request's own information: when it was
+    // queued, when it was submitted to the provider, when its reasoning and its
+    // response began to be generated, when its prefill began and when it settled.
+    // They are timezone-independent epoch milliseconds captured when each item
+    // originated; they are never substituted by queueing, commitment or session
+    // creation time. Absence stays absence and is never invented.
+    std::uint64_t queuedAtMs = 0;
+    std::uint64_t submittedAtMs = 0;
+    std::uint64_t thinkingStartedAtMs = 0;
+    std::uint64_t contentStartedAtMs = 0;
+    std::uint64_t prefillStartedAtMs = 0;
+    std::uint64_t settledAtMs = 0;
 };
 
 struct SessionNow

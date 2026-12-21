@@ -2544,6 +2544,187 @@ void checkContextAuthority()
     shutDown(fixture);
     cleanup(root);
 }
+// Physical model capacity is established and communicated as its own quantity,
+// distinct from the occupied tokens and from the effective admission budget.
+void checkCapacityCommunication()
+{
+    std::cout << "agent-loop-capacity-communication\n";
+
+    const std::string root = scratchRoot("capacity-communication");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    server.pushScript(finalTextScript("Capacity acknowledged."));
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "mission-11-6-capacity";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    const std::shared_ptr<ContextManager> manager = fixture.contextManager;
+
+    require(manager != nullptr, "the context manager is established with the fixture");
+
+    // A discovered model's reported context limit is established through the
+    // existing discovery mechanism, keyed by the model identity.
+    manager->establishModelCapacity("fixture-model", 32768);
+
+    const ContextBudget budget = manager->budgetFor(sessionId, "fixture-model");
+
+    require(budget.capacityTokens.has_value() && *budget.capacityTokens == 32768,
+            "the discovered model capacity is resolved for the session's model");
+
+    fixture.makeConnection(sessionId);
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
+
+    require(loop != nullptr, "the agent loop was admitted for independent execution");
+
+    require(loop->submitUserMessage("Check the capacity.", "fixture-intent", "fixture-model"),
+            "the operator direction was submitted with its model");
+
+    require(fixture.drive([&]
+    {
+        return loop->initialScanComplete() && server.connectionsHandled() >= 1;
+    }, 15000), "the first inference was arranged and served");
+
+    const ContextAccounting accounting = manager->accounting(sessionId, false);
+
+    require(accounting.capacityEstablished,
+            "the established physical capacity is reported as established");
+    require(accounting.capacityTokens == 32768,
+            "the physical context capacity is communicated as reported");
+    require(accounting.occupiedTokens > 0,
+            "the occupied tokens are accounted as their own quantity");
+    require(accounting.effectiveAdmissionTokens > 0 &&
+            accounting.effectiveAdmissionTokens <= accounting.capacityTokens,
+            "the effective admission budget is reported and never exceeds the capacity");
+    require(accounting.effectiveAdmissionTokens != accounting.occupiedTokens,
+            "the admission budget is not conflated with the occupied tokens");
+    require(accounting.capacityTokens != accounting.occupiedTokens,
+            "the physical capacity is not conflated with the occupied tokens");
+
+    // The established capacity survives into the projection's own budget, so the
+    // context is built against the provider's actual limit rather than against
+    // consumed tokens plus headroom.
+    const std::shared_ptr<InferenceContext> active = manager->activeContext(sessionId);
+
+    require(active != nullptr && active->budget().capacityTokens.has_value() &&
+            *active->budget().capacityTokens == 32768,
+            "the constructed context carries the established physical capacity");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
+
+// Every accepted user instruction must be committed exactly once and appear in
+// WAS. A recreated loop instance — an engine restart or a session recovery —
+// resets its runtime identity counters, so it must never re-emit an operator
+// record identity the authoritative history already carries: commit-once would
+// then suppress the instruction as a duplicate and it would never reach WAS,
+// leaving no sequence-number gap to reveal it.
+void checkInstructionCommitOnceAcrossRecreation()
+{
+    std::cout << "agent-loop-instruction-commit-once\n";
+
+    const std::string root = scratchRoot("instruction-commit-once");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "mission-11-6-instruction";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    std::shared_ptr<AgentLoop> first = fixture.makeLoop(sessionId);
+
+    require(first != nullptr, "the first agent loop was admitted");
+
+    require(fixture.drive([&]
+    {
+        return first->initialScanComplete();
+    }, 10000),
+            "the first loop completed its initial authoritative scan");
+
+    std::string failureMessage;
+
+    require(first->submitUserMessage("First instruction.", "fixture-intent", "fixture-model",
+                                     failureMessage),
+            "the first direction was accepted: " + failureMessage);
+
+    require(fixture.waitForRecordCount(sessionId, recordUserMessage, 1, 10000),
+            "the first direction was committed exactly once");
+
+    // Phase two: the loop instance is recreated over the same durable session.
+    // Its runtime identity counters are reset, exactly as an engine restart or a
+    // session recovery leaves them. The instruction submitted afterwards must
+    // still be committed, never suppressed as a duplicate of an identity the
+    // history already carries.
+    std::shared_ptr<AgentLoop> recreated = fixture.makeLoop(sessionId);
+
+    require(recreated != nullptr, "a recreated agent loop was admitted over the durable session");
+
+    require(fixture.drive([&]
+    {
+        return recreated->initialScanComplete();
+    }, 10000),
+            "the recreated loop completed its initial authoritative scan");
+
+    failureMessage.clear();
+
+    require(recreated->submitUserMessage("Second instruction after recreation.",
+                                         "fixture-intent", "fixture-model", failureMessage),
+            "the direction submitted after recreation was accepted: " + failureMessage);
+
+    require(fixture.waitForRecordCount(sessionId, recordUserMessage, 2, 10000),
+            "the direction submitted after recreation was committed, never dropped silently");
+
+    const std::vector<session::SessionRecord> instructions =
+        fixture.recordsOf(sessionId, recordUserMessage);
+
+    require(instructions.size() == 2,
+            "every accepted user instruction is committed exactly once and appears in WAS");
+
+    if (instructions.size() == 2)
+    {
+        require(instructions.front().id != instructions.back().id,
+                "the recreated loop never re-emits an operator record identity the history carries");
+
+        require(instructions.front().content == "First instruction." &&
+                instructions.back().content == "Second instruction after recreation.",
+                "both instructions are present in WAS with their own committed content");
+
+        // Context optimization, projection promotion and session recovery never
+        // remove historical user instructions.
+        require(instructions.front().originAtMs > 0 && instructions.back().originAtMs > 0,
+                "each instruction carries its own originating acceptance timestamp");
+    }
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
 
 
 int main(int argc, char** argv)
@@ -2580,6 +2761,10 @@ int main(int argc, char** argv)
         checkRecoveryCycle();
     else if (check == "agent-loop-context-authority")
         checkContextAuthority();
+    else if (check == "agent-loop-instruction-commit-once")
+        checkInstructionCommitOnceAcrossRecreation();
+    else if (check == "agent-loop-capacity-communication")
+        checkCapacityCommunication();
     else
     {
         std::cerr << "unknown check: " << check << '\n';

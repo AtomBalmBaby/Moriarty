@@ -1288,6 +1288,11 @@ ContextAccounting ContextManager::accounting(const std::string& sessionId, bool 
 
     accounting.generationReserveTokens = budget.generationReserveTokens;
     accounting.estimateMarginTokens = budget.estimateMarginTokens;
+    // The effective admission budget is the ceiling information may actually
+    // reach. It is reported as its own quantity, distinct from the occupied
+    // tokens and from the physical capacity; zero reports that nothing was
+    // established rather than implying an enforcement that cannot occur.
+    accounting.effectiveAdmissionTokens = budget.effectiveInputCeiling();
 
     if (capacity.has_value() && *capacity > 0)
     {
