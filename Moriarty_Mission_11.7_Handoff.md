@@ -2,7 +2,8 @@
 
 **Mission:** Engine configuration, permanent storage and project identity.
 **Branch:** `feature/native-engine` (base: the Mission 11.6 accepted checkpoint).
-**Status:** implemented and verified at the engine, protocol and browser level; committed.
+**Status:** implemented and verified at the engine, protocol and browser level; committed. A
+live-acceptance Bash working-directory defect was corrected and regression-covered (§3).
 Remaining work is operator-level live acceptance.
 
 This handoff lets a fresh chat resume Mission 11.7 without re-deriving the architecture. Read
@@ -43,13 +44,32 @@ conventions.
 ## 2. Verification results (actual)
 
 - Engine build exit 0 with `-Werror`.
-- Full native CTest: **253/253 passed, exit 0** (241 pre-existing entries unchanged, plus
-  eleven `engine_project_test` checks and `web-ws-projects-without-vscode`).
+- Full native CTest: **254/254 passed, exit 0** (241 pre-existing entries unchanged, plus
+  eleven `engine_project_test` checks, `web-ws-projects-without-vscode` and
+  `agent-loop-bash-project-workspace`).
 - Web tests (`npm run test:web`): **54/54 passed, exit 0**.
 - All Mission 11.7 tests use isolated temporary directories and databases; the operator's
   real configuration, projects and databases are never touched.
 
-## 3. Remaining work — operator acceptance
+## 3. Live-acceptance defect fix — Bash working directory
+
+Live acceptance uncovered a workspace-resolution defect: in a session associated with
+Moriarty Three, a filesystem read resolved correctly, but Bash `pwd` reported the Moriarty
+Two workspace. Investigation established the actual execution origin: the agent loop
+dispatches every `bash.` operation to the persistent `BashSessionWorker` (engine-native),
+which ran commands with `popen` in the engine's launch directory — Mission 11.7's workspace
+resolution had been wired only into the directly-invoked `NativeBashCapability`, not into
+the autonomous-inference path. No connected VS Code participant supplied the executed Bash
+capability.
+
+Correction: `BashSessionWorker` now carries the session's resolved project workspace;
+`AgentLoop::ensureBashWorker()` resolves it through the `WorkspaceResolver` and the worker's
+child `chdir`s to it before exec (async-signal-safe). The engine's process-wide working
+directory is never changed. Regression: `agent-loop-bash-project-workspace` — real AgentLoop,
+two project-associated sessions, engine launched from an unrelated working directory.
+Verified: build exit 0, agent-loop suite 20/20, full CTest 254/254, web 54/54.
+
+## 4. Remaining work — operator acceptance
 
 Live acceptance with a real provider: launch `engine/build/moriarty-engine` (no arguments),
 open the browser at the engine's endpoint with no VS Code instance, register a project by its
@@ -58,17 +78,18 @@ a temporary file in the project workspace and reads it back, verify the filesyst
 the committed session records, restart the engine and verify the project registration and the
 session association are restored. Exact instructions are in §6 of the mission record.
 
-## 4. Out of scope (preserved as future work)
+## 5. Out of scope (preserved as future work)
 
 Full managed Bash parity, the native evidence subsystem, native source-editing tools,
 hierarchical tool-call conversion, project-aware remote capability routing (Mission 11.8),
 additional specialized FlexTool widgets, and unrelated legacy TypeScript repairs.
 
-## 5. How to resume in a fresh chat
+## 6. How to resume in a fresh chat
 
-1. Confirm the branch: `git status` on `feature/native-engine`; the Mission 11.7 commit is the head.
+1. Confirm the branch: `git status` on `feature/native-engine`; the Mission 11.7 defect-fix
+   commit is the head.
 2. Rebuild and run the suite: `cmake -S engine -B engine/build && cmake --build engine/build -j4`
-   then `ctest --test-dir engine/build` (expect 253/253), and `npm run test:web` (expect 54/54).
+   then `ctest --test-dir engine/build` (expect 254/254), and `npm run test:web` (expect 54/54).
 3. Read the mission record and the coding conventions.
 4. The remaining work is operator-level acceptance — not further implementation. Do not begin
    Mission 11.8 without authorization.

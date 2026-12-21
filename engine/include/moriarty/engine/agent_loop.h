@@ -50,6 +50,7 @@
 
 #include "moriarty/engine/inference_provider.h"
 #include "moriarty/engine/outgoing_inference.h"
+#include "moriarty/engine/project_registry.h"
 #include "moriarty/engine/protocol_capabilities.h"
 #include "moriarty/engine/session.h"
 #include "moriarty/engine/session_context.h"
@@ -149,7 +150,8 @@ public:
               protocol::CapabilityRegistry* registry,
               queue::OutgoingInferenceQueue* outgoing,
               session::NowTracker* nowTracker = nullptr,
-              context::ContextManager* contextManager = nullptr);
+              context::ContextManager* contextManager = nullptr,
+              projects::WorkspaceResolver* workspaceResolver = nullptr);
 
     ~AgentLoop() override;
 
@@ -255,6 +257,12 @@ private:
     // and its immutable revision from it; it never assembles an inference
     // context itself and keeps no alternative message-log authority.
     context::ContextManager* contextManager_;
+
+    // The workspace resolution the persistent Bash session uses to establish a
+    // command's working directory through the session's project association
+    // (Mission 11.7 defect correction). Null leaves commands running in the
+    // engine's working directory as before.
+    projects::WorkspaceResolver* workspaceResolver_;
     std::unordered_set<std::string> processedRecordIds_;
     std::string lastUserContent_;
 

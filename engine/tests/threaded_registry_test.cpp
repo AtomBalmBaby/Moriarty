@@ -349,7 +349,7 @@ void checkPersistentWorkerIdentity()
     ThreadedRegistry registry;
 
     auto bash = std::make_shared<BashSessionWorker>("bash-registry-test", nullptr,
-                                                   std::chrono::milliseconds(10));
+                                                    std::string(), std::chrono::milliseconds(10));
 
     const InstanceId identity = bash->id();
 

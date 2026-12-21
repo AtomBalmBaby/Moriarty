@@ -576,6 +576,7 @@ set(AGENT_LOOP_CHECKS
     agent-loop-instruction-commit-once
     agent-loop-settled-results-are-history
     agent-loop-bash-run
+    agent-loop-bash-project-workspace
 )
 
 foreach(check IN LISTS AGENT_LOOP_CHECKS)

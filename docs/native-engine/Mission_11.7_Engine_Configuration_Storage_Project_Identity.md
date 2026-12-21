@@ -3,8 +3,9 @@
 **Mission:** the permanent configuration, storage and project identity infrastructure for a
 native engine that operates independently of VS Code.
 **Branch:** `feature/native-engine` (base: the Mission 11.6 accepted checkpoint).
-**Status:** implemented, regression-covered, built and committed. Remaining work is operator
-acceptance.
+**Status:** implemented, regression-covered, built and committed. A live-acceptance Bash
+working-directory defect was investigated, corrected and regression-covered (§7). Remaining
+work is operator acceptance.
 
 This record lets a fresh chat resume the mission without re-deriving the architecture. Read
 `docs/native-engine/Native_Coding_Conventions.md` for the governing conventions.
@@ -281,12 +282,66 @@ engine/build/moriarty-engine --engine-port=0 --engine-storage-root=<isolated-dir
 # or overwritten; the existing databases are opened as they are.
 ```
 
-## 7. How to resume in a fresh chat
+## 7. Live acceptance defect fix — Bash working directory
 
-1. Confirm the branch: `git status` on `feature/native-engine`; the Mission 11.7 commit is the
-   head.
+Live acceptance uncovered a workspace resolution defect: in a session explicitly associated
+with Moriarty Three, a native filesystem read of package.json correctly resolved to the
+Moriarty Three workspace, but Bash `pwd` reported the Moriarty Two workspace, and subsequent
+Git commands consequently inspected the wrong project.
+
+### Investigation — the actual execution path and origin
+
+The agent loop does not dispatch Bash through the capability registry.
+`AgentLoop::dispatchNext()` special-cases every operation whose address begins with `bash.`
+and submits it to the persistent `BashSessionWorker` (tool_workers.cpp), which ran each
+command with `popen` inheriting the engine process's working directory. Mission 11.7's
+workspace resolution had been wired only into `NativeBashCapability` — the separately
+registered `BashExecutionWorker`, exercised by direct capability invocation — and not into
+the path autonomous inference actually exercises.
+
+The actual execution origin of the observed Bash commands was therefore the engine-native
+`BashSessionWorker`'s child shell, running in the directory the engine was launched from — in
+the live run, the Moriarty Two tree. No connected VS Code participant supplied the executed
+Bash capability: the `bash.` dispatch short-circuits to the engine-native worker before the
+registry, so Bash execution is engine-native regardless of any participant. The filesystem
+read was served by the native filesystem capability through the tool worker, confirmed by its
+correct resolution to Moriarty Three; whether a VS Code participant was merely connected is
+not determinable from the engine side, but it did not supply the executed capabilities.
+
+### Correction
+
+`BashSessionWorker` now carries the session's resolved project workspace as its command's
+working directory. `AgentLoop::ensureBashWorker()` resolves the session's workspace through
+the `WorkspaceResolver` — passed from the native session capability — and hands it to the
+worker; the worker's execution forks a child that `chdir`s to the workspace before its exec
+(async-signal-safe), reads bounded output and reports the exit status truthfully. An empty
+working directory — an unassociated session, or no established resolution — runs the command
+in the engine's working directory exactly as before. The engine's process-wide working
+directory is never changed. The full managed Bash rewrite and Mission 11.8's project-aware
+remote capability routing remain untouched.
+
+### Regression coverage
+
+`agent-loop-bash-project-workspace` (engine/tests/agent_loop_test.cpp) runs the real
+`AgentLoop` with two distinct project-associated sessions over one fixture engine, with the
+engine launched from an unrelated working directory. Each session's scripted `bash_run` `pwd`
+command executes in its own project's canonical workspace, the committed result carries that
+workspace, there is no cross-project working-directory contamination, and the engine's
+process-wide working directory never changes.
+
+### Verification (actual)
+
+- Engine build exit 0 (`-Werror`).
+- Agent-loop suite: 20/20 passed, exit 0, including the new regression check.
+- Full native CTest: 254/254 passed, exit 0.
+- Web tests (`npm run test:web`): 54/54 passed, exit 0.
+
+## 8. How to resume in a fresh chat
+
+1. Confirm the branch: `git status` on `feature/native-engine`; the Mission 11.7 defect-fix
+   commit is the head.
 2. Rebuild and run the suite: `cmake -S engine -B engine/build && cmake --build engine/build -j4`
-   then `ctest --test-dir engine/build` (expect 253/253), and `npm run test:web` (expect 54/54).
+   then `ctest --test-dir engine/build` (expect 254/254), and `npm run test:web` (expect 54/54).
 3. Read `docs/native-engine/Native_Coding_Conventions.md` and this record.
 4. The remaining work is operator-level acceptance (§6) — not further implementation. Do not
    begin Mission 11.8 without authorization.
@@ -299,6 +354,10 @@ engine/build/moriarty-engine --engine-port=0 --engine-storage-root=<isolated-dir
 - `engine/src/production_startup.cpp` — the production wiring of every subsystem.
 - `engine/src/session_capabilities.cpp` — session association, validation and workspace reporting.
 - `engine/src/native_capabilities.cpp` — workspace-relative filesystem resolution and bash working directory.
+- `engine/src/tool_workers.cpp` / `engine/include/moriarty/engine/tool_workers.h` — the
+  persistent Bash session worker carrying the session's resolved project working directory.
+- `engine/src/agent_loop.cpp` — resolves the session workspace for the Bash session.
+- `engine/tests/agent_loop_test.cpp` — `agent-loop-bash-project-workspace`.
 - `engine/tests/project_test.cpp` — the eleven project checks.
 - `engine/tests/web_test.cpp` — `web-ws-projects-without-vscode`.
 - `engine/web/js/widgets/projects.js`, `sessions.js`, `diagnostics.js` — the operator interface.

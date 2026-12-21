@@ -47,6 +47,7 @@
 #include "moriarty/engine/outgoing_inference.h"
 #include "moriarty/engine/protocol.h"
 #include "moriarty/engine/protocol_capabilities.h"
+#include "moriarty/engine/project_registry.h"
 #include "moriarty/engine/provider_configuration.h"
 #include "moriarty/engine/provider_connection.h"
 #include "moriarty/engine/session.h"
@@ -409,6 +410,11 @@ struct AgentFixture
     std::shared_ptr<ContextManager> contextManager;
     std::unique_ptr<NativeFilesystemCapability> filesystem;
     std::unique_ptr<NativeBashCapability> bashCapability;
+    // The project registry and the workspace resolution (Mission 11.7 defect
+    // correction): the loop's persistent Bash session establishes a command's
+    // working directory through the session's project association.
+    projects::ProjectRegistry projectRegistry;
+        projects::WorkspaceResolver workspaceResolver{&projectRegistry};
     std::string scopeName = "agent-loop-test";
     std::string scratch;
     // Distinct observation identities so helper observations never consume
@@ -591,7 +597,8 @@ struct AgentFixture
         settings.observationTimeout = std::chrono::milliseconds(15000);
 
         auto loop = std::make_shared<AgentLoop>(workers, settings, sessionId, store, &capabilities,
-                                               queueFor(sessionId), &nowTracker, contextManager.get());
+                                               queueFor(sessionId), &nowTracker, contextManager.get(),
+                                               &workspaceResolver);
 
         workers.registerThread("agent-loop-" + sessionId, loop);
 
@@ -632,6 +639,31 @@ struct AgentFixture
             std::this_thread::yield();
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
+
+        return record.status == OperationStatus::Succeeded;
+    }
+
+    // A session explicitly associated with a registered project identity, and
+    // its association recorded with the workspace resolution (Mission 11.7,
+    // §4 and §5).
+    bool createProjectSession(const std::string& sessionId, const std::string& projectScope)
+    {
+        const std::string owner = "test-create-" + std::to_string(++observationCounter_);
+        auto submitted = store->createSession(sessionId, projectScope, sessionId, std::string(), "{}", owner);
+
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(10000);
+        CompletedOperation record;
+
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            if (scope->takeCompletedFor(owner, record) && record.id == submitted.handle)
+                break;
+
+            std::this_thread::yield();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
+        workspaceResolver.rememberSessionProject(sessionId, projectScope);
 
         return record.status == OperationStatus::Succeeded;
     }
@@ -2913,6 +2945,191 @@ void checkBashRunEndToEnd()
     cleanup(root);
 }
 
+// Mission 11.7 defect correction: the agent loop's persistent Bash session
+// executes each command in its session's resolved project workspace, not in the
+// engine's working directory. The engine is launched from an unrelated working
+// directory; two distinct project-associated sessions each run pwd through the
+// real AgentLoop, and each reports its own project's canonical workspace. There
+// is no cross-project contamination and the engine's process-wide working
+// directory never changes.
+void checkBashProjectWorkspace()
+{
+    std::cout << "agent-loop-bash-project-workspace\n";
+
+    // The engine is launched from an unrelated working directory: the test
+    // process's working directory is set to an isolated directory unrelated to
+    // both projects, exactly as an engine launched elsewhere exercises.
+    const std::string unrelatedRoot = scratchRoot("bash-unrelated-launch");
+    cleanup(unrelatedRoot);
+    std::filesystem::create_directories(unrelatedRoot);
+
+    char savedDirectory[4096];
+
+    require(::getcwd(savedDirectory, sizeof(savedDirectory)) != nullptr,
+            "the working directory was readable before the launch simulation");
+
+    require(::chdir(unrelatedRoot.c_str()) == 0,
+            "the engine's working directory was set to an unrelated directory");
+
+    const std::string root = scratchRoot("bash-project-workspace");
+    cleanup(root);
+
+    // Two distinct project workspaces.
+    const std::string projectAlpha = root + "/project-alpha";
+    const std::string projectBeta = root + "/project-beta";
+
+    std::filesystem::create_directories(projectAlpha);
+    std::filesystem::create_directories(projectBeta);
+
+    std::error_code canonicalError;
+
+    const std::string canonicalAlpha =
+        std::filesystem::weakly_canonical(std::filesystem::path(projectAlpha), canonicalError).string();
+
+    const std::string canonicalBeta =
+        std::filesystem::weakly_canonical(std::filesystem::path(projectBeta), canonicalError).string();
+
+    const std::string canonicalUnrelated =
+        std::filesystem::weakly_canonical(std::filesystem::path(unrelatedRoot), canonicalError).string();
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    // Scripted per session in arrival order: alpha's pwd, alpha's final text,
+    // beta's pwd, beta's final text. Alpha is driven to waiting before beta's
+    // loop is created, so the arrival order stays deterministic.
+    // The tool-call arguments are embedded raw inside the scripted JSON string,
+    // so they carry their own escaping -- exactly as the existing end-to-end
+    // bash check constructs them.
+    const std::string pwdArguments = std::string("{\\\"command\\\":\\\"pwd\\\"}");
+
+    server.pushScript(toolCallScript("call-alpha", "bash_run", pwdArguments));
+    server.pushScript(finalTextScript("Alpha workspace acknowledged."));
+    server.pushScript(toolCallScript("call-beta", "bash_run", pwdArguments));
+    server.pushScript(finalTextScript("Beta workspace acknowledged."));
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    // Two registered projects and their session associations.
+    projects::ProjectInfo alpha;
+    projects::ProjectInfo beta;
+    std::string admitMessage;
+
+    alpha.id = projects::projectIdForWorkspace(canonicalAlpha);
+    alpha.name = "project-alpha";
+    alpha.workspaceRoot = canonicalAlpha;
+    projects::projectLocalPaths(canonicalAlpha, alpha.configPath, alpha.databasePath);
+    alpha.createdAt = projects::currentTimestamp();
+
+    beta.id = projects::projectIdForWorkspace(canonicalBeta);
+    beta.name = "project-beta";
+    beta.workspaceRoot = canonicalBeta;
+    projects::projectLocalPaths(canonicalBeta, beta.configPath, beta.databasePath);
+    beta.createdAt = alpha.createdAt;
+
+    require(fixture.projectRegistry.admit(alpha, admitMessage),
+            "the alpha project registered: " + admitMessage);
+    require(fixture.projectRegistry.admit(beta, admitMessage),
+            "the beta project registered: " + admitMessage);
+    require(alpha.id != beta.id, "the two projects are distinct entities");
+
+    const std::string sessionAlpha = "mission-11-7-bash-alpha";
+    const std::string sessionBeta = "mission-11-7-bash-beta";
+
+    require(fixture.createProjectSession(sessionAlpha, alpha.id),
+            "the alpha session was created and associated");
+    require(fixture.createProjectSession(sessionBeta, beta.id),
+            "the beta session was created and associated");
+
+    fixture.makeConnection(sessionAlpha);
+
+    std::shared_ptr<AgentLoop> alphaLoop = fixture.makeLoop(sessionAlpha);
+
+    require(fixture.drive([&]
+    {
+        return alphaLoop->initialScanComplete();
+    }, 10000), "the alpha loop completed its initial authoritative scan");
+
+    require(alphaLoop->submitUserMessage("Run pwd and report the directory.",
+                                         "fixture-intent", "fixture-model"),
+            "the alpha direction was submitted");
+
+    require(fixture.drive([&]
+    {
+        return fixture.countRecords(sessionAlpha, recordToolResult) >= 1;
+    }, 30000), "the alpha bash command's result was committed");
+
+    const std::vector<session::SessionRecord> alphaResults =
+        fixture.recordsOf(sessionAlpha, recordToolResult);
+
+    require(alphaResults.size() == 1, "the alpha bash result was committed exactly once");
+
+    if (alphaResults.size() == 1)
+        require(alphaResults.front().content.find(canonicalAlpha) != std::string::npos,
+                "the alpha command executed in the alpha project's workspace");
+
+    // Drive alpha to waiting so the scripted arrival order stays deterministic.
+    require(fixture.drive([&]
+    {
+        return server.connectionsHandled() >= 2 &&
+               fixture.deliveredCount(sessionAlpha) >= 2 &&
+               static_cast<StateValue>(alphaLoop->currentState()) == loop::WAIT;
+    }, 60000), "the alpha result was delivered and the loop returned to waiting");
+
+    fixture.makeConnection(sessionBeta);
+
+    std::shared_ptr<AgentLoop> betaLoop = fixture.makeLoop(sessionBeta);
+
+    require(fixture.drive([&]
+    {
+        return betaLoop->initialScanComplete();
+    }, 10000), "the beta loop completed its initial authoritative scan");
+
+    require(betaLoop->submitUserMessage("Run pwd and report the directory.",
+                                        "fixture-intent", "fixture-model"),
+            "the beta direction was submitted");
+
+    require(fixture.drive([&]
+    {
+        return fixture.countRecords(sessionBeta, recordToolResult) >= 1;
+    }, 30000), "the beta bash command's result was committed");
+
+    const std::vector<session::SessionRecord> betaResults =
+        fixture.recordsOf(sessionBeta, recordToolResult);
+
+    require(betaResults.size() == 1, "the beta bash result was committed exactly once");
+
+    if (betaResults.size() == 1)
+    {
+        require(betaResults.front().content.find(canonicalBeta) != std::string::npos,
+                "the beta command executed in the beta project's workspace");
+        require(betaResults.front().content.find(canonicalAlpha) == std::string::npos,
+                "no cross-project working-directory contamination");
+    }
+
+    // The engine's process-wide working directory was never changed: it remains
+    // the unrelated launch directory throughout both sessions.
+    char currentDirectory[4096];
+
+    require(::getcwd(currentDirectory, sizeof(currentDirectory)) != nullptr,
+            "the working directory remained readable");
+    require(std::string(currentDirectory) == canonicalUnrelated,
+            "the engine's process-wide working directory was never changed");
+
+    ::chdir(savedDirectory);
+
+    shutDown(fixture);
+    cleanup(root);
+    cleanup(unrelatedRoot);
+}
+
 int main(int argc, char** argv)
 {
     const std::string check = argc > 1 ? argv[1] : std::string();
@@ -2955,6 +3172,8 @@ int main(int argc, char** argv)
         checkCapacityCommunication();
     else if (check == "agent-loop-bash-run")
         checkBashRunEndToEnd();
+    else if (check == "agent-loop-bash-project-workspace")
+        checkBashProjectWorkspace();
     else
     {
         std::cerr << "unknown check: " << check << '\n';

@@ -11,7 +11,11 @@
 
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <thread>
+
+#include <unistd.h>
+#include <sys/wait.h>
 
 namespace moriarty::engine::workers
 {
@@ -392,9 +396,11 @@ void ToolWorker::publishStep()
 
 BashSessionWorker::BashSessionWorker(std::string sessionId,
                                      std::shared_ptr<session::SessionStore> store,
+                                     std::string workingDirectory,
                                      std::chrono::milliseconds pollInterval)
     : sessionId_(std::move(sessionId)),
       store_(std::move(store)),
+      workingDirectory_(std::move(workingDirectory)),
       pollInterval_(pollInterval)
 {
     state = bash::WAIT;
@@ -509,6 +515,31 @@ void BashSessionWorker::execute()
         {
             // The command runs in this worker's own execution thread. Its
             // output and exit status are reported truthfully.
+
+            // A resolved project workspace is the command's working directory
+            // (Mission 11.7 defect correction): the child chdirs before its
+            // exec — async-signal-safe — so the engine's process-wide working
+            // directory is never changed and another project's directory is
+            // never inherited. An empty working directory runs the command in
+            // the engine's working directory as before.
+            if (!workingDirectory_.empty())
+            {
+                std::error_code directoryError;
+
+                if (!std::filesystem::is_directory(workingDirectory_, directoryError) || directoryError)
+                {
+                    currentStatus_ = "failed";
+                    currentContent_ = "the project workspace does not name an existing directory: "
+                                      + workingDirectory_;
+                    state = bash::PUBLISH_RESULT;
+                    break;
+                }
+
+                runInWorkingDirectory();
+                state = bash::PUBLISH_RESULT;
+                break;
+            }
+
             std::FILE* pipe = ::popen(currentWork_.command.c_str(), "r");
 
             commandsExecuted_.fetch_add(1, std::memory_order_relaxed);
@@ -601,6 +632,70 @@ void BashSessionWorker::execute()
 
         break;
     }
+}
+
+void BashSessionWorker::runInWorkingDirectory()
+{
+    int descriptors[2];
+
+    if (::pipe(descriptors) != 0)
+    {
+        currentStatus_ = "failed";
+        currentContent_ = "the command output pipe could not be created";
+        return;
+    }
+
+    const pid_t child = ::fork();
+
+    if (child < 0)
+    {
+        ::close(descriptors[0]);
+        ::close(descriptors[1]);
+        currentStatus_ = "failed";
+        currentContent_ = "the command could not be started";
+        return;
+    }
+
+    if (child == 0)
+    {
+        // The child performs only async-signal-safe work until its exec.
+        ::dup2(descriptors[1], STDOUT_FILENO);
+        ::dup2(descriptors[1], STDERR_FILENO);
+        ::close(descriptors[0]);
+        ::close(descriptors[1]);
+
+        // chdir is async-signal-safe. The command's working directory is the
+        // child's own; the engine's process-wide working directory is never
+        // changed. A directory the operating system refuses ends the child
+        // with its own status rather than an invented result.
+        if (::chdir(workingDirectory_.c_str()) != 0)
+            ::_exit(126);
+
+        ::execlp("/bin/sh", "sh", "-c", currentWork_.command.c_str());
+        ::_exit(127);
+    }
+
+    ::close(descriptors[1]);
+
+    std::string output;
+    char buffer[4096];
+    std::size_t received = 0;
+
+    while ((received = ::read(descriptors[0], buffer, sizeof(buffer))) > 0)
+        output.append(buffer, received);
+
+    ::close(descriptors[0]);
+
+    int status = 0;
+    ::waitpid(child, &status, 0);
+
+    commandsExecuted_.fetch_add(1, std::memory_order_relaxed);
+
+    const bool exitedNormally = WIFEXITED(status);
+    const int exitStatus = exitedNormally ? WEXITSTATUS(status) : -1;
+
+    currentStatus_ = exitedNormally && exitStatus == 0 ? "succeeded" : "failed";
+    currentContent_ = output;
 }
 
 }

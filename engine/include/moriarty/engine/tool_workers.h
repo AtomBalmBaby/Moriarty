@@ -216,6 +216,7 @@ class BashSessionWorker final : public StateMachine
 public:
     BashSessionWorker(std::string sessionId,
                       std::shared_ptr<session::SessionStore> store,
+                      std::string workingDirectory,
                       std::chrono::milliseconds pollInterval = std::chrono::milliseconds(50));
 
     ~BashSessionWorker() override;
@@ -244,7 +245,14 @@ protected:
 private:
     std::string sessionId_;
     std::shared_ptr<session::SessionStore> store_;
+    std::string workingDirectory_;
     std::chrono::milliseconds pollInterval_;
+
+    // Runs the delivered command in the session's resolved project workspace
+    // when one resolved; an empty working directory runs the command in the
+    // engine's working directory as before. The engine's process-wide working
+    // directory is never changed.
+    void runInWorkingDirectory();
 
     std::atomic<bool> shutdownRequested_{ false };
     std::atomic<std::size_t> commandsExecuted_{ 0 };

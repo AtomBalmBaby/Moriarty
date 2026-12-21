@@ -1059,7 +1059,7 @@ std::shared_ptr<agent::AgentLoop> NativeSessionCapability::ensureAgentLoop(const
     agent::AgentLoopSettings settings;
     std::shared_ptr<agent::AgentLoop> loop = std::make_shared<agent::AgentLoop>(
         *workers_, settings, sessionId, store, capabilityRegistry_, queue.get(), nowTracker_,
-        contextManager_);
+        contextManager_, workspaceResolver_);
 
     workers_->registerThread("agent-loop-" + sessionId, loop);
 

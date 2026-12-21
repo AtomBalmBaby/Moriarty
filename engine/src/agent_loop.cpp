@@ -116,7 +116,8 @@ AgentLoop::AgentLoop(ThreadedRegistry& workers,
                      protocol::CapabilityRegistry* registry,
                      queue::OutgoingInferenceQueue* outgoing,
                      session::NowTracker* nowTracker,
-                     context::ContextManager* contextManager)
+                      context::ContextManager* contextManager,
+                      projects::WorkspaceResolver* workspaceResolver)
     : workers_(workers),
       settings_(std::move(settings)),
       sessionId_(std::move(sessionId)),
@@ -124,7 +125,8 @@ AgentLoop::AgentLoop(ThreadedRegistry& workers,
       registry_(registry),
       outgoing_(outgoing),
       nowTracker_(nowTracker),
-      contextManager_(contextManager)
+      contextManager_(contextManager),
+      workspaceResolver_(workspaceResolver)
 {
     state = loop::WAIT;
     lastObserveAt_ = std::chrono::steady_clock::now();
@@ -687,7 +689,21 @@ std::shared_ptr<workers::BashSessionWorker> AgentLoop::ensureBashWorker()
             return existing;
     }
 
-    auto worker = std::make_shared<workers::BashSessionWorker>(sessionId_, store_);
+    // The command's working directory: the session's resolved project workspace
+    // (Mission 11.7 defect correction). An unresolved association leaves the
+    // command running in the engine's working directory as before; the
+    // resolution is bounded in-memory observation and never blocks.
+    std::string workingDirectory;
+
+    if (workspaceResolver_ != nullptr)
+    {
+        const projects::WorkspaceResolution resolution = workspaceResolver_->resolve(sessionId_);
+
+        if (resolution.resolved)
+            workingDirectory = resolution.workspaceRoot;
+    }
+
+    auto worker = std::make_shared<workers::BashSessionWorker>(sessionId_, store_, workingDirectory);
     bashWorkers_[key] = worker;
 
     workers_.registerThread("bash-session-" + sessionId_, worker);
