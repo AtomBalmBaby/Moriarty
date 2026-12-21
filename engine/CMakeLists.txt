@@ -494,7 +494,10 @@ set(INFERENCE_CHECKS
     inference-no-global-state
     inference-frame-reader-retention
     inference-final-sse-record-and-drainage
-    inference-session-integration)
+    inference-session-integration
+    inference-common-tool-parameters
+    inference-purpose-metadata
+    inference-invocation-purpose-setting)
 
 foreach(check IN LISTS INFERENCE_CHECKS)
     add_test(NAME ${check} COMMAND engine_inference_test ${check})
@@ -529,7 +532,8 @@ set(SESSION_CHECKS
     session-independent-progression
     session-graceful-shutdown
     session-capability-invoke
-    session-historical-chronology)
+    session-historical-chronology
+    session-purpose-persistence)
 
 foreach(check IN LISTS SESSION_CHECKS)
     add_test(NAME ${check} COMMAND engine_session_test ${check})

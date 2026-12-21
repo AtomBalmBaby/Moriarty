@@ -280,7 +280,22 @@ void ProviderConnection::resolve()
     {
         std::string message;
 
-        adapter_.encodeCatalog(capabilityRegistry_->catalog(), sessionConfig_.tools, message);
+        // The universal common parameters this configuration offers. Absence is
+        // not an error: the setting takes its documented default, and a value of
+        // another kind is reported rather than coerced.
+        inference::ModelToolSettings toolSettings;
+        std::string settingsMessage;
+
+        const auto engineConfiguration = configurationStore_ != nullptr
+            ? configurationStore_->tryAcquireEngine()
+            : nullptr;
+
+        if (engineConfiguration != nullptr)
+            inference::ModelToolSettings::loadFromConfiguration(*engineConfiguration,
+                                              toolSettings, settingsMessage);
+
+        adapter_.encodeCatalog(capabilityRegistry_->catalog(), sessionConfig_.tools, message,
+                              toolSettings.offeredParameters());
 
         if (!message.empty())
         {
@@ -299,7 +314,14 @@ void ProviderConnection::submit()
 {
     std::string message;
 
-    session_ = provider_->startSession(sessionConfig_, activeRequest_.messages, message);
+    // The connection serves the request's own messages. The common tool
+    // parameters instruction leads them when this encoding offered the
+    // universal parameters; a disabled configuration states nothing.
+    std::vector<inference::CanonicalMessage> messages = activeRequest_.messages;
+
+    adapter_.applyCommonParameterInstruction(messages);
+
+    session_ = provider_->startSession(sessionConfig_, messages, message);
 
     if (session_ == nullptr)
     {
@@ -605,6 +627,7 @@ void ProviderConnection::settle()
             commit.operation = call.operation;
             commit.operationResolved = call.operationResolved;
             commit.receiver = call.receiver;
+            commit.purpose = call.purpose;
             commit.arguments = call.arguments.serialize();
             commit.argumentsParsed = call.argumentsParsed;
         commit.availableArguments = call.rawArguments;

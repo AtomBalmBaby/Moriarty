@@ -1472,6 +1472,11 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
                     callEntry.setMember("index", protocol::Value::integer(call.index));
                     callEntry.setMember("callId", protocol::Value::text(call.callId));
                     callEntry.setMember("functionName", protocol::Value::text(call.functionName));
+                    // The intended operation the model stated for this call,
+                    // reported when it was actually supplied. Absence stays
+                    // absence; it is never fabricated.
+                    if (!call.purpose.empty())
+                        callEntry.setMember("purpose", protocol::Value::text(call.purpose));
                     callEntry.setMember("arguments", protocol::Value::text(call.arguments));
                     callEntry.setMember("argumentsParsed", protocol::Value::boolean(call.argumentsParsed));
                     callEntry.setMember("complete", protocol::Value::boolean(call.complete));

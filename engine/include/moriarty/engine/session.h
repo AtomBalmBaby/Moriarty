@@ -230,6 +230,12 @@ struct ToolCallCommit
     std::int64_t index = 0;
     std::string callId;
     std::string functionName;
+    // The model's own statement of the intended operation, committed alongside
+    // the invocation when it supplied one. Empty when none was supplied: a
+    // missing purpose is never fabricated, and history keeps whatever was
+    // committed regardless of the current configuration setting.
+    std::string purpose;
+
     std::string operation;
     bool operationResolved = false;
     std::string receiver;
@@ -702,6 +708,10 @@ struct NowToolCall
     std::int64_t index = 0;
     std::string callId;
     std::string functionName;
+    // The intended operation the model stated while this call was streamed.
+    // Absence stays absence; it is never fabricated.
+    std::string purpose;
+
     std::string arguments;
     bool argumentsParsed = false;
     bool complete = false;

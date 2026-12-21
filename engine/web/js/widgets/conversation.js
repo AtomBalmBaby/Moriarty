@@ -91,9 +91,31 @@ function initConversation(app)
             try
             {
                 const payload = JSON.parse(record.payload);
+
+                // The committed purpose is canonical invocation metadata: it is read
+                // from the record's own purpose member, never from the operation
+                // arguments, and no replacement description is generated for a record
+                // that states none.
+                const purpose = typeof payload.purpose === "string" ? payload.purpose : "";
+
+                const name = typeof record.content === "string" && record.content !== ""
+                    ? record.content
+                    : (typeof payload.functionName === "string" ? payload.functionName : "");
+
+                if (name !== "" && text === "")
+                    text = name;
+
+                // The purpose is presented alongside the operation name; a record
+                // that states no purpose presents the name alone.
+                if (purpose !== "")
+                    text = text !== "" ? text + " — " + purpose : purpose;
+
+                // The existing argument display is retained unchanged until a
+                // dedicated content widget exists for this operation.
                 const argumentsText = payload.arguments && typeof payload.arguments === "object"
                     ? JSON.stringify(payload.arguments)
                     : "";
+
                 if (argumentsText !== "")
                     text += (text !== "" ? "\n" : "") + "arguments " + argumentsText;
                 else if (typeof payload.arguments === "string" && payload.arguments !== "")

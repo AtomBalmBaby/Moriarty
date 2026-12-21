@@ -32,6 +32,7 @@
 
 #include "moriarty/engine/change_notification.h"
 #include "moriarty/engine/database.h"
+#include "moriarty/engine/json.h"
 #include "moriarty/engine/protocol_capabilities.h"
 #include "moriarty/engine/session.h"
 #include "moriarty/engine/session_capabilities.h"
@@ -2207,6 +2208,185 @@ void checkHistoricalChronology()
     cleanup(root);
 }
 
+// The stated purpose is available in NOW and committed alongside its invocation
+// in WAS. An invocation that stated none commits none, so a missing purpose is
+// never fabricated, and what was committed stays history regardless of the
+// current configuration setting.
+void checkPurposePersistence()
+{
+    std::cout << "session-purpose-persistence\n";
+
+    const std::string root = scratchRoot("purpose");
+
+    SessionFixture fixture;
+
+    require(makeFixture(root, nullptr, fixture), "the session fixture was established");
+
+    SessionStore& store = *fixture.store;
+
+    auto created = store.createSession("session-purpose", "default", "Purpose", "", "{}",
+                                       "test-p1");
+
+    require(runStoreOperation(store, created), "the session was created");
+
+    // NOW carries the stated purpose while the invocation is being assembled.
+    NowTracker tracker;
+
+    tracker.beginRequest("session-purpose", "req-purpose-1", "fixture", "fixture-model");
+
+    inference::CanonicalToolCall stated;
+
+    stated.index = 0;
+    stated.callId = "call-1";
+    stated.functionName = "demo_echo";
+    stated.operation = "demo.echo";
+    stated.operationResolved = true;
+    stated.argumentsParsed = true;
+    stated.complete = true;
+    stated.purpose = "Read the configuration file";
+
+    tracker.toolSettled("session-purpose", "req-purpose-1", stated);
+
+    const std::optional<SessionNow> evolving = tracker.snapshot("session-purpose");
+
+    require(evolving.has_value() && !evolving->requests.empty()
+                && !evolving->requests.front().toolCalls.empty()
+                && evolving->requests.front().toolCalls.front().purpose == "Read the configuration file",
+            "NOW carries the stated purpose for its tool call");
+
+    InferenceCompletion completion;
+
+    completion.requestId = "req-purpose-1";
+    completion.prompt = "Read the configuration";
+    completion.provider = "fixture";
+    completion.model = "fixture-model";
+    completion.succeeded = true;
+    completion.text = "The configuration was read";
+    completion.finishReason = "stop";
+
+    protocol::Value statedArguments = protocol::Value::object();
+    statedArguments.setMember("text", protocol::Value::text("config"));
+
+    protocol::Value otherArguments = protocol::Value::object();
+    otherArguments.setMember("path", protocol::Value::text("other"));
+
+    ToolCallCommit committed;
+
+    committed.index = 0;
+    committed.callId = "call-1";
+    committed.functionName = "demo_echo";
+    committed.operation = "demo.echo";
+    committed.operationResolved = true;
+    committed.arguments = statedArguments.serialize();
+    committed.argumentsParsed = true;
+    committed.complete = true;
+    committed.purpose = "Read the configuration file";
+
+    ToolCallCommit unstated;
+
+    unstated.index = 1;
+    unstated.callId = "call-2";
+    unstated.functionName = "demo_stat";
+    unstated.operation = "demo.stat";
+    unstated.operationResolved = true;
+    unstated.arguments = otherArguments.serialize();
+    unstated.argumentsParsed = true;
+    unstated.complete = true;
+
+    completion.toolCalls.push_back(committed);
+    completion.toolCalls.push_back(unstated);
+
+    auto submission = store.commitInferenceCompletion("session-purpose", completion, "test-p2");
+
+    require(runStoreOperation(store, submission), "the resolved outcome was committed");
+
+    auto history = store.fetchHistory("session-purpose", 0, "", 0, "test-p3");
+
+    require(runStoreOperation(store, history), "the history was retrieved");
+
+    bool purposeCommitted = false;
+    bool purposeFabricated = false;
+
+    if (history.outcome != nullptr)
+        for (const SessionRecord& record : history.outcome->records)
+        {
+            if (record.kind != recordToolInvocation)
+                continue;
+
+            json::Document document;
+            std::string parseMessage;
+
+            if (!json::Document::parse(record.payload, document, parseMessage) || !document.valid())
+                continue;
+
+            const json::Node* indexNode = document.root().member("index");
+            std::int64_t index = 0;
+
+            if (indexNode != nullptr)
+                indexNode->asInteger(index, parseMessage);
+
+            const json::Node* purpose = document.root().member("purpose");
+            std::string text;
+
+            if (index == 0)
+                purposeCommitted = purpose != nullptr && purpose->isString()
+                    && purpose->asString(text, parseMessage)
+                    && text == "Read the configuration file";
+            else
+                purposeFabricated = purpose != nullptr;
+        }
+
+    require(purposeCommitted, "the stated purpose is committed alongside its invocation");
+    require(!purposeFabricated, "an invocation that stated no purpose commits none");
+
+    // Context management carries exactly what the record committed.
+    auto source = store.fetchContextSource("session-purpose", 0, "test-p4");
+
+    require(runStoreOperation(store, source), "the authoritative source was retrieved");
+
+    ContextBuildResult built = ContextBuilder::build(
+        "session-purpose",
+        source.outcome != nullptr ? source.outcome->records : std::vector<SessionRecord>(),
+        source.outcome != nullptr ? source.outcome->todos : std::vector<TodoRecord>(),
+        source.outcome != nullptr ? source.outcome->handoffs : std::vector<HandoffRecord>(),
+        ContextSelectionPolicy(), ContextBudget(), false, "");
+
+    require(built.succeeded, "the context was constructed");
+
+    bool statedAvailable = false;
+
+    if (built.succeeded)
+        for (const ContextItem& item : built.context.items())
+        {
+            if (item.kind != recordToolInvocation)
+                continue;
+
+            json::Document document;
+            std::string parseMessage;
+
+            if (!json::Document::parse(item.payload, document, parseMessage) || !document.valid())
+                continue;
+
+            const json::Node* purpose = document.root().member("purpose");
+            std::string committedPurpose;
+
+            if (purpose != nullptr && purpose->isString())
+                purpose->asString(committedPurpose, parseMessage);
+
+            // Context management carries exactly what its record committed:
+            // nothing is invented and nothing is dropped.
+            require(item.purpose == committedPurpose,
+                    "context management carries the purpose its record committed");
+
+            if (committedPurpose == "Read the configuration file")
+                statedAvailable = item.purpose == committedPurpose;
+        }
+
+    require(statedAvailable, "the stated purpose is available to context management");
+
+    fixture.scope->shutdown();
+    cleanup(root);
+}
 }
 
 int main(int argc, char** argv)
@@ -2242,6 +2422,7 @@ int main(int argc, char** argv)
     else if (check == "session-graceful-shutdown") checkGracefulShutdown();
     else if (check == "session-capability-invoke") checkCapabilityInvoke();
     else if (check == "session-historical-chronology") checkHistoricalChronology();
+    else if (check == "session-purpose-persistence") checkPurposePersistence();
     else
     {
         std::cout << "unknown check: " << check << '\n';

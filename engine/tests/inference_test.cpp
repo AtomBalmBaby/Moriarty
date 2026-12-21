@@ -2284,6 +2284,352 @@ void checkSessionIntegration()
 
 }
 
+// The catalog fixture for the universal common parameters: one ordinary
+// operation and one receiver-dependent resource operation, so the augmentation
+// is exercised over both presentation forms.
+std::vector<CapabilityDeclaration> purposeCatalog()
+{
+    std::vector<CapabilityDeclaration> catalog;
+
+    CapabilityDeclaration declaration;
+    declaration.namespaceName = "demo";
+
+    OperationDeclaration echo;
+    echo.name = "echo";
+    echo.description = "Echo text.";
+
+    ParameterDeclaration text;
+    text.name = "text";
+    text.type = "string";
+    text.required = true;
+
+    echo.parameters.push_back(text);
+    declaration.operations.push_back(echo);
+
+    ResourceDeclaration resource;
+    resource.name = "session";
+    resource.description = "A session resource.";
+    resource.selectorParameter = "sessionId";
+
+    OperationDeclaration read;
+    read.name = "read";
+    read.description = "Read a session.";
+    read.receiverDependent = true;
+
+    resource.operations.push_back(read);
+    declaration.resources.push_back(resource);
+
+    catalog.push_back(declaration);
+
+    // A capability declared by the remotely bridged host: the augmentation is
+    // implementation-language independent, so a bridged operation is offered the
+    // same universal parameters as a native one.
+    CapabilityDeclaration bridged;
+    bridged.namespaceName = "bridge";
+    bridged.description = "A remotely bridged capability.";
+    bridged.origin = "typescript-extension-host";
+
+    OperationDeclaration invoke;
+    invoke.name = "invoke";
+    invoke.description = "Invoke a bridged operation.";
+
+    ParameterDeclaration expression;
+    expression.name = "expression";
+    expression.type = "string";
+    expression.required = true;
+
+    invoke.parameters.push_back(expression);
+    bridged.operations.push_back(invoke);
+
+    catalog.push_back(bridged);
+
+    return catalog;
+}
+
+// The model-facing encoding of the universal common parameters: every applicable
+// schema carries the purpose property, it is never a required property, and the
+// common instruction is declared exactly once.
+void checkCommonToolParameters()
+{
+    std::cout << "inference-common-tool-parameters\n";
+
+    const std::vector<CapabilityDeclaration> catalog = purposeCatalog();
+    const std::vector<CommonParameterDeclaration> offered = universalCommonParameters();
+
+    ModelToolAdapter adapter;
+    std::vector<Value> tools;
+    std::string message;
+
+    const std::size_t encoded = adapter.encodeCatalog(catalog, tools, message, offered);
+
+    require(message.empty(), "the catalog encoded without a reported problem");
+    require(encoded == 3 && tools.size() == 3,
+            "the native operation, the resource operation and the bridged operation were encoded");
+
+    const std::string instruction =
+        "purpose: Provide for all tool calls. Describe the intended operation in 8 words or less.";
+
+    for (std::size_t position = 0; position < tools.size(); ++position)
+    {
+        const Value* function = tools[position].member("function");
+
+        require(function != nullptr && function->isObject(),
+                "the encoded tool carries its function descriptor");
+
+        if (function == nullptr || !function->isObject())
+            continue;
+
+        const Value* parameters = function->member("parameters");
+
+        require(parameters != nullptr && parameters->isObject(),
+                "the operation carries its parameter schema");
+
+        if (parameters == nullptr || !parameters->isObject())
+            continue;
+
+        const Value* properties = parameters->member("properties");
+        const Value* purpose = properties != nullptr ? properties->member("purpose") : nullptr;
+
+        require(purpose != nullptr && purpose->isObject(),
+                "every applicable model-facing schema carries the universal purpose parameter");
+
+        if (purpose != nullptr && purpose->isObject())
+        {
+            const Value* declaredType = purpose->member("type");
+            std::string type;
+
+            require(declaredType != nullptr && declaredType->asString(type) && type == "string",
+                    "the universal purpose parameter is declared as a string");
+        }
+
+        // Purpose is required by instruction, never by validation.
+        const Value* required = parameters->member("required");
+        bool purposeRequired = false;
+
+        if (required != nullptr && required->isArray())
+            for (std::size_t index = 0; index < required->size(); ++index)
+            {
+                const Value* entry = required->element(index);
+                std::string name;
+
+                if (entry != nullptr && entry->asString(name) && name == "purpose")
+                    purposeRequired = true;
+            }
+
+        require(!purposeRequired, "the universal purpose parameter is never a required property");
+
+        // The instruction is never duplicated into an individual declaration.
+        const Value* description = function->member("description");
+        std::string described;
+
+        require(description == nullptr || !description->asString(described)
+                    || described.find("Provide for all tool calls") == std::string::npos,
+                "no individual tool declaration repeats the common instruction");
+    }
+
+    // One declaration site: the instruction is stated exactly once.
+    const std::string section = adapter.commonParameterSection();
+
+    std::size_t declarations = 0;
+    std::size_t found = section.find(instruction);
+
+    while (found != std::string::npos)
+    {
+        ++declarations;
+        found = section.find(instruction, found + instruction.size());
+    }
+
+    require(declarations == 1, "the common instruction is declared exactly once");
+
+    // Disabled configuration: neither the parameter nor the instruction is
+    // offered to the model.
+    ModelToolAdapter disabled;
+    std::vector<Value> plainTools;
+    std::string plainMessage;
+
+    disabled.encodeCatalog(catalog, plainTools, plainMessage, std::vector<CommonParameterDeclaration>());
+
+    require(plainMessage.empty() && plainTools.size() == 3,
+            "the catalog still encodes when nothing is offered");
+
+    bool purposeOffered = false;
+
+    for (const Value& tool : plainTools)
+    {
+        const Value* function = tool.member("function");
+        const Value* parameters = function != nullptr ? function->member("parameters") : nullptr;
+        const Value* properties = parameters != nullptr ? parameters->member("properties") : nullptr;
+
+        if (properties != nullptr && properties->member("purpose") != nullptr)
+            purposeOffered = true;
+    }
+
+    require(!purposeOffered, "a disabled configuration omits the purpose parameter");
+    require(disabled.commonParameterSection().empty(),
+            "a disabled configuration states no common instruction to the model");
+}
+
+// Purpose is descriptive metadata: it never gates execution and is never
+// forwarded as an operation-specific argument.
+void checkPurposeMetadata()
+{
+    std::cout << "inference-purpose-metadata\n";
+
+    const std::vector<CapabilityDeclaration> catalog = purposeCatalog();
+
+    ModelToolAdapter adapter;
+    std::vector<Value> tools;
+    std::string message;
+
+    adapter.encodeCatalog(catalog, tools, message, universalCommonParameters());
+
+    require(message.empty(), "the catalog encoded without a reported problem");
+
+    // The argument set is assembled through the engine value representation,
+    // exactly as the provider's stream produces it.
+    Value statedArguments = Value::object();
+    statedArguments.setMember("purpose", Value::text("Read the configuration file"));
+    statedArguments.setMember("text", Value::text("config.json"));
+
+    const CanonicalToolCall stated =
+        adapter.translateCall(0, "call_1", "demo_echo", statedArguments.serialize());
+
+    require(stated.complete && stated.operationResolved && stated.operation == "demo.echo"
+                && stated.argumentsParsed && stated.problem.empty(),
+            "a call carrying a purpose remains a complete coherent invocation");
+    require(stated.purpose == "Read the configuration file",
+            "the stated purpose is carried as canonical invocation metadata");
+    require(stated.arguments.member("purpose") == nullptr,
+            "the purpose is not forwarded as an operation-specific argument");
+
+    std::string text;
+
+    require(stated.arguments.member("text") != nullptr
+                && stated.arguments.member("text")->asString(text) && text == "config.json",
+            "the operation's own arguments are carried unchanged");
+
+    // A missing purpose is reported as absence and is never fabricated.
+    Value plainArguments = Value::object();
+    plainArguments.setMember("text", Value::text("config.json"));
+
+    const CanonicalToolCall absent =
+        adapter.translateCall(1, "call_2", "demo_echo", plainArguments.serialize());
+
+    require(absent.complete && absent.purpose.empty(),
+            "a call without a purpose stays complete with no purpose stated");
+
+    // Empty, excessive and malformed purpose metadata never prevent execution.
+    Value emptyPurpose = Value::object();
+    emptyPurpose.setMember("purpose", Value::text(""));
+    emptyPurpose.setMember("text", Value::text("config.json"));
+
+    const CanonicalToolCall empty =
+        adapter.translateCall(2, "call_3", "demo_echo", emptyPurpose.serialize());
+
+    require(empty.complete && empty.problem.empty(),
+            "an empty purpose does not make the invocation incomplete");
+
+    Value excessivePurpose = Value::object();
+    excessivePurpose.setMember("purpose", Value::text(
+        "Read the configuration file at the workspace root and report every setting it carries in full detail"));
+    excessivePurpose.setMember("text", Value::text("config.json"));
+
+    const CanonicalToolCall excessive =
+        adapter.translateCall(3, "call_4", "demo_echo", excessivePurpose.serialize());
+
+    require(excessive.complete && excessive.problem.empty(),
+            "the eight-word limit is not enforced and does not make the invocation incomplete");
+
+    Value malformedPurpose = Value::object();
+    malformedPurpose.setMember("purpose", Value::integer(42));
+    malformedPurpose.setMember("text", Value::text("config.json"));
+
+    const CanonicalToolCall malformed =
+        adapter.translateCall(4, "call_5", "demo_echo", malformedPurpose.serialize());
+
+    require(malformed.complete && malformed.problem.empty() && malformed.purpose.empty()
+                && malformed.arguments.member("purpose") == nullptr,
+            "malformed purpose metadata is reported as absence and never blocks the operation");
+
+    // A fragment that never completed reports its incompleteness; no purpose is
+    // invented from argument text that never parsed.
+    const CanonicalToolCall fragment =
+        adapter.translateCall(5, "call_6", "demo_echo", "{\"purpose\":\"Reading");
+
+    require(!fragment.complete && fragment.purpose.empty(),
+            "an incomplete call reports its incompleteness and states no purpose");
+
+    // The common instruction leads the request exactly once.
+    std::vector<CanonicalMessage> messages;
+    messages.push_back(CanonicalMessage{ MessageRole::User, "Do the work", "", "", "" });
+
+    adapter.applyCommonParameterInstruction(messages);
+
+    require(messages.size() == 2 && messages.front().role == MessageRole::System
+                && messages.front().content == adapter.commonParameterSection(),
+            "the common instruction leads the request exactly once");
+
+    ModelToolAdapter disabled;
+    std::vector<Value> plainTools;
+    std::string plainMessage;
+
+    disabled.encodeCatalog(catalog, plainTools, plainMessage);
+
+    std::vector<CanonicalMessage> plainMessages;
+    plainMessages.push_back(CanonicalMessage{ MessageRole::User, "Do the work", "", "", "" });
+
+    disabled.applyCommonParameterInstruction(plainMessages);
+
+    require(plainMessages.size() == 1,
+            "a disabled configuration adds no instruction to the request");
+}
+
+// The engine setting: enabled by default, read through the existing engine
+// configuration infrastructure, and a value of another kind is reported.
+void checkInvocationPurposeSetting()
+{
+    std::cout << "inference-invocation-purpose-setting\n";
+
+    ModelToolSettings settings;
+
+    require(settings.invocationPurpose,
+            "the setting is enabled by default");
+    require(settings.offeredParameters().size() == 1
+                && settings.offeredParameters().front().name == "purpose",
+            "the enabled setting offers the universal purpose parameter");
+
+    std::string message;
+    LoadDiagnostic diagnostic;
+
+    // An absent configuration states the documented default, never an error.
+    Configuration absent;
+
+    require(ModelToolSettings::loadFromConfiguration(absent, settings, message) && message.empty(),
+            "an absent configuration states the documented default");
+    require(settings.invocationPurpose && settings.offeredParameters().size() == 1,
+            "the default-enabled setting still offers the parameter");
+
+    Configuration disabled;
+
+    require(loadText("{\"tools\":{\"invocationPurpose\":false}}", "fixture", disabled, diagnostic)
+                && diagnostic.succeeded(),
+            "the configuration text loaded");
+
+    require(ModelToolSettings::loadFromConfiguration(disabled, settings, message) && message.empty(),
+            "the configured value was read");
+    require(!settings.invocationPurpose && settings.offeredParameters().empty(),
+            "a disabled configuration offers no universal parameter");
+
+    Configuration wrongKind;
+
+    require(loadText("{\"tools\":{\"invocationPurpose\":\"yes\"}}", "fixture", wrongKind, diagnostic)
+                && diagnostic.succeeded(),
+            "the configuration text loaded");
+
+    require(!ModelToolSettings::loadFromConfiguration(wrongKind, settings, message) && !message.empty(),
+            "a value of the wrong kind is reported rather than coerced");
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2)
@@ -2330,6 +2676,12 @@ int main(int argc, char** argv)
         checkSessionIntegration();
     else if (check == "inference-final-sse-record-and-drainage")
         checkFinalSseRecordAndDrainage();
+    else if (check == "inference-common-tool-parameters")
+        checkCommonToolParameters();
+    else if (check == "inference-purpose-metadata")
+        checkPurposeMetadata();
+    else if (check == "inference-invocation-purpose-setting")
+        checkInvocationPurposeSetting();
     else
     {
         std::cerr << "unknown check: " << check << '\n';

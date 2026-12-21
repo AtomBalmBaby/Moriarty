@@ -432,9 +432,25 @@ void InferenceRequestExecution::resolve()
     {
         const std::vector<protocol::CapabilityDeclaration> catalog = capabilityRegistry_->catalog();
 
+        // The universal common parameters this configuration offers. Absence is
+        // not an error: the setting takes its documented default, and a value of
+        // another kind is reported rather than coerced.
+
+        inference::ModelToolSettings toolSettings;
+        std::string settingsMessage;
+
+        const auto engineConfiguration = configurationStore_ != nullptr
+            ? configurationStore_->tryAcquireEngine()
+            : nullptr;
+
+        if (engineConfiguration != nullptr)
+            inference::ModelToolSettings::loadFromConfiguration(*engineConfiguration,
+                                              toolSettings, settingsMessage);
+
         std::string message;
 
-        adapter_.encodeCatalog(catalog, sessionConfig_.tools, message);
+        adapter_.encodeCatalog(catalog, sessionConfig_.tools, message,
+                              toolSettings.offeredParameters());
 
         if (!message.empty())
         {
@@ -455,6 +471,10 @@ void InferenceRequestExecution::submit()
             messages.push_back(inference::CanonicalMessage{ inference::MessageRole::System, systemPrompt_, "", "", "" });
         messages.push_back(inference::CanonicalMessage{ inference::MessageRole::User, prompt_, "", "", "" });
     }
+
+    // The common tool parameters instruction leads the request when this
+    // encoding offered the universal parameters. A disabled configuration states
+    // nothing to the model.
 
     std::string message;
 
@@ -961,6 +981,7 @@ void InferenceRequestExecution::settle(const protocol::ProtocolError& error)
             commit.operation = call.operation;
             commit.operationResolved = call.operationResolved;
             commit.receiver = call.receiver;
+            commit.purpose = call.purpose;
             commit.arguments = call.arguments.serialize();
             commit.argumentsParsed = call.argumentsParsed;
             commit.complete = call.complete;

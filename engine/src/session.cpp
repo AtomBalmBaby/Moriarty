@@ -745,6 +745,12 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
                     // invocation.
                     ",\"complete\":" + (call.complete ? "true" : "false") +
                     ",\"problem\":\"" + escapeJsonString(call.problem) + "\"");
+                // The intended operation the model stated is committed as
+                // information it actually supplied. Absence stays absence and is
+                // never fabricated, so history keeps it whatever the current
+                // configuration setting says.
+                if (!call.purpose.empty())
+                    payload += ",\"purpose\":\"" + escapeJsonString(call.purpose) + "\"";
 
                 // An argument set that never parsed into a coherent object keeps
                 // its available text exactly as it was accumulated, so the
@@ -2519,6 +2525,7 @@ void NowTracker::toolSettled(const std::string& sessionId, const std::string& re
         {
             tracked.callId = call.callId;
             tracked.functionName = call.functionName;
+            tracked.purpose = call.purpose;
             tracked.arguments = call.arguments.serialize();
             tracked.argumentsParsed = call.argumentsParsed;
             tracked.complete = call.complete;
@@ -2531,6 +2538,7 @@ void NowTracker::toolSettled(const std::string& sessionId, const std::string& re
     tracked.index = call.index;
     tracked.callId = call.callId;
     tracked.functionName = call.functionName;
+    tracked.purpose = call.purpose;
     tracked.arguments = call.arguments.serialize();
     tracked.argumentsParsed = call.argumentsParsed;
     tracked.complete = call.complete;

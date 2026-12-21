@@ -113,6 +113,12 @@ struct CanonicalToolCall
     // The receiver discriminator when the operation is receiver-dependent.
     std::string receiver;
 
+    // The model's own statement of the intended operation, extracted from the
+    // call when it supplied one. Empty when the model supplied none: absence is
+    // reported as absence, never fabricated. Descriptive metadata only, never an
+    // execution prerequisite, and never carried as an operation argument.
+    std::string purpose;
+
     // Canonical parsed arguments.
     protocol::Value arguments;
 
