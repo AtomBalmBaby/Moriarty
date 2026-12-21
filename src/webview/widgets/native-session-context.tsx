@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import {
   type NativeSessionContextView,
@@ -8,6 +8,103 @@ import { acquireVsCodeApiOnce } from "../vscode-api"
 
 export interface NativeSessionContextWidgetProps {
   instanceId: string
+}
+
+
+const formatTokens = (value: number): string => value.toLocaleString("en-US")
+
+interface ContextCapacity {
+  consumed: number
+  total: number
+  estimated: boolean
+  itemCount: number
+}
+
+const contextCapacity = (summary: NativeSessionContextView["active"] & object): ContextCapacity =>
+{
+  const consumed = Math.max(0, summary.consumedEstimatedTokens)
+  const remaining = Math.max(0, summary.remainingHeadroom)
+  return { consumed, total: consumed + remaining, estimated: summary.tokenEstimated, itemCount: summary.itemCount }
+}
+
+const DonutChart = ({ title, summary, candidate, stale, promotionStatus, progress, onCandidatePress, onCandidateRelease, onCandidateKeyDown, onCandidateKeyUp }: {
+  title: string
+  summary: NativeSessionContextView["active"]
+  candidate?: boolean
+  stale?: boolean
+  promotionStatus?: "idle" | "holding" | "pending" | "rejected" | "confirmed"
+  progress?: number
+  onCandidatePress?: () => void
+  onCandidateRelease?: () => void
+  onCandidateKeyDown?: (event: { key: string; preventDefault: () => void }) => void
+  onCandidateKeyUp?: (event: { key: string; preventDefault: () => void }) => void
+}) =>
+{
+  const data = summary ? contextCapacity(summary) : null
+  const available = !!data && data.total > 0
+  const occupiedPercent = available ? (data.consumed / data.total) * 100 : 0
+  const unusedPercent = available ? 100 - occupiedPercent : 0
+  const circumference = 2 * Math.PI * 68
+  const occupiedLength = circumference * occupiedPercent / 100
+  const candidateUnavailable = candidate && (!available || stale)
+  const centerLabel = candidateUnavailable ? (stale ? "Stale" : "Unavailable")
+    : promotionStatus === "pending" ? "Pending"
+      : promotionStatus === "rejected" ? "Rejected"
+        : promotionStatus === "confirmed" ? "Promoted"
+          : candidate ? "Promote" : ""
+  return (
+    <div className="moriarty-context-chart" data-chart={candidate ? "candidate" : "active"}>
+      <div className="moriarty-context-chart-title">{title}</div>
+      <svg viewBox="0 0 220 220" role="img" aria-label={`${title} context chart`}>
+        <circle cx="110" cy="110" r="68" fill="none" stroke="#303030" strokeWidth="56" />
+        {available && (
+          <>
+            <circle cx="110" cy="110" r="68" fill="none" stroke="#5b8ff9" strokeWidth="56"
+              strokeDasharray={`${occupiedLength} ${circumference - occupiedLength}`}
+              strokeDashoffset="0" transform="rotate(-90 110 110)">
+              <title>{`Occupied context: ${formatTokens(data.consumed)} tokens, ${occupiedPercent.toFixed(1)}%${data.estimated ? " (estimated)" : " (measured)"}; records ${data.itemCount}`}</title>
+            </circle>
+            {unusedPercent > 0 && (
+              <circle cx="110" cy="110" r="68" fill="none" stroke="#303030" strokeWidth="56"
+                strokeDasharray={`${circumference * unusedPercent / 100} ${circumference * occupiedPercent / 100}`}
+                strokeDashoffset={-occupiedLength} transform="rotate(-90 110 110)">
+                <title>{`Unused capacity: ${formatTokens(data.total - data.consumed)} tokens, ${unusedPercent.toFixed(1)}%`}</title>
+              </circle>
+            )}
+          </>
+        )}
+        {candidate && !candidateUnavailable && (
+          <>
+            <circle cx="110" cy="110" r="49" fill="none" stroke="var(--vscode-panel-border)" strokeWidth="3" />
+            <circle cx="110" cy="110" r="49" fill="none" stroke="#ffb86c" strokeWidth="4"
+              strokeDasharray={`${2 * Math.PI * 49 * (progress ?? 0)} ${2 * Math.PI * 49}`}
+              transform="rotate(-90 110 110)" className="moriarty-context-progress" />
+          </>
+        )}
+        {available ? (
+          <g data-role={candidate ? "candidate-centre" : undefined} className={candidate ? "moriarty-context-candidate-centre" : "moriarty-context-centre"}
+            role={candidate ? "button" : undefined} tabIndex={candidate && !candidateUnavailable ? 0 : undefined}
+            aria-label={candidate ? `Hold to promote candidate context, ${promotionStatus ?? "idle"}` : undefined}
+            aria-disabled={candidateUnavailable || undefined}
+            onPointerDown={candidate && !candidateUnavailable ? onCandidatePress : undefined}
+            onPointerUp={candidate ? onCandidateRelease : undefined}
+            onPointerLeave={candidate ? onCandidateRelease : undefined}
+            onKeyDown={candidate && !candidateUnavailable ? onCandidateKeyDown : undefined}
+            onKeyUp={candidate ? onCandidateKeyUp : undefined}>
+            <text x="110" y="91" textAnchor="middle" className="moriarty-context-value">{formatTokens(data.consumed)}</text>
+            <text x="110" y="108" textAnchor="middle" className="moriarty-context-total">/ {formatTokens(data.total)}</text>
+            <text x="110" y="125" textAnchor="middle" className="moriarty-context-percent">{occupiedPercent.toFixed(1)}%</text>
+            {candidate && <text x="110" y="147" textAnchor="middle" className="moriarty-context-promote">{centerLabel}</text>}
+          </g>
+        ) : (
+          <g className="moriarty-context-centre">
+            <text x="110" y="112" textAnchor="middle" className="moriarty-context-value">No data</text>
+            {candidate && <text x="110" y="132" textAnchor="middle" className="moriarty-context-promote">Unavailable</text>}
+          </g>
+        )}
+      </svg>
+    </div>
+  )
 }
 
 /**
@@ -36,8 +133,20 @@ export const NativeSessionContextWidget = ({ instanceId }: NativeSessionContextW
   const [handoffId, setHandoffId] = useState("")
   const [handoffReport, setHandoffReport] = useState("")
   const [requestReport, setRequestReport] = useState(false)
+
   const [handoffProvider, setHandoffProvider] = useState("")
   const [handoffModel, setHandoffModel] = useState("")
+  const [promotionStatus, setPromotionStatus] = useState<"idle" | "holding" | "pending" | "rejected" | "confirmed">("idle")
+  const [promotionProgress, setPromotionProgress] = useState(0)
+  const promotionTimer = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
+  const promotionBaseline = useRef(0)
+  const promotionRequested = useRef(false)
+  useEffect(() => () =>
+  {
+    if (promotionTimer.current !== undefined) clearInterval(promotionTimer.current)
+  }, [])
+
+
 
   useEffect(() =>
   {
@@ -75,6 +184,66 @@ export const NativeSessionContextWidget = ({ instanceId }: NativeSessionContextW
   {
     api?.postMessage({ type: "moriarty-native-session-action", action, options })
   }
+
+  useEffect(() =>
+  {
+    if (!view) return
+    if (promotionStatus === "pending")
+    {
+      if (view.lastError.length > 0) setPromotionStatus("rejected")
+      else if (view.promotionCount > promotionBaseline.current) setPromotionStatus("confirmed")
+    }
+  }, [view, promotionStatus])
+
+  const cancelPromotionHold = () =>
+  {
+    if (promotionTimer.current !== undefined)
+    {
+      clearInterval(promotionTimer.current)
+      promotionTimer.current = undefined
+    }
+    promotionRequested.current = false
+    setPromotionProgress(0)
+    setPromotionStatus((current) => current === "pending" ? current : "idle")
+  }
+
+  const beginPromotionHold = () =>
+  {
+    if (!candidate || view?.candidateStale || promotionRequested.current || promotionStatus === "pending") return
+    if (promotionStatus === "rejected" || promotionStatus === "confirmed") setPromotionStatus("idle")
+    promotionBaseline.current = view?.promotionCount ?? 0
+    promotionRequested.current = true
+    setPromotionStatus("holding")
+    setPromotionProgress(0)
+    const started = Date.now()
+    promotionTimer.current = setInterval(() =>
+    {
+      const progress = Math.min(1, (Date.now() - started) / 2000)
+      setPromotionProgress(progress)
+      if (progress >= 1 && promotionTimer.current !== undefined)
+      {
+        clearInterval(promotionTimer.current)
+        promotionTimer.current = undefined
+        setPromotionStatus("pending")
+        post("promote")
+      }
+    }, 16)
+  }
+
+  const keyDownPromotion = (event: { key: string; preventDefault: () => void }) =>
+  {
+    if (event.key !== " " && event.key !== "Enter") return
+    event.preventDefault()
+    beginPromotionHold()
+  }
+
+  const keyUpPromotion = (event: { key: string; preventDefault: () => void }) =>
+  {
+    if (event.key !== " " && event.key !== "Enter") return
+    event.preventDefault()
+    cancelPromotionHold()
+  }
+
 
   const active = view?.active ?? null
   const candidate = view?.candidate ?? null
@@ -122,24 +291,37 @@ export const NativeSessionContextWidget = ({ instanceId }: NativeSessionContextW
       )}
 
       {view && (active !== null || candidate !== null) && (
-                <div className="moriarty-native-engine-note" data-role="context-summary">
-          {active !== null && (
-            <div>
-              active rev {active.revision} — {active.consumedEstimatedTokens} tokens
-              {active.tokenEstimated ? " (estimated)" : ""} — headroom {active.remainingHeadroom} —
-              items {active.itemCount}, excluded {active.excludedCount}
-              {active.excludedCategories.length > 0 ? ` — ${active.excludedCategories.join(", ")}` : ""}
+        <div className="moriarty-context-section" data-role="context-summary">
+          <div className="moriarty-context-charts">
+            <DonutChart title="Active context" summary={active} />
+            <DonutChart
+              title="Candidate context"
+              summary={candidate}
+              candidate
+              stale={view.candidateStale}
+              promotionStatus={promotionStatus}
+              progress={promotionProgress}
+              onCandidatePress={beginPromotionHold}
+              onCandidateRelease={cancelPromotionHold}
+              onCandidateKeyDown={keyDownPromotion}
+              onCandidateKeyUp={keyUpPromotion}
+            />
+          </div>
+          {active !== null && candidate !== null && (
+            <div className="moriarty-context-reduction" data-role="context-reduction">
+              {`Potential reduction: ${formatTokens(Math.max(0, active.consumedEstimatedTokens - candidate.consumedEstimatedTokens))} tokens`}
+              {active.consumedEstimatedTokens > 0
+                ? ` / ${(((active.consumedEstimatedTokens - candidate.consumedEstimatedTokens) / active.consumedEstimatedTokens) * 100).toFixed(1)}%`
+                : " / unavailable"}
             </div>
           )}
-          {candidate !== null && (
-            <div>
-              candidate rev {candidate.revision} — {candidate.consumedEstimatedTokens} tokens
-              {candidate.tokenEstimated ? " (estimated)" : ""} — headroom {candidate.remainingHeadroom} —
-              items {candidate.itemCount}, excluded {candidate.excludedCount}
-              {view.candidateStale ? " — stale: committed information not incorporated" : ""}
-            </div>
-          )}
-          <div>promotions {view.promotionCount}, rebuilds {view.rebuildCount}</div>
+          <div className="moriarty-native-engine-note">
+            {active?.tokenEstimated === true || candidate?.tokenEstimated === true
+              ? "Estimated token counts are labelled as estimates. "
+              : "Token counts are engine reported. "}
+            Missing protocol fields: totalCapacityTokens, categoryBreakdown (category, tokens, percentage), categoryRecordCounts and reservedCapacityTokens/unusedCapacityTokens split; no values are inferred.
+          </div>
+          <div className="moriarty-native-engine-note">promotions {view.promotionCount}, rebuilds {view.rebuildCount}</div>
         </div>
       )}
 
@@ -172,7 +354,7 @@ export const NativeSessionContextWidget = ({ instanceId }: NativeSessionContextW
           reserveTokens: numberOr(reserveTokens),
           promote
                 })}>Rebuild</button>
-                <button onClick={() => post("promote")} data-role="session-promote">Promote candidate</button>
+                
                 <button onClick={() => post("optimize")} data-role="session-optimize">Evaluate optimization</button>
       </div>
 

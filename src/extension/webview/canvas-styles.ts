@@ -80,5 +80,21 @@ export const MORIARTY_CANVAS_STYLES = `
     .moriarty-native-engine-controls { display: flex; gap: 6px; flex-wrap: wrap; }
     .moriarty-native-engine-controls button { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border: 0; padding: 3px 8px; cursor: pointer; border-radius: 3px; }
     .moriarty-native-engine-error { color: var(--vscode-errorForeground); }
+    .moriarty-context-section { display: flex; flex-direction: column; gap: 8px; }
+    .moriarty-context-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+    .moriarty-context-chart { min-width: 0; text-align: center; }
+    .moriarty-context-chart-title { font-weight: 600; margin-bottom: 2px; }
+    .moriarty-context-chart svg { width: 100%; max-width: 220px; aspect-ratio: 1; overflow: visible; }
+    .moriarty-context-value { fill: var(--vscode-editorForeground); font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .moriarty-context-total { fill: var(--vscode-descriptionForeground); font-size: 10px; font-variant-numeric: tabular-nums; }
+    .moriarty-context-percent { fill: var(--vscode-editorForeground); font-size: 11px; font-weight: 600; }
+    .moriarty-context-promote { fill: #ffb86c; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; }
+    .moriarty-context-candidate-centre { cursor: pointer; outline: none; }
+    .moriarty-context-candidate-centre[aria-disabled="true"] { cursor: not-allowed; opacity: 0.6; }
+    .moriarty-context-candidate-centre:focus text { filter: brightness(1.25); }
+    .moriarty-context-progress { transition: stroke-dasharray 16ms linear; }
+    .moriarty-context-reduction { font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+    @container (max-width: 380px) { .moriarty-context-charts { grid-template-columns: 1fr; } }
+
     @container (max-width: 380px) { .moriarty-native-engine-narrow-hide { display: none; } }
 `
