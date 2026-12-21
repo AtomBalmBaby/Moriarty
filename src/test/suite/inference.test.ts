@@ -713,6 +713,96 @@ suite("Inference layer", function ()
       }
     })
 
+    test("a submission while an operation is still open supersedes it instead of joining it", async () => 
+    {
+      // The first request holds its operation open until it is stopped; later
+      // requests answer at once. A submission arriving meanwhile must not join
+      // that operation: it supersedes it, dispatches its own request, and
+      // announces its own identity — never the previous operation's timer,
+      // request identity or stop flag.
+      let started!: () => void
+      const entered = new Promise<void>((resolve) => (started = resolve))
+      const heldSignals: AbortSignal[] = []
+      let holdFirst = true
+      const provider: InferenceProvider = {
+        id: "supersede-chat",
+        capabilities: () => ["chat"],
+        chat: async function* (_request, options) 
+        {
+          if (holdFirst) 
+          {
+            holdFirst = false
+            heldSignals.push(options?.signal as AbortSignal)
+            started()
+            await new Promise<void>((_resolve, reject) => 
+            {
+              options?.signal?.addEventListener(
+                "abort",
+                () => 
+                {
+                  const error = new Error("aborted")
+                  error.name = "AbortError"
+                  reject(error)
+                },
+                { once: true }
+              )
+            })
+            yield { content: "late" }
+            return
+          }
+          yield { content: "Done." }
+        }
+      }
+      providerRegistry.register("supersede-chat", { id: "supersede", create: () => provider })
+      const config = { ...fakeChatConfig, provider: "supersede-chat" }
+      const { bridge, emitted } = stubBridge()
+      const chat = new Chat(
+        generations,
+        undefined,
+        // The bundled prompt resources are read from the extension's own root,
+        // so the context names the loaded extension rather than the build tree.
+        {
+          extensionUri: vscode.extensions.getExtension("vandebelt.moriarty")?.extensionUri
+            ?? vscode.Uri.file(path.resolve(__dirname, "../../..")),
+          ...contextStorageUris("moriarty-inference-global-"),
+          globalState: {
+            get: (key: string) => (key === ACTIVE_CHAT_PROVIDER_STORAGE_KEY ? config : undefined),
+            update: async () => undefined
+          },
+          workspaceState: { get: () => undefined, update: async () => undefined },
+          subscriptions: []
+        } as unknown as vscode.ExtensionContext,
+        bridge,
+        undefined
+      )
+      const pending = chat.completion([{ role: "user", content: "first prompt" }])
+      try 
+      {
+        await entered
+        const firstAnnounced = emitted.find((e) => e.type === EVENT_NAME.moriartyOnLoading)
+        const second = await chat.completion([{ role: "user", content: "second prompt" }])
+        assert.strictEqual(second, "Done.", "the new submission is dispatched and answered")
+        assert.strictEqual(heldSignals[0]?.aborted, true, "the superseded operation's request was stopped")
+        const secondAnnounced = emitted.filter((e) => e.type === EVENT_NAME.moriartyOnLoading).at(-1)
+        assert.ok(secondAnnounced !== undefined, "the new submission announces its own operation")
+        assert.notStrictEqual(
+          (secondAnnounced.data as { operationId?: string }).operationId,
+          (firstAnnounced?.data as { operationId?: string } | undefined)?.operationId,
+          "the new submission does not reuse the previous operation's identity"
+        )
+        assert.ok(
+          emitted.some((e) => e.type === EVENT_NAME.moriartyStopGeneration),
+          "the superseded operation announced its terminal"
+        )
+      }
+      finally 
+      {
+        await pending.catch(() => undefined)
+        chat.dispose()
+        providerRegistry.unregister("supersede-chat")
+      }
+    })
+
     test("a command's attached code stays in the conversation for the follow-up", async () => 
 {
       const fake = new FakeChatProvider(["It throws."])

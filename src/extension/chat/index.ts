@@ -2014,11 +2014,21 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     }
   }
 
-  /** Common preamble: clear the stop flag, tell the webview the language. */
+  /** Common preamble: retire any operation still open, clear the stop flag, tell the webview the language. */
   private start(): MoriartyProvider | undefined 
-{
-    // A new stop flag must not undo a stop of an operation still finishing.
-    if (!this._lifecycle.active) this._generation.reset()
+  {
+    // A submission owns a fresh operation: one still open when it arrives is
+    // superseded, not joined. Joining would reuse the previous operation's
+    // identity — the webview keeps its elapsed timer — and leave the previous
+    // stop flag set, which suppresses this submission's request before it is
+    // dispatched. The superseded operation's terminal is announced while its
+    // stop flag still reads true, so its own record stays truthful.
+    if (this._lifecycle.active) 
+    {
+      this._generation.discard()
+      this._lifecycle.cancel("user")
+    }
+    this._generation.reset()
     this._bridge.emit(EVENT_NAME.moriartySendLanguage, getLanguage())
     return this.getProvider()
   }
