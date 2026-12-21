@@ -16,6 +16,7 @@ function initSessions(app)
     let missionInput = null;
     let listContainer = null;
     let errorContainer = null;
+    let projectSelect = null;
 
     async function load()
     {
@@ -37,10 +38,23 @@ function initSessions(app)
     {
         const sessionId = "session-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
 
+        // Every newly created session is explicitly associated with a registered
+        // project; the association is committed with the session and survives an
+        // engine restart (Mission 11.7, §4). An association is never invented.
+        if (projectSelect.value === "")
+        {
+                        error = (app.state.projects || []).length === 0
+                ? "no registered projects; register one in the Projects panel"
+                : "select a project for the session";
+            app.requestRender("sessions");
+            return;
+        }
+
         try
         {
             await app.invoke("session.create", {
                 sessionId,
+                projectScope: projectSelect.value,
                 title: titleInput.value,
                 mission: missionInput.value
             });
@@ -69,6 +83,11 @@ function initSessions(app)
         missionInput = document.createElement("textarea");
         missionInput.placeholder = "Mission instruction (optional)";
         body.appendChild(missionInput);
+
+        // The project selection offered when creating a session: registered
+        // projects only. Nothing is invented here.
+        projectSelect = document.createElement("select");
+        body.appendChild(projectSelect);
 
         const row = document.createElement("div");
         row.className = "row";
@@ -105,6 +124,22 @@ function initSessions(app)
     function refresh()
     {
         listContainer.textContent = "";
+
+        // Populate the project selection from the registered projects.
+        projectSelect.textContent = "";
+
+        const noneOption = document.createElement("option");
+        noneOption.value = "";
+        noneOption.textContent = "Select a project…";
+        projectSelect.appendChild(noneOption);
+
+                for (const project of app.state.projects || [])
+        {
+            const option = document.createElement("option");
+            option.value = project.id;
+            option.textContent = project.name !== "" ? project.name : project.id;
+            projectSelect.appendChild(option);
+        }
 
         for (const session of app.state.sessions)
         {
@@ -154,6 +189,29 @@ function initSessions(app)
                 (typeof session.updatedAt === "string" && session.updatedAt !== ""
                     ? session.updatedAt : "not reported");
             item.appendChild(meta);
+
+            // The project and workspace the session is associated with. An
+            // unassociated session states the absence, never an invented project.
+            const association = document.createElement("div");
+            association.className = "item-meta";
+
+            if (typeof session.projectScope === "string" && session.projectScope !== ""
+                && session.projectScope !== "default")
+            {
+                association.textContent = "project "
+                    + (typeof session.projectName === "string" && session.projectName !== ""
+                        ? session.projectName
+                        : session.projectScope)
+                    + (typeof session.workspaceRoot === "string" && session.workspaceRoot !== ""
+                        ? " · " + session.workspaceRoot
+                        : "");
+            }
+            else
+            {
+                association.textContent = "no project associated";
+            }
+
+            item.appendChild(association);
 
             listContainer.appendChild(item);
         }

@@ -62,17 +62,30 @@ engine/build/moriarty-engine --engine --engine-port=0 --engine-storage-root=<dir
 engine/build/moriarty-engine --engine --engine-config=<file> --providers-config=<file>
 ```
 
-- `--engine-port=` names the listening port. The default is Moriarty's documented default of
+- Configuration precedence (Mission 11.7, §1): explicit command-line arguments, then the
+  engine configuration file, then the compiled defaults.
+  The permanent engine configuration default is `~/.moriarty/engine/config.json`, read when
+  it exists and no file is named.
+- `--engine-port=` names the listening port explicitly; an explicit port prevails over the
+  configuration file's `transport.port`. The default is Moriarty's documented default of
   1701 on loopback; port 0 requests an operating-system-assigned ephemeral port. A port that
   cannot be bound is reported explicitly on standard error and the engine exits with failure;
   it is never silently reselected.
 - `--engine-storage-root=` is the isolated storage root for database scopes and the base
-  directory of the native filesystem capabilities. When empty, the configured storage root
-  from the engine configuration's "database" section is used.
-- `--engine-config=` and `--providers-config=` name the configuration files read through the
-  existing configuration loader. When neither is named, the engine uses defined defaults and
-  publishes no configuration. An invalid configuration file is reported and the engine keeps
-  operating.
+  directory of the native filesystem capabilities. The permanent default when nothing names
+  one is `~/.moriarty/engine`; the central engine database `engine.db` resides beneath it.
+  The storage root is not the workspace root. Existing operator databases are never migrated,
+  deleted or overwritten.
+- `--engine-config=` names the engine configuration file explicitly. Invalid configuration —
+  a named file that cannot be used, a malformed document, a wrong-typed value or an
+  explicitly named missing file — is rejected with an actionable diagnostic and the engine
+  exits with failure; explicitly supplied values are never silently substituted with defaults.
+- `--providers-config=` names the existing Moriarty provider configuration file explicitly;
+  the established `~/.moriarty/moriarty-providers.json` is read when it exists and no location
+  is named otherwise. The engine config's `providers.config` names the location between them.
+- The engine config's `projects` section declares registered project seeds; the project
+  registry persists them in the engine database across restarts. Sessions associate with a
+  registered project and the association is committed with the session.
 - `--demo-duration-ms=` stops gracefully after that many milliseconds; `SIGINT` and `SIGTERM`
   also request graceful shutdown through the machines' own states.
 - `--help` prints the command-line usage.
@@ -264,9 +277,11 @@ shutdown through its own states.
 ctest --test-dir engine/build --output-on-failure
 ```
 
-Two hundred and twenty-two CTest entries are registered: the two hundred and nine
-pre-existing entries described in detail below (which have grown across assignments), plus the
-thirteen Mission 11.2 `engine_web_test` browser interface checks.
+Two hundred and fifty-three CTest entries are registered: the two hundred and forty-one
+pre-existing entries described in detail below (which have grown across assignments and
+missions), plus the twelve Mission 11.7 entries — eleven `engine_project_test` project
+identity, configuration and workspace resolution checks and the
+`web-ws-projects-without-vscode` browser-interface check.
 
 - the twelve Assignment 8 `engine_native_capabilities_test` checks, each with its own named
   entry and its own real exit code, covering real write and read with exact Unicode
@@ -368,15 +383,18 @@ ports. The separate-process check starts a genuinely new process over real TCP a
 never binds an interface other than loopback. No check contacts an inference endpoint,
 modifies a firewall or alters production network configuration.
 
-The complete native suite is two hundred and twenty-two entries: the two hundred and nine
-pre-existing entries plus the thirteen Mission 11.2 browser interface checks
-(`web-http-static-index`, `web-http-static-asset`, `web-http-unknown-path`,
-`web-http-traversal-rejected`, `web-http-keep-alive`, `web-native-protocol-interop`,
-`web-ws-handshake-rfc6455`, `web-ws-origin-rejected`, `web-ws-host-rejected`,
-`web-ws-discovery-and-invocation`, `web-ws-fragmented-frames`, `web-ws-close-handshake`,
-`web-graceful-shutdown`), each with its own real exit code over real TCP sockets on isolated
-operating-system-assigned loopback ports. The pre-existing entries are unchanged in count and
-coverage.
+The complete native suite is two hundred and fifty-three entries: the two hundred and
+forty-one pre-existing entries plus the twelve Mission 11.7 entries — eleven
+`engine_project_test` checks (default permanent configuration, configuration-file and
+command-line precedence, actionable invalid-configuration rejection, explicitly isolated
+engine storage, two distinct worktrees registered, project identity persisted across restart,
+session-to-project association persisted, workspace-relative filesystem operations in both
+projects, bootstrap Bash in the correct project directory, no cross-project working-directory
+contamination, continued access to existing unassociated sessions) and the
+`web-ws-projects-without-vscode` browser check — each with its own real exit code. The
+pre-existing entries are unchanged in count and coverage. Every Mission 11.7 configuration,
+database and workspace lives in an isolated temporary directory created by the test itself;
+the operator's real configuration, projects and databases are never touched.
 
 ## Warning configuration
 

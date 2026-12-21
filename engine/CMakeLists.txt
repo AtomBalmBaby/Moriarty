@@ -127,6 +127,8 @@ add_library(moriarty_engine_core
     src/web_socket.cpp
     src/web_session.cpp
     src/native_capabilities.cpp
+    src/engine_settings.cpp
+    src/project_registry.cpp
     src/sse_parser.cpp
     src/http_stream.cpp
     src/openai_compatible_provider.cpp
@@ -623,8 +625,36 @@ set(WEB_CHECKS
     web-ws-fragmented-frames
     web-ws-close-handshake
     web-graceful-shutdown
+    web-ws-projects-without-vscode
 )
 
 foreach(check IN LISTS WEB_CHECKS)
     add_test(NAME ${check} COMMAND engine_web_test ${check})
+endforeach()
+
+# Focused project identity, permanent storage and workspace resolution verification
+# (Mission 11.7). Each check gets its own real exit code. Every database, every
+# workspace and every configuration lives in an isolated temporary directory created
+# by the test itself; the operator's real configuration, projects and databases are
+# never opened, modified or assumed.
+add_executable(engine_project_test tests/project_test.cpp)
+target_link_libraries(engine_project_test PRIVATE moriarty_engine_core)
+target_include_directories(engine_project_test PRIVATE src)
+
+set(PROJECT_CHECKS
+    project-config-defaults
+    project-config-precedence
+    project-config-invalid-rejection
+    project-storage-isolation
+    project-register-two-worktrees
+    project-identity-persistence
+    project-session-association-persistence
+    project-workspace-filesystem-both-projects
+    project-bash-working-directory
+    project-no-cross-project-contamination
+    project-unassociated-session-access
+)
+
+foreach(check IN LISTS PROJECT_CHECKS)
+    add_test(NAME ${check} COMMAND engine_project_test ${check})
 endforeach()

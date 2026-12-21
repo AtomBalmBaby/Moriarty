@@ -78,6 +78,11 @@ struct EngineIdentity
     // demonstration. Real engine diagnostics and synthetic workload identity
     // remain distinguishable.
     bool syntheticWorkload = false;
+
+    // The effective engine storage root and configuration location the startup
+    // established (Mission 11.7, §6). Empty states absence; nothing is invented.
+    std::string storageRoot;
+    std::string configurationPath;
 };
 
 // One observed state machine instance inside a diagnostic record.

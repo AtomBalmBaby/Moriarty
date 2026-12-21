@@ -9,10 +9,12 @@
 //
 
 #include "production_startup.h"
+#include "engine_settings.h"
 
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -27,6 +29,7 @@
 #include "moriarty/engine/diagnostic.h"
 #include "moriarty/engine/inference_capabilities.h"
 #include "moriarty/engine/native_capabilities.h"
+#include "moriarty/engine/project_registry.h"
 #include "moriarty/engine/openai_compatible_provider.h"
 #include "moriarty/engine/protocol_session.h"
 #include "moriarty/engine/session.h"
@@ -87,8 +90,37 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     std::cout << "Production engine startup\n";
     std::cout << '\n';
 
+    // --- The effective engine configuration ---------------------------------
+    //
+    // Explicit command-line arguments, then the engine configuration file, then
+    // the compiled defaults (Mission 11.7, §1 and §2). Invalid configuration is
+    // reported with an actionable diagnostic and the engine exits with failure;
+    // explicitly supplied values are never silently substituted.
+    StartupConfiguration startup;
+
+    if (resolveStartupConfiguration(paths, startup) != 0)
+    {
+        std::cerr << "the engine configuration is not usable:\n";
+
+        for (const std::string& diagnostic : startup.diagnostics)
+            std::cerr << "  " << diagnostic << '\n';
+
+        return 1;
+    }
+
+    std::cout << "effective engine configuration: "
+              << (startup.engineConfigurationFound ? startup.engineConfigurationPath
+                                                  : std::string("none; compiled defaults"))
+              << '\n';
+    std::cout << "effective engine storage root: " << startup.storageRoot << '\n';
+    std::cout << "effective provider configuration: "
+              << (startup.providerConfigurationFound ? startup.providerConfigurationPath
+                                                    : std::string("none"))
+              << '\n';
+
     transport::TcpTransportSettings transportSettings;
-    transportSettings.port = paths.port;
+    transportSettings.address = startup.listenAddress;
+    transportSettings.port = startup.port;
 
     protocol::ProtocolSessionSettings sessionSettings;
 
@@ -134,13 +166,15 @@ int runProductionEngine(const ProductionEnginePaths& paths)
 
     std::vector<configuration::ConfigurationRequest> configurationRequests;
 
-    if (!paths.engineConfiguration.empty())
+    if (startup.engineConfigurationFound)
         configurationRequests.push_back(configuration::ConfigurationRequest{
-            "engine configuration", paths.engineConfiguration, configuration::ConfigurationTarget::Engine});
+            "engine configuration", startup.engineConfigurationPath,
+            configuration::ConfigurationTarget::Engine});
 
-    if (!paths.providerConfiguration.empty())
+    if (startup.providerConfigurationFound)
         configurationRequests.push_back(configuration::ConfigurationRequest{
-            "provider configuration", paths.providerConfiguration, configuration::ConfigurationTarget::Providers});
+            "provider configuration", startup.providerConfigurationPath,
+            configuration::ConfigurationTarget::Providers});
 
     auto configurationLoader = machines.create<configuration::ConfigurationLoader>(
         configurationStore, configurationRequests);
@@ -151,7 +185,7 @@ int runProductionEngine(const ProductionEnginePaths& paths)
 
     auto databaseSubsystem = machines.create<database::DatabaseSubsystem>(
         configurationStore, databaseReadiness, std::vector<std::string>{ database::engineScopeName },
-        database::DatabaseScope::defaultSubmissionCapacity, paths.storageRoot, &changeDispatcher);
+        database::DatabaseScope::defaultSubmissionCapacity, startup.storageRoot, &changeDispatcher);
 
     // --- Session persistence and context management ------------------------
     //
@@ -165,6 +199,44 @@ int runProductionEngine(const ProductionEnginePaths& paths)
 
     auto sessionSubsystem = machines.create<session::SessionSubsystem>(
         databaseReadiness, sessionStoreReadiness, database::engineScopeName, &changeDispatcher);
+
+    // --- Project identity and workspace resolution --------------------------
+    //
+    // The project registry establishes the persistent project identities and the
+    // session-association preload; the workspace resolver is the one authoritative
+    // mechanism for a session's workspace root (Mission 11.7, §3 and §5). The
+    // configuration-declared project seeds are registered through the registry's
+    // own establishment state machine.
+    projects::ProjectRegistry projectRegistry;
+    projects::WorkspaceResolver workspaceResolver(&projectRegistry);
+
+    std::vector<projects::ProjectInfo> projectSeeds;
+
+    for (const ProjectSeed& seed : startup.projectSeeds)
+    {
+        projects::ProjectInfo project;
+        std::string message;
+
+        if (!projects::canonicalWorkspacePath(seed.workspace, project.workspaceRoot, message))
+        {
+            std::cout << "a configured project seed could not be resolved: " << message << '\n';
+            continue;
+        }
+
+        project.id = projects::projectIdForWorkspace(project.workspaceRoot);
+        project.name = seed.name.empty()
+            ? std::filesystem::path(project.workspaceRoot).filename().string()
+            : seed.name;
+
+        projects::projectLocalPaths(project.workspaceRoot, project.configPath,
+                                    project.databasePath);
+        project.createdAt = projects::currentTimestamp();
+
+        projectSeeds.push_back(project);
+    }
+
+    auto projectRegistrySubsystem = machines.create<projects::ProjectRegistrySubsystem>(
+        databaseReadiness, projectRegistry, workspaceResolver, std::move(projectSeeds));
     // --- Change notification ------------------------------------------------
     auto changeNotifier = machines.create<notifications::ChangeNotifier>(changeDispatcher);
 
@@ -173,6 +245,11 @@ int runProductionEngine(const ProductionEnginePaths& paths)
 
     if (!paths.storageRoot.empty())
         capabilitySettings.baseDirectory = paths.storageRoot;
+
+    // Workspace-relative paths resolve through the originating session's project
+    // association (Mission 11.7, §5); baseDirectory remains the fallback for an
+    // invocation without a resolved association.
+    capabilitySettings.workspaceResolver = &workspaceResolver;
 
     std::string settingsMessage;
 
@@ -199,14 +276,35 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     // capability contract as the filesystem capability. A registration failure is
     // reported, never accommodated; the engine continues without it and reports its
     // absence rather than inventing a capability it does not hold.
+    capabilities::NativeBashSettings bashSettings;
+
+    // Commands execute in the originating session's project workspace when the
+    // association resolves (Mission 11.7, §5).
+    bashSettings.workspaceResolver = &workspaceResolver;
+
     auto bashCapability = std::make_unique<capabilities::NativeBashCapability>(
-        machines, capabilities::NativeBashSettings());
+        machines, bashSettings);
 
     if (!context->capabilities().registerLocal("native-engine", bashCapability->declaration(),
                                               bashCapability.get(), registrationError))
     {
         std::cout << "the bash capability could not be registered: " << registrationError.describe()
                   << "\n; the engine continues without the bash capability.\n";
+    }
+
+    // --- Native projects capability -----------------------------------------
+    //
+    // Registered projects are viewed and registered through the existing universal
+    // capability contract. The registration failure is reported, never
+    // accommodated; the engine continues without the projects capability.
+    auto projectsCapability = std::make_unique<projects::NativeProjectCapability>(
+        machines, projectRegistry, projects::ProjectCapabilitySettings());
+
+    if (!context->capabilities().registerLocal("native-engine", projectsCapability->declaration(),
+                                              projectsCapability.get(), registrationError))
+    {
+        std::cout << "the projects capability could not be registered: " << registrationError.describe()
+                  << "\n; the engine continues without the projects capability.\n";
     }
     // --- Inference provider registry and inference capability --------------
     //
@@ -269,7 +367,8 @@ int runProductionEngine(const ProductionEnginePaths& paths)
         std::make_unique<capabilities::NativeSessionCapability>(
             machines, sessionStoreReadiness, database::engineScopeName, &nowTracker,
             contextManager.get(), &context->capabilities(), &workers,
-            &inferenceProviders, &configurationStore);
+            &inferenceProviders, &configurationStore, connection::ProviderConnectionSettings(),
+            &workspaceResolver, &projectRegistry);
 
     if (!context->capabilities().registerLocal("native-engine", sessionCapability->declaration(),
                                               sessionCapability.get(), registrationError))
@@ -287,6 +386,8 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     identity.startedAt = std::chrono::steady_clock::now();
     // Production startup is real operational activity, not a synthetic workload.
     identity.syntheticWorkload = false;
+    identity.storageRoot = startup.storageRoot;
+    identity.configurationPath = startup.engineConfigurationPath;
 
     auto diagnostics = machines.create<moriarty::engine::diagnostics::EngineDiagnostics>(
         machines, identity, &context->diagnostics(), paths.diagnosticInterval);
@@ -295,9 +396,10 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     ::signal(SIGTERM, requestProductionShutdown);
 
     std::cout << "admitted the configuration loader, the database subsystem, the session subsystem,",
-    std::cout << "the change notifier, the listening endpoint, the native filesystem capability, the",
-    std::cout << "native inference capability, the context manager, the native session capability and",
-    std::cout << "the engine diagnostics publisher. Stop with SIGINT or SIGTERM.\n";
+    std::cout << "the project registry, the change notifier, the listening endpoint, the native",
+    std::cout << "filesystem capability, the native bash capability, the native projects capability,",
+    std::cout << "the native inference capability, the context manager, the native session capability",
+    std::cout << "and the engine diagnostics publisher. Stop with SIGINT or SIGTERM.\n";
     std::cout << '\n';
 
     const auto startedAt = std::chrono::steady_clock::now();
@@ -317,6 +419,7 @@ int runProductionEngine(const ProductionEnginePaths& paths)
         diagnostics->requestState(moriarty::engine::system::SHUTDOWN);
         databaseSubsystem->requestState(moriarty::engine::system::SHUTDOWN);
         sessionSubsystem->requestState(moriarty::engine::system::SHUTDOWN);
+        projectRegistrySubsystem->requestState(moriarty::engine::system::SHUTDOWN);
         contextManager->requestState(moriarty::engine::system::SHUTDOWN);
         configurationLoader->requestState(moriarty::engine::system::SHUTDOWN);
         changeNotifier->requestState(moriarty::engine::system::SHUTDOWN);

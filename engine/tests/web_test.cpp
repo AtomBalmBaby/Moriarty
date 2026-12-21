@@ -37,9 +37,13 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "moriarty/engine/database.h"
+#include "moriarty/engine/project_registry.h"
 #include "moriarty/engine/protocol.h"
 #include "moriarty/engine/protocol_capabilities.h"
 #include "moriarty/engine/protocol_session.h"
+#include "moriarty/engine/session.h"
+#include "moriarty/engine/sqlite.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
 #include "moriarty/engine/tcp_transport.h"
@@ -1140,6 +1144,216 @@ void checkWebSocketCloseHandshake()
     ::close(descriptor);
 }
 
+// Browser-based operation without a connected VS Code instance (Mission 11.7,
+// §6 and §8 item 12): the engine's permanent storage established under an
+// isolated temporary root, projects registered and discovered over WebSocket,
+// with no extension instance connected anywhere.
+void checkWebSocketProjectsWithoutVsCode()
+{
+    std::cout << "web-ws-projects-without-vscode\n";
+
+    std::error_code code;
+
+    const std::string root =
+        (std::filesystem::temp_directory_path() /
+         ("moriarty-web-projects-" + std::to_string(static_cast<long>(::getpid())))).string();
+
+    const std::string workspace = root + "/workspace";
+
+    require(std::filesystem::create_directories(workspace, code) && !code,
+            "an isolated permanent storage root and workspace were created");
+
+    // A real database scope under the isolated root, opened exactly as
+    // production does. The operator's real databases are never touched.
+    const std::string databasePath = root + "/engine.db";
+
+    auto scope = std::make_shared<database::DatabaseScope>(
+        database::engineScopeName, databasePath, sqlite::ConnectionSettings(), 64, nullptr);
+
+    require(scope != nullptr, "the engine scope was created");
+
+    std::uint64_t openHandle = 0;
+    database::SubmissionFailure openFailure;
+
+    const bool opened = scope->submit(
+        [databasePath](sqlite::Connection& connection, database::OperationResult& result)
+        {
+            sqlite::ErrorInfo error;
+
+            if (!connection.open(databasePath, error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                return;
+            }
+
+            if (!connection.applySettings(sqlite::ConnectionSettings(), error))
+            {
+                result.succeeded = false;
+                result.sqliteCode = error.code;
+                result.message = error.describe();
+                return;
+            }
+
+            database::SchemaOutcome schema;
+
+            if (!database::initializeSchema(connection, database::demonstrationSchemaVersion, schema))
+            {
+                result.succeeded = false;
+                result.message = schema.message;
+                return;
+            }
+
+            std::string message;
+
+                        if (!moriarty::engine::session::initializeSessionSchema(connection, message))
+            {
+                result.succeeded = false;
+                result.message = message;
+                return;
+            }
+
+            result.succeeded = true;
+        },
+        openHandle, openFailure);
+
+    require(opened, "the scope initialization was submitted");
+
+    database::CompletedOperation openRecord;
+
+    bool scopeReady = false;
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(10000);
+
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        if (scope->takeCompleted(openRecord) && openRecord.id == openHandle)
+        {
+            scopeReady = openRecord.status == database::OperationStatus::Succeeded;
+            break;
+        }
+
+        std::this_thread::yield();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    require(scopeReady, "the engine scope opened under the isolated storage root");
+
+    if (!scopeReady)
+    {
+        scope->shutdown();
+        std::filesystem::remove_all(root, code);
+        return;
+    }
+
+    StateMachineList machines;
+    auto context = std::make_shared<ProtocolContext>();
+
+    database::DatabaseReadinessStore databaseReadiness;
+    databaseReadiness.publishReady(database::engineScopeName, scope);
+
+    projects::ProjectRegistry registry;
+    projects::WorkspaceResolver resolver(&registry);
+
+    machines.create<projects::ProjectRegistrySubsystem>(
+        databaseReadiness, registry, resolver, std::vector<projects::ProjectInfo>{});
+
+    projects::NativeProjectCapability projectsCapability(
+        machines, registry, projects::ProjectCapabilitySettings());
+
+    ProtocolError registrationError;
+
+    require(context->capabilities().registerLocal("test-engine",
+                                                 projectsCapability.declaration(),
+                                                 &projectsCapability, registrationError),
+            "the projects capability registers");
+
+    TcpTransportSettings transportSettings;
+    transportSettings.port = 0;
+    transportSettings.transferChunkBytes = 4096;
+
+    auto directory = std::make_shared<ConnectionDirectory>();
+    ListenerReadinessStore readiness;
+
+    auto listener = machines.create<TcpListener>(
+        transportSettings, machines, directory, readiness,
+        [context](ConnectionId id, Socket socket, Endpoint local, Endpoint remote,
+                  const std::shared_ptr<ConnectionDirectory>& connections,
+                  const TcpTransportSettings& settings) -> std::shared_ptr<TcpConnection>
+        {
+            web::WebSessionSettings webSettings;
+
+            return std::make_shared<web::WebSession>(id, std::move(socket), local, remote,
+                                                    connections, settings, context, webSettings);
+        });
+
+    require(progressUntil(machines, [&] { return readiness.isReady() && registry.isReady(); }, 800),
+            "the listening endpoint became ready and the project registry established");
+
+    const Endpoint bound = listener->boundEndpoint();
+    const std::string host = bound.address + ":" + std::to_string(bound.port);
+
+    const int descriptor = openLoopbackPeer(bound);
+    require(descriptor >= 0, "a loopback browser peer connected");
+
+    if (descriptor < 0)
+    {
+        scope->shutdown();
+        std::filesystem::remove_all(root, code);
+        return;
+    }
+
+    WebSocketClient client(descriptor);
+
+    std::string response;
+
+    require(client.handshake(machines, host, "http://" + host, "dGhlIHNhbXBsZSBub25jZQ==", response),
+            "the WebSocket handshake completed");
+    require(response.find("HTTP/1.1 101") == 0, "the upgrade answered 101");
+
+    require(client.sendNativeFrame("{\"kind\":\"hello\",\"participant\":\"browser-client\"}"),
+            "the hello frame was sent over WebSocket");
+
+    // Register a project by its workspace path over WebSocket.
+    require(client.sendNativeFrame("{\"kind\":\"invoke\",\"id\":\"browser-1\",\"operation\":\"projects.register\","
+                                   "\"content\":{\"workspace\":\"" + workspace + "\",\"name\":\"web-project\"}}"),
+            "the project registration was sent over WebSocket");
+
+    std::string registeredPayload;
+
+    require(client.receiveMessageOfKind(machines, "result", registeredPayload),
+            "the registration result arrived over WebSocket");
+    require(registeredPayload.find("project_registered") != std::string::npos,
+            "the registration settled as project_registered");
+    require(registeredPayload.find(workspace) != std::string::npos,
+            "the registration carries the canonical workspace root");
+    require(registeredPayload.find("\"persisted\":true") != std::string::npos,
+            "the registration states that it was persisted");
+
+    // Discover the registered projects over WebSocket.
+    require(client.sendNativeFrame("{\"kind\":\"invoke\",\"id\":\"browser-2\",\"operation\":\"projects.list\","
+                                   "\"content\":{}}"),
+            "the project listing was sent over WebSocket");
+
+    std::string listedPayload;
+
+    require(client.receiveMessageOfKind(machines, "result", listedPayload),
+            "the listing result arrived over WebSocket");
+    require(listedPayload.find("\"count\":1") != std::string::npos,
+            "the listing reports exactly the one registered project");
+    require(listedPayload.find(workspace) != std::string::npos,
+            "the listing carries the registered project's workspace");
+
+    // No VS Code instance is connected anywhere: the engine operated with only
+    // the browser peer over its listening endpoint.
+
+    ::close(descriptor);
+
+    scope->shutdown();
+    std::filesystem::remove_all(root, code);
+}
+
 void checkGracefulShutdown()
 {
     std::cout << "web-graceful-shutdown\n";
@@ -1221,6 +1435,8 @@ int main(int argc, char** argv)
         checkWebSocketCloseHandshake();
     else if (check == "web-graceful-shutdown")
         checkGracefulShutdown();
+    else if (check == "web-ws-projects-without-vscode")
+        checkWebSocketProjectsWithoutVsCode();
     else
     {
         std::cout << "unknown check: " << check << '\n';

@@ -52,6 +52,10 @@ struct ProductionEnginePaths
     // Zero requests an operating-system-assigned ephemeral port.
     std::int32_t port = 1701;
 
+    // Whether the port was explicitly named on the command line. An explicit
+    // argument prevails over the engine configuration file; an unnamed port
+    // takes the configured value (Mission 11.7, §1).
+    bool portExplicit = false;
     // An explicitly selected engine configuration file. Empty names none.
     std::string engineConfiguration;
 

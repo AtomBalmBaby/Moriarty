@@ -198,6 +198,9 @@ void ToolWorker::execute()
             request.operation = operation_;
             request.arguments = arguments_;
             request.correlationId = "tool-worker-" + invocationRecordId_;
+            // The session this worker executes for. Capabilities that resolve a
+            // workspace use it through the project association (Mission 11.7, §5).
+            request.sessionId = sessionId_;
             request.emitter = this;
 
             protocol::InvocationOutcome outcome;

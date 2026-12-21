@@ -1110,11 +1110,26 @@ protocol::InvocationOutcome NativeFilesystemCapability::invoke(const protocol::I
                         "the deferred settlement capacity is exhausted", false, true);
     }
 
+    // Workspace-relative paths resolve against the originating session's
+    // project workspace when the association resolves (Mission 11.7, §5). An
+    // absolute path is used exactly as supplied; baseDirectory remains the
+    // fallback for an invocation without a resolved association.
+    NativeCapabilitySettings workerSettings = settings_;
+
+    if (settings_.workspaceResolver != nullptr && !request.sessionId.empty())
+    {
+        const projects::WorkspaceResolution resolution =
+            settings_.workspaceResolver->resolve(request.sessionId);
+
+        if (resolution.resolved)
+            workerSettings.baseDirectory = resolution.workspaceRoot;
+    }
+
     // One independent execution per invocation. It owns its own progression, timing,
     // result and cleanup, and it settles this identity when it finishes.
     const std::shared_ptr<FilesystemWorker> worker = machines_.create<FilesystemWorker>(
-        machines_, settings_, this, operation, path, request.arguments, request.correlationId,
-        request.emitter);
+        machines_, workerSettings, this, operation, path, request.arguments,
+        request.correlationId, request.emitter);
 
     *workerReference = worker;
 
@@ -1170,12 +1185,14 @@ BashExecutionWorker::BashExecutionWorker(const StateMachineList& machines,
                                          NativeBashSettings settings,
                                          NativeBashCapability* owner,
                                          std::string command,
+                                         std::string workingDirectory,
                                          std::string correlationId,
                                          protocol::InvocationEmitter* emitter)
     : machines_(machines),
       settings_(std::move(settings)),
       owner_(owner),
       command_(std::move(command)),
+      workingDirectory_(std::move(workingDirectory)),
       correlationId_(std::move(correlationId)),
       emitter_(emitter)
 {
@@ -1310,6 +1327,17 @@ void BashExecutionWorker::start()
         ::dup2(descriptors[1], STDERR_FILENO);
         ::close(descriptors[0]);
         ::close(descriptors[1]);
+
+        if (!workingDirectory_.empty())
+        {
+            // chdir is async-signal-safe. The command's working directory is
+            // the child's own; the engine's process-wide working directory is
+            // never changed. A directory the operating system refuses ends
+            // the child with its own status rather than an invented result.
+            if (::chdir(workingDirectory_.c_str()) != 0)
+                ::_exit(126);
+        }
+
         ::execlp("/bin/sh", "sh", "-c", command_.c_str());
         ::_exit(127);
     }
@@ -1705,6 +1733,38 @@ protocol::InvocationOutcome NativeBashCapability::invoke(const protocol::Invocat
                         "a non-empty command is required", false, false);
     }
 
+    // The command's working directory: the originating session's project
+    // workspace when the association resolves (Mission 11.7, §5). An
+    // invocation without a session, or without a resolved association, runs
+    // in the engine's working directory as before; the absence is never
+    // accommodated with an invented workspace.
+    std::string workingDirectory;
+
+    if (settings_.workspaceResolver != nullptr && !request.sessionId.empty())
+    {
+        const projects::WorkspaceResolution resolution =
+            settings_.workspaceResolver->resolve(request.sessionId);
+
+        if (resolution.resolved)
+        {
+            std::error_code directoryError;
+
+            if (!std::filesystem::is_directory(resolution.workspaceRoot, directoryError)
+                || directoryError)
+            {
+                ++refusedExecutionCount_;
+
+                return refusal(error, protocol::ProtocolFailure::Internal,
+                                "the project workspace of session '" + request.sessionId
+                                + "' does not name an existing directory: "
+                                + resolution.workspaceRoot,
+                                false, true);
+            }
+
+            workingDirectory = resolution.workspaceRoot;
+        }
+    }
+
     // The explicit concurrency boundary. An execution beyond it is refused explicitly
     // rather than accommodated, and nothing is invented about it.
     if (inFlight_ >= settings_.maximumConcurrentWorkers)
@@ -1755,7 +1815,8 @@ protocol::InvocationOutcome NativeBashCapability::invoke(const protocol::Invocat
     // One independent execution per invocation. It owns its own progression, timing,
     // result and cleanup, and it settles this identity when it finishes.
     const std::shared_ptr<BashExecutionWorker> worker = machines_.create<BashExecutionWorker>(
-        machines_, settings_, this, command, request.correlationId, request.emitter);
+        machines_, settings_, this, command, workingDirectory, request.correlationId,
+        request.emitter);
 
     *workerReference = worker;
 

@@ -38,6 +38,19 @@ std::string serializeDiagnosticRecord(const DiagnosticRecord& record)
     out << ",\"uptimeMs\":" << uptime;
     out << ",\"syntheticWorkload\":";
     appendBoolean(out, record.engine.syntheticWorkload);
+
+    if (!record.engine.storageRoot.empty())
+    {
+        out << ",\"storageRoot\":";
+        appendQuoted(out, record.engine.storageRoot);
+    }
+
+    if (!record.engine.configurationPath.empty())
+    {
+        out << ",\"configurationPath\":";
+        appendQuoted(out, record.engine.configurationPath);
+    }
+
     out << "}";
 
     out << ",\"counts\":{\"registered\":" << record.registeredCount;

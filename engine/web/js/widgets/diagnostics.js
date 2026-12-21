@@ -109,6 +109,22 @@ function initDiagnostics(app)
             " · seq: " + record.sequence;
         contentContainer.appendChild(counts);
 
+        // The engine's effective storage and configuration locations, when the
+        // startup established them (Mission 11.7, §6). Absence states absence;
+        // nothing is invented here.
+        const engine = record.engine || {};
+
+        if (typeof engine.storageRoot === "string" && engine.storageRoot !== "")
+        {
+            const locations = document.createElement("div");
+            locations.className = "hint";
+            locations.textContent = "storage root: " + engine.storageRoot +
+                (typeof engine.configurationPath === "string" && engine.configurationPath !== ""
+                    ? " · config: " + engine.configurationPath
+                    : "");
+            contentContainer.appendChild(locations);
+        }
+
         const table = document.createElement("table");
 
         const head = document.createElement("tr");

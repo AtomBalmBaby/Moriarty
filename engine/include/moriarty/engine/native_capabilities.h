@@ -38,6 +38,7 @@
 #include <string_view>
 #include <vector>
 
+#include "moriarty/engine/project_registry.h"
 #include "moriarty/engine/protocol.h"
 #include "moriarty/engine/protocol_capabilities.h"
 #include "moriarty/engine/state_machine.h"
@@ -78,6 +79,12 @@ FilesystemOperation filesystemOperationFromName(std::string_view name);
 struct NativeCapabilitySettings
 {
     std::string baseDirectory;
+
+    // The workspace resolver used to resolve workspace-relative paths through
+    // the originating session's project association (Mission 11.7, §5). Null
+    // leaves relative paths resolving against baseDirectory as before; an
+    // absolute path is always used exactly as supplied.
+    projects::WorkspaceResolver* workspaceResolver = nullptr;
 
     std::size_t maximumReadBytes = 4u * 1024u * 1024u;
     std::size_t maximumWriteBytes = 4u * 1024u * 1024u;
@@ -284,6 +291,11 @@ struct NativeBashSettings
     // The execution's own timeout. Each execution owns and checks it.
     std::chrono::milliseconds operationTimeout{ 30000 };
 
+    // The workspace resolver used to establish a command's working directory
+    // through the originating session's project association (Mission 11.7,
+    // §5). Null leaves the command running in the engine's working directory
+    // as before. The engine's process-wide working directory is never changed.
+    projects::WorkspaceResolver* workspaceResolver = nullptr;
     bool validate(std::string& message) const;
 };
 
@@ -325,6 +337,7 @@ public:
                         NativeBashSettings settings,
                         NativeBashCapability* owner,
                         std::string command,
+                        std::string workingDirectory,
                         std::string correlationId,
                         protocol::InvocationEmitter* emitter);
 
@@ -360,6 +373,7 @@ private:
     NativeBashSettings settings_;
     NativeBashCapability* owner_;
     std::string command_;
+    std::string workingDirectory_;
     std::string correlationId_;
     protocol::InvocationEmitter* emitter_;
 

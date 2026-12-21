@@ -39,6 +39,7 @@
 #include <string>
 #include <vector>
 
+#include "moriarty/engine/project_registry.h"
 #include "moriarty/engine/protocol.h"
 #include "moriarty/engine/protocol_capabilities.h"
 #include "moriarty/engine/session.h"
@@ -340,7 +341,9 @@ public:
                             ThreadedRegistry* workers = nullptr,
                             inference::InferenceProviderRegistry* providers = nullptr,
                             configuration::ConfigurationStore* configurationStore = nullptr,
-                            connection::ProviderConnectionSettings connectionSettings = {});
+                            connection::ProviderConnectionSettings connectionSettings = {},
+                            projects::WorkspaceResolver* workspaceResolver = nullptr,
+                            projects::ProjectRegistry* projectRegistry = nullptr);
 
     ~NativeSessionCapability() override;
 
@@ -381,6 +384,11 @@ private:
                                        const std::string& message,
                                        bool executed, bool retryable);
 
+    // Reports the workspace the session's project association resolves to,
+    // when one resolves (Mission 11.7, §5). Absence stays absence: a session
+    // without a resolved association reports no workspace member.
+    void setResolvedWorkspace(protocol::Value& value, const std::string& sessionId) const;
+
     StateMachineList& machines_;
     session::SessionReadinessStore& storeReadiness_;
     std::string scopeName_;
@@ -397,6 +405,13 @@ private:
     inference::InferenceProviderRegistry* providers_;
     configuration::ConfigurationStore* configurationStore_;
     connection::ProviderConnectionSettings connectionSettings_;
+
+    // The workspace resolution and project registry the session capability
+    // feeds and validates its association against. Null when the engine has
+    // not established them; the session then operates without project
+    // association handling, and existing sessions remain accessible.
+    projects::WorkspaceResolver* workspaceResolver_ = nullptr;
+    projects::ProjectRegistry* projectRegistry_ = nullptr;
 
     // A malformed inference bounds section is reported, never accommodated.
     std::string connectionBoundsMessage_;

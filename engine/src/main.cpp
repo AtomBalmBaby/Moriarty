@@ -171,9 +171,17 @@ void printHelp()
     std::cout << "Production options:\n";
     std::cout << "  --engine                        run the production engine explicitly.\n";
     std::cout << "  --engine-port=N                 listening port; default 1701 on loopback; 0 = ephemeral.\n";
+    std::cout << "                                              an explicit port prevails over the engine\n";
+    std::cout << "                                              configuration file's transport.port.\n";
     std::cout << "  --engine-storage-root=DIR       isolated storage root for databases and capabilities.\n";
+    std::cout << "                                              default ~/.moriarty/engine when nothing\n";
+    std::cout << "                                              names one; it is never the workspace root.\n";
     std::cout << "  --engine-config=FILE            engine configuration file.\n";
+    std::cout << "                                              default ~/.moriarty/engine/config.json when\n";
+    std::cout << "                                              that file exists.\n";
     std::cout << "  --providers-config=FILE         existing Moriarty provider configuration file.\n";
+    std::cout << "                                              default ~/.moriarty/moriarty-providers.json\n";
+    std::cout << "                                              when that file exists.\n";
     std::cout << "  --web-root=DIR                  browser interface static asset directory.\n";
     std::cout << "  --demo-duration-ms=N           graceful stop after N milliseconds.\n";
     std::cout << "  --help                         print this help.\n\n";
@@ -555,6 +563,7 @@ int main(int argc, char** argv)
     bool syntheticDemo = false;
     bool helpMode = false;
     std::string webRoot;
+    bool enginePortExplicit = false;
     std::int32_t enginePort = 1701;
     std::int32_t capabilityPort = 0;
     std::string capabilityStorageRoot;
@@ -593,7 +602,10 @@ int main(int argc, char** argv)
         else if (argument == "--help")
             helpMode = true;
         else if (argument.starts_with("--engine-port="))
+        {
             enginePort = static_cast<std::int32_t>(std::strtol(argument.c_str() + 14, nullptr, 10));
+            enginePortExplicit = true;
+        }
         else if (argument.starts_with("--engine-storage-root="))
             engineStorageRoot = argument.substr(22);
         else if (argument.starts_with("--capability-port="))
@@ -634,6 +646,7 @@ int main(int argc, char** argv)
     {
         moriarty::engine::ProductionEnginePaths productionPaths;
         productionPaths.port = enginePort;
+        productionPaths.portExplicit = enginePortExplicit;
         productionPaths.engineConfiguration = paths.engineConfiguration;
         productionPaths.providerConfiguration = paths.providerConfiguration;
         productionPaths.storageRoot = engineStorageRoot;
@@ -691,6 +704,7 @@ int main(int argc, char** argv)
     // through its explicit development flag.
     moriarty::engine::ProductionEnginePaths defaultPaths;
     defaultPaths.port = enginePort;
+    defaultPaths.portExplicit = enginePortExplicit;
     defaultPaths.engineConfiguration = paths.engineConfiguration;
     defaultPaths.providerConfiguration = paths.providerConfiguration;
     defaultPaths.storageRoot = engineStorageRoot;

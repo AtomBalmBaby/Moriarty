@@ -38,7 +38,10 @@ const DEFAULT_LAYOUT =
     diagnostics: { x: 12, y: 948, width: 692, height: 320 },
     // FlexTool presents the contents of the selected committed record and joins
     // the same canvas: its dragging, resizing and persistence are its own.
-    flextool: { x: 716, y: 948, width: 330, height: 320 }
+    flextool: { x: 716, y: 948, width: 330, height: 320 },
+    // Projects join the same canvas: its dragging, resizing and persistence
+    // are its own. Registered projects are viewed and registered here.
+    projects: { x: 12, y: 1268, width: 692, height: 240 }
 };
 
 const app =
@@ -57,6 +60,7 @@ const app =
         models: [],
         selectedModel: "",
         sessions: [],
+        projects: [],
         selectedSession: "",
         history: [],
         now: null,
@@ -249,6 +253,7 @@ async function reloadAuthoritativeState()
 
     await app.widgets.providers.load().catch(() => {});
     await app.widgets.sessions.load().catch(() => {});
+    await app.widgets.projects.load().catch(() => {});
     await app.widgets.diagnostics.subscribe().catch(() => {});
 
     if (app.state.selectedSession !== "")
@@ -363,6 +368,7 @@ function boot()
 
     app.widgets.providers = initProviders(app);
     app.widgets.sessions = initSessions(app);
+    app.widgets.projects = initProjects(app);
     app.widgets.conversation = initConversation(app);
     // FlexTool is registered in the same widget collection as every other
     // canvas widget, so it is positioned, dragged, resized and refreshed alike.

@@ -109,6 +109,12 @@ struct InvocationRequest
     // request that produced it later, so correlation is never extracted from text.
     std::string correlationId;
 
+    // The development session this invocation originated from, provided by the
+    // serving tool worker. Empty when the invocation did not originate from a
+    // session. Capabilities that resolve a workspace use it through the project
+    // association (Mission 11.7, §5); it is never inferred from anything else.
+    std::string sessionId;
+
     // Provided by the serving session when incremental information is expected or the
     // invocation is settled later. Null for an invocation that has no emitter.
     InvocationEmitter* emitter = nullptr;

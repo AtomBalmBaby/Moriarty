@@ -995,7 +995,9 @@ NativeSessionCapability::NativeSessionCapability(StateMachineList& machines,
                                                 ThreadedRegistry* workers,
                                                 inference::InferenceProviderRegistry* providers,
                                                 configuration::ConfigurationStore* configurationStore,
-                                                connection::ProviderConnectionSettings connectionSettings)
+                                                connection::ProviderConnectionSettings connectionSettings,
+                                                projects::WorkspaceResolver* workspaceResolver,
+                                                projects::ProjectRegistry* projectRegistry)
     : machines_(machines),
       storeReadiness_(storeReadiness),
       scopeName_(std::move(scopeName)),
@@ -1005,11 +1007,30 @@ NativeSessionCapability::NativeSessionCapability(StateMachineList& machines,
       workers_(workers),
       providers_(providers),
       configurationStore_(configurationStore),
-      connectionSettings_(std::move(connectionSettings))
+      connectionSettings_(std::move(connectionSettings)),
+      workspaceResolver_(workspaceResolver),
+      projectRegistry_(projectRegistry)
 {
 }
 
 NativeSessionCapability::~NativeSessionCapability() = default;
+
+void NativeSessionCapability::setResolvedWorkspace(protocol::Value& value,
+                                                  const std::string& sessionId) const
+{
+    if (workspaceResolver_ == nullptr)
+        return;
+
+    const projects::WorkspaceResolution resolution = workspaceResolver_->resolve(sessionId);
+
+    if (resolution.resolved)
+    {
+        value.setMember("projectId", protocol::Value::text(resolution.projectId));
+        value.setMember("workspaceRoot", protocol::Value::text(resolution.workspaceRoot));
+        value.setMember("projectName", protocol::Value::text(resolution.projectName));
+    }
+}
+
 
 std::shared_ptr<agent::AgentLoop> NativeSessionCapability::ensureAgentLoop(const std::string& sessionId)
 {
@@ -1108,7 +1129,7 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
             "session_created",
             {
                 parameter("sessionId", "string", "A stable session identity. Generated when empty.", false, false),
-                parameter("projectScope", "string", "The project scope the session belongs to.", false, false),
+                parameter("projectScope", "string", "The registered project identity the session belongs to. Empty leaves the session unassociated; a supplied identity must name a registered project.", false, false),
                 parameter("title", "string", "A human-readable session title.", false, false),
                 parameter("mission", "string", "The mission instruction carried by the session.", false, false)
             }));
@@ -1789,15 +1810,30 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
     if (suffix == "create")
     {
         const std::string identity = sessionId.empty() ? generatedIdentity("session") : sessionId;
+        const std::string projectScope = stringArgument(request.arguments, "projectScope", std::string());
+        const std::string title = stringArgument(request.arguments, "title", std::string());
+        const std::string mission = stringArgument(request.arguments, "mission", std::string());
+
+        // Every explicitly supplied association must name a registered project.
+        // The refusal names what is wrong; an association is never invented and
+        // an existing session is never silently reassigned.
+        if (!projectScope.empty() && projectScope != projects::unassociatedScope
+            && projectRegistry_ != nullptr && projectRegistry_->isReady()
+            && !projectRegistry_->contains(projectScope))
+        {
+            ++refusedExecutionCount_;
+
+            return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                          "no registered project with identifier '" + projectScope +
+                          "'; register it through projects.register first",
+                          false, false);
+        }
 
         auto outcomeHolder = std::make_shared<std::shared_ptr<session::CreateSessionOutcome>>();
 
         machines_.create<SessionOperationExecution>(
             machines_, store, owner, request.correlationId, request.emitter, "session_created",
-            [store, outcomeHolder, identity,
-             projectScope = stringArgument(request.arguments, "projectScope", std::string()),
-             title = stringArgument(request.arguments, "title", std::string()),
-             mission = stringArgument(request.arguments, "mission", std::string()), owner]
+            [store, outcomeHolder, identity, projectScope, title, mission, owner]
             (std::string& failureMessage) -> bool
             {
                 const auto submitted = store->createSession(identity, projectScope, title,
@@ -1816,13 +1852,21 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
 
                 return true;
             },
-            [outcomeHolder]() -> protocol::Value
+            [this, outcomeHolder, identity, projectScope]() -> protocol::Value
             {
                 const session::CreateSessionOutcome& outcome = **outcomeHolder;
+
+                // The association is committed with the session it was created
+                // with, so restarting the engine or reconnecting a browser
+                // preserves it (Mission 11.7, §4).
+                if (workspaceResolver_ != nullptr)
+                    workspaceResolver_->rememberSessionProject(identity, projectScope);
 
                 protocol::Value value = sessionInfoValue(outcome.session);
 
                 value.setMember("alreadyExisted", protocol::Value::boolean(outcome.alreadyExisted));
+
+                setResolvedWorkspace(value, identity);
 
                 return value;
             });
@@ -1856,6 +1900,14 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
                 for (const session::SessionInfo& info : outcome.sessions)
                 {
                     protocol::Value entry = sessionInfoValue(info);
+
+                    // The association each session carries is recorded with the
+                    // workspace resolution, so reconnecting a browser restores
+                    // the association without inventing one (Mission 11.7, §4).
+                    if (workspaceResolver_ != nullptr)
+                        workspaceResolver_->rememberSessionProject(info.id, info.projectScope);
+
+                    setResolvedWorkspace(entry, info.id);
 
                     // The stored status column is written once when a session is
                     // created and is never transitioned, so it is not the session's
@@ -1907,7 +1959,7 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
 
                 return true;
             },
-            [outcomeHolder]() -> protocol::Value
+            [this, outcomeHolder, sessionId]() -> protocol::Value
             {
                 const session::GetSessionOutcome& outcome = **outcomeHolder;
 
@@ -1916,7 +1968,19 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
                 value.setMember("found", protocol::Value::boolean(outcome.found));
 
                 if (outcome.found)
-                    value.setMember("session", sessionInfoValue(outcome.session));
+                {
+                    // The association is recorded so the workspace resolution
+                    // carries it across restarts and reconnects.
+                    if (workspaceResolver_ != nullptr)
+                        workspaceResolver_->rememberSessionProject(sessionId,
+                                                                 outcome.session.projectScope);
+
+                    protocol::Value sessionValue = sessionInfoValue(outcome.session);
+
+                    setResolvedWorkspace(sessionValue, sessionId);
+
+                    value.setMember("session", std::move(sessionValue));
+                }
 
                 value.setMember("recordCount", protocol::Value::integer(outcome.recordCount));
                 value.setMember("executionCount", protocol::Value::integer(outcome.executionCount));
