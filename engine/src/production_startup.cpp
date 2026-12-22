@@ -375,6 +375,27 @@ int runProductionEngine(const ProductionEnginePaths& paths)
                   << "\n; the engine continues without the source-editing capability.\n";
     }
 
+    auto gitChangeWatcher = machines.create<capabilities::GitChangeWatcher>(
+        projectRegistry,
+        [context](const projects::ProjectInfo& project)
+        {
+            protocol::Value content = protocol::Value::object();
+            content.setMember("projectId", protocol::Value::text(project.id));
+            content.setMember("projectName", protocol::Value::text(project.name));
+            content.setMember("worktreeRoot", protocol::Value::text(project.workspaceRoot));
+            context->broadcastNotify("git.changed", content);
+        });
+    // --- Native read-only Git status (minimal Source Control) ----------------
+    capabilities::GitStatusSettings gitSettings;
+    gitSettings.workspaceResolver = &workspaceResolver;
+    auto gitCapability = std::make_unique<capabilities::NativeGitStatusCapability>(gitSettings);
+    if (!context->capabilities().registerLocal("native-engine", gitCapability->declaration(),
+                                               gitCapability.get(), registrationError))
+    {
+        std::cout << "the Git status capability could not be registered: "
+                  << registrationError.describe()
+                  << "\n; the engine continues without the Source Control widget capability.\n";
+    }
     // --- Native projects capability -----------------------------------------
     //
     // Registered projects are viewed and registered through the existing universal

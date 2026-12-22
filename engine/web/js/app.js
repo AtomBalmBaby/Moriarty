@@ -28,7 +28,8 @@ const DEFAULT_LAYOUT =
 {
     providers: { x: 12, y: 12, width: 340, height: 280 },
     sessions: { x: 364, y: 12, width: 340, height: 280 },
-    agent: { x: 716, y: 12, width: 330, height: 280 },
+    source_control: { x: 1058, y: 746, width: 300, height: 190 },
+    agent: { x: 716, y: 12, width: 330, height: 280 }
     todo: { x: 1058, y: 12, width: 300, height: 280 },
     conversation: { x: 12, y: 304, width: 692, height: 430 },
     current_activity: { x: 716, y: 304, width: 330, height: 430 },
@@ -332,6 +333,7 @@ async function selectSession(sessionId, quiet = false)
     await app.widgets.agent.refreshStatus().catch(() => {});
     await app.widgets.todo.load().catch(() => {});
     await app.widgets.context.load().catch(() => {});
+    await app.widgets.source_control.load().catch(() => {});
 
     if (!quiet)
         app.notice("session " + sessionId + " selected");
@@ -423,12 +425,18 @@ function boot()
         else if (topic === "projects.changed")
         {
             refreshOnNotify("projects", () => app.widgets.projects.load());
+            refreshOnNotify("source-control", () => app.widgets.source_control.load());
+        }
+        else if (topic === "git.changed")
+        {
+            refreshOnNotify("source-control", () => app.widgets.source_control.load());
         }
     });
 
     app.widgets.providers = initProviders(app);
     app.widgets.sessions = initSessions(app);
     app.widgets.projects = initProjects(app);
+    app.widgets.source_control = initSourceControl(app);
     app.widgets.conversation = initConversation(app);
     // FlexTool is registered in the same widget collection as every other
     // canvas widget, so it is positioned, dragged, resized and refreshed alike.
