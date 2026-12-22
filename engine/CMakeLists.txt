@@ -140,6 +140,7 @@ add_library(moriarty_engine_core
     src/session_context.cpp
     src/session_capabilities.cpp
     src/agent_loop.cpp
+    src/mission_commander.cpp
     src/threaded_registry.cpp
     src/tool_workers.cpp
     src/outgoing_inference.cpp
@@ -618,6 +619,38 @@ set(AGENT_LOOP_CHECKS
 
 foreach(check IN LISTS AGENT_LOOP_CHECKS)
     add_test(NAME ${check} COMMAND engine_agent_loop_test ${check})
+endforeach()
+
+# Focused Mission Commander continuation verification (Mission 13.2). Each check gets its
+# own real exit code. The actual production state machines run: the Mission Commander in
+# its own independently executing thread, the AgentLoop and its provider connection over an
+# isolated scripted fixture server, and tool workers through the real native capabilities.
+# The Mission 13.1 premature-termination failure is reproduced with a scripted provider:
+# the model requests and consumes tool results, then returns a successful terminal
+# response without tool calls while mission work remains outstanding; the Mission
+# Commander establishes a continuation obligation and resumes progression without an
+# operator message. Every database lives in an isolated scratch directory created by the
+# test itself; no production database, provider configuration or credential is touched.
+add_executable(engine_mission_commander_test tests/mission_commander_test.cpp)
+target_link_libraries(engine_mission_commander_test PRIVATE moriarty_engine_core)
+
+set(MISSION_COMMANDER_CHECKS
+    commander-premature-termination
+    commander-self-continuation
+    commander-mission-complete
+    commander-await-operator
+    commander-auto-continue-disabled
+    commander-operator-continue-pause
+    commander-outstanding-request
+    commander-repeated-termination
+    commander-two-sessions
+    commander-restart-recovery
+    commander-task-observation
+    commander-disposition-validation
+)
+
+foreach(check IN LISTS MISSION_COMMANDER_CHECKS)
+    add_test(NAME ${check} COMMAND engine_mission_commander_test ${check})
 endforeach()
 
 # Focused independent-thread registry verification (Mission 11.1, §1–§2, §11).

@@ -19,6 +19,11 @@ function initAgent(app)
     // click is visibly accounted for instead of guessed at.
     let issuedAction = "";
     let issuedResult = "";
+    // The Auto-continue setting is owned by the engine session: the checkbox
+    // reflects the reported setting and issues the setting operation when the
+    // operator changes it. The issued state is visibly accounted for.
+    let autoContinueCheckbox = null;
+    let settingIssued = "";
     let controlsElement = null;
     let statusContainer = null;
     let pendingContainer = null;
@@ -108,6 +113,46 @@ function initAgent(app)
 
         body.appendChild(controlsElement);
 
+        // The Auto-continue checkbox: the setting is owned by the engine
+        // session, persisted across reloads and restarts, and applied without
+        // an engine restart. Changing it issues the setting operation; the
+        // checkbox reflects the setting the engine reports.
+        const autoContinueRow = document.createElement("div");
+        autoContinueRow.className = "row";
+
+        autoContinueCheckbox = document.createElement("input");
+        autoContinueCheckbox.type = "checkbox";
+        autoContinueCheckbox.disabled = true;
+
+        const autoContinueLabel = document.createElement("label");
+        autoContinueLabel.className = "hint";
+        autoContinueLabel.textContent = "Auto-continue";
+        autoContinueLabel.appendChild(autoContinueCheckbox);
+
+        autoContinueRow.appendChild(autoContinueLabel);
+        body.appendChild(autoContinueRow);
+
+        autoContinueCheckbox.addEventListener("change", () =>
+        {
+            if (app.state.selectedSession === "")
+                return;
+
+            const enabled = autoContinueCheckbox.checked === true;
+
+            settingIssued = "auto-continue " + (enabled ? "on" : "off");
+            app.requestRender("agent");
+
+            app.invoke("session.agent.auto_continue",
+                { sessionId: app.state.selectedSession, enabled })
+                .catch(() => 
+{})
+                .then(() =>
+                {
+                    settingIssued = "";
+                    return refreshStatus();
+                });
+        });
+
         statusContainer = document.createElement("div");
         body.appendChild(statusContainer);
 
@@ -157,6 +202,29 @@ function initAgent(app)
             answered.className = "hint";
             answered.textContent = issuedResult;
             statusContainer.appendChild(answered);
+        }
+
+        if (settingIssued !== "")
+        {
+            const issuing = document.createElement("div");
+            issuing.className = "hint";
+            issuing.textContent = "Issuing " + settingIssued + "…";
+            statusContainer.appendChild(issuing);
+        }
+
+        // The checkbox reflects the setting the engine reports. Without an
+        // established commander the setting is reported as absence and the
+        // control stays disabled rather than inventing a state.
+        if (autoContinueCheckbox !== null)
+        {
+            const status = app.state.agentStatus;
+            const established = status !== null && status.established === true &&
+                status.commanderState !== undefined;
+
+            autoContinueCheckbox.disabled = !established;
+
+            if (established)
+                autoContinueCheckbox.checked = status.commanderState.autoContinue === true;
         }
 
         for (const button of controlsElement.children)
@@ -224,6 +292,45 @@ function initAgent(app)
                     ? " · intervention: " + status.interventionReason
                     : "");
             statusContainer.appendChild(meta);
+
+            // The concise supervisor state: the setting, the disposition
+            // state, the attempts, the outstanding obligation, the suspension
+            // reason and the last decision with its provenance. These are
+            // engine-reported diagnostics, never invented.
+            if (status.commanderState !== undefined)
+            {
+                const commander = status.commanderState;
+
+                const supervisor = document.createElement("div");
+                supervisor.className = "hint";
+
+                const facts = [];
+
+                facts.push("supervisor: auto-continue " + (commander.autoContinue === true ? "on" : "off")
+                    + (commander.autoContinuePersisted === true ? " (persisted)" : " (not persisted)"));
+
+                if (commander.missionComplete === true)
+                    facts.push("mission complete");
+                if (commander.awaitingOperator === true)
+                    facts.push("awaiting operator");
+                if ((commander.unsuccessfulAttempts ?? 0) > 0)
+                    facts.push("unsuccessful attempts: " + commander.unsuccessfulAttempts);
+                if (commander.outstandingObligationId !== undefined && commander.outstandingObligationId !== "")
+                    facts.push("obligation outstanding: " + commander.outstandingObligationId);
+                if (commander.suspensionReason !== undefined && commander.suspensionReason !== "")
+                    facts.push("suspended: " + commander.suspensionReason);
+                if (commander.refusalReason !== undefined && commander.refusalReason !== "")
+                    facts.push("last refusal: " + commander.refusalReason);
+                if (commander.lastDecision !== undefined && commander.lastDecision !== "")
+                    facts.push("last decision: " + commander.lastDecision
+                        + (commander.lastProvenance !== undefined && commander.lastProvenance !== ""
+                            ? " (" + commander.lastProvenance + ")" : ""));
+                if (commander.outstandingTaskCount !== undefined)
+                    facts.push("outstanding tasks: " + commander.outstandingTaskCount);
+
+                supervisor.textContent = facts.join(" · ");
+                statusContainer.appendChild(supervisor);
+            }
 
             const pendingInvocations = status.pendingInvocationIds || [];
             if (pendingInvocations.length > 0)

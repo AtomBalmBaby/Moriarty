@@ -393,6 +393,15 @@ function boot()
             refreshOnNotify("now", () => app.widgets.current_activity.loadNow());
             refreshOnNotify("agent-status", () => app.widgets.agent.refreshStatus());
         }
+        else if (topic === "mission.commander")
+        {
+            if (app.state.selectedSession === "")
+                return;
+
+            // Mission Commander supervisor state occurrences drive the
+            // agent controls' incremental retrieval; no polling exists.
+            refreshOnNotify("agent-status", () => app.widgets.agent.refreshStatus());
+        }
         else if (topic === "session.todos")
         {
             if (app.state.selectedSession === "")

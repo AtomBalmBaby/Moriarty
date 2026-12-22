@@ -81,6 +81,57 @@ protocol::OperationDeclaration operation(const std::string& name, const std::str
     return declaration;
 }
 
+// The concise supervisory state of one session's Mission Commander, rendered
+// through the existing value representation. It is operator diagnostics; it is
+// never model-facing conversation content.
+protocol::Value buildCommanderValue(const commander::CommanderStatus& status)
+{
+    protocol::Value value = protocol::Value::object();
+
+    value.setMember("sessionId", protocol::Value::text(status.sessionId));
+    value.setMember("autoContinue", protocol::Value::boolean(status.autoContinue));
+    value.setMember("autoContinuePersisted", protocol::Value::boolean(status.autoContinuePersisted));
+    value.setMember("missionComplete", protocol::Value::boolean(status.missionComplete));
+    value.setMember("awaitingOperator", protocol::Value::boolean(status.awaitingOperator));
+    value.setMember("lastTerminationCondition", protocol::Value::text(status.lastTerminationCondition));
+    value.setMember("lastDisposition", protocol::Value::text(status.lastDisposition));
+    value.setMember("lastDecision", protocol::Value::text(status.lastDecision));
+    value.setMember("lastProvenance", protocol::Value::text(status.lastProvenance));
+    value.setMember("refusalReason", protocol::Value::text(status.refusalReason));
+    value.setMember("unsuccessfulAttempts", protocol::Value::integer(
+        static_cast<std::int64_t>(status.unsuccessfulAttempts)));
+    value.setMember("outstandingObligationId", protocol::Value::text(status.outstandingObligationId));
+    value.setMember("suspensionReason", protocol::Value::text(status.suspensionReason));
+    value.setMember("outstandingTaskCount", protocol::Value::integer(
+        static_cast<std::int64_t>(status.outstandingTaskCount)));
+    value.setMember("lastTaskTransition", protocol::Value::text(status.lastTaskTransition));
+
+    protocol::Value records = protocol::Value::array(std::vector<protocol::Value>());
+
+    for (const commander::CommanderRecord& record : status.records)
+    {
+        protocol::Value entry = protocol::Value::object();
+
+        entry.setMember("atMs", protocol::Value::integer(
+            static_cast<std::int64_t>(record.atMs)));
+        entry.setMember("terminationCondition", protocol::Value::text(record.terminationCondition));
+        entry.setMember("disposition", protocol::Value::text(record.disposition));
+        entry.setMember("decision", protocol::Value::text(record.decision));
+        entry.setMember("provenance", protocol::Value::text(record.provenance));
+        entry.setMember("reason", protocol::Value::text(record.reason));
+        entry.setMember("unsuccessfulAttempts", protocol::Value::integer(
+            static_cast<std::int64_t>(record.unsuccessfulAttempts)));
+        entry.setMember("obligationId", protocol::Value::text(record.obligationId));
+        entry.setMember("suspensionReason", protocol::Value::text(record.suspensionReason));
+
+        records.push(std::move(entry));
+    }
+
+    value.setMember("records", std::move(records));
+
+    return value;
+}
+
 std::string stringArgument(const protocol::Value& arguments, const std::string& name, const std::string& fallback)
 {
     const protocol::Value* value = arguments.member(name);
@@ -1010,7 +1061,9 @@ NativeSessionCapability::NativeSessionCapability(StateMachineList& machines,
                                                 configuration::ConfigurationStore* configurationStore,
                                                 connection::ProviderConnectionSettings connectionSettings,
                                                 projects::WorkspaceResolver* workspaceResolver,
-                                                projects::ProjectRegistry* projectRegistry)
+                                                projects::ProjectRegistry* projectRegistry,
+                                                commander::MissionCommanderRegistry* commanders,
+                                                std::function<void(const protocol::Value&)> missionNotifier)
     : machines_(machines),
       storeReadiness_(storeReadiness),
       scopeName_(std::move(scopeName)),
@@ -1022,7 +1075,9 @@ NativeSessionCapability::NativeSessionCapability(StateMachineList& machines,
       configurationStore_(configurationStore),
       connectionSettings_(std::move(connectionSettings)),
       workspaceResolver_(workspaceResolver),
-      projectRegistry_(projectRegistry)
+      projectRegistry_(projectRegistry),
+      commanders_(commanders),
+      missionNotifier_(std::move(missionNotifier))
 {
 }
 
@@ -1076,6 +1131,24 @@ std::shared_ptr<agent::AgentLoop> NativeSessionCapability::ensureAgentLoop(const
 
     workers_->registerThread("agent-loop-" + sessionId, loop);
 
+    // The Mission Commander for this session: an independent registered state
+    // machine evaluating and establishing continuation obligations. It is
+    // admitted for independent execution alongside the loop, observes the
+    // session's task records through the existing committed-change
+    // notification infrastructure, and is published for the model-facing
+    // mission capability.
+    auto commander = std::make_shared<commander::MissionCommander>(
+        sessionId, store, commander::MissionCommanderSettings(), loop, queue.get(),
+        nowTracker_, store != nullptr ? store->changeNotifications() : nullptr,
+        missionNotifier_);
+
+    workers_->registerThread("mission-commander-" + sessionId, commander);
+
+    commandersBySession_[sessionId] = commander;
+
+    if (commanders_ != nullptr)
+        commanders_->publish(sessionId, commander);
+
     // The connection's own bounds load through the existing engine
     // configuration infrastructure. An unpublished configuration keeps the
     // documented defaults; a malformed section is reported, never accommodated.
@@ -1119,6 +1192,15 @@ std::shared_ptr<agent::AgentLoop> NativeSessionCapability::tryAgentLoop(const st
     std::lock_guard<std::mutex> lock(loopsMutex_);
     const auto found = agentLoops_.find(sessionId);
     return found == agentLoops_.end() ? nullptr : found->second.lock();
+}
+
+std::shared_ptr<commander::MissionCommander> NativeSessionCapability::tryCommander(const std::string& sessionId) const
+{
+    std::lock_guard<std::mutex> lock(loopsMutex_);
+
+    const auto found = commandersBySession_.find(sessionId);
+
+    return found == commandersBySession_.end() ? nullptr : found->second.lock();
 }
 
 
@@ -1180,6 +1262,17 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
             "agent.pending.delete", "Delete the pending delivery obligation without erasing history.", "agent_pending_delete",
             { parameter("sessionId", "string", "The persistent session identity.", true),
               parameter("invocationId", "string", "The pending tool invocation identity.", true) }));
+
+        declaration.operations.push_back(operation(
+            "agent.auto_continue", "Read or set the session's Auto-continue setting. The setting is owned by the engine session, persisted across interface reloads and engine restarts, independently configurable for each session, and applied without an engine restart. Its absence reports the current setting; its presence sets it.",
+            "agent_auto_continue",
+            { parameter("sessionId", "string", "The persistent session identity.", true),
+              parameter("enabled", "boolean", "Set the setting when present.", false) }));
+
+        declaration.operations.push_back(operation(
+            "agent.continue", "Request continuation explicitly: the Mission Commander establishes the continuation obligation through the authoritative boundary without fabricating user authorship.",
+            "agent_continue",
+            { parameter("sessionId", "string", "The persistent session identity.", true) }));
 
         declaration.operations.push_back(operation(
             "list", "Discover the sessions this engine has persisted.", "session_list", {}));
@@ -1272,7 +1365,7 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
         declaration.operations.push_back(operation(
             "todo.add", "Add a session-scoped TODO.", "session_todo",
             {
-                parameter("sessionId", "string", "The session identity.", true),
+                parameter("sessionId", "string", "The session identity. A model-originated invocation carries it through the serving session; it is optional here so that invocation validates.", false),
                 parameter("todoId", "string", "A stable TODO identity. Generated when empty.", false, false),
                 parameter("title", "string", "The TODO title.", true),
                 parameter("details", "string", "The TODO details.", false, false)
@@ -1280,12 +1373,12 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
 
         declaration.operations.push_back(operation(
             "todo.list", "List a session's TODOs.", "session_todo_list",
-            { parameter("sessionId", "string", "The session identity.", true) }));
+            { parameter("sessionId", "string", "The session identity. A model-originated invocation carries it through the serving session; it is optional here so that invocation validates.", false) }));
 
         declaration.operations.push_back(operation(
             "todo.update", "Update a session TODO's status.", "session_todo",
             {
-                parameter("sessionId", "string", "The session identity.", true),
+                parameter("sessionId", "string", "The session identity. A model-originated invocation carries it through the serving session; it is optional here so that invocation validates.", false),
                 parameter("todoId", "string", "The TODO identity.", true),
                 parameter("status", "string", "The new status.", true)
             }));
@@ -1410,7 +1503,9 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
         // Observing is not initiating: the status observation reads an already
         // established loop and reports its absence. Selecting a session and
         // polling its state must not start execution.
-        const bool observational = suffix == "agent.status";
+        const bool observational = suffix == "agent.status"
+            || (suffix == "agent.auto_continue"
+                && request.arguments.member("enabled") == nullptr);
 
         std::shared_ptr<agent::AgentLoop> loop = observational
             ? tryAgentLoop(sessionId)
@@ -1494,6 +1589,76 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
                 idMember->asString(invocationId);
             loop->deletePendingResult(invocationId);
         }
+        else if (suffix == "agent.auto_continue")
+        {
+            const protocol::Value* enabledMember = request.arguments.member("enabled");
+
+            std::shared_ptr<commander::MissionCommander> commander = tryCommander(sessionId);
+
+            if (commander == nullptr)
+            {
+                // An unestablished commander is reported as absence, never
+                // invented.
+                protocol::InvocationOutcome absent;
+                absent.succeeded = true;
+                absent.result = protocol::Value::object();
+                absent.result.setMember("sessionId", protocol::Value::text(sessionId));
+                absent.result.setMember("established", protocol::Value::boolean(false));
+                absent.result.setMember("commander", protocol::Value::boolean(false));
+                return absent;
+            }
+
+            protocol::InvocationOutcome outcome;
+            outcome.succeeded = true;
+            outcome.result = protocol::Value::object();
+            outcome.result.setMember("sessionId", protocol::Value::text(sessionId));
+            outcome.result.setMember("established", protocol::Value::boolean(true));
+            outcome.result.setMember("commander", protocol::Value::boolean(true));
+
+            if (enabledMember != nullptr)
+            {
+                bool enabled = false;
+                enabledMember->asBoolean(enabled);
+
+                // The setting is applied immediately, without an engine
+                // restart, and persisted for the session. A persistence
+                // refusal is reported with its real reason.
+                const bool persisted = commander->setAutoContinue(enabled);
+
+                outcome.result.setMember("autoContinue",
+                    protocol::Value::boolean(commander->autoContinue()));
+                outcome.result.setMember("autoContinuePersisted",
+                    protocol::Value::boolean(persisted));
+            }
+
+            outcome.result.setMember("commanderState",
+                buildCommanderValue(commander->status()));
+
+            return outcome;
+        }
+        else if (suffix == "agent.continue")
+        {
+            std::shared_ptr<commander::MissionCommander> commander = tryCommander(sessionId);
+
+            if (commander == nullptr)
+                return refuse(error, protocol::ProtocolFailure::NotFound,
+                              "the session or session store is unavailable", false, true);
+
+            // The explicit operator continuation request is one of the three
+            // distinct inputs to the one supervisory mechanism.
+            commander->requestOperatorContinuation();
+
+            protocol::InvocationOutcome outcome;
+            outcome.succeeded = true;
+            outcome.result = protocol::Value::object();
+            outcome.result.setMember("sessionId", protocol::Value::text(sessionId));
+            outcome.result.setMember("established", protocol::Value::boolean(true));
+            outcome.result.setMember("commander", protocol::Value::boolean(true));
+            outcome.result.setMember("commanderState",
+                buildCommanderValue(commander->status()));
+
+            return outcome;
+        }
         agent::AgentStatus status = loop->status();
         outcome.result.setMember("sessionId", protocol::Value::text(status.sessionId));
         outcome.result.setMember("paused", protocol::Value::boolean(status.paused));
@@ -1513,6 +1678,13 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
             pendingInvocationIds.push(protocol::Value::text(invocationId));
         outcome.result.setMember("pendingInvocationIds", std::move(pendingInvocationIds));
         outcome.result.setMember("interventionReason", protocol::Value::text(status.interventionReason));
+
+        // The concise supervisory state, when a commander is established for
+        // this session. Its absence stays absence and is never invented.
+        std::shared_ptr<commander::MissionCommander> commander = tryCommander(sessionId);
+
+        if (commander != nullptr)
+            outcome.result.setMember("commanderState", buildCommanderValue(commander->status()));
         return outcome;
     }
 
@@ -1786,7 +1958,14 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
                       "this invocation carries no correlation identity to settle", false, false);
     }
 
-    const std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+    std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+    // Mission 13.2 addendum: an invocation originating from a development
+    // session carries the session identity through the serving tool worker's
+    // request, exactly as the capability contract provides it. An operator
+    // invocation supplies it as an argument. The request-provided origin is
+    // authoritative when the argument is absent; it is never invented.
+    if (sessionId.empty())
+        sessionId = request.sessionId;
 
     if (sessionId.empty() && suffix != "create" && suffix != "list")
     {

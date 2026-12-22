@@ -47,6 +47,7 @@
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
 #include "moriarty/engine/agent_loop.h"
+#include "moriarty/engine/mission_commander.h"
 #include "moriarty/engine/outgoing_inference.h"
 #include "moriarty/engine/threaded_registry.h"
 #include "moriarty/engine/provider_connection.h"
@@ -343,7 +344,9 @@ public:
                             configuration::ConfigurationStore* configurationStore = nullptr,
                             connection::ProviderConnectionSettings connectionSettings = {},
                             projects::WorkspaceResolver* workspaceResolver = nullptr,
-                            projects::ProjectRegistry* projectRegistry = nullptr);
+                            projects::ProjectRegistry* projectRegistry = nullptr,
+                            commander::MissionCommanderRegistry* commanders = nullptr,
+                            std::function<void(const protocol::Value&)> missionNotifier = {});
 
     ~NativeSessionCapability() override;
 
@@ -375,6 +378,9 @@ public:
 
     std::shared_ptr<agent::AgentLoop> ensureAgentLoop(const std::string& sessionId);
     std::shared_ptr<agent::AgentLoop> tryAgentLoop(const std::string& sessionId) const;
+    // The Mission Commander established for one session, when one exists.
+    // Absence is reported per invocation, never accommodated.
+    std::shared_ptr<commander::MissionCommander> tryCommander(const std::string& sessionId) const;
     // Called by one of its own executions when it settles.
     void recordExecutionSettled();
 
@@ -429,6 +435,12 @@ private:
     // One provider connection per session, admitted for independent execution
     // alongside that session's agent loop.
     std::unordered_map<std::string, std::weak_ptr<connection::ProviderConnection>> providerConnections_;
+    // The published commanders of the established sessions and the supervisor
+    // notification bridge. Null/empty when the engine has not established
+    // them; the session then operates without supervisory continuation.
+    commander::MissionCommanderRegistry* commanders_ = nullptr;
+    std::function<void(const protocol::Value&)> missionNotifier_;
+    std::unordered_map<std::string, std::weak_ptr<commander::MissionCommander>> commandersBySession_;
 };
 
 }

@@ -295,6 +295,21 @@ struct AppendRecordOutcome
     bool duplicate = false;
 };
 
+// One persisted session metadata entry (Mission 13.2). A session setting owned
+// by the engine session: it survives interface reloads and engine restarts,
+// is independently configurable for each session and is applied without a
+// restart. Absence stays absence: a missing key is reported as not found and
+// is never invented as a value.
+struct SessionMetadataOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    // Whether the key actually exists. Absence stays absence.
+    bool found = false;
+    std::string value;
+};
+
 struct CommitCompletionOutcome
 {
     bool succeeded = false;
@@ -526,6 +541,18 @@ public:
                                                     const std::string& content,
                                                     const std::string& payload,
                                                     const std::string& owner);
+
+    // One persisted session metadata entry. Read from, or written to, the
+    // session's durable metadata. A repeated write of the same key replaces the
+    // stored value; the entry is owned by the session and never by an interface.
+    Submitted<SessionMetadataOutcome> getSessionMetadata(const std::string& sessionId,
+                                                          const std::string& key,
+                                                          const std::string& owner);
+
+    Submitted<SessionMetadataOutcome> setSessionMetadata(const std::string& sessionId,
+                                                          const std::string& key,
+                                                          const std::string& value,
+                                                          const std::string& owner);
 
     Submitted<HistoryOutcome> fetchHistory(const std::string& sessionId,
                                            std::int64_t afterSeq,

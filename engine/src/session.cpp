@@ -619,6 +619,134 @@ Submitted<AppendRecordOutcome> SessionStore::appendRecord(const std::string& ses
         owner, outcome);
 }
 
+Submitted<SessionMetadataOutcome> SessionStore::getSessionMetadata(const std::string& sessionId,
+                                                                  const std::string& key,
+                                                                  const std::string& owner)
+{
+    auto outcome = std::make_shared<SessionMetadataOutcome>();
+
+    return submitOperation(
+        [outcome, sessionId, key]
+        (sqlite::Connection& connection, database::OperationResult& result)
+        {
+            sqlite::ErrorInfo error;
+
+            if (sessionId.empty() || key.empty())
+            {
+                failOperation(result, "a session identity and metadata key are required");
+                outcome->message = "a session identity and metadata key are required";
+                return;
+            }
+
+            sqlite::Statement statement;
+
+            if (!connection.prepare(
+                    "SELECT value FROM session_metadata WHERE session_id = ? AND key = ?",
+                    statement, error))
+            {
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
+            }
+
+            if (!statement.bindText(1, sessionId, error) ||
+                !statement.bindText(2, key, error))
+            {
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
+            }
+
+            // A missing key stays missing: absence is reported, never invented.
+            if (statement.step(error))
+            {
+                outcome->found = true;
+                outcome->value = statement.columnText(0);
+            }
+
+            outcome->succeeded = true;
+            result.succeeded = true;
+        },
+        owner, outcome);
+}
+
+Submitted<SessionMetadataOutcome> SessionStore::setSessionMetadata(const std::string& sessionId,
+                                                                  const std::string& key,
+                                                                  const std::string& value,
+                                                                  const std::string& owner)
+{
+    auto outcome = std::make_shared<SessionMetadataOutcome>();
+
+    return submitOperation(
+        [outcome, sessionId, key, value]
+        (sqlite::Connection& connection, database::OperationResult& result)
+        {
+            sqlite::ErrorInfo error;
+
+            if (sessionId.empty() || key.empty())
+            {
+                failOperation(result, "a session identity and metadata key are required");
+                outcome->message = "a session identity and metadata key are required";
+                return;
+            }
+
+            sqlite::Transaction transaction(connection);
+
+            if (!transaction.beginImmediate(error))
+            {
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
+            }
+
+            sqlite::Statement statement;
+
+            // One owned setting per session and key: a repeated write replaces
+            // the stored value rather than accumulating duplicates.
+            if (!connection.prepare(
+                    "INSERT INTO session_metadata (session_id, key, value, updated_at) "
+                    "VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(session_id, key) DO UPDATE SET "
+                    "value = excluded.value, updated_at = excluded.updated_at",
+                    statement, error))
+            {
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
+            }
+
+            if (!statement.bindText(1, sessionId, error) ||
+                !statement.bindText(2, key, error) ||
+                !statement.bindText(3, value, error) ||
+                !statement.bindText(4, currentTimestamp(), error))
+            {
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
+            }
+
+            if (!statement.run(error))
+            {
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
+            }
+
+            if (!transaction.commit(error))
+            {
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
+            }
+
+            outcome->succeeded = true;
+            outcome->found = true;
+            outcome->value = value;
+            result.succeeded = true;
+        },
+        owner, outcome);
+}
+
 Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
     const std::string& sessionId, const InferenceCompletion& completion,
     const std::string& owner)

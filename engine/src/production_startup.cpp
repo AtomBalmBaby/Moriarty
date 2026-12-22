@@ -29,6 +29,7 @@
 #include "moriarty/engine/database.h"
 #include "moriarty/engine/diagnostic.h"
 #include "moriarty/engine/inference_capabilities.h"
+#include "moriarty/engine/mission_commander.h"
 #include "moriarty/engine/native_capabilities.h"
 #include "moriarty/engine/project_registry.h"
 #include "moriarty/engine/openai_compatible_provider.h"
@@ -441,6 +442,24 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     if (inferenceCapability)
         inferenceCapability->setContextManager(contextManager.get());
 
+
+    // --- Mission Commander foundation (Mission 13.2) -------------------------
+    //
+    // The published commanders of the established sessions and the model-facing
+    // mission capability. The capability never invokes inference and never
+    // establishes a separate execution path: the Mission Commander interprets
+    // and fulfills disposition requests through the existing session and
+    // execution infrastructure. Supervisor state occurrences are published to
+    // connected participants through the existing notification infrastructure,
+    // so no polling exists.
+    commander::MissionCommanderRegistry commanderRegistry;
+
+    auto missionCapability = std::make_unique<capabilities::NativeMissionCapability>(&commanderRegistry);
+
+    if (!context->capabilities().registerLocal("native-engine", missionCapability->declaration(),
+                                              missionCapability.get(), registrationError))
+        std::cout << "the mission capability could not be registered: " << registrationError.describe()
+                  << "\n; the engine continues without model-requested continuation.\n";
     // --- Native session capability ------------------------------------------
     //
     // Session and context operations are exposed through the existing
@@ -450,7 +469,11 @@ int runProductionEngine(const ProductionEnginePaths& paths)
             machines, sessionStoreReadiness, database::engineScopeName, &nowTracker,
             contextManager.get(), &context->capabilities(), &workers,
             &inferenceProviders, &configurationStore, connection::ProviderConnectionSettings(),
-            &workspaceResolver, &projectRegistry);
+            &workspaceResolver, &projectRegistry, &commanderRegistry,
+            [context](const protocol::Value& content)
+            {
+                context->broadcastNotify("mission.commander", content);
+            });
 
     if (!context->capabilities().registerLocal("native-engine", sessionCapability->declaration(),
                                               sessionCapability.get(), registrationError))
