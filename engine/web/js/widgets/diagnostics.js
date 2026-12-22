@@ -41,6 +41,10 @@ function initDiagnostics(app)
     let subscribed = false;
     let error = "";
     let contentContainer = null;
+    // The instant the last published diagnostic record was received, so the
+    // displayed elapsed time advances client-side between publications without
+    // any repeated engine request.
+    let recordReceivedAt = Date.now();
 
     async function subscribe()
     {
@@ -71,6 +75,7 @@ function initDiagnostics(app)
                 return;
 
             app.state.diagnostics = message.content;
+            recordReceivedAt = Date.now();
             app.requestRender("diagnostics");
         });
 
@@ -167,6 +172,35 @@ function initDiagnostics(app)
             }
         }
 
+        // Invocation activity (Mission 12 §6): the originating participant, the
+        // capability namespace and operation, the invocation frequency, the
+        // operation lifecycle and the outstanding protocol requests, published
+        // through the existing diagnostic record contract. Absence states
+        // absence; nothing is invented.
+        const invocations = record.invocations || [];
+
+        if (invocations.length > 0)
+        {
+            const heading = document.createElement("div");
+            heading.className = "hint";
+            heading.textContent = "Invocation activity:";
+            contentContainer.appendChild(heading);
+
+            for (const invocation of invocations)
+            {
+                const entry = document.createElement("div");
+                entry.className = "hint";
+
+                entry.textContent =
+                    String(invocation.participant) + " · " + String(invocation.operation) +
+                    " · invoked: " + String(invocation.invokedCount ?? 0) +
+                    " · outstanding: " + String(invocation.outstandingCount ?? 0) +
+                    " · " + String(invocation.lastLifecycle ?? "");
+
+                contentContainer.appendChild(entry);
+            }
+        }
+
         const table = document.createElement("table");
 
         const head = document.createElement("tr");
@@ -195,7 +229,13 @@ function initDiagnostics(app)
             row.appendChild(stateCell);
 
             const elapsedCell = document.createElement("td");
-            elapsedCell.textContent = formatElapsed(instance.elapsedMs);
+            // The elapsed time advances client-side from the reported value and
+            // the actual publication instant: no repeated engine request is
+            // required merely to advance a displayed clock.
+            const elapsedMs = typeof instance.elapsedMs === "number" && Number.isFinite(instance.elapsedMs)
+                ? instance.elapsedMs + Math.max(0, Date.now() - recordReceivedAt)
+                : instance.elapsedMs;
+            elapsedCell.textContent = formatElapsed(elapsedMs);
             row.appendChild(elapsedCell);
 
             table.appendChild(row);

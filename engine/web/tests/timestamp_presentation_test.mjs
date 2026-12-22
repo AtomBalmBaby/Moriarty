@@ -31,6 +31,7 @@ const widgetFiles =
     "content-subject.js",
     "content-default.js",
     "content-host.js",
+    "loading-overlay.js",
     "conversation.js",
     "current_activity.js"
 ];

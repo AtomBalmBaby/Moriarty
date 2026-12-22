@@ -19,6 +19,19 @@ namespace moriarty::engine::capabilities
 namespace
 {
 
+// One history window is a transport page over the existing retrieval contract,
+// never a limit on history: a consumer advances the offset until the window reports
+// completion, so the whole committed history is still retrieved. The serialized
+// response stays below the native protocol frame bound with a margin that covers the
+// envelope members a window response carries beside its records, so one window
+// always frames into exactly one protocol frame.
+constexpr std::size_t historyWindowSerializedBudget =
+    protocol::defaultMaximumFrameBytes - (64u * 1024u);
+
+// The number of records one window asks the store for. Larger histories are reached
+// by successive windows, not by a bigger single response.
+constexpr std::int64_t historyWindowRecords = 256;
+
 std::atomic<std::int64_t> generatedIdentityCounter{ 0 };
 
 std::string generatedIdentity(const std::string& prefix)
@@ -1184,9 +1197,9 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
                 parameter("sessionId", "string", "The session identity.", true),
                 parameter("afterSeq", "integer", "Only records after this sequence.", false, false),
                 parameter("kind", "string", "Only records of this kind.", false, false),
-                parameter("limit", "integer", "Maximum records returned.", false, false)
+                parameter("offset", "integer", "Start this window at this position of the committed history.", false, false),
+                parameter("limit", "integer", "Records one window asks the store for.", false, false)
             }));
-
         declaration.operations.push_back(operation(
             "now", "Observe NOW information for a session: requests currently being assembled, "
                    "their evolving thinking, response text, tool calls and reported progress. "
@@ -1993,16 +2006,24 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
     {
         const std::int64_t afterSeq = integerArgument(request.arguments, "afterSeq").value_or(0);
         const std::string kind = stringArgument(request.arguments, "kind", std::string());
-        const std::int64_t limit = integerArgument(request.arguments, "limit").value_or(0);
+        const std::int64_t offset = integerArgument(request.arguments, "offset").value_or(0);
+        const std::int64_t requested = integerArgument(request.arguments, "limit").value_or(0);
 
-        auto outcomeHolder = std::make_shared<std::shared_ptr<session::HistoryOutcome>>();
+        // A window is a transport page over the existing retrieval contract, never a
+        // limit on history. A consumer that names no record count receives one window
+        // and advances the offset until the engine reports the committed history is
+        // complete, so the whole history is still retrieved.
+        const std::int64_t windowRecords = requested > 0 ? requested : historyWindowRecords;
 
-        machines_.create<SessionOperationExecution>(
-            machines_, store, owner, request.correlationId, request.emitter, "session_history",
-            [store, outcomeHolder, sessionId, afterSeq, kind, limit, owner]
+        auto outcomeHolder = std::make_shared<std::shared_ptr<session::HistoryWindowOutcome>>();
+
+        machines_.create<SessionOperationExecution>
+            (machines_, store, owner, request.correlationId, request.emitter, "session_history",
+            [store, outcomeHolder, sessionId, afterSeq, kind, offset, windowRecords, owner]
             (std::string& failureMessage) -> bool
             {
-                const auto submitted = store->fetchHistory(sessionId, afterSeq, kind, limit, owner);
+                const auto submitted =
+                    store->fetchHistoryWindow(sessionId, kind, afterSeq, offset, windowRecords, owner);
 
                 if (!submitted.submitted())
                 {
@@ -2014,20 +2035,58 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
 
                 return true;
             },
-            [outcomeHolder]() -> protocol::Value
+            [outcomeHolder, offset]() -> protocol::Value
             {
-                const session::HistoryOutcome& outcome = **outcomeHolder;
+                const session::HistoryWindowOutcome& outcome = **outcomeHolder;
 
                 protocol::Value records = protocol::Value::array(std::vector<protocol::Value>());
 
+                // One window carries only as much as frames into exactly one protocol
+                // frame. Each record's own serialized size is measured, so the bound is
+                // the actual serialized size rather than an assumption taken from raw
+                // byte counts. Records that do not fit are never discarded: the offset
+                // advances only by the records this window returned, so the next window
+                // begins with them and the committed history stays whole.
+                std::size_t serializedBytes = 0;
+                std::size_t included = 0;
+
                 for (const session::SessionRecord& record : outcome.records)
-                    records.push(recordValue(record));
+                {
+                    protocol::Value value = recordValue(record);
+                    const std::size_t recordBytes = value.serialize().size();
+
+                    if (serializedBytes + recordBytes > historyWindowSerializedBudget)
+                        break;
+
+                    serializedBytes += recordBytes;
+                    records.push(std::move(value));
+                    ++included;
+                }
+
+                // A window that carried no record although the store returned some
+                // states that explicitly rather than presenting an empty history as
+                // the session's committed information.
+                const bool stalled = included == 0 && !outcome.records.empty();
 
                 protocol::Value value = protocol::Value::object();
 
                 value.setMember("records", std::move(records));
-                value.setMember("count",
+                value.setMember("count", protocol::Value::integer(static_cast<std::int64_t>(included)));
+                value.setMember("offset", protocol::Value::integer(offset));
+                value.setMember("nextOffset",
+                               protocol::Value::integer(offset + static_cast<std::int64_t>(included)));
+                value.setMember("windowCount",
                                protocol::Value::integer(static_cast<std::int64_t>(outcome.records.size())));
+                value.setMember("complete", protocol::Value::boolean(outcome.complete && included == outcome.records.size()));
+                value.setMember("stalled", protocol::Value::boolean(stalled));
+                value.setMember("serializedBytes", protocol::Value::integer(static_cast<std::int64_t>(serializedBytes)));
+
+                // The reported committed count the retrieval filter matches. A
+                // consumer presenting progress states this reported information;
+                // a count that could not be observed is absent rather than an
+                // invented zero.
+                if (outcome.total >= 0)
+                    value.setMember("total", protocol::Value::integer(outcome.total));
 
                 return value;
             });

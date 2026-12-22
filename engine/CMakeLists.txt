@@ -119,6 +119,8 @@ add_library(moriarty_engine_core
     src/sqlite.cpp
     src/database.cpp
     src/change_notification.cpp
+    src/session_commit_notifier.cpp
+    src/activity_notifier.cpp
     src/transport.cpp
     src/tcp_transport.cpp
     src/protocol.cpp
@@ -368,6 +370,8 @@ set(CHANGE_NOTIFICATION_CHECKS
     notification-publication-after-transaction-completion
     notification-publication-after-autocommit-completion
     notification-not-visible-before-committed-information
+    notification-commit-bridge
+    activity-notification-bridge
     notification-savepoint-rollback-semantics)
 
 foreach(check IN LISTS CHANGE_NOTIFICATION_CHECKS)
@@ -548,6 +552,8 @@ set(SESSION_CHECKS
     session-unresolved-tool-relationships
     session-history-after-filtering
     session-large-history-shrinkage
+    session-history-window-delivery
+    session-history-window-chronology
     session-budget-and-headroom
     session-essential-fit-failure
     session-active-candidate-coexistence

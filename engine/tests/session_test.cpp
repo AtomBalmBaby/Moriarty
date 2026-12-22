@@ -2566,6 +2566,416 @@ void checkPromotionChangesProjectionWithoutChangingWas()
     cleanup(root);
 }
 
+// The body of one committed tool result. Large enough that a whole committed history
+// of the session below cannot be carried by a single native protocol frame.
+std::string sustainedResultBody()
+{
+    return std::string(30000, 'x');
+}
+
+// One committed record rendered exactly as the history capability renders it.
+protocol::Value committedRecordValue(const SessionRecord& record)
+{
+    protocol::Value value = protocol::Value::object();
+
+    value.setMember("id", protocol::Value::text(record.id));
+    value.setMember("seq", protocol::Value::integer(record.seq));
+    value.setMember("kind", protocol::Value::text(record.kind));
+    value.setMember("role", protocol::Value::text(record.role));
+    value.setMember("requestId", protocol::Value::text(record.requestId));
+    value.setMember("parentId", protocol::Value::text(record.parentId));
+    value.setMember("content", protocol::Value::text(record.content));
+    value.setMember("payload", protocol::Value::text(record.payload));
+    value.setMember("recordedAt", protocol::Value::text(record.recordedAt));
+
+    if (record.originAtMs != 0)
+        value.setMember("originAtMs", protocol::Value::integer(static_cast<std::int64_t>(record.originAtMs)));
+
+    if (record.originSeq != 0)
+        value.setMember("originSeq", protocol::Value::integer(record.originSeq));
+
+    return value;
+}
+
+// Whether one response carrying these records frames into exactly one native
+// protocol frame. This is the boundary the affected session crossed.
+bool framesAsOneResponse(const std::vector<SessionRecord>& records)
+{
+    protocol::Value array = protocol::Value::array(std::vector<protocol::Value>());
+
+    for (const SessionRecord& record : records)
+        array.push(committedRecordValue(record));
+
+    protocol::Value content = protocol::Value::object();
+    content.setMember("records", std::move(array));
+
+    protocol::Message response;
+    response.kind = protocol::MessageKind::Result;
+    response.hasId = true;
+    response.id = "framing-probe";
+    response.hasSettlement = true;
+    response.succeeded = true;
+    response.resultType = "session_history";
+    response.content = std::move(content);
+
+    protocol::ProtocolError encodeError;
+    const std::string payload = protocol::encodeMessage(response, encodeError);
+
+    if (!encodeError.isNone())
+        return false;
+
+    protocol::FrameEncoder encoder(protocol::defaultMaximumFrameBytes);
+
+    std::string frame;
+    protocol::ProtocolError frameError;
+
+    return encoder.encode(payload, frame, frameError);
+}
+
+void checkHistoryWindowDelivery()
+{
+    std::cout << "session-history-window-delivery\n";
+
+    const std::string root = scratchRoot("window");
+
+    ChangeDispatcher dispatcher(ChangeDispatcher::defaultPublicationCapacity,
+                                ChangeDispatcher::defaultSubscriptionCapacity);
+
+    SessionFixture fixture;
+
+    require(makeFixture(root, &dispatcher, fixture), "the session fixture was established");
+
+    SessionStore& store = *fixture.store;
+
+    auto created = store.createSession("session-windows", "default", "Windowed history delivery",
+                                       "A sustained session whose committed history exceeds one frame",
+                                       "{}", "test-w1");
+
+    require(runStoreOperation(store, created), "the session was created");
+
+    // A sustained committed history: 200 large tool results, roughly six megabytes of
+    // committed content. This is the shape of the history that stopped displaying.
+    const int committedCount = 200;
+    bool allCommitted = true;
+
+    for (int index = 0; index < committedCount; ++index)
+    {
+        const std::string number = std::to_string(index);
+
+        auto result = store.appendRecord("session-windows", "result-" + number, recordToolResult,
+                                         "tool", "", "invocation-" + number, sustainedResultBody(),
+                                         "{}", "test-w2");
+
+        if (!runStoreOperation(store, result))
+        {
+            allCommitted = false;
+            break;
+        }
+    }
+
+    require(allCommitted, "every committed record was committed");
+
+    // The retrieval boundary itself is sound: the database holds the whole history.
+    auto whole = store.fetchHistory("session-windows", 0, "", 0, "test-w3");
+
+    require(runStoreOperation(store, whole), "the unbounded retrieval succeeds in the database");
+
+    require(whole.outcome != nullptr &&
+            whole.outcome->records.size() == static_cast<std::size_t>(committedCount),
+            "the database holds the whole committed history");
+
+    if (whole.outcome != nullptr)
+    {
+        // The boundary that failed: one response carrying the whole committed history
+        // cannot be framed, so it was never delivered and its correlation was never
+        // settled. The refusal is stated here rather than assumed.
+        require(!framesAsOneResponse(whole.outcome->records),
+                "one response for the whole committed history exceeds the protocol frame bound");
+    }
+
+    // The correction: the same committed history retrieved window by window through
+    // the ordinary capability contract, so every window frames into one frame.
+    StateMachineList machines;
+    ThreadedRegistry registry;
+    TestBoundaryProbe probe;
+    SessionReadinessStore storeReadiness;
+    NowTracker nowTracker;
+
+    storeReadiness.publishReady(engineScopeName, fixture.store);
+
+    auto managerInstance = std::make_shared<ContextManager>(machines, &dispatcher, engineScopeName,
+                                                            storeReadiness, &nowTracker, &probe,
+                                                            ContextSelectionPolicy());
+
+    machines.admit(managerInstance);
+
+    ContextManager& manager = *managerInstance;
+
+    protocol::CapabilityRegistry capabilityRegistry;
+
+    capabilities::NativeSessionCapability capability(machines, storeReadiness, engineScopeName,
+                                                     &nowTracker, &manager, &capabilityRegistry, &registry);
+
+    protocol::ProtocolError registrationError;
+
+    require(capabilityRegistry.registerLocal("native-engine", capability.declaration(), &capability,
+                                             registrationError),
+            "the session capability registers through the universal contract");
+
+    TestEmitter emitter;
+
+    std::int64_t offset = 0;
+    std::int64_t retrieved = 0;
+    std::int64_t previousOffset = -1;
+    bool monotonic = true;
+    bool everyWindowFramed = true;
+    bool allSettled = true;
+    bool completed = false;
+    int windowCount = 0;
+    bool totalReported = false;
+    std::int64_t reportedTotal = -1;
+
+    for (;;)
+    {
+        protocol::InvocationRequest request;
+
+        request.operation = "session.history";
+
+        protocol::Value arguments = protocol::Value::object();
+
+        arguments.setMember("sessionId", protocol::Value::text("session-windows"));
+        arguments.setMember("offset", protocol::Value::integer(offset));
+        arguments.setMember("limit", protocol::Value::integer(256));
+
+        request.arguments = std::move(arguments);
+
+        const std::string correlationId = "hist-" + std::to_string(windowCount + 1);
+
+        request.correlationId = correlationId;
+        request.emitter = &emitter;
+
+        capability.invoke(request, registrationError);
+
+        if (!driveUntil(machines, [&emitter, correlationId]
+                        { return emitter.hasSettlement(correlationId); }))
+        {
+            allSettled = false;
+            break;
+        }
+
+        const protocol::InvocationOutcome* settled = emitter.settlement(correlationId);
+
+        if (settled == nullptr || !settled->succeeded || !settled->result.isObject())
+        {
+            allSettled = false;
+            break;
+        }
+
+        const protocol::Value& result = settled->result;
+
+        std::int64_t count = 0;
+        std::int64_t nextOffset = 0;
+        bool complete = false;
+
+        if (result.member("count") == nullptr || !result.member("count")->asInteger(count))
+        {
+            allSettled = false;
+            break;
+        }
+
+        if (result.member("nextOffset") == nullptr || !result.member("nextOffset")->asInteger(nextOffset))
+        {
+            allSettled = false;
+            break;
+        }
+
+        if (result.member("complete") == nullptr || !result.member("complete")->asBoolean(complete))
+        {
+            allSettled = false;
+            break;
+        }
+
+        // The retrieval filter's own reported committed count. A consumer
+        // presenting progress states this reported information; it is an actual
+        // count observed from the store, never an assumption.
+        std::int64_t windowTotal = -1;
+
+        if (result.member("total") != nullptr && result.member("total")->asInteger(windowTotal))
+        {
+            totalReported = true;
+            reportedTotal = windowTotal;
+        }
+
+        // Each window is one protocol frame, so the delivered response frames.
+        const protocol::Value* records = result.member("records");
+
+        if (records == nullptr || !records->isArray())
+        {
+            everyWindowFramed = false;
+            break;
+        }
+
+        std::vector<SessionRecord> windowRecords;
+
+        for (const protocol::Value& element : records->elements())
+        {
+            SessionRecord record;
+
+            std::string id;
+            std::int64_t seq = 0;
+
+            if (element.member("id") != nullptr)
+                element.member("id")->asString(id);
+
+            if (element.member("seq") != nullptr)
+                element.member("seq")->asInteger(seq);
+
+            record.id = id;
+            record.seq = seq;
+
+            windowRecords.push_back(std::move(record));
+        }
+
+        if (!framesAsOneResponse(windowRecords))
+            everyWindowFramed = false;
+
+        if (previousOffset >= 0 && nextOffset <= previousOffset)
+            monotonic = false;
+
+        previousOffset = nextOffset;
+        retrieved += count;
+        ++windowCount;
+
+        if (complete)
+        {
+            completed = true;
+            break;
+        }
+
+        // A window that advances nothing is reported rather than looped over.
+        if (count == 0)
+            break;
+
+        offset = nextOffset;
+
+        if (windowCount > 64)
+            break;
+    }
+
+    require(allSettled, "every history window settled through its own execution");
+    require(everyWindowFramed, "every history window frames into exactly one protocol frame");
+    require(monotonic, "the window offset advances monotonically");
+    require(completed, "the windowed retrieval reports the committed history is complete");
+    require(retrieved == committedCount,
+            "the whole committed history is retrieved window by window, none truncated away");
+    require(totalReported && reportedTotal == static_cast<std::int64_t>(committedCount),
+            "every history window reports the committed count the retrieval filter matches");
+
+    std::cout << "  windows: " << windowCount << "\n";
+
+    fixture.scope->shutdown();
+    cleanup(root);
+}
+
+// A window never reorders the committed history and never skips a record: the
+// chronological order an unbounded retrieval applies is the order the windows
+// present, and every committed record appears exactly once.
+void checkHistoryWindowChronology()
+{
+    std::cout << "session-history-window-chronology\n";
+
+    const std::string root = scratchRoot("window-chronology");
+
+    SessionFixture fixture;
+
+    require(makeFixture(root, nullptr, fixture), "the session fixture was established");
+
+    SessionStore& store = *fixture.store;
+
+    auto created = store.createSession("session-window-chronology", "default", "Window chronology",
+                                       "Chronology preserved across windows", "{}", "test-c1");
+
+    require(runStoreOperation(store, created), "the session was created");
+
+    for (int index = 0; index < 60; ++index)
+    {
+        const std::string number = std::to_string(index);
+
+        auto invocation = store.appendRecord("session-window-chronology", "invocation-" + number,
+                                            recordToolInvocation, "assistant", "req-" + number, "",
+                                            "filesystem.read",
+                                            "{\"index\":0,\"operation\":\"filesystem.read\"}",
+                                            "test-c2");
+
+        if (!runStoreOperation(store, invocation))
+        {
+            require(false, "the invocation was committed");
+            break;
+        }
+
+        auto result = store.recordToolResult("session-window-chronology", "invocation-" + number,
+                                            "succeeded", "the committed body " + number, "{}",
+                                            "test-c3");
+
+        if (!runStoreOperation(store, result))
+        {
+            require(false, "the result was committed");
+            break;
+        }
+    }
+
+    auto unbounded = store.fetchHistory("session-window-chronology", 0, "", 0, "test-c4");
+
+    require(runStoreOperation(store, unbounded), "the unbounded retrieval succeeded");
+
+    if (unbounded.outcome == nullptr)
+    {
+        fixture.scope->shutdown();
+        cleanup(root);
+        return;
+    }
+
+    std::vector<std::string> expected;
+
+    for (const SessionRecord& record : unbounded.outcome->records)
+        expected.push_back(record.id);
+
+    std::vector<std::string> windowed;
+    std::int64_t offset = 0;
+    bool complete = false;
+
+    for (int window = 0; window < 32 && !complete; ++window)
+    {
+        auto fetched = store.fetchHistoryWindow("session-window-chronology", "", 0, offset, 17, "test-c5");
+
+        if (!runStoreOperation(store, fetched))
+        {
+            require(false, "the window was retrieved");
+            break;
+        }
+
+        if (fetched.outcome == nullptr)
+            break;
+
+        for (const SessionRecord& record : fetched.outcome->records)
+            windowed.push_back(record.id);
+
+        complete = fetched.outcome->complete;
+        offset = fetched.outcome->nextOffset;
+    }
+
+    require(complete, "the last window reports the committed history is complete");
+
+    require(windowed == expected,
+            "windows present the committed history in the same order as an unbounded retrieval");
+
+    require(windowed.size() == expected.size(),
+            "every committed record appears exactly once across the windows");
+
+    fixture.scope->shutdown();
+    cleanup(root);
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2)
@@ -2583,6 +2993,8 @@ int main(int argc, char** argv)
     else if (check == "session-unresolved-tool-relationships") checkUnresolvedToolRelationships();
     else if (check == "session-history-after-filtering") checkHistoryAfterFiltering();
     else if (check == "session-large-history-shrinkage") checkLargeHistoryShrinkage();
+    else if (check == "session-history-window-delivery") checkHistoryWindowDelivery();
+    else if (check == "session-history-window-chronology") checkHistoryWindowChronology();
     else if (check == "session-budget-and-headroom") checkBudgetAndHeadroom();
     else if (check == "session-essential-fit-failure") checkEssentialFitFailure();
     else if (check == "session-active-candidate-coexistence") checkActiveCandidateCoexistence();

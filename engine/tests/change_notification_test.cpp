@@ -36,6 +36,8 @@
 #include "moriarty/engine/sqlite.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
+#include "moriarty/engine/session_commit_notifier.h"
+#include "moriarty/engine/activity_notifier.h"
 
 using namespace moriarty::engine;
 using namespace moriarty::engine::database;
@@ -2744,6 +2746,145 @@ void checkSavepointRollbackSemantics()
     cleanup(root);
 }
 
+// ---------------------------------------------------------------------------
+// Mission 12: the committed-change notification bridge and the NOW activity
+// notification bridge. Both consume the existing notification infrastructure
+// and publish through their sinks; no parallel event mechanism exists and no
+// alternative state authority is introduced.
+// ---------------------------------------------------------------------------
+
+void checkCommitNotificationBridge()
+{
+    std::cout << "notification-commit-bridge\n";
+
+    const std::string root = scratchRoot("commit-bridge");
+    ChangeDispatcher dispatcher;
+
+    StateMachineList machines;
+
+    struct CapturedOccurrence
+    {
+        std::string topic;
+        std::string category;
+    };
+
+    std::vector<CapturedOccurrence> captured;
+
+    auto notifier = machines.create<SessionCommitNotifier>(
+        dispatcher,
+        [&captured](const std::string& topic, const protocol::Value& content)
+        {
+            CapturedOccurrence occurrence;
+            occurrence.topic = topic;
+
+            if (content.member("category") != nullptr)
+                content.member("category")->asString(occurrence.category);
+
+            captured.push_back(std::move(occurrence));
+        },
+        "engine",
+        std::vector<std::pair<std::string, std::string>>
+        {
+            { "session_records", "session.records" },
+            { "session_todos", "session.todos" }
+        });
+
+    require(notifier != nullptr, "the bridge registers through the common infrastructure");
+
+    // Indications in the observed categories and one in an unobserved category.
+    dispatcher.publish(ChangeNotification{ "engine", "session_records", 5, ChangeNature::Inserted, 0 });
+    dispatcher.publish(ChangeNotification{ "engine", "session_todos", 2, ChangeNature::Inserted, 0 });
+    dispatcher.publish(ChangeNotification{ "engine", "items", 1, ChangeNature::Inserted, 0 });
+
+    // The bridge subscribes on its first opportunities, then drains one bounded
+    // batch and publishes at most one occurrence per changed category.
+    machines.processOnce();
+    machines.processOnce();
+
+    dispatcher.drainBounded();
+
+    machines.processOnce();
+    machines.processOnce();
+
+    require(notifier->publishedCount() == 2,
+            "one occurrence per changed category per drained batch");
+    require(captured.size() == 2, "no occurrence is published for an unobserved category");
+
+    bool hasRecords = false;
+    bool hasTodos = false;
+
+    for (const CapturedOccurrence& occurrence : captured)
+    {
+        if (occurrence.topic == "session.records" && occurrence.category == "session_records")
+            hasRecords = true;
+
+        if (occurrence.topic == "session.todos" && occurrence.category == "session_todos")
+            hasTodos = true;
+    }
+
+    require(hasRecords && hasTodos, "the observed categories are published with their topics");
+
+    // An idle bridge returns promptly: nothing is pending.
+    machines.processOnce();
+
+    require(notifier->publishedCount() == 2, "an idle bridge publishes nothing");
+
+    cleanup(root);
+}
+
+void checkActivityNotificationBridge()
+{
+    std::cout << "activity-notification-bridge\n";
+
+    const std::string root = scratchRoot("activity-bridge");
+
+    StateMachineList machines;
+
+    std::vector<std::pair<std::string, std::size_t>> published;
+
+    auto notifier = machines.create<ActivityNotifier>(
+        [&published](const std::string& sessionId, std::size_t occurrences)
+        {
+            published.push_back(std::make_pair(sessionId, occurrences));
+        });
+
+    require(notifier != nullptr, "the bridge registers through the common infrastructure");
+
+    notifier->publish("session-a", "request-1", "thinking");
+    notifier->publish("session-a", "request-1", "content");
+    notifier->publish("session-b", "request-2", "started");
+
+    machines.processOnce();
+    machines.processOnce();
+    machines.processOnce();
+
+    require(notifier->publishedCount() == 2,
+            "one occurrence per session per drained batch");
+    require(published.size() == 2, "one notification per session");
+
+    std::size_t sessionA = 0;
+    std::size_t sessionB = 0;
+
+    for (const auto& entry : published)
+    {
+        if (entry.first == "session-a")
+            sessionA = entry.second;
+
+        if (entry.first == "session-b")
+            sessionB = entry.second;
+    }
+
+    require(sessionA == 2 && sessionB == 1,
+            "the occurrences consolidate per session without losing their counts");
+
+    // An idle bridge returns promptly: nothing is pending.
+    machines.processOnce();
+
+    require(notifier->publishedCount() == 2, "an idle bridge publishes nothing");
+
+    cleanup(root);
+}
+
 }
 
 
@@ -2823,6 +2964,10 @@ int main(int argc, char** argv)
         checks::checkNotVisibleBeforeCommittedInformation();
     else if (check == "notification-savepoint-rollback-semantics")
         checks::checkSavepointRollbackSemantics();
+    else if (check == "notification-commit-bridge")
+        checks::checkCommitNotificationBridge();
+    else if (check == "activity-notification-bridge")
+        checks::checkActivityNotificationBridge();
     else
     {
         std::cout << "unknown check: " << check << '\n';

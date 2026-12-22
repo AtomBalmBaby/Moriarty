@@ -23,7 +23,7 @@ const widgetDirectory = path.join(fileURLToPath(new URL("..", import.meta.url)),
 // the widgets that present through it.
 const scriptDirectory = path.join(fileURLToPath(new URL("..", import.meta.url)), "js");
 
-const widgetFiles = ["flextool-registry.js", "content-subject.js", "content-default.js", "content-host.js", "conversation.js", "flextool.js", "current_activity.js"];
+const widgetFiles = ["flextool-registry.js", "content-subject.js", "content-default.js", "content-host.js", "loading-overlay.js", "conversation.js", "flextool.js", "current_activity.js"];
 
 // Load the real widget scripts in one shared script scope, exactly as the page
 // loads them, and hand back the bindings they declare.

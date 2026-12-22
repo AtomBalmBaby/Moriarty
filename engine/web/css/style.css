@@ -755,3 +755,94 @@ th
         transition: none;
     }
 }
+
+/*
+ * The dedicated reasoning content widget. The complete reasoning content is
+ * presented with its formatting, whitespace and line breaks intact, and it
+ * scrolls inside its own box so long reasoning is reachable; the reasoning
+ * colour matches the conversation entries. The statistics line states only
+ * what the engine reported.
+ */
+.reasoning-stats
+{
+    font-size: 11px;
+    color: var(--text-dim);
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    margin-bottom: 6px;
+    word-break: break-word;
+}
+
+.reasoning-content
+{
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 13px;
+    font-family: var(--mono);
+    color: var(--reasoning);
+    max-height: 420px;
+    overflow-y: auto;
+}
+
+/*
+ * Compacted WAS reasoning entries. The entry is a single meaningful line:
+ * the record identity, its timestamp and a concise excerpt. The reasoning
+ * colour and the selection behaviour stay exactly as they were; clicking the
+ * entry displays its complete content in FlexTool.
+ */
+.message.kind-thinking .message-body.compact
+{
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--reasoning);
+}
+
+/*
+ * The reusable widget loading overlay (Mission 12). It is confined to the
+ * widget that owns it: it renders inside the widget's own panel body, so the
+ * rest of the dashboard stays responsive and the widget's dragging and
+ * resizing are unaffected. Determinate progress states the actually reported
+ * received count against the reported total; indeterminate progress states
+ * that no total is reported rather than inventing a percentage. The states
+ * loading, empty, unavailable and failed are visually distinct, and a failed
+ * or unsettled protocol request is never concealed.
+ */
+.loading-overlay
+{
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-dim);
+    white-space: pre-line;
+    padding: 8px 10px;
+    margin: 6px 0;
+    border: 1px solid var(--border, #444);
+    border-radius: 4px;
+    font-variant-numeric: tabular-nums;
+    word-break: break-word;
+}
+
+.loading-overlay.state-loading.indeterminate
+{
+    animation: loading-pulse 1.2s ease-in-out infinite;
+}
+
+.loading-overlay.state-failed
+{
+    color: var(--error, #e06c75);
+    border-color: var(--error, #e06c75);
+}
+
+@keyframes loading-pulse
+{
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce)
+{
+    .loading-overlay.state-loading.indeterminate
+    {
+        animation: none;
+    }
+}

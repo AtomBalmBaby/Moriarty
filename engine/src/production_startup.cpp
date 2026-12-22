@@ -23,6 +23,7 @@
 
 #include <unistd.h>
 
+#include "moriarty/engine/activity_notifier.h"
 #include "moriarty/engine/change_notification.h"
 #include "moriarty/engine/configuration_loader.h"
 #include "moriarty/engine/database.h"
@@ -34,6 +35,7 @@
 #include "moriarty/engine/protocol_session.h"
 #include "moriarty/engine/session.h"
 #include "moriarty/engine/session_capabilities.h"
+#include "moriarty/engine/session_commit_notifier.h"
 #include "moriarty/engine/session_context.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
@@ -250,6 +252,50 @@ int runProductionEngine(const ProductionEnginePaths& paths)
         databaseReadiness, projectRegistry, workspaceResolver, std::move(projectSeeds));
     // --- Change notification ------------------------------------------------
     auto changeNotifier = machines.create<notifications::ChangeNotifier>(changeDispatcher);
+    // --- Committed-change notifications to connected participants ----------
+    //
+    // Mission 12: the dashboard subscribes to authoritative engine state changes
+    // through the existing notification infrastructure. Committed changes of the
+    // session's durable information are published to connected participants as
+    // protocol notifications, so consumers retrieve incrementally instead of
+    // repeatedly retrieving the whole history. No second event mechanism exists.
+    auto sessionCommitNotifier = machines.create<SessionCommitNotifier>(
+        changeDispatcher,
+        [context](const std::string& topic, const protocol::Value& content)
+        {
+            context->broadcastNotify(topic, content);
+        },
+        database::engineScopeName,
+        std::vector<std::pair<std::string, std::string>>
+        {
+            { "session_records", "session.records" },
+            { "session_todos", "session.todos" },
+            { "context_projections", "session.context" },
+            { "sessions", "sessions.changed" },
+            { "projects", "projects.changed" }
+        });
+
+    // --- NOW activity notifications ------------------------------------------
+    //
+    // Mission 12: activity started, updated or settled is published to connected
+    // participants through the existing notification infrastructure, so the NOW
+    // view subscribes to activity changes instead of repeatedly polling.
+    auto activityNotifier = machines.create<ActivityNotifier>(
+        [context](const std::string& sessionId, std::size_t occurrences)
+        {
+            protocol::Value content = protocol::Value::object();
+            content.setMember("sessionId", protocol::Value::text(sessionId));
+            content.setMember("occurrences",
+                               protocol::Value::integer(static_cast<std::int64_t>(occurrences)));
+            context->broadcastNotify("session.activity", content);
+        });
+
+    nowTracker.setActivityObserver([activityNotifier](const std::string& sessionId,
+                                                      const std::string& requestId,
+                                                      const std::string& kind)
+    {
+        activityNotifier->publish(sessionId, requestId, kind);
+    });
 
     // --- Native filesystem capabilities -------------------------------------
     capabilities::NativeCapabilitySettings capabilitySettings;
@@ -450,17 +496,22 @@ int runProductionEngine(const ProductionEnginePaths& paths)
             }
 
             return records;
-        });
+        },
+        // Mission 12 §6 diagnostic observability: the invocation activity —
+        // originating participant, capability namespace and operation, frequency,
+        // lifecycle and outstanding protocol requests — published into each
+        // record through the existing diagnostic contract.
+        [context]() { return context->invocationActivity(); });
 
     ::signal(SIGINT, requestProductionShutdown);
     ::signal(SIGTERM, requestProductionShutdown);
 
-    std::cout << "admitted the configuration loader, the database subsystem, the session subsystem,",
-    std::cout << "the project registry, the change notifier, the listening endpoint, the native",
-    std::cout << "filesystem capability, the native bash capability, the native source-editing",
-    std::cout << "capability, the native projects capability, the native inference capability",
-    std::cout << "the context manager, the native session capability",
-    std::cout << "and the engine diagnostics publisher. Stop with SIGINT or SIGTERM.\n";
+    std::cout << "the project registry, the change notifier, the committed-change",
+    std::cout << "notifier, the listening endpoint, the native filesystem capability,",
+    std::cout << "the native bash capability, the native source-editing capability,",
+    std::cout << "the native projects capability, the native inference capability,",
+    std::cout << "the context manager, the native session capability, and the engine",
+    std::cout << "diagnostics publisher. Stop with SIGINT or SIGTERM.\n";
     std::cout << '\n';
 
     const auto startedAt = std::chrono::steady_clock::now();
@@ -484,6 +535,8 @@ int runProductionEngine(const ProductionEnginePaths& paths)
         contextManager->requestState(moriarty::engine::system::SHUTDOWN);
         configurationLoader->requestState(moriarty::engine::system::SHUTDOWN);
         changeNotifier->requestState(moriarty::engine::system::SHUTDOWN);
+        sessionCommitNotifier->requestState(moriarty::engine::system::SHUTDOWN);
+        activityNotifier->requestState(moriarty::engine::system::SHUTDOWN);
 
         // Outstanding inference obligations settle through their own states:
         // cancellation is requested so running transfers abort promptly.
@@ -584,6 +637,16 @@ int runProductionEngine(const ProductionEnginePaths& paths)
               << "; promotions: " << contextManager->promotionCount() << '\n';
     std::cout << "diagnostic records emitted: " << diagnostics->emittedCount() << '\n';
     std::cout << "diagnostic publications reached: " << context->diagnostics().publishedCount() << '\n';
+    // Mission 12 observability: the committed-change and activity notification
+    // bridges' own accounting. Counts and causes only; never record contents.
+    std::cout << "committed-change notifications published: " << sessionCommitNotifier->publishedCount()
+              << "; batches: " << sessionCommitNotifier->batchCount()
+              << (sessionCommitNotifier->failureReason().empty()
+                  ? ""
+                  : "; registration failed: " + sessionCommitNotifier->failureReason())
+              << '\n';
+    std::cout << "activity notifications published: " << activityNotifier->publishedCount()
+              << "; occurrences dropped: " << activityNotifier->droppedCount() << '\n';
     std::cout << "instances retired: " << machines.retiredCount() << '\n';
 
     return bindFailed ? 1 : 0;

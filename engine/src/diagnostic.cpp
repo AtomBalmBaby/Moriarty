@@ -139,6 +139,26 @@ std::string serializeDiagnosticRecord(const DiagnosticRecord& record)
     }
     out << ']';
 
+    out << ",\"invocations\":[";
+    for (std::size_t index = 0; index < record.invocations.size(); ++index)
+    {
+        const InvocationActivityRecord& invocation = record.invocations[index];
+
+        if (index != 0)
+            out << ',';
+
+        out << "{\"participant\":";
+        appendQuoted(out, invocation.participant);
+        out << ",\"operation\":";
+        appendQuoted(out, invocation.operation);
+        out << ",\"invokedCount\":" << invocation.invokedCount;
+        out << ",\"outstandingCount\":" << invocation.outstandingCount;
+        out << ",\"lastLifecycle\":";
+        appendQuoted(out, invocation.lastLifecycle);
+        out << '}';
+    }
+    out << ']';
+
     out << ",\"transitionHistory\":{\"recorded\":" << record.recordedTransitions;
     out << ",\"dropped\":" << record.droppedTransitions << "}}";
 
@@ -352,14 +372,16 @@ EngineDiagnostics::EngineDiagnostics(const StateMachineList& machines,
                                      EngineIdentity identity,
                                      DiagnosticSink* sink,
                                      std::chrono::milliseconds observationInterval,
-                                      std::function<std::vector<ParticipantDiagnosticRecord>()> participantObserver)
+                                      std::function<std::vector<ParticipantDiagnosticRecord>()> participantObserver,
+                                      std::function<std::vector<InvocationActivityRecord>()> invocationObserver)
     : StateMachine(system::INITIALIZING),
       machines_(machines),
       identity_(identity),
       sink_(sink),
       observationInterval_(observationInterval),
       nextObservationAt_(std::chrono::steady_clock::now()),
-      participantObserver_(std::move(participantObserver))
+      participantObserver_(std::move(participantObserver)),
+      invocationObserver_(std::move(invocationObserver))
 {
 }
 
@@ -491,6 +513,12 @@ void EngineDiagnostics::emit()
     // nothing is invented.
     if (participantObserver_)
         record.participants = participantObserver_();
+    // Mission 12 §6 diagnostic observability: originating participant, capability
+    // namespace and operation, invocation frequency, operation lifecycle and
+    // outstanding protocol requests. An absent observer records absence; nothing
+    // is invented.
+    if (invocationObserver_)
+        record.invocations = invocationObserver_();
 
     // The sink enqueues into bounded diagnostic storage; no synchronous
     // output happens in this execution body and no consumer responsiveness

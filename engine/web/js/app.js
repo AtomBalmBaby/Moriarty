@@ -119,6 +119,45 @@ const app =
     }
 };
 
+// Notification-driven refresh with coalescing: an indication arriving during an
+// in-flight refresh is retained and honoured when it completes, so bursts of
+// indications never pile up overlapping retrievals. This is the dashboard's
+// standard subscription lifecycle: authoritative initial snapshot, subscribed
+// changes, incremental updates, presentation, reconnection reconciliation.
+const notifyRefreshes = new Map();
+
+function refreshOnNotify(key, refresh)
+{
+    let entry = notifyRefreshes.get(key);
+
+    if (entry === undefined)
+    {
+        entry = { inFlight: false, pending: false };
+        notifyRefreshes.set(key, entry);
+    }
+
+    if (entry.inFlight)
+    {
+        entry.pending = true;
+        return;
+    }
+
+    entry.inFlight = true;
+
+    Promise.resolve(refresh())
+        .catch(() => {})
+        .then(() =>
+        {
+            entry.inFlight = false;
+
+            if (entry.pending)
+            {
+                entry.pending = false;
+                refreshOnNotify(key, refresh);
+            }
+        });
+}
+
 // ---------------------------------------------------------------------------
 // Connection status.
 // ---------------------------------------------------------------------------
@@ -277,7 +316,18 @@ async function selectSession(sessionId, quiet = false)
         // A storage failure does not affect the engine's selection.
     }
 
-    await app.widgets.conversation.loadHistory().catch(() => {});
+    // History retrieval is independent of the other authoritative loads: it
+    // presents progressively and never blocks them. When the selected session's
+    // history has already settled completely, reselection and reconnection
+    // retrieve records missed since the durable commit-sequence cursor instead
+    // of retrieving the whole history again.
+    const history = app.widgets.conversation.historyState();
+
+    if (history.session === sessionId && history.complete)
+        app.widgets.conversation.fetchIncremental().catch(() => {});
+    else
+        app.widgets.conversation.loadHistory().catch(() => {});
+
     await app.widgets.current_activity.loadNow().catch(() => {});
     await app.widgets.agent.refreshStatus().catch(() => {});
     await app.widgets.todo.load().catch(() => {});
@@ -293,52 +343,11 @@ async function selectSession(sessionId, quiet = false)
 
 app.selectSession = selectSession;
 
-// Poll WAS and NOW independently.
-function startPolling()
-{
-    window.setInterval(async () =>
-    {
-        if (app.state.selectedSession === "" || !app.client.connected)
-            return;
-
-        await app.widgets.conversation.loadHistory().catch(() => {});
-    }, 1200);
-
-    window.setInterval(async () =>
-    {
-        if (app.state.selectedSession === "" || !app.client.connected)
-            return;
-
-        await app.widgets.current_activity.loadNow().catch(() => {});
-    }, 800);
-
-    window.setInterval(async () =>
-    {
-        if (app.state.selectedSession === "" || !app.client.connected)
-            return;
-
-        try
-        {
-            const status = await app.client.invoke("session.agent.status", { sessionId: app.state.selectedSession });
-            app.state.agentStatus = status.content;
-            app.requestRender("agent");
-        }
-        catch (error)
-        {
-        }
-    }, 1500);
-
-    // The context widget is connected to current context state through the
-    // existing load mechanism: the engine's accounting is re-read on its own
-    // cadence while a session is selected.
-    window.setInterval(async () =>
-    {
-        if (app.state.selectedSession === "" || !app.client.connected)
-            return;
-
-        await app.widgets.context.load().catch(() => {});
-    }, 2000);
-}
+// Idle operation performs no repeated retrieval: the dashboard subscribes to
+// authoritative engine state changes through the existing notification
+// infrastructure. Committed-change and activity notifications drive incremental
+// retrieval; reconnection reconciles missed information. Increasing polling
+// intervals would not correct the architecture, and no polling remains here.
 
 // ---------------------------------------------------------------------------
 // Startup.
@@ -360,10 +369,52 @@ function boot()
             reloadAuthoritativeState().catch(() => {});
     });
 
-    app.client.onMessage("notify", () =>
+    // The dashboard subscribes to authoritative engine state changes through the
+    // existing notification infrastructure: each notification drives the
+    // incremental retrieval of the information it indicates. An indication
+    // arriving during an in-flight refresh is retained and honoured when it
+    // completes, so a burst never piles up overlapping retrievals.
+    app.client.onMessage("notify", (message) =>
     {
-        if (app.state.selectedSession !== "")
-            app.widgets.conversation.loadHistory().catch(() => {});
+        const topic = typeof message.topic === "string" ? message.topic : "";
+
+        if (topic === "session.records")
+        {
+            if (app.state.selectedSession === "")
+                return;
+
+            refreshOnNotify("conversation", () => app.widgets.conversation.fetchIncremental());
+        }
+        else if (topic === "session.activity")
+        {
+            if (app.state.selectedSession === "")
+                return;
+
+            refreshOnNotify("now", () => app.widgets.current_activity.loadNow());
+            refreshOnNotify("agent-status", () => app.widgets.agent.refreshStatus());
+        }
+        else if (topic === "session.todos")
+        {
+            if (app.state.selectedSession === "")
+                return;
+
+            refreshOnNotify("todo", () => app.widgets.todo.load());
+        }
+        else if (topic === "session.context")
+        {
+            if (app.state.selectedSession === "")
+                return;
+
+            refreshOnNotify("context", () => app.widgets.context.load());
+        }
+        else if (topic === "sessions.changed")
+        {
+            refreshOnNotify("sessions", () => app.widgets.sessions.load());
+        }
+        else if (topic === "projects.changed")
+        {
+            refreshOnNotify("projects", () => app.widgets.projects.load());
+        }
     });
 
     app.widgets.providers = initProviders(app);
@@ -384,7 +435,6 @@ function boot()
     for (const name of Object.keys(app.widgets))
         app.widgets[name].mount();
 
-    startPolling();
     // The session selection is preserved across reloads: the stored preference
     // is restored before connecting, and reconnecting re-selects it against the
     // engine's authoritative session list.

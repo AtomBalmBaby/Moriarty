@@ -132,6 +132,19 @@ struct ParticipantDiagnosticRecord
     std::vector<std::string> operations;
 };
 
+// One observed invocation activity entry (Mission 12 §6): the originating
+// participant, the capability namespace and operation, the invocation frequency,
+// the operation lifecycle and the outstanding protocol requests. Counts,
+// identities and lifecycle names only; it never carries invocation contents.
+struct InvocationActivityRecord
+{
+    std::string participant;
+    std::string operation;
+    std::uint64_t invokedCount = 0;
+    std::uint64_t outstandingCount = 0;
+    std::string lastLifecycle;
+};
+
 // One structured diagnostic record: engine identity, uptime, collection
 // counts, instance observations and the bounded observed-transition history.
 struct DiagnosticRecord
@@ -146,6 +159,7 @@ struct DiagnosticRecord
     std::size_t recordedTransitions = 0;
     std::size_t droppedTransitions = 0;
     std::vector<ParticipantDiagnosticRecord> participants;
+    std::vector<InvocationActivityRecord> invocations;
 };
 
 //
@@ -284,7 +298,11 @@ public:
                       // Mission 11.8 operator observability: the connected participant
                       // observations published into each record. An absent observer
                       // records absence; nothing is invented.
-                      std::function<std::vector<ParticipantDiagnosticRecord>()> participantObserver = {});
+                      std::function<std::vector<ParticipantDiagnosticRecord>()> participantObserver = {},
+                      // Mission 12 §6 diagnostic observability: the invocation
+                      // activity observations published into each record. An
+                      // absent observer records absence; nothing is invented.
+                      std::function<std::vector<InvocationActivityRecord>()> invocationObserver = {});
 
     std::string implementationName() const override;
     std::string describeState(StateValue value) const override;
@@ -308,6 +326,7 @@ private:
     std::uint64_t sequence_ = 0;
     std::uint64_t emittedCount_ = 0;
     std::function<std::vector<ParticipantDiagnosticRecord>()> participantObserver_;
+    std::function<std::vector<InvocationActivityRecord>()> invocationObserver_;
 };
 
 }

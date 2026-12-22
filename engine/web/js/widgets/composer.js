@@ -48,10 +48,16 @@ function initComposer(app)
 
             textarea.value = "";
             error = "";
-            submissionStatus = "Instruction accepted by session " + app.state.selectedSession + ".";
 
-            await app.widgets.conversation.loadHistory().catch(() => {});
-            await app.widgets.agent.refreshStatus().catch(() => {});
+            // The submission acknowledgement is independent of history retrieval
+            // and rendering: it is presented immediately. The committed record
+            // is presented through the notification-driven incremental
+            // retrieval, which is never awaited here.
+            submissionStatus = "Instruction accepted by session " + app.state.selectedSession + ".";
+            app.requestRender("composer");
+
+            app.widgets.conversation.fetchIncremental().catch(() => {});
+            app.widgets.agent.refreshStatus().catch(() => {});
         }
         catch (invocationError)
         {

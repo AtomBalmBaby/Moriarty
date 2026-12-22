@@ -229,12 +229,28 @@ public:
 
     std::size_t participantCount() const;
 
+    // Mission 12: publish one notification occurrence to every ready connected
+    // session through the existing protocol Notify kind. It enqueues into each
+    // session's bounded outbound storage and returns promptly; a session whose
+    // capacity is full drops its oldest entry and counts it, so notification
+    // production never waits for a consumer and never obstructs a connection.
+    // Returns the number of sessions it reached.
+    std::size_t broadcastNotify(std::string_view topic, const Value& content);
+    // Mission 12 §6 diagnostic observability: invocation activity accounting.
+    // It identifies the originating participant, the capability namespace and
+    // operation, the invocation frequency, the operation lifecycle and the
+    // outstanding protocol requests. Counts, identities and lifecycle names
+    // only; it never carries invocation contents.
+    void recordInvoked(std::string_view participant, std::string_view operation,
+                       std::string_view correlationId);
+    void recordSettled(std::string_view correlationId, bool succeeded);
+    std::vector<InvocationActivityRecord> invocationActivity() const;
+
     // Mission 11.8 operator observability: every locally implemented participant
     // and every connected remote participant with its declared scope, associated
-    // project and workspace, connection state and registered capability
-    // namespaces and operations. Deterministic order; nothing is invented.
+    // project and workspace, connection state and registered
+    // capability namespaces and operations. Deterministic order; nothing is invented.
     std::vector<ParticipantObservation> participantObservations() const;
-
     // Observable protocol accounting for diagnostics. Counts only.
     std::size_t malformedMessageCount() const;
     std::size_t rejectedMessageCount() const;
@@ -255,6 +271,20 @@ private:
 
     mutable std::mutex mutex_;
     std::unordered_map<std::string, std::weak_ptr<ProtocolSession>> sessions_;
+
+    // Mission 12 §6 invocation activity accounting. Keyed by participant and
+    // operation; correlation identities settle the outstanding counts.
+    struct InvocationActivityEntry
+    {
+        std::string participant;
+        std::string operation;
+        std::uint64_t invokedCount = 0;
+        std::uint64_t outstandingCount = 0;
+        std::string lastLifecycle;
+    };
+
+    std::unordered_map<std::string, InvocationActivityEntry> invocationActivity_;
+    std::unordered_map<std::string, std::string> invocationCorrelations_;
 
     std::size_t malformedMessageCount_ = 0;
     std::size_t rejectedMessageCount_ = 0;

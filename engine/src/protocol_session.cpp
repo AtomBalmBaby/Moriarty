@@ -320,6 +320,116 @@ std::size_t ProtocolContext::participantCount() const
     return sessions_.size();
 }
 
+std::size_t ProtocolContext::broadcastNotify(std::string_view topic, const Value& content)
+{
+    // Copy the live sessions under the routing lock, then enqueue outside it: a
+    // notification never enqueues against a context that is still mutating its
+    // routing table, and one slow session never obstructs another.
+    std::vector<std::shared_ptr<ProtocolSession>> targets;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+
+        for (const auto& entry : sessions_)
+        {
+            const std::shared_ptr<ProtocolSession> session = entry.second.lock();
+
+            if (session != nullptr)
+                targets.push_back(session);
+        }
+    }
+
+    std::size_t reached = 0;
+
+    for (const std::shared_ptr<ProtocolSession>& session : targets)
+    {
+        // A session that has not announced itself cannot receive notifications.
+        // Announcement is the participant identity: a session that has not
+        // announced itself has none.
+        if (session->participant().empty())
+            continue;
+
+        Message message;
+        message.kind = MessageKind::Notify;
+        message.topic = std::string(topic);
+        message.hasTopic = true;
+        message.content = content;
+
+        ProtocolError error;
+
+        if (session->enqueue(message, error))
+            ++reached;
+    }
+
+    return reached;
+}
+
+void ProtocolContext::recordInvoked(std::string_view participant, std::string_view operation,
+                                    std::string_view correlationId)
+{
+    const std::string participantName(participant);
+    const std::string operationName(operation);
+    const std::string key = participantName + "|" + operationName;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    InvocationActivityEntry& entry = invocationActivity_[key];
+
+    entry.participant = participantName;
+    entry.operation = operationName;
+    ++entry.invokedCount;
+    ++entry.outstandingCount;
+    entry.lastLifecycle = "outstanding";
+
+    if (!correlationId.empty())
+        invocationCorrelations_[std::string(correlationId)] = key;
+}
+
+void ProtocolContext::recordSettled(std::string_view correlationId, bool succeeded)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    const auto correlation = invocationCorrelations_.find(std::string(correlationId));
+
+    if (correlation == invocationCorrelations_.end())
+        return;
+
+    const auto activity = invocationActivity_.find(correlation->second);
+
+    if (activity != invocationActivity_.end())
+    {
+        if (activity->second.outstandingCount > 0)
+            --activity->second.outstandingCount;
+
+        activity->second.lastLifecycle = succeeded ? "settled" : "failed";
+    }
+
+    invocationCorrelations_.erase(correlation);
+}
+
+std::vector<InvocationActivityRecord> ProtocolContext::invocationActivity() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    std::vector<InvocationActivityRecord> observations;
+    observations.reserve(invocationActivity_.size());
+
+    for (const auto& entry : invocationActivity_)
+    {
+        InvocationActivityRecord observation;
+
+        observation.participant = entry.second.participant;
+        observation.operation = entry.second.operation;
+        observation.invokedCount = entry.second.invokedCount;
+        observation.outstandingCount = entry.second.outstandingCount;
+        observation.lastLifecycle = entry.second.lastLifecycle;
+
+        observations.push_back(std::move(observation));
+    }
+
+    return observations;
+}
+
 std::vector<ParticipantObservation> ProtocolContext::participantObservations() const
 {
     std::vector<ParticipantObservation> result;
@@ -1572,6 +1682,10 @@ void ProtocolSession::handleDiscover(const Message& message)
 
 void ProtocolSession::respondResult(std::string_view correlationId, const InvocationOutcome& outcome)
 {
+    // Mission 12 §6 diagnostic observability: the operation lifecycle is settled
+    // against the invocation it answers.
+    if (context_ != nullptr)
+        context_->recordSettled(correlationId, outcome.succeeded);
     Message response;
     response.kind = MessageKind::Result;
     response.id = std::string(correlationId);
@@ -1588,10 +1702,40 @@ void ProtocolSession::respondResult(std::string_view correlationId, const Invoca
     }
 
     ProtocolError error;
-    enqueue(response, error);
 
-    if (!error.isNone())
-        lastError_ = error.describe();
+    if (enqueue(response, error))
+        return;
+
+    // A response that could not be delivered is not delivered. Leaving the correlation
+    // unsettled would leave the requester waiting indefinitely for a response that
+    // will never arrive, so the loss is reported instead. The report carries the
+    // failure that actually occurred, and being small it frames into one frame.
+    lastError_ = error.describe();
+
+    Message report;
+    report.kind = MessageKind::Result;
+    report.id = std::string(correlationId);
+    report.hasId = true;
+    report.hasSettlement = true;
+    report.succeeded = false;
+    report.hasError = true;
+    report.error = error;
+
+    if (report.error.failure == ProtocolFailure::None)
+    {
+        report.error.failure = ProtocolFailure::Internal;
+        report.error.message = "the response could not be delivered";
+        report.error.retryable = false;
+    }
+
+    ProtocolError reportError;
+
+    if (!enqueue(report, reportError))
+    {
+        // Even the report could not be delivered on this connection. Nothing further
+        // can be stated, so the loss is recorded rather than invented.
+        lastError_ = reportError.describe();
+    }
 }
 
 void ProtocolSession::respondFailure(std::string_view correlationId, const ProtocolError& error)
@@ -1613,6 +1757,11 @@ void ProtocolSession::handleInvoke(const Message& message)
 
     ++invokedCount_;
     ++handledInvocations_;
+    // Mission 12 §6 diagnostic observability: the originating participant, the
+    // capability namespace and operation, and this invocation are accounted.
+    const std::string origin = message.hasParticipant ? message.participant : participant_;
+
+    context_->recordInvoked(origin, message.operation, message.id);
 
     // The protocol-provided diagnostic subscription. It is part of the protocol's own
     // service surface rather than a production capability, and it is invoked through

@@ -153,6 +153,27 @@ function activityTimestampFacts(activity, calls)
     return facts;
 }
 
+// The engine-reported reasoning statistics of one subject, when it reports any.
+// Every member is carried as reported: the character count of the reasoning as
+// observed, when its generation began, and any elapsed time the engine reported.
+// Nothing is estimated; absence stays absence and a subject that reports none
+// carries none.
+function reasoningStatsOf(reasoning, startedAt, elapsedMs)
+{
+    if (typeof reasoning !== "string" || reasoning === "")
+        return null;
+
+    const stats = { characters: reasoning.length };
+
+    if (typeof startedAt === "string" && startedAt !== "")
+        stats.startedAt = startedAt;
+
+    if (typeof elapsedMs === "number" && Number.isFinite(elapsedMs) && elapsedMs > 0)
+        stats.elapsedMs = elapsedMs;
+
+    return stats;
+}
+
 // A committed WAS record, presented exactly as committed.
 function subjectFromRecord(record)
 {
@@ -205,6 +226,13 @@ function subjectFromRecord(record)
         payload: readablePayload(record.payload),
         // A committed record carries no evolving prefill progress.
         prefill: null,
+        // The committed reasoning content of a reasoning record, carried whole.
+        // A record that carries none carries none; nothing is invented.
+        reasoning: record.kind === "thinking" && typeof record.content === "string"
+            ? record.content
+            : "",
+        // The engine-reported reasoning statistics; absence stays absence.
+        reasoningStats: reasoningStatsOf(record.kind === "thinking" ? record.content : "", timestamp),
         facts,
         recordedAt: typeof record.recordedAt === "string" ? record.recordedAt : "",
         // The timestamp this record presents, and whether it is the record's own
@@ -273,6 +301,12 @@ function subjectFromActivity(activity, trackedCount)
     if (typeof activity.thinking === "string" && activity.thinking !== "")
         evolving.thinking = activity.thinking;
 
+    // The evolving reasoning content and the statistics the engine reported for
+    // it: the character count of the accumulated thinking as observed, and when
+    // its generation began. Absence stays absence; nothing is estimated.
+    const reasoning = typeof activity.thinking === "string" ? activity.thinking : "";
+    const reasoningStats = reasoningStatsOf(reasoning, formatEpochMillis(activity.thinkingStartedAtMs), 0);
+
     if (calls.length > 0)
         evolving.toolCalls = calls;
 
@@ -317,6 +351,9 @@ function subjectFromActivity(activity, trackedCount)
         text: typeof activity.content === "string" ? activity.content : "",
         payload: JSON.stringify(evolving, null, 2),
         prefill,
+        // The evolving reasoning content, carried whole for incremental updates.
+        reasoning,
+        reasoningStats,
         facts,
         recordedAt: "",
         // The evolving item's own originating timestamps, formatted consistently

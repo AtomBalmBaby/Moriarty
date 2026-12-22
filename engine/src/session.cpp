@@ -995,6 +995,144 @@ Submitted<HistoryOutcome> SessionStore::fetchHistory(const std::string& sessionI
         owner, outcome);
 }
 
+Submitted<HistoryWindowOutcome> SessionStore::fetchHistoryWindow(const std::string& sessionId,
+                                                                const std::string& kindFilter,
+                                                                std::int64_t afterSeq,
+                                                                std::int64_t offset,
+                                                                std::int64_t recordLimit,
+                                                                const std::string& owner)
+{
+    auto outcome = std::make_shared<HistoryWindowOutcome>();
+
+    // A negative offset is not a position in the committed history. It is reported as
+    // the beginning of it rather than accommodated as an unbounded backwards window.
+    const std::int64_t startOffset = offset > 0 ? offset : 0;
+
+    return submitOperation(
+        [outcome, sessionId, kindFilter, afterSeq, startOffset, recordLimit]
+        (sqlite::Connection& connection, database::OperationResult& result)
+        {
+            sqlite::ErrorInfo error;
+
+            std::string sql =
+                "SELECT id, session_id, seq, kind, role, request_id, parent_id,"
+                "content, payload, recorded_at, origin_at_ms, origin_seq FROM session_records"
+                " WHERE session_id = ?";
+
+            if (!kindFilter.empty())
+                sql += " AND kind = ?";
+
+            if (afterSeq > 0)
+                sql += " AND seq > ?";
+
+            // The chronology fetchHistory applies: actual generation order, with the
+            // record sequence breaking coincident ties. A window therefore never
+            // reorders the committed history relative to an unbounded retrieval.
+            sql += " ORDER BY CASE WHEN origin_at_ms > 0 THEN origin_at_ms"
+                   " ELSE CAST(strftime('%s', recorded_at) AS INTEGER) * 1000 END ASC,"
+                   " seq ASC";
+
+            // One row beyond the requested window establishes whether any record
+            // remains after it. That row is observed and never returned.
+            if (recordLimit > 0)
+                sql += " LIMIT ? OFFSET ?";
+
+            sqlite::Statement statement;
+
+            if (!connection.prepare(sql, statement, error))
+            {
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
+            }
+
+            int parameter = 1;
+
+            statement.bindText(parameter++, sessionId);
+
+            if (!kindFilter.empty())
+                statement.bindText(parameter++, kindFilter);
+
+            if (afterSeq > 0)
+                statement.bindInteger(parameter++, afterSeq);
+
+            if (recordLimit > 0)
+            {
+                statement.bindInteger(parameter++, recordLimit + 1);
+                statement.bindInteger(parameter++, startOffset);
+            }
+
+            std::int64_t returned = 0;
+            bool remainder = false;
+
+            while (statement.step(error))
+            {
+                if (recordLimit > 0 && returned >= recordLimit)
+                {
+                    remainder = true;
+                    break;
+                }
+
+                SessionRecord record;
+
+                record.id = statement.columnText(0);
+                record.sessionId = statement.columnText(1);
+                record.seq = statement.columnInteger(2);
+                record.kind = statement.columnText(3);
+                record.role = statement.columnText(4);
+                record.requestId = statement.columnText(5);
+                record.parentId = statement.columnText(6);
+                record.content = statement.columnText(7);
+                record.payload = statement.columnText(8);
+                record.recordedAt = statement.columnText(9);
+                record.originAtMs = static_cast<std::uint64_t>(statement.columnInteger(10));
+                record.originSeq = statement.columnInteger(11);
+
+                outcome->records.push_back(std::move(record));
+                ++returned;
+            }
+
+            // The retrieval filter's own committed count, observed from the store:
+            // a consumer presenting progress states this reported information, and
+            // no total is ever assumed where none is actually counted. A count that
+            // could not be observed stays absence (-1) rather than an invented zero.
+            sqlite::Statement countStatement;
+
+            std::string countSql = "SELECT COUNT(*) FROM session_records WHERE session_id = ?";
+
+            if (!kindFilter.empty())
+                countSql += " AND kind = ?";
+
+            if (afterSeq > 0)
+                countSql += " AND seq > ?";
+
+            sqlite::ErrorInfo countError;
+
+            if (connection.prepare(countSql, countStatement, countError))
+            {
+                int countParameter = 1;
+
+                countStatement.bindText(countParameter++, sessionId);
+
+                if (!kindFilter.empty())
+                    countStatement.bindText(countParameter++, kindFilter);
+
+                if (afterSeq > 0)
+                    countStatement.bindInteger(countParameter++, afterSeq);
+
+                if (countStatement.step(countError))
+                    outcome->total = countStatement.columnInteger(0);
+            }
+
+            outcome->offset = startOffset;
+            outcome->nextOffset = startOffset + returned;
+            outcome->complete = !remainder;
+            outcome->succeeded = true;
+            result.succeeded = true;
+        },
+        owner, outcome);
+}
+
 Submitted<ExecutionRecordOutcome> SessionStore::recordExecution(const std::string& sessionId,
                                                                  const std::string& operation,
                                                                  const std::string& invocationId,
@@ -2357,12 +2495,33 @@ NowRequest& findRequest(SessionNow& session, const std::string& requestId)
 
 }
 
+// Mission 12: the NOW activity observer. One occurrence per mutation, carrying
+// identity and kind only, never activity contents. The consumer is enqueue-only
+// and bounded, so this never waits for a consumer and never obstructs mutation.
+void NowTracker::setActivityObserver(ActivityObserver observer)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    activityObserver_ = std::move(observer);
+}
+
+void NowTracker::publishOccurrence(const std::string& sessionId, const std::string& requestId,
+                                   const std::string& kind) const
+{
+    // Invoked under the tracker's own mutex. The consumer enqueues into its own
+    // bounded storage and returns promptly; production never waits for a
+    // consumer and never obstructs an unrelated session's mutation.
+    if (activityObserver_)
+        activityObserver_(sessionId, requestId, kind);
+}
+
 void NowTracker::queueRequest(const std::string& sessionId, const std::string& requestId,
                               const std::string& provider, const std::string& model)
 {
     std::lock_guard<std::mutex> lock(mutex_);
 
     NowRequest& request = findRequest(*findSession(sessions_, sessionId), requestId);
+    publishOccurrence(sessionId, requestId, "queued");
 
     request.provider = provider;
     request.model = model;
@@ -2384,6 +2543,7 @@ void NowTracker::beginRequest(const std::string& sessionId, const std::string& r
     std::lock_guard<std::mutex> lock(mutex_);
 
     NowRequest& request = findRequest(*findSession(sessions_, sessionId), requestId);
+    publishOccurrence(sessionId, requestId, "started");
 
     request.provider = provider;
     request.model = model;
@@ -2404,6 +2564,7 @@ void NowTracker::observeThinking(const std::string& sessionId, const std::string
 {
     std::lock_guard<std::mutex> lock(mutex_);
     NowRequest& request = findRequest(*findSession(sessions_, sessionId), requestId);
+    publishOccurrence(sessionId, requestId, "thinking");
     request.thinking += text;
     for (NowTimelineEntry& entry : request.timeline)
     {
@@ -2432,6 +2593,7 @@ void NowTracker::observeContent(const std::string& sessionId, const std::string&
 {
     std::lock_guard<std::mutex> lock(mutex_);
     NowRequest& request = findRequest(*findSession(sessions_, sessionId), requestId);
+    publishOccurrence(sessionId, requestId, "content");
     request.content += text;
     for (NowTimelineEntry& entry : request.timeline)
     {
@@ -2461,6 +2623,7 @@ void NowTracker::observePrefill(const std::string& sessionId, const std::string&
     std::lock_guard<std::mutex> lock(mutex_);
 
     NowRequest& request = findRequest(*findSession(sessions_, sessionId), requestId);
+    publishOccurrence(sessionId, requestId, "prefill");
 
     // Provider-reported progress is carried as reported; absence stays absence.
     request.prefillReported = progress.reported;
@@ -2481,6 +2644,7 @@ void NowTracker::toolStarted(const std::string& sessionId, const std::string& re
     std::lock_guard<std::mutex> lock(mutex_);
 
     NowRequest& request = findRequest(*findSession(sessions_, sessionId), requestId);
+    publishOccurrence(sessionId, requestId, "tool-started");
 
     for (NowToolCall& call : request.toolCalls)
         if (call.index == index)
@@ -2516,6 +2680,7 @@ void NowTracker::toolArguments(const std::string& sessionId, const std::string& 
     std::lock_guard<std::mutex> lock(mutex_);
 
     NowRequest& request = findRequest(*findSession(sessions_, sessionId), requestId);
+    publishOccurrence(sessionId, requestId, "tool-arguments");
 
     for (NowToolCall& call : request.toolCalls)
         if (call.index == index)
@@ -2532,6 +2697,7 @@ void NowTracker::toolSettled(const std::string& sessionId, const std::string& re
     std::lock_guard<std::mutex> lock(mutex_);
 
     NowRequest& request = findRequest(*findSession(sessions_, sessionId), requestId);
+    publishOccurrence(sessionId, requestId, "tool-settled");
 
     for (NowToolCall& tracked : request.toolCalls)
         if (tracked.index == call.index)
@@ -2569,6 +2735,7 @@ void NowTracker::toolResult(const std::string& sessionId, const std::string& cal
     if (session == nullptr)
         return;
 
+    publishOccurrence(sessionId, callId, "tool-result");
     for (NowRequest& request : session->requests)
     {
         for (NowToolCall& call : request.toolCalls)
@@ -2612,6 +2779,7 @@ void NowTracker::settleRequest(const std::string& sessionId, const std::string& 
     if (session == nullptr)
         return;
 
+    publishOccurrence(sessionId, requestId, "settled");
     for (NowRequest& request : session->requests)
         if (request.requestId == requestId)
         {
@@ -2632,6 +2800,7 @@ void NowTracker::retireRequest(const std::string& sessionId, const std::string& 
     SessionNow* session = findSession(sessions_, sessionId);
     if (session == nullptr)
         return;
+    publishOccurrence(sessionId, requestId, "retired");
     for (auto it = session->requests.begin(); it != session->requests.end(); ++it)
         if (it->requestId == requestId)
         {

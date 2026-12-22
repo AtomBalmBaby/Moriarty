@@ -44,6 +44,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -311,6 +312,34 @@ struct HistoryOutcome
     std::vector<SessionRecord> records;
 };
 
+// One bounded chronological window of a session's committed history. A window is a
+// transport page over the existing retrieval contract, never a limit on history: the
+// caller advances the offset until the window reports completion, so every committed
+// record is still retrieved and none is discarded.
+struct HistoryWindowOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    std::vector<SessionRecord> records;
+
+    // The offset this window started from and the offset the next window starts from.
+    // The next offset advances only by the records this window actually returned.
+    std::int64_t offset = 0;
+    std::int64_t nextOffset = 0;
+
+    // Whether the store found no record after this window's returned records. A
+    // window that reports completion is the last window of the committed history.
+    bool complete = false;
+
+    // The number of committed records the retrieval filter matches: the whole
+    // committed history when no sequence or kind filter applies, and the records
+    // after the named sequence otherwise. A consumer presenting progress states
+    // this reported information; absence of a reported count stays absence and
+    // is never invented as a total.
+    std::int64_t total = -1;
+};
+
 struct SessionListOutcome
 {
     bool succeeded = false;
@@ -503,6 +532,18 @@ public:
                                            const std::string& kindFilter,
                                            std::int64_t limit,
                                            const std::string& owner);
+
+    // One bounded chronological window of a session's committed history. The window
+    // applies the same chronology fetchHistory applies and returns at most
+    // recordLimit records, reporting whether any record remains after them. Successive
+    // windows over ascending offsets retrieve the whole committed history, so a window
+    // never truncates history away and never reorders it.
+    Submitted<HistoryWindowOutcome> fetchHistoryWindow(const std::string& sessionId,
+                                                       const std::string& kindFilter,
+                                                       std::int64_t afterSeq,
+                                                       std::int64_t offset,
+                                                       std::int64_t recordLimit,
+                                                       const std::string& owner);
 
     // Execution records: the repetition-evidence foundation.
     Submitted<ExecutionRecordOutcome> recordExecution(const std::string& sessionId,
@@ -838,11 +879,25 @@ public:
     std::vector<SessionNow> snapshots() const;
     std::size_t activeRequestCount() const;
 
+    // Mission 12: one observation of a NOW activity occurrence for the activity
+    // notification bridge. Producers publish through it on mutations; it carries
+    // the session identity, the request identity and the occurrence kind only,
+    // never activity contents. It is invoked under the tracker's own mutex and
+    // its consumer is enqueue-only, so it never waits for a consumer.
+    using ActivityObserver = std::function<void(const std::string& sessionId,
+                                                const std::string& requestId,
+                                                const std::string& kind)>;
+
+    void setActivityObserver(ActivityObserver observer);
+
 private:
     std::uint64_t nowMs() const;
+    void publishOccurrence(const std::string& sessionId, const std::string& requestId,
+                           const std::string& kind) const;
 
     mutable std::mutex mutex_;
     std::vector<SessionNow> sessions_;
+    ActivityObserver activityObserver_;
 };
 
 }

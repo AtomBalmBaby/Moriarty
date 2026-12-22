@@ -4,6 +4,17 @@
 // This widget never reads or reconciles NOW. It presents authoritative committed
 // session records and appends newly committed records incrementally.
 //
+// Mission 12 loading lifecycle: the committed history is retrieved window by
+// window and presented progressively as each window arrives, with a confined
+// loading overlay stating actually reported progress. A session can be switched
+// during retrieval; superseded retrievals are discarded safely by their
+// generation token. After the initial retrieval, newly committed records are
+// retrieved incrementally from the durable commit-sequence cursor when the
+// engine's committed-change notifications indicate them. The originating-time
+// chronology is preserved independently of the order windows arrive in. Retrieval
+// failures are presented explicitly rather than leaving the widget loading
+// indefinitely.
+//
 
 const AUTOSCROLL_STORAGE_KEY = "moriarty-autoscroll";
 
@@ -29,11 +40,142 @@ function initConversation(app)
     let errorElement = null;
     let controlsElement = null;
     let manualScrollLocked = false;
-    let error = "";
+    let loadError = "";
+    let incrementalError = "";
     const rendered = new Map();
     // The session whose committed history is currently rendered.
     let renderedSession = "";
+    // The loading overlay, confined to this widget's own panel.
+    let overlay = null;
 
+    // One history window is a transport page over the existing retrieval contract,
+    // never a limit on history. The committed history is retrieved window by window
+    // until the engine reports it is complete, so no committed record is truncated
+    // away from the conversation and every window frames into one protocol frame.
+    const HISTORY_WINDOW_RECORDS = 256;
+
+    // --- Loading lifecycle state ------------------------------------------------
+    //
+    // A retrieval generation token. Every full retrieval increments it; responses
+    // whose token no longer matches are discarded safely, so switching sessions
+    // during retrieval never lets superseded information land.
+    let loadGeneration = 0;
+    let loading = false;
+    let loadingReceived = 0;
+    let loadingTotal = null;
+    // The durable commit-sequence cursor: the highest committed sequence actually
+    // presented for the rendered session. Incremental retrieval requests only
+    // records after it, so unchanged history is never retrieved repeatedly.
+    let cursorSeq = 0;
+    let incrementalInFlight = false;
+    let incrementalPending = false;
+    // Committed record identities already presented, so a duplicate notification
+    // never presents a record twice.
+    const committedById = new Map();
+    // The session whose history has been fully presented, and whether that
+    // presentation settled completely. Reconnection reconciliation retrieves
+    // records missed since the durable cursor when this holds; otherwise the
+    // whole history is retrieved again.
+    let loadedSession = "";
+    let loadedComplete = false;
+
+    // The record's originating time, when it was captured: its own originating
+    // creation timestamp, otherwise its actually recorded timestamp. Nothing
+    // earlier is invented in its place.
+    function chronologyMillis(record)
+    {
+        if (typeof record.originAtMs === "number" && Number.isFinite(record.originAtMs) && record.originAtMs > 0)
+            return record.originAtMs;
+
+        if (typeof record.recordedAt === "string" && record.recordedAt !== "")
+        {
+            const parsed = Date.parse(record.recordedAt);
+
+            if (Number.isFinite(parsed))
+                return parsed;
+        }
+
+        return Number.NaN;
+    }
+
+    // Whether one record precedes another in the originating chronology, with
+    // the record sequence breaking coincident ties. A record whose time was
+    // never observed sorts after records with observed times.
+    function precedes(candidate, existing)
+    {
+        const candidateTime = chronologyMillis(candidate);
+        const existingTime = chronologyMillis(existing);
+
+        if (Number.isFinite(candidateTime) !== Number.isFinite(existingTime))
+            return Number.isFinite(candidateTime);
+
+        if (Number.isFinite(candidateTime) && candidateTime !== existingTime)
+            return candidateTime < existingTime;
+
+        const candidateSeq = Number(recordSequence(candidate));
+        const existingSeq = Number(recordSequence(existing));
+
+        if (Number.isFinite(candidateSeq) && Number.isFinite(existingSeq) && candidateSeq !== existingSeq)
+            return candidateSeq < existingSeq;
+
+        return false;
+    }
+
+    function recordSequence(record)
+    {
+        return typeof record.seq === "number" && Number.isFinite(record.seq) ? record.seq : Number.NaN;
+    }
+
+    // Present one committed record in the history in its originating-time order,
+    // independently of the order windows arrive in. A repeated commitment of the
+    // same identity replaces the presented record rather than presenting it twice.
+    function appendRecordChronologically(record)
+    {
+        const id = typeof record.id === "string" ? record.id : "";
+
+        if (id !== "" && committedById.has(id))
+        {
+            const existing = committedById.get(id);
+
+            Object.assign(existing, record);
+
+            return false;
+        }
+
+        const history = app.state.history;
+
+        if (history.length > 0 && precedes(history[history.length - 1], record))
+        {
+            history.push(record);
+        }
+        else
+        {
+            let index = 0;
+
+            while (index < history.length && precedes(history[index], record))
+                ++index;
+
+            history.splice(index, 0, record);
+        }
+
+        if (id !== "")
+            committedById.set(id, record);
+
+        return true;
+    }
+
+    // Advance the durable cursor to the highest committed sequence presented.
+    function advanceCursor(record)
+    {
+        const seq = recordSequence(record);
+
+        if (Number.isFinite(seq) && seq > cursorSeq)
+            cursorSeq = seq;
+    }
+
+    // The initial retrieval: window by window, presented progressively, with the
+    // overlay stating actually reported progress. It never blocks the other
+    // authoritative loads of the selected session.
     async function loadHistory()
     {
         const requested = app.state.selectedSession;
@@ -41,40 +183,212 @@ function initConversation(app)
         if (requested === "")
             return;
 
+        // A new retrieval supersedes any in-flight one: its generation token no
+        // longer matches, so its responses are discarded safely. The session can
+        // be switched during retrieval without stale information ever landing.
+        const generation = ++loadGeneration;
+
+        loading = true;
+        loadingReceived = 0;
+        loadingTotal = null;
+        loadError = "";
+        cursorSeq = 0;
+        incrementalPending = false;
+        loadedSession = "";
+        loadedComplete = false;
+
+        // The new session's history starts as absence; the previous session's
+        // records are discarded rather than left behind beside the new session's.
+        app.state.history = [];
+        committedById.clear();
+
+        overlay.begin("Loading conversation history", null);
+        app.requestRender("conversation");
+        app.requestRender("flextool");
+
         try
         {
-            const result = await app.invoke("session.history", {
-                sessionId: requested,
-                // An unbounded window: fetchHistory appends LIMIT only when the
-                // limit is greater than zero, so no committed record is
-                // truncated away from the conversation.
-                limit: 0
-            });
+            let offset = 0;
 
-            // A response for a session that is no longer selected is not the
-            // selected session's committed information, so it is discarded
-            // instead of overwriting the history of the chosen session.
-            if (app.state.selectedSession !== requested)
+            for (;;)
+            {
+                if (generation !== loadGeneration || app.state.selectedSession !== requested)
+                    return;
+
+                const result = await app.invoke("session.history", {
+                    sessionId: requested,
+                    offset,
+                    limit: HISTORY_WINDOW_RECORDS
+                });
+
+                // A response for a superseded selection is discarded instead of
+                // overwriting the history of the chosen session.
+                if (generation !== loadGeneration || app.state.selectedSession !== requested)
+                    return;
+
+                const content = result.content || {};
+                const window = Array.isArray(content.records) ? content.records : [];
+
+                // The engine-reported total, when it reports one. Progress is
+                // stated from reported information; where none is reported the
+                // overlay stays indeterminate rather than inventing a total.
+                if (typeof content.total === "number" && Number.isFinite(content.total) && content.total >= 0)
+                    loadingTotal = content.total;
+
+                for (const record of window)
+                {
+                    loadingReceived += 1;
+                    appendRecordChronologically(record);
+                    advanceCursor(record);
+                }
+
+                // A window that carried no record although the store returned
+                // some states that condition explicitly. It is reported, never
+                // presented as the session's committed history.
+                if (content.stalled === true)
+                    throw new Error("the history window carried no record of this session");
+
+                if (content.complete === true)
+                    break;
+
+                // The offset advances only by the records the engine returned,
+                // so no committed record is passed over between windows.
+                const next = Number(content.nextOffset);
+
+                if (!Number.isFinite(next) || next <= offset)
+                    break;
+
+                offset = next;
+
+                // History is presented progressively: each window that arrives
+                // is presented as it arrives while retrieval continues.
+                overlay.progress(loadingReceived, loadingTotal);
+                app.requestRender("conversation");
+                app.requestRender("flextool");
+            }
+
+            if (generation !== loadGeneration || app.state.selectedSession !== requested)
                 return;
 
-            app.state.history = result.content.records || [];
-            error = "";
+            overlay.complete(app.state.history.length === 0);
+            loadedSession = requested;
+            loadedComplete = true;
         }
         catch (invocationError)
         {
-            if (app.state.selectedSession !== requested)
+            if (generation !== loadGeneration || app.state.selectedSession !== requested)
                 return;
 
-            error = invocationError.message;
-            // Retrieved history that failed cannot be presented as the selected
-            // session's committed information; absence stays absence.
-            app.state.history = [];
+            // The failure is presented explicitly rather than leaving the widget
+            // loading indefinitely. Information actually retrieved is retained:
+            // committed records that arrived are never discarded by a later
+            // window's failure.
+            loadError = invocationError.message;
+            overlay.fail(loadError);
         }
 
-        // Newly committed history is presented in place, and whichever widget
-        // is presenting the selected entry reads the same committed records.
+        if (generation !== loadGeneration || app.state.selectedSession !== requested)
+            return;
+
+        loading = false;
         app.requestRender("conversation");
         app.requestRender("flextool");
+
+        // Records committed during the retrieval are retrieved incrementally
+        // from the durable cursor rather than by another full retrieval.
+        if (incrementalPending)
+        {
+            incrementalPending = false;
+            fetchIncremental();
+        }
+    }
+
+    // The incremental retrieval: only records committed after the durable
+    // commit-sequence cursor are retrieved. Duplicate notifications, overlapping
+    // retrievals and records committed during a full retrieval are accounted
+    // for: an indication during a retrieval is retained and honoured when it
+    // completes, and a superseded selection discards the retrieval safely.
+    async function fetchIncremental()
+    {
+        const requested = app.state.selectedSession;
+
+        if (requested === "")
+            return;
+
+        if (loading || incrementalInFlight)
+        {
+            incrementalPending = true;
+            return;
+        }
+
+        incrementalInFlight = true;
+
+        const generation = loadGeneration;
+
+        try
+        {
+            let offset = 0;
+
+            for (;;)
+            {
+                if (generation !== loadGeneration || app.state.selectedSession !== requested)
+                    return;
+
+                const result = await app.invoke("session.history", {
+                    sessionId: requested,
+                    afterSeq: cursorSeq,
+                    offset,
+                    limit: HISTORY_WINDOW_RECORDS
+                });
+
+                if (generation !== loadGeneration || app.state.selectedSession !== requested)
+                    return;
+
+                const content = result.content || {};
+                const window = Array.isArray(content.records) ? content.records : [];
+
+                for (const record of window)
+                {
+                    appendRecordChronologically(record);
+                    advanceCursor(record);
+                }
+
+                if (content.stalled === true)
+                    throw new Error("the incremental history window carried no record of this session");
+
+                if (content.complete === true)
+                    break;
+
+                const next = Number(content.nextOffset);
+
+                if (!Number.isFinite(next) || next <= offset)
+                    break;
+
+                offset = next;
+
+                app.requestRender("conversation");
+                app.requestRender("flextool");
+            }
+
+            incrementalError = "";
+            app.requestRender("conversation");
+        }
+        catch (invocationError)
+        {
+            if (generation !== loadGeneration || app.state.selectedSession !== requested)
+                return;
+
+            incrementalError = invocationError.message;
+            app.requestRender("conversation");
+        }
+
+        incrementalInFlight = false;
+
+        if (incrementalPending)
+        {
+            incrementalPending = false;
+            fetchIncremental();
+        }
     }
 
     function autoscrollEnabled()
@@ -82,11 +396,32 @@ function initConversation(app)
         return window.localStorage.getItem(AUTOSCROLL_STORAGE_KEY) !== "off" && !manualScrollLocked;
     }
 
+    // The compacted presentation of a committed reasoning record: one
+    // meaningful line — the entry's own head already states the record
+    // identity and its timestamp, so the body carries a concise excerpt of the
+    // reasoning. This is exclusively a presentation change: the committed
+    // record is never modified, discarded or truncated; its complete content
+    // is presented in FlexTool when the entry is selected.
+    const REASONING_EXCERPT_CHARACTERS = 160;
+
     function recordText(record)
     {
         let text = record.content !== undefined && record.content !== null ? record.content : "";
 
-        if (record.kind === "tool_invocation" && record.payload !== undefined && record.payload !== "" && record.payload !== "{}")
+        // A committed reasoning record is compacted to a single meaningful
+        // line. Only the presentation is compacted; the committed content
+        // stays whole in storage. Every other record kind is presented
+        // unchanged.
+        if (record.kind === "thinking")
+        {
+            const single = text.replace(/\s+/g, " ").trim();
+
+            if (single.length > REASONING_EXCERPT_CHARACTERS)
+                return single.slice(0, REASONING_EXCERPT_CHARACTERS) + " …";
+
+            return single;
+        }
+        else if (record.kind === "tool_invocation" && record.payload !== undefined && record.payload !== "" && record.payload !== "{}")
         {
             try
             {
@@ -288,6 +623,8 @@ function initConversation(app)
         messageList = document.createElement("div");
         body.appendChild(messageList);
 
+        overlay = initLoadingOverlay(body);
+
         hintElement = document.createElement("div");
         hintElement.className = "hint";
         body.appendChild(hintElement);
@@ -339,13 +676,16 @@ function initConversation(app)
 
         if (selected === "")
         {
+            overlay.clear();
             hintElement.textContent = "Select or create a session to view committed history.";
             errorElement.textContent = "";
             return;
         }
 
         hintElement.textContent = "";
+
         const wantedKeys = new Set();
+        const presented = [];
 
         for (const record of app.state.history || [])
         {
@@ -357,7 +697,7 @@ function initConversation(app)
             if (text === "")
                 continue;
 
-            reconcileRecord(record, text);
+            presented.push(reconcileRecord(record, text));
             wantedKeys.add(recordKey(record));
         }
 
@@ -375,13 +715,34 @@ function initConversation(app)
             rendered.delete(key);
         }
 
-        errorElement.className = error !== "" ? "error-text" : "";
-        errorElement.textContent = error !== "" ? error : "";
+        // The presented order is the originating chronology, independently of
+        // the order windows arrived in. A record that arrives out of retrieval
+        // order is placed by its own originating time, so the panel order is
+        // reconciled against the presentation order.
+        for (let index = 0; index < presented.length; ++index)
+        {
+            if (messageList.children[index] !== presented[index])
+                messageList.appendChild(presented[index]);
+        }
+
+        const failure = loadError !== "" ? loadError : incrementalError;
+
+        errorElement.className = failure !== "" ? "error-text" : "";
+        errorElement.textContent = failure;
 
         const selection = window.getSelection();
         if (autoscrollEnabled() && (!selection || selection.toString() === "") && !manualScrollLocked)
             body.scrollTop = body.scrollHeight;
     }
 
-    return { mount, refresh, loadHistory };
+    // The history presentation state the orchestrator reconciles against on
+    // reconnection: when the selected session's history has settled completely,
+    // reconnection retrieves records missed since the durable cursor instead of
+    // retrieving the whole history again.
+    function historyState()
+    {
+        return { session: loadedSession, complete: loadedComplete, cursorSeq };
+    }
+
+    return { mount, refresh, loadHistory, fetchIncremental, historyState };
 }
