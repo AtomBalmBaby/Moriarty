@@ -614,4 +614,51 @@ bool ProviderConfiguration::hasProblems() const
     return !problems_.empty();
 }
 
+
+// The reasoning token-budget vocabulary (Mission 13.1). Mirrored from
+// src/common/reasoning-budget.ts. A value off the ladder is reported as
+// absence; it is never coerced and never replaced with a different budget.
+std::optional<std::int64_t> normalizeReasoningBudgetTokens(std::int64_t tokens)
+{
+    switch (tokens)
+    {
+        case reasoningBudgetLow:
+            return tokens;
+
+        case reasoningBudgetMedium:
+            return tokens;
+
+        case reasoningBudgetHigh:
+            return tokens;
+
+        case reasoningBudgetUltra:
+            return tokens;
+
+        case reasoningBudgetMaximum:
+            return tokens;
+
+        default:
+            return std::nullopt;
+    }
+}
+
+// Whether a provider entry is asked how many tokens the model may think for,
+// as a count. Mirrors isStrataProvider / supportsReasoningTokenBudget in
+// src/common/provider-validation.ts: the llamacpp and openai-compatible
+// identities, recognised by the usual port (8081) or a strata marker in the
+// label or hostname. Every other provider is not asked for a count, and the
+// absence is reported rather than accommodated with a different budget.
+bool supportsReasoningTokenBudget(const ProviderEntry& entry)
+{
+    if (entry.provider != "llamacpp" && entry.provider != "openai-compatible")
+        return false;
+
+    if (entry.apiPort.has_value() && *entry.apiPort == 8081)
+        return true;
+
+    const std::string label = entry.label;
+    const std::string hostname = entry.apiHostname.value_or(std::string());
+
+    return containsMarker(label, "strata") || containsMarker(hostname, "strata");
+}
 }

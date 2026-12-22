@@ -83,6 +83,16 @@ struct SamplingParameters
 
     // The configured reasoning effort, when the provider entry carries one.
     std::optional<std::string> reasoningEffort;
+
+    // The reasoning token budget the request is asked for, when the provider
+    // entry is one that takes a count rather than an effort (Mission 13.1).
+    // Absence means Auto: no budget is asked for and the server decides.
+    std::optional<std::int64_t> reasoningBudgetTokens;
+
+    // Whether the provider entry this request resolved to actually supports
+    // reasoning-budget control. A provider that does not is reported truthfully;
+    // no different budget is silently substituted in its place.
+    bool reasoningBudgetSupported = false;
 };
 
 // ---------------------------------------------------------------------------

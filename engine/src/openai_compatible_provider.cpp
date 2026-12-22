@@ -271,6 +271,15 @@ OpenAiSession::OpenAiSession(const ProviderSessionConfig& config,
         && *config_.sampling.reasoningEffort != "auto")
         body.setMember("reasoning_effort", protocol::Value::text(*config_.sampling.reasoningEffort));
 
+    // The reasoning token budget travels independently of the answer's own
+    // allowance (Mission 13.1, mirroring the established fluency adapter
+    // semantics): a provider asked for a count thinks under its own budget and
+    // answers under its own allowance. It is sent only when the request's
+    // resolved entry actually supports budget control; a provider that does
+    // not is never sent a budget, and no different figure substitutes for it.
+    if (config_.sampling.reasoningBudgetTokens.has_value())
+        body.setMember("reasoning_budget_tokens", protocol::Value::integer(*config_.sampling.reasoningBudgetTokens));
+
     http::HttpRequest request;
 
     request.url = composedUrl(config_, "/chat/completions");

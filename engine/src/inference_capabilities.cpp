@@ -424,6 +424,34 @@ void InferenceRequestExecution::resolve()
     if (entry->reasoningEffort.has_value() && !entry->reasoningEffort->empty())
         sampling_.reasoningEffort = *entry->reasoningEffort;
 
+    // Mission 13.1: the reasoning budget is honoured only for a provider entry
+    // that actually takes a count. The request's own budget argument prevails
+    // over the entry's configured one; an unsupported provider is reported by
+    // the sampling's own support flag and its budget is never sent, and no
+    // different budget silently substitutes for it.
+    sampling_.reasoningBudgetSupported = provider::supportsReasoningTokenBudget(*entry);
+    if (sampling_.reasoningBudgetSupported)
+    {
+        // The request's own budget argument prevails over the entry's
+        // configured one, and the configured one is itself kept only when it
+        // is on the ladder; a value off the ladder is reported as absence.
+        if (sampling_.reasoningBudgetTokens.has_value())
+        {
+            sampling_.reasoningBudgetTokens =
+                provider::normalizeReasoningBudgetTokens(*sampling_.reasoningBudgetTokens);
+        }
+        else if (entry->reasoningBudgetTokens.has_value())
+            sampling_.reasoningBudgetTokens =
+                provider::normalizeReasoningBudgetTokens(*entry->reasoningBudgetTokens);
+    }
+    else
+    {
+        // The provider is not asked for a count: no budget is sent to it,
+        // regardless of what the session setting holds.
+        sampling_.reasoningBudgetTokens.reset();
+    }
+
+
     sessionConfig_.sampling = sampling_;
     sessionConfig_.contextLimitTokens = contextLimitTokens_;
     sessionConfig_.returnProgress = reportsProviderProgress(providerIdentity_);

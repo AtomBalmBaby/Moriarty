@@ -110,6 +110,25 @@ std::string describeProviderKind(ProviderKind kind);
 
 ProviderKind classifyProviderKind(std::string_view provider);
 
+// The reasoning token-budget vocabulary (Mission 13.1). Mirrored from
+// src/common/reasoning-budget.ts: the established ladder the legacy
+// interface's selector offers. A value off the ladder is never kept and never
+// silently substituted with a different budget; the provider stays on Auto
+// (no budget asked for).
+constexpr std::int64_t reasoningBudgetLow = 2048;
+constexpr std::int64_t reasoningBudgetMedium = 4096;
+constexpr std::int64_t reasoningBudgetHigh = 6144;
+constexpr std::int64_t reasoningBudgetUltra = 8192;
+constexpr std::int64_t reasoningBudgetMaximum = 65536;
+
+// The compiled default rung: High. A newly created session defaults to it
+// unless an established configuration specifies otherwise.
+constexpr std::int64_t defaultReasoningBudgetTokens = reasoningBudgetHigh;
+
+// A whole token count that is one of the ladder's rungs, or absence for any
+// value that is not. Junk is never coerced and never replaced.
+std::optional<std::int64_t> normalizeReasoningBudgetTokens(std::int64_t tokens);
+
 // The secret-storage key prefix the existing extension uses for gateway tokens.
 // This is a credential *reference*, never a credential.
 constexpr const char* gatewayTokenSecretPrefix = "moriarty.gateway-token.";
@@ -184,6 +203,16 @@ struct ProviderEntry
     // integration yet. Parsing success does not imply communication support.
     bool nativeCommunicationSupported = false;
 };
+
+//
+// Whether a provider entry is asked how many tokens the model may think for,
+// as a count. Mirrors supportsReasoningTokenBudget / isStrataProvider in
+// src/common/provider-validation.ts: the llamacpp and openai-compatible
+// identities, recognised by the usual port (8081) or a strata marker in the
+// label or hostname. Those providers take a reasoning budget rather than a
+// reasoning effort; every other provider is not asked for a count, and that
+// absence is reported rather than accommodated with a different budget.
+bool supportsReasoningTokenBudget(const ProviderEntry& entry);
 
 //
 // A loaded provider configuration.
