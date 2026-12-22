@@ -472,6 +472,34 @@ foreach(check IN LISTS NATIVE_CAPABILITY_CHECKS)
     add_test(NAME ${check} COMMAND engine_native_capabilities_test ${check})
 endforeach()
 
+# Focused native source-editing verification (Mission 11.9). Each check gets its
+# own real exit code. Every file lives in an isolated temporary directory created
+# by the test itself; the operator's real workspaces, projects and databases are
+# never opened, modified or assumed. Project isolation runs against two distinct
+# worktree directories inside the isolated root, and no VS Code instance is
+# connected or required.
+add_executable(engine_source_edit_test tests/source_edit_test.cpp)
+target_link_libraries(engine_source_edit_test PRIVATE moriarty_engine_core)
+
+set(SOURCE_EDIT_CHECKS
+    source-edit-create-and-replace
+    source-edit-read-lines-and-fingerprint
+    source-edit-bounded-range
+    source-edit-line-operations
+    source-edit-replace-text
+    source-edit-multiple-edits-one-snapshot
+    source-edit-stale-fingerprint
+    source-edit-ambiguous-and-overlapping-edits
+    source-edit-unicode-whitespace-line-endings
+    source-edit-project-isolation
+    source-edit-authorization-boundaries
+    source-edit-registration-and-catalog
+)
+
+foreach(check IN LISTS SOURCE_EDIT_CHECKS)
+    add_test(NAME ${check} COMMAND engine_source_edit_test ${check})
+endforeach()
+
 # Focused inference provider verification. Each check gets its own real exit code.
 # An isolated local HTTP test server on an operating-system-assigned loopback port
 # serves scripted SSE responses; no production network service, provider
@@ -579,6 +607,7 @@ set(AGENT_LOOP_CHECKS
     agent-loop-bash-project-workspace
     agent-loop-project-capability-routing
     agent-loop-legacy-session-routing
+    agent-loop-source-edit-cycle
 )
 
 foreach(check IN LISTS AGENT_LOOP_CHECKS)

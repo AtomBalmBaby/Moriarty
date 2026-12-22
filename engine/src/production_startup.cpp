@@ -302,6 +302,31 @@ int runProductionEngine(const ProductionEnginePaths& paths)
         std::cout << "the bash capability could not be registered: " << registrationError.describe()
                   << "\n; the engine continues without the bash capability.\n";
     }
+    // --- Native source-editing capability (Mission 11.9) --------------------
+    //
+    // Source reading with line numbers and whole-document fingerprints, file
+    // creation, atomic whole-content replacement and coordinated line edits,
+    // served through the same universal capability contract as the filesystem
+    // and bash capabilities. Workspace-relative paths resolve through the
+    // originating session's project association. A registration failure is
+    // reported, never accommodated; the engine continues without it.
+    capabilities::SourceEditSettings sourceSettings;
+
+    if (!paths.storageRoot.empty())
+        sourceSettings.baseDirectory = paths.storageRoot;
+
+    sourceSettings.workspaceResolver = &workspaceResolver;
+
+    auto sourceCapability = std::make_unique<capabilities::NativeSourceEditCapability>(
+        machines, sourceSettings);
+
+    if (!context->capabilities().registerLocal("native-engine", sourceCapability->declaration(),
+                                              sourceCapability.get(), registrationError))
+    {
+        std::cout << "the source-editing capability could not be registered: "
+                  << registrationError.describe()
+                  << "\n; the engine continues without the source-editing capability.\n";
+    }
 
     // --- Native projects capability -----------------------------------------
     //
@@ -432,8 +457,9 @@ int runProductionEngine(const ProductionEnginePaths& paths)
 
     std::cout << "admitted the configuration loader, the database subsystem, the session subsystem,",
     std::cout << "the project registry, the change notifier, the listening endpoint, the native",
-    std::cout << "filesystem capability, the native bash capability, the native projects capability,",
-    std::cout << "the native inference capability, the context manager, the native session capability",
+    std::cout << "filesystem capability, the native bash capability, the native source-editing",
+    std::cout << "capability, the native projects capability, the native inference capability",
+    std::cout << "the context manager, the native session capability",
     std::cout << "and the engine diagnostics publisher. Stop with SIGINT or SIGTERM.\n";
     std::cout << '\n';
 
@@ -547,6 +573,8 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     std::cout << "connections accepted: " << listener->acceptedCount() << '\n';
     std::cout << "capability invocations: " << filesystemCapability->invocationCount() << '\n';
     std::cout << "filesystem executions settled: " << filesystemCapability->settledExecutionCount() << '\n';
+    std::cout << "source-editing invocations: " << sourceCapability->invocationCount()
+              << "; settled: " << sourceCapability->settledExecutionCount() << '\n';
     if (inferenceCapability)
         std::cout << "inference invocations: " << inferenceCapability->invocationCount()
                   << "; settled: " << inferenceCapability->settledExecutionCount() << '\n';

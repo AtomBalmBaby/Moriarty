@@ -437,6 +437,213 @@ private:
     // Executions currently in flight, so the concurrency bound is observable.
     std::size_t inFlight_ = 0;
 };
+
+// ---------------------------------------------------------------------------
+// Native source editing capability (Mission 11.9).
+//
+// Source editing over the filesystem of the machine hosting the engine: reading
+// source files with line numbers and whole-document content fingerprints,
+// creating files, replacing complete contents and applying coordinated line
+// edits against one original document snapshot. It extends the existing native
+// capability architecture: one registration through the same universal
+// capability contract, one independent execution state machine per invocation,
+// explicit resource boundaries and the established workspace resolution through
+// the originating session's project association. No parallel filesystem or
+// editing subsystem exists, no VS Code participant is required and the engine's
+// process working directory is never consulted as a fallback beyond the
+// configured base directory of an invocation without a resolved association.
+//
+// Edit integrity preserves the semantics established in the legacy
+// implementation: fingerprint-based stale-document detection, validation of all
+// edits before any modification, deterministic bottom-to-top application
+// against the original snapshot, rejection of ambiguous or overlapping edits,
+// atomic file replacement where supported, no partial modification when
+// validation fails, and truthful reporting of the changes actually applied.
+//
+// The capability identity. Hierarchical, not a flat function name.
+constexpr const char* sourceNamespace = "source";
+
+// Which operations this capability provides.
+enum class SourceOperation
+{
+    Unknown,
+    Read,
+    Create,
+    Replace,
+    Edit
+};
+
+// Resolve one declared operation name.
+SourceOperation sourceOperationFromName(std::string_view name);
+
+// The whole-document content fingerprint: "sha256:" followed by the lowercase
+// hex SHA-256 digest of the document bytes, through the established libcrypto
+// boundary. Deterministic across processes and restarts.
+std::string contentFingerprint(const std::string& bytes);
+
+// Whether a supplied fingerprint matches the document bytes. The problem — an
+// unsupported algorithm or a malformed digest — is reported rather than
+// accommodated.
+bool verifyContentFingerprint(const std::string& bytes, const std::string& fingerprint,
+                              std::string& message);
+
+// Explicit resource boundaries of the native source-editing capability.
+struct SourceEditSettings
+{
+    // Working-directory semantics for a relative path, not a restriction: an
+    // absolute path is used exactly as supplied.
+    std::string baseDirectory;
+
+    // The workspace resolver used to resolve workspace-relative paths through
+    // the originating session's project association. Null leaves relative paths
+    // resolving against baseDirectory.
+    projects::WorkspaceResolver* workspaceResolver = nullptr;
+
+    std::size_t maximumReadBytes = 4u * 1024u * 1024u;
+    std::size_t maximumWriteBytes = 4u * 1024u * 1024u;
+
+    // Bound on the number of edits one invocation may apply.
+    std::size_t maximumEdits = 256;
+
+    // Bounded increment of blocking file work per execution opportunity.
+    std::size_t transferChunkBytes = 64u * 1024u;
+
+    // Bounded number of simultaneously running source-editing executions.
+    std::size_t maximumConcurrentWorkers = 32;
+
+    // The execution's own timeout. Each execution owns and checks it.
+    std::chrono::milliseconds operationTimeout{ 30000 };
+
+    bool validate(std::string& message) const;
+};
+
+// Implementation-specific states of one source-editing execution.
+namespace sourceEdit
+{
+
+enum State : StateValue
+{
+    // Resolve the path and the operation's preconditions.
+    VALIDATE = 0x0100,
+
+    // Perform the source operation against the filesystem.
+    EXECUTE = 0x0101,
+
+    // Account for the known outcome, report it and release owned resources.
+    SETTLE = 0x0102
+};
+
+}
+
+class NativeSourceEditCapability;
+
+//
+// One source-editing execution. It owns its identity, state, timing, result
+// and cleanup. Several instances coexist, so several source operations remain
+// in flight independently. A cancellation request reaches this execution
+// directly; it establishes nothing about the outcome, and the execution reports
+// what actually happened.
+//
+class SourceEditWorker final : public StateMachine
+{
+public:
+    SourceEditWorker(const StateMachineList& machines,
+                      SourceEditSettings settings,
+                      NativeSourceEditCapability* owner,
+                      SourceOperation operation,
+                      std::string path,
+                      protocol::Value arguments,
+                      std::string correlationId,
+                      protocol::InvocationEmitter* emitter);
+
+    ~SourceEditWorker() override;
+
+    SourceEditWorker(const SourceEditWorker&) = delete;
+    SourceEditWorker& operator=(const SourceEditWorker&) = delete;
+
+    std::string implementationName() const override;
+    std::string describeState(StateValue value) const override;
+
+    SourceOperation operation() const;
+    std::string path() const;
+
+    void requestCancellation();
+    bool cancellationRequested() const;
+
+    bool settled() const;
+    protocol::InvocationOutcome outcome() const;
+
+protected:
+    void execute() override;
+
+private:
+    void validate();
+    void executeOperation();
+    void executeRead();
+    void executeCreate();
+    void executeReplace();
+    void executeEdit();
+    void settle(const protocol::InvocationOutcome& settledOutcome);
+    bool timedOut() const;
+
+    const StateMachineList& machines_;
+    SourceEditSettings settings_;
+    NativeSourceEditCapability* owner_;
+    SourceOperation operation_;
+    std::string path_;
+    protocol::Value arguments_;
+    std::string correlationId_;
+    protocol::InvocationEmitter* emitter_;
+
+    std::chrono::steady_clock::time_point enteredAt_{};
+    std::atomic<bool> cancellationRequested_{ false };
+    bool settled_ = false;
+    protocol::InvocationOutcome outcome_;
+};
+
+//
+// One registration describes every operation. An invocation claims its
+// correlation identity for deferred settlement, admits one independent
+// execution and returns: the terminal response arrives later from that
+// execution, correlated to the identity that produced it. The capability
+// performs no blocking work inside the invocation itself beyond its own
+// bounded file work.
+//
+class NativeSourceEditCapability final : public protocol::CapabilityImplementation
+{
+public:
+    NativeSourceEditCapability(StateMachineList& machines, SourceEditSettings settings);
+
+    const protocol::CapabilityDeclaration& declaration() const override;
+
+    protocol::InvocationOutcome invoke(const protocol::InvocationRequest& request,
+                                        protocol::ProtocolError& error) override;
+
+    // Accounting for verification only. Counts, never contents.
+    std::size_t invocationCount() const;
+    std::size_t spawnedExecutionCount() const;
+    std::size_t settledExecutionCount() const;
+    std::size_t refusedExecutionCount() const;
+    std::size_t deferredRefusalCount() const;
+
+    std::size_t maximumConcurrentExecutions() const;
+
+    // Called by one of its own executions when it settles, so the in-flight
+    // count reflects executions that have actually settled.
+    void recordExecutionSettled();
+
+private:
+    StateMachineList& machines_;
+    SourceEditSettings settings_;
+
+    std::size_t invocationCount_ = 0;
+    std::size_t spawnedExecutionCount_ = 0;
+    std::size_t settledExecutionCount_ = 0;
+    std::size_t refusedExecutionCount_ = 0;
+    std::size_t deferredRefusalCount_ = 0;
+
+    std::size_t inFlight_ = 0;
+};
 }
 
 #endif // MORIARTY_ENGINE_NATIVE_CAPABILITIES_H

@@ -23,6 +23,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <algorithm>
+#include <openssl/evp.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/wait.h>
@@ -1817,6 +1819,1828 @@ protocol::InvocationOutcome NativeBashCapability::invoke(const protocol::Invocat
     const std::shared_ptr<BashExecutionWorker> worker = machines_.create<BashExecutionWorker>(
         machines_, settings_, this, command, workingDirectory, request.correlationId,
         request.emitter);
+
+    *workerReference = worker;
+
+    ++spawnedExecutionCount_;
+    ++inFlight_;
+
+    protocol::InvocationOutcome outcome;
+
+    outcome.deferred = true;
+
+    return outcome;
+}
+
+
+// ---------------------------------------------------------------------------
+// Native source-editing capability implementation (Mission 11.9).
+//
+// The edit semantics ported from the legacy implementation are preserved:
+// fingerprint verification before planning, per-operation validation with
+// actionable recovery messages, rejection of overlapping or ambiguously
+// targeted edits, deterministic bottom-to-top application against the original
+// snapshot, no-mutation detection, and atomic replacement through a temporary
+// file and rename. Whitespace, indentation, line endings, UTF-8 content and
+// trailing-newline semantics are preserved exactly: a terminal newline is not an
+// extra source line, and inserted or replaced lines carry the document's own
+// line ending.
+// ---------------------------------------------------------------------------
+
+std::string contentFingerprint(const std::string& bytes)
+{
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int digestLength = 0;
+
+    EVP_MD_CTX* context = EVP_MD_CTX_new();
+
+    if (context == nullptr)
+        return std::string();
+
+    EVP_DigestInit_ex(context, EVP_sha256(), nullptr);
+    EVP_DigestUpdate(context, bytes.data(), bytes.size());
+    EVP_DigestFinal_ex(context, digest, &digestLength);
+    EVP_MD_CTX_free(context);
+
+    static const char* hexadecimalDigits = "0123456789abcdef";
+
+    std::string hex;
+    hex.reserve(digestLength * 2);
+
+    for (unsigned int index = 0; index < digestLength; ++index)
+    {
+        hex.push_back(hexadecimalDigits[(digest[index] >> 4) & 0x0f]);
+        hex.push_back(hexadecimalDigits[digest[index] & 0x0f]);
+    }
+
+    return "sha256:" + hex;
+}
+
+bool verifyContentFingerprint(const std::string& bytes, const std::string& fingerprint,
+                              std::string& message)
+{
+    message.clear();
+
+    std::string algorithm;
+    std::string digest;
+
+    const std::size_t separator = fingerprint.find(':');
+
+    if (separator == std::string::npos)
+    {
+        // A bare digest: its length names the algorithm.
+        if (fingerprint.size() == 64)
+            algorithm = "sha256";
+        else
+        {
+            message = "the fingerprint is not a content fingerprint this capability can check";
+            return false;
+        }
+
+        digest = fingerprint;
+    }
+    else
+    {
+        algorithm = fingerprint.substr(0, separator);
+        digest = fingerprint.substr(separator + 1);
+
+        for (char& character : algorithm)
+            character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+    }
+
+    if (algorithm != "sha256")
+    {
+        message = "unsupported content fingerprint algorithm: " + algorithm +
+                  "; this capability fingerprints documents with sha256";
+        return false;
+    }
+
+    if (digest.size() != 64)
+    {
+        message = "invalid sha256 content fingerprint";
+        return false;
+    }
+
+    for (char character : digest)
+    {
+        const bool hexadecimal = (character >= '0' && character <= '9') ||
+                                 (character >= 'a' && character <= 'f') ||
+                                 (character >= 'A' && character <= 'F');
+
+        if (!hexadecimal)
+        {
+            message = "invalid sha256 content fingerprint";
+            return false;
+        }
+    }
+
+    std::string lowered = digest;
+
+    for (char& character : lowered)
+        character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+
+    return contentFingerprint(bytes) == "sha256:" + lowered;
+}
+
+SourceOperation sourceOperationFromName(std::string_view name)
+{
+    if (name == "read")
+        return SourceOperation::Read;
+
+    if (name == "create")
+        return SourceOperation::Create;
+
+    if (name == "replace")
+        return SourceOperation::Replace;
+
+    if (name == "edit")
+        return SourceOperation::Edit;
+
+    return SourceOperation::Unknown;
+}
+
+bool SourceEditSettings::validate(std::string& message) const
+{
+    message.clear();
+
+    if (maximumReadBytes == 0 || maximumWriteBytes == 0)
+    {
+        message = "a source-editing boundary must be positive";
+        return false;
+    }
+
+    if (maximumEdits == 0)
+    {
+        message = "the edit bound must be positive";
+        return false;
+    }
+
+    if (transferChunkBytes == 0)
+    {
+        message = "the transfer increment must be positive";
+        return false;
+    }
+
+    if (maximumConcurrentWorkers == 0)
+    {
+        message = "the concurrent execution bound must be positive";
+        return false;
+    }
+
+    if (operationTimeout.count() <= 0)
+    {
+        message = "the execution timeout must be positive";
+        return false;
+    }
+
+    return true;
+}
+
+namespace
+{
+
+// The document split: a terminal newline is not an extra source line, every
+// line keeps its own content exactly, and each line's offsets address the
+// original text.
+struct SourceDocument
+{
+    std::string text;
+    std::vector<std::string> lines;
+    std::vector<std::size_t> starts;
+    std::vector<std::size_t> ends;
+    bool terminated = false;
+};
+
+std::string documentEol(const std::string& text)
+{
+    if (text.find("\r\n") != std::string::npos)
+        return "\r\n";
+
+    if (text.find('\r') != std::string::npos)
+        return "\r";
+
+    return "\n";
+}
+
+SourceDocument splitSourceDocument(const std::string& text)
+{
+    SourceDocument document;
+    document.text = text;
+
+    if (text.empty())
+        return document;
+
+    std::size_t position = 0;
+
+    while (position < text.size())
+    {
+        const std::size_t newline = text.find('\n', position);
+        const std::size_t carriage = text.find('\r', position);
+
+        if (newline == std::string::npos && carriage == std::string::npos)
+        {
+            document.lines.push_back(text.substr(position));
+            document.starts.push_back(position);
+            document.ends.push_back(text.size());
+            document.terminated = false;
+            position = text.size();
+            break;
+        }
+
+        const std::size_t terminator = (newline == std::string::npos) ? carriage
+                                      : (carriage == std::string::npos) ? newline
+                                      : std::min(newline, carriage);
+
+        document.lines.push_back(text.substr(position, terminator - position));
+        document.starts.push_back(position);
+
+        const std::size_t terminatorLength =
+            (text[terminator] == '\r' && terminator + 1 < text.size() &&
+             text[terminator + 1] == '\n') ? 2 : 1;
+
+        document.ends.push_back(terminator + terminatorLength);
+        document.terminated = true;
+        position = terminator + terminatorLength;
+    }
+
+    return document;
+}
+
+// One planned edit. Every offset addresses the original snapshot.
+struct SourceEditPatch
+{
+    std::size_t start = 0;
+    std::size_t end = 0;
+    std::string text;
+    std::string operation;
+    int editIndex = 0;
+    long long startLine = 0;
+    long long endLine = 0;
+    long long line = 0;
+};
+
+// How many times needle appears in haystack, counted left to right; the first
+// offset is reported when at least one occurrence exists.
+std::size_t countOccurrences(const std::string& haystack, const std::string& needle,
+                             std::size_t& firstOffset)
+{
+    std::size_t count = 0;
+    firstOffset = std::string::npos;
+
+    if (needle.empty() || needle.size() > haystack.size())
+        return 0;
+
+    for (std::size_t from = 0; from <= haystack.size() - needle.size();)
+    {
+        const std::size_t offset = haystack.find(needle, from);
+
+        if (offset == std::string::npos)
+            break;
+
+        if (count == 0)
+            firstOffset = offset;
+
+        ++count;
+        from = offset + 1;
+    }
+
+    return count;
+}
+
+// The one-based line containing a zero-based offset in the original text.
+long long lineOfOffset(const SourceDocument& document, std::size_t offset)
+{
+    long long line = 1;
+
+    for (std::size_t index = 0; index < document.starts.size(); ++index)
+    {
+        if (document.starts[index] <= offset)
+            line = static_cast<long long>(index) + 1;
+        else
+            break;
+    }
+
+    return line;
+}
+
+bool memberIsPresent(const protocol::Value& object, const std::string& name)
+{
+    const protocol::Value* member = object.member(name);
+    return member != nullptr && !member->isNull();
+}
+
+bool integerMember(const protocol::Value& object, const std::string& name, long long& output)
+{
+    const protocol::Value* member = object.member(name);
+
+    if (member == nullptr || member->isNull())
+        return false;
+
+    std::int64_t integer = 0;
+
+    if (!member->isInteger() || !member->asInteger(integer))
+        return false;
+
+    if (integer < -9007199254740955LL || integer > 9007199254740955LL)
+        return false;
+
+    output = static_cast<long long>(integer);
+
+    return true;
+}
+
+// Plans every edit against the original snapshot. All edits are validated
+// before any patch is produced; overlapping or ambiguously targeted edits are
+// rejected; the successful result is normalised bottom-to-top, so a range that
+// changes the line count cannot move a range above it and the caller need not
+// supply ranges in any order.
+std::vector<SourceEditPatch> planSourceEdits(const SourceDocument& document,
+                                             const protocol::Value& edits,
+                                             std::size_t maximumEdits,
+                                             protocol::ProtocolError& error)
+{
+    error = protocol::ProtocolError();
+
+    std::vector<SourceEditPatch> patches;
+
+    auto invalid = [&](const std::string& message)
+    {
+        error = failure(protocol::ProtocolFailure::InvalidArgument, message, false, true);
+        return false;
+    };
+
+    if (!edits.isArray() || edits.size() == 0)
+    {
+        invalid("edits must be a nonempty JSON array of operation objects, not a string or another value.");
+        return patches;
+    }
+
+    if (edits.size() > maximumEdits)
+    {
+        error = failure(protocol::ProtocolFailure::CapacityExhausted,
+                        "the invocation supplies more edits than the configured bound of " +
+                        std::to_string(maximumEdits), false, true);
+        return patches;
+    }
+
+    const std::string eol = documentEol(document.text);
+    const std::size_t totalLines = document.lines.size();
+
+    for (std::size_t index = 0; index < edits.size(); ++index)
+    {
+        const std::string name = "Edit " + std::to_string(index + 1) + ": ";
+        const protocol::Value* element = edits.element(index);
+
+        if (element == nullptr || !element->isObject())
+        {
+            invalid(name + "each edit must be an operation object.");
+            return patches;
+        }
+
+        const protocol::Value& edit = *element;
+
+        const protocol::Value* operationValue = edit.member("operation");
+
+        if (operationValue == nullptr || operationValue->isNull())
+        {
+            invalid(name + "Unknown line operation (no \"operation\" field). Set \"operation\" to one of"
+                          " replace, delete, insert_before, insert_after, replace_text.");
+            return patches;
+        }
+
+        std::string operation;
+
+        if (!operationValue->isString() || !operationValue->asString(operation))
+        {
+            invalid(name + "operation must be a string; use \"operation\", not \"type\" or \"op\".");
+            return patches;
+        }
+
+        const bool insertion = operation == "insert_before" || operation == "insert_after";
+        const bool substring = operation == "replace_text";
+
+        if (!insertion && !substring && operation != "replace" && operation != "delete")
+        {
+            invalid(name + "Unknown line operation (\"operation\": " + operation + "). Set \"operation\" to"
+                          " one of replace, delete, insert_before, insert_after, replace_text.");
+            return patches;
+        }
+
+        // The fields this operation accepts; nothing else is read, and no
+        // operation falls back to another.
+        std::vector<std::string> allowed = { "operation" };
+
+        if (substring)
+            allowed = { "operation", "line", "match_scope", "old_text", "content" };
+        else if (insertion)
+            allowed = { "operation", "line", "content" };
+        else
+            allowed = { "operation", "line", "start_line", "end_line" };
+
+        if (operation != "delete")
+            allowed.push_back("content");
+
+        std::vector<std::string> unexpected;
+
+        for (const std::string& key : edit.keys())
+        {
+            if (std::find(allowed.begin(), allowed.end(), key) == allowed.end())
+                unexpected.push_back(key);
+        }
+
+        if (!unexpected.empty())
+        {
+            std::string joined;
+            for (const std::string& key : unexpected)
+                joined += (joined.empty() ? "" : ", ") + key;
+
+            std::string allowedJoined;
+            for (const std::string& key : allowed)
+                allowedJoined += (allowedJoined.empty() ? "" : ", ") + key;
+
+            invalid(name + "Unexpected field" + (unexpected.size() > 1 ? "s" : "") +
+                      " for " + operation + " operation: " + joined +
+                      ". Allowed fields: " + allowedJoined + ".");
+            return patches;
+        }
+
+        if (substring)
+        {
+            const protocol::Value* contentValue = edit.member("content");
+
+            if (contentValue == nullptr || contentValue->isNull() || !contentValue->isString())
+            {
+                invalid(name + "replace_text needs content as a string; an empty string removes old_text.");
+                return patches;
+            }
+
+            std::string replacement;
+            contentValue->asString(replacement);
+
+            const protocol::Value* oldTextValue = edit.member("old_text");
+
+            if (oldTextValue == nullptr || oldTextValue->isNull() || !oldTextValue->isString())
+            {
+                invalid(name + "replace_text needs a nonempty old_text.");
+                return patches;
+            }
+
+            std::string oldText;
+            oldTextValue->asString(oldText);
+
+            if (oldText.empty())
+            {
+                invalid(name + "replace_text needs a nonempty old_text.");
+                return patches;
+            }
+
+            if (oldText.find('\r') != std::string::npos || oldText.find('\n') != std::string::npos ||
+                replacement.find('\r') != std::string::npos || replacement.find('\n') != std::string::npos)
+            {
+                invalid(name + "replace_text old_text and content cannot hold a carriage return or a"
+                          " newline; the match must stay within one line.");
+                return patches;
+            }
+
+            bool unique = false;
+
+            if (memberIsPresent(edit, "match_scope"))
+            {
+                std::string scope;
+                edit.member("match_scope")->asString(scope);
+
+                if (scope != "unique")
+                {
+                    invalid(name + "match_scope must be \"unique\" or omitted.");
+                    return patches;
+                }
+
+                unique = true;
+            }
+
+            if (unique && memberIsPresent(edit, "line"))
+            {
+                invalid(name + "conflicting replace_text targeting: use line for line-specific matching"
+                          " or match_scope=\"unique\" for document-wide matching, never both.");
+                return patches;
+            }
+
+            SourceEditPatch patch;
+            patch.operation = "replace_text";
+            patch.editIndex = static_cast<int>(index) + 1;
+            patch.text = replacement;
+
+            if (unique)
+            {
+                std::size_t firstOffset = 0;
+                const std::size_t count = countOccurrences(document.text, oldText, firstOffset);
+
+                if (count == 0)
+                {
+                    invalid(name + "replace_text found no exact, case-sensitive match for old_text in the"
+                              " fingerprint-verified document snapshot. Nothing was changed.");
+                    return patches;
+                }
+
+                if (count > 1)
+                {
+                    std::vector<long long> candidateLines;
+                    bool omitted = false;
+
+                    for (std::size_t from = 0; from <= document.text.size() - oldText.size();)
+                    {
+                        const std::size_t offset = document.text.find(oldText, from);
+
+                        if (offset == std::string::npos)
+                            break;
+
+                        const long long candidate = lineOfOffset(document, offset);
+
+                        if (candidateLines.size() < 20)
+                        {
+                            if (std::find(candidateLines.begin(), candidateLines.end(), candidate)
+                                == candidateLines.end())
+                                candidateLines.push_back(candidate);
+                        }
+                        else
+                            omitted = true;
+
+                        from = offset + 1;
+                    }
+
+                    std::string joined;
+                    for (long long candidate : candidateLines)
+                        joined += (joined.empty() ? "" : ", ") + std::to_string(candidate);
+
+                    invalid(name + "replace_text found " + std::to_string(count) +
+                              " matching occurrences on candidate line" +
+                              (candidateLines.size() > 1 ? "s " : " ") + joined +
+                              (omitted ? ", with additional candidate lines omitted" : "") +
+                              ". Refine or use line-specific replace_text; nothing was changed.");
+                    return patches;
+                }
+
+                patch.start = firstOffset;
+                patch.end = firstOffset + oldText.size();
+                patch.line = lineOfOffset(document, firstOffset);
+                patches.push_back(patch);
+                continue;
+            }
+
+            long long line = 0;
+
+            if (!integerMember(edit, "line", line))
+            {
+                invalid(name + "replace_text line must be an integer.");
+                return patches;
+            }
+
+            if (line < 1 || line > static_cast<long long>(totalLines))
+            {
+                invalid(name + "replace_text needs a line from 1 through " +
+                          std::to_string(totalLines) + " in the snapshot expected_hash names.");
+                return patches;
+            }
+
+            const std::size_t lineStart = document.starts[static_cast<std::size_t>(line) - 1];
+            const std::size_t lineEnd = document.ends[static_cast<std::size_t>(line) - 1];
+            const std::string lineContent = document.text.substr(lineStart, lineEnd - lineStart);
+
+            std::size_t matchOffset = 0;
+            const std::size_t hits = countOccurrences(lineContent, oldText, matchOffset);
+
+            if (hits == 0)
+            {
+                std::vector<long long> elsewhere;
+
+                for (std::size_t other = 0; other < document.lines.size(); ++other)
+                {
+                    if (static_cast<long long>(other) + 1 == line)
+                        continue;
+
+                    if (document.lines[other].find(oldText) != std::string::npos)
+                        elsewhere.push_back(static_cast<long long>(other) + 1);
+                }
+
+                std::string note;
+
+                if (!elsewhere.empty())
+                {
+                    std::string joined;
+                    for (long long entry : elsewhere)
+                        joined += (joined.empty() ? "" : ", ") + std::to_string(entry);
+
+                    note = std::string(" (it is on line") + (elsewhere.size() > 1 ? "s " : " ") + joined + ")";
+                }
+
+                invalid(name + "old_text is not on line " + std::to_string(line) + note +
+                          ". Matching is literal and case-sensitive, and no other line is searched."
+                          " Nothing was changed.");
+                return patches;
+            }
+
+            if (hits > 1)
+            {
+                invalid(name + "old_text occurs " + std::to_string(hits) +
+                          " times on line " + std::to_string(line) +
+                          ", so it names no single target. Use a substring that matches once; nothing"
+                          " was changed.");
+                return patches;
+            }
+
+            patch.start = lineStart + matchOffset;
+            patch.end = patch.start + oldText.size();
+            patch.line = line;
+            patches.push_back(patch);
+            continue;
+        }
+
+        std::string content;
+
+        if (operation != "delete")
+        {
+            const protocol::Value* contentValue = edit.member("content");
+
+            if (contentValue == nullptr || contentValue->isNull() || !contentValue->isArray() ||
+                contentValue->size() == 0)
+            {
+                invalid("content must be a nonempty array of complete lines without newline"
+                        " characters; use delete to remove lines.");
+                return patches;
+            }
+
+            for (const protocol::Value& line : contentValue->elements())
+            {
+                if (!line.isString())
+                {
+                    invalid("content must be a nonempty array of complete lines without newline"
+                            " characters; use delete to remove lines.");
+                    return patches;
+                }
+
+                std::string lineText;
+                line.asString(lineText);
+
+                if (lineText.find('\r') != std::string::npos || lineText.find('\n') != std::string::npos)
+                {
+                    invalid("content lines cannot hold a carriage return or a newline; send complete"
+                            " lines and use delete to remove lines.");
+                    return patches;
+                }
+            }
+
+            for (std::size_t position = 0; position < contentValue->size(); ++position)
+            {
+                if (position != 0)
+                    content += eol;
+
+                std::string lineText;
+                contentValue->element(position)->asString(lineText);
+                content += lineText;
+            }
+        }
+
+        if (insertion)
+        {
+            const bool before = operation == "insert_before";
+            long long line = 0;
+
+            if (!integerMember(edit, "line", line))
+            {
+                invalid(name + operation + " line must be an integer.");
+                return patches;
+            }
+
+            const long long minimum = before ? 1 : (totalLines > 0 ? 1 : 0);
+            const long long maximum = before ? static_cast<long long>(totalLines) + 1
+                                             : static_cast<long long>(totalLines);
+
+            if (line < minimum || line > maximum)
+            {
+                invalid(name + "Invalid insertion line; expected " + std::to_string(minimum) +
+                          " through " + std::to_string(maximum) + ".");
+                return patches;
+            }
+
+            SourceEditPatch patch;
+            patch.operation = operation;
+            patch.editIndex = static_cast<int>(index) + 1;
+            patch.line = line;
+
+            if (document.text.empty())
+            {
+                patch.text = content;
+                patches.push_back(patch);
+                continue;
+            }
+
+            const long long boundary = before ? line - 1 : line;
+            const std::size_t offset =
+                boundary < static_cast<long long>(document.lines.size())
+                    ? document.starts[static_cast<std::size_t>(boundary)]
+                    : document.text.size();
+
+            patch.start = offset;
+            patch.end = offset;
+
+            // The inserted lines carry the document's own line ending, and an
+            // insertion after an unterminated last line terminates that line.
+            patch.text = (boundary < static_cast<long long>(document.lines.size()) ||
+                          document.terminated) ? content + eol : eol + content;
+
+            patches.push_back(patch);
+            continue;
+        }
+
+        const bool hasLine = memberIsPresent(edit, "line");
+        const bool hasStart = memberIsPresent(edit, "start_line");
+        const bool hasEnd = memberIsPresent(edit, "end_line");
+
+        if (hasLine && (hasStart || hasEnd))
+        {
+            invalid(name + "Ambiguous inclusive range: use line as shorthand for start_line=end_line,"
+                      " or use start_line and end_line, never combine line with either range field.");
+            return patches;
+        }
+
+        long long startLine = 0;
+        long long endLine = 0;
+
+        if (hasLine)
+        {
+            if (!integerMember(edit, "line", startLine))
+            {
+                invalid(name + "line must be an integer.");
+                return patches;
+            }
+
+            if (startLine < 1 || startLine > static_cast<long long>(totalLines))
+            {
+                invalid(name + "Invalid line shorthand; expected 1 through " +
+                          std::to_string(totalLines) + ".");
+                return patches;
+            }
+
+            endLine = startLine;
+        }
+        else
+        {
+            if (!hasStart || !hasEnd)
+            {
+                invalid(name + "Invalid inclusive range: replace and delete require start_line and"
+                          " end_line, or line as shorthand for both.");
+                return patches;
+            }
+
+            if (!integerMember(edit, "start_line", startLine) ||
+                !integerMember(edit, "end_line", endLine))
+            {
+                invalid(name + "start_line and end_line must be integers.");
+                return patches;
+            }
+
+            if (startLine < 1 || startLine > static_cast<long long>(totalLines) ||
+                endLine < startLine || endLine > static_cast<long long>(totalLines))
+            {
+                invalid(name + "Invalid inclusive range; expected lines 1 through " +
+                          std::to_string(totalLines) + ".");
+                return patches;
+            }
+        }
+
+        SourceEditPatch patch;
+        patch.operation = operation;
+        patch.editIndex = static_cast<int>(index) + 1;
+        patch.startLine = startLine;
+        patch.endLine = endLine;
+
+        patch.start = document.starts[static_cast<std::size_t>(startLine) - 1];
+        patch.end = document.ends[static_cast<std::size_t>(endLine) - 1];
+
+        if (operation == "delete")
+        {
+            // Removing an unterminated last line also removes its preceding separator.
+            if (endLine == static_cast<long long>(totalLines) && !document.terminated &&
+                patch.start > 0)
+            {
+                if (patch.start >= 2 && document.text.compare(patch.start - 2, 2, "\r\n") == 0)
+                    patch.start -= 2;
+                else
+                    patch.start -= 1;
+            }
+
+            patch.text = std::string();
+            patches.push_back(patch);
+            continue;
+        }
+
+        patch.text = content + ((patch.end < document.text.size() || document.terminated)
+                                ? eol : std::string());
+
+        patches.push_back(patch);
+    }
+
+    // Deterministic ordering and overlap rejection, exactly as the legacy
+    // semantics: edits that overlap or insert at the same or touched boundary
+    // are refused rather than accommodated.
+    std::stable_sort(patches.begin(), patches.end(),
+                     [](const SourceEditPatch& left, const SourceEditPatch& right)
+                     {
+                         return left.start < right.start ||
+                                (left.start == right.start && left.end < right.end);
+                     });
+
+    for (std::size_t position = 1; position < patches.size(); ++position)
+    {
+        const SourceEditPatch& previous = patches[position - 1];
+        const SourceEditPatch& current = patches[position];
+
+        if (current.start < previous.end ||
+            (current.start == previous.end &&
+             (previous.start == previous.end || current.start == current.end)))
+        {
+            error = failure(protocol::ProtocolFailure::InvalidArgument,
+                            "Edits overlap or insert at the same/touched boundary. Combine them"
+                            " into one operation; nothing was changed.", false, true);
+            return std::vector<SourceEditPatch>();
+        }
+    }
+
+    // Every range addresses the snapshot expected_hash names, so the order
+    // applied is normalised bottom-to-top.
+    std::reverse(patches.begin(), patches.end());
+
+    return patches;
+}
+
+// Applies the patches, already normalised bottom-to-top, to the original text.
+std::string applySourcePatches(const std::string& text, const std::vector<SourceEditPatch>& patches)
+{
+    std::string result = text;
+
+    for (const SourceEditPatch& patch : patches)
+        result = result.substr(0, patch.start) + patch.text + result.substr(patch.end);
+
+    return result;
+}
+
+// The expected_hash precondition: absent, unusable and stale are each reported
+// as they are, with the current fingerprint for recovery.
+protocol::ProtocolError checkExpectedHash(const std::string& fingerprint, const std::string& text)
+{
+    if (fingerprint.empty())
+        return failure(protocol::ProtocolFailure::InvalidArgument,
+                        "expected_hash is mandatory; supply the whole-document fingerprint"
+                        " from source.read.", false, true);
+
+    std::string message;
+
+    if (!verifyContentFingerprint(text, fingerprint, message))
+    {
+        if (!message.empty())
+            return failure(protocol::ProtocolFailure::InvalidArgument,
+                            "the expected_hash is not a usable content fingerprint: " + message,
+                            false, true);
+
+        return failure(protocol::ProtocolFailure::InvalidArgument,
+                        "the file changed since the fingerprint was taken: expected " + fingerprint +
+                        ", current " + contentFingerprint(text) +
+                        ". Reread the file and use the current fingerprint; no changes were applied.",
+                        false, true);
+    }
+
+    return failure(protocol::ProtocolFailure::None, std::string(), false, false);
+}
+
+// The atomic replacement: the complete content is written to a temporary file
+// in the target's own directory, synchronised, and renamed over the target.
+// A failure before the rename leaves the target untouched; the temporary file
+// is removed. Nothing is partially modified.
+std::atomic<std::uint64_t> temporarySequence{ 0 };
+
+bool writeAtomically(const std::string& path, const std::string& content, std::string& message)
+{
+    message.clear();
+
+    const std::string temporary = path + ".moriarty-source-edit-" +
+        std::to_string(static_cast<unsigned long>(::getpid())) + "-" +
+        std::to_string(temporarySequence.fetch_add(1));
+
+    std::FILE* file = std::fopen(temporary.c_str(), "wb");
+
+    if (file == nullptr)
+    {
+        message = "the temporary file could not be created: " + temporary +
+                  " (" + posixError(errno) + ")";
+        return false;
+    }
+
+    const std::size_t written = std::fwrite(content.data(), 1, content.size(), file);
+    const bool flushed = std::fflush(file) == 0;
+    const bool synchronised = ::fsync(::fileno(file)) == 0;
+
+    std::fclose(file);
+
+    if (written != content.size() || !flushed)
+    {
+        std::remove(temporary.c_str());
+        message = "the content could not be written completely to " + temporary;
+        return false;
+    }
+
+    if (!synchronised)
+    {
+        std::remove(temporary.c_str());
+        message = "the content could not be synchronised: " + posixError(errno);
+        return false;
+    }
+
+    if (::rename(temporary.c_str(), path.c_str()) != 0)
+    {
+        std::remove(temporary.c_str());
+        message = "the replacement could not be committed to " + path +
+                  " (" + posixError(errno) + ")";
+        return false;
+    }
+
+    return true;
+}
+
+// Reads the whole file within the configured read bound. A file beyond it, a
+// nonexistent file and an unreadable file are each reported as they are.
+protocol::ProtocolError readWholeSourceFile(const std::string& path, std::size_t maximumBytes,
+                                            std::string& text)
+{
+    std::error_code sizeError;
+    const std::uintmax_t size = std::filesystem::file_size(path, sizeError);
+
+    if (!sizeError && size > maximumBytes)
+        return failure(protocol::ProtocolFailure::CapacityExhausted,
+                        "the file exceeds the configured read bound of " +
+                        std::to_string(maximumBytes) + " bytes: " + path, false, false);
+
+    std::FILE* file = std::fopen(path.c_str(), "rb");
+
+    if (file == nullptr)
+    {
+        const int code = errno;
+
+        return failure(code == ENOENT ? protocol::ProtocolFailure::NotFound
+                                      : protocol::ProtocolFailure::Internal,
+                        code == ENOENT ? "no such file: " + path
+                                       : "the file could not be opened: " + path +
+                                         " (" + posixError(code) + ")",
+                        false, code == ENOENT ? false : true);
+    }
+
+    text.clear();
+
+    std::vector<char> buffer(64u * 1024u);
+
+    while (true)
+    {
+        const std::size_t read = std::fread(buffer.data(), 1, buffer.size(), file);
+        text.append(buffer.data(), read);
+
+        if (ferror(file) != 0)
+        {
+            std::fclose(file);
+            return failure(protocol::ProtocolFailure::Internal,
+                            "the file could not be read completely: " + path, true, true);
+        }
+
+        if (read < buffer.size())
+            break;
+    }
+
+    std::fclose(file);
+
+    return failure(protocol::ProtocolFailure::None, std::string(), false, false);
+}
+    // Close the anonymous namespace: the execution and capability definitions below
+    // belong to the capability namespace itself.
+}
+
+// ---------------------------------------------------------------------------
+// One source-editing execution
+// ---------------------------------------------------------------------------
+
+SourceEditWorker::SourceEditWorker(const StateMachineList& machines,
+                                   SourceEditSettings settings,
+                                   NativeSourceEditCapability* owner,
+                                   SourceOperation operation,
+                                   std::string path,
+                                   protocol::Value arguments,
+                                   std::string correlationId,
+                                   protocol::InvocationEmitter* emitter)
+    : machines_(machines),
+      settings_(std::move(settings)),
+      owner_(owner),
+      operation_(operation),
+      path_(std::move(path)),
+      arguments_(std::move(arguments)),
+      correlationId_(std::move(correlationId)),
+      emitter_(emitter)
+{
+    state = sourceEdit::VALIDATE;
+}
+
+SourceEditWorker::~SourceEditWorker() = default;
+
+std::string SourceEditWorker::implementationName() const
+{
+    return "source-edit-execution";
+}
+
+std::string SourceEditWorker::describeState(StateValue value) const
+{
+    switch (value)
+    {
+        case sourceEdit::VALIDATE:
+            return "source:VALIDATE";
+
+        case sourceEdit::EXECUTE:
+            return "source:EXECUTE";
+
+        case sourceEdit::SETTLE:
+            return "source:SETTLE";
+
+        case moriarty::engine::system::SHUTDOWN:
+            return "system:SHUTDOWN";
+
+        case moriarty::engine::system::ERROR:
+            return "system:ERROR";
+
+        case moriarty::engine::system::FINISHED:
+            return "system:FINISHED";
+
+        default:
+            return "source:unknown";
+    }
+}
+
+SourceOperation SourceEditWorker::operation() const
+{
+    return operation_;
+}
+
+std::string SourceEditWorker::path() const
+{
+    return path_;
+}
+
+void SourceEditWorker::requestCancellation()
+{
+    // A request, not an assertion. The execution reports what actually happened.
+    cancellationRequested_.store(true);
+}
+
+bool SourceEditWorker::cancellationRequested() const
+{
+    return cancellationRequested_.load();
+}
+
+bool SourceEditWorker::settled() const
+{
+    return settled_;
+}
+
+protocol::InvocationOutcome SourceEditWorker::outcome() const
+{
+    return outcome_;
+}
+
+bool SourceEditWorker::timedOut() const
+{
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - enteredAt_);
+
+    return elapsed >= settings_.operationTimeout;
+}
+
+void SourceEditWorker::validate()
+{
+    if (path_.empty())
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::InvalidArgument,
+                                 "a source operation requires a path", false, true);
+        return;
+    }
+
+    // A relative path resolves against the resolved project workspace or the
+    // configured base directory. An absolute path is used exactly as supplied.
+    if (!std::filesystem::path(path_).is_absolute() && !settings_.baseDirectory.empty())
+        path_ = (std::filesystem::path(settings_.baseDirectory) / std::filesystem::path(path_))
+                    .lexically_normal().string();
+}
+
+void SourceEditWorker::executeRead()
+{
+    std::string text;
+    protocol::ProtocolError error = readWholeSourceFile(path_, settings_.maximumReadBytes, text);
+
+    if (!error.isNone())
+    {
+        outcome_.succeeded = false;
+        outcome_.error = std::move(error);
+        return;
+    }
+
+    const SourceDocument document = splitSourceDocument(text);
+    const std::size_t totalLines = document.lines.size();
+
+    long long startLine = 1;
+    long long endLine = static_cast<long long>(totalLines);
+
+    const protocol::Value* startMember = arguments_.member("start_line");
+
+    if (startMember != nullptr && !startMember->isNull())
+    {
+        std::int64_t integer = 0;
+
+        if (!startMember->isInteger() || !startMember->asInteger(integer))
+        {
+            outcome_.succeeded = false;
+            outcome_.error = failure(protocol::ProtocolFailure::InvalidArgument,
+                                     "start_line must be an integer", false, true);
+            return;
+        }
+
+        startLine = integer;
+    }
+
+    const protocol::Value* endMember = arguments_.member("end_line");
+
+    if (endMember != nullptr && !endMember->isNull())
+    {
+        std::int64_t integer = 0;
+
+        if (!endMember->isInteger() || !endMember->asInteger(integer))
+        {
+            outcome_.succeeded = false;
+            outcome_.error = failure(protocol::ProtocolFailure::InvalidArgument,
+                                     "end_line must be an integer", false, true);
+            return;
+        }
+
+        endLine = integer;
+    }
+
+    if (startLine < 1 || endLine < startLine)
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::InvalidArgument,
+                                 "start_line and end_line must name a valid inclusive range starting at 1",
+                                 false, true);
+        return;
+    }
+
+    const bool truncated = endLine > static_cast<long long>(totalLines);
+
+    if (truncated)
+        endLine = static_cast<long long>(totalLines);
+
+    protocol::Value lines = protocol::Value::array(std::vector<protocol::Value>());
+
+    for (long long line = startLine; line <= endLine; ++line)
+    {
+        protocol::Value entry = protocol::Value::object();
+        entry.setMember("number", protocol::Value::integer(line));
+        entry.setMember("text", protocol::Value::text(document.lines[static_cast<std::size_t>(line) - 1]));
+        lines.push(std::move(entry));
+    }
+
+    protocol::Value result = protocol::Value::object();
+    result.setMember("path", protocol::Value::text(path_));
+    result.setMember("content_hash", protocol::Value::text(contentFingerprint(text)));
+    result.setMember("bytes", protocol::Value::integer(static_cast<std::int64_t>(text.size())));
+    result.setMember("total_lines", protocol::Value::integer(static_cast<std::int64_t>(totalLines)));
+    result.setMember("start_line", protocol::Value::integer(startLine));
+    result.setMember("end_line", protocol::Value::integer(endLine));
+    result.setMember("truncated", protocol::Value::boolean(truncated));
+    result.setMember("lines", std::move(lines));
+
+    outcome_.succeeded = true;
+    outcome_.resultType = "source_read";
+    outcome_.result = std::move(result);
+}
+
+void SourceEditWorker::executeCreate()
+{
+    std::error_code existenceError;
+
+    if (std::filesystem::exists(path_, existenceError))
+    {
+        // Creation of an existing file is refused with explicit replacement
+        // semantics: deletion is never a prerequisite for replacing contents.
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::InvalidArgument,
+                                 "the file already exists: " + path_ +
+                                 "; replacement is explicit: use source.replace with the fingerprint"
+                                 " from source.read, or apply source.edit. Deletion is not required.",
+                                 false, false);
+        return;
+    }
+
+    const std::string content = stringArgument(arguments_, "content", std::string());
+
+    if (content.size() > settings_.maximumWriteBytes)
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::CapacityExhausted,
+                                 "the content exceeds the configured write bound of " +
+                                 std::to_string(settings_.maximumWriteBytes) + " bytes",
+                                 false, false);
+        return;
+    }
+
+    std::string message;
+
+    if (!writeAtomically(path_, content, message))
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::Internal,
+                                 "the file could not be created: " + message, false, true);
+        return;
+    }
+
+    const SourceDocument document = splitSourceDocument(content);
+
+    protocol::Value result = protocol::Value::object();
+    result.setMember("path", protocol::Value::text(path_));
+    result.setMember("bytes", protocol::Value::integer(static_cast<std::int64_t>(content.size())));
+    result.setMember("content_hash", protocol::Value::text(contentFingerprint(content)));
+    result.setMember("total_lines", protocol::Value::integer(static_cast<std::int64_t>(document.lines.size())));
+    result.setMember("created", protocol::Value::boolean(true));
+
+    outcome_.succeeded = true;
+    outcome_.resultType = "source_create";
+    outcome_.result = std::move(result);
+}
+
+void SourceEditWorker::executeReplace()
+{
+    const std::string expected = stringArgument(arguments_, "expected_hash", std::string());
+
+    std::string text;
+    protocol::ProtocolError error = readWholeSourceFile(path_, settings_.maximumReadBytes, text);
+
+    if (!error.isNone())
+    {
+        if (error.failure == protocol::ProtocolFailure::NotFound)
+            error.message = "no such file: " + path_ + "; use source.create to create it";
+
+        outcome_.succeeded = false;
+        outcome_.error = std::move(error);
+        return;
+    }
+
+    const protocol::ProtocolError hashError = checkExpectedHash(expected, text);
+
+    if (!hashError.isNone())
+    {
+        outcome_.succeeded = false;
+        outcome_.error = std::move(hashError);
+        return;
+    }
+
+    const std::string content = stringArgument(arguments_, "content", std::string());
+
+    if (content.size() > settings_.maximumWriteBytes)
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::CapacityExhausted,
+                                 "the content exceeds the configured write bound of " +
+                                 std::to_string(settings_.maximumWriteBytes) + " bytes",
+                                 false, false);
+        return;
+    }
+
+    std::string message;
+
+    if (!writeAtomically(path_, content, message))
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::Internal,
+                                 "the replacement could not be committed: " + message,
+                                 false, true);
+        return;
+    }
+
+    const SourceDocument document = splitSourceDocument(content);
+
+    protocol::Value result = protocol::Value::object();
+    result.setMember("path", protocol::Value::text(path_));
+    result.setMember("previous_hash", protocol::Value::text(contentFingerprint(text)));
+    result.setMember("content_hash", protocol::Value::text(contentFingerprint(content)));
+    result.setMember("bytes", protocol::Value::integer(static_cast<std::int64_t>(content.size())));
+    result.setMember("total_lines", protocol::Value::integer(static_cast<std::int64_t>(document.lines.size())));
+    result.setMember("atomic", protocol::Value::boolean(true));
+
+    outcome_.succeeded = true;
+    outcome_.resultType = "source_replace";
+    outcome_.result = std::move(result);
+}
+
+void SourceEditWorker::executeEdit()
+{
+    const std::string expected = stringArgument(arguments_, "expected_hash", std::string());
+
+    std::string text;
+    protocol::ProtocolError error = readWholeSourceFile(path_, settings_.maximumReadBytes, text);
+
+    if (!error.isNone())
+    {
+        if (error.failure == protocol::ProtocolFailure::NotFound)
+            error.message = "no such file: " + path_ + "; use source.create to create it";
+
+        outcome_.succeeded = false;
+        outcome_.error = std::move(error);
+        return;
+    }
+
+    const protocol::ProtocolError hashError = checkExpectedHash(expected, text);
+
+    if (!hashError.isNone())
+    {
+        outcome_.succeeded = false;
+        outcome_.error = std::move(hashError);
+        return;
+    }
+
+    const protocol::Value* editsValue = arguments_.member("edits");
+
+    if (editsValue == nullptr || editsValue->isNull())
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::InvalidArgument,
+                                 "edits is mandatory: a nonempty array of operation objects"
+                                 " against the snapshot expected_hash names.", false, true);
+        return;
+    }
+
+    const SourceDocument document = splitSourceDocument(text);
+
+    protocol::ProtocolError planError;
+    const std::vector<SourceEditPatch> patches =
+        planSourceEdits(document, *editsValue, settings_.maximumEdits, planError);
+
+    if (!planError.isNone())
+    {
+        outcome_.succeeded = false;
+        outcome_.error = std::move(planError);
+        return;
+    }
+
+    const std::string patched = applySourcePatches(document.text, patches);
+
+    if (patched == document.text)
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::InvalidArgument,
+                                 "No mutation was performed because the edits would leave the file"
+                                 " content unchanged. Current fingerprint: " + contentFingerprint(text),
+                                 false, false);
+        return;
+    }
+
+    if (patched.size() > settings_.maximumWriteBytes)
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::CapacityExhausted,
+                                 "the edited content exceeds the configured write bound of " +
+                                 std::to_string(settings_.maximumWriteBytes) + " bytes",
+                                 false, false);
+        return;
+    }
+
+    std::string message;
+
+    if (!writeAtomically(path_, patched, message))
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::Internal,
+                                 "the edit could not be committed: " + message, false, true);
+        return;
+    }
+
+    const SourceDocument resulting = splitSourceDocument(patched);
+
+    // The changes actually applied, reported in the order the edits were
+    // supplied, with their resolved coordinates in the original snapshot.
+    std::vector<SourceEditPatch> ordered = patches;
+
+    std::stable_sort(ordered.begin(), ordered.end(),
+                     [](const SourceEditPatch& left, const SourceEditPatch& right)
+                     {
+                         return left.editIndex < right.editIndex;
+                     });
+
+    protocol::Value changes = protocol::Value::array(std::vector<protocol::Value>());
+
+    for (const SourceEditPatch& patch : ordered)
+    {
+        protocol::Value change = protocol::Value::object();
+        change.setMember("index", protocol::Value::integer(patch.editIndex));
+        change.setMember("operation", protocol::Value::text(patch.operation));
+
+        if (patch.operation == "replace" || patch.operation == "delete")
+        {
+            change.setMember("start_line", protocol::Value::integer(patch.startLine));
+            change.setMember("end_line", protocol::Value::integer(patch.endLine));
+        }
+        else
+            change.setMember("line", protocol::Value::integer(patch.line));
+
+        changes.push(std::move(change));
+    }
+
+    protocol::Value result = protocol::Value::object();
+    result.setMember("path", protocol::Value::text(path_));
+    result.setMember("previous_hash", protocol::Value::text(contentFingerprint(text)));
+    result.setMember("content_hash", protocol::Value::text(contentFingerprint(patched)));
+    result.setMember("bytes", protocol::Value::integer(static_cast<std::int64_t>(patched.size())));
+    result.setMember("total_lines", protocol::Value::integer(static_cast<std::int64_t>(resulting.lines.size())));
+    result.setMember("eol", protocol::Value::text(documentEol(text)));
+    result.setMember("edits_applied", protocol::Value::integer(static_cast<std::int64_t>(patches.size())));
+    result.setMember("changes", std::move(changes));
+    result.setMember("atomic", protocol::Value::boolean(true));
+
+    outcome_.succeeded = true;
+    outcome_.resultType = "source_edit";
+    outcome_.result = std::move(result);
+}
+
+void SourceEditWorker::executeOperation()
+{
+    switch (operation_)
+    {
+        case SourceOperation::Read:
+            executeRead();
+            break;
+
+        case SourceOperation::Create:
+            executeCreate();
+            break;
+
+        case SourceOperation::Replace:
+            executeReplace();
+            break;
+
+        case SourceOperation::Edit:
+            executeEdit();
+            break;
+
+        default:
+            outcome_.succeeded = false;
+            outcome_.error = failure(protocol::ProtocolFailure::UnknownOperation,
+                                    "the source capability does not provide this operation",
+                                    false, false);
+    }
+}
+
+void SourceEditWorker::settle(const protocol::InvocationOutcome& settledOutcome)
+{
+    if (settled_)
+        return;
+
+    settled_ = true;
+    outcome_ = settledOutcome;
+
+    if (emitter_ != nullptr && !correlationId_.empty())
+        emitter_->settle(correlationId_, outcome_);
+
+    if (owner_ != nullptr)
+        owner_->recordExecutionSettled();
+}
+
+void SourceEditWorker::execute()
+{
+    switch (state)
+    {
+        case sourceEdit::VALIDATE:
+        {
+            validate();
+
+            if (!outcome_.error.isNone())
+                state = sourceEdit::SETTLE;
+            else
+            {
+                enteredAt_ = std::chrono::steady_clock::now();
+                state = sourceEdit::EXECUTE;
+            }
+        }
+
+        break;
+
+        case sourceEdit::EXECUTE:
+        {
+            if (cancellationRequested_.load())
+            {
+                outcome_.succeeded = false;
+                outcome_.error = failure(protocol::ProtocolFailure::Cancelled,
+                                        "the source-editing execution was cancelled",
+                                        false, false);
+
+                state = sourceEdit::SETTLE;
+
+                break;
+            }
+
+            if (timedOut())
+            {
+                outcome_.succeeded = false;
+                outcome_.error = failure(protocol::ProtocolFailure::Internal,
+                                        "the source-editing execution exceeded its own timeout of " +
+                                        std::to_string(settings_.operationTimeout.count()) + " ms",
+                                        false, true);
+
+                state = sourceEdit::SETTLE;
+
+                break;
+            }
+
+            executeOperation();
+
+            state = sourceEdit::SETTLE;
+        }
+
+        break;
+
+        case sourceEdit::SETTLE:
+        {
+            settle(outcome_);
+
+            state = moriarty::engine::system::FINISHED;
+        }
+
+        break;
+
+        case moriarty::engine::system::SHUTDOWN:
+        {
+            // Shutdown does not relieve an execution of settling its
+            // responsibilities.
+            if (!settled_)
+            {
+                outcome_.succeeded = false;
+                outcome_.error = failure(protocol::ProtocolFailure::Internal,
+                                        "the source-editing execution was shut down before it settled",
+                                        false, false);
+            }
+
+            state = sourceEdit::SETTLE;
+        }
+
+        break;
+
+        case moriarty::engine::system::ERROR:
+        {
+            if (!settled_)
+            {
+                outcome_.succeeded = false;
+                outcome_.error = failure(protocol::ProtocolFailure::Internal,
+                                        "the source-editing execution entered error handling",
+                                        false, false);
+            }
+
+            state = sourceEdit::SETTLE;
+        }
+
+        break;
+
+        default:
+        {
+            state = moriarty::engine::system::ERROR;
+        }
+
+        break;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The native source-editing capability
+// ---------------------------------------------------------------------------
+
+NativeSourceEditCapability::NativeSourceEditCapability(StateMachineList& machines,
+                                                        SourceEditSettings settings)
+    : machines_(machines), settings_(std::move(settings))
+{
+}
+
+const protocol::CapabilityDeclaration& NativeSourceEditCapability::declaration() const
+{
+    static const protocol::CapabilityDeclaration declared = [] {
+        protocol::CapabilityDeclaration declaration;
+
+        declaration.namespaceName = sourceNamespace;
+        declaration.description =
+            "Native source editing performed by the C++ engine against the filesystem of the"
+            " machine hosting the engine. Source files are read with line numbers and whole-"
+            " document fingerprints; files are created, replaced and edited with fingerprint-"
+            " verified, atomically committed changes. No editor file-operation restriction is"
+            " applied.";
+        declaration.origin = nativeHostingOrigin;
+
+        declaration.operations.push_back(operation(
+            "read",
+            "Read a source file with line numbers and its whole-document content fingerprint."
+            " Relative paths resolve against the originating session's project workspace.",
+            "source_read",
+            {
+                parameter("path", "string", "The file to read. Absolute, or relative to the"
+                          " session's project workspace.", true),
+                parameter("start_line", "integer", "The first line to return, from 1. Omit to start"
+                          " at the top of the file.", false),
+                parameter("end_line", "integer", "The last line to return, inclusive. Omit to read"
+                          " to the end of the file.", false)
+            },
+            false));
+
+        declaration.operations.push_back(operation(
+            "create",
+            "Create a new file with exact content. An existing file is refused: replace its"
+            " contents with source.replace or edit it with source.edit; deletion is not required.",
+            "source_create",
+            {
+                parameter("path", "string", "The file to create. Absolute, or relative to the"
+                          " session's project workspace.", true),
+                parameter("content", "string", "The complete content to write. Unicode and trailing"
+                          " newline semantics are preserved exactly.", true)
+            },
+            false));
+
+        declaration.operations.push_back(operation(
+            "replace",
+            "Replace a file's complete contents atomically. expected_hash is the whole-document"
+            " fingerprint from source.read; a changed document is reported stale and nothing is"
+            " modified.",
+            "source_replace",
+            {
+                parameter("path", "string", "The file to replace.", true),
+                parameter("expected_hash", "string", "The whole-document fingerprint from source.read.", true),
+                parameter("content", "string", "The complete replacement content.", true)
+            },
+            false));
+
+        declaration.operations.push_back(operation(
+            "edit",
+            "Apply coordinated line edits against the snapshot expected_hash names: replace,"
+            " delete, insert_before, insert_after, replace_text. All edits are validated before"
+            " the file is modified; overlapping, ambiguous or stale requests are refused without"
+            " partial modification.",
+            "source_edit",
+            {
+                parameter("path", "string", "The file to edit.", true),
+                parameter("expected_hash", "string", "The whole-document fingerprint from source.read.", true),
+                parameter("edits", "array", "The edit operations. Each names its own fields; "
+                          "operation-dependent rules are validated by the operation.", true)
+            },
+            false));
+
+        return declaration;
+    }();
+
+    return declared;
+}
+
+std::size_t NativeSourceEditCapability::invocationCount() const
+{
+    return invocationCount_;
+}
+
+std::size_t NativeSourceEditCapability::spawnedExecutionCount() const
+{
+    return spawnedExecutionCount_;
+}
+
+std::size_t NativeSourceEditCapability::settledExecutionCount() const
+{
+    return settledExecutionCount_;
+}
+
+std::size_t NativeSourceEditCapability::refusedExecutionCount() const
+{
+    return refusedExecutionCount_;
+}
+
+std::size_t NativeSourceEditCapability::deferredRefusalCount() const
+{
+    return deferredRefusalCount_;
+}
+
+std::size_t NativeSourceEditCapability::maximumConcurrentExecutions() const
+{
+    return settings_.maximumConcurrentWorkers;
+}
+
+void NativeSourceEditCapability::recordExecutionSettled()
+{
+    if (inFlight_ > 0)
+        --inFlight_;
+
+    ++settledExecutionCount_;
+}
+
+protocol::InvocationOutcome NativeSourceEditCapability::invoke(const protocol::InvocationRequest& request,
+                                                                protocol::ProtocolError& error)
+{
+    error = protocol::ProtocolError();
+
+    ++invocationCount_;
+
+    std::string message;
+
+    if (!settings_.validate(message))
+    {
+        ++refusedExecutionCount_;
+
+        return refusal(error, protocol::ProtocolFailure::Internal, message, false, false);
+    }
+
+    // The operation is dispatched on its own name within the namespace, so one
+    // registration serves every operation and no separate protocol path exists.
+    const std::string suffix = request.operation.size() > std::string(sourceNamespace).size() + 1
+                                ? request.operation.substr(std::string(sourceNamespace).size() + 1)
+                                : std::string();
+
+    const SourceOperation operation = sourceOperationFromName(suffix);
+
+    if (operation == SourceOperation::Unknown)
+    {
+        ++refusedExecutionCount_;
+
+        return refusal(error, protocol::ProtocolFailure::UnknownOperation,
+                        "the source capability does not provide " + request.operation,
+                        false, false);
+    }
+
+    // The explicit concurrency boundary. An execution beyond it is refused
+    // explicitly rather than accommodated.
+    if (inFlight_ >= settings_.maximumConcurrentWorkers)
+    {
+        ++refusedExecutionCount_;
+
+        return refusal(error, protocol::ProtocolFailure::CapacityExhausted,
+                        "the concurrent source-editing execution bound of " +
+                        std::to_string(settings_.maximumConcurrentWorkers) + " is exhausted",
+                        false, true);
+    }
+
+    if (request.emitter == nullptr)
+    {
+        ++refusedExecutionCount_;
+
+        return refusal(error, protocol::ProtocolFailure::Internal,
+                        "this invocation provides no emitter to settle its outcome", false, false);
+    }
+
+    if (request.correlationId.empty())
+    {
+        ++refusedExecutionCount_;
+
+        return refusal(error, protocol::ProtocolFailure::InvalidMessage,
+                        "this invocation carries no correlation identity to settle", false, false);
+    }
+
+    // The identity is claimed before any execution is admitted, so an execution
+    // can never exist whose outcome has no correlated destination.
+    auto workerReference = std::make_shared<std::weak_ptr<SourceEditWorker>>();
+
+    if (!request.emitter->defer(request.correlationId, [workerReference] {
+            const std::shared_ptr<SourceEditWorker> execution = workerReference->lock();
+
+            if (execution != nullptr)
+                execution->requestCancellation();
+        }))
+    {
+        ++deferredRefusalCount_;
+
+        return refusal(error, protocol::ProtocolFailure::CapacityExhausted,
+                        "the deferred settlement capacity is exhausted", false, true);
+    }
+
+    // Workspace-relative paths resolve against the originating session's
+    // project workspace when the association resolves. An absolute path is used
+    // exactly as supplied; the engine's process working directory is never
+    // consulted.
+    SourceEditSettings workerSettings = settings_;
+
+    if (settings_.workspaceResolver != nullptr && !request.sessionId.empty())
+    {
+        const projects::WorkspaceResolution resolution =
+            settings_.workspaceResolver->resolve(request.sessionId);
+
+        if (resolution.resolved)
+            workerSettings.baseDirectory = resolution.workspaceRoot;
+    }
+
+    // One independent execution per invocation. It owns its own progression,
+    // timing, result and cleanup, and it settles this identity when it finishes.
+    const std::shared_ptr<SourceEditWorker> worker = machines_.create<SourceEditWorker>(
+        machines_, workerSettings, this, operation,
+        stringArgument(request.arguments, "path", std::string()),
+        request.arguments, request.correlationId, request.emitter);
 
     *workerReference = worker;
 
