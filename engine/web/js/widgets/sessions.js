@@ -84,12 +84,7 @@ function initSessions(app)
     // The window size the transcript copy pages through: bounded retrieval over
     // the existing history contract, so a large history is copied without an
     // unbounded single retrieval and without rendering the transcript.
-    const TRANSCRIPT_WINDOW_RECORDS = 200;
-
-    // The bound of the backward scan locating the most recent non-empty
-    // assistant response. Bounded windows only; the bound is reported rather
-    // than silently exceeded.
-    const LATEST_RESPONSE_SCAN_LIMIT = 256;
+    const TRANSCRIPT_WINDOW_RECORDS = 256;
 
     // The most recent non-empty committed assistant response, retrieved through
     // the existing bounded history windows and independent of the WAS scroll
@@ -97,70 +92,14 @@ function initSessions(app)
     // settlement records, empty assistant responses and tool-call metadata are
     // not assistant response content: the retrieval filters by the committed
     // record kind and skips empty content, and the complete original content
-    // of the located record is returned exactly as committed.
+    // of the located record is returned exactly as committed. The retrieval
+    // pages through bounded windows — a small number of round-trips even for a
+    // large history — so the copy's clipboard write lands within the user
+    // activation the copy control's click granted. A slow per-record retrieval
+    // would let that activation expire before the write, and the copy would
+    // fail for lack of it.
     async function latestAssistantResponse(sessionId)
     {
-        const first = await app.invoke("session.history", {
-            sessionId,
-            kind: "assistant_response",
-            offset: 0,
-            limit: 1
-        });
-
-        const content = first.content || {};
-        const records = Array.isArray(content.records) ? content.records : [];
-
-        if (records.length === 0)
-        {
-            // No assistant response is committed: absence, never invented.
-            return null;
-        }
-
-        const total = typeof content.total === "number" && Number.isFinite(content.total)
-            ? content.total
-            : null;
-
-        if (total !== null && total > 0)
-        {
-            // Walk back from the end of the committed assistant responses
-            // until a non-empty one is located. Every window is bounded; the
-            // scan is bounded, and reaching its bound without locating one is
-            // reported as absence, never invented.
-            let offset = total - 1;
-            let scans = 0;
-
-            while (offset >= 0 && scans < LATEST_RESPONSE_SCAN_LIMIT)
-            {
-                scans += 1;
-
-                const window = await app.invoke("session.history", {
-                    sessionId,
-                    kind: "assistant_response",
-                    offset,
-                    limit: 1
-                });
-
-                const windowRecords = Array.isArray((window.content || {}).records)
-                    ? window.content.records
-                    : [];
-
-                if (windowRecords.length > 0)
-                {
-                    const record = windowRecords[0];
-
-                    if (typeof record.content === "string" && record.content.trim() !== "")
-                        return record.content;
-                }
-
-                offset -= 1;
-            }
-
-            return null;
-        }
-
-        // The total is not reported: page through the committed assistant
-        // responses with bounded windows to the end, keeping the last
-        // non-empty one.
         let offset = 0;
         let last = null;
 
@@ -302,9 +241,15 @@ function initSessions(app)
 
     // Write text to the clipboard, reporting what actually happened. The async
     // clipboard API is used when available; a synchronous fallback covers
-    // contexts without it. A failure of both is reported explicitly.
+    // contexts without it. The result carries whether the copy succeeded and,
+    // when it failed, the reason the clipboard actually reported — a failure is
+    // never reduced to a generic message that hides the real cause.
     async function writeClipboard(text)
     {
+        // The reason the asynchronous write was refused, when it was. It is
+        // carried to the report so a failure names what actually happened.
+        let asyncReason = "";
+
         const browserNavigator = window.navigator;
 
         if (browserNavigator !== undefined && browserNavigator.clipboard !== undefined &&
@@ -313,13 +258,22 @@ function initSessions(app)
             try
             {
                 await browserNavigator.clipboard.writeText(text);
-                return true;
+                return { ok: true, reason: "" };
             }
             catch (clipboardError)
             {
+                asyncReason = clipboardError !== null && typeof clipboardError.message === "string" && clipboardError.message !== ""
+                    ? clipboardError.message
+                    : "the clipboard write was refused";
                 // Fall through to the synchronous fallback below.
             }
         }
+
+        if (typeof document.execCommand !== "function")
+            return {
+                ok: false,
+                reason: asyncReason !== "" ? asyncReason : "the clipboard copy is unavailable in this browser"
+            };
 
         const host = document.body !== undefined && document.body !== null
             ? document.body
@@ -334,7 +288,13 @@ function initSessions(app)
 
         textarea.remove();
 
-        return copied;
+        if (copied === true)
+            return { ok: true, reason: "" };
+
+        return {
+            ok: false,
+            reason: asyncReason !== "" ? asyncReason : "the clipboard copy was refused"
+        };
     }
 
     // One copy action for one identified session: retrieval, clipboard write
@@ -366,11 +326,15 @@ function initSessions(app)
                 return;
             }
 
-            const copied = await writeClipboard(text);
+            const result = await writeClipboard(text);
 
-            if (!copied)
+            if (!result.ok)
             {
-                copyError = { sessionId, message: "the clipboard copy failed for this session" };
+                copyError = {
+                    sessionId,
+                    message: "the clipboard copy failed for this session"
+                        + (result.reason !== "" ? ": " + result.reason : "")
+                };
 
                 app.requestRender("sessions");
                 return;
@@ -399,21 +363,79 @@ function initSessions(app)
         }
     }
 
+    // The complete information one session holds, as the lines the panel
+    // presents for it: the runtime activity the engine actually holds, the
+    // reported loop state, the session identity and its update date, and the
+    // project association. The selected item presents these lines directly;
+    // every other item carries the same information as its hover tooltip.
+    function sessionInfoLines(session)
+    {
+        const lines = [];
+
+        // The stored status column is written once when a session is created
+        // and never transitions, so it is not the session's activity. The panel
+        // reports the runtime fact the engine actually holds instead: whether
+        // this session's agent loop is established, and what that loop reports.
+        if (session.agentEstablished === true)
+        {
+            lines.push("agent established" +
+                (session.agentPaused === true ? " · paused" : "") +
+                (session.agentStopped === true ? " · stopped" : ""));
+        }
+        else
+        {
+            lines.push("no agent loop established");
+        }
+
+        if (typeof session.agentState === "string" && session.agentState !== "")
+            lines.push(session.agentState);
+
+        lines.push(session.id + " · updated " +
+            (typeof session.updatedAt === "string" && session.updatedAt !== ""
+                ? session.updatedAt : "not reported"));
+
+        // The project and workspace the session is associated with. An
+        // unassociated session states the absence, never an invented project.
+        if (typeof session.projectScope === "string" && session.projectScope !== ""
+            && session.projectScope !== "default")
+        {
+            lines.push("project "
+                + (typeof session.projectName === "string" && session.projectName !== ""
+                    ? session.projectName
+                    : session.projectScope)
+                + (typeof session.workspaceRoot === "string" && session.workspaceRoot !== ""
+                    ? " · " + session.workspaceRoot
+                    : ""));
+        }
+        else
+        {
+            lines.push("no project associated");
+        }
+
+        return lines;
+    }
+
     function mount()
     {
+        // The controls are pinned at the top of the panel: the session list
+        // occupies all the remaining height of the panel and scrolls inside
+        // itself, so the controls never scroll away with the list.
+        const controls = document.createElement("div");
+        controls.className = "sessions-controls";
+
         titleInput = document.createElement("input");
         titleInput.type = "text";
         titleInput.placeholder = "Session title";
-        body.appendChild(titleInput);
+        controls.appendChild(titleInput);
 
         missionInput = document.createElement("textarea");
         missionInput.placeholder = "Mission instruction (optional)";
-        body.appendChild(missionInput);
+        controls.appendChild(missionInput);
 
         // The project selection offered when creating a session: registered
         // projects only. Nothing is invented here.
         projectSelect = document.createElement("select");
-        body.appendChild(projectSelect);
+        controls.appendChild(projectSelect);
 
         const row = document.createElement("div");
         row.className = "row";
@@ -429,9 +451,11 @@ function initSessions(app)
 
         row.appendChild(createButton);
         row.appendChild(refreshButton);
-        body.appendChild(row);
+        controls.appendChild(row);
+        body.appendChild(controls);
 
         listContainer = document.createElement("div");
+        listContainer.className = "sessions-list";
         body.appendChild(listContainer);
 
         errorContainer = document.createElement("div");
@@ -473,77 +497,16 @@ function initSessions(app)
             item.className = "list-item";
             item.dataset.sessionId = session.id;
 
-            if (session.id === app.state.selectedSession)
+            const selected = session.id === app.state.selectedSession;
+
+            if (selected)
                 item.classList.add("selected");
 
-            const title = document.createElement("div");
-            title.className = "item-title";
-            title.textContent = session.title !== "" ? session.title : session.id;
-            item.appendChild(title);
-
-            // The stored status column is written once when a session is created
-            // and never transitions, so it is not the session's activity. The panel
-            // reports the runtime fact the engine actually holds instead: whether
-            // this session's agent loop is established, and what that loop reports.
-            const activity = document.createElement("div");
-            activity.className = "item-meta";
-
-            if (session.agentEstablished === true)
-            {
-                activity.textContent = "agent established" +
-                    (session.agentPaused === true ? " · paused" : "") +
-                    (session.agentStopped === true ? " · stopped" : "");
-            }
-            else
-            {
-                activity.textContent = "no agent loop established";
-            }
-
-            item.appendChild(activity);
-
-            if (typeof session.agentState === "string" && session.agentState !== "")
-            {
-                const reported = document.createElement("div");
-                reported.className = "item-meta";
-                reported.textContent = session.agentState;
-                item.appendChild(reported);
-            }
-
-            const meta = document.createElement("div");
-            meta.className = "item-meta";
-            meta.textContent = session.id + " · updated " +
-                (typeof session.updatedAt === "string" && session.updatedAt !== ""
-                    ? session.updatedAt : "not reported");
-            item.appendChild(meta);
-
-            // The project and workspace the session is associated with. An
-            // unassociated session states the absence, never an invented project.
-            const association = document.createElement("div");
-            association.className = "item-meta";
-
-            if (typeof session.projectScope === "string" && session.projectScope !== ""
-                && session.projectScope !== "default")
-            {
-                association.textContent = "project "
-                    + (typeof session.projectName === "string" && session.projectName !== ""
-                        ? session.projectName
-                        : session.projectScope)
-                    + (typeof session.workspaceRoot === "string" && session.workspaceRoot !== ""
-                        ? " · " + session.workspaceRoot
-                        : "");
-            }
-            else
-            {
-                association.textContent = "no project associated";
-            }
-
-            item.appendChild(association);
-
-            // The compact clipboard control: one icon with a small action menu.
-            // The control belongs to this item's session identity, never to the
-            // currently selected session, and it works regardless of the WAS
-            // scroll position because retrieval goes through the engine's
-            // authoritative history contract.
+            // The compact clipboard control sits at the top of the item: one
+            // icon with a small action menu. The control belongs to this item's
+            // session identity, never to the currently selected session, and it
+            // works regardless of the WAS scroll position because retrieval goes
+            // through the engine's authoritative history contract.
             const clipboardButton = document.createElement("button");
             clipboardButton.className = "clipboard-button";
             clipboardButton.textContent = "⧉";
@@ -561,6 +524,48 @@ function initSessions(app)
             });
 
             item.appendChild(clipboardButton);
+
+            const title = document.createElement("div");
+            title.className = "item-title";
+            title.textContent = session.title !== "" ? session.title : session.id;
+            item.appendChild(title);
+
+            const infoLines = sessionInfoLines(session);
+
+            if (selected)
+            {
+                // The selected session presents its complete information,
+                // exactly as it has always been presented.
+                for (const line of infoLines)
+                {
+                    const detail = document.createElement("div");
+                    detail.className = "item-meta";
+                    detail.textContent = line;
+                    item.appendChild(detail);
+                }
+            }
+            else
+            {
+                // An unselected line shows only the title, the date and the
+                // number of items. The complete information — the same
+                // information the selected item presents — is offered as the
+                // hover tooltip.
+                const dateText = typeof session.updatedAt === "string" && session.updatedAt !== ""
+                    ? session.updatedAt
+                    : "not reported";
+
+                let summary = dateText;
+
+                if (typeof session.recordCount === "number")
+                    summary += " · " + session.recordCount + " items";
+
+                const summaryLine = document.createElement("div");
+                summaryLine.className = "item-meta";
+                summaryLine.textContent = summary;
+                item.appendChild(summaryLine);
+
+                item.title = infoLines.join("\n");
+            }
 
             if (clipboardMenuSession === session.id)
             {

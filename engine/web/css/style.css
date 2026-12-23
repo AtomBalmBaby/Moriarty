@@ -472,6 +472,55 @@ button.issued
     color: var(--error);
 }
 
+/* Verbal reasoning and responses are presented complete and bold; the class is
+   presentation only and never alters the committed record. */
+.message .message-body.verbal
+{
+    font-weight: 600;
+}
+
+/* --- Per-item copy control -------------------------------------------------- */
+
+/* The copy control is revealed by hover and keyboard focus, never by layout. */
+.message .message-copy-button
+{
+    float: right;
+    margin-left: 6px;
+    background: none;
+    border: 1px solid var(--panel-border);
+    border-radius: 4px;
+    color: var(--text-dim);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 1px 6px;
+    opacity: 0;
+}
+
+.message:hover .message-copy-button,
+.message:focus-within .message-copy-button
+{
+    opacity: 1;
+}
+
+.message .message-copy-button:hover
+{
+    color: var(--accent);
+    border-color: var(--accent);
+}
+
+/* The copy feedback belongs to its own entry: a confirmation or a clear failure. */
+.message .copy-feedback
+{
+    font-size: 11px;
+    font-family: var(--mono);
+    margin-top: 4px;
+}
+
+.message .copy-feedback.copy-confirmation
+{
+    color: var(--tool-result);
+}
+
 /* --- Lists and tables ------------------------------------------------------ */
 
 .list-item
@@ -554,6 +603,32 @@ button.issued
 .list-item .copy-confirmation
 {
     color: var(--tool-result);
+}
+
+/* --- Sessions panel layout ------------------------------------------------- */
+/*
+ * The controls are pinned at the top of the sessions panel and the session
+ * list occupies all the remaining height of the panel, scrolling inside
+ * itself. The panel body no longer scrolls as a whole, so the controls stay
+ * visible while the list is scrolled.
+ */
+#sessions-body
+{
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.sessions-controls
+{
+    flex: 0 0 auto;
+}
+
+.sessions-list
+{
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
 }
 
 

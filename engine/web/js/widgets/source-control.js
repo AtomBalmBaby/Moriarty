@@ -21,7 +21,7 @@ function initSourceControl(app)
         app.requestRender("source_control");
         try
         {
-            const result = await app.invoke("git.status");
+                        const result = await app.invoke("git.status", { sessionId: app.state.selectedSession });
             status = result.content || null;
             error = "";
         }
@@ -98,7 +98,17 @@ function initSourceControl(app)
             {
                 const item = document.createElement("div");
                 item.className = "list-item";
-                item.textContent = entry.status + " · " + (entry.directory ? entry.directory + "/" : "") + entry.filename;
+                // The entry's name: the reported filename with its directory when
+                // reported, otherwise the path exactly as reported. Absence is
+                // never presented as "undefined".
+                const directory = typeof entry.directory === "string" && entry.directory !== ""
+                    ? entry.directory + "/"
+                    : "";
+                const filename = typeof entry.filename === "string" && entry.filename !== ""
+                    ? entry.filename
+                    : entry.path;
+
+                item.textContent = entry.status + " · " + directory + filename;
                 item.title = entry.path;
                 output.appendChild(item);
             }

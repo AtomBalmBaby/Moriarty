@@ -396,144 +396,399 @@ function initConversation(app)
         return window.localStorage.getItem(AUTOSCROLL_STORAGE_KEY) !== "off" && !manualScrollLocked;
     }
 
-    // The compacted presentation of a committed reasoning record: one
-    // meaningful line — the entry's own head already states the record
-    // identity and its timestamp, so the body carries a concise excerpt of the
-    // reasoning. This is exclusively a presentation change: the committed
-    // record is never modified, discarded or truncated; its complete content
-    // is presented in FlexTool when the entry is selected.
-    const REASONING_EXCERPT_CHARACTERS = 160;
+    // The concise presentation boundary shared with the copied transcript:
+    // each entry shows a concise one-line description by default — the head
+    // states the record kind, its sequence and its timestamp, and the body
+    // states a useful short description. Long tool commands, large argument
+    // objects and whole tool outputs are never rendered into the widget: the
+    // committed record stays whole, its complete content is presented in
+    // FlexTool when the entry is selected, and the entry's own copy control
+    // copies it whole. This is presentation only; committed records are never
+    // altered.
+    const SUMMARY_CHARACTERS = 160;
 
-    function recordText(record)
+    function collapseText(text)
     {
-        let text = record.content !== undefined && record.content !== null ? record.content : "";
+        return String(text).replace(/\s+/g, " ").trim();
+    }
 
-        // A committed reasoning record is compacted to a single meaningful
-        // line. Only the presentation is compacted; the committed content
-        // stays whole in storage. Every other record kind is presented
-        // unchanged.
+    // A bounded description: collapsed to one meaningful line and clipped to
+    // the summary bound, stating its own truncation.
+    function summarize(text, limit = SUMMARY_CHARACTERS)
+    {
+        const single = collapseText(text);
+
+        if (single.length > limit)
+            return single.slice(0, limit) + " …";
+
+        return single;
+    }
+
+    // The record's committed payload parsed when it states information, else
+    // absence. An unparsable payload states nothing; nothing is repaired.
+    function parseRecordPayload(record)
+    {
+        if (typeof record.payload !== "string" || record.payload === "" ||
+            record.payload === "{}" || record.payload === "null")
+            return null;
+
+        try
+        {
+            return JSON.parse(record.payload);
+        }
+        catch (parseError)
+        {
+            return null;
+        }
+    }
+
+    // Whether one entry presents the model's verbal content: its reasoning or
+    // its response, presented complete and bold, never summarized, truncated
+    // or clipped. A text-less response presents its reported facts instead and
+    // carries no verbal content.
+    function verbalBody(record)
+    {
+        return (record.kind === "thinking" || record.kind === "assistant_response") &&
+            typeof record.content === "string" && record.content !== "";
+    }
+
+    // The concise description of one committed tool invocation: its operation
+    // name with the purpose it states, and a short argument summary. A long
+    // command or large argument object is clipped to the summary bound; the
+    // committed payload stays whole in storage.
+    function invocationDescription(record, text)
+    {
+        const payload = parseRecordPayload(record);
+
+        // A payload that states no information: the content alone identifies
+        // the call; nothing is invented from absence.
+        if (payload === null)
+            return text;
+
+        const purpose = typeof payload.purpose === "string" ? payload.purpose : "";
+        const name = text !== "" ? text
+            : (typeof payload.functionName === "string" ? payload.functionName : "");
+
+        let head = name !== "" ? (purpose !== "" ? name + " — " + purpose : name) : purpose;
+
+        // An incomplete call is stated as incomplete with its problem, bounded.
+        if (payload.complete === false && typeof payload.problem === "string" && payload.problem !== "")
+            head = head !== "" ? head + " — incomplete: " + summarize(payload.problem)
+                : "incomplete: " + summarize(payload.problem);
+
+        // The short argument summary: the arguments summarized to the bound,
+        // never the whole argument object or a long command dumped into WAS.
+        let summary = "";
+
+        if (payload.arguments !== undefined && payload.arguments !== null &&
+            typeof payload.arguments === "object")
+            summary = summarize(JSON.stringify(payload.arguments));
+        else if (typeof payload.arguments === "string" && payload.arguments !== "")
+            summary = summarize(payload.arguments);
+        else if (typeof payload.availableArguments === "string" && payload.availableArguments !== "")
+            summary = summarize(payload.availableArguments);
+
+        if (summary !== "")
+            return head !== "" ? head + "\narguments " + summary : "arguments " + summary;
+
+        return head;
+    }
+
+    // The concise description of one committed tool result: the invocation it
+    // answers — identified from the committed records, never left with a
+    // generic name when the invocation is identifiable — its reported status,
+    // and a short preview of the output with its size when the preview is
+    // clipped. The whole output is never rendered into the widget.
+    function resultDescription(record, text, invocationLabels)
+    {
+        const payload = parseRecordPayload(record);
+        const status = payload !== null && typeof payload.status === "string" ? payload.status : "";
+
+        const label = typeof record.parentId === "string" && record.parentId !== ""
+            ? (invocationLabels.get(record.parentId) ?? "")
+            : "";
+
+        const facts = [];
+
+        facts.push((label !== "" ? "result of " + label : "result")
+            + (status !== "" ? " [" + status + "]" : ""));
+
+        if (text !== "")
+        {
+            const preview = summarize(text);
+
+            facts.push(preview);
+
+            // The size the preview hides is stated when the preview is clipped.
+            if (preview.endsWith(" …"))
+                facts.push(text.length + " characters");
+        }
+        else if (payload !== null && payload.data !== undefined && payload.data !== null)
+        {
+            facts.push(summarize(JSON.stringify(payload.data)));
+        }
+
+        return facts.join(" · ");
+    }
+
+    // The concise description of one outcome event or error record: its
+    // settlement or failure facts as committed, with the error message bounded
+    // to the summary bound.
+    function eventDescription(record, text)
+    {
+        if (record.payload === undefined || record.payload === "" || record.payload === "{}")
+            return text;
+
+        try
+        {
+            const payload = JSON.parse(record.payload);
+
+            if (payload.succeeded === false)
+            {
+                let description = "provider failure"
+                    + (payload.errorCode !== undefined ? " [" + payload.errorCode + "]" : "");
+
+                if (payload.errorMessage !== undefined)
+                    description += "\n" + summarize(payload.errorMessage);
+
+                if (payload.errorExecuted !== undefined)
+                    description += "\nexecuted: " + payload.errorExecuted;
+
+                return description;
+            }
+
+            if (payload.succeeded === true)
+            {
+                // The outcome event is committed information: its success and
+                // finish reason are stated, never left implicit. A settlement
+                // that happened is recorded, not omitted.
+                let description = "settled successfully";
+
+                if (typeof payload.finishReason === "string" && payload.finishReason !== "")
+                    description += " · finish: " + payload.finishReason;
+
+                return description;
+            }
+
+            // Neither fact is present; the payload is presented as reported,
+            // bounded to the summary bound.
+            return summarize(record.payload);
+        }
+        catch (parseError)
+        {
+            const reported = summarize(record.payload);
+
+            return text !== "" ? text + "\n" + reported : reported;
+        }
+    }
+
+    // The concise description of one committed record. Every record kind is
+    // identifiable and bounded except the model's verbal content, which is
+    // presented complete.
+    function recordText(record, invocationLabels)
+    {
+        const text = record.content !== undefined && record.content !== null ? String(record.content) : "";
+
         if (record.kind === "thinking")
+            return text;
+
+        if (record.kind === "assistant_response")
         {
-            const single = text.replace(/\s+/g, " ").trim();
+            if (text !== "")
+                return text;
 
-            if (single.length > REASONING_EXCERPT_CHARACTERS)
-                return single.slice(0, REASONING_EXCERPT_CHARACTERS) + " …";
-
-            return single;
-        }
-        else if (record.kind === "tool_invocation" && record.payload !== undefined && record.payload !== "" && record.payload !== "{}")
-        {
-            try
-            {
-                const payload = JSON.parse(record.payload);
-
-                // The committed purpose is canonical invocation metadata: it is read
-                // from the record's own purpose member, never from the operation
-                // arguments, and no replacement description is generated for a record
-                // that states none.
-                const purpose = typeof payload.purpose === "string" ? payload.purpose : "";
-
-                const name = typeof record.content === "string" && record.content !== ""
-                    ? record.content
-                    : (typeof payload.functionName === "string" ? payload.functionName : "");
-
-                if (name !== "" && text === "")
-                    text = name;
-
-                // The purpose is presented alongside the operation name; a record
-                // that states no purpose presents the name alone.
-                if (purpose !== "")
-                    text = text !== "" ? text + " — " + purpose : purpose;
-
-                // The existing argument display is retained unchanged until a
-                // dedicated content widget exists for this operation.
-                const argumentsText = payload.arguments && typeof payload.arguments === "object"
-                    ? JSON.stringify(payload.arguments)
-                    : "";
-
-                if (argumentsText !== "")
-                    text += (text !== "" ? "\n" : "") + "arguments " + argumentsText;
-                else if (typeof payload.arguments === "string" && payload.arguments !== "")
-                    text += (text !== "" ? "\n" : "") + "arguments " + payload.arguments;
-                else
-                    text += (text !== "" ? "\n" : "") + record.payload;
-            }
-            catch (parseError)
-            {
-                text += (text !== "" ? "\n" : "") + record.payload;
-            }
-        }
-        else if ((record.kind === "event" || record.kind === "error") && record.payload !== undefined && record.payload !== "" && record.payload !== "{}")
-        {
-            try
-            {
-                const payload = JSON.parse(record.payload);
-                if (payload.succeeded === false)
-                {
-                    text = "provider failure" + (payload.errorCode !== undefined ? " [" + payload.errorCode + "]" : "") +
-                        (payload.errorMessage !== undefined ? "\n" + payload.errorMessage : "");
-                    if (payload.errorExecuted !== undefined)
-                        text += "\nexecuted: " + payload.errorExecuted;
-                }
-                else if (payload.succeeded === true)
-                {
-                    // The outcome event is committed information: its success and
-                    // finish reason are stated, never left implicit. A settlement
-                    // that happened is recorded, not omitted.
-                    text = "settled successfully";
-
-                    if (typeof payload.finishReason === "string" && payload.finishReason !== "")
-                        text += " · finish: " + payload.finishReason;
-                }
-                else
-                {
-                    // Neither fact is present; the payload is presented as reported.
-                    text = record.payload;
-                }
-            }
-            catch (parseError)
-            {
-                text += (text !== "" ? "\n" : "") + record.payload;
-            }
-        }
-        else if (record.kind === "assistant_response" && text === "" &&
-                 record.payload !== undefined && record.payload !== "" && record.payload !== "{}")
-        {
             // A response that carried no text still reports how its request
             // finished and the usage the provider reported. Those committed
             // facts are stated, never dropped.
+            const payload = parseRecordPayload(record);
+
+            if (payload === null)
+            {
+                if (typeof record.payload === "string" && record.payload !== "" && record.payload !== "{}")
+                    return summarize(record.payload);
+
+                return "";
+            }
+
+            const parts = [];
+
+            if (typeof payload.finishReason === "string" && payload.finishReason !== "")
+                parts.push("finish: " + payload.finishReason);
+
+            if (payload.usageReported === true)
+            {
+                const counters = [];
+
+                if (typeof payload.promptTokens === "number")
+                    counters.push(payload.promptTokens.toLocaleString("en-US") + " prompt");
+                if (typeof payload.completionTokens === "number")
+                    counters.push(payload.completionTokens.toLocaleString("en-US") + " completion");
+                if (typeof payload.totalTokens === "number")
+                    counters.push(payload.totalTokens.toLocaleString("en-US") + " total");
+
+                if (counters.length > 0)
+                    parts.push(counters.join(" / ") + " tokens");
+            }
+
+            return parts.join(" · ");
+        }
+
+        // The operator's own messages are verbal: presented complete.
+        if (record.kind === "user_message" || record.kind === "mission_instruction")
+            return text;
+
+        if (record.kind === "tool_invocation")
+            return invocationDescription(record, text);
+
+        if (record.kind === "tool_result")
+            return resultDescription(record, text, invocationLabels);
+
+        if (record.kind === "event" || record.kind === "error")
+            return eventDescription(record, text);
+
+        // Every other committed kind: a concise, identifiable description.
+        // The complete content stays committed and is presented in FlexTool.
+        if (text !== "")
+            return summarize(text);
+
+        const payload = parseRecordPayload(record);
+
+        if (payload !== null)
+            return summarize(JSON.stringify(payload));
+
+        if (typeof record.payload === "string" && record.payload !== "")
+            return summarize(record.payload);
+
+        return "";
+    }
+
+    // --- Per-item copy ---------------------------------------------------------
+    //
+    // The feedback of the most recent copy action: the entry it was issued
+    // from, whether it succeeded, and the stated fact. Interface state only;
+    // committed records are never altered by copying.
+    let copyFeedback = null;
+
+    // The complete original content of one committed record, exactly as it was
+    // committed: its content and, when its payload states committed information
+    // beyond it, the payload. Never the concise preview.
+    function committedRecordContent(record)
+    {
+        const content = typeof record.content === "string" ? record.content : "";
+        const payload = typeof record.payload === "string" && record.payload !== "" &&
+            record.payload !== "{}" && record.payload !== "null"
+            ? record.payload
+            : "";
+
+        if (content !== "" && payload !== "")
+            return content + "\n\n" + payload;
+
+        if (content !== "")
+            return content;
+
+        return payload;
+    }
+
+    // Write text to the clipboard, reporting what actually happened. The async
+    // clipboard API is used when available; a synchronous fallback covers
+    // contexts without it. A failure of both is reported, never invented.
+    async function writeClipboard(text)
+    {
+        const browserNavigator = window.navigator;
+
+        if (browserNavigator !== undefined && browserNavigator.clipboard !== undefined &&
+            typeof browserNavigator.clipboard.writeText === "function")
+        {
             try
             {
-                const payload = JSON.parse(record.payload);
-                const parts = [];
-
-                if (typeof payload.finishReason === "string" && payload.finishReason !== "")
-                    parts.push("finish: " + payload.finishReason);
-
-                if (payload.usageReported === true)
-                {
-                    const counters = [];
-
-                    if (typeof payload.promptTokens === "number")
-                        counters.push(payload.promptTokens.toLocaleString("en-US") + " prompt");
-                    if (typeof payload.completionTokens === "number")
-                        counters.push(payload.completionTokens.toLocaleString("en-US") + " completion");
-                    if (typeof payload.totalTokens === "number")
-                        counters.push(payload.totalTokens.toLocaleString("en-US") + " total");
-
-                    if (counters.length > 0)
-                        parts.push(counters.join(" / ") + " tokens");
-                }
-
-                text = parts.join(" · ");
+                await browserNavigator.clipboard.writeText(text);
+                return true;
             }
-            catch (parseError)
+            catch (clipboardError)
             {
-                text = record.payload;
+                // Fall through to the synchronous fallback below.
             }
         }
 
-        return text;
+        if (typeof document.execCommand !== "function")
+            return false;
+
+        const host = document.body !== undefined && document.body !== null
+            ? document.body
+            : body;
+
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        host.appendChild(textarea);
+
+        if (typeof textarea.select === "function")
+            textarea.select();
+
+        const copied = document.execCommand("copy");
+
+        textarea.remove();
+
+        return copied;
+    }
+
+    // One copy action for one transcript entry: the entry's complete committed
+    // content, its own success or failure stated on that entry. Copying never
+    // changes the pinned selection and never interferes with text selection.
+    async function copyRecordContent(key)
+    {
+        const history = Array.isArray(app.state.history) ? app.state.history : [];
+        let record = null;
+
+        for (const candidate of history)
+            if (FlexToolContentRegistry.recordIdentity(candidate) === key)
+                record = candidate;
+
+        copyFeedback = null;
+
+        if (record === null)
+        {
+            copyFeedback = { key, ok: false, message: "the committed record is no longer part of this session's history" };
+            app.requestRender("conversation");
+            return;
+        }
+
+        const text = committedRecordContent(record);
+
+        if (text === "")
+        {
+            copyFeedback = { key, ok: false, message: "this record carries no committed content" };
+            app.requestRender("conversation");
+            return;
+        }
+
+        try
+        {
+            const copied = await writeClipboard(text);
+
+            copyFeedback = copied
+                ? { key, ok: true, message: "copied" }
+                : { key, ok: false, message: "the clipboard copy failed for this record" };
+        }
+        catch (clipboardError)
+        {
+            copyFeedback = { key, ok: false, message: clipboardError.message };
+        }
+
+        app.requestRender("conversation");
+
+        // A success is confirmed briefly, then retired; a failure remains
+        // stated until the next copy action.
+        if (copyFeedback.ok)
+        {
+            const schedule = typeof window.setTimeout === "function" ? window.setTimeout : null;
+
+            if (schedule !== null)
+                schedule(() =>
+                {
+                    copyFeedback = null;
+                    app.requestRender("conversation");
+                }, 1500);
+        }
     }
 
     // The stable rendered identity of one record comes from the registry, so
@@ -579,6 +834,26 @@ function initConversation(app)
                 app.requestRender("conversation");
             });
 
+            // The per-item copy control sits at the top of the entry: it copies
+            // this entry's complete committed content, never its concise
+            // preview. Its click is stopped before the entry's selection handler,
+            // so copying never changes the pinned selection, and it never
+            // interferes with text selection. It is revealed by hover and
+            // keyboard focus through the stylesheet.
+            const copyButton = document.createElement("button");
+            copyButton.className = "message-copy-button";
+            copyButton.textContent = "⧉";
+            copyButton.title = "Copy the complete committed content of this record";
+            copyButton.dataset.recordKey = key;
+            copyButton.addEventListener("click", (event) =>
+            {
+                if (typeof event.stopPropagation === "function")
+                    event.stopPropagation();
+
+                copyRecordContent(key);
+            });
+            message.appendChild(copyButton);
+
             const head = document.createElement("div");
             head.className = "message-head";
             message.appendChild(head);
@@ -586,6 +861,12 @@ function initConversation(app)
             const content = document.createElement("div");
             content.className = "message-body";
             message.appendChild(content);
+
+            // The copy feedback belongs to this entry alone: a success or a
+            // clear failure stated on the item it was issued from.
+            const feedback = document.createElement("div");
+            feedback.className = "copy-feedback";
+            message.appendChild(feedback);
 
             messageList.appendChild(message);
         }
@@ -609,8 +890,28 @@ function initConversation(app)
             head.textContent = headText;
 
         const content = message.querySelector(".message-body");
+
+        // The model's verbal reasoning and responses are presented bold;
+        // the class is presentation only and never alters the committed record.
+        const wantedBodyClass = verbalBody(record) ? "message-body verbal" : "message-body";
+        if (content.className !== wantedBodyClass)
+            content.className = wantedBodyClass;
+
         if (content.textContent !== text)
             content.textContent = text;
+
+        const feedback = message.querySelector(".copy-feedback");
+
+        if (copyFeedback !== null && copyFeedback.key === key)
+        {
+            feedback.className = copyFeedback.ok ? "copy-feedback copy-confirmation" : "copy-feedback error-text";
+            feedback.textContent = copyFeedback.message;
+        }
+        else
+        {
+            feedback.className = "copy-feedback";
+            feedback.textContent = "";
+        }
 
         return message;
     }
@@ -687,9 +988,31 @@ function initConversation(app)
         const wantedKeys = new Set();
         const presented = [];
 
+        // The invocation identities the committed records state, so a tool
+        // result is identified by the invocation it answers rather than left
+        // with a generic name when that invocation is identifiable.
+        // Presentation only: committed records are read, never altered.
+        const invocationLabels = new Map();
+
         for (const record of app.state.history || [])
         {
-            const text = recordText(record);
+            if (record.kind !== "tool_invocation")
+                continue;
+
+            const payload = parseRecordPayload(record);
+            const label = payload !== null
+                ? (typeof payload.operation === "string" && payload.operation !== ""
+                    ? payload.operation
+                    : (typeof payload.functionName === "string" ? payload.functionName : ""))
+                : (typeof record.content === "string" ? record.content : "");
+
+            if (typeof record.id === "string" && record.id !== "" && label !== "")
+                invocationLabels.set(record.id, label);
+        }
+
+        for (const record of app.state.history || [])
+        {
+            const text = recordText(record, invocationLabels);
 
             // A record that renders no text is not a message. A text-less response
             // states its reported finish and usage when it carries them; an outcome

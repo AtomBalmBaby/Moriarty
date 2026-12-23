@@ -132,7 +132,8 @@ test("the session list reports real activity instead of the constant status", ()
             agentState: "wait: examining the session database",
             agentPaused: false,
             agentStopped: false,
-            updatedAt: "2026-12-20T10:00:00Z"
+            updatedAt: "2026-12-20T10:00:00Z",
+            recordCount: 42
         },
         { id: "s-2", title: "untouched", status: "active", agentEstablished: false, updatedAt: "" }
     ];
@@ -142,15 +143,34 @@ test("the session list reports real activity instead of the constant status", ()
     const items = dom.byId("sessions-body").querySelectorAll(".list-item");
 
     assert.equal(items.length, 2);
-    assert.match(items[0].textContent, /agent established/);
-    assert.match(items[0].textContent, /wait: examining the session database/);
-    assert.match(items[0].textContent, /updated 2026-12-20T10:00:00Z/);
 
-    assert.match(items[1].textContent, /no agent loop established/);
+    // An unselected line shows only the title, the date and the number of
+    // items; the complete information is offered as the hover tooltip.
+    assert.match(items[0].textContent, /working/);
+    assert.match(items[0].textContent, /2026-12-20T10:00:00Z/);
+    assert.match(items[0].textContent, /42 items/);
+
+    assert.match(items[0].title, /agent established/);
+    assert.match(items[0].title, /wait: examining the session database/);
+    assert.match(items[0].title, /updated 2026-12-20T10:00:00Z/);
+
+    assert.match(items[1].title, /no agent loop established/);
 
     // The stored status column is constant, so it is not presented as activity.
     assert.ok(!items[0].textContent.includes("active"), "the constant status is not shown");
     assert.ok(!items[1].textContent.includes("active"), "the constant status is not shown");
+
+    // The selected session presents its complete information as it always has.
+    app.state.selectedSession = "s-1";
+    app.widgets.sessions.refresh();
+
+    const selected = dom.byId("sessions-body").querySelectorAll(".list-item");
+
+    assert.ok(selected[0].classList.contains("selected"), "the selected session is marked");
+    assert.match(selected[0].textContent, /agent established/);
+    assert.match(selected[0].textContent, /wait: examining the session database/);
+    assert.match(selected[0].textContent, /updated 2026-12-20T10:00:00Z/);
+    assert.ok(!selected[0].title, "the selected item states its information directly, not as a tooltip");
 
     // A paused loop is reported as paused. The list is rebuilt on every render,
     // so the items are read again rather than reused.

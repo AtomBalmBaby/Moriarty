@@ -97,6 +97,10 @@ struct SessionInfo
     std::string metadata;
     std::string createdAt;
     std::string updatedAt;
+
+    // The committed record count a retrieval computed for this session (the
+    // session list reports it); it stays zero where no retrieval computed it.
+    std::int64_t recordCount = 0;
 };
 
 struct SessionRecord

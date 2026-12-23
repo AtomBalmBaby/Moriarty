@@ -2126,6 +2126,10 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
                         entry.setMember("agentStopped", protocol::Value::boolean(status.stopped));
                     }
 
+                    // The committed record count this list retrieval computed for
+                    // the session; it is reported, never invented.
+                    entry.setMember("recordCount", protocol::Value::integer(info.recordCount));
+
                     sessions.push(std::move(entry));
                 }
 

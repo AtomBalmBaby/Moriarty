@@ -1,0 +1,405 @@
+//
+// conversation_concise_presentation_test.mjs — focused regression coverage for
+// the WAS conversation widget's concise presentation.
+//
+// Each transcript entry shows a concise one-line description by default, in
+// the copied transcript's structure: kind, sequence, timestamp and a useful
+// short description. Tool calls state the operation and a short argument
+// summary; tool results state the invocation they answer, a short preview and
+// status or size. The model's verbal reasoning and responses are presented
+// complete and bold. Each entry carries a copy control that copies its
+// complete committed content — never the preview — and states its success or
+// failure on that entry. Committed records are never altered: this is
+// presentation only, and the complete original content stays accessible in
+// FlexTool when the entry is selected.
+//
+// Run with: npm run test:web
+//
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+
+import { createDom } from "./dom-shim.mjs";
+
+const widgetDirectory = path.join(fileURLToPath(new URL("..", import.meta.url)), "js", "widgets");
+const scriptDirectory = path.join(fileURLToPath(new URL("..", import.meta.url)), "js");
+const stylesheetPath = path.join(fileURLToPath(new URL("..", import.meta.url)), "css", "style.css");
+
+const widgetFiles = ["flextool-registry.js", "content-subject.js", "content-default.js",
+                     "content-host.js", "loading-overlay.js", "conversation.js", "flextool.js", "current_activity.js"];
+
+function loadInterface(dom)
+{
+    const context = vm.createContext({ document: dom.document, window: dom.window });
+
+    for (const file of ["time-format.js"])
+        vm.runInContext(readFileSync(path.join(scriptDirectory, file), "utf8"), context, { filename: file });
+
+    for (const file of widgetFiles)
+        vm.runInContext(readFileSync(path.join(widgetDirectory, file), "utf8"), context, { filename: file });
+
+    vm.runInContext(
+        "globalThis.loaded = { FlexToolContentRegistry, initConversation, initFlexTool, formatRecordTimestamp };",
+        context);
+
+    return context.loaded;
+}
+
+async function settle()
+{
+    for (let pass = 0; pass < 40; ++pass)
+        await new Promise((resolve) => setImmediate(resolve));
+}
+
+// A harness whose window supplies the async clipboard API, recording every
+// write so a copy is observed exactly as it was issued.
+function createHarness(history = [])
+{
+    const dom = createDom();
+    dom.panel("conversation-body");
+    dom.panel("conversation-controls");
+    dom.panel("flextool-body");
+
+    const clipboardWrites = [];
+
+    dom.window.navigator = {
+        clipboard: {
+            writeText: async (text) =>
+            {
+                clipboardWrites.push(text);
+            }
+        }
+    };
+
+    const loaded = loadInterface(dom);
+    const renders = [];
+
+    const app =
+    {
+        state: { selectedSession: "session-a", history },
+        widgets: {},
+        requestRender(name)
+        {
+            renders.push(name);
+        },
+        invoke: async () =>
+        {
+            throw new Error("this harness holds no engine authority");
+        }
+    };
+
+    app.widgets.conversation = loaded.initConversation(app);
+    app.widgets.flextool = loaded.initFlexTool(app);
+    app.widgets.conversation.mount();
+    app.widgets.flextool.mount();
+
+    return { dom, loaded, app, renders, clipboardWrites };
+}
+
+function messageFor(dom, recordKey)
+{
+    return dom.byId("conversation-body").children[0]
+        .children.find((message) => message.dataset.recordKey === recordKey) ?? null;
+}
+
+// A committed tool call whose command is far longer than the presentation
+// bound: its long command must never be dumped into WAS.
+const longCommand = "npm test -- --grep=" + "x".repeat(300);
+
+const invocation = {
+    id: "rec-1", seq: 1, kind: "tool_invocation", role: "assistant", content: "bash_run",
+    payload: JSON.stringify({
+        index: 0, callId: "call-1", functionName: "bash_run", operation: "bash.run",
+        arguments: { command: longCommand }, argumentsParsed: true, complete: true,
+        problem: "", purpose: "Run the focused regression suite"
+    }),
+    recordedAt: "2026-12-22T03:29:09Z"
+};
+
+// A committed tool result whose output is far longer than the presentation
+// bound, answered by the invocation above.
+const toolOutput = "line one\n" + "output that is far longer than the presentation bound. ".repeat(20);
+
+const result = {
+    id: "rec-1:result", seq: 2, kind: "tool_result", role: "tool", content: toolOutput,
+    parentId: "rec-1", payload: "{\"status\":\"succeeded\"}",
+    recordedAt: "2026-12-22T03:29:10Z"
+};
+
+const reasoning = {
+    id: "rec-3", seq: 3, kind: "thinking", role: "assistant",
+    content: "First I inspect the registry.\nThen I register one widget.\n\n  indented\twith a tab",
+    payload: "{}",
+    recordedAt: "2026-12-22T03:29:11Z"
+};
+
+const response = {
+    id: "rec-4", seq: 4, kind: "assistant_response", role: "assistant",
+    content: "The suite passes.\nEvery line of it, complete.",
+    payload: "{\"finishReason\":\"stop\"}",
+    recordedAt: "2026-12-22T03:29:12Z"
+};
+
+// ---------------------------------------------------------------------------
+
+test("a tool call is concise: the operation, its purpose and a bounded argument summary", () =>
+{
+    const harness = createHarness([invocation]);
+
+    harness.app.widgets.conversation.refresh();
+
+    const message = messageFor(harness.dom, "rec-1");
+
+    assert.ok(message !== null, "the tool call is rendered");
+    assert.ok(message.className.includes("kind-tool_invocation"),
+        "the context-wheel colour class is preserved");
+
+    const head = message.querySelector(".message-head");
+
+    assert.match(head.textContent, /WAS · tool call #1/);
+    assert.ok(head.textContent.includes(harness.loaded.formatRecordTimestamp(invocation)),
+        "the entry states its own timestamp");
+
+    const body = message.querySelector(".message-body");
+
+    // The operation name with its stated purpose, then the argument summary.
+    assert.ok(body.textContent.startsWith("bash_run — Run the focused regression suite\narguments "),
+        "the operation and purpose are stated");
+
+    const summary = body.textContent.split("\n")[1];
+
+    // The argument summary is bounded: the long command is never dumped whole.
+    assert.ok(!body.textContent.includes(longCommand),
+        "the long command is not rendered into the widget");
+    assert.ok(summary.length <= "arguments ".length + 162,
+        "the argument summary is bounded to the summary limit");
+
+    // The rendering stays bounded: nothing large is duplicated into the DOM.
+    assert.ok(body.textContent.length < 400, "the rendered description stays bounded");
+
+    // The committed record is unchanged: presentation only.
+    assert.equal(harness.app.state.history[0], invocation,
+        "the committed invocation record is preserved exactly");
+});
+
+test("a tool result is identified by the invocation it answers, with status, a bounded preview and its size", () =>
+{
+    const harness = createHarness([invocation, result]);
+
+    harness.app.widgets.conversation.refresh();
+
+    const body = messageFor(harness.dom, "rec-1:result").querySelector(".message-body");
+
+    // The result is identified by its invocation, never labelled with a generic
+    // name when the invocation is identifiable from the committed records.
+    assert.ok(body.textContent.startsWith("result of bash.run [succeeded] · "),
+        "the result names the invocation it answers and its reported status");
+
+    // The whole output is never rendered into the widget; only a short preview.
+    assert.ok(!body.textContent.includes(toolOutput),
+        "the whole tool output is not rendered into the widget");
+
+    // The size the preview hides is stated.
+    assert.ok(body.textContent.includes(toolOutput.length + " characters"),
+        "the clipped preview states the size it hides");
+
+    assert.ok(body.textContent.length < toolOutput.length,
+        "the rendered description stays bounded");
+
+    // A result whose invocation is not identifiable stays concisely identifiable
+    // rather than mislabelled.
+        const orphan = { ...result, id: "rec-9", seq: 9, parentId: "", payload: "{}" };
+    const orphanHarness = createHarness([orphan]);
+
+    orphanHarness.app.widgets.conversation.refresh();
+
+    const orphanBody = messageFor(orphanHarness.dom, "rec-9").querySelector(".message-body");
+
+    assert.ok(orphanBody.textContent.startsWith("result · "),
+        "an unidentifiable result presents its preview concisely");
+
+    // The committed records are unchanged.
+    assert.equal(harness.app.state.history[1], result,
+        "the committed result record is preserved exactly");
+});
+
+test("reasoning and response entries present their complete committed content bold", () =>
+{
+    const harness = createHarness([reasoning, response]);
+
+    harness.app.widgets.conversation.refresh();
+
+    const reasoningBody = messageFor(harness.dom, "rec-3").querySelector(".message-body");
+    const responseBody = messageFor(harness.dom, "rec-4").querySelector(".message-body");
+
+    // The verbal content is presented complete: never summarized, truncated or
+    // clipped, with its formatting intact.
+    assert.equal(reasoningBody.textContent, reasoning.content,
+        "the complete reasoning content is presented whole");
+    assert.equal(responseBody.textContent, response.content,
+        "the complete response content is presented whole");
+
+    // The verbal bodies carry the bold class.
+    assert.ok(reasoningBody.classList.contains("verbal"), "the reasoning body is marked bold");
+    assert.ok(responseBody.classList.contains("verbal"), "the response body is marked bold");
+
+    // The stylesheet applies the weight and reveals the copy control on hover
+    // and keyboard focus.
+    const stylesheet = readFileSync(stylesheetPath, "utf8");
+
+    assert.match(stylesheet, /\.message \.message-body\.verbal\s*\{[^}]*font-weight: 600/,
+        "the verbal bodies are styled bold");
+    assert.match(stylesheet, /\.message \.message-copy-button\s*\{[^}]*opacity: 0/,
+        "the copy control is hidden until hover or focus");
+    assert.match(stylesheet, /\.message:hover \.message-copy-button/,
+        "hover reveals the copy control");
+    assert.match(stylesheet, /\.message:focus-within \.message-copy-button/,
+        "keyboard focus reveals the copy control");
+
+    // The committed records are unchanged.
+    assert.equal(harness.app.state.history[0], reasoning);
+    assert.equal(harness.app.state.history[1], response);
+});
+
+test("the per-item copy control copies the complete committed content, never the preview", async () =>
+{
+    const harness = createHarness([invocation, result]);
+
+    harness.app.widgets.conversation.refresh();
+
+    // Another entry is pinned first, so copying is observed not to change it.
+    messageFor(harness.dom, "rec-1").dispatch("click");
+
+    const resultMessage = messageFor(harness.dom, "rec-1:result");
+    const copyButton = resultMessage.querySelector(".message-copy-button");
+
+    assert.ok(copyButton !== null, "every transcript item carries a copy control");
+    assert.equal(copyButton.dataset.recordKey, "rec-1:result",
+        "the copy control belongs to its own entry");
+        assert.equal(resultMessage.children[0], copyButton,
+        "the copy control sits at the top of the entry");
+
+    copyButton.dispatch("click");
+    await settle();
+
+    harness.app.widgets.conversation.refresh();
+
+    // The complete original content is copied, whole — not the concise preview.
+    assert.equal(harness.clipboardWrites.length, 1);
+    assert.equal(harness.clipboardWrites[0], toolOutput + "\n\n{\"status\":\"succeeded\"}",
+        "the complete committed content of the entry is copied");
+    assert.ok(harness.clipboardWrites[0].includes(toolOutput),
+        "the whole tool output is copied, not its preview");
+
+    // The success is stated on that item alone.
+    const feedback = resultMessage.querySelector(".copy-feedback");
+
+    assert.equal(feedback.textContent, "copied");
+    assert.ok(feedback.classList.contains("copy-confirmation"));
+
+    const otherFeedback = messageFor(harness.dom, "rec-1").querySelector(".copy-feedback");
+
+    assert.equal(otherFeedback.textContent, "",
+        "the copy feedback belongs to its own item alone");
+
+    // Copying did not change the selected record: the pinned choice is the one
+    // the operator made by clicking, untouched by the copy.
+    assert.equal(harness.app.widgets.flextool.selectedRecordKey(), "rec-1");
+
+    // The committed records are unchanged by the copy.
+    assert.equal(harness.app.state.history[1], result);
+});
+
+test("a copy failure is clearly stated on that item and leaves the selection alone", async () =>
+{
+    const harness = createHarness([result]);
+
+    // The clipboard API refuses the write; the synchronous fallback is absent.
+    harness.dom.window.navigator = {
+        clipboard: {
+            writeText: async () =>
+            {
+                throw new Error("clipboard unavailable");
+            }
+        }
+    };
+
+    harness.app.widgets.conversation.refresh();
+
+    messageFor(harness.dom, "rec-1:result").dispatch("click");
+    const pinnedBefore = harness.app.widgets.flextool.selectedRecordKey();
+
+    const copyButton = messageFor(harness.dom, "rec-1:result").querySelector(".message-copy-button");
+
+    copyButton.dispatch("click");
+    await settle();
+
+    harness.app.widgets.conversation.refresh();
+
+    const feedback = messageFor(harness.dom, "rec-1:result").querySelector(".copy-feedback");
+
+    assert.match(feedback.textContent, /clipboard copy failed/,
+        "the failure is stated clearly on the item");
+    assert.ok(feedback.classList.contains("error-text"));
+
+    // The selection is untouched by the failed copy.
+    assert.equal(harness.app.widgets.flextool.selectedRecordKey(), pinnedBefore);
+    assert.equal(harness.clipboardWrites.length, 0);
+});
+
+test("copying does not interfere with selecting text", async () =>
+{
+    const harness = createHarness([result]);
+
+    harness.app.widgets.conversation.refresh();
+
+    // The operator is selecting text inside the entry.
+    harness.dom.setSelectionText("selected output text");
+
+    const copyButton = messageFor(harness.dom, "rec-1:result").querySelector(".message-copy-button");
+
+    copyButton.dispatch("click");
+    await settle();
+
+    harness.app.widgets.conversation.refresh();
+
+    // The text selection is left alone and the record is not pinned.
+    assert.equal(harness.dom.window.getSelection().toString(), "selected output text");
+    assert.equal(harness.app.widgets.flextool.selectedRecordKey(), "");
+
+    // The complete content was still copied.
+    assert.equal(harness.clipboardWrites.length, 1);
+    assert.equal(harness.clipboardWrites[0], toolOutput + "\n\n{\"status\":\"succeeded\"}");
+});
+
+test("committed records are unchanged by presentation and copying", async () =>
+{
+    const history = [invocation, result, reasoning, response];
+    const snapshot = JSON.parse(JSON.stringify(history));
+
+    const harness = createHarness(history);
+
+    harness.app.widgets.conversation.refresh();
+
+    // Selecting and copying leave every committed record exactly as committed.
+    messageFor(harness.dom, "rec-1:result").dispatch("click");
+
+    messageFor(harness.dom, "rec-3").querySelector(".message-copy-button").dispatch("click");
+    await settle();
+
+    harness.app.widgets.conversation.refresh();
+
+    assert.deepEqual(harness.app.state.history, snapshot,
+        "presentation and copying never alter the committed records");
+
+    // The complete original content stays accessible in FlexTool for the
+    // selected record.
+    harness.app.widgets.flextool.refresh();
+
+    assert.equal(harness.app.widgets.flextool.presentedKey(), "rec-1:result");
+    assert.ok(harness.clipboardWrites.length >= 1);
+});

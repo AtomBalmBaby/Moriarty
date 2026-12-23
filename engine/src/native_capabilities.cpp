@@ -3711,7 +3711,12 @@ const protocol::CapabilityDeclaration& NativeGitStatusCapability::declaration() 
         declaration.origin = nativeHostingOrigin;
         declaration.operations.push_back(operation("status",
             "Return branch, HEAD, repository and worktree roots, and staged and unstaged changed files.",
-            "git_status", {}, false));
+            "git_status",
+            { parameter("sessionId", "string",
+                "The originating session whose project workspace the status reads. The"
+                "serving tool worker provides it for a model-facing invocation; a browser"
+                "invocation carries the selected session's identity here.", false) },
+            false));
         return declaration;
     }();
     return declared;
@@ -3724,14 +3729,23 @@ protocol::InvocationOutcome NativeGitStatusCapability::invoke(const protocol::In
 {
     ++invocationCount_;
     protocol::InvocationOutcome outcome;
-    if (settings_.workspaceResolver == nullptr || request.sessionId.empty())
+
+    // The originating session identity: the serving tool worker provides it for a
+    // model-facing invocation; a browser invocation carries the selected session's
+    // identity in its arguments. It is never inferred from anything else.
+    std::string sessionId = request.sessionId;
+
+    if (sessionId.empty())
+        sessionId = stringArgument(request.arguments, "sessionId", std::string());
+
+    if (settings_.workspaceResolver == nullptr || sessionId.empty())
     {
         outcome.succeeded = false;
         outcome.error = failure(protocol::ProtocolFailure::InvalidMessage, "git.status requires an originating session with a resolved project workspace", false, false);
         error = protocol::ProtocolError(protocol::ProtocolFailure::InvalidMessage, outcome.error.message, false);
         return outcome;
     }
-    const projects::WorkspaceResolution resolution = settings_.workspaceResolver->resolve(request.sessionId);
+    const projects::WorkspaceResolution resolution = settings_.workspaceResolver->resolve(sessionId);
     if (!resolution.resolved)
     {
         outcome.succeeded = false;
@@ -3801,6 +3815,8 @@ protocol::InvocationOutcome NativeGitStatusCapability::invoke(const protocol::In
         {
             protocol::Value stagedItem = protocol::Value::object();
             stagedItem.setMember("path", protocol::Value::text(path));
+            stagedItem.setMember("filename", protocol::Value::text(filename));
+            stagedItem.setMember("directory", protocol::Value::text(directory));
             stagedItem.setMember("status", protocol::Value::text(gitStatusIndicator(x, ' ')));
             staged.push(std::move(stagedItem));
         }
@@ -3808,6 +3824,8 @@ protocol::InvocationOutcome NativeGitStatusCapability::invoke(const protocol::In
         {
             protocol::Value unstagedItem = protocol::Value::object();
             unstagedItem.setMember("path", protocol::Value::text(path));
+            unstagedItem.setMember("filename", protocol::Value::text(filename));
+            unstagedItem.setMember("directory", protocol::Value::text(directory));
             unstagedItem.setMember("status", protocol::Value::text(gitStatusIndicator(' ', y)));
             unstaged.push(std::move(unstagedItem));
         }

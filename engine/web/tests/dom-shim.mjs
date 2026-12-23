@@ -69,6 +69,17 @@ export class Element
         return child;
     }
 
+    // The last child element, so a widget can present into its own trailing
+    // output node without walking the child list.
+    get lastElementChild()
+    {
+        for (let index = this.children.length - 1; index >= 0; index--)
+            if (this.children[index] instanceof Element)
+                return this.children[index];
+
+        return null;
+    }
+
     replaceChildren()
     {
         for (const child of this.children)
@@ -119,7 +130,8 @@ export class Element
     // The class surface the widgets use.
     get classList()
     {
-        const names = () => this.className.split(/\s+/).filter((name) => name !== "");
+        const element = this;
+        const names = () => element.className.split(/\s+/).filter((name) => name !== "");
 
         // A named surface: a `return` followed by a brace on the next line would
         // read as an empty return.
@@ -130,12 +142,12 @@ export class Element
             add(name)
             {
                 if (!names().includes(name))
-                    this.className = [...names(), name].join(" ");
+                    element.className = [...names(), name].join(" ");
             },
 
             remove(name)
             {
-                this.className = names().filter((entry) => entry !== name).join(" ");
+                element.className = names().filter((entry) => entry !== name).join(" ");
             },
 
             toggle(name, force)
@@ -143,10 +155,10 @@ export class Element
                 const present = names().includes(name);
 
                 if (force === true && !present)
-                    this.className = [...names(), name].join(" ");
+                    element.className = [...names(), name].join(" ");
 
                 if (force === false && present)
-                    this.className = names().filter((entry) => entry !== name).join(" ");
+                    element.className = names().filter((entry) => entry !== name).join(" ");
             }
         };
 

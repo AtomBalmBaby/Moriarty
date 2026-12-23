@@ -376,7 +376,7 @@ test("the transcript copy retrieves the complete committed conversation through 
     // Bounded retrieval: the transcript was paged through successive windows,
     // never retrieved as one unbounded window and never rendered into the widget.
     const historyCalls = harness.calls.filter((call) => call.operation === "session.history");
-    assert.ok(historyCalls.length >= 3, "large histories are retrieved through successive bounded windows");
+        assert.ok(historyCalls.length >= 2, "large histories are retrieved through successive bounded windows");
     assert.ok(historyCalls.every((call) => call.args.sessionId === "session-a"),
         "the transcript never targets another session");
 });
@@ -408,6 +408,8 @@ test("clipboard and retrieval failures are reported explicitly", async () =>
     assert.equal(errors.length, 1, "the clipboard failure is reported explicitly");
     assert.ok(errors[0].textContent.includes("clipboard copy failed"),
         "the reported failure names the clipboard");
+    assert.ok(errors[0].textContent.includes("the clipboard was denied by the browser"),
+        "the reported failure carries the reason the clipboard actually gave, not a generic message");
     assert.equal(failed.querySelectorAll(".copy-confirmation").length, 0,
         "no confirmation is shown for a failed copy");
 
@@ -477,6 +479,9 @@ test("the action menu belongs to the clicked item and closes on toggle", async (
     clickClipboard(body, "session-a");
     await settle();
 
+    // The clipboard control sits at the top of the session item.
+    assert.equal(findItem(body, "session-a").children[0].className, "clipboard-button",
+        "the clipboard control is the item's first child");
     assert.equal(findItem(body, "session-a").querySelectorAll(".clipboard-menu").length, 1,
         "the menu opens on the clicked item");
     assert.equal(findItem(body, "session-b").querySelectorAll(".clipboard-menu").length, 0,
@@ -495,4 +500,36 @@ test("the action menu belongs to the clicked item and closes on toggle", async (
         "the menu follows the clicked item");
     assert.equal(findItem(body, "session-a").querySelectorAll(".clipboard-menu").length, 0,
         "the previous item's menu closes");
+});
+
+test("a clipboard failure without the asynchronous API reports the fallback's refusal", async () =>
+{
+    // The asynchronous clipboard API is unavailable and the synchronous fallback
+    // refuses: the failure names what actually happened rather than a generic
+    // message that hides the cause.
+    const harness = createHarness({
+        sessions: [{ id: "session-a", title: "Session A", updatedAt: "" }],
+        historyResponder: historyResponder(baseRecords),
+        navigator: "missing",
+        execCommandResult: false
+    });
+
+    await harness.widget.load();
+    await settle();
+
+    const body = harness.dom.byId("sessions-body");
+
+    clickClipboard(body, "session-a");
+    await settle();
+    clickAction(body, "session-a", "Copy transcript");
+    await settle();
+
+    const failed = findItem(body, "session-a");
+    const errors = failed.querySelectorAll(".error-text");
+
+    assert.equal(errors.length, 1, "the clipboard failure is reported");
+    assert.ok(errors[0].textContent.includes("clipboard copy failed"),
+        "the failure is reported");
+    assert.ok(errors[0].textContent.includes("the clipboard copy was refused"),
+        "the reported failure carries the fallback's refusal as its reason");
 });

@@ -391,8 +391,10 @@ Submitted<SessionListOutcome> SessionStore::listSessions(const std::string& owne
             sqlite::Statement statement;
 
             if (!connection.prepare(
-                    "SELECT id, project_scope, title, status, mission, metadata,"
-                    "created_at, updated_at FROM sessions ORDER BY created_at ASC",
+                    "SELECT s.id, s.project_scope, s.title, s.status, s.mission, s.metadata,"
+                    "s.created_at, s.updated_at,"
+                    "(SELECT COUNT(*) FROM session_records r WHERE r.session_id = s.id)"
+                                        " FROM sessions s ORDER BY s.created_at ASC",
                     statement, error))
             {
                 failOperation(result, error.describe());
@@ -412,6 +414,8 @@ Submitted<SessionListOutcome> SessionStore::listSessions(const std::string& owne
                 info.metadata = statement.columnText(5);
                 info.createdAt = statement.columnText(6);
                 info.updatedAt = statement.columnText(7);
+                // The committed record count this retrieval computed for the session.
+                info.recordCount = statement.columnInteger(8);
 
                 outcome->sessions.push_back(std::move(info));
             }

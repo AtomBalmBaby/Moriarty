@@ -5,8 +5,8 @@
 // The checks drive the real widget scripts through the DOM shim: specialized
 // resolution for reasoning subjects from both provenances, the complete
 // committed reasoning presentation with formatting intact, incremental live
-// updates without recreating the hosted instance, automatic scrolling with
-// manual-scroll disengagement, the compacted WAS entry, selection of a
+// automatic scrolling with manual-scroll disengagement, complete bold WAS entries, selection of
+// reasoning records, preservation of committed content, widget lifecycle and disposal,
 // compacted record, preservation of the committed content, widget lifecycle
 // and disposal, and the unchanged presentation of unrelated record kinds.
 //
@@ -357,12 +357,12 @@ test("a committed reasoning record presents statically without automatic scrolli
     assert.equal(reasoning.textContent, reasoningRecord.content);
 });
 
-test("a WAS reasoning entry is compacted to one line while its head states identity and timestamp", () =>
+test("a WAS reasoning entry presents its complete content bold while its head states identity and timestamp", () =>
 {
     const longReasoning = "The mission requires inspecting the existing registry. " +
         "I register one widget through that registry. " +
         "It presents committed and evolving reasoning alike. " +
-        "The compacted entry keeps a concise excerpt only.";
+        "The complete reasoning is presented whole.";
     const history = [{ ...reasoningRecord, content: longReasoning }];
 
     const { dom, loaded, app } = createHarness(history);
@@ -382,21 +382,21 @@ test("a WAS reasoning entry is compacted to one line while its head states ident
 
     const body = message.querySelector(".message-body");
 
-    // A single meaningful line: no line break, and a concise excerpt.
-    assert.ok(!body.textContent.includes("\n"), "the entry body is one line");
-    assert.ok(body.textContent.length <= 162, "the excerpt is concise");
-    assert.match(body.textContent, /The mission requires inspecting the existing registry/);
+    // The complete committed content is presented: nothing is summarized,
+    // truncated or clipped.
+    assert.equal(body.textContent, longReasoning,
+        "the complete reasoning content is presented whole");
 
-    // The excerpt marks its own truncation and nothing is presented beyond it.
-    assert.ok(body.textContent.endsWith(" …"), "the excerpt states its truncation");
-    assert.ok(!body.textContent.includes("and yet more"));
+    // The verbal body carries the bold class; the stylesheet applies the weight.
+    assert.ok(body.classList.contains("verbal"), "the verbal body is marked bold");
 
-    // The committed record itself is unchanged: compaction is presentation only.
+    // The committed record itself is unchanged: the presentation is the only
+    // change; the committed content stays exactly as committed.
     assert.equal(app.state.history[0].content, longReasoning,
         "the committed content is preserved exactly");
 });
 
-test("a short reasoning entry is compacted without an excerpt marker", () =>
+test("a short reasoning entry is presented whole without compaction", () =>
 {
     const history = [{ ...reasoningRecord, content: "A short\nsingle\nreasoning step." }];
 
@@ -406,26 +406,28 @@ test("a short reasoning entry is compacted without an excerpt marker", () =>
 
     const body = messageFor(dom, "rec-7").querySelector(".message-body");
 
-    assert.equal(body.textContent, "A short single reasoning step.");
-    assert.ok(!body.textContent.includes("…"));
+    // The committed text is presented as it was committed: line breaks are
+    // preserved and nothing is clipped.
+    assert.equal(body.textContent, "A short\nsingle\nreasoning step.");
+    assert.ok(body.classList.contains("verbal"), "the verbal body is marked bold");
     assert.equal(app.state.history[0].content, "A short\nsingle\nreasoning step.",
         "the committed content is preserved exactly");
 });
 
-test("selecting a compacted reasoning record displays its complete content in FlexTool", () =>
+test("selecting a reasoning record displays its complete content in FlexTool", () =>
 {
-    const longReasoning = "First paragraph of reasoning.\n\nSecond paragraph, longer than the excerpt.\nThird paragraph.";
+    const longReasoning = "First paragraph of reasoning.\n\nSecond paragraph, longer than the entry description.\nThird paragraph.";
     const history = [{ ...reasoningRecord, content: longReasoning }];
 
     const { dom, app } = createHarness(history);
 
     app.widgets.conversation.refresh();
 
-    // The compacted entry presents one line; clicking it pins the record.
     const message = messageFor(dom, "rec-7");
 
-    assert.ok(!message.querySelector(".message-body").textContent.includes("\n"));
+    assert.ok(message !== null);
 
+    // Clicking pins the record; the selection behaviour is preserved.
     message.dispatch("click");
     app.widgets.conversation.refresh();
     app.widgets.flextool.refresh();
