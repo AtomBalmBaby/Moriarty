@@ -3161,6 +3161,380 @@ void checkReasoningBudgetPersistence()
     cleanup(root);
 }
 
+// ---------------------------------------------------------------------------
+// Mission 13.3 regression: originating-session defaulting for session-scoped
+// model operations.
+// ---------------------------------------------------------------------------
+
+// The originating session is the default target: a model-originated invocation
+// carries the session identity through the serving request authoritatively, so
+// TODO creation, updates and retrieval default to that session and the rename
+// acts on it. An explicit identity continues to support intentional
+// cross-session operations, and creation establishes a separate, independent
+// session. TODO changes are published through the existing committed-change
+// boundary.
+void checkOriginSessionDefaulting()
+{
+    std::cout << "session-origin-defaulting\n";
+
+    const std::string root = scratchRoot("origin-defaulting");
+
+    ChangeDispatcher dispatcher(ChangeDispatcher::defaultPublicationCapacity,
+                                ChangeDispatcher::defaultSubscriptionCapacity);
+
+    SessionFixture fixture;
+
+    require(makeFixture(root, &dispatcher, fixture), "the session fixture was established");
+
+    SessionStore& store = *fixture.store;
+
+    auto originCreated = store.createSession("origin-session", "default", "Origin", "", "{}",
+                                             "test-origin-1");
+
+    require(runStoreOperation(store, originCreated), "the originating session was created");
+
+    auto otherCreated = store.createSession("other-session", "default", "Other", "", "{}",
+                                            "test-origin-2");
+
+    require(runStoreOperation(store, otherCreated), "the explicit target session was created");
+
+    // A consumer of the TODO change indications: TODO mutations are published
+    // through the existing committed-change boundary.
+    SubscriptionInterest interest;
+    interest.scopeName = engineScopeName;
+    interest.categories = { "session_todos" };
+
+    std::string subscriptionMessage;
+
+    const SubscriptionId todoWatch = dispatcher.subscribe("todo-watch", interest, 16,
+                                                           subscriptionMessage);
+
+    require(todoWatch != subscriptionIdNone,
+            "the TODO-change consumer registered through the existing infrastructure");
+
+    StateMachineList machines;
+    ThreadedRegistry registry;
+    TestBoundaryProbe probe;
+    SessionReadinessStore storeReadiness;
+    NowTracker nowTracker;
+
+    storeReadiness.publishReady(engineScopeName, fixture.store);
+
+    auto managerInstance = std::make_shared<ContextManager>(machines, &dispatcher, engineScopeName,
+                                                            storeReadiness, &nowTracker, &probe,
+                                                            ContextSelectionPolicy());
+
+    machines.admit(managerInstance);
+
+    protocol::CapabilityRegistry capabilityRegistry;
+
+    capabilities::NativeSessionCapability capability(machines, storeReadiness, engineScopeName,
+                                                    &nowTracker, managerInstance.get(),
+                                                    &capabilityRegistry, &registry);
+
+    protocol::ProtocolError registrationError;
+
+    require(capabilityRegistry.registerLocal("native-engine", capability.declaration(), &capability,
+                                            registrationError),
+            "the session capability registers through the universal contract");
+
+    TestEmitter emitter;
+
+    // The model-originated TODO creation: no sessionId argument. The serving
+    // request carries the originating session identity authoritatively, so the
+    // TODO belongs to that session.
+    {
+        protocol::InvocationRequest request;
+
+        request.operation = "session.todo.add";
+        request.sessionId = "origin-session";
+
+        protocol::Value arguments = protocol::Value::object();
+
+        arguments.setMember("todoId", protocol::Value::text("todo-1"));
+        arguments.setMember("title", protocol::Value::text("Track the work"));
+
+        request.arguments = std::move(arguments);
+        request.correlationId = "origin-add-1";
+        request.emitter = &emitter;
+
+        protocol::InvocationOutcome outcome = capability.invoke(request, registrationError);
+
+        require(outcome.deferred, "the model-originated TODO creation is deferred");
+
+        require(driveUntil(machines, [&emitter] { return emitter.hasSettlement("origin-add-1"); }),
+                "the TODO creation settled from its own execution");
+
+        const protocol::InvocationOutcome* settled = emitter.settlement("origin-add-1");
+
+        require(settled != nullptr && settled->succeeded,
+                "the model-originated TODO creation succeeded");
+    }
+
+    // The authoritative store: the TODO belongs to the originating session and
+    // to no other session.
+    {
+        auto originTodos = store.listTodos("origin-session", "test-origin-3");
+
+        require(runStoreOperation(store, originTodos), "the originating session's TODOs were read");
+        require(originTodos.outcome != nullptr && originTodos.outcome->todos.size() == 1,
+                "the model-originated TODO belongs to the originating session");
+
+        auto otherTodos = store.listTodos("other-session", "test-origin-4");
+
+        require(runStoreOperation(store, otherTodos), "the other session's TODOs were read");
+        require(otherTodos.outcome != nullptr && otherTodos.outcome->todos.empty(),
+                "no TODO was associated with the other session");
+    }
+
+    // The model-originated TODO update: no sessionId argument; the update acts
+    // on the originating session's TODO.
+    {
+        protocol::InvocationRequest request;
+
+        request.operation = "session.todo.update";
+        request.sessionId = "origin-session";
+
+        protocol::Value arguments = protocol::Value::object();
+
+        arguments.setMember("todoId", protocol::Value::text("todo-1"));
+        arguments.setMember("status", protocol::Value::text("completed"));
+
+        request.arguments = std::move(arguments);
+        request.correlationId = "origin-update-1";
+        request.emitter = &emitter;
+
+        capability.invoke(request, registrationError);
+
+        require(driveUntil(machines, [&emitter] { return emitter.hasSettlement("origin-update-1"); }),
+                "the model-originated TODO update settled");
+
+        const protocol::InvocationOutcome* settled = emitter.settlement("origin-update-1");
+
+        require(settled != nullptr && settled->succeeded,
+                "the model-originated TODO update succeeded");
+
+        auto originTodos = store.listTodos("origin-session", "test-origin-5");
+
+        require(runStoreOperation(store, originTodos), "the originating session's TODOs were re-read");
+        require(originTodos.outcome != nullptr && !originTodos.outcome->todos.empty() &&
+                    originTodos.outcome->todos.front().status == "completed",
+                "the originating session's TODO reached completed in the authoritative records");
+    }
+
+    // The model-originated TODO retrieval defaults to the originating session.
+    {
+        protocol::InvocationRequest request;
+
+        request.operation = "session.todo.list";
+        request.sessionId = "origin-session";
+        request.correlationId = "origin-list-1";
+        request.emitter = &emitter;
+
+        capability.invoke(request, registrationError);
+
+        require(driveUntil(machines, [&emitter] { return emitter.hasSettlement("origin-list-1"); }),
+                "the model-originated TODO retrieval settled");
+
+        const protocol::InvocationOutcome* settled = emitter.settlement("origin-list-1");
+
+        std::int64_t count = -1;
+
+        require(settled != nullptr && settled->succeeded &&
+                    settled->result.member("count") != nullptr &&
+                    settled->result.member("count")->asInteger(count) && count == 1,
+                "the model-originated TODO retrieval reports the originating session's TODOs");
+    }
+
+    // The rename of the current session: no sessionId argument; the rename acts
+    // on the originating session and never creates another session.
+    {
+        protocol::InvocationRequest request;
+
+        request.operation = "session.rename";
+        request.sessionId = "origin-session";
+
+        protocol::Value arguments = protocol::Value::object();
+
+        arguments.setMember("title", protocol::Value::text("Renamed originating session"));
+
+        request.arguments = std::move(arguments);
+        request.correlationId = "origin-rename-1";
+        request.emitter = &emitter;
+
+        capability.invoke(request, registrationError);
+
+        require(driveUntil(machines, [&emitter] { return emitter.hasSettlement("origin-rename-1"); }),
+                "the rename settled from its own execution");
+
+        const protocol::InvocationOutcome* settled = emitter.settlement("origin-rename-1");
+
+        require(settled != nullptr && settled->succeeded,
+                "the rename of the current session succeeded");
+
+        auto origin = store.getSession("origin-session", "test-origin-6");
+
+        require(runStoreOperation(store, origin), "the originating session was read back");
+        require(origin.outcome != nullptr && origin.outcome->found &&
+                    origin.outcome->session.title == "Renamed originating session",
+                "the rename changed the title of the existing originating session");
+
+        auto other = store.getSession("other-session", "test-origin-7");
+
+        require(runStoreOperation(store, other), "the other session was read back");
+        require(other.outcome != nullptr && other.outcome->session.title == "Other",
+                "the rename never touched another session");
+    }
+
+    // An explicit identity continues to support an intentional cross-session
+    // operation: the TODO lands in the explicitly named session, not the
+    // originating one.
+    {
+        protocol::InvocationRequest request;
+
+        request.operation = "session.todo.add";
+        request.sessionId = "origin-session";
+
+        protocol::Value arguments = protocol::Value::object();
+
+        arguments.setMember("sessionId", protocol::Value::text("other-session"));
+        arguments.setMember("todoId", protocol::Value::text("todo-cross"));
+        arguments.setMember("title", protocol::Value::text("Cross-session task"));
+
+        request.arguments = std::move(arguments);
+        request.correlationId = "origin-cross-1";
+        request.emitter = &emitter;
+
+        capability.invoke(request, registrationError);
+
+        require(driveUntil(machines, [&emitter] { return emitter.hasSettlement("origin-cross-1"); }),
+                "the explicit cross-session TODO creation settled");
+
+        const protocol::InvocationOutcome* settled = emitter.settlement("origin-cross-1");
+
+        require(settled != nullptr && settled->succeeded,
+                "the explicit cross-session TODO creation succeeded");
+
+        auto otherTodos = store.listTodos("other-session", "test-origin-8");
+
+        require(runStoreOperation(store, otherTodos), "the explicitly named session's TODOs were read");
+        require(otherTodos.outcome != nullptr && otherTodos.outcome->todos.size() == 1 &&
+                    otherTodos.outcome->todos.front().id == "todo-cross",
+                "the explicit identity targeted the other session intentionally");
+
+        auto originTodos = store.listTodos("origin-session", "test-origin-9");
+
+        require(runStoreOperation(store, originTodos), "the originating session's TODOs were re-read");
+        require(originTodos.outcome != nullptr && originTodos.outcome->todos.size() == 1,
+                "the cross-session TODO never leaked into the originating session");
+    }
+
+    // Creation establishes a separate, independent session: it never defaults to
+    // the originating session.
+    {
+        protocol::InvocationRequest request;
+
+        request.operation = "session.create";
+        request.sessionId = "origin-session";
+
+        protocol::Value arguments = protocol::Value::object();
+
+        arguments.setMember("title", protocol::Value::text("Separate independent session"));
+
+        request.arguments = std::move(arguments);
+        request.correlationId = "origin-create-1";
+        request.emitter = &emitter;
+
+        capability.invoke(request, registrationError);
+
+        require(driveUntil(machines, [&emitter] { return emitter.hasSettlement("origin-create-1"); }),
+                "the separate session creation settled");
+
+        const protocol::InvocationOutcome* settled = emitter.settlement("origin-create-1");
+
+        require(settled != nullptr && settled->succeeded,
+                "the separate session creation succeeded");
+
+        if (settled != nullptr && settled->succeeded && settled->result.isObject())
+        {
+            std::string identity;
+            bool alreadyExisted = true;
+
+            require(settled->result.member("id") != nullptr &&
+                        settled->result.member("id")->asString(identity) &&
+                        identity != "origin-session" && identity != "other-session",
+                    "creation established a separate identity, never the originating session");
+
+            require(settled->result.member("alreadyExisted") != nullptr &&
+                        settled->result.member("alreadyExisted")->asBoolean(alreadyExisted) &&
+                        !alreadyExisted,
+                    "the separate session was newly established, not an existing one");
+        }
+    }
+
+    // An agent operation without an identity argument targets the originating
+    // session: the observational status reports that session's state truthfully.
+    {
+        protocol::InvocationRequest request;
+
+        request.operation = "session.agent.status";
+        request.sessionId = "origin-session";
+
+        protocol::InvocationOutcome outcome = capability.invoke(request, registrationError);
+
+        require(outcome.succeeded && outcome.result.isObject() &&
+                    outcome.result.member("sessionId") != nullptr &&
+                    outcome.result.member("sessionId")->isString(),
+                "the agent status observation defaulted to the originating session");
+
+        std::string reported;
+
+        if (outcome.result.member("sessionId") != nullptr)
+            outcome.result.member("sessionId")->asString(reported);
+
+        require(reported == "origin-session",
+                "the agent status observation reports the originating session identity");
+    }
+
+    // TODO changes were published through the existing committed-change
+    // boundary: the interested consumer observes the inserted and updated
+    // indications. Publication precedes the completion record, so the settled
+    // invocations above have already published.
+    {
+        dispatcher.drainBounded();
+
+        std::vector<ChangeNotification> indications;
+
+        const bool observed = dispatcher.takeNotifications(todoWatch, indications, 16);
+
+        require(observed && !indications.empty(),
+                "the TODO changes were published to the interested consumer");
+
+        bool sawInsert = false;
+        bool sawUpdate = false;
+
+        for (const ChangeNotification& indication : indications)
+        {
+            if (indication.category == "session_todos" &&
+                indication.nature == ChangeNature::Inserted)
+                sawInsert = true;
+
+            if (indication.category == "session_todos" &&
+                indication.nature == ChangeNature::Updated)
+                sawUpdate = true;
+        }
+
+        require(sawInsert, "the TODO creation was published as an inserted change");
+        require(sawUpdate, "the TODO update was published as an updated change");
+    }
+
+    registry.requestShutdown();
+    registry.joinAndRetire();
+
+    fixture.scope->shutdown();
+    cleanup(root);
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2)
@@ -3200,6 +3574,7 @@ int main(int argc, char** argv)
     else if (check == "session-historical-chronology") checkHistoricalChronology();
     else if (check == "session-purpose-persistence") checkPurposePersistence();
     else if (check == "session-reasoning-budget-persistence") checkReasoningBudgetPersistence();
+    else if (check == "session-origin-defaulting") checkOriginSessionDefaulting();
     else
     {
         std::cout << "unknown check: " << check << '\n';

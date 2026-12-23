@@ -17,6 +17,7 @@
 //
 
 const AUTOSCROLL_STORAGE_KEY = "moriarty-autoscroll";
+const SYSTEM_EVENTS_STORAGE_KEY = "moriarty-show-system-events";
 
 const KIND_LABELS =
 {
@@ -39,14 +40,19 @@ function initConversation(app)
     let hintElement = null;
     let errorElement = null;
     let controlsElement = null;
-    let manualScrollLocked = false;
     let loadError = "";
     let incrementalError = "";
+    // The operator's presentation choice state: successful inference settlement
+    // events and metadata-only assistant responses are displayed only when the
+    // operator enables the choice; it is disabled by default.
     const rendered = new Map();
     // The session whose committed history is currently rendered.
     let renderedSession = "";
     // The loading overlay, confined to this widget's own panel.
     let overlay = null;
+    // The operator's manual-scroll lock: engaged when the operator scrolls away
+    // from the bottom, so automatic scrolling resumes only when they return.
+    let manualScrollLocked = false;
 
     // One history window is a transport page over the existing retrieval contract,
     // never a limit on history. The committed history is retrieved window by window
@@ -379,6 +385,11 @@ function initConversation(app)
                 return;
 
             incrementalError = invocationError.message;
+            // The failure is presented explicitly. Records committed after the
+            // cursor are not left unretrieved: the next committed-change or
+            // activity indication retrieves them, and the reconnection
+            // reconciliation does the same. No immediate retry is issued, so a
+            // persistent failure is reported rather than looped.
             app.requestRender("conversation");
         }
 
@@ -394,6 +405,48 @@ function initConversation(app)
     function autoscrollEnabled()
     {
         return window.localStorage.getItem(AUTOSCROLL_STORAGE_KEY) !== "off" && !manualScrollLocked;
+    }
+
+    // The operator's presentation choice: whether successful inference settlement
+    // events and metadata-only assistant responses are displayed. Disabled by
+    // default; failures, warnings, actual assistant responses and reasoning are
+    // always displayed regardless of this choice.
+    function systemEventsEnabled()
+    {
+        return window.localStorage.getItem(SYSTEM_EVENTS_STORAGE_KEY) === "on";
+    }
+
+    // Whether one committed record is hidden by the system-events choice:
+    // a successful inference settlement event, or an assistant response whose
+    // committed content carries nothing beyond its inference metadata. A failed
+    // settlement, a warning, an actual response and reasoning are never hidden.
+    function isHiddenSystemRecord(record)
+    {
+        if (record.kind === "error")
+            return false;
+
+        if (record.kind === "event")
+        {
+            const payload = parseRecordPayload(record);
+
+            // A settlement that failed is a failure and is always displayed;
+            // a successful settlement is the system event this choice hides.
+            return payload !== null && payload.succeeded === true;
+        }
+
+        if (record.kind === "assistant_response")
+        {
+            // An actual response carries committed text and is always displayed;
+            // a response whose content is empty presents only its reported
+            // finish and usage, which are inference metadata this choice hides.
+            const content = record.content !== undefined && record.content !== null
+                ? String(record.content).trim()
+                : "";
+
+            return content === "";
+        }
+
+        return false;
     }
 
     // The concise presentation boundary shared with the copied transcript:
@@ -949,6 +1002,25 @@ function initConversation(app)
         autoscroll.appendChild(checkbox);
         autoscroll.appendChild(document.createTextNode("automatic scrolling"));
         controlsElement.appendChild(autoscroll);
+
+        // The operator's presentation choice beside automatic scrolling: whether
+        // successful inference settlement events and metadata-only assistant
+        // responses are displayed. Disabled by default; committed records are
+        // never altered by this choice.
+        const systemEvents = document.createElement("label");
+        systemEvents.className = "row";
+        systemEvents.style.margin = "4px 0 0";
+        const systemCheckbox = document.createElement("input");
+        systemCheckbox.type = "checkbox";
+        systemCheckbox.checked = systemEventsEnabled();
+        systemCheckbox.addEventListener("change", () =>
+        {
+            window.localStorage.setItem(SYSTEM_EVENTS_STORAGE_KEY, systemCheckbox.checked ? "on" : "off");
+            app.requestRender("conversation");
+        });
+        systemEvents.appendChild(systemCheckbox);
+        systemEvents.appendChild(document.createTextNode("show system events"));
+        controlsElement.appendChild(systemEvents);
         controls.appendChild(controlsElement);
 
         body.addEventListener("scroll", () =>
@@ -1020,6 +1092,13 @@ function initConversation(app)
             if (text === "")
                 continue;
 
+            // The system-events choice: a successful settlement event and an
+            // assistant response whose committed content carries only inference
+            // metadata are hidden when the choice is disabled. Failures, warnings,
+            // actual assistant responses and reasoning are always displayed.
+            if (!systemEventsEnabled() && isHiddenSystemRecord(record))
+                continue;
+
             presented.push(reconcileRecord(record, text));
             wantedKeys.add(recordKey(record));
         }
@@ -1057,11 +1136,12 @@ function initConversation(app)
         if (autoscrollEnabled() && (!selection || selection.toString() === "") && !manualScrollLocked)
             body.scrollTop = body.scrollHeight;
     }
-
     // The history presentation state the orchestrator reconciles against on
     // reconnection: when the selected session's history has settled completely,
     // reconnection retrieves records missed since the durable cursor instead of
-    // retrieving the whole history again.
+    // retrieving the whole history again. Live and reconstructed presentation
+    // are reconciled against the same authoritative records and the same
+    // originating chronology, so both hold the same records in the same order.
     function historyState()
     {
         return { session: loadedSession, complete: loadedComplete, cursorSeq };

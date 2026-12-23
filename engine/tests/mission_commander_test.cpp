@@ -546,6 +546,39 @@ ResponseScript todoUpdateScript(const std::string& callId, const std::string& to
     return script;
 }
 
+// A scripted response renaming the session the model executes in. No session
+// identity is supplied: the originating session is the default target.
+ResponseScript sessionRenameScript(const std::string& callId, const std::string& title)
+{
+    Value arguments = Value::object();
+    arguments.setMember("title", Value::text(title));
+
+    Value function = Value::object();
+    function.setMember("name", Value::text("session_rename"));
+    function.setMember("arguments", Value::text(arguments.serialize()));
+
+    Value call = Value::object();
+    call.setMember("index", Value::integer(0));
+    call.setMember("id", Value::text(callId));
+    call.setMember("function", std::move(function));
+
+    Value delta = Value::object();
+    delta.setMember("tool_calls", Value::array(std::vector<Value>{ std::move(call) }));
+
+    Value choice = Value::object();
+    choice.setMember("delta", std::move(delta));
+
+    Value root = Value::object();
+    root.setMember("choices", Value::array(std::vector<Value>{ std::move(choice) }));
+
+    ResponseScript script;
+    script.chunks.push_back(sseRecord(root.serialize()));
+    script.chunks.push_back(sseRecord("{\"choices\":[{\"finish_reason\":\"tool_calls\"}]}"));
+    script.chunks.push_back(sseRecord("[DONE]"));
+
+    return script;
+}
+
 // ---------------------------------------------------------------------------
 // The assembled fixture: real subsystems over one isolated storage root. The
 // Mission Commander, the AgentLoop and the ProviderConnection are admitted
@@ -1032,6 +1065,52 @@ struct CommanderFixture
             return {};
 
         return submitted.outcome->todos;
+    }
+
+    std::string titleOf(const std::string& sessionId)
+    {
+        const std::string owner = "test-title-" + std::to_string(++observationCounter_);
+        auto submitted = store->getSession(sessionId, owner);
+
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(10000);
+        CompletedOperation record;
+
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            if (scope->takeCompletedFor(owner, record) && record.id == submitted.handle)
+                break;
+
+            std::this_thread::yield();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
+        if (record.status != OperationStatus::Succeeded || submitted.outcome == nullptr)
+            return std::string();
+
+        return submitted.outcome->session.title;
+    }
+
+    std::size_t sessionCount()
+    {
+        const std::string owner = "test-count-sessions-" + std::to_string(++observationCounter_);
+        auto submitted = store->listSessions(owner);
+
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(10000);
+        CompletedOperation record;
+
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            if (scope->takeCompletedFor(owner, record) && record.id == submitted.handle)
+                break;
+
+            std::this_thread::yield();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
+        if (record.status != OperationStatus::Succeeded || submitted.outcome == nullptr)
+            return 0;
+
+        return submitted.outcome->sessions.size();
     }
 
     bool drive(const std::function<bool()>& condition, int timeoutMs)
@@ -2148,6 +2227,127 @@ void checkDispositionValidation()
     cleanup(root);
 }
 
+// Mission 13.3 regression: a model-facing agent-loop exercise. The model renames
+// its current session, creates and completes a TODO and states its mission
+// disposition — all through the existing capabilities, all without supplying a
+// session identifier and without creating another session. Every session-scoped
+// operation defaults to the originating session through the serving tool
+// worker's authoritative request identity; the Mission Commander of that session
+// observes the TODO transitions.
+void checkOriginSessionCycle()
+{
+    std::cout << "commander-origin-session-cycle\n";
+
+    const std::string root = scratchRoot("origin-session-cycle");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    // The model's scripted cycle: rename the current session, create a TODO,
+    // complete it, state the mission disposition, then a terminal response.
+    // None of the operations carries a session identifier.
+    server.pushScript(sessionRenameScript("call-rename-1", "Mission 13.3 origin session"));
+    server.pushScript(todoAddScript("call-t1", "task-1", "Implement the feature"));
+    server.pushScript(todoUpdateScript("call-t2", "task-1", "completed"));
+    server.pushScript(dispositionScript("call-done-1", "complete"));
+    server.pushScript(finalTextScript("Mission complete."));
+
+    CommanderFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "m13-3-origin";
+
+    require(fixture.createSession(sessionId), "the originating session was created");
+
+    fixture.makeConnection(sessionId);
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
+    std::shared_ptr<MissionCommander> commander = fixture.makeCommander(sessionId, loop);
+
+    require(commander != nullptr,
+            "the mission commander of the originating session was established");
+
+    require(loop->submitUserMessage("Name the session, track the work as a task and complete it.",
+                                    "fixture-intent", "fixture-model"),
+            "the operator direction was submitted");
+
+    const bool reachedEnd = fixture.drive(
+        [&]
+        {
+            return server.connectionsHandled() >= 5 &&
+                   fixture.deliveredCount(sessionId) >= 5 &&
+                   static_cast<StateValue>(loop->currentState()) == loop::WAIT &&
+                   commander->status().missionComplete;
+        }, 60000);
+
+    require(reachedEnd, "the model-facing cycle completed without creating another session");
+
+    if (!reachedEnd)
+    {
+        const CommanderStatus diagnostic = commander->status();
+        std::cout << "  DIAG: connections=" << server.connectionsHandled()
+                  << " delivered=" << fixture.deliveredCount(sessionId)
+                  << " termination=" << diagnostic.lastTerminationCondition
+                  << " disposition=" << diagnostic.lastDisposition
+                  << " decision=" << diagnostic.lastDecision
+                  << " refusal=" << diagnostic.refusalReason
+                  << " missionComplete=" << diagnostic.missionComplete << '\n';
+
+        for (const SessionRecord& result : fixture.recordsOf(sessionId, recordToolResult))
+            std::cout << "  DIAG-RES: id=" << result.id << " content=" << result.content << '\n';
+    }
+
+    // The rename changed the title of the originating session itself.
+    require(fixture.titleOf(sessionId) == "Mission 13.3 origin session",
+            "the model renamed its current session through the existing capability");
+
+    // The TODO belongs to the originating session and reached completed.
+    const std::vector<TodoRecord> todos = fixture.todosOf(sessionId);
+
+    require(todos.size() == 1, "exactly one task was persisted in the originating session");
+
+    if (!todos.empty())
+        require(todos.front().status == "completed",
+                "the task transitioned to completed in the authoritative records");
+
+    // No separate session was created: the engine holds only the originating one.
+    require(fixture.sessionCount() == 1,
+            "the model did not create another session; the engine holds only the originating one");
+
+    // The mission disposition was stated and interpreted by this session's commander.
+    const CommanderStatus status = commander->status();
+
+    require(status.lastDisposition == dispositionComplete,
+            "the model communicated its mission disposition without another session");
+    require(status.missionComplete, "the mission completion disposition was interpreted");
+
+    // The Mission Commander of the originating session observed the TODO
+    // transitions through the existing committed-change infrastructure.
+    const bool observed = fixture.drive(
+        [&]
+        {
+            const CommanderStatus observed = commander->status();
+            return observed.outstandingTaskCount == 0 &&
+                   observed.lastTaskTransition.find("completed") != std::string::npos;
+        }, 30000);
+
+    require(observed, "the Mission Commander of the correct session observed the task transitions");
+
+    // The four model-issued operations committed their results in this session.
+    require(fixture.countRecords(sessionId, recordToolResult) == 4,
+            "the rename, task creation, task completion and disposition committed their results");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
 int main(int argc, char** argv)
 {
     const std::string check = argc > 1 ? argv[1] : std::string();
@@ -2176,6 +2376,7 @@ int main(int argc, char** argv)
         checkTaskObservation();
     else if (check == "commander-disposition-validation")
         checkDispositionValidation();
+    else if (check == "commander-origin-session-cycle") checkOriginSessionCycle();
     else
     {
         std::cerr << "unknown check: " << check << '\n';

@@ -23,6 +23,7 @@ function initAgent(app)
     // reflects the reported setting and issues the setting operation when the
     // operator changes it. The issued state is visibly accounted for.
     let autoContinueCheckbox = null;
+    let lookbackInput = null;
     let settingIssued = "";
     let controlsElement = null;
     let statusContainer = null;
@@ -153,6 +154,53 @@ function initAgent(app)
                 });
         });
 
+        // The Repetition lookback setting: how many of the session's most
+        // recent actual tool executions the repetition guard considers. The
+        // setting is owned by the engine session, persisted across reloads
+        // and restarts, and applied without an engine restart. Changing it
+        // issues the setting operation; the input reflects the setting the
+        // engine reports. A value below the minimum is never issued.
+        const lookbackRow = document.createElement("div");
+        lookbackRow.className = "row";
+
+        lookbackInput = document.createElement("input");
+        lookbackInput.type = "number";
+        lookbackInput.min = "3";
+        lookbackInput.step = "1";
+        lookbackInput.disabled = true;
+
+        const lookbackLabel = document.createElement("label");
+        lookbackLabel.className = "hint";
+        lookbackLabel.textContent = "Repetition lookback";
+        lookbackLabel.appendChild(lookbackInput);
+
+        lookbackRow.appendChild(lookbackLabel);
+        body.appendChild(lookbackRow);
+
+        lookbackInput.addEventListener("change", () =>
+        {
+            if (app.state.selectedSession === "")
+                return;
+
+            const value = Number.parseInt(lookbackInput.value, 10);
+
+            if (!Number.isInteger(value) || value < 3)
+                return;
+
+            settingIssued = "repetition-lookback " + value;
+            app.requestRender("agent");
+
+            app.invoke("session.agent.repetition_lookback",
+                { sessionId: app.state.selectedSession, lookback: value })
+                .catch(() => 
+{})
+                .then(() =>
+                {
+                    settingIssued = "";
+                    return refreshStatus();
+                });
+        });
+
         statusContainer = document.createElement("div");
         body.appendChild(statusContainer);
 
@@ -212,19 +260,43 @@ function initAgent(app)
             statusContainer.appendChild(issuing);
         }
 
-        // The checkbox reflects the setting the engine reports. Without an
-        // established commander the setting is reported as absence and the
-        // control stays disabled rather than inventing a state.
+        // The checkbox reflects the setting the engine reports. The setting is
+        // owned by the engine session and served for any selected session: the
+        // control is enabled whenever a session is selected, and reports the
+        // setting as absent — the documented default — until the engine holds
+        // one. Issuing the setting establishes the session's machinery.
         if (autoContinueCheckbox !== null)
         {
             const status = app.state.agentStatus;
-            const established = status !== null && status.established === true &&
-                status.commanderState !== undefined;
+            const selected = app.state.selectedSession !== "";
 
-            autoContinueCheckbox.disabled = !established;
+            autoContinueCheckbox.disabled = !selected;
 
-            if (established)
-                autoContinueCheckbox.checked = status.commanderState.autoContinue === true;
+            if (selected)
+                autoContinueCheckbox.checked = status !== null &&
+                    status.commanderState !== undefined &&
+                    status.commanderState.autoContinue === true;
+        }
+
+        // The input reflects the setting the engine reports. The setting is
+        // owned by the engine session and served for any selected session: the
+        // control is enabled whenever a session is selected. The reported value
+        // is reflected when the engine holds one; the documented default of 20
+        // is presented otherwise, never an invented figure.
+        if (lookbackInput !== null)
+        {
+            const status = app.state.agentStatus;
+            const selected = app.state.selectedSession !== "";
+
+            lookbackInput.disabled = !selected;
+
+            if (selected)
+            {
+                if (status !== null && typeof status.repetitionLookback === "number")
+                    lookbackInput.value = String(status.repetitionLookback);
+                else
+                    lookbackInput.value = "20";
+            }
         }
 
         for (const button of controlsElement.children)

@@ -287,5 +287,6 @@ focused `agent_auto_continue_test.mjs`.
 
 ## 13. Status
 
-Implemented, verified, and **stopped for operator acceptance**. Nothing was
-committed, tagged or pushed; Mission 13.1 was not resumed.
+Implemented, verified, and **operator-accepted**: Mission 13 operator
+acceptance is complete and the checkpoint commit tagged
+`mission-13-accepted` records it. Mission 13.1 was not resumed.

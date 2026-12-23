@@ -388,6 +388,11 @@ public:
     // setting applied while the load was in flight.
     void restoreReasoningBudget(const std::string& sessionId,
                                 std::shared_ptr<agent::AgentLoop> loop);
+    // Restore the session's persisted Repetition lookback setting onto its
+    // repetition guard. Asynchronous through the existing persistence
+    // boundary; it never blocks establishment and reports what the durable
+    // metadata actually holds.
+    void restoreRepetitionLookback(const std::string& sessionId);
 
     // Mission 13.3: commit the session's reasoning budget setting through the
     // existing persistence boundary. Returns whether the submission was

@@ -10,7 +10,9 @@
 // message delivered through the ordinary tool-result path. This module ports
 // that established semantics to the native engine at the common tool-dispatch
 // admission boundary, so native and remotely supplied capabilities are covered
-// identically.
+// identically, extended to a bounded lookback window: the guard considers the
+// session's last N actual tool executions and matching executions need not be
+// consecutive.
 //
 // It is one small indexed database query and one deterministic admission
 // decision, not a subsystem:
@@ -21,9 +23,12 @@
 //     detector exist.
 //   - The repetition evidence is read from the authoritative session database
 //     through the existing SessionStore retrieval boundary: the originating
-//     session's last three actual tool executions, each invocation joined to
-//     its correlated committed result through the authoritative correlation
-//     identity, selected before any operation or argument filtering.
+//     session's last N actual tool executions within its persistent
+//     Repetition lookback setting (default 20, minimum 3), each invocation
+//     joined to its correlated committed result through the authoritative
+//     correlation identity, selected before any operation or argument
+//     filtering. A synthetic repetition-refusal result is never execution
+//     evidence.
 //   - The corrective warning is committed truthfully through the existing WAS
 //     persistence as the refused invocation's correlated result. It is never
 //     an executed tool result, so it never counts toward a later repetition.
@@ -38,7 +43,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "moriarty/engine/mission_commander.h"
@@ -51,10 +58,13 @@ namespace moriarty::engine::workers
 // The corrective warning, stated exactly once and delivered through the
 // ordinary tool-result mechanism.
 constexpr const char* repetitionWarning =
-    "WARNING: You have performed the same tool call three consecutive times and the output has not changed. "
+    "WARNING: You have performed the same tool call three times within the "
+    "repetition lookback window and the output has not changed. "
     "This redundant invocation was not executed. Try a different approach.";
 
-// The number of consecutive equivalent executions that establish the guard.
+// The number of matching executions within the lookback window that establish
+// the guard: the three most recent executions whose effective operation and
+// canonical arguments match the proposal. They need not be consecutive.
 constexpr std::int64_t repetitionThreshold = 3;
 
 // One deterministic admission decision.
@@ -63,10 +73,11 @@ struct RepetitionDecision
     // True when the proposal was intercepted before execution.
     bool intercepted = false;
 
-    // The consecutive equivalent executions observed behind the proposal.
+    // The three most recent matching executions observed within the lookback
+    // window behind the proposal.
     std::int64_t repetitionCount = 0;
 
-    // References to the preceding equivalent results: their invocation record
+    // References to those three matching executions: their invocation record
     // identities and committed sequence positions, oldest first.
     std::vector<std::string> precedingInvocationIds;
     std::vector<std::int64_t> precedingSeqs;
@@ -84,17 +95,19 @@ public:
     ToolRepetitionGuard& operator=(const ToolRepetitionGuard&) = delete;
 
     // Submit the single bounded retrieval of the originating session's last
-    // actual tool executions. Never blocks; the caller observes completion
-    // through the existing scope boundary.
+    // lookback-window actual tool executions, bounded by the session's
+    // persistent Repetition lookback setting. Never blocks; the caller
+    // observes completion through the existing scope boundary.
     session::Submitted<session::RecentExecutionsOutcome> observe(
         session::SessionStore& store, const std::string& sessionId, const std::string& owner);
 
-    // The deterministic admission decision: the proposal matches all three
-    // preceding invocations by effective operation and normalized argument
-    // identity, and their three committed result contents are equivalent
-    // excluding incidental execution metadata. Changed arguments or genuinely
-    // changed results interrupt the matching sequence, and fewer than three
-    // observed executions never intercept.
+    // The deterministic admission decision: within the retrieved window the
+    // three most recent executions whose effective operation and canonical
+    // argument identity match the proposal are selected — they need not be
+    // consecutive — and the proposal is intercepted when their three committed
+    // result contents are equivalent excluding incidental execution metadata.
+    // Fewer than three matching executions within the window, or a genuinely
+    // changed result among them, never intercept.
     static RepetitionDecision decide(const std::string& operation,
                                      const protocol::Value& arguments,
                                      const std::vector<session::RecentExecution>& recent);
@@ -120,8 +133,30 @@ public:
 
     commander::MissionCommanderRegistry* commanders() const;
 
+    // The effective per-session repetition lookback as the guard holds it, for
+    // operator status reporting: refreshed from authoritative retrievals and
+    // from operator settings, and the documented default until observed.
+    std::int64_t lookback(const std::string& sessionId) const;
+
+    // Whether the effective lookback is persisted for the session.
+    bool lookbackPersisted(const std::string& sessionId) const;
+
+    // Record the authoritative lookback for one session.
+    void rememberLookback(const std::string& sessionId, std::int64_t value, bool persisted);
+
+    // Whether the guard holds any recorded setting for one session.
+    bool holdsLookback(const std::string& sessionId) const;
+
 private:
+    struct LookbackSetting
+    {
+        std::int64_t value = session::defaultRepetitionLookback;
+        bool persisted = false;
+    };
+
     commander::MissionCommanderRegistry* commanders_;
+    mutable std::mutex lookbackMutex_;
+    std::unordered_map<std::string, LookbackSetting> lookbackBySession_;
 };
 
 }

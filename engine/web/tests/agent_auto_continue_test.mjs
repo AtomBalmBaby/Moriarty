@@ -174,7 +174,9 @@ test("without an established Mission Commander the setting is reported as absenc
     const box = checkbox(dom);
 
     assert.ok(box !== null, "the checkbox is rendered");
-    assert.equal(box.disabled, true, "the control stays disabled without a commander");
+    assert.equal(box.disabled, false, "the control is enabled whenever a session is selected");
+    assert.equal(box.checked, false, "an unreported setting is the documented default (off)");
+    assert.ok(!agentText(dom).includes("supervisor:"), "no supervisor state is invented");
     assert.ok(!agentText(dom).includes("supervisor:"), "no supervisor state is invented");
 });
 

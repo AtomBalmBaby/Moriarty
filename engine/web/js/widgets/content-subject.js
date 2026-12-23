@@ -97,6 +97,37 @@ function activityPhase(activity)
     return "assembling";
 }
 
+// The current inference phase of an evolving request, derived from the request's
+// own reported origin facts: a response generation supersedes a reasoning
+// generation, which supersedes the prompt prefill; tool generation supersedes
+// both. Historical prefill statistics stay attached to the request, so a later
+// phase must never be prevented from taking over by them. A request whose
+// reasoning has begun is in the reasoning phase even when its prefill never
+// reported exactly 100%. Absence stays absence: a request with no observed
+// generation facts is still in the prefill phase while prefill statistics are
+// the only reported progress.
+function currentInferencePhase(activity)
+{
+    if (activity.terminal === true)
+        return "settled";
+
+    if (typeof activity.content === "string" && activity.content !== "")
+        return "response";
+
+    if (typeof activity.thinking === "string" && activity.thinking !== "")
+        return "reasoning";
+
+    const calls = Array.isArray(activity.toolCalls) ? activity.toolCalls : [];
+
+    if (calls.length > 0)
+        return "tool-generation";
+
+    if (activity.prefillReported === true)
+        return "prefill";
+
+    return activity.submitted === true ? "running" : "assembling";
+}
+
 // The timestamp one evolving activity presents: when the request was submitted to
 // the provider, and when it was queued when it was never submitted. Absence stays
 // absence: an activity whose origin was never captured states nothing.
@@ -328,7 +359,10 @@ function subjectFromActivity(activity, trackedCount)
     }
 
     // Provider-reported prefill progress, carried as normalized data for the
-    // specialized presentation; absence stays absence.
+    // specialized presentation; absence stays absence. The subject also carries
+    // the request's current inference phase, so a specialized presentation whose
+    // information describes only the prefill phase never claims a subject whose
+    // generation has already progressed beyond it.
     const prefill = activity.prefillReported === true
         ? {
             reported: true,
@@ -338,6 +372,7 @@ function subjectFromActivity(activity, trackedCount)
             timeMs: activity.prefillTimeMs
         }
         : null;
+    const phase = currentInferencePhase(activity);
 
     const subject =
     {
@@ -351,6 +386,10 @@ function subjectFromActivity(activity, trackedCount)
         text: typeof activity.content === "string" ? activity.content : "",
         payload: JSON.stringify(evolving, null, 2),
         prefill,
+        // The request's current inference phase: which of the request's own
+        // reported facts is producing now. A later phase supersedes the earlier
+        // one even when the earlier one's statistics remain attached.
+        phase,
         // The evolving reasoning content, carried whole for incremental updates.
         reasoning,
         reasoningStats,

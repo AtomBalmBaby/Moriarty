@@ -225,10 +225,46 @@ commander::MissionCommanderRegistry* ToolRepetitionGuard::commanders() const
     return commanders_;
 }
 
+std::int64_t ToolRepetitionGuard::lookback(const std::string& sessionId) const
+{
+    std::lock_guard<std::mutex> lock(lookbackMutex_);
+
+    const auto found = lookbackBySession_.find(sessionId);
+
+    return found != lookbackBySession_.end() ? found->second.value
+                                             : session::defaultRepetitionLookback;
+}
+
+bool ToolRepetitionGuard::lookbackPersisted(const std::string& sessionId) const
+{
+    std::lock_guard<std::mutex> lock(lookbackMutex_);
+
+    const auto found = lookbackBySession_.find(sessionId);
+
+    return found != lookbackBySession_.end() && found->second.persisted;
+}
+
+void ToolRepetitionGuard::rememberLookback(const std::string& sessionId, std::int64_t value, bool persisted)
+{
+    std::lock_guard<std::mutex> lock(lookbackMutex_);
+
+    LookbackSetting& setting = lookbackBySession_[sessionId];
+    setting.value = value < session::minimumRepetitionLookback
+                        ? session::minimumRepetitionLookback : value;
+    setting.persisted = persisted;
+}
+
+bool ToolRepetitionGuard::holdsLookback(const std::string& sessionId) const
+{
+    std::lock_guard<std::mutex> lock(lookbackMutex_);
+
+    return lookbackBySession_.find(sessionId) != lookbackBySession_.end();
+}
+
 session::Submitted<session::RecentExecutionsOutcome> ToolRepetitionGuard::observe(
     session::SessionStore& store, const std::string& sessionId, const std::string& owner)
 {
-    return store.fetchRecentExecutions(sessionId, repetitionThreshold, owner);
+    return store.fetchRepetitionWindow(sessionId, owner);
 }
 
 std::string ToolRepetitionGuard::canonicalArguments(const protocol::Value& arguments)
@@ -254,46 +290,54 @@ RepetitionDecision ToolRepetitionGuard::decide(const std::string& operation,
 {
     RepetitionDecision decision;
 
-    // Fewer than three observed actual executions never intercept.
-    if (recent.size() != static_cast<std::size_t>(repetitionThreshold))
-        return decision;
-
     const std::string proposed = canonicalArguments(arguments);
 
-    // The proposal matches every preceding invocation by effective operation
-    // and normalized argument identity. An unrelated execution among the three
-    // breaks the consecutive matching run here.
-    for (const session::RecentExecution& execution : recent)
-    {
-        if (execution.operation != operation)
-            return decision;
+    // Within the retrieved window the three most recent executions whose
+    // effective operation and canonical argument identity match the proposal
+    // are selected, newest first. They need not be consecutive: unrelated
+    // executions between matches do not break the matching sequence.
+    std::vector<const session::RecentExecution*> matching;
 
-        if (canonicalArgumentsJson(execution.arguments) != proposed)
-            return decision;
+    for (std::size_t index = recent.size();
+         index > 0 && matching.size() < static_cast<std::size_t>(repetitionThreshold);)
+    {
+        --index;
+
+        const session::RecentExecution& execution = recent[index];
+
+        if (execution.operation == operation &&
+            canonicalArgumentsJson(execution.arguments) == proposed)
+            matching.push_back(&execution);
     }
 
-    // The three committed results must be equivalent, excluding incidental
-    // execution metadata: the truthful status and the result content only. A
-    // genuinely changed result interrupts the matching sequence.
-    const session::RecentExecution& first = recent.front();
+    // Fewer than three matching executions within the window never intercept.
+    if (matching.size() != static_cast<std::size_t>(repetitionThreshold))
+        return decision;
 
-    for (std::size_t index = 1; index < recent.size(); ++index)
+    // The three correlated results must be equivalent, excluding incidental
+    // execution metadata: the truthful status and the result content only. A
+    // genuinely changed result among them prevents interception.
+    const session::RecentExecution& first = *matching.front();
+
+    for (std::size_t index = 1; index < matching.size(); ++index)
     {
-        if (recent[index].status != first.status || recent[index].content != first.content)
+        if (matching[index]->status != first.status ||
+            matching[index]->content != first.content)
             return decision;
     }
 
     decision.intercepted = true;
     decision.repetitionCount = repetitionThreshold;
 
-    for (const session::RecentExecution& execution : recent)
+    // The three matching executions are referenced oldest first.
+    for (auto it = matching.rbegin(); it != matching.rend(); ++it)
     {
-        decision.precedingInvocationIds.push_back(execution.invocationId);
-        decision.precedingSeqs.push_back(execution.seq);
+        decision.precedingInvocationIds.push_back((*it)->invocationId);
+        decision.precedingSeqs.push_back((*it)->seq);
     }
 
-    decision.reason = "the same tool call was performed three consecutive times "
-                      "and the output has not changed";
+    decision.reason = "the same tool call was performed three times within the "
+                      "repetition lookback window and the output has not changed";
 
     return decision;
 }

@@ -220,15 +220,28 @@ struct StoreFixture
         return submitted.submitted() && waitCompleted(owner, submitted.handle, 10000);
     }
 
-    std::vector<RecentExecution> recentExecutions(const std::string& sessionId)
+    // The guard's bounded repetition-evidence retrieval, exactly as the
+    // admission boundary issues it: the session's persisted Repetition
+    // lookback setting resolves the window, and the existing indexed query
+    // retrieves the session's last that many actual tool executions.
+    std::shared_ptr<RecentExecutionsOutcome> repetitionWindow(const std::string& sessionId)
     {
-        const std::string owner = "test-recent-" + std::to_string(++observationCounter);
-        auto submitted = store->fetchRecentExecutions(sessionId, repetitionThreshold, owner);
+        const std::string owner = "test-window-" + std::to_string(++observationCounter);
+        auto submitted = store->fetchRepetitionWindow(sessionId, owner);
 
         if (!submitted.submitted() || !waitCompleted(owner, submitted.handle, 10000))
-            return {};
+            return nullptr;
 
-        return submitted.outcome->executions;
+        return submitted.outcome;
+    }
+
+    bool setLookback(const std::string& sessionId, const std::string& value)
+    {
+        const std::string owner = "test-lookback-set-" + std::to_string(++observationCounter);
+        auto submitted = store->setSessionMetadata(sessionId, repetitionLookbackMetadataKey,
+                                                  value, owner);
+
+        return submitted.submitted() && waitCompleted(owner, submitted.handle, 10000);
     }
 };
 
@@ -283,48 +296,72 @@ void checkAdmissionQuery()
     require(fixture.commitResult("rep-query", "inv-3", "succeeded", "hello from the agent", "{}"),
             "the third result was committed");
 
-    const std::vector<RecentExecution> recent = fixture.recentExecutions("rep-query");
+    const std::shared_ptr<RecentExecutionsOutcome> window = fixture.repetitionWindow("rep-query");
 
-    require(recent.size() == 3, "the bounded retrieval returned the last three actual executions");
-    require(recent.size() == 3 && recent[0].seq < recent[1].seq && recent[1].seq < recent[2].seq,
+    require(window != nullptr && window->succeeded,
+            "the bounded repetition-evidence retrieval completed");
+
+    if (window == nullptr)
+    {
+        cleanup(root);
+        return;
+    }
+
+    require(window->executions.size() == 3,
+            "the window retrieval returned the session's last actual executions");
+    require(window->lookback == defaultRepetitionLookback,
+            "the unpersisted setting stays the documented default of 20 operations");
+    require(!window->lookbackPersisted, "the unpersisted setting is reported as absence");
+    require(window->executions.size() == 3 &&
+            window->executions[0].seq < window->executions[1].seq &&
+            window->executions[1].seq < window->executions[2].seq,
             "the executions are returned in chronological order");
-    require(recent.size() == 3 && recent[0].invocationId == "inv-1" && recent[2].invocationId == "inv-3",
+    require(window->executions.size() == 3 &&
+            window->executions[0].invocationId == "inv-1" &&
+            window->executions[2].invocationId == "inv-3",
             "each execution carries its invocation identity");
-    require(recent.size() == 3 && recent[0].operation == "filesystem.read",
+    require(window->executions.size() == 3 && window->executions[0].operation == "filesystem.read",
             "the effective operation was read from the committed invocation payload");
-    require(recent.size() == 3 && recent[0].status == "succeeded" && recent[0].content == "hello from the agent",
+    require(window->executions.size() == 3 &&
+            window->executions[0].status == "succeeded" &&
+            window->executions[0].content == "hello from the agent",
             "the truthful result status and content were read from the correlated result");
-    require(recent.size() == 3 && recent[0].resultId == "inv-1:result",
+    require(window->executions.size() == 3 && window->executions[0].resultId == "inv-1:result",
             "the result identity preserves the invocation correlation");
 
     const RepetitionDecision decision = ToolRepetitionGuard::decide(
-        "filesystem.read", readArguments(path), recent);
+        "filesystem.read", readArguments(path), window->executions);
 
     require(decision.intercepted, "the fourth equivalent invocation would be intercepted");
-    require(decision.repetitionCount == 3, "the repetition count is the observed consecutive count");
+    require(decision.repetitionCount == 3, "the repetition count is the observed matching count");
     require(decision.precedingInvocationIds.size() == 3 &&
             decision.precedingInvocationIds[0] == "inv-1" &&
             decision.precedingInvocationIds[2] == "inv-3",
-            "the preceding equivalent results are referenced");
+            "the three most recent matching executions are referenced");
     require(!decision.reason.empty(), "the intervention reason is reported");
 
     // A different operation or different arguments does not match.
-    require(!ToolRepetitionGuard::decide("filesystem.write", readArguments(path), recent).intercepted,
+    require(!ToolRepetitionGuard::decide("filesystem.write", readArguments(path),
+                                         window->executions).intercepted,
             "a different operation does not match the sequence");
-    require(!ToolRepetitionGuard::decide("filesystem.read", readArguments(root + "/other.txt"), recent).intercepted,
+    require(!ToolRepetitionGuard::decide("filesystem.read", readArguments(root + "/other.txt"),
+                                         window->executions).intercepted,
             "changed arguments interrupt the matching sequence");
 
-    // Fewer than three observed executions never intercept.
+    // Fewer than three matching executions within the window never intercept.
     require(!ToolRepetitionGuard::decide("filesystem.read", readArguments(path),
-                                         std::vector<RecentExecution>(recent.begin(), recent.end() - 1)).intercepted,
-            "fewer than three executions never intercept");
+                                         std::vector<RecentExecution>(window->executions.begin(),
+                                                                     window->executions.end() - 1)).intercepted,
+            "fewer than three matching executions never intercept");
 
     cleanup(root);
 }
 
-void checkInterleavedNotTriggered()
+// Three matching executions separated by an unrelated execution still trigger
+// the guard: matching executions need not be consecutive within the window.
+void checkInterleavedMatchesTriggered()
 {
-    std::cout << "repetition-interleaved-not-triggered\n";
+    std::cout << "repetition-interleaved-matches-triggered\n";
 
     const std::string root = scratchRoot("interleaved");
     cleanup(root);
@@ -340,8 +377,8 @@ void checkInterleavedNotTriggered()
     const std::string notePath = root + "/note.txt";
     const std::string otherPath = root + "/other.txt";
 
-    // A matching run interrupted by an unrelated execution: the last three
-    // executions overall are not three consecutive matching ones.
+    // A matching run interrupted by an unrelated execution: the matching
+    // executions are not consecutive, and the guard still selects them.
     require(fixture.commitInvocation("rep-interleave", "inv-a", "call-a", "filesystem_read",
                                      "filesystem.read", readArguments(notePath)),
             "the first matching invocation was committed");
@@ -363,17 +400,98 @@ void checkInterleavedNotTriggered()
     require(fixture.commitResult("rep-interleave", "inv-d", "succeeded", "note content", "{}"),
             "its result was committed");
 
-    const std::vector<RecentExecution> recent = fixture.recentExecutions("rep-interleave");
+    const std::shared_ptr<RecentExecutionsOutcome> window =
+        fixture.repetitionWindow("rep-interleave");
 
-    require(recent.size() == 3, "the last three executions overall were selected before any filtering");
-    require(recent.size() == 3 && recent[0].invocationId == "inv-b",
-            "the unrelated execution is among the selected last three");
+    require(window != nullptr && window->succeeded,
+            "the bounded repetition-evidence retrieval completed");
+
+    if (window == nullptr)
+    {
+        cleanup(root);
+        return;
+    }
+
+    require(window->executions.size() == 4,
+            "all four executions are within the default window");
+    require(window->executions.size() == 4 && window->executions[1].invocationId == "inv-b",
+            "the unrelated execution is among the selected window");
 
     const RepetitionDecision decision = ToolRepetitionGuard::decide(
-        "filesystem.read", readArguments(notePath), recent);
+        "filesystem.read", readArguments(notePath), window->executions);
 
-    require(!decision.intercepted,
-            "three matching operations separated by an unrelated execution do not trigger the guard");
+    require(decision.intercepted,
+            "three matching executions separated by an unrelated execution still trigger the guard");
+    require(decision.precedingInvocationIds.size() == 3 &&
+            decision.precedingInvocationIds[0] == "inv-a" &&
+            decision.precedingInvocationIds[1] == "inv-c" &&
+            decision.precedingInvocationIds[2] == "inv-d",
+            "the three most recent matching executions are referenced oldest first");
+
+    cleanup(root);
+}
+
+// An alternating sequence of two reads: the proposal matches the three most
+// recent equivalent executions even though they alternate with unrelated ones.
+void checkAlternatingMatchesTriggered()
+{
+    std::cout << "repetition-alternating-matches-triggered\n";
+
+    const std::string root = scratchRoot("alternating");
+    cleanup(root);
+
+    StoreFixture fixture;
+    require(fixture.assemble(root, "rep-alternating"), "the isolated store was assembled");
+
+    if (!fixture.assemble(root, "rep-alternating"))
+        return;
+
+    require(fixture.createSession("rep-alternate"), "the session was created");
+
+    const std::string notePath = root + "/note.txt";
+    const std::string otherPath = root + "/other.txt";
+
+    // note, other, note, other, note, other: the three most recent matching
+    // executions are the note reads at positions one, three and five.
+    for (int index = 1; index <= 6; ++index)
+    {
+        const std::string invocationId = "inv-" + std::to_string(index);
+        const bool matching = index % 2 == 1;
+
+        require(fixture.commitInvocation("rep-alternate", invocationId,
+                                         "call-" + std::to_string(index), "filesystem_read",
+                                         "filesystem.read",
+                                         readArguments(matching ? notePath : otherPath)),
+                "alternating invocation " + std::to_string(index) + " was committed");
+        require(fixture.commitResult("rep-alternate", invocationId, "succeeded",
+                                     matching ? "note content" : "other content", "{}"),
+                "its result was committed");
+    }
+
+    const std::shared_ptr<RecentExecutionsOutcome> window =
+        fixture.repetitionWindow("rep-alternate");
+
+    require(window != nullptr && window->succeeded,
+            "the bounded repetition-evidence retrieval completed");
+
+    if (window == nullptr)
+    {
+        cleanup(root);
+        return;
+    }
+
+    require(window->executions.size() == 6, "all six executions are within the default window");
+
+    const RepetitionDecision decision = ToolRepetitionGuard::decide(
+        "filesystem.read", readArguments(notePath), window->executions);
+
+    require(decision.intercepted,
+            "an alternating sequence still triggers the guard on its three most recent matches");
+    require(decision.precedingInvocationIds.size() == 3 &&
+            decision.precedingInvocationIds[0] == "inv-1" &&
+            decision.precedingInvocationIds[1] == "inv-3" &&
+            decision.precedingInvocationIds[2] == "inv-5",
+            "the three most recent matching executions are referenced oldest first");
 
     cleanup(root);
 }
@@ -412,12 +530,20 @@ void checkChangedResultPreventsInterception()
     require(fixture.commitResult("rep-changed", "inv-3", "succeeded", "changed content", "{}"),
             "its result was committed with changed content");
 
-    const std::vector<RecentExecution> recent = fixture.recentExecutions("rep-changed");
+    const std::shared_ptr<RecentExecutionsOutcome> window =
+        fixture.repetitionWindow("rep-changed");
 
-    require(recent.size() == 3, "the last three executions were retrieved");
+    if (window == nullptr)
+    {
+        cleanup(root);
+        return;
+    }
+
+    require(window->executions.size() == 3,
+            "the three matching executions were retrieved within the window");
 
     const RepetitionDecision decision = ToolRepetitionGuard::decide(
-        "filesystem.read", readArguments(path), recent);
+        "filesystem.read", readArguments(path), window->executions);
 
     require(!decision.intercepted,
             "genuinely changed results prevent inappropriate interception");
@@ -454,14 +580,24 @@ void checkSessionIsolation()
                 "session X result " + std::to_string(index) + " was committed");
     }
 
-    const std::vector<RecentExecution> recentX = fixture.recentExecutions("rep-session-x");
-    const std::vector<RecentExecution> recentY = fixture.recentExecutions("rep-session-y");
+    const std::shared_ptr<RecentExecutionsOutcome> windowX =
+        fixture.repetitionWindow("rep-session-x");
+    const std::shared_ptr<RecentExecutionsOutcome> windowY =
+        fixture.repetitionWindow("rep-session-y");
 
-    require(recentX.size() == 3, "session X's executions are observed");
-    require(recentY.empty(), "session Y observes no executions: repetition state does not leak between sessions");
+    if (windowX == nullptr || windowY == nullptr)
+    {
+        cleanup(root);
+        return;
+    }
+
+    require(windowX->executions.size() == 3,
+            "session X's executions are observed within its window");
+    require(windowY->executions.empty(),
+            "session Y observes no executions: repetition state does not leak between sessions");
 
     const RepetitionDecision decisionY = ToolRepetitionGuard::decide(
-        "filesystem.read", readArguments(path), recentY);
+        "filesystem.read", readArguments(path), windowY->executions);
 
     require(!decisionY.intercepted, "session Y is not intercepted by session X's history");
 
@@ -478,10 +614,14 @@ void checkSessionIsolation()
                 "session Y result " + std::to_string(index) + " was committed");
     }
 
-    const std::vector<RecentExecution> recentYAfter = fixture.recentExecutions("rep-session-y");
+    const std::shared_ptr<RecentExecutionsOutcome> windowYAfter =
+        fixture.repetitionWindow("rep-session-y");
 
-    require(recentYAfter.size() == 3, "session Y observes its own three executions");
-    require(ToolRepetitionGuard::decide("filesystem.read", readArguments(path), recentYAfter).intercepted,
+    require(windowYAfter != nullptr && windowYAfter->executions.size() == 3,
+            "session Y observes its own three executions within its window");
+    require(windowYAfter != nullptr &&
+            ToolRepetitionGuard::decide("filesystem.read", readArguments(path),
+                                        windowYAfter->executions).intercepted,
             "session Y's own equivalent sequence is intercepted independently");
 
     cleanup(root);
@@ -525,10 +665,14 @@ void checkRefusedResultIsNotAnExecution()
                                  "{\"intervention\":\"tool-repetition-refused\"}"),
             "the corrective response was committed truthfully and correlated");
 
-    const std::vector<RecentExecution> recent = fixture.recentExecutions("rep-refused");
+    const std::shared_ptr<RecentExecutionsOutcome> window =
+        fixture.repetitionWindow("rep-refused");
 
-    require(recent.size() == 3, "the corrective record is not mistaken for an executed tool result");
-    require(ToolRepetitionGuard::decide("filesystem.read", readArguments(path), recent).intercepted,
+    require(window != nullptr && window->executions.size() == 3,
+            "the synthetic repetition-refusal result is not mistaken for an executed tool result");
+    require(window != nullptr &&
+            ToolRepetitionGuard::decide("filesystem.read", readArguments(path),
+                                        window->executions).intercepted,
             "a retry of the equivalent invocation is still intercepted");
 
     // The corrective record stands in the committed history with its
@@ -1019,16 +1163,142 @@ void checkQueryPlan()
     cleanup(root);
 }
 
+// The persisted Repetition lookback setting resolves the window: matching
+// executions older than the window's last N executions have expired out of
+// the evidence.
+void checkExpiredWindow()
+{
+    std::cout << "repetition-expired-window\n";
+
+    const std::string root = scratchRoot("expired-window");
+    cleanup(root);
+
+    StoreFixture fixture;
+    require(fixture.assemble(root, "rep-expired"), "the isolated store was assembled");
+
+    if (!fixture.assemble(root, "rep-expired"))
+        return;
+
+    require(fixture.createSession("rep-expired"), "the session was created");
+    require(fixture.setLookback("rep-expired", "5"), "the lookback setting was persisted");
+
+    const std::string notePath = root + "/note.txt";
+    const std::string otherPath = root + "/other.txt";
+
+    // Three matching executions first.
+    for (int index = 1; index <= 3; ++index)
+    {
+        const std::string invocationId = "inv-m-" + std::to_string(index);
+
+        require(fixture.commitInvocation("rep-expired", invocationId,
+                                         "call-m-" + std::to_string(index), "filesystem_read",
+                                         "filesystem.read", readArguments(notePath)),
+                "matching invocation " + std::to_string(index) + " was committed");
+        require(fixture.commitResult("rep-expired", invocationId, "succeeded", "note content", "{}"),
+                "its result was committed");
+    }
+
+    // Five unrelated executions push the matches out of the five-operation
+    // window.
+    for (int index = 1; index <= 5; ++index)
+    {
+        const std::string invocationId = "inv-u-" + std::to_string(index);
+
+        require(fixture.commitInvocation("rep-expired", invocationId,
+                                         "call-u-" + std::to_string(index), "filesystem_read",
+                                         "filesystem.read", readArguments(otherPath)),
+                "unrelated invocation " + std::to_string(index) + " was committed");
+        require(fixture.commitResult("rep-expired", invocationId, "succeeded", "other content", "{}"),
+                "its result was committed");
+    }
+
+    const std::shared_ptr<RecentExecutionsOutcome> window =
+        fixture.repetitionWindow("rep-expired");
+
+    if (window == nullptr)
+    {
+        cleanup(root);
+        return;
+    }
+
+    require(window->executions.size() == 5,
+            "the window holds only the five most recent executions");
+    require(window->lookback == 5, "the persisted setting resolves the window");
+    require(window->lookbackPersisted, "the persisted setting is reported as persisted");
+
+    const RepetitionDecision decision = ToolRepetitionGuard::decide(
+        "filesystem.read", readArguments(notePath), window->executions);
+
+    require(!decision.intercepted,
+            "matching executions that expired out of the window do not trigger the guard");
+
+    // Widening the window brings the matches back into the evidence.
+    require(fixture.setLookback("rep-expired", "8"), "the widened lookback setting was persisted");
+
+    const std::shared_ptr<RecentExecutionsOutcome> widened =
+        fixture.repetitionWindow("rep-expired");
+
+    require(widened != nullptr && widened->executions.size() == 8,
+            "the widened window holds all eight executions");
+    require(widened != nullptr &&
+            ToolRepetitionGuard::decide("filesystem.read", readArguments(notePath),
+                                        widened->executions).intercepted,
+            "the matches inside the widened window trigger the guard");
+
+    cleanup(root);
+}
+
+// The lookback setting's resolution and the guard's per-session reporting.
+void checkLookbackSetting()
+{
+    std::cout << "repetition-lookback-setting\n";
+
+    require(resolveRepetitionLookback("", false) == defaultRepetitionLookback,
+            "absence stays the documented default of 20 operations");
+    require(resolveRepetitionLookback("7", true) == 7,
+            "a persisted whole number resolves as itself");
+    require(resolveRepetitionLookback("1", true) == minimumRepetitionLookback,
+            "a value below the minimum is raised to the minimum of 3");
+    require(resolveRepetitionLookback("0", true) == minimumRepetitionLookback,
+            "zero is raised to the minimum of 3");
+    require(resolveRepetitionLookback("not-a-number", true) == defaultRepetitionLookback,
+            "unparseable text stays the default and is never repaired");
+    require(resolveRepetitionLookback("25", true) == 25,
+            "a persisted whole number above the default resolves as itself");
+
+    ToolRepetitionGuard guard(nullptr);
+
+    require(!guard.holdsLookback("rep-lookback"),
+            "the unobserved session holds no recorded setting");
+    require(guard.lookback("rep-lookback") == defaultRepetitionLookback,
+            "the unobserved setting is the documented default");
+    require(!guard.lookbackPersisted("rep-lookback"),
+            "the unobserved setting is reported as absence");
+
+    guard.rememberLookback("rep-lookback", 1, true);
+
+    require(guard.lookback("rep-lookback") == minimumRepetitionLookback,
+            "a recorded setting below the minimum is clamped");
+    require(guard.holdsLookback("rep-lookback") && guard.lookbackPersisted("rep-lookback"),
+            "the recorded setting is held and reported as persisted");
+}
+
 int main(int argc, char** argv)
 {
     const std::string check = argc > 1 ? argv[1] : std::string();
 
     if (check == "repetition-admission-query")
         checkAdmissionQuery();
-    else if (check == "repetition-interleaved-not-triggered")
-        checkInterleavedNotTriggered();
+    else if (check == "repetition-lookback-setting")
+        checkLookbackSetting();
+    else if (check == "repetition-interleaved-matches-triggered")
+        checkInterleavedMatchesTriggered();
+    else if (check == "repetition-alternating-matches-triggered")
+        checkAlternatingMatchesTriggered();
     else if (check == "repetition-changed-result-prevents-interception")
         checkChangedResultPreventsInterception();
+    else if (check == "repetition-expired-window")
+        checkExpiredWindow();
     else if (check == "repetition-session-isolation")
         checkSessionIsolation();
     else if (check == "repetition-refused-result-is-not-an-execution")

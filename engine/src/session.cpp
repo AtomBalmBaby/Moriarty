@@ -521,6 +521,109 @@ Submitted<GetSessionOutcome> SessionStore::getSession(const std::string& session
         owner, outcome);
 }
 
+Submitted<RenameSessionOutcome> SessionStore::renameSession(const std::string& sessionId,
+                                                             const std::string& title,
+                                                             const std::string& owner)
+{
+    auto outcome = std::make_shared<RenameSessionOutcome>();
+
+    return submitOperation(
+        [outcome, sessionId, title]
+        (sqlite::Connection& connection, database::OperationResult& result)
+        {
+            sqlite::ErrorInfo error;
+
+            if (sessionId.empty() || title.empty())
+            {
+                failOperation(result, "a session identity and a title are required");
+                outcome->message = "a session identity and a title are required";
+                return;
+            }
+
+            // The rename changes the title of the existing session. It never
+            // creates a second session and never touches committed history,
+            // TODOs or execution records. The committed row change is published
+            // through the existing notification boundary once the transaction
+            // completes.
+            sqlite::Transaction transaction(connection);
+
+            if (!transaction.beginImmediate(error))
+            {
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
+            }
+
+            sqlite::Statement update;
+
+            if (!connection.prepare(
+                    "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?",
+                    update, error))
+            {
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
+            }
+
+            update.bindText(1, title);
+            update.bindText(2, currentTimestamp());
+            update.bindText(3, sessionId);
+
+            if (!update.run(error))
+            {
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
+            }
+
+            if (!transaction.commit(error))
+            {
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
+            }
+
+            if (connection.changes() == 0)
+            {
+                failOperation(result, "no session named " + sessionId + " exists");
+                outcome->message = "no session named " + sessionId + " exists";
+                return;
+            }
+
+            // Read the renamed record back so the report is authoritative.
+            sqlite::Statement statement;
+
+            if (!connection.prepare(
+                    "SELECT id, project_scope, title, status, mission, metadata,"
+                    "created_at, updated_at FROM sessions WHERE id = ?",
+                    statement, error))
+            {
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
+            }
+
+            statement.bindText(1, sessionId);
+
+            if (statement.step(error))
+            {
+                outcome->found = true;
+                outcome->session.id = statement.columnText(0);
+                outcome->session.projectScope = statement.columnText(1);
+                outcome->session.title = statement.columnText(2);
+                outcome->session.status = statement.columnText(3);
+                outcome->session.mission = statement.columnText(4);
+                outcome->session.metadata = statement.columnText(5);
+                outcome->session.createdAt = statement.columnText(6);
+                outcome->session.updatedAt = statement.columnText(7);
+            }
+
+            outcome->succeeded = true;
+            result.succeeded = true;
+        },
+        owner, outcome);
+}
+
 Submitted<AppendRecordOutcome> SessionStore::appendRecord(const std::string& sessionId,
                                                            const std::string& recordId,
                                                            const std::string& kind,
@@ -1471,6 +1574,130 @@ Submitted<RepetitionOutcome> SessionStore::detectRepetition(const std::string& s
         owner, outcome);
 }
 
+namespace
+{
+
+// The existing indexed bounded history query: the session's last N actual
+// tool executions, each committed tool invocation joined to its correlated
+// committed result through the authoritative correlation identity (a result's
+// parent is its invocation). The inner selection is bounded before any
+// operation or argument comparison, scans the session's sequence index and
+// probes correlated results through the parent-lookup index, so retrieval
+// cost stays bounded by the limit rather than the total history size. Only
+// invocations whose committed result reports a truthful execution (succeeded
+// or failed) are actual executions; a refusal — including a synthetic
+// repetition-refusal result — never counts as one.
+const char* recentExecutionsSql()
+{
+    return "SELECT inv.id, inv.seq, inv.payload, res.id, res.content, res.payload"
+           " FROM (SELECT rec.id, rec.session_id, rec.seq, rec.payload"
+           " FROM session_records rec"
+           " WHERE rec.session_id = ? AND rec.kind = 'tool_invocation'"
+           " AND EXISTS (SELECT 1 FROM session_records res"
+           " WHERE res.parent_id = rec.id AND res.session_id = rec.session_id"
+            " AND res.kind = 'tool_result'"
+           " AND (res.payload LIKE '{\"status\":\"succeeded\",%'"
+           " OR res.payload LIKE '{\"status\":\"failed\",%'))"
+           " ORDER BY rec.seq DESC"
+           " LIMIT ?) inv"
+           " JOIN session_records res"
+           " ON res.parent_id = inv.id AND res.session_id = inv.session_id"
+            " AND res.kind = 'tool_result'"
+           " WHERE (res.payload LIKE '{\"status\":\"succeeded\",%'"
+           " OR res.payload LIKE '{\"status\":\"failed\",%')"
+           " ORDER BY inv.seq ASC";
+}
+
+// One execution of that bounded query into the collected window. The query
+// returns the executions in chronological order, oldest first; no reordering
+// is applied.
+bool runRecentExecutionsQuery(sqlite::Connection& connection,
+                              const std::string& sessionId,
+                              std::int64_t limit,
+                              std::vector<RecentExecution>& collected,
+                              std::string& message)
+{
+    sqlite::ErrorInfo error;
+    sqlite::Statement statement;
+
+    if (!connection.prepare(recentExecutionsSql(), statement, error))
+    {
+        message = error.describe();
+        return false;
+    }
+
+    statement.bindText(1, sessionId);
+    statement.bindInteger(2, limit);
+
+    while (statement.step(error))
+    {
+        RecentExecution execution;
+
+        execution.invocationId = statement.columnText(0);
+        execution.seq = statement.columnInteger(1);
+
+        // The invocation payload carries the effective operation and the
+        // committed arguments exactly as committed. An unreadable payload
+        // stays absence and is never repaired.
+        json::Document invocation;
+        std::string invocationMessage;
+
+        if (json::Document::parse(statement.columnText(2), invocation, invocationMessage) &&
+            invocation.root().type() == json::Type::Object)
+        {
+            if (const json::Node* operation = invocation.root().member("operation"))
+                operation->asString(execution.operation, invocationMessage);
+
+            if (const json::Node* arguments = invocation.root().member("arguments"))
+                if (!arguments->isNull())
+                    execution.arguments = arguments->serialize();
+        }
+
+        execution.resultId = statement.columnText(3);
+        execution.content = statement.columnText(4);
+
+        // The result payload reports the truthful status.
+        json::Document toolResult;
+        std::string resultMessage;
+
+        if (json::Document::parse(statement.columnText(5), toolResult, resultMessage) &&
+            toolResult.root().type() == json::Type::Object)
+        {
+            if (const json::Node* status = toolResult.root().member("status"))
+                status->asString(execution.status, resultMessage);
+        }
+
+        collected.push_back(std::move(execution));
+    }
+
+    return true;
+}
+
+}
+
+std::int64_t resolveRepetitionLookback(const std::string& committedValue, bool found)
+{
+    if (!found)
+        return defaultRepetitionLookback;
+
+    std::int64_t value = 0;
+    std::size_t consumed = 0;
+
+    try
+    {
+        value = std::stoll(committedValue, &consumed);
+    }
+    catch (const std::exception&)
+    {
+        return defaultRepetitionLookback;
+    }
+
+    if (consumed != committedValue.size())
+        return defaultRepetitionLookback;
+
+    return value < minimumRepetitionLookback ? minimumRepetitionLookback : value;
+}
+
 Submitted<RecentExecutionsOutcome> SessionStore::fetchRecentExecutions(const std::string& sessionId,
                                                                       std::int64_t limit,
                                                                       const std::string& owner)
@@ -1483,6 +1710,39 @@ Submitted<RecentExecutionsOutcome> SessionStore::fetchRecentExecutions(const std
         [outcome, sessionId, boundedLimit]
         (sqlite::Connection& connection, database::OperationResult& result)
         {
+            if (sessionId.empty())
+            {
+                failOperation(result, "a session identity is required");
+                outcome->message = "a session identity is required";
+                return;
+            }
+
+            std::vector<RecentExecution> collected;
+            std::string message;
+
+            if (!runRecentExecutionsQuery(connection, sessionId, boundedLimit, collected, message))
+            {
+                failOperation(result, message);
+                outcome->message = message;
+                return;
+            }
+
+            outcome->executions = std::move(collected);
+            outcome->succeeded = true;
+            result.succeeded = true;
+        },
+        owner, outcome);
+}
+
+Submitted<RecentExecutionsOutcome> SessionStore::fetchRepetitionWindow(const std::string& sessionId,
+                                                                      const std::string& owner)
+{
+    auto outcome = std::make_shared<RecentExecutionsOutcome>();
+
+    return submitOperation(
+        [outcome, sessionId]
+        (sqlite::Connection& connection, database::OperationResult& result)
+        {
             sqlite::ErrorInfo error;
 
             if (sessionId.empty())
@@ -1492,95 +1752,50 @@ Submitted<RecentExecutionsOutcome> SessionStore::fetchRecentExecutions(const std
                 return;
             }
 
-            sqlite::Statement statement;
+            // The persisted Repetition lookback setting resolves the window
+            // before the bounded retrieval. Absence stays the default; text
+            // that is not a whole number stays the default and is never
+            // repaired; a value below the minimum is raised to the minimum.
+            sqlite::Statement setting;
 
-            // One bounded query over the existing session database: the
-            // session's last three actual tool executions, each committed tool
-            // invocation joined to its correlated committed result through the
-            // authoritative correlation identity (a result's parent is its
-            // invocation). The last invocations are selected before any
-            // operation or argument comparison, so a matching run interrupted
-            // by unrelated executions remains observable. Only invocations
-            // whose committed result reports a truthful execution (succeeded
-            // or failed) are actual executions; a refusal never counts as one.
-            // The bounded inner selection scans the session's sequence index
-            // and probes correlated results through the parent-lookup index,
-            // so retrieval cost stays bounded by the limit rather than the
-            // total history size.
-            const std::string sql =
-                "SELECT inv.id, inv.seq, inv.payload, res.id, res.content, res.payload"
-                " FROM (SELECT rec.id, rec.session_id, rec.seq, rec.payload"
-                " FROM session_records rec"
-                " WHERE rec.session_id = ? AND rec.kind = 'tool_invocation'"
-                " AND EXISTS (SELECT 1 FROM session_records res"
-                " WHERE res.parent_id = rec.id AND res.session_id = rec.session_id"
-                " AND res.kind = 'tool_result'"
-                " AND (res.payload LIKE '{\"status\":\"succeeded\",%'"
-                " OR res.payload LIKE '{\"status\":\"failed\",%'))"
-                " ORDER BY rec.seq DESC"
-                " LIMIT ?) inv"
-                " JOIN session_records res"
-                " ON res.parent_id = inv.id AND res.session_id = inv.session_id"
-                " AND res.kind = 'tool_result'"
-                " WHERE (res.payload LIKE '{\"status\":\"succeeded\",%'"
-                " OR res.payload LIKE '{\"status\":\"failed\",%')"
-                " ORDER BY inv.seq ASC";
-
-            if (!connection.prepare(sql, statement, error))
+            if (!connection.prepare(
+                    "SELECT value FROM session_metadata WHERE session_id = ? AND key = ?",
+                    setting, error))
             {
                 failOperation(result, error.describe());
                 outcome->message = error.describe();
                 return;
             }
 
-            statement.bindText(1, sessionId);
-            statement.bindInteger(2, boundedLimit);
-
-            std::vector<RecentExecution> collected;
-
-            while (statement.step(error))
+            if (!setting.bindText(1, sessionId, error) ||
+                !setting.bindText(2, repetitionLookbackMetadataKey, error))
             {
-                RecentExecution execution;
-
-                execution.invocationId = statement.columnText(0);
-                execution.seq = statement.columnInteger(1);
-
-                // The invocation payload carries the effective operation and the
-                // committed arguments exactly as committed. An unreadable payload
-                // stays absence and is never repaired.
-                json::Document invocation;
-                std::string message;
-
-                if (json::Document::parse(statement.columnText(2), invocation, message) &&
-                    invocation.root().type() == json::Type::Object)
-                {
-                    if (const json::Node* operation = invocation.root().member("operation"))
-                        operation->asString(execution.operation, message);
-
-                    if (const json::Node* arguments = invocation.root().member("arguments"))
-                        if (!arguments->isNull())
-                            execution.arguments = arguments->serialize();
-                }
-
-                execution.resultId = statement.columnText(3);
-                execution.content = statement.columnText(4);
-
-                // The result payload reports the truthful status.
-                json::Document toolResult;
-                std::string resultMessage;
-
-                if (json::Document::parse(statement.columnText(5), toolResult, resultMessage) &&
-                    toolResult.root().type() == json::Type::Object)
-                {
-                    if (const json::Node* status = toolResult.root().member("status"))
-                        status->asString(execution.status, resultMessage);
-                }
-
-                collected.push_back(std::move(execution));
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
             }
 
-            // The query returns the executions in chronological order, oldest
-            // first; no reordering is applied.
+            std::string storedValue;
+            bool found = false;
+
+            if (setting.step(error))
+            {
+                found = true;
+                storedValue = setting.columnText(0);
+            }
+
+            outcome->lookbackPersisted = found;
+            outcome->lookback = resolveRepetitionLookback(storedValue, found);
+
+            std::vector<RecentExecution> collected;
+            std::string message;
+
+            if (!runRecentExecutionsQuery(connection, sessionId, outcome->lookback, collected, message))
+            {
+                failOperation(result, message);
+                outcome->message = message;
+                return;
+            }
 
             outcome->executions = std::move(collected);
             outcome->succeeded = true;

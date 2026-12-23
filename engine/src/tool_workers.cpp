@@ -70,7 +70,7 @@ std::string ToolWorker::describeState(StateValue value) const
         case worker::PUBLISH_RESULT:
             return "publish-result: committing the result and its execution evidence";
         case worker::ADMIT:
-            return "admit: observing the session's last consecutive actual tool executions";
+            return "admit: observing the session's lookback-window actual tool executions";
         case system::SHUTDOWN:
             return "shutdown";
         case system::ERROR:
@@ -249,6 +249,10 @@ void ToolWorker::execute()
                 state = worker::EXECUTE;
                 break;
             }
+            // The authoritative retrieval refreshes the guard's reported
+            // per-session lookback setting.
+            repetitionGuard_->rememberLookback(sessionId_, outcome->lookback,
+                                              outcome->lookbackPersisted);
 
             const RepetitionDecision decision = repetitionGuard_->decide(
                 operation_, arguments_, outcome->executions);
@@ -541,7 +545,7 @@ std::string BashSessionWorker::describeState(StateValue value) const
         case bash::PUBLISH_RESULT:
             return "publish-result: committing the command's result";
         case bash::ADMIT:
-            return "admit: observing the session's last consecutive actual tool executions";
+            return "admit: observing the session's lookback-window actual tool executions";
         case bash::SHUTDOWN:
             return "shutdown: settling the session";
         case system::SHUTDOWN:

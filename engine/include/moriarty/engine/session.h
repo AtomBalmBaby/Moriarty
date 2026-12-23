@@ -379,6 +379,19 @@ struct GetSessionOutcome
     std::int64_t todoCount = 0;
 };
 
+// One session rename: the title of the existing session is changed. The rename
+// never creates a second session and never touches committed history, TODOs or
+// execution records. Absence stays absence: a session that does not exist is
+// reported as such, never invented.
+struct RenameSessionOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    bool found = false;
+    SessionInfo session;
+};
+
 struct ExecutionRecordOutcome
 {
     bool succeeded = false;
@@ -424,7 +437,29 @@ struct RecentExecutionsOutcome
     // first. The count is bounded by the requested limit; retrieval cost never
     // grows with the total session history.
     std::vector<RecentExecution> executions;
+
+    // Reported only by the repetition-evidence retrieval: the effective
+    // repetition lookback window the retrieval applied, and whether the
+    // setting was actually persisted for the session. Absence stays absence.
+    std::int64_t lookback = 0;
+    bool lookbackPersisted = false;
 };
+
+// The metadata key the per-session Repetition lookback setting is persisted
+// under: one owned setting per session and key, surviving interface reloads
+// and engine restarts.
+constexpr const char* repetitionLookbackMetadataKey = "repetition_lookback";
+
+// The default and the minimum of the repetition lookback window: how many of
+// the session's most recent actual tool executions the repetition guard
+// considers.
+constexpr std::int64_t defaultRepetitionLookback = 20;
+constexpr std::int64_t minimumRepetitionLookback = 3;
+
+// The effective lookback of one committed persisted value: absence stays the
+// default, text that is not a whole number stays the default and is never
+// repaired, and a value below the minimum is raised to the minimum.
+std::int64_t resolveRepetitionLookback(const std::string& committedValue, bool found);
 
 struct TodoOutcome
 {
@@ -546,6 +581,14 @@ public:
     Submitted<GetSessionOutcome> getSession(const std::string& sessionId,
                                              const std::string& owner);
 
+    // Change the title of the existing session. The rename acts on the session
+    // named by its identity; it never creates a second session and never touches
+    // committed history, TODOs or execution records. The committed row change is
+    // published through the existing notification boundary.
+    Submitted<RenameSessionOutcome> renameSession(const std::string& sessionId,
+                                                  const std::string& title,
+                                                  const std::string& owner);
+
     // Append one coherent typed history record. The record identity is
     // supplied by the producer and is stable; reappending the same identity
     // reports duplicate rather than committing twice.
@@ -632,6 +675,16 @@ public:
     // and its cost is bounded by the limit, not by the history size.
     Submitted<RecentExecutionsOutcome> fetchRecentExecutions(const std::string& sessionId,
                                                              std::int64_t limit,
+                                                             const std::string& owner);
+    // One bounded repetition-evidence retrieval for the tool repetition
+    // guard: resolve the session's persisted Repetition lookback setting
+    // (default 20, minimum 3), then retrieve the last that many actual tool
+    // executions through the existing indexed history query. Only invocations
+    // whose correlated committed result reports a truthful execution count as
+    // evidence; a synthetic repetition-refusal result is never an actual
+    // execution. It never blocks and its cost is bounded by the resolved
+    // lookback, not by the history size.
+    Submitted<RecentExecutionsOutcome> fetchRepetitionWindow(const std::string& sessionId,
                                                              const std::string& owner);
 
     // Session-scoped TODOs.

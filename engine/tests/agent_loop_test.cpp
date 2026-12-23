@@ -4667,7 +4667,7 @@ void checkToolRepetitionInterception()
 
         for (const SessionRecord& result : results)
             if (result.payload.find("\"status\":\"refused\"") != std::string::npos &&
-                result.content.find("WARNING: You have performed the same tool call three consecutive times")
+                result.content.find("WARNING: You have performed the same tool call three times within the repetition lookback window")
                     != std::string::npos)
             {
                 refusedFound = true;
@@ -4695,7 +4695,7 @@ void checkToolRepetitionInterception()
 
             if (requestMessage.member("content") != nullptr &&
                 requestMessage.member("content")->asString(content) &&
-                content.find("WARNING: You have performed the same tool call three consecutive times")
+                content.find("WARNING: You have performed the same tool call three times within the repetition lookback window")
                     != std::string::npos)
                 warningDelivered = true;
         }
@@ -4716,8 +4716,10 @@ void checkToolRepetitionInterception()
     cleanup(root);
 }
 
-// Three matching calls separated by an unrelated execution do not trigger the
-// consecutive-repetition guard: every call executes and the model settles.
+// Three matching calls interleaved with an unrelated execution still trigger
+// the lookback-window guard: matching executions need not be consecutive.
+// The fifth matching call is intercepted before execution; every earlier call
+// executed and the model then settles.
 void checkToolRepetitionInterleaved()
 {
     std::cout << "agent-loop-tool-repetition-interleaved\n";
@@ -4751,14 +4753,14 @@ void checkToolRepetitionInterleaved()
     const std::string noteArguments = noteArgumentsValue.serialize();
     const std::string otherArguments = otherArgumentsValue.serialize();
 
-    // note, other, note, note, note — the last three before the final call are
-    // other, note, note: not three consecutive matching executions.
+    // note, other, note, note, note — the fifth call matches the three most
+    // recent note reads within the window even though they are not consecutive.
     server.pushScript(toolCallFixtureScript("call-1", "filesystem_read", noteArguments));
     server.pushScript(toolCallFixtureScript("call-2", "filesystem_read", otherArguments));
     server.pushScript(toolCallFixtureScript("call-3", "filesystem_read", noteArguments));
     server.pushScript(toolCallFixtureScript("call-4", "filesystem_read", noteArguments));
     server.pushScript(toolCallFixtureScript("call-5", "filesystem_read", noteArguments));
-    server.pushScript(finalTextScript("All five calls executed."));
+    server.pushScript(finalTextScript("The redundant call was intercepted."));
 
     AgentFixture fixture;
 
@@ -4797,12 +4799,15 @@ void checkToolRepetitionInterleaved()
 
     require(reachedWaiting, "the agentic cycle completed and the loop returned to waiting");
 
-    // Every call executed: the interleaved unrelated call interrupted the
-    // matching sequence, so nothing was intercepted.
-    require(fixture.filesystem->invocationCount() == 5,
-            "all five calls executed; the consecutive-repetition guard did not trigger");
+    // Four calls executed; the fifth matching call was intercepted before
+    // execution: its three most recent matches lie inside the window.
+    require(fixture.filesystem->invocationCount() == 4,
+            "exactly four capability invocations were executed; the fifth was not");
 
-    require(fixture.countRecords(sessionId, recordToolResult) == 5,
+    require(fixture.countRecords(sessionId, recordToolInvocation) == 5,
+            "all five invocations were committed, including the refused one");
+
+    require(fixture.waitForRecordCount(sessionId, recordToolResult, 5, 10000),
             "five results were committed");
 
     const std::vector<SessionRecord> results = fixture.recordsOf(sessionId, recordToolResult);
@@ -4812,18 +4817,54 @@ void checkToolRepetitionInterleaved()
     if (results.size() == 5)
     {
         bool refusedFound = false;
+        bool warningFound = false;
 
         for (const SessionRecord& result : results)
-            if (result.payload.find("\"status\":\"refused\"") != std::string::npos)
+            if (result.payload.find("\"status\":\"refused\"") != std::string::npos &&
+                result.content.find("WARNING: You have performed the same tool call three times within the repetition lookback window")
+                    != std::string::npos)
+            {
                 refusedFound = true;
+                warningFound = true;
+            }
 
-        require(!refusedFound, "no result was refused: no interception occurred");
+        require(refusedFound, "the fifth result was committed as a truthful refusal");
+        require(warningFound, "the corrective warning stands as the fifth result's content");
     }
 
-    require(fixture.waitForRecordCount(sessionId, recordAssistantResponse, 6, 10000),
-            "the six resolved inference outcomes became committed");
+    // The corrective warning reached the model through normal result delivery.
+    const std::vector<std::string> bodies = server.requestBodies();
+
+    require(bodies.size() == 6, "exactly six inference requests were submitted");
+
+    if (bodies.size() == 6)
+    {
+        const std::vector<Value> sixth = requestMessages(bodies[5]);
+
+        bool warningDelivered = false;
+
+        for (const Value& requestMessage : sixth)
+        {
+            std::string content;
+
+            if (requestMessage.member("content") != nullptr &&
+                requestMessage.member("content")->asString(content) &&
+                content.find("WARNING: You have performed the same tool call three times within the repetition lookback window")
+                    != std::string::npos)
+                warningDelivered = true;
+        }
+
+        require(warningDelivered,
+                "the sixth inference request carries the corrective warning through the ordinary tool-result path");
+    }
+
     require(fixture.countRecords(sessionId, recordAssistantResponse) == 6,
             "the six resolved inference outcomes were committed as assistant responses");
+
+    require(fixture.submittedCount(sessionId) == 6 && fixture.deliveredCount(sessionId) == 6,
+            "no inference request was queued or delivered twice");
+
+    require(loop->status().state == loop::WAIT, "the published state describes waiting");
 
     shutDown(fixture);
     cleanup(root);
@@ -4874,9 +4915,13 @@ void checkReasoningBudgetRequestParameters()
     require(loop->submitUserMessage("First request under Auto.", "fixture-intent", "fixture-model"),
             "the first operator direction was submitted");
 
+    // The connection is counted at accept time, before its request body is
+    // read, so the wait also requires the recorded body: the check must never
+    // observe a served connection whose body has not landed yet.
     require(fixture.drive([&]
     {
         return server.connectionsHandled() >= 1 &&
+               !server.requestBodies().empty() &&
                static_cast<StateValue>(loop->currentState()) == loop::WAIT;
     }, 30000), "the first request was served");
 
@@ -4910,6 +4955,7 @@ void checkReasoningBudgetRequestParameters()
     require(fixture.drive([&]
     {
         return server.connectionsHandled() >= 2 &&
+               server.requestBodies().size() >= 2 &&
                static_cast<StateValue>(loop->currentState()) == loop::WAIT;
     }, 30000), "the second request was served");
 
@@ -5034,9 +5080,12 @@ void checkReasoningBudgetUnsupportedProvider()
                                     "fixture-intent", "fixture-model"),
             "the operator direction was submitted");
 
+    // The connection is counted at accept time, before its request body is
+    // read, so the wait also requires the recorded body.
     require(fixture.drive([&]
     {
         return server.connectionsHandled() >= 1 &&
+               !server.requestBodies().empty() &&
                static_cast<StateValue>(loop->currentState()) == loop::WAIT;
     }, 30000), "the request was served");
 

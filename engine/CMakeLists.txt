@@ -575,7 +575,8 @@ set(SESSION_CHECKS
     session-capability-invoke
     session-historical-chronology
     session-purpose-persistence
-    session-reasoning-budget-persistence)
+    session-reasoning-budget-persistence
+    session-origin-defaulting)
 
 foreach(check IN LISTS SESSION_CHECKS)
     add_test(NAME ${check} COMMAND engine_session_test ${check})
@@ -654,6 +655,7 @@ set(MISSION_COMMANDER_CHECKS
     commander-restart-recovery
     commander-task-observation
     commander-disposition-validation
+    commander-origin-session-cycle
 )
 
 foreach(check IN LISTS MISSION_COMMANDER_CHECKS)
@@ -673,8 +675,11 @@ target_link_libraries(engine_tool_repetition_test PRIVATE moriarty_engine_core)
 
 set(TOOL_REPETITION_CHECKS
     repetition-admission-query
-    repetition-interleaved-not-triggered
+    repetition-lookback-setting
+    repetition-interleaved-matches-triggered
+    repetition-alternating-matches-triggered
     repetition-changed-result-prevents-interception
+    repetition-expired-window
     repetition-session-isolation
     repetition-refused-result-is-not-an-execution
     repetition-worker-native

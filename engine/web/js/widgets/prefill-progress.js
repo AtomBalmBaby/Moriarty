@@ -157,7 +157,12 @@ function createPrefillProgressWidget()
 }
 
 // The specialized presentation claims subjects whose provider reports prefill
-// progress. It registers as a specialization, never as a branch in a host.
+// progress and whose request is still in the prefill phase. A subject whose
+// generation has progressed beyond the prefill — reasoning, response or tool
+// generation — is not claimed here even when its prefill statistics remain
+// attached: those statistics are historical facts of the same request, and
+// they never prevent the current phase's presentation from taking over. It
+// registers as a specialization, never as a branch in a host.
 const PrefillProgressWidgetSpecification =
 {
     id: "prefill-progress",
@@ -165,7 +170,8 @@ const PrefillProgressWidgetSpecification =
     appliesTo: (subject) =>
         subject !== null && subject !== undefined &&
         subject.prefill !== null && subject.prefill !== undefined &&
-        subject.prefill.reported === true,
+        subject.prefill.reported === true &&
+        subject.phase === "prefill",
     create: createPrefillProgressWidget
 };
 

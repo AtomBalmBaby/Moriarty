@@ -123,12 +123,32 @@ Web dashboard (`npm run test:web`, `reasoning_budget_widget_test.mjs`):
 - Without a selected session the control is disabled and nothing is issued.
 
 Legacy vocabulary regression (`reasoning-budget.standalone`): 12/12 pass.
+Live verification against the real Strata provider
+(`.investigation-scratch/strata-reasoning-budget-live.mjs`): a fresh isolated
+engine started with the existing provider configuration over an isolated
+storage root, the Strata endpoint confirmed live (`service strata`), a session
+created, the setting read as absence (Auto, reported `null`), the Low rung
+(2048) set through `session.agent.reasoning_budget`, its persistence
+submission accepted (`reasoningBudgetPersisted: true`), `session.agent.status`
+reporting the held rung with no engine restart, one live inference request
+committed and delivered to Strata while the budget is held, the request
+settling and the loop returning to waiting, and the held budget surviving
+the request unchanged. **All 9 live steps passed, exit 0.** The probe is
+operator verification tooling; no credential is printed and the engine reads
+the configuration.
 
 ## 5. Actual results
 
 - Full native ctest suite: **299/299 passed** (including the four new checks).
 - Web tests: **119/119 passed** (including the five new widget checks).
 - Legacy reasoning-budget standalone: **12/12 passed**.
+- Live Strata verification (isolated engine, real provider): **9/9 steps passed, exit 0**.
+- Checkpoint regression on the accepted working tree: full native ctest
+  **304/304 passed**, full web suite **124/124 passed** (the overlapping-widget
+  regressions reconciled: the prefill-progress specialization claims only
+  subjects still in the prefill phase, and the system-events presentation
+  choice — disabled by default — is enabled explicitly in the tests that
+  assert settlement and metadata-only presentation).
 
 ## 6. Boundaries kept explicit
 
@@ -138,3 +158,9 @@ Legacy vocabulary regression (`reasoning-budget.standalone`): 12/12 pass.
   figure; an off-ladder value is never coerced or substituted.
 - The browser holds no session database of its own: the setting is restored
   from the engine's authoritative report, and reconnection reconstructs it.
+
+## 7. Status
+
+Implemented, verified against the live Strata provider, and
+**operator-accepted**: Mission 13 operator acceptance is complete and the
+checkpoint commit tagged `mission-13-accepted` records it.

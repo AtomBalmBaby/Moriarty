@@ -471,6 +471,10 @@ test("outcome events are recorded in the conversation log", () =>
 
     const { dom, app } = createHarness(history);
 
+    // The operator's system-events choice is enabled: successful settlement
+    // events and metadata-only responses are displayed only when it is on.
+    dom.storage.setItem("moriarty-show-system-events", "on");
+
     app.widgets.conversation.refresh();
 
     // The settlements are recorded: their success and finish reason are stated,
@@ -540,6 +544,10 @@ test("a text-less response states its reported facts and a fact-less one is not 
     ];
 
     const { dom, app } = createHarness(history);
+
+    // The operator's system-events choice is enabled: the metadata-only
+    // response states its reported facts only when it is on.
+    dom.storage.setItem("moriarty-show-system-events", "on");
 
     app.widgets.conversation.refresh();
 

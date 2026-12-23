@@ -26,7 +26,9 @@
 #include <vector>
 #include <algorithm>
 #include <openssl/evp.h>
+#include <chrono>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -3659,9 +3661,18 @@ protocol::InvocationOutcome NativeSourceEditCapability::invoke(const protocol::I
 // Minimal read-only Git status.
 namespace
 {
+// The bound on one Git capture: a Git process that does not answer within it
+// is killed and the non-answer is reported truthfully; it is never waited on
+// indefinitely. Read-only status probes answer in milliseconds on any real
+// repository, so the bound is generous headroom, not a tight limit.
+constexpr std::int64_t gitCaptureBoundMs = 10000;
+
+// One read-only Git capture over fork/pipe/exec, bounded by gitCaptureBoundMs.
+// timedOut reports whether the bound expired before the child was exhausted.
 bool runGitCapture(const std::string& workspace, const std::vector<std::string>& arguments,
-                  std::string& stdoutText, std::string& stderrText, int& exitCode)
+                   std::string& stdoutText, std::string& stderrText, int& exitCode, bool& timedOut)
 {
+    timedOut = false;
     int outputPipe[2]; int errorPipe[2];
     if (::pipe(outputPipe) != 0 || ::pipe(errorPipe) != 0) { exitCode = -1; return false; }
     const pid_t child = ::fork();
@@ -3674,20 +3685,84 @@ bool runGitCapture(const std::string& workspace, const std::vector<std::string>&
     {
         ::dup2(outputPipe[1], STDOUT_FILENO); ::dup2(errorPipe[1], STDERR_FILENO);
         ::close(outputPipe[0]); ::close(outputPipe[1]); ::close(errorPipe[0]); ::close(errorPipe[1]);
+        // The child never inherits the engine's standard input: a Git process
+        // that waits on input would hang the capture indefinitely.
+        ::close(STDIN_FILENO);
         if (::chdir(workspace.c_str()) != 0) _exit(127);
         std::vector<char*> argv; argv.push_back(const_cast<char*>("git"));
         for (const std::string& argument : arguments) argv.push_back(const_cast<char*>(argument.c_str()));
         argv.push_back(nullptr); ::execvp("git", argv.data()); _exit(127);
     }
     ::close(outputPipe[1]); ::close(errorPipe[1]);
-    char buffer[4096]; ssize_t bytes = 0;
-    while ((bytes = ::read(outputPipe[0], buffer, sizeof(buffer))) > 0) stdoutText.append(buffer, static_cast<std::size_t>(bytes));
-    while ((bytes = ::read(errorPipe[0], buffer, sizeof(buffer))) > 0) stderrText.append(buffer, static_cast<std::size_t>(bytes));
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(gitCaptureBoundMs);
+    char buffer[4096];
+    bool outputExhausted = false;
+    bool errorExhausted = false;
+
+    while (!outputExhausted || !errorExhausted)
+    {
+        const auto remainingMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count();
+
+        if (remainingMs <= 0)
+        {
+            timedOut = true;
+            break;
+        }
+
+        pollfd descriptors[2];
+        descriptors[0] = { outputPipe[0], POLLIN, 0 };
+        descriptors[1] = { errorPipe[0], POLLIN, 0 };
+
+        const int ready = ::poll(descriptors, 2, static_cast<int>(remainingMs));
+
+        if (ready <= 0)
+        {
+            // The bound expired, or the wait failed: the capture stays bounded
+            // and the non-answer is reported, never accommodated.
+            timedOut = true;
+            break;
+        }
+
+        for (int index = 0; index < 2; ++index)
+        {
+            if ((descriptors[index].revents & (POLLIN | POLLHUP | POLLERR)) == 0)
+                continue;
+
+            std::string& sink = index == 0 ? stdoutText : stderrText;
+            ssize_t bytes = 0;
+
+            while ((bytes = ::read(descriptors[index].fd, buffer, sizeof(buffer))) > 0)
+                sink.append(buffer, static_cast<std::size_t>(bytes));
+
+            if (bytes == 0 || (descriptors[index].revents & (POLLHUP | POLLERR)) != 0)
+            {
+                if (index == 0) outputExhausted = true;
+                else errorExhausted = true;
+            }
+        }
+    }
+
+    if (timedOut)
+        ::kill(child, SIGKILL);
+
+    // Drain whatever arrived, then retire the child.
+    char drainBuffer[4096];
+    ssize_t drained = 0;
+    while ((drained = ::read(outputPipe[0], drainBuffer, sizeof(drainBuffer))) > 0)
+        stdoutText.append(drainBuffer, static_cast<std::size_t>(drained));
+    while ((drained = ::read(errorPipe[0], drainBuffer, sizeof(drainBuffer))) > 0)
+        stderrText.append(drainBuffer, static_cast<std::size_t>(drained));
     ::close(outputPipe[0]); ::close(errorPipe[0]);
-    int status = 0; ::waitpid(child, &status, 0);
+
+    int status = 0;
+    ::waitpid(child, &status, 0);
     exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-    return exitCode == 0;
+
+    return !timedOut && exitCode == 0;
 }
+
 std::string gitStatusIndicator(char x, char y)
 {
     if (x == 'U' || y == 'U' || (x == 'D' && y == 'D')) return "conflicted";
@@ -3754,25 +3829,32 @@ protocol::InvocationOutcome NativeGitStatusCapability::invoke(const protocol::In
         return outcome;
     }
 
-    std::string root, statusOutput, head, stderrText; int exitCode = 0;
-    if (!runGitCapture(resolution.workspaceRoot, {"rev-parse", "--show-toplevel"}, root, stderrText, exitCode))
+    std::string root, statusOutput, head, stderrText; int exitCode = 0; bool timedOut = false;
+    if (!runGitCapture(resolution.workspaceRoot, {"rev-parse", "--show-toplevel"}, root, stderrText, exitCode, timedOut))
     {
         outcome.succeeded = false;
-        outcome.error = failure(protocol::ProtocolFailure::NotFound, "the project workspace is not a Git worktree: " + stderrText, false, false);
-        error = protocol::ProtocolError(protocol::ProtocolFailure::NotFound, outcome.error.message, false);
+        outcome.error = failure(timedOut ? protocol::ProtocolFailure::Internal : protocol::ProtocolFailure::NotFound,
+                                timedOut ? "Git did not answer the workspace probe within the bounded capture window"
+                                         : "the project workspace is not a Git worktree: " + stderrText,
+                                false, timedOut);
+        error = protocol::ProtocolError(timedOut ? protocol::ProtocolFailure::Internal : protocol::ProtocolFailure::NotFound,
+                                        outcome.error.message, timedOut);
         return outcome;
     }
     root.erase(root.find_last_not_of("\r\n") + 1);
     stderrText.clear();
-    if (!runGitCapture(resolution.workspaceRoot, {"status", "--porcelain=v1", "-z", "--branch"}, statusOutput, stderrText, exitCode))
+    if (!runGitCapture(resolution.workspaceRoot, {"status", "--porcelain=v1", "-z", "--branch"}, statusOutput, stderrText, exitCode, timedOut))
     {
         outcome.succeeded = false;
-        outcome.error = failure(protocol::ProtocolFailure::Internal, "Git status failed: " + stderrText, true, false);
-        error = protocol::ProtocolError(protocol::ProtocolFailure::Internal, outcome.error.message, true);
+        outcome.error = failure(protocol::ProtocolFailure::Internal,
+                                timedOut ? "Git did not answer the status capture within the bounded capture window"
+                                         : "Git status failed: " + stderrText,
+                                true, timedOut);
+        error = protocol::ProtocolError(protocol::ProtocolFailure::Internal, outcome.error.message, timedOut);
         return outcome;
     }
     stderrText.clear();
-    runGitCapture(resolution.workspaceRoot, {"rev-parse", "--short=7", "HEAD"}, head, stderrText, exitCode);
+    runGitCapture(resolution.workspaceRoot, {"rev-parse", "--short=7", "HEAD"}, head, stderrText, exitCode, timedOut);
     head.erase(head.find_last_not_of("\r\n") + 1);
 
     std::string branch; bool detached = false;

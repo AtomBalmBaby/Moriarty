@@ -401,8 +401,13 @@ test("the normalized subject carries provider-reported prefill progress as data"
 
 test("provider-reported prefill progress is presented as a functioning progress bar", async () =>
 {
+    // A request still in the prefill phase: prefill statistics are its only
+    // reported progress, so no reasoning, response or tool generation fact is
+    // reported yet. The specialized presentation claims it.
     const { dom, app } = createHarness({
         requests: [evolvingRequest("req-prefill", {
+            thinking: "",
+            toolCalls: [],
             prefillReported: true,
             prefillProcessed: 155573,
             prefillCache: 102325,
@@ -448,8 +453,12 @@ test("provider-reported prefill progress is presented as a functioning progress 
 
 test("reported prefill progress without a usable total reports absence instead of a bar", async () =>
 {
+    // A request still in the prefill phase reporting progress without a usable
+    // total; the bar reports absence rather than inventing a percentage.
     const { dom, app } = createHarness({
         requests: [evolvingRequest("req-no-total", {
+            thinking: "",
+            toolCalls: [],
             prefillReported: true,
             prefillProcessed: 500,
             prefillCache: 0,

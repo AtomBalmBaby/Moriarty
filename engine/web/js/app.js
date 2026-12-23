@@ -94,8 +94,21 @@ const app =
         for (const name of this.dirty)
         {
             const widget = this.widgets[name];
-            if (widget !== undefined)
+
+            if (widget === undefined)
+                continue;
+
+            // One widget's refresh failure is reported truthfully and never
+            // allowed to break the rendering of the other widgets: a single
+            // broken widget must not leave the rest of the interface stale.
+            try
+            {
                 widget.refresh();
+            }
+            catch (refreshError)
+            {
+                this.notice(name + ": " + refreshError.message);
+            }
         }
 
         this.dirty.clear();
@@ -320,6 +333,15 @@ async function selectSession(sessionId, quiet = false)
         // A storage failure does not affect the engine's selection.
     }
 
+    // The selection is interface state set here, so the widgets reflect it
+    // immediately, independent of any awaited load. A slow or unresponsive
+    // load never hides the selection: the sessions widget shows the chosen
+    // item as soon as the selection is made, and each loaded widget presents
+    // its own information when its retrieval completes.
+    app.requestRender("sessions");
+    app.requestRender("conversation");
+    app.requestRender("current_activity");
+
     // History retrieval is independent of the other authoritative loads: it
     // presents progressively and never blocks them. When the selected session's
     // history has already settled completely, reselection and reconnection
@@ -346,10 +368,6 @@ async function selectSession(sessionId, quiet = false)
 
     if (!quiet)
         app.notice("session " + sessionId + " selected");
-
-    app.requestRender("sessions");
-    app.requestRender("conversation");
-    app.requestRender("current_activity");
 }
 
 app.selectSession = selectSession;

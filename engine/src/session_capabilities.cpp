@@ -1201,6 +1201,10 @@ std::shared_ptr<agent::AgentLoop> NativeSessionCapability::ensureAgentLoop(const
     // common admission boundary. The loop itself contains no repetition
     // detection logic.
     loop->setToolRepetitionGuard(repetitionGuard_.get());
+    // The session's persisted Repetition lookback setting is restored onto
+    // the guard through the existing persistence boundary; the load never
+    // blocks establishment.
+    restoreRepetitionLookback(sessionId);
 
     workers_->registerThread("agent-loop-" + sessionId, loop);
 
@@ -1294,13 +1298,22 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
             "Native session persistence and context management. Sessions carry information "
             "independent of any inference request, model, provider or process lifetime. The "
             "inference context is a disposable working projection of durable session records; "
-            "reconstruction never rewrites history.";
+            "reconstruction never rewrites history. The model is already executing within an "
+            "established session: operations that act on the current session target it by "
+            "default, with the originating session identity supplied authoritatively by the "
+            "engine, so the model need not supply a session identifier. An explicit sessionId "
+            "supports intentional cross-session operations. session.create establishes a "
+            "separate, independent session; session.rename changes the title of the existing "
+            "session; TODO creation, updates and retrieval default to the session the model "
+            "executes in.";
         declaration.origin = sessionHostingOrigin;
 
         declaration.operations.push_back(operation(
             "create",
-            "Create a new session with a stable identity. Repeating creation with the same "
-            "identity reports the existing session.",
+            "Create a new, separate and independent session with a stable identity. This "
+            "establishes a session distinct from the one you are executing in; it never "
+            "targets the current session. Repeating creation with the same identity reports "
+            "the existing session.",
             "session_created",
             {
                 parameter("sessionId", "string", "A stable session identity. Generated when empty.", false, false),
@@ -1308,57 +1321,73 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
                 parameter("title", "string", "A human-readable session title.", false, false),
                 parameter("mission", "string", "The mission instruction carried by the session.", false, false)
             }));
+        declaration.operations.push_back(operation(
+            "rename",
+            "Change the title of the existing session. The rename defaults to the session the "
+            "model executes in and never creates another session; an explicit sessionId renames "
+            "another session intentionally. Session history, TODOs, evidence and execution "
+            "records are untouched.",
+            "session_renamed",
+            {
+                parameter("sessionId", "string", "The session to rename. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session rename.", false, false),
+                parameter("title", "string", "The new human-readable session title.", true)
+            }));
 
         declaration.operations.push_back(operation(
             "agent.status", "Inspect the native agent loop state.", "agent_status",
-            { parameter("sessionId", "string", "The persistent session identity.", true) }));
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false) }));
         declaration.operations.push_back(operation(
             "agent.pause", "Pause automatic model delivery.", "agent_pause",
-            { parameter("sessionId", "string", "The persistent session identity.", true) }));
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false) }));
         declaration.operations.push_back(operation(
             "agent.resume", "Resume normal automatic progression.", "agent_resume",
-            { parameter("sessionId", "string", "The persistent session identity.", true) }));
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false) }));
         declaration.operations.push_back(operation(
             "agent.stop", "Stop the native agent loop for this session.", "agent_stop",
-            { parameter("sessionId", "string", "The persistent session identity.", true) }));
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false) }));
         declaration.operations.push_back(operation(
             "agent.cancel", "Request cancellation of affected running work.", "agent_cancel",
-            { parameter("sessionId", "string", "The persistent session identity.", true) }));
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false) }));
         declaration.operations.push_back(operation(
             "agent.submit", "Submit a user message.", "agent_submit",
-            { parameter("sessionId", "string", "The persistent session identity.", true),
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
               parameter("content", "string", "The user message.", true),
               parameter("provider", "string", "A configured provider entry id.", false),
               parameter("model", "string", "A model override.", false) }));
         declaration.operations.push_back(operation(
             "agent.pending.send", "Send one pending tool result with operator intervention.", "agent_pending_send",
-            { parameter("sessionId", "string", "The persistent session identity.", true),
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
               parameter("invocationId", "string", "The pending tool invocation identity.", true) }));
         declaration.operations.push_back(operation(
             "agent.pending.withhold", "Keep one pending tool result without delivery.", "agent_pending_withhold",
-            { parameter("sessionId", "string", "The persistent session identity.", true),
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
               parameter("invocationId", "string", "The pending tool invocation identity.", true) }));
         declaration.operations.push_back(operation(
             "agent.pending.delete", "Delete the pending delivery obligation without erasing history.", "agent_pending_delete",
-            { parameter("sessionId", "string", "The persistent session identity.", true),
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
               parameter("invocationId", "string", "The pending tool invocation identity.", true) }));
 
         declaration.operations.push_back(operation(
             "agent.auto_continue", "Read or set the session's Auto-continue setting. The setting is owned by the engine session, persisted across interface reloads and engine restarts, independently configurable for each session, and applied without an engine restart. Its absence reports the current setting; its presence sets it.",
             "agent_auto_continue",
-            { parameter("sessionId", "string", "The persistent session identity.", true),
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
               parameter("enabled", "boolean", "Set the setting when present.", false) }));
+        declaration.operations.push_back(operation(
+            "agent.repetition_lookback", "Read or set the session's Repetition lookback setting: how many of the session's most recent actual tool executions the repetition guard considers. The setting is owned by the engine session, persisted across interface reloads and engine restarts, independently configurable for each session, and applied without an engine restart. Default 20; minimum 3. Its absence reports the current setting; its presence sets it.",
+            "agent_repetition_lookback",
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
+              parameter("lookback", "integer", "Set the setting when present.", false) }));
 
 
         declaration.operations.push_back(operation(
             "agent.reasoning_budget", "Read or set the session's reasoning budget setting. The setting is owned by the engine session, persisted across interface reloads and engine restarts, independently configurable for each session, and applied without an engine restart on the next inference request. Its absence reports the current setting; its presence sets it.",
             "agent_reasoning_budget",
-            { parameter("sessionId", "string", "The persistent session identity.", true),
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
               parameter("tokens", "integer", "Set the setting when present.", false) }));
         declaration.operations.push_back(operation(
             "agent.continue", "Request continuation explicitly: the Mission Commander establishes the continuation obligation through the authoritative boundary without fabricating user authorship.",
             "agent_continue",
-            { parameter("sessionId", "string", "The persistent session identity.", true) }));
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false) }));
 
         declaration.operations.push_back(operation(
             "list", "Discover the sessions this engine has persisted.", "session_list", {}));
@@ -1366,14 +1395,14 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
         declaration.operations.push_back(operation(
             "get", "Inspect one session's current state and committed record counts.",
             "session_state",
-            { parameter("sessionId", "string", "The session identity.", true) }));
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false) }));
 
         declaration.operations.push_back(operation(
             "history", "Retrieve the committed history of a session. Context filtering never "
                        "deletes authoritative records; the full history remains available.",
             "session_history",
             {
-                parameter("sessionId", "string", "The session identity.", true),
+                parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
                 parameter("afterSeq", "integer", "Only records after this sequence.", false, false),
                 parameter("kind", "string", "Only records of this kind.", false, false),
                 parameter("offset", "integer", "Start this window at this position of the committed history.", false, false),
@@ -1384,21 +1413,21 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
                    "their evolving thinking, response text, tool calls and reported progress. "
                    "NOW is runtime observation, not durable authority.",
             "session_now",
-            { parameter("sessionId", "string", "The session identity.", true) }));
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false) }));
 
         declaration.operations.push_back(operation(
             "context", "Inspect the active and candidate context projections of a session: "
                        "revision, estimated consumption, headroom, excluded categories and the "
                        "last optimization decision.",
             "session_context",
-            { parameter("sessionId", "string", "The session identity.", true) }));
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false) }));
 
         declaration.operations.push_back(operation(
             "rebuild", "Reconstruct a working context from authoritative records under the "
                        "effective budget. This is routine operation, not exceptional recovery.",
             "session_context_build",
             {
-                parameter("sessionId", "string", "The session identity.", true),
+                parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
                 parameter("budgetTokens", "integer", "The operator-configured context budget.", false, false),
                 parameter("capacityTokens", "integer", "The provider/model physical capacity.", false, false),
                 parameter("reserveTokens", "integer", "The reserved generation budget.", false, false),
@@ -1410,14 +1439,14 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
             "promote", "Promote the candidate context at a safe inference request boundary after "
                        "its reconciliation with committed information.",
             "session_promotion",
-            { parameter("sessionId", "string", "The session identity.", true) }));
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false) }));
 
         declaration.operations.push_back(operation(
             "optimize", "Evaluate whether replacing the active context is economically "
                        "advantageous. Inputs and reasoning are exposed; estimates are "
                        "distinguished from measured information.",
             "session_optimization",
-            { parameter("sessionId", "string", "The session identity.", true) }));
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false) }));
 
         declaration.operations.push_back(operation(
             "handoff.prepare", "Prepare a session-preserving handoff from a supplied report, or "
@@ -1425,7 +1454,7 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
                                "capability. The durable session state is retained unchanged.",
             "session_handoff",
             {
-                parameter("sessionId", "string", "The session identity.", true),
+                parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
                 parameter("handoffId", "string", "A stable handoff identity. Generated when empty.", false, false),
                 parameter("report", "string", "The supplied continuity report.", false, false),
                 parameter("provider", "string", "The provider selection for the replacement context.", false, false),
@@ -1441,7 +1470,7 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
                                 "this boundary.",
             "session_handoff_activation",
             {
-                parameter("sessionId", "string", "The session identity.", true),
+                parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
                 parameter("handoffId", "string", "The prepared handoff identity.", true),
                 parameter("budgetTokens", "integer", "The operator-configured context budget.", false, false),
                 parameter("capacityTokens", "integer", "The provider/model physical capacity.", false, false),
@@ -1449,22 +1478,28 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
             }));
 
         declaration.operations.push_back(operation(
-            "todo.add", "Add a session-scoped TODO.", "session_todo",
+            "todo.add", "Add a session-scoped TODO. The TODO belongs to the session you are "
+                        "executing in by default; the originating session identity is supplied "
+                        "authoritatively by the engine. An explicit sessionId targets another "
+                        "session intentionally.", "session_todo",
             {
-                parameter("sessionId", "string", "The session identity. A model-originated invocation carries it through the serving session; it is optional here so that invocation validates.", false),
+                parameter("sessionId", "string", "The target session. The TODO belongs to the session you are executing in by default; supply an explicit identity only for an intentional cross-session TODO.", false, false),
                 parameter("todoId", "string", "A stable TODO identity. Generated when empty.", false, false),
                 parameter("title", "string", "The TODO title.", true),
                 parameter("details", "string", "The TODO details.", false, false)
             }));
 
         declaration.operations.push_back(operation(
-            "todo.list", "List a session's TODOs.", "session_todo_list",
-            { parameter("sessionId", "string", "The session identity. A model-originated invocation carries it through the serving session; it is optional here so that invocation validates.", false) }));
+            "todo.list", "List the TODOs of the session you are executing in by default; an "
+                        "explicit sessionId lists another session's TODOs intentionally.", "session_todo_list",
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session TODO.", false, false) }));
 
         declaration.operations.push_back(operation(
-            "todo.update", "Update a session TODO's status.", "session_todo",
+            "todo.update", "Update a session TODO's status. The TODO defaults to the session "
+                        "you are executing in; an explicit sessionId updates another session's "
+                        "TODO intentionally.", "session_todo",
             {
-                parameter("sessionId", "string", "The session identity. A model-originated invocation carries it through the serving session; it is optional here so that invocation validates.", false),
+                parameter("sessionId", "string", "The target session. The TODO defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session TODO.", false, false),
                 parameter("todoId", "string", "The TODO identity.", true),
                 parameter("status", "string", "The new status.", true)
             }));
@@ -1475,7 +1510,7 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
                                 "operations against unchanged conditions are identifiable.",
             "session_execution",
             {
-                parameter("sessionId", "string", "The session identity.", true),
+                parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
                 parameter("operation", "string", "The operation performed.", true),
                 parameter("invocationId", "string", "The invocation identity, when one exists.", false, false),
                 parameter("conditionFingerprint", "string", "The fingerprint of the relevant conditions.", false, false),
@@ -1489,7 +1524,7 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
                           "absence of progress, not counting identical commands.",
             "session_repetition",
             {
-                parameter("sessionId", "string", "The session identity.", true),
+                parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
                 parameter("operation", "string", "The operation to examine.", true),
                 parameter("minRun", "integer", "The minimum run length reported.", false, true,
                           protocol::Value::integer(2))
@@ -1498,7 +1533,7 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
         declaration.operations.push_back(operation(
             "handoffs.list", "List a session's handoff history with lifecycle status.",
             "session_handoff_list",
-            { parameter("sessionId", "string", "The session identity.", true) }));
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false) }));
 
         return declaration;
     }();
@@ -1589,6 +1624,65 @@ void NativeSessionCapability::restoreReasoningBudget(const std::string& sessionI
             return value;
         });
 }
+
+void NativeSessionCapability::restoreRepetitionLookback(const std::string& sessionId)
+{
+    std::shared_ptr<session::SessionStore> store = tryAcquireStore();
+
+    if (store == nullptr)
+        return;
+
+    auto outcomeHolder = std::make_shared<std::shared_ptr<session::SessionMetadataOutcome>>();
+    const std::string owner = "session-repetition-lookback-" + sessionId + "-"
+                             + std::to_string(++restoreSubmitCount_);
+
+    // An ordinary independently registered execution over the existing
+    // persistence boundary: it submits the load once under its own owner,
+    // observes its completion and applies the resolved persisted value to the
+    // guard. It never blocks establishment, and a setting already held for the
+    // session — an operator setting or an authoritative observation — is never
+    // overwritten by the in-flight load.
+    machines_.create<SessionOperationExecution>(
+        machines_, store, owner, owner, nullptr, "session_repetition_lookback",
+        [store, sessionId, owner, outcomeHolder](std::string& failureMessage) -> bool
+        {
+            const auto submitted = store->getSessionMetadata(
+                sessionId, session::repetitionLookbackMetadataKey, owner);
+
+            if (!submitted.submitted())
+            {
+                failureMessage = submitted.failureMessage;
+                return false;
+            }
+
+            *outcomeHolder = submitted.outcome;
+
+            return true;
+        },
+        [sessionId, this, outcomeHolder]() -> protocol::Value
+        {
+            const session::SessionMetadataOutcome& outcome = **outcomeHolder;
+
+            // Absence stays the default; text that is not a whole number stays
+            // the default and is never repaired; a value below the minimum is
+            // raised to the minimum.
+            const std::int64_t resolved =
+                session::resolveRepetitionLookback(outcome.value, outcome.found);
+
+            if (!repetitionGuard_->holdsLookback(sessionId))
+                repetitionGuard_->rememberLookback(sessionId, resolved, outcome.found);
+
+            protocol::Value value = protocol::Value::object();
+
+            value.setMember("sessionId", protocol::Value::text(sessionId));
+            value.setMember("restored", protocol::Value::boolean(true));
+            value.setMember("repetitionLookback",
+                protocol::Value::integer(repetitionGuard_->lookback(sessionId)));
+
+            return value;
+        });
+}
+
 std::shared_ptr<session::SessionStore> NativeSessionCapability::tryAcquireStore() const
 {
     return storeReadiness_.tryAcquire(scopeName_);
@@ -1669,12 +1763,25 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
         const protocol::Value* sessionMember = request.arguments.member("sessionId");
         if (sessionMember != nullptr)
             sessionMember->asString(sessionId);
+        // The originating session is the default target: an invocation from a
+        // serving tool worker carries the session identity through the request,
+        // authoritatively. The model need not supply it; an explicit argument
+        // supports an intentional cross-session operation.
+        if (sessionId.empty())
+            sessionId = request.sessionId;
+
+        if (sessionId.empty())
+            return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                          "a session identity is required and no originating session was established",
+                          false, false);
         // Observing is not initiating: the status observation reads an already
         // established loop and reports its absence. Selecting a session and
         // polling its state must not start execution.
         const bool observational = suffix == "agent.status"
             || (suffix == "agent.auto_continue"
                 && request.arguments.member("enabled") == nullptr)
+            || (suffix == "agent.repetition_lookback"
+                && request.arguments.member("lookback") == nullptr)
             || (suffix == "agent.reasoning_budget"
                 && request.arguments.member("tokens") == nullptr);
 
@@ -1807,6 +1914,67 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
 
             return outcome;
         }
+        else if (suffix == "agent.repetition_lookback")
+        {
+            const protocol::Value* lookbackMember = request.arguments.member("lookback");
+
+            std::shared_ptr<session::SessionStore> store = tryAcquireStore();
+
+            if (store == nullptr)
+                return refuse(error, protocol::ProtocolFailure::NotFound,
+                              "the session or session store is unavailable", false, true);
+
+            protocol::InvocationOutcome outcome;
+            outcome.succeeded = true;
+            outcome.result = protocol::Value::object();
+            outcome.result.setMember("sessionId", protocol::Value::text(sessionId));
+            outcome.result.setMember("established", protocol::Value::boolean(true));
+            outcome.result.setMember("loop", protocol::Value::boolean(true));
+
+            // The setting is owned by the session: applied immediately on the
+            // next admission observation, without an engine restart, and
+            // persisted for the session. A value below the minimum is refused
+            // with its reason, never coerced and never substituted. A
+            // persistence refusal is reported with its real reason and the
+            // prior setting stands.
+            bool persisted = repetitionGuard_->lookbackPersisted(sessionId);
+
+            if (lookbackMember != nullptr)
+            {
+                std::int64_t value = 0;
+
+                if (!lookbackMember->isInteger() || !lookbackMember->asInteger(value))
+                    return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                                  "the repetition lookback must be a whole number", false, true);
+
+                if (value < session::minimumRepetitionLookback)
+                    return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                                  "the repetition lookback must be at least "
+                                  + std::to_string(session::minimumRepetitionLookback)
+                                  + " actual tool executions", false, true);
+
+                const std::string owner = "session-repetition-lookback-set-" + sessionId + "-"
+                                          + std::to_string(++persistSubmitCount_);
+
+                persisted = store->setSessionMetadata(sessionId,
+                                                     session::repetitionLookbackMetadataKey,
+                                                     std::to_string(value), owner).submitted();
+
+                if (persisted)
+                    repetitionGuard_->rememberLookback(sessionId, value, true);
+                else
+                    outcome.result.setMember("reason", protocol::Value::text(
+                        "the repetition lookback could not be persisted; the prior setting stands"));
+            }
+
+            // The setting as the engine now holds it, reported as-is.
+            outcome.result.setMember("repetitionLookback",
+                protocol::Value::integer(repetitionGuard_->lookback(sessionId)));
+            outcome.result.setMember("repetitionLookbackPersisted",
+                protocol::Value::boolean(persisted));
+
+            return outcome;
+        }
         else if (suffix == "agent.reasoning_budget")
         {
             const protocol::Value* tokensMember = request.arguments.member("tokens");
@@ -1911,6 +2079,13 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
         // holds it. Null is Auto: no budget asked for. Never invented.
         outcome.result.setMember("reasoningBudgetTokens",
             reasoningBudgetValue(status.reasoningBudgetTokens));
+        // The session's Repetition lookback setting as the repetition guard
+        // holds it: the persistent per-session window the admission boundary
+        // considers. Never invented.
+        outcome.result.setMember("repetitionLookback",
+            protocol::Value::integer(repetitionGuard_->lookback(sessionId)));
+        outcome.result.setMember("repetitionLookbackPersisted",
+            protocol::Value::boolean(repetitionGuard_->lookbackPersisted(sessionId)));
 
         // The concise supervisory state, when a commander is established for
         // this session. Its absence stays absence and is never invented.
@@ -1925,13 +2100,19 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
     // Immediate, in-memory observations first.
     if (suffix == "now")
     {
-        const std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+        std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+
+        // The originating session is the default target; an explicit argument
+        // supports an intentional cross-session observation.
+        if (sessionId.empty())
+            sessionId = request.sessionId;
 
         if (sessionId.empty())
         {
             ++refusedExecutionCount_;
             return refuse(error, protocol::ProtocolFailure::InvalidArgument,
-                          "a session identity is required", false, false);
+                          "a session identity is required and no originating session was established",
+                          false, false);
         }
 
         if (nowTracker_ == nullptr)
@@ -2042,13 +2223,19 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
 
     if (suffix == "context")
     {
-        const std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+        std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+
+        // The originating session is the default target; an explicit argument
+        // supports an intentional cross-session observation.
+        if (sessionId.empty())
+            sessionId = request.sessionId;
 
         if (sessionId.empty())
         {
             ++refusedExecutionCount_;
             return refuse(error, protocol::ProtocolFailure::InvalidArgument,
-                          "a session identity is required", false, false);
+                          "a session identity is required and no originating session was established",
+                          false, false);
         }
 
         if (contextManager_ == nullptr)
@@ -2098,13 +2285,19 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
 
     if (suffix == "promote")
     {
-        const std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+        std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+
+        // The originating session is the default target; an explicit argument
+        // supports an intentional cross-session operation.
+        if (sessionId.empty())
+            sessionId = request.sessionId;
 
         if (sessionId.empty())
         {
             ++refusedExecutionCount_;
             return refuse(error, protocol::ProtocolFailure::InvalidArgument,
-                          "a session identity is required", false, false);
+                          "a session identity is required and no originating session was established",
+                          false, false);
         }
 
         if (contextManager_ == nullptr)
@@ -2146,13 +2339,19 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
 
     if (suffix == "optimize")
     {
-        const std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+        std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
+
+        // The originating session is the default target; an explicit argument
+        // supports an intentional cross-session operation.
+        if (sessionId.empty())
+            sessionId = request.sessionId;
 
         if (sessionId.empty())
         {
             ++refusedExecutionCount_;
             return refuse(error, protocol::ProtocolFailure::InvalidArgument,
-                          "a session identity is required", false, false);
+                          "a session identity is required and no originating session was established",
+                          false, false);
         }
 
         if (contextManager_ == nullptr)
@@ -2192,12 +2391,14 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
     }
 
     std::string sessionId = stringArgument(request.arguments, "sessionId", std::string());
-    // Mission 13.2 addendum: an invocation originating from a development
-    // session carries the session identity through the serving tool worker's
-    // request, exactly as the capability contract provides it. An operator
-    // invocation supplies it as an argument. The request-provided origin is
-    // authoritative when the argument is absent; it is never invented.
-    if (sessionId.empty())
+    // The originating session is the default target for session-scoped operations:
+    // an invocation originating from a serving tool worker carries the session
+    // identity through the request, authoritatively, exactly as the capability
+    // contract provides it. An operator invocation supplies it as an argument.
+    // An explicit argument supports an intentional cross-session operation.
+    // Creation is the exception: it establishes a separate, independent session
+    // and never defaults to the originating session.
+    if (sessionId.empty() && suffix != "create")
         sessionId = request.sessionId;
 
     if (sessionId.empty() && suffix != "create" && suffix != "list")
@@ -2426,6 +2627,57 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
                 value.setMember("recordCount", protocol::Value::integer(outcome.recordCount));
                 value.setMember("executionCount", protocol::Value::integer(outcome.executionCount));
                 value.setMember("todoCount", protocol::Value::integer(outcome.todoCount));
+
+                return value;
+            });
+    }
+    else if (suffix == "rename")
+    {
+        const std::string title = stringArgument(request.arguments, "title", std::string());
+
+        if (title.empty())
+        {
+            --inFlight_;
+            return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                          "a session title is required", false, false);
+        }
+
+        auto outcomeHolder = std::make_shared<std::shared_ptr<session::RenameSessionOutcome>>();
+
+        machines_.create<SessionOperationExecution>
+            (machines_, store, owner, request.correlationId, request.emitter, "session_renamed",
+            [store, outcomeHolder, sessionId, title, owner]
+            (std::string& failureMessage) -> bool
+            {
+                const auto submitted = store->renameSession(sessionId, title, owner);
+
+                if (!submitted.submitted())
+                {
+                    failureMessage = submitted.failureMessage;
+                    return false;
+                }
+
+                *outcomeHolder = submitted.outcome;
+
+                return true;
+            },
+            [this, outcomeHolder, sessionId]() -> protocol::Value
+            {
+                const session::RenameSessionOutcome& outcome = **outcomeHolder;
+
+                protocol::Value value = protocol::Value::object();
+
+                value.setMember("sessionId", protocol::Value::text(sessionId));
+                value.setMember("renamed", protocol::Value::boolean(outcome.found));
+
+                if (outcome.found)
+                {
+                    protocol::Value sessionValue = sessionInfoValue(outcome.session);
+
+                    setResolvedWorkspace(sessionValue, sessionId);
+
+                    value.setMember("session", std::move(sessionValue));
+                }
 
                 return value;
             });

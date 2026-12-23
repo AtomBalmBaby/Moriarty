@@ -530,6 +530,11 @@ test("unrelated record kinds are presented unchanged", () =>
 
     const { dom, app } = createHarness(history);
 
+    // The operator's system-events choice is enabled so the successful
+    // settlement event is displayed: unrelated record kinds are presented
+    // unchanged once the operator's presentation choice displays them.
+    dom.storage.setItem("moriarty-show-system-events", "on");
+
     app.widgets.conversation.refresh();
 
     // Every non-reasoning entry keeps its multi-line presentation exactly.
