@@ -34,10 +34,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
-
 #include "moriarty/engine/project_registry.h"
 #include "moriarty/engine/protocol.h"
 #include "moriarty/engine/protocol_capabilities.h"
@@ -643,6 +644,59 @@ private:
     std::size_t deferredRefusalCount_ = 0;
 
     std::size_t inFlight_ = 0;
+};
+// Read-only Git status capability for the selected session's authoritative project workspace.
+// Only the `status` operation is declared: it returns machine-readable porcelain data
+// and never depends on a connected VS Code participant.
+struct GitStatusSettings
+{
+    projects::WorkspaceResolver* workspaceResolver = nullptr;
+};
+
+class NativeGitStatusCapability final : public protocol::CapabilityImplementation
+{
+public:
+    explicit NativeGitStatusCapability(GitStatusSettings settings);
+
+    const protocol::CapabilityDeclaration& declaration() const override;
+    protocol::InvocationOutcome invoke(const protocol::InvocationRequest& request,
+                                        protocol::ProtocolError& error) override;
+
+    std::size_t invocationCount() const;
+
+private:
+    GitStatusSettings settings_;
+    std::size_t invocationCount_ = 0;
+};
+
+// Engine-side worktree change detection: stat authoritative project directories and
+// Git metadata, then publish one coalesced notification per changed project. This
+// avoids creating Git processes or polling from the browser.
+using GitChangeSink = std::function<void(const projects::ProjectInfo& project)>;
+
+class GitChangeWatcher final : public StateMachine
+{
+public:
+    enum State : StateValue
+    {
+        OBSERVE = 0x0100
+    };
+
+    GitChangeWatcher(projects::ProjectRegistry& registry, GitChangeSink sink,
+                     std::chrono::milliseconds cadence = std::chrono::milliseconds(500));
+
+    std::string implementationName() const override;
+    std::string describeState(StateValue value) const override;
+
+protected:
+    void execute() override;
+
+private:
+    projects::ProjectRegistry& registry_;
+    GitChangeSink sink_;
+    std::chrono::milliseconds cadence_;
+    std::chrono::steady_clock::time_point lastObserveAt_;
+    std::unordered_map<std::string, std::string> snapshots_;
 };
 }
 
