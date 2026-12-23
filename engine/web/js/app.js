@@ -29,7 +29,7 @@ const DEFAULT_LAYOUT =
     providers: { x: 12, y: 12, width: 340, height: 280 },
     sessions: { x: 364, y: 12, width: 340, height: 280 },
     source_control: { x: 1058, y: 746, width: 300, height: 190 },
-    agent: { x: 716, y: 12, width: 330, height: 280 }
+    agent: { x: 716, y: 12, width: 330, height: 280 },
     todo: { x: 1058, y: 12, width: 300, height: 280 },
     conversation: { x: 12, y: 304, width: 692, height: 430 },
     current_activity: { x: 716, y: 304, width: 330, height: 430 },
