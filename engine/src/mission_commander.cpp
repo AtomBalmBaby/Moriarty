@@ -1074,6 +1074,52 @@ void MissionCommander::notify(const std::string& kind, const protocol::Value& de
     notifier_(content);
 }
 
+void MissionCommander::observeRepetitionIntervention(const protocol::Value& occurrence)
+{
+    std::string reason;
+    std::string invocationId;
+    std::int64_t repetitionCount = 0;
+    std::int64_t occurredAtMs = 0;
+
+    if (const protocol::Value* member = occurrence.member("reason"))
+        member->asString(reason);
+
+    if (const protocol::Value* member = occurrence.member("invocationId"))
+        member->asString(invocationId);
+
+    if (const protocol::Value* member = occurrence.member("repetitionCount"))
+        member->asInteger(repetitionCount);
+
+    if (const protocol::Value* member = occurrence.member("occurredAtMs"))
+        member->asInteger(occurredAtMs);
+
+    std::uint64_t atMs = occurredAtMs > 0
+        ? static_cast<std::uint64_t>(occurredAtMs)
+        : static_cast<std::uint64_t>(
+              std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::system_clock::now().time_since_epoch()).count());
+
+    CommanderRecord record;
+
+    record.atMs = atMs;
+    record.decision = "repetition-intervention-observed";
+    record.provenance = "tool-dispatcher";
+    record.reason = reason;
+    record.obligationId = invocationId;
+    record.unsuccessfulAttempts = repetitionCount > 0
+        ? static_cast<std::size_t>(repetitionCount) : 0;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        addRecord(record);
+    }
+
+    // The occurrence is published through the existing notification
+    // infrastructure; no supervisory decision is established in response.
+
+    notify("repetition-intervention", occurrence);
+}
+
 void MissionCommander::execute()
 {
     switch (state)

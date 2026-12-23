@@ -9,6 +9,7 @@
 
 #include "moriarty/engine/tool_workers.h"
 #include "moriarty/engine/project_registry.h"
+#include "moriarty/engine/tool_repetition.h"
 
 #include <chrono>
 #include <cstdio>
@@ -32,7 +33,8 @@ ToolWorker::ToolWorker(std::string sessionId,
                        std::string callId,
                        protocol::Value arguments,
                        protocol::CapabilityRegistry* registry,
-                       std::shared_ptr<session::SessionStore> store)
+                       std::shared_ptr<session::SessionStore> store,
+                       ToolRepetitionGuard* repetitionGuard)
     : sessionId_(std::move(sessionId)),
       invocationRecordId_(std::move(invocationRecordId)),
       operation_(std::move(operation)),
@@ -40,7 +42,8 @@ ToolWorker::ToolWorker(std::string sessionId,
       callId_(std::move(callId)),
       arguments_(std::move(arguments)),
       registry_(registry),
-      store_(std::move(store))
+      store_(std::move(store)),
+      repetitionGuard_(repetitionGuard)
 {
     state = worker::INITIALISE;
 }
@@ -66,6 +69,8 @@ std::string ToolWorker::describeState(StateValue value) const
             return "await-settlement: observing the deferred capability settlement";
         case worker::PUBLISH_RESULT:
             return "publish-result: committing the result and its execution evidence";
+        case worker::ADMIT:
+            return "admit: observing the session's last consecutive actual tool executions";
         case system::SHUTDOWN:
             return "shutdown";
         case system::ERROR:
@@ -187,6 +192,82 @@ void ToolWorker::execute()
             {
                 resultStatus_ = "unrecognized";
                 resultContent_ = "the operation was not available for this session's project: " + error.describe();
+                state = worker::PUBLISH_RESULT;
+                break;
+            }
+
+            // The repetition admission boundary is consulted before execution
+            // when a guard is established; otherwise the invocation proceeds
+            // exactly as before.
+            state = (repetitionGuard_ != nullptr && store_ != nullptr)
+                ? worker::ADMIT : worker::EXECUTE;
+        }
+
+        break;
+
+        case worker::ADMIT:
+        {
+            if (!admissionSubmission_.submitted())
+            {
+                admissionOwner_ = "tool-admit-" + invocationRecordId_ + "-" +
+                                  std::to_string(++admissionSubmitCount_);
+
+                admissionSubmission_ = repetitionGuard_->observe(*store_, sessionId_,
+                                                               admissionOwner_);
+
+                if (!admissionSubmission_.submitted())
+                {
+                    // The admission retrieval could not be submitted; the
+                    // invocation proceeds and the failure is reported by its
+                    // absence, never accommodated.
+                    state = worker::EXECUTE;
+                    break;
+                }
+            }
+
+            database::CompletedOperation record;
+
+            if (!store_->scope()->takeCompletedFor(admissionOwner_, record))
+                return;
+
+            const bool observed = record.status == database::OperationStatus::Succeeded &&
+                                  admissionSubmission_.outcome != nullptr &&
+                                  admissionSubmission_.outcome->succeeded;
+
+            // The observed outcome is held before the submission is consumed.
+            const std::shared_ptr<session::RecentExecutionsOutcome> outcome =
+                admissionSubmission_.outcome;
+
+            // The submission is consumed here whatever the observation reported.
+            admissionSubmission_ = session::Submitted<session::RecentExecutionsOutcome>{};
+
+            if (!observed)
+            {
+                // A retrieval that failed is reported by its absence: the
+                // invocation proceeds without interception rather than being
+                // refused on an unavailable observation.
+                state = worker::EXECUTE;
+                break;
+            }
+
+            const RepetitionDecision decision = repetitionGuard_->decide(
+                operation_, arguments_, outcome->executions);
+
+            if (decision.intercepted)
+            {
+                // The occurrence is published for the Mission Commander before
+                // the refusal is committed; the intervention proceeds regardless
+                // of Auto-continue and of the commander's availability.
+                repetitionGuard_->publishIntervention(sessionId_, invocationRecordId_,
+                                                      operation_, decision);
+
+                repetitionIntercepted_ = true;
+
+                std::lock_guard<std::mutex> lock(settlementMutex_);
+
+                resultStatus_ = "refused";
+                resultContent_ = repetitionWarning;
+
                 state = worker::PUBLISH_RESULT;
                 break;
             }
@@ -327,6 +408,14 @@ void ToolWorker::publishStep()
                 if (!executionProject_.empty())
                     metadata.setMember("executionProject", protocol::Value::text(executionProject_));
 
+                // The truthful refusal marker: the repetition intervention
+                // refused this invocation before execution, and the result is
+                // the corrective warning delivered through the ordinary
+                // tool-result path.
+                if (repetitionIntercepted_)
+                    metadata.setMember("intervention",
+                                       protocol::Value::text("tool-repetition-refused"));
+
                 resultSubmission_ = store_->recordToolResult(sessionId_, invocationRecordId_,
                                                               status, content, metadata.serialize(),
                                                               resultOwner_);
@@ -351,7 +440,10 @@ void ToolWorker::publishStep()
                 return;
             }
 
-            publishStep_ = PublishStep::Execution;
+            // An intercepted invocation was never executed: no execution
+            // record is committed for it. The corrective result stands as the
+            // truthful correlated record and the worker finishes.
+            publishStep_ = repetitionIntercepted_ ? PublishStep::Done : PublishStep::Execution;
         }
 
         break;
@@ -418,11 +510,13 @@ void ToolWorker::publishStep()
 BashSessionWorker::BashSessionWorker(std::string sessionId,
                                      std::shared_ptr<session::SessionStore> store,
                                      std::string workingDirectory,
-                                     std::chrono::milliseconds pollInterval)
+                                      std::chrono::milliseconds pollInterval,
+                                      ToolRepetitionGuard* repetitionGuard)
     : sessionId_(std::move(sessionId)),
       store_(std::move(store)),
       workingDirectory_(std::move(workingDirectory)),
-      pollInterval_(pollInterval)
+      pollInterval_(pollInterval),
+      repetitionGuard_(repetitionGuard)
 {
     state = bash::WAIT;
 }
@@ -446,6 +540,8 @@ std::string BashSessionWorker::describeState(StateValue value) const
             return "execute: running the delivered command";
         case bash::PUBLISH_RESULT:
             return "publish-result: committing the command's result";
+        case bash::ADMIT:
+            return "admit: observing the session's last consecutive actual tool executions";
         case bash::SHUTDOWN:
             return "shutdown: settling the session";
         case system::SHUTDOWN:
@@ -527,6 +623,76 @@ void BashSessionWorker::execute()
             }
 
             currentWork_ = std::move(item);
+            // The repetition admission boundary is consulted before execution
+            // when a guard is established; otherwise the command proceeds
+            // exactly as before.
+            state = (repetitionGuard_ != nullptr && store_ != nullptr)
+                ? bash::ADMIT : bash::EXECUTE;
+        }
+
+        break;
+
+        case bash::ADMIT:
+        {
+            if (!admissionSubmission_.submitted())
+            {
+                admissionOwner_ = "bash-admit-" + currentWork_.invocationRecordId + "-" +
+                                  std::to_string(++admissionSubmitCount_);
+
+                admissionSubmission_ = repetitionGuard_->observe(*store_, sessionId_,
+                                                               admissionOwner_);
+
+                if (!admissionSubmission_.submitted())
+                {
+                    // The admission retrieval could not be submitted; the
+                    // command proceeds and the failure is reported by its
+                    // absence, never accommodated.
+                    state = bash::EXECUTE;
+                    break;
+                }
+            }
+
+            database::CompletedOperation record;
+
+            if (!store_->scope()->takeCompletedFor(admissionOwner_, record))
+                return;
+
+            const bool observed = record.status == database::OperationStatus::Succeeded &&
+                                  admissionSubmission_.outcome != nullptr &&
+                                  admissionSubmission_.outcome->succeeded;
+
+            // The observed outcome is held before the submission is consumed;
+            // the next command submits its own observation.
+            const std::shared_ptr<session::RecentExecutionsOutcome> outcome =
+                admissionSubmission_.outcome;
+
+            admissionSubmission_ = session::Submitted<session::RecentExecutionsOutcome>{};
+
+            if (!observed)
+            {
+                // A retrieval that failed is reported by its absence: the
+                // command proceeds without interception.
+                state = bash::EXECUTE;
+                break;
+            }
+
+            const RepetitionDecision decision = repetitionGuard_->decide(
+                currentWork_.operation, currentWork_.arguments, outcome->executions);
+
+            if (decision.intercepted)
+            {
+                repetitionGuard_->publishIntervention(sessionId_, currentWork_.invocationRecordId,
+                                                      currentWork_.operation, decision);
+
+                repetitionIntercepted_ = true;
+
+                currentStatus_ = "refused";
+                currentContent_ = repetitionWarning;
+
+                state = bash::PUBLISH_RESULT;
+                break;
+            }
+
             state = bash::EXECUTE;
         }
 
@@ -604,6 +770,14 @@ void BashSessionWorker::execute()
                 protocol::Value metadata = protocol::Value::object();
                 metadata.setMember("executionOrigin", protocol::Value::text("native-engine"));
 
+                // The truthful refusal marker: the repetition intervention
+                // refused this command before execution, and the result is the
+                // corrective warning delivered through the ordinary tool-result
+                // path.
+                if (repetitionIntercepted_)
+                    metadata.setMember("intervention",
+                                       protocol::Value::text("tool-repetition-refused"));
+
                 if (!workingDirectory_.empty())
                 {
                     const std::string projectId = projects::projectIdForWorkspace(workingDirectory_);
@@ -634,6 +808,7 @@ void BashSessionWorker::execute()
             currentWork_ = BashWorkItem();
             currentStatus_.clear();
             currentContent_.clear();
+            repetitionIntercepted_ = false;
 
             state = shutdownRequested_.load() ? bash::SHUTDOWN : bash::WAIT;
         }

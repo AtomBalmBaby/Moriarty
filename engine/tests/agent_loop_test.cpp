@@ -59,6 +59,7 @@
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
 #include "moriarty/engine/threaded_registry.h"
+#include "moriarty/engine/tool_repetition.h"
 
 using namespace moriarty::engine;
 using namespace moriarty::engine::agent;
@@ -955,7 +956,11 @@ struct AgentFixture
     }
 
     // The agentic loop admitted for independent execution through the registry.
-    std::shared_ptr<AgentLoop> makeLoop(const std::string& sessionId)
+    // The repetition admission guard the loop hands to its dispatched tool
+    // workers (the ported Twinny repeat guard). Null leaves admission
+    // unguarded as before.
+    std::shared_ptr<AgentLoop> makeLoop(const std::string& sessionId,
+                                         moriarty::engine::workers::ToolRepetitionGuard* guard = nullptr)
     {
         AgentLoopSettings settings;
         settings.pollingInterval = std::chrono::milliseconds(20);
@@ -964,6 +969,11 @@ struct AgentFixture
         auto loop = std::make_shared<AgentLoop>(workers, settings, sessionId, store, &capabilities,
                                                queueFor(sessionId), &nowTracker, contextManager.get(),
                                                &workspaceResolver);
+
+        // The repetition admission guard is established with the loop before
+        // it is admitted for independent execution.
+        if (guard != nullptr)
+            loop->setToolRepetitionGuard(guard);
 
         workers.registerThread("agent-loop-" + sessionId, loop);
 
@@ -4359,6 +4369,298 @@ void checkSourceEditCycle()
     cleanup(root);
 }
 
+// ---------------------------------------------------------------------------
+// Tool repetition intervention end to end.
+//
+// The model requests one tool call four consecutive times with unchanged
+// output. The first three execute through the real capability and return
+// equivalent results; the fourth is intercepted before execution; the
+// corrective warning reaches the model through the ordinary tool-result
+// delivery path, and the model then settles. The guard is established with
+// the loop: the loop itself contains no repetition detection logic.
+// ---------------------------------------------------------------------------
+
+void checkToolRepetitionInterception()
+{
+    std::cout << "agent-loop-tool-repetition-interception\n";
+
+    const std::string root = scratchRoot("tool-repetition");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    const std::string path = root + "/note.txt";
+
+    {
+        std::ofstream file(path);
+        file << "hello from the agent";
+    }
+
+    Value readArgumentsValue = Value::object();
+    readArgumentsValue.setMember("path", Value::text(path));
+
+    // The argument text serialized through the engine's own value serializer,
+    // exactly as the working fixture checks build it: the serializer escapes
+    // for the wire and the adapter decodes it once into valid JSON.
+    const std::string readArguments = readArgumentsValue.serialize();
+
+    // Four consecutive identical calls, then the model settles.
+    server.pushScript(toolCallFixtureScript("call-read-1", "filesystem_read", readArguments));
+    server.pushScript(toolCallFixtureScript("call-read-2", "filesystem_read", readArguments));
+    server.pushScript(toolCallFixtureScript("call-read-3", "filesystem_read", readArguments));
+    server.pushScript(toolCallFixtureScript("call-read-4", "filesystem_read", readArguments));
+    server.pushScript(finalTextScript("The redundant call was intercepted."));
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "mission-repetition-e2e";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    std::shared_ptr<ProviderConnection> connection = fixture.makeConnection(sessionId);
+
+    require(connection != nullptr, "the provider connection was admitted for independent execution");
+
+    // The repetition guard is established with the loop.
+    moriarty::engine::workers::ToolRepetitionGuard guard(nullptr);
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId, &guard);
+
+    require(loop != nullptr, "the agent loop was admitted for independent execution");
+
+    require(loop->submitUserMessage("Read the note four times and then confirm.",
+                                    "fixture-intent", "fixture-model"),
+            "the operator direction was submitted");
+
+    require(fixture.drive([&]
+    {
+        return loop->initialScanComplete() && server.connectionsHandled() >= 1;
+    }, 10000), "the loop observed the committed direction and submitted the first inference");
+
+    const bool reachedWaiting = fixture.drive(
+        [&]
+        {
+            return server.connectionsHandled() >= 5 &&
+                   fixture.deliveredCount(sessionId) >= 5 &&
+                   static_cast<StateValue>(loop->currentState()) == loop::WAIT;
+        }, 60000);
+
+    require(reachedWaiting, "the agentic cycle completed and the loop returned to waiting");
+
+    if (!reachedWaiting)
+    {
+        const AgentStatus diagnosticStatus = loop->status();
+        std::cout << "  DIAG: state=" << loop->describeState(diagnosticStatus.state)
+                  << " paused=" << diagnosticStatus.paused
+                  << " stopped=" << diagnosticStatus.stopped
+                  << " connections=" << server.connectionsHandled()
+                  << " delivered=" << fixture.deliveredCount(sessionId)
+                  << " submitted=" << fixture.submittedCount(sessionId)
+                  << " invocations=" << fixture.countRecords(sessionId, recordToolInvocation)
+                  << " results=" << fixture.countRecords(sessionId, recordToolResult)
+                  << " capabilityInvocations=" << fixture.filesystem->invocationCount()
+                  << " pendingResults=" << diagnosticStatus.pendingResultIds.size()
+                  << " pendingInvocations=" << diagnosticStatus.pendingInvocationIds.size()
+                  << " intervention=" << diagnosticStatus.interventionReason << '\n';
+        const std::vector<SessionRecord> diagnosticInvocations =
+            fixture.recordsOf(sessionId, recordToolInvocation);
+
+        for (const SessionRecord& invocation : diagnosticInvocations)
+            std::cout << "  DIAG invocation: id=" << invocation.id
+                      << " payload=" << invocation.payload << '\n';
+    }
+
+    // Three equivalent calls executed; the fourth was intercepted without execution.
+    require(fixture.filesystem->invocationCount() == 3,
+            "exactly three capability invocations were executed; the fourth was not");
+
+    require(fixture.countRecords(sessionId, recordToolInvocation) == 4,
+            "all four invocations were committed, including the refused one");
+
+    require(fixture.waitForRecordCount(sessionId, recordToolResult, 4, 10000),
+            "four results were committed");
+
+    const std::vector<SessionRecord> results = fixture.recordsOf(sessionId, recordToolResult);
+
+    require(results.size() == 4, "four tool results are committed exactly once");
+
+    if (results.size() == 4)
+    {
+        bool refusedFound = false;
+        bool warningFound = false;
+
+        for (const SessionRecord& result : results)
+            if (result.payload.find("\"status\":\"refused\"") != std::string::npos &&
+                result.content.find("WARNING: You have performed the same tool call three consecutive times")
+                    != std::string::npos)
+            {
+                refusedFound = true;
+                warningFound = true;
+            }
+
+        require(refusedFound, "the fourth result was committed as a truthful refusal");
+        require(warningFound, "the corrective warning stands as the fourth result's content");
+    }
+
+    // The corrective warning reached the model through normal result delivery.
+    const std::vector<std::string> bodies = server.requestBodies();
+
+    require(bodies.size() == 5, "exactly five inference requests were submitted");
+
+    if (bodies.size() == 5)
+    {
+        const std::vector<Value> fifth = requestMessages(bodies[4]);
+
+        bool warningDelivered = false;
+
+        for (const Value& requestMessage : fifth)
+        {
+            std::string content;
+
+            if (requestMessage.member("content") != nullptr &&
+                requestMessage.member("content")->asString(content) &&
+                content.find("WARNING: You have performed the same tool call three consecutive times")
+                    != std::string::npos)
+                warningDelivered = true;
+        }
+
+        require(warningDelivered,
+                "the fifth inference request carries the corrective warning through the ordinary tool-result path");
+    }
+
+    require(fixture.countRecords(sessionId, recordAssistantResponse) == 5,
+            "the five resolved inference outcomes were committed as assistant responses");
+
+    require(fixture.submittedCount(sessionId) == 5 && fixture.deliveredCount(sessionId) == 5,
+            "no inference request was queued or delivered twice");
+
+    require(loop->status().state == loop::WAIT, "the published state describes waiting");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
+// Three matching calls separated by an unrelated execution do not trigger the
+// consecutive-repetition guard: every call executes and the model settles.
+void checkToolRepetitionInterleaved()
+{
+    std::cout << "agent-loop-tool-repetition-interleaved\n";
+
+    const std::string root = scratchRoot("tool-repetition-interleaved");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    const std::string notePath = root + "/note.txt";
+    const std::string otherPath = root + "/other.txt";
+
+    {
+        std::ofstream noteFile(notePath);
+        noteFile << "note content";
+        std::ofstream otherFile(otherPath);
+        otherFile << "other content";
+    }
+
+    Value noteArgumentsValue = Value::object();
+    noteArgumentsValue.setMember("path", Value::text(notePath));
+    Value otherArgumentsValue = Value::object();
+    otherArgumentsValue.setMember("path", Value::text(otherPath));
+
+    const std::string noteArguments = noteArgumentsValue.serialize();
+    const std::string otherArguments = otherArgumentsValue.serialize();
+
+    // note, other, note, note, note — the last three before the final call are
+    // other, note, note: not three consecutive matching executions.
+    server.pushScript(toolCallFixtureScript("call-1", "filesystem_read", noteArguments));
+    server.pushScript(toolCallFixtureScript("call-2", "filesystem_read", otherArguments));
+    server.pushScript(toolCallFixtureScript("call-3", "filesystem_read", noteArguments));
+    server.pushScript(toolCallFixtureScript("call-4", "filesystem_read", noteArguments));
+    server.pushScript(toolCallFixtureScript("call-5", "filesystem_read", noteArguments));
+    server.pushScript(finalTextScript("All five calls executed."));
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "mission-repetition-interleaved";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    std::shared_ptr<ProviderConnection> connection = fixture.makeConnection(sessionId);
+
+    require(connection != nullptr, "the provider connection was admitted for independent execution");
+
+    moriarty::engine::workers::ToolRepetitionGuard guard(nullptr);
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId, &guard);
+
+    require(loop != nullptr, "the agent loop was admitted for independent execution");
+
+    require(loop->submitUserMessage("Read the note and the other file, then confirm.",
+                                    "fixture-intent", "fixture-model"),
+            "the operator direction was submitted");
+
+    require(fixture.drive([&]
+    {
+        return loop->initialScanComplete() && server.connectionsHandled() >= 1;
+    }, 10000), "the loop observed the committed direction and submitted the first inference");
+
+    const bool reachedWaiting = fixture.drive(
+        [&]
+        {
+            return server.connectionsHandled() >= 6 &&
+                   fixture.deliveredCount(sessionId) >= 6 &&
+                   static_cast<StateValue>(loop->currentState()) == loop::WAIT;
+        }, 60000);
+
+    require(reachedWaiting, "the agentic cycle completed and the loop returned to waiting");
+
+    // Every call executed: the interleaved unrelated call interrupted the
+    // matching sequence, so nothing was intercepted.
+    require(fixture.filesystem->invocationCount() == 5,
+            "all five calls executed; the consecutive-repetition guard did not trigger");
+
+    require(fixture.countRecords(sessionId, recordToolResult) == 5,
+            "five results were committed");
+
+    const std::vector<SessionRecord> results = fixture.recordsOf(sessionId, recordToolResult);
+
+    require(results.size() == 5, "five tool results are committed exactly once");
+
+    if (results.size() == 5)
+    {
+        bool refusedFound = false;
+
+        for (const SessionRecord& result : results)
+            if (result.payload.find("\"status\":\"refused\"") != std::string::npos)
+                refusedFound = true;
+
+        require(!refusedFound, "no result was refused: no interception occurred");
+    }
+
+    require(fixture.waitForRecordCount(sessionId, recordAssistantResponse, 6, 10000),
+            "the six resolved inference outcomes became committed");
+    require(fixture.countRecords(sessionId, recordAssistantResponse) == 6,
+            "the six resolved inference outcomes were committed as assistant responses");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
 int main(int argc, char** argv)
 {
     const std::string check = argc > 1 ? argv[1] : std::string();
@@ -4409,6 +4711,10 @@ int main(int argc, char** argv)
         checkLegacySessionRouting();
     else if (check == "agent-loop-source-edit-cycle")
         checkSourceEditCycle();
+    else if (check == "agent-loop-tool-repetition-interception")
+        checkToolRepetitionInterception();
+    else if (check == "agent-loop-tool-repetition-interleaved")
+        checkToolRepetitionInterleaved();
     else
     {
         std::cerr << "unknown check: " << check << '\n';

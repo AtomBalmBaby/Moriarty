@@ -507,6 +507,56 @@ button.issued
     font-family: var(--mono);
 }
 
+/* --- Session clipboard control --------------------------------------------- */
+
+.list-item .clipboard-button
+{
+    float: right;
+    margin-left: 6px;
+    background: none;
+    border: 1px solid var(--panel-border);
+    border-radius: 4px;
+    color: var(--text-dim);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 1px 6px;
+}
+
+.list-item .clipboard-button:hover
+{
+    color: var(--accent);
+    border-color: var(--accent);
+}
+
+.list-item .clipboard-menu
+{
+    margin-top: 6px;
+    display: flex;
+    gap: 6px;
+}
+
+.list-item .clipboard-action
+{
+    background: #1c2430;
+    border: 1px solid var(--panel-border);
+    border-radius: 4px;
+    color: var(--text);
+    cursor: pointer;
+    font-size: 11px;
+    padding: 3px 8px;
+}
+
+.list-item .clipboard-action:hover
+{
+    border-color: var(--accent);
+}
+
+.list-item .copy-confirmation
+{
+    color: var(--tool-result);
+}
+
+
 table
 {
     width: 100%;

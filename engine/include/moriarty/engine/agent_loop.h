@@ -187,6 +187,12 @@ public:
     bool withholdPendingResult(const std::string& invocationId);
     bool deletePendingResult(const std::string& invocationId);
 
+    // The repetition admission guard the loop hands to the tool workers it
+    // dispatches (the ported Twinny repeat guard). Null leaves admission
+    // unguarded as before. The loop holds this dependency; it contains no
+    // repetition detection logic itself.
+    void setToolRepetitionGuard(workers::ToolRepetitionGuard* guard);
+
     bool initialScanComplete() const;
 
     AgentStatus status() const;
@@ -319,6 +325,10 @@ private:
     // Persistent workers this loop spawned, for cancellation and identity.
     std::unordered_map<std::string, std::weak_ptr<workers::BashSessionWorker>> bashWorkers_;
     std::vector<std::weak_ptr<workers::ToolWorker>> spawnedWorkers_;
+
+    // The repetition admission guard handed to dispatched tool workers. Set
+    // through the setter; the loop itself contains no repetition detection.
+    workers::ToolRepetitionGuard* repetitionGuard_ = nullptr;
 };
 
 }

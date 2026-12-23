@@ -392,6 +392,36 @@ struct RepetitionOutcome
     std::vector<RepetitionRun> runs;
 };
 
+// One actual tool execution observed for the tool repetition intervention:
+// the committed tool invocation joined to its correlated committed result
+// through the authoritative correlation identity, by one bounded retrieval
+// over the existing session database. It carries the invocation's effective
+// operation and its committed argument text exactly as committed, and the
+// result's truthful status and content. Incidental execution metadata is not
+// part of this representation.
+struct RecentExecution
+{
+    std::string invocationId;
+    std::int64_t seq = 0;
+    std::string operation;
+    std::string arguments;
+    std::string status;
+    std::string content;
+    std::string resultId;
+};
+
+struct RecentExecutionsOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+
+    // The session's last actual tool executions in chronological order, oldest
+    // first. The count is bounded by the requested limit; retrieval cost never
+    // grows with the total session history.
+    std::vector<RecentExecution> executions;
+};
+
 struct TodoOutcome
 {
     bool succeeded = false;
@@ -588,6 +618,17 @@ public:
                                                  const std::string& operation,
                                                  std::int64_t minRun,
                                                  const std::string& owner);
+
+    // One bounded retrieval of the session's last actual tool executions: each
+    // committed tool invocation joined to its correlated committed result
+    // through the authoritative correlation identity, restricted to executions
+    // that actually ran (a truthful succeeded or failed result). The rows are
+    // selected before any operation or argument filtering, so a matching run
+    // interrupted by unrelated executions remains observable. It never blocks
+    // and its cost is bounded by the limit, not by the history size.
+    Submitted<RecentExecutionsOutcome> fetchRecentExecutions(const std::string& sessionId,
+                                                             std::int64_t limit,
+                                                             const std::string& owner);
 
     // Session-scoped TODOs.
     Submitted<TodoOutcome> addTodo(const std::string& sessionId,

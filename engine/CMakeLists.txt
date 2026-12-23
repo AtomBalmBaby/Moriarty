@@ -143,6 +143,7 @@ add_library(moriarty_engine_core
     src/mission_commander.cpp
     src/threaded_registry.cpp
     src/tool_workers.cpp
+    src/tool_repetition.cpp
     src/outgoing_inference.cpp
     src/provider_connection.cpp
     src/capability_demo.cpp
@@ -615,6 +616,8 @@ set(AGENT_LOOP_CHECKS
     agent-loop-project-capability-routing
     agent-loop-legacy-session-routing
     agent-loop-source-edit-cycle
+    agent-loop-tool-repetition-interception
+    agent-loop-tool-repetition-interleaved
 )
 
 foreach(check IN LISTS AGENT_LOOP_CHECKS)
@@ -651,6 +654,31 @@ set(MISSION_COMMANDER_CHECKS
 
 foreach(check IN LISTS MISSION_COMMANDER_CHECKS)
     add_test(NAME ${check} COMMAND engine_mission_commander_test ${check})
+endforeach()
+
+# Focused verification of the tool repetition intervention. Each check gets its
+# own real exit code. The actual production interfaces run: the SessionStore's
+# single bounded retrieval over the existing session database, the deterministic
+# admission decision, the real ToolWorker through the real native filesystem
+# capability and the registry's remote router for a participant-supplied
+# capability, and the real Mission Commander observation. Every database lives
+# in an isolated scratch directory created by the test itself; no production
+# database, provider configuration or credential is touched.
+add_executable(engine_tool_repetition_test tests/tool_repetition_test.cpp)
+target_link_libraries(engine_tool_repetition_test PRIVATE moriarty_engine_core)
+
+set(TOOL_REPETITION_CHECKS
+    repetition-admission-query
+    repetition-interleaved-not-triggered
+    repetition-changed-result-prevents-interception
+    repetition-session-isolation
+    repetition-refused-result-is-not-an-execution
+    repetition-worker-native
+    repetition-worker-remote
+    repetition-query-plan)
+
+foreach(check IN LISTS TOOL_REPETITION_CHECKS)
+    add_test(NAME ${check} COMMAND engine_tool_repetition_test ${check})
 endforeach()
 
 # Focused independent-thread registry verification (Mission 11.1, §1–§2, §11).

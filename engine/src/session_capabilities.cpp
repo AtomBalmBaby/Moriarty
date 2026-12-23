@@ -1077,7 +1077,8 @@ NativeSessionCapability::NativeSessionCapability(StateMachineList& machines,
       workspaceResolver_(workspaceResolver),
       projectRegistry_(projectRegistry),
       commanders_(commanders),
-      missionNotifier_(std::move(missionNotifier))
+      missionNotifier_(std::move(missionNotifier)),
+      repetitionGuard_(std::make_unique<workers::ToolRepetitionGuard>(commanders))
 {
 }
 
@@ -1128,6 +1129,12 @@ std::shared_ptr<agent::AgentLoop> NativeSessionCapability::ensureAgentLoop(const
     std::shared_ptr<agent::AgentLoop> loop = std::make_shared<agent::AgentLoop>(
         *workers_, settings, sessionId, store, capabilityRegistry_, queue.get(), nowTracker_,
         contextManager_, workspaceResolver_);
+
+    // The repetition admission guard: the loop hands it to the tool workers it
+    // dispatches, covering native and remotely supplied capabilities at their
+    // common admission boundary. The loop itself contains no repetition
+    // detection logic.
+    loop->setToolRepetitionGuard(repetitionGuard_.get());
 
     workers_->registerThread("agent-loop-" + sessionId, loop);
 

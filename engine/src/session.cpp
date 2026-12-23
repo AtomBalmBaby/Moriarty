@@ -176,6 +176,13 @@ const char* handoffsTableSql =
     "created_at TEXT NOT NULL,"
     "activated_at TEXT NOT NULL DEFAULT '',"
     "FOREIGN KEY (session_id) REFERENCES sessions(id))";
+// The correlated-result lookup index: one invocation's committed result is
+// found through the parent-lookup index, so the bounded repetition retrieval
+// never probes the whole record history. Additive and idempotent; existing
+// committed information is never rewritten or deleted by it.
+const char* sessionRecordsParentIndexSql =
+    "CREATE INDEX IF NOT EXISTS session_records_parent_lookup"
+    " ON session_records(session_id, parent_id)";
 
 // Assign the next sequence within one session's named table, inside a
 // transaction. Callers hold an open write transaction.
@@ -1460,6 +1467,125 @@ Submitted<RepetitionOutcome> SessionStore::detectRepetition(const std::string& s
         owner, outcome);
 }
 
+Submitted<RecentExecutionsOutcome> SessionStore::fetchRecentExecutions(const std::string& sessionId,
+                                                                      std::int64_t limit,
+                                                                      const std::string& owner)
+{
+    auto outcome = std::make_shared<RecentExecutionsOutcome>();
+
+    const std::int64_t boundedLimit = limit > 0 ? limit : 3;
+
+    return submitOperation(
+        [outcome, sessionId, boundedLimit]
+        (sqlite::Connection& connection, database::OperationResult& result)
+        {
+            sqlite::ErrorInfo error;
+
+            if (sessionId.empty())
+            {
+                failOperation(result, "a session identity is required");
+                outcome->message = "a session identity is required";
+                return;
+            }
+
+            sqlite::Statement statement;
+
+            // One bounded query over the existing session database: the
+            // session's last three actual tool executions, each committed tool
+            // invocation joined to its correlated committed result through the
+            // authoritative correlation identity (a result's parent is its
+            // invocation). The last invocations are selected before any
+            // operation or argument comparison, so a matching run interrupted
+            // by unrelated executions remains observable. Only invocations
+            // whose committed result reports a truthful execution (succeeded
+            // or failed) are actual executions; a refusal never counts as one.
+            // The bounded inner selection scans the session's sequence index
+            // and probes correlated results through the parent-lookup index,
+            // so retrieval cost stays bounded by the limit rather than the
+            // total history size.
+            const std::string sql =
+                "SELECT inv.id, inv.seq, inv.payload, res.id, res.content, res.payload"
+                " FROM (SELECT rec.id, rec.session_id, rec.seq, rec.payload"
+                " FROM session_records rec"
+                " WHERE rec.session_id = ? AND rec.kind = 'tool_invocation'"
+                " AND EXISTS (SELECT 1 FROM session_records res"
+                " WHERE res.parent_id = rec.id AND res.session_id = rec.session_id"
+                " AND res.kind = 'tool_result'"
+                " AND (res.payload LIKE '{\"status\":\"succeeded\",%'"
+                " OR res.payload LIKE '{\"status\":\"failed\",%'))"
+                " ORDER BY rec.seq DESC"
+                " LIMIT ?) inv"
+                " JOIN session_records res"
+                " ON res.parent_id = inv.id AND res.session_id = inv.session_id"
+                " AND res.kind = 'tool_result'"
+                " WHERE (res.payload LIKE '{\"status\":\"succeeded\",%'"
+                " OR res.payload LIKE '{\"status\":\"failed\",%')"
+                " ORDER BY inv.seq ASC";
+
+            if (!connection.prepare(sql, statement, error))
+            {
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
+            }
+
+            statement.bindText(1, sessionId);
+            statement.bindInteger(2, boundedLimit);
+
+            std::vector<RecentExecution> collected;
+
+            while (statement.step(error))
+            {
+                RecentExecution execution;
+
+                execution.invocationId = statement.columnText(0);
+                execution.seq = statement.columnInteger(1);
+
+                // The invocation payload carries the effective operation and the
+                // committed arguments exactly as committed. An unreadable payload
+                // stays absence and is never repaired.
+                json::Document invocation;
+                std::string message;
+
+                if (json::Document::parse(statement.columnText(2), invocation, message) &&
+                    invocation.root().type() == json::Type::Object)
+                {
+                    if (const json::Node* operation = invocation.root().member("operation"))
+                        operation->asString(execution.operation, message);
+
+                    if (const json::Node* arguments = invocation.root().member("arguments"))
+                        if (!arguments->isNull())
+                            execution.arguments = arguments->serialize();
+                }
+
+                execution.resultId = statement.columnText(3);
+                execution.content = statement.columnText(4);
+
+                // The result payload reports the truthful status.
+                json::Document toolResult;
+                std::string resultMessage;
+
+                if (json::Document::parse(statement.columnText(5), toolResult, resultMessage) &&
+                    toolResult.root().type() == json::Type::Object)
+                {
+                    if (const json::Node* status = toolResult.root().member("status"))
+                        status->asString(execution.status, resultMessage);
+                }
+
+                collected.push_back(std::move(execution));
+            }
+
+            // The query returns the executions in chronological order, oldest
+            // first; no reordering is applied.
+
+            outcome->executions = std::move(collected);
+            outcome->succeeded = true;
+            result.succeeded = true;
+        },
+        owner, outcome);
+}
+
+
 Submitted<TodoOutcome> SessionStore::addTodo(const std::string& sessionId,
                                              const std::string& todoId,
                                              const std::string& title,
@@ -2350,13 +2476,14 @@ bool initializeSessionSchema(sqlite::Connection& connection, std::string& messag
         return false;
     }
 
-    const char* tables[] = {
+    const char* statements[] = {
         sessionsTableSql, sessionRecordsTableSql, sessionExecutionsTableSql,
         sessionTodosTableSql, sessionMetadataTableSql,
-        contextProjectionsTableSql, handoffsTableSql
+        contextProjectionsTableSql, handoffsTableSql,
+        sessionRecordsParentIndexSql
     };
 
-    for (const char* sql : tables)
+    for (const char* sql : statements)
     {
         if (!connection.execute(sql, error))
         {

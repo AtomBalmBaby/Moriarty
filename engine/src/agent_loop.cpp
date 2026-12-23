@@ -203,6 +203,12 @@ bool AgentLoop::initialScanComplete() const
     return initialScanDone_.load();
 }
 
+void AgentLoop::setToolRepetitionGuard(workers::ToolRepetitionGuard* guard)
+{
+    repetitionGuard_ = guard;
+}
+
+
 void AgentLoop::requestCancellation()
 {
     // Cancellation is directed to the appropriate executing subsystem: the
@@ -652,7 +658,16 @@ void AgentLoop::dispatchNext()
         if (commandValue != nullptr)
             commandValue->asString(command);
 
-        worker->submitWork(workers::BashWorkItem{ candidate.recordId, std::move(command) });
+        // The command's invocation carries its operation address and its
+        // committed argument set, so the persistent worker's repetition
+        // admission observes the same effective identity the capability path
+        // observes.
+        workers::BashWorkItem item;
+        item.invocationRecordId = candidate.recordId;
+        item.command = std::move(command);
+        item.operation = candidate.operation;
+        item.arguments = std::move(candidate.arguments);
+        worker->submitWork(item);
 
         std::lock_guard<std::mutex> lock(mutex_);
         dispatchedForExecution_.insert(candidate.recordId);
@@ -664,7 +679,7 @@ void AgentLoop::dispatchNext()
     // the loop requires no additional functionality to accommodate it.
     auto worker = std::make_shared<workers::ToolWorker>(
         sessionId_, candidate.recordId, candidate.operation, candidate.functionName,
-        candidate.callId, std::move(candidate.arguments), registry_, store_);
+        candidate.callId, std::move(candidate.arguments), registry_, store_, repetitionGuard_);
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -703,7 +718,8 @@ std::shared_ptr<workers::BashSessionWorker> AgentLoop::ensureBashWorker()
             workingDirectory = resolution.workspaceRoot;
     }
 
-    auto worker = std::make_shared<workers::BashSessionWorker>(sessionId_, store_, workingDirectory);
+    auto worker = std::make_shared<workers::BashSessionWorker>(sessionId_, store_, workingDirectory,
+                                                std::chrono::milliseconds(50), repetitionGuard_);
     bashWorkers_[key] = worker;
 
     workers_.registerThread("bash-session-" + sessionId_, worker);

@@ -271,6 +271,13 @@ public:
     // authorship.
     void requestOperatorContinuation();
 
+    // Observation of a tool-dispatch repetition intervention occurrence. The
+    // commander records the occurrence in its bounded diagnostic records and
+    // publishes it through the existing notification infrastructure. It
+    // establishes no supervisory decision in response: no continuation
+    void observeRepetitionIntervention(const protocol::Value& occurrence);
+    // obligation, no suspension and no inference request arise from it.
+
     CommanderStatus status() const;
 
 protected:

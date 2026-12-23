@@ -48,6 +48,7 @@
 #include "moriarty/engine/state_machine_list.h"
 #include "moriarty/engine/agent_loop.h"
 #include "moriarty/engine/mission_commander.h"
+#include "moriarty/engine/tool_repetition.h"
 #include "moriarty/engine/outgoing_inference.h"
 #include "moriarty/engine/threaded_registry.h"
 #include "moriarty/engine/provider_connection.h"
@@ -441,6 +442,12 @@ private:
     commander::MissionCommanderRegistry* commanders_ = nullptr;
     std::function<void(const protocol::Value&)> missionNotifier_;
     std::unordered_map<std::string, std::weak_ptr<commander::MissionCommander>> commandersBySession_;
+
+    // The tool repetition admission guard handed to each established session's
+    // agent loop: one guard instance serves every session, because its
+    // repetition evidence is the authoritative session database and it owns no
+    // history of its own.
+    std::unique_ptr<workers::ToolRepetitionGuard> repetitionGuard_;
 };
 
 }

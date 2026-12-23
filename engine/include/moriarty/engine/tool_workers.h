@@ -13,7 +13,7 @@
 //
 //  - A simple tool (filesystem read) lifecycle:
 //
-//        INITIALISE  EXECUTE  PUBLISH_RESULT  FINISHED
+//        INITIALISE  [ADMIT]  EXECUTE  PUBLISH_RESULT  FINISHED
 //
 //    Once its result is published, the worker finishes and its execution
 //    thread terminates.
@@ -23,7 +23,7 @@
 //
 //  - A persistent tool (a Bash session) lifecycle:
 //
-//        INITIALISE  WAIT  EXECUTE  PUBLISH_RESULT  WAIT  ...  SHUTDOWN  FINISHED
+//        INITIALISE  WAIT  [ADMIT]  EXECUTE  PUBLISH_RESULT  WAIT  ...  SHUTDOWN  FINISHED
 //
 //    The Bash state machine and its execution thread persist until the Bash
 //    session is closed. Subsequent commands are delivered to that existing
@@ -53,6 +53,8 @@
 namespace moriarty::engine::workers
 {
 
+class ToolRepetitionGuard;
+
 // Implementation-specific states of one simple or complicated tool worker.
 namespace worker
 {
@@ -76,7 +78,13 @@ enum State : StateValue
     // Publish the settled result and its execution evidence through the
     // existing persistence boundary and observe their commitment.
     // Outgoing: FINISHED.
-    PUBLISH_RESULT = 0x0103
+    PUBLISH_RESULT = 0x0103,
+
+    // Observe the originating session's last consecutive actual tool executions
+    // through the repetition guard's single bounded retrieval and decide
+    // admission. Outgoing: EXECUTE, or PUBLISH_RESULT with the truthful
+    // refusal. Absent guard: never entered.
+    ADMIT = 0x0104
 };
 
 }
@@ -96,7 +104,8 @@ public:
                std::string callId,
                protocol::Value arguments,
                protocol::CapabilityRegistry* registry,
-               std::shared_ptr<session::SessionStore> store);
+                std::shared_ptr<session::SessionStore> store,
+                ToolRepetitionGuard* repetitionGuard = nullptr);
 
     ~ToolWorker() override;
 
@@ -170,6 +179,16 @@ private:
     std::string executionOrigin_;
     std::string executionProject_;
     std::string executionOwner_;
+
+    // The repetition admission boundary consulted before execution (the ported
+    // Twinny repeat guard). Null leaves admission unguarded as before.
+    ToolRepetitionGuard* repetitionGuard_ = nullptr;
+    session::Submitted<session::RecentExecutionsOutcome> admissionSubmission_;
+    std::string admissionOwner_;
+    std::uint64_t admissionSubmitCount_ = 0;
+    // True when the invocation was intercepted before execution: its result is
+    // committed as the truthful refusal and no execution record is committed.
+    bool repetitionIntercepted_ = false;
 };
 // ---------------------------------------------------------------------------
 // The persistent Bash session worker.
@@ -184,6 +203,13 @@ struct BashWorkItem
 
     // The command to execute.
     std::string command;
+
+    // The operation address this command's invocation carries, for the
+    // repetition admission's effective-operation identity.
+    std::string operation;
+
+    // The invocation's committed argument set, for normalized equivalence.
+    protocol::Value arguments;
 };
 
 // Implementation-specific states of one persistent Bash session worker.
@@ -206,10 +232,16 @@ enum State : StateValue
     PUBLISH_RESULT = 0x0102,
 
     // Settle and finish. Outgoing: FINISHED.
-    SHUTDOWN = 0x0103
-};
+    SHUTDOWN = 0x0103,
 
+    // Observe the session's last consecutive actual tool executions through the
+    // repetition guard's single bounded retrieval and decide admission.
+    // Outgoing: EXECUTE, or PUBLISH_RESULT with the truthful refusal. Absent
+    // guard: never entered.
+    ADMIT = 0x0104
+};
 }
+
 
 //
 // One persistent Bash session worker. Its state machine and its execution
@@ -223,7 +255,8 @@ public:
     BashSessionWorker(std::string sessionId,
                       std::shared_ptr<session::SessionStore> store,
                       std::string workingDirectory,
-                      std::chrono::milliseconds pollInterval = std::chrono::milliseconds(50));
+                      std::chrono::milliseconds pollInterval = std::chrono::milliseconds(50),
+                      ToolRepetitionGuard* repetitionGuard = nullptr);
 
     ~BashSessionWorker() override;
 
@@ -271,6 +304,16 @@ private:
     BashWorkItem currentWork_;
     std::string currentStatus_;
     std::string currentContent_;
+
+    // The repetition admission boundary consulted before execution. Null
+    // leaves admission unguarded as before.
+    ToolRepetitionGuard* repetitionGuard_ = nullptr;
+    session::Submitted<session::RecentExecutionsOutcome> admissionSubmission_;
+    std::string admissionOwner_;
+    std::uint64_t admissionSubmitCount_ = 0;
+    // True when the delivered command was intercepted before execution: its
+    // result is committed as the truthful refusal.
+    bool repetitionIntercepted_ = false;
 };
 
 }
