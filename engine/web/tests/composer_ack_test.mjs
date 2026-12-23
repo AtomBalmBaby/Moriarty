@@ -45,7 +45,8 @@ function createHarness(invoke)
 
     const app =
     {
-        state: { selectedSession: "session-a", selectedProvider: "", selectedModel: "" },
+        state: { selectedSession: "session-a", selectedProvider: "", selectedModel: "",
+                 sessions: [{ id: "session-a", title: "Mission 14 acceptance" }] },
         widgets:
         {
             // A full history retrieval that never settles: the acknowledgement
@@ -91,7 +92,10 @@ test("the submission acknowledgement is presented independently of history retri
     harness.composer.refresh();
 
     // The acknowledgement is presented even though no history retrieval settled.
-    assert.match(body.textContent, /Instruction accepted by session session-a/);
+    // The acknowledgement states the session's title, never its identity.
+    assert.match(body.textContent, /Instruction accepted by Mission 14 acceptance/);
+    assert.ok(!body.textContent.includes("session-a"),
+        "the raw session identity is never stated when a title exists");
 
     // The acknowledgement never awaits a full history retrieval; the committed
     // record follows through incremental retrieval.

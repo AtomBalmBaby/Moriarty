@@ -367,7 +367,22 @@ async function selectSession(sessionId, quiet = false)
         await app.widgets.providers.loadReasoningBudget();
 
     if (!quiet)
-        app.notice("session " + sessionId + " selected");
+        app.notice(sessionTitle(sessionId));
+}
+
+// The title the top bar states for the selected session: the session's own
+// title as the engine reports it, falling back to its identity only when the
+// session carries no title. The words "session" and "selected" are never
+// stated: the title alone identifies the chosen session.
+function sessionTitle(sessionId)
+{
+    const sessions = Array.isArray(app.state.sessions) ? app.state.sessions : [];
+
+    for (const session of sessions)
+        if (session.id === sessionId && typeof session.title === "string" && session.title !== "")
+            return session.title;
+
+    return sessionId;
 }
 
 app.selectSession = selectSession;

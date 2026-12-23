@@ -91,6 +91,27 @@ test("every widget script is referenced exactly once", () =>
         "the presentation boundary is loaded before the widgets that use it");
 });
 
+test("the top bar states the selected session's title, not its identity", () =>
+{
+    const appSource = readFileSync(path.join(webRoot, "js", "app.js"), "utf8");
+
+    // The selection notice states the session's own title. The words "session"
+    // and "selected" never appear in the stated notice, and the session
+    // identity is never stated when the session carries a title.
+    assert.ok(!/app\.notice\("session "\s*\+/.test(appSource),
+        "the selection notice never states the session identity with the word session");
+    assert.match(appSource, /app\.notice\(sessionTitle\(sessionId\)\)/,
+        "the selection notice states the session title");
+
+    // The title resolves against the authoritative session list: the session's
+    // reported title when it carries one, its identity only as the absence
+    // fallback.
+    assert.match(appSource, /session\.title === ""|session\.title !== ""/,
+        "the title resolution reads the session's reported title");
+    assert.match(appSource, /for \(const session of sessions\)/,
+        "the title resolves against the authoritative session list");
+});
+
 test("every canvas panel is covered by the layout data that positions it", () =>
 {
     const panels = (documentText.match(/data-panel="([^"]+)"/g) ?? [])

@@ -5,6 +5,20 @@
 // session capability contract. They survive browser refresh and disconnection
 // because SQLite is the authoritative store. Secondary to the agent itself.
 //
+// Presentation (Mission 14 follow-up):
+//
+// - the entry box is pinned at the top of the panel; the list scrolls below it;
+// - the add control is a "+" icon and the refresh control a circular refresh
+//   icon;
+// - each list item defaults to collapsed: its title and controls stay visible
+//   and an expand button reveals the full details (status, details text and
+//   the recorded timestamps);
+// - each unfinished item carries a button that marks it complete through the
+//   existing session.todo.update contract;
+// - the eye icon in the TODO titlebar hides and reveals completed TODOs. The
+//   reveal state and the expanded items are interface state only: no TODO is
+//   altered by presenting or hiding one.
+//
 
 function initTodo(app)
 {
@@ -14,6 +28,20 @@ function initTodo(app)
     let titleInput = null;
     let listContainer = null;
     let errorContainer = null;
+    let eyeButton = null;
+
+    // Interface state only, never authoritative: which items are expanded and
+    // whether completed TODOs are revealed. Both survive renders; neither is
+    // persisted beyond the page and neither alters a committed TODO.
+    const expandedIds = new Set();
+    let completedRevealed = false;
+
+    // A TODO is settled when the engine reports a settled status. The
+    // vocabulary is the engine's own: "completed" (and the legacy "done").
+    function isSettled(todo)
+    {
+        return todo.status === "completed" || todo.status === "done";
+    }
 
     async function load()
     {
@@ -92,48 +120,98 @@ function initTodo(app)
         }
     }
 
+    // The eye icon's own state: the revealed state and the stated title. The
+    // icon is in the panel's titlebar; where the titlebar cannot be found the
+    // control stays at the top of the body, so the widget never fails to
+    // present it.
+    function mountEye()
+    {
+        eyeButton = document.createElement("button");
+        eyeButton.className = "todo-eye";
+        eyeButton.type = "button";
+
+        const panel = document.getElementById("panel-todo");
+        const titlebar = panel !== null && typeof panel.querySelector === "function"
+            ? panel.querySelector(".panel-title")
+            : null;
+
+        if (titlebar !== null)
+            titlebar.appendChild(eyeButton);
+        else
+            body.insertBefore(eyeButton, body.firstChild);
+
+        eyeButton.addEventListener("click", () =>
+        {
+            completedRevealed = !completedRevealed;
+            app.requestRender("todo");
+        });
+
+        applyEyeState();
+    }
+
+    function applyEyeState()
+    {
+        if (eyeButton === null)
+            return;
+
+        // The reported state is stated truthfully: the icon and its title say
+        // whether completed TODOs are currently revealed or hidden.
+        eyeButton.textContent = completedRevealed ? "🙈" : "👁";
+        eyeButton.title = completedRevealed
+            ? "Hide completed TODOs"
+            : "Reveal completed TODOs";
+        eyeButton.classList.toggle("revealed", completedRevealed);
+    }
+
     function mount()
     {
+        // The pinned entry box: the title input with the "+" add icon beside
+        // it, pinned at the top of the panel while the list scrolls below it.
+        const entryBox = document.createElement("div");
+        entryBox.className = "todo-entry";
+
         titleInput = document.createElement("input");
         titleInput.type = "text";
         titleInput.placeholder = "TODO title";
-        body.appendChild(titleInput);
-
-        const row = document.createElement("div");
-        row.className = "row";
+        entryBox.appendChild(titleInput);
 
         const addButton = document.createElement("button");
-        addButton.className = "primary";
-        addButton.textContent = "Add TODO";
+        addButton.className = "todo-add";
+        addButton.type = "button";
+        addButton.textContent = "+";
+        addButton.title = "Add TODO";
         addButton.addEventListener("click", addTodo);
+        entryBox.appendChild(addButton);
 
+        // The circular refresh icon.
         const refreshButton = document.createElement("button");
-        refreshButton.textContent = "Refresh";
+        refreshButton.className = "todo-refresh";
+        refreshButton.type = "button";
+        refreshButton.textContent = "⟳";
+        refreshButton.title = "Refresh the TODO list";
         refreshButton.addEventListener("click", load);
+        entryBox.appendChild(refreshButton);
 
-        row.appendChild(addButton);
-        row.appendChild(refreshButton);
-        body.appendChild(row);
+        body.appendChild(entryBox);
+
+        mountEye();
 
         listContainer = document.createElement("div");
+        listContainer.className = "todo-list";
         body.appendChild(listContainer);
 
         errorContainer = document.createElement("div");
         body.appendChild(errorContainer);
 
-        listContainer.addEventListener("click", (event) =>
-        {
-            const button = event.target.closest("button[data-status]");
-
-            if (button === null)
-                return;
-
-            updateStatus(button.dataset.todoId, button.dataset.status);
-        });
+        // Each item's own controls carry their own listeners: expansion and
+        // completion act on the item they belong to, never on another item, and
+        // no delegated interpretation of the click target is needed.
     }
 
     function refresh()
     {
+        applyEyeState();
+
         listContainer.textContent = "";
 
         if (app.state.selectedSession === "")
@@ -146,35 +224,89 @@ function initTodo(app)
 
         for (const todo of app.state.todos)
         {
+            // The eye choice hides settled TODOs while it is off. A hidden TODO
+            // is not deleted and its committed record is untouched.
+            if (!completedRevealed && isSettled(todo))
+                continue;
+
             const item = document.createElement("div");
             item.className = "todo-item";
 
-            if (todo.status === "done" || todo.status === "completed")
+            if (isSettled(todo))
                 item.classList.add("done");
+
+            const expanded = expandedIds.has(todo.id);
+
+            if (expanded)
+                item.classList.add("expanded");
+
+            // The collapsed row: the title and the item's own controls, always
+            // visible regardless of the expansion state.
+            const row = document.createElement("div");
+            row.className = "todo-row";
 
             const title = document.createElement("div");
             title.className = "todo-title";
             title.textContent = todo.title;
-            item.appendChild(title);
+            row.appendChild(title);
 
-            const status = document.createElement("div");
-            status.className = "todo-status";
-            status.textContent = todo.status + (todo.details !== "" ? " · " + todo.details : "");
-            item.appendChild(status);
-
-            if (todo.status !== "done" && todo.status !== "completed")
+            const expandButton = document.createElement("button");
+            expandButton.className = "todo-expand";
+            expandButton.type = "button";
+            expandButton.textContent = expanded ? "▾" : "▸";
+            expandButton.title = expanded ? "Collapse the details" : "Expand the details";
+            expandButton.dataset.expand = todo.id;
+            expandButton.addEventListener("click", () =>
             {
-                const row = document.createElement("div");
-                row.className = "row";
+                if (expandedIds.has(todo.id))
+                    expandedIds.delete(todo.id);
+                else
+                    expandedIds.add(todo.id);
 
-                const doneButton = document.createElement("button");
-                doneButton.textContent = "Mark done";
-                doneButton.dataset.status = "done";
-                doneButton.dataset.todoId = todo.id;
-                row.appendChild(doneButton);
+                app.requestRender("todo");
+            });
+            row.appendChild(expandButton);
 
-                item.appendChild(row);
+            if (!isSettled(todo))
+            {
+                const completeButton = document.createElement("button");
+                completeButton.className = "todo-complete";
+                completeButton.type = "button";
+                completeButton.textContent = "✓";
+                completeButton.title = "Mark this TODO complete";
+                completeButton.dataset.complete = todo.id;
+                completeButton.addEventListener("click", () =>
+                {
+                    updateStatus(todo.id, "completed");
+                });
+                row.appendChild(completeButton);
             }
+
+            item.appendChild(row);
+
+            // The full details, presented only while the item is expanded: the
+            // reported status, the details text and the recorded timestamps,
+            // exactly as the engine reported them. Absence stays absence.
+            const details = document.createElement("div");
+            details.className = "todo-details";
+
+            const parts = [];
+
+            if (typeof todo.status === "string" && todo.status !== "")
+                parts.push(todo.status);
+
+            if (typeof todo.details === "string" && todo.details !== "")
+                parts.push(todo.details);
+
+            if (typeof todo.createdAt === "string" && todo.createdAt !== "")
+                parts.push("created " + todo.createdAt);
+
+            if (typeof todo.updatedAt === "string" && todo.updatedAt !== "" && todo.updatedAt !== todo.createdAt)
+                parts.push("updated " + todo.updatedAt);
+
+            details.textContent = parts.join(" · ");
+            details.style.display = expanded ? "block" : "none";
+            item.appendChild(details);
 
             listContainer.appendChild(item);
         }

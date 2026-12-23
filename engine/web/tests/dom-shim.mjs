@@ -69,6 +69,34 @@ export class Element
         return child;
     }
 
+    // Insertion before an existing child; a null reference appends, exactly as
+    // in the document, so a widget can pin its first node.
+    insertBefore(child, reference)
+    {
+        child.parentNode = this;
+
+        if (reference === null || reference === undefined)
+        {
+            this.children.push(child);
+            return child;
+        }
+
+        const index = this.children.indexOf(reference);
+
+        if (index < 0)
+            this.children.push(child);
+        else
+            this.children.splice(index, 0, child);
+
+        return child;
+    }
+
+    // The first child, so a widget can insert before it.
+    get firstChild()
+    {
+        return this.children.length > 0 ? this.children[0] : null;
+    }
+
     // The last child element, so a widget can present into its own trailing
     // output node without walking the child list.
     get lastElementChild()

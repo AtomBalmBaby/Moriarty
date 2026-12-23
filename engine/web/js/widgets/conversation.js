@@ -464,6 +464,34 @@ function initConversation(app)
     {
         return String(text).replace(/\s+/g, " ").trim();
     }
+    // The compact single-line reasoning transaction (Mission 14). The type
+    // and the sequence number render inline beside the preview on one
+    // horizontal line; the preview ends at the first occurrence of ". ",
+    // " -- " or " — ", and an ellipsis is appended when additional content
+    // exists. The transaction occupies one line and is truncated visually
+    // when the line is longer than the panel. The committed reasoning is
+    // never altered: the complete original stays accessible in FlexTool and
+    // through the entry's copy control.
+    function reasoningTransaction(text)
+    {
+        const single = collapseText(text);
+
+        if (single === "")
+            return "";
+
+        // The first sentence boundary: ". ", " -- " or " — ". The
+        // separator itself stays out of the preview.
+        const boundary = single.search(/\. | -- | — /);
+
+        const preview = boundary < 0 ? single : single.slice(0, boundary);
+
+        // Additional content exists when the boundary cut something away,
+        // or when nothing was cut but the collapsed line is itself longer
+        // than the summary bound. Either way an ellipsis states it.
+        const truncated = boundary >= 0 || preview.length > SUMMARY_CHARACTERS;
+
+        return truncated ? preview.slice(0, SUMMARY_CHARACTERS) + " …" : preview;
+    }
 
     // A bounded description: collapsed to one meaningful line and clipped to
     // the summary bound, stating its own truncation.
@@ -501,7 +529,7 @@ function initConversation(app)
     // carries no verbal content.
     function verbalBody(record)
     {
-        return (record.kind === "thinking" || record.kind === "assistant_response") &&
+        return record.kind === "assistant_response" &&
             typeof record.content === "string" && record.content !== "";
     }
 
@@ -643,7 +671,18 @@ function initConversation(app)
         const text = record.content !== undefined && record.content !== null ? String(record.content) : "";
 
         if (record.kind === "thinking")
-            return text;
+        {
+            // The reasoning transaction is one horizontal line: the record type
+            // and its sequence number render inline beside the preview. The
+            // timestamp and other metadata stay out of WAS and are presented in
+            // FlexTool only.
+            const label = KIND_LABELS[record.kind] !== undefined ? KIND_LABELS[record.kind] : record.kind;
+            const sequence = record.seq !== undefined && record.seq !== null ? " #" + record.seq : "";
+
+            const preview = reasoningTransaction(text);
+
+            return preview === "" ? "" : label + sequence + "  " + preview;
+        }
 
         if (record.kind === "assistant_response")
         {
@@ -924,29 +963,55 @@ function initConversation(app)
             messageList.appendChild(message);
         }
 
-        // The selected entry is visually distinguishable from the others.
+        // The selected entry is visually distinguishable from the others. The
+        // reasoning transaction additionally carries the compact class on its
+        // whole message, so the stylesheet reduces its vertical padding and
+        // keeps the transaction on one line.
         const wantedClass = "message kind-" + record.kind +
+            (record.kind === "thinking" ? " compact" : "") +
             (key === pinnedRecordKey() ? " selected" : "");
         if (message.className !== wantedClass)
             message.className = wantedClass;
 
         const head = message.querySelector(".message-head");
         const label = KIND_LABELS[record.kind] !== undefined ? KIND_LABELS[record.kind] : record.kind;
-        // Each entry displays its own originating creation timestamp formatted in
-        // the operator's browser-local timezone; where the origin was never
-        // captured the actual recorded timestamp is used and nothing earlier is
-        // invented in its place.
-        const headText = "WAS · " + label +
-            (record.seq !== undefined && record.seq !== null ? " #" + record.seq : "") +
-            (formatRecordTimestamp(record) !== "" ? " · " + formatRecordTimestamp(record) : "");
-        if (head.textContent !== headText)
-            head.textContent = headText;
+
+        if (record.kind === "thinking")
+        {
+            // The reasoning transaction: the type and the sequence number
+            // render inline beside the preview on the single horizontal line,
+            // carried in the body. The timestamp and any other metadata stay
+            // out of WAS and are presented in FlexTool only; the head stays
+            // empty so the transaction occupies one line, not two.
+            const headText = "";
+
+            if (head.textContent !== headText)
+                head.textContent = headText;
+        }
+        else
+        {
+            // Each entry displays its own originating creation timestamp
+            // formatted in the operator's browser-local timezone; where the
+            // origin was never captured the actual recorded timestamp is used
+            // and nothing earlier is invented in its place.
+            const headText = "WAS · " + label +
+                (record.seq !== undefined && record.seq !== null ? " #" + record.seq : "") +
+                (formatRecordTimestamp(record) !== "" ? " · " + formatRecordTimestamp(record) : "");
+
+            if (head.textContent !== headText)
+                head.textContent = headText;
+        }
 
         const content = message.querySelector(".message-body");
 
         // The model's verbal reasoning and responses are presented bold;
         // the class is presentation only and never alters the committed record.
-        const wantedBodyClass = verbalBody(record) ? "message-body verbal" : "message-body";
+        // Reasoning is the compact transaction of Mission 14: its whole message
+        // is one horizontal line carrying the type, the sequence number and the
+        // preview together, with the timestamp and other metadata presented in
+        // FlexTool only. The head of a reasoning transaction stays empty.
+        const wantedBodyClass = (record.kind === "thinking" ? "message-body verbal compact"
+            : verbalBody(record) ? "message-body verbal" : "message-body");
         if (content.className !== wantedBodyClass)
             content.className = wantedBodyClass;
 

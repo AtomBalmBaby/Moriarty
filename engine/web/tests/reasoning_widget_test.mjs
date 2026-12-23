@@ -1,14 +1,17 @@
 //
 // reasoning_widget_test.mjs — focused regression coverage for the dedicated
-// reasoning content widget (Mission 12.0).
+// reasoning content widget (Mission 12.0) and the Mission 14 compact reasoning
+// transaction presentation.
 //
 // The checks drive the real widget scripts through the DOM shim: specialized
 // resolution for reasoning subjects from both provenances, the complete
-// committed reasoning presentation with formatting intact, incremental live
-// automatic scrolling with manual-scroll disengagement, complete bold WAS entries, selection of
-// reasoning records, preservation of committed content, widget lifecycle and disposal,
-// compacted record, preservation of the committed content, widget lifecycle
-// and disposal, and the unchanged presentation of unrelated record kinds.
+// committed reasoning presentation with formatting intact in the bold purple
+// proportional typography, incremental live automatic scrolling with
+// manual-scroll disengagement, the compact single-line WAS transaction with
+// its sentence-boundary preview and ellipsis, selection of reasoning records
+// with complete FlexTool presentation, record metadata in the distinct
+// statistics line, preservation of committed content, widget lifecycle and
+// disposal, and the unchanged presentation of unrelated record kinds.
 //
 // Run with: npm run test:web
 //
@@ -24,6 +27,7 @@ import { createDom } from "./dom-shim.mjs";
 
 const widgetDirectory = path.join(fileURLToPath(new URL("..", import.meta.url)), "js", "widgets");
 const scriptDirectory = path.join(fileURLToPath(new URL("..", import.meta.url)), "js");
+const stylesheetPath = path.join(fileURLToPath(new URL("..", import.meta.url)), "css", "style.css");
 
 // The widget files in the exact order the page loads them.
 const widgetFiles =
@@ -217,7 +221,7 @@ test("reasoning statistics state only what was reported, never an estimate", () 
 
     const stats = container.querySelector(".reasoning-stats");
 
-    assert.equal(stats.textContent, "14 characters");
+    assert.equal(stats.textContent, "record #8  ·  14 characters");
     assert.ok(!stats.textContent.includes("reasoning began"), "no origin was reported, so none is presented");
 
     widget.dispose();
@@ -357,7 +361,7 @@ test("a committed reasoning record presents statically without automatic scrolli
     assert.equal(reasoning.textContent, reasoningRecord.content);
 });
 
-test("a WAS reasoning entry presents its complete content bold while its head states identity and timestamp", () =>
+test("a WAS reasoning entry is a compact single-line transaction", () =>
 {
     const longReasoning = "The mission requires inspecting the existing registry. " +
         "I register one widget through that registry. " +
@@ -365,30 +369,36 @@ test("a WAS reasoning entry presents its complete content bold while its head st
         "The complete reasoning is presented whole.";
     const history = [{ ...reasoningRecord, content: longReasoning }];
 
-    const { dom, loaded, app } = createHarness(history);
+    const { dom, app } = createHarness(history);
 
     app.widgets.conversation.refresh();
-
     const message = messageFor(dom, "rec-7");
-
     assert.ok(message !== null, "the reasoning entry is rendered");
     assert.ok(message.className.includes("kind-thinking"), "the reasoning colour class is preserved");
+    assert.ok(message.classList.contains("compact"), "the whole entry is the compact transaction");
 
+    // The metadata head stays empty: the transaction occupies one line, not two.
     const head = message.querySelector(".message-head");
-
-    assert.match(head.textContent, /WAS · reasoning #7/);
-    assert.ok(head.textContent.includes(loaded.formatRecordTimestamp(reasoningRecord)),
-        "the entry states its own timestamp");
+    assert.equal(head.textContent, "", "the reasoning transaction carries no metadata head");
 
     const body = message.querySelector(".message-body");
 
-    // The complete committed content is presented: nothing is summarized,
-    // truncated or clipped.
-    assert.equal(body.textContent, longReasoning,
-        "the complete reasoning content is presented whole");
+    // The type and sequence number render inline beside the preview on the
+    // single horizontal line; the preview ends at the first sentence boundary
+    // with an ellipsis for the rest. The timestamp stays out of WAS.
+    assert.equal(body.textContent, "reasoning #7  The mission requires inspecting the existing registry …");
 
-    // The verbal body carries the bold class; the stylesheet applies the weight.
-    assert.ok(body.classList.contains("verbal"), "the verbal body is marked bold");
+    assert.ok(body.classList.contains("compact"), "the transaction body is marked compact");
+    assert.ok(body.classList.contains("verbal"), "the reasoning text keeps the bold verbal typography");
+
+    // The stylesheet keeps the transaction one line and reduces its padding.
+    const stylesheet = readFileSync(stylesheetPath, "utf8");
+    assert.match(stylesheet, /\.message\.kind-thinking\.compact\s*\{[^}]*padding/,
+        "the transaction reduces its vertical padding");
+    assert.match(stylesheet, /\.message\.kind-thinking\.compact \.message-head\s*\{[^}]*display: none/,
+        "the metadata head of the transaction is hidden");
+    assert.match(stylesheet, /\.message\.kind-thinking\.compact \.message-body\s*\{[^}]*white-space: nowrap/,
+        "the transaction body is one line");
 
     // The committed record itself is unchanged: the presentation is the only
     // change; the committed content stays exactly as committed.
@@ -396,7 +406,38 @@ test("a WAS reasoning entry presents its complete content bold while its head st
         "the committed content is preserved exactly");
 });
 
-test("a short reasoning entry is presented whole without compaction", () =>
+test("the transaction ends at the first double-dash boundary when one occurs first", () =>
+{
+    const dashed = "Inspect the registry -- then register the widget through it";
+    const history = [{ ...reasoningRecord, content: dashed }];
+
+    const { dom, app } = createHarness(history);
+
+    app.widgets.conversation.refresh();
+
+    const body = messageFor(dom, "rec-7").querySelector(".message-body");
+
+    assert.equal(body.textContent, "reasoning #7  Inspect the registry …");
+});
+
+test("a short reasoning transaction carries no ellipsis when nothing was cut", () =>
+{
+    const history = [{ ...reasoningRecord, content: "A short single reasoning step" }];
+
+    const { dom, app } = createHarness(history);
+
+    app.widgets.conversation.refresh();
+
+    const body = messageFor(dom, "rec-7").querySelector(".message-body");
+
+    // No boundary was found and nothing exceeds the bound: no ellipsis is
+    // appended. The committed content stays exactly as committed.
+    assert.equal(body.textContent, "reasoning #7  A short single reasoning step");
+    assert.equal(app.state.history[0].content, "A short single reasoning step",
+        "the committed content is preserved exactly");
+});
+
+test("a multi-line reasoning record is collapsed into the single transaction line", () =>
 {
     const history = [{ ...reasoningRecord, content: "A short\nsingle\nreasoning step." }];
 
@@ -406,10 +447,11 @@ test("a short reasoning entry is presented whole without compaction", () =>
 
     const body = messageFor(dom, "rec-7").querySelector(".message-body");
 
-    // The committed text is presented as it was committed: line breaks are
-    // preserved and nothing is clipped.
-    assert.equal(body.textContent, "A short\nsingle\nreasoning step.");
-    assert.ok(body.classList.contains("verbal"), "the verbal body is marked bold");
+    // The transaction occupies one line: whitespace inside the committed
+    // content collapses into the preview. The committed content itself is
+    // untouched and stays whole in FlexTool and through the copy control.
+    assert.equal(body.textContent, "reasoning #7  A short single reasoning step.");
+    assert.ok(body.classList.contains("compact"), "the transaction is marked compact");
     assert.equal(app.state.history[0].content, "A short\nsingle\nreasoning step.",
         "the committed content is preserved exactly");
 });

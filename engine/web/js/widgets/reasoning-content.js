@@ -18,6 +18,15 @@
 // Absence stays absence: no count, rate or duration is estimated from anything
 // the engine did not report.
 //
+// The record metadata — the committed sequence, the originating timestamp, the
+// character count and any reported duration — is presented in the statistics
+// line, visually distinct from the reasoning content itself.
+//
+// Mission 14 typography: the reasoning content carries the same bold, purple,
+// proportional presentation the WAS conversation entries use, so live NOW
+// reasoning and a selected committed record render identically. The
+// presentation is the stylesheet's .reasoning-content rule.
+//
 
 function createReasoningContentWidget()
 {
@@ -85,6 +94,11 @@ function createReasoningContentWidget()
         if (stats !== null && stats !== undefined)
         {
             const parts = [];
+
+            // The committed record's own sequence, stated as record metadata.
+            // An evolving request carries none; absence stays absence.
+            if (typeof subject.seq === "number" && Number.isFinite(subject.seq))
+                parts.push("record #" + subject.seq);
 
             if (typeof stats.characters === "number" && Number.isFinite(stats.characters))
                 parts.push(stats.characters.toLocaleString("en-US") + " characters");

@@ -6,8 +6,9 @@
 // the copied transcript's structure: kind, sequence, timestamp and a useful
 // short description. Tool calls state the operation and a short argument
 // summary; tool results state the invocation they answer, a short preview and
-// status or size. The model's verbal reasoning and responses are presented
-// complete and bold. Each entry carries a copy control that copies its
+// status or size. The model's verbal responses are presented complete and
+// bold; the reasoning entries are the compact single-line transaction of
+// Mission 14. Each entry carries a copy control that copies its
 // complete committed content — never the preview — and states its success or
 // failure on that entry. Committed records are never altered: this is
 // presentation only, and the complete original content stays accessible in
@@ -227,32 +228,36 @@ test("a tool result is identified by the invocation it answers, with status, a b
         "the committed result record is preserved exactly");
 });
 
-test("reasoning and response entries present their complete committed content bold", () =>
+test("reasoning entries are compact transactions while responses remain complete and bold", () =>
 {
     const harness = createHarness([reasoning, response]);
 
     harness.app.widgets.conversation.refresh();
-
     const reasoningBody = messageFor(harness.dom, "rec-3").querySelector(".message-body");
     const responseBody = messageFor(harness.dom, "rec-4").querySelector(".message-body");
 
-    // The verbal content is presented complete: never summarized, truncated or
-    // clipped, with its formatting intact.
-    assert.equal(reasoningBody.textContent, reasoning.content,
-        "the complete reasoning content is presented whole");
+    // The reasoning entry is the compact single-line transaction: the type and
+    // sequence number render inline beside the preview, which ends at the first
+    // sentence boundary with an ellipsis for the rest. The whole entry carries
+    // the compact class and its metadata head stays empty.
+    assert.equal(reasoningBody.textContent, "reasoning #3  First I inspect the registry …");
+    assert.ok(reasoningBody.classList.contains("compact"), "the reasoning transaction is compact");
+    assert.ok(reasoningBody.classList.contains("verbal"), "the reasoning text keeps the bold purple typography");
+
+    // The actual assistant response remains presented complete: never
+    // summarized, truncated or clipped, with its formatting intact.
     assert.equal(responseBody.textContent, response.content,
         "the complete response content is presented whole");
-
-    // The verbal bodies carry the bold class.
-    assert.ok(reasoningBody.classList.contains("verbal"), "the reasoning body is marked bold");
     assert.ok(responseBody.classList.contains("verbal"), "the response body is marked bold");
 
-    // The stylesheet applies the weight and reveals the copy control on hover
-    // and keyboard focus.
+    // The stylesheet applies the weight, the one-line transaction shape and
+    // reveals the copy control on hover and keyboard focus.
     const stylesheet = readFileSync(stylesheetPath, "utf8");
 
     assert.match(stylesheet, /\.message \.message-body\.verbal\s*\{[^}]*font-weight: 600/,
         "the verbal bodies are styled bold");
+    assert.match(stylesheet, /\.message\.kind-thinking\.compact \.message-body\s*\{[^}]*white-space: nowrap/,
+        "the reasoning transaction is styled as one line");
     assert.match(stylesheet, /\.message \.message-copy-button\s*\{[^}]*opacity: 0/,
         "the copy control is hidden until hover or focus");
     assert.match(stylesheet, /\.message:hover \.message-copy-button/,

@@ -17,6 +17,22 @@ function initComposer(app)
     let errorContainer = null;
     let hintContainer = null;
 
+    // The label the composer states for the chosen session: its title as the
+    // engine reports it, falling back to its identity only when the session
+    // carries no title. The composer never states the raw session identity
+    // beside the word "session".
+    function submittedSessionLabel()
+    {
+        const sessions = Array.isArray(app.state.sessions) ? app.state.sessions : [];
+
+        for (const session of sessions)
+            if (session.id === app.state.selectedSession &&
+                typeof session.title === "string" && session.title !== "")
+                return session.title;
+
+        return app.state.selectedSession;
+    }
+
     async function submit()
     {
         if (app.state.selectedSession === "")
@@ -37,7 +53,7 @@ function initComposer(app)
 
         try
         {
-            submissionStatus = "Submitting to session " + app.state.selectedSession + "…";
+            submissionStatus = "Submitting to " + submittedSessionLabel() + "…";
             app.requestRender("composer");
             await app.invoke("session.agent.submit", {
                 sessionId: app.state.selectedSession,
@@ -53,7 +69,7 @@ function initComposer(app)
             // and rendering: it is presented immediately. The committed record
             // is presented through the notification-driven incremental
             // retrieval, which is never awaited here.
-            submissionStatus = "Instruction accepted by session " + app.state.selectedSession + ".";
+            submissionStatus = "Instruction accepted by " + submittedSessionLabel() + ".";
             app.requestRender("composer");
 
             app.widgets.conversation.fetchIncremental().catch(() => {});
@@ -122,7 +138,7 @@ function initComposer(app)
         else
             hintContainer.textContent = submissionStatus !== ""
                 ? submissionStatus
-                : "Ready to submit to session " + app.state.selectedSession + ".";
+                : "Ready to submit to " + submittedSessionLabel() + ".";
     }
 
     return { mount, refresh };

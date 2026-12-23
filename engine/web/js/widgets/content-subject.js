@@ -247,6 +247,9 @@ function subjectFromRecord(record)
     {
         key: FlexToolContentRegistry.recordIdentity(record),
         kind: typeof record.kind === "string" ? record.kind : "",
+        // The record's committed sequence, carried as its own member so the
+        // metadata presentation states it without parsing the facts list.
+        seq: typeof record.seq === "number" && Number.isFinite(record.seq) ? record.seq : null,
         provenance: CONTENT_SOURCE_COMMITTED,
         operation: committedOperation(record.payload),
         purpose,
@@ -378,6 +381,9 @@ function subjectFromActivity(activity, trackedCount)
     {
         key: typeof activity.requestId === "string" && activity.requestId !== "" ? activity.requestId : "activity",
         kind: "current_activity",
+        // An evolving request carries no committed sequence; absence stays
+        // absence and nothing is invented in its place.
+        seq: null,
         provenance: CONTENT_SOURCE_EVOLVING,
         operation: "",
         purpose,

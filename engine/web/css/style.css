@@ -701,6 +701,62 @@ th
     color: #14161a;
 }
 
+/*
+ * The TODO widget (Mission 14 follow-up). The entry box is pinned at the top
+ * of the panel and the list scrolls below it. The add control is a "+" icon
+ * and the refresh control a circular refresh icon. Each item defaults to
+ * collapsed — title and controls visible, an expand button revealing the full
+ * details — and unfinished items carry a button marking them complete. The eye
+ * icon in the titlebar hides and reveals completed TODOs; hiding a TODO never
+ * alters its committed record.
+ */
+.todo-entry
+{
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--panel);
+    padding-bottom: 6px;
+    margin-bottom: 6px;
+}
+
+.todo-entry input
+{
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.todo-entry button,
+.todo-eye
+{
+    flex: 0 0 auto;
+    background: none;
+    border: 1px solid var(--panel-border);
+    border-radius: 50%;
+    color: var(--text-dim);
+    cursor: pointer;
+    font-size: 13px;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    line-height: 1;
+}
+
+.todo-entry button:hover,
+.todo-eye:hover
+{
+    color: var(--text);
+    border-color: var(--accent);
+}
+
+.todo-eye.revealed
+{
+    color: var(--tool-result);
+}
+
 .todo-item
 {
     padding: 6px 8px;
@@ -710,11 +766,45 @@ th
     font-size: 13px;
 }
 
-.todo-item .todo-status
+.todo-row
+{
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.todo-row .todo-title
+{
+    flex: 1 1 auto;
+    min-width: 0;
+    word-break: break-word;
+}
+
+.todo-row button
+{
+    flex: 0 0 auto;
+    background: none;
+    border: 1px solid var(--panel-border);
+    border-radius: 4px;
+    color: var(--text-dim);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 1px 6px;
+}
+
+.todo-row button:hover
+{
+    color: var(--text);
+    border-color: var(--accent);
+}
+
+.todo-details
 {
     font-family: var(--mono);
     font-size: 11px;
     color: var(--text-dim);
+    margin-top: 4px;
+    word-break: break-word;
 }
 
 .todo-item.done .todo-title
@@ -883,10 +973,12 @@ th
 
 /*
  * The dedicated reasoning content widget. The complete reasoning content is
- * presented with its formatting, whitespace and line breaks intact, and it
- * scrolls inside its own box so long reasoning is reachable; the reasoning
- * colour matches the conversation entries. The statistics line states only
- * what the engine reported.
+ * presented with its formatting, whitespace and line breaks intact, in the
+ * bold purple proportional typography the WAS conversation reasoning entries
+ * use, and it scrolls inside its own box so long reasoning is reachable. The
+ * record metadata line states the sequence, timestamp, character count and
+ * any reported duration — only what was reported — and stays visually distinct
+ * from the reasoning content.
  */
 .reasoning-stats
 {
@@ -903,19 +995,34 @@ th
     white-space: pre-wrap;
     word-break: break-word;
     font-size: 13px;
-    font-family: var(--mono);
+    font-weight: 600;
     color: var(--reasoning);
     max-height: 420px;
     overflow-y: auto;
 }
 
 /*
- * Compacted WAS reasoning entries. The entry is a single meaningful line:
- * the record identity, its timestamp and a concise excerpt. The reasoning
- * colour and the selection behaviour stay exactly as they were; clicking the
- * entry displays its complete content in FlexTool.
+ * The compact single-line reasoning transaction (Mission 14). The whole entry
+ * is one horizontal line: the record type and sequence number render inline
+ * beside the preview, and the metadata head stays empty so the transaction
+ * occupies one line, not two. The vertical padding is reduced to suit the
+ * single-line transaction. The entry is truncated visually when the line is
+ * longer than the panel. The purple reasoning colour and the bold verbal
+ * typography stay exactly as they were; clicking the entry displays its
+ * complete unabridged content in FlexTool, and the copy control copies the
+ * complete original reasoning.
  */
-.message.kind-thinking .message-body.compact
+.message.kind-thinking.compact
+{
+    padding: 3px 10px;
+}
+
+.message.kind-thinking.compact .message-head
+{
+    display: none;
+}
+
+.message.kind-thinking.compact .message-body
 {
     white-space: nowrap;
     overflow: hidden;
