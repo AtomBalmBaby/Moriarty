@@ -17,6 +17,26 @@
 const PROVIDER_STORAGE_KEY = "moriarty-provider";
 const MODEL_STORAGE_KEY = "moriarty-models";
 
+// The reasoning budget ladder, mirrored from the established vocabulary
+// (src/common/reasoning-budget.ts and the native engine's ladder constants).
+// Auto asks for no budget; every other rung is a whole token count the
+// provider that takes a count is asked for. A value off the ladder is never
+// offered and never substituted.
+const REASONING_BUDGET_OPTIONS = [
+    { level: "auto", label: "Auto", tokens: null },
+    { level: "low", label: "Low", tokens: 2048 },
+    { level: "medium", label: "Medium", tokens: 4096 },
+    { level: "high", label: "High", tokens: 6144 },
+    { level: "ultra", label: "Ultra", tokens: 8192 },
+    { level: "maximum", label: "Maximum", tokens: 65536 }
+];
+
+function reasoningBudgetOption(tokens)
+{
+    return REASONING_BUDGET_OPTIONS.find((option) => option.tokens === tokens)
+        ?? REASONING_BUDGET_OPTIONS[0];
+}
+
 function initProviders(app)
 {
     const body = document.getElementById("providers-body");
@@ -24,6 +44,8 @@ function initProviders(app)
     let error = "";
     let discoveryStatus = "";
     let discovering = false;
+    // The setting being issued, visibly accounted for before the engine answers.
+    let settingIssued = "";
 
     function rememberedProvider()
     {
@@ -141,6 +163,53 @@ function initProviders(app)
         rememberModel(app.state.selectedProvider, chosen);
     }
 
+    // The session's reasoning budget setting is engine state, not an interface
+    // preference: it is restored from the engine's authoritative report for the
+    // selected session, never from browser storage. Absence stays absence (Auto)
+    // and is never invented as a figure.
+    async function loadReasoningBudget()
+    {
+        // No session is selected: the setting is not observed, and the control
+        // reports the absence of a selection rather than inventing a value.
+        if (app.state.selectedSession === "")
+            return;
+
+        try
+        {
+            const result = await app.invoke("session.agent.reasoning_budget",
+                { sessionId: app.state.selectedSession });
+
+            const content = result.content || {};
+
+            if (content.reasoningBudgetTokens === undefined || content.reasoningBudgetTokens === null)
+            {
+                app.state.reasoningBudgetTokens = null;
+            }
+            else if (Number.isInteger(content.reasoningBudgetTokens)
+                && reasoningBudgetOption(content.reasoningBudgetTokens).tokens === content.reasoningBudgetTokens)
+            {
+                app.state.reasoningBudgetTokens = content.reasoningBudgetTokens;
+            }
+            else
+            {
+                // A value the ladder does not carry is reported, never accommodated.
+                app.state.reasoningBudgetTokens = null;
+                error = "reasoning budget: the engine reported a value outside the ladder";
+            }
+        }
+        catch (invocationError)
+        {
+            // The setting is reported as absence; the failure is stated. A
+            // provider-absence report must never be erased by this failure.
+            app.state.reasoningBudgetTokens = null;
+            if (app.state.selectedProvider === "" && app.state.providers.length === 0)
+                return;
+            error = "reasoning budget: " + invocationError.message;
+        }
+
+        app.requestRender("providers");
+    }
+
     async function load()
     {
         try
@@ -167,6 +236,8 @@ function initProviders(app)
 
         if (app.state.providers.length > 0)
             await discoverModels();
+
+        await loadReasoningBudget();
 
         app.requestRender("providers");
     }
@@ -226,6 +297,32 @@ function initProviders(app)
             {
                 app.state.selectedModel = event.target.value;
                 rememberModel(app.state.selectedProvider, app.state.selectedModel);
+            }
+
+            if (event.target.id === "reasoning-budget-select")
+            {
+                if (app.state.selectedSession === "")
+                    return;
+
+                const option = event.target.value === ""
+                    ? REASONING_BUDGET_OPTIONS[0]
+                    : reasoningBudgetOption(Number(event.target.value));
+
+                // The setting is issued to the engine session and applied on the
+                // next inference request without an engine restart. The issued
+                // state is visibly accounted for, and the reported state is
+                // re-read rather than assumed.
+                settingIssued = "reasoning budget " + option.label.toLowerCase();
+                app.requestRender("providers");
+
+                app.invoke("session.agent.reasoning_budget",
+                    { sessionId: app.state.selectedSession, tokens: option.tokens ?? null })
+                    .catch(() => {})
+                    .then(() =>
+                    {
+                        settingIssued = "";
+                        return loadReasoningBudget();
+                    });
             }
         });
     }
@@ -312,6 +409,52 @@ function initProviders(app)
             body.appendChild(modelSelect);
         }
 
+        const budgetLabel = document.createElement("label");
+        budgetLabel.textContent = "Reasoning budget";
+        body.appendChild(budgetLabel);
+
+        const budgetSelect = document.createElement("select");
+        budgetSelect.id = "reasoning-budget-select";
+
+        const autoOption = document.createElement("option");
+        autoOption.value = "";
+        autoOption.textContent = "Auto (no budget asked for)";
+
+        if (app.state.reasoningBudgetTokens === null || app.state.reasoningBudgetTokens === undefined)
+            autoOption.selected = true;
+
+        budgetSelect.appendChild(autoOption);
+
+        for (const option of REASONING_BUDGET_OPTIONS.slice(1))
+        {
+            const element = document.createElement("option");
+            element.value = String(option.tokens);
+            element.textContent = option.label + " (" + option.tokens + " tokens)";
+
+            if (option.tokens === app.state.reasoningBudgetTokens)
+                element.selected = true;
+
+            budgetSelect.appendChild(element);
+        }
+
+        budgetSelect.disabled = app.state.selectedSession === "";
+        body.appendChild(budgetSelect);
+
+        if (settingIssued !== "")
+        {
+            const issuing = document.createElement("div");
+            issuing.className = "hint";
+            issuing.textContent = "Issuing " + settingIssued + "…";
+            body.appendChild(issuing);
+        }
+
+        const budgetHint = document.createElement("div");
+        budgetHint.className = "hint";
+        budgetHint.textContent = app.state.selectedSession === ""
+            ? "Select a session to set its reasoning budget."
+            : "The reasoning budget is a per-session engine setting: it is applied on the next inference request without an engine restart, and restored when the session is reopened or the engine restarts. Only providers that take a token count are asked for it.";
+        body.appendChild(budgetHint);
+
         if (error !== "")
         {
             const errorElement = document.createElement("div");
@@ -326,5 +469,5 @@ function initProviders(app)
         body.appendChild(hint);
     }
 
-    return { mount, refresh, load };
+    return { mount, refresh, load, loadReasoningBudget };
 }

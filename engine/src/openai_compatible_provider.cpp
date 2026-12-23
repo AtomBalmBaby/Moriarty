@@ -277,7 +277,7 @@ OpenAiSession::OpenAiSession(const ProviderSessionConfig& config,
     // answers under its own allowance. It is sent only when the request's
     // resolved entry actually supports budget control; a provider that does
     // not is never sent a budget, and no different figure substitutes for it.
-    if (config_.sampling.reasoningBudgetTokens.has_value())
+    if (config_.sampling.reasoningBudgetSupported && config_.sampling.reasoningBudgetTokens.has_value())
         body.setMember("reasoning_budget_tokens", protocol::Value::integer(*config_.sampling.reasoningBudgetTokens));
 
     http::HttpRequest request;

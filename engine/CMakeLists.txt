@@ -574,7 +574,8 @@ set(SESSION_CHECKS
     session-graceful-shutdown
     session-capability-invoke
     session-historical-chronology
-    session-purpose-persistence)
+    session-purpose-persistence
+    session-reasoning-budget-persistence)
 
 foreach(check IN LISTS SESSION_CHECKS)
     add_test(NAME ${check} COMMAND engine_session_test ${check})
@@ -618,6 +619,9 @@ set(AGENT_LOOP_CHECKS
     agent-loop-source-edit-cycle
     agent-loop-tool-repetition-interception
     agent-loop-tool-repetition-interleaved
+    agent-loop-reasoning-budget-request-parameters
+    agent-loop-reasoning-budget-off-ladder-refused
+    agent-loop-reasoning-budget-unsupported-provider
 )
 
 foreach(check IN LISTS AGENT_LOOP_CHECKS)

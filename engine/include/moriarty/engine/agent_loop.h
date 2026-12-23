@@ -43,6 +43,7 @@
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -108,6 +109,12 @@ struct AgentStatus
 
     // The immutable context revision the last arranged request carried.
     std::int64_t lastDeliveredContextRevision = 0;
+
+    // The reasoning token budget this session's setting carries, when one of
+    // the ladder's rungs is selected. Absence means Auto: no budget is asked
+    // for. The setting is orthogonal to lifecycle progression and is applied
+    // on the next arranged request without an engine restart.
+    std::optional<std::int64_t> reasoningBudgetTokens;
 };
 
 namespace loop
@@ -195,6 +202,15 @@ public:
 
     bool initialScanComplete() const;
 
+    // The session's reasoning token budget setting (Mission 13.3): the rung
+    // the operator selected, applied on the next arranged request without an
+    // engine restart. The value is validated against the established ladder;
+    // a value off the ladder is refused with its reason, never coerced.
+    bool setReasoningBudgetTokens(std::int64_t tokens, std::string& refusalMessage);
+
+    // The rung currently held, reported as-is. Absence is Auto.
+    std::optional<std::int64_t> reasoningBudgetTokens() const;
+
     AgentStatus status() const;
 
 protected:
@@ -249,6 +265,10 @@ private:
     std::string interventionReason_;
     std::string selectedProvider_;
     std::string selectedModel_;
+    // The session's reasoning token budget setting (Mission 13.3): one rung of
+    // the established ladder, or absence for Auto. Orthogonal operator input,
+    // carried by every arranged request from the moment it is set.
+    std::optional<std::int64_t> reasoningBudgetTokens_;
 
     // Authoritative history observation.
     session::Submitted<session::HistoryOutcome> history_;

@@ -33,6 +33,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -329,13 +330,47 @@ std::string sseRecord(const std::string& payload)
     return "data: " + payload + "\n\n";
 }
 
-std::shared_ptr<const ProviderConfiguration> fixtureProviders(std::uint16_t port)
+// A fixture provider configuration that does NOT take a reasoning count: the
+// llamacpp identity is reachable but is not recognised as budget-capable
+// (no strata marker, no usual port). The session's budget setting must never
+// reach this provider, and no different budget substitutes for it.
+std::shared_ptr<const ProviderConfiguration> fixtureProvidersWithoutBudget(std::uint16_t port)
 {
     const std::string text =
         "{"
         "\"fixture-intent\": {"
         "  \"id\": \"fixture-intent\","
         "  \"label\": \"Fixture Intent Server\","
+        "  \"modelName\": \"fixture-model\","
+        "  \"provider\": \"llamacpp\","
+        "  \"type\": \"intent\","
+        "  \"apiHostname\": \"127.0.0.1\","
+        "  \"apiPort\": " + std::to_string(port) + ","
+        "  \"apiProtocol\": \"http\","
+        "  \"apiPath\": \"/v1\","
+        "  \"apiKey\": \"\"}}";
+
+    json::Document document;
+    std::string message;
+
+    if (!json::Document::parse(text, document, message))
+        return nullptr;
+
+    auto configuration = std::make_shared<ProviderConfiguration>();
+
+    if (!ProviderConfiguration::fromDocument(document, *configuration, message))
+        return nullptr;
+
+    return configuration;
+}
+
+std::shared_ptr<const ProviderConfiguration> fixtureProviders(std::uint16_t port)
+{
+    const std::string text =
+        "{"
+        "\"fixture-intent\": {"
+        "  \"id\": \"fixture-intent\","
+        "  \"label\": \"Fixture Strata Intent Server\","
         "  \"modelName\": \"fixture-model\","
         "  \"provider\": \"llamacpp\","
         "  \"type\": \"intent\","
@@ -955,6 +990,131 @@ struct AgentFixture
         return true;
     }
 
+    // Mission 13.3: assemble the fixture engine with an explicitly chosen
+    // provider configuration, so a check can exercise a provider that does
+    // not take a reasoning count.
+    bool assembleWith(const std::shared_ptr<const ProviderConfiguration>& providerConfiguration,
+                      const std::string& root)
+    {
+        scratch = root;
+        std::filesystem::create_directories(root);
+
+        if (!makeStore(root))
+            return false;
+
+        std::string message;
+
+        if (!providers.addProvider(std::make_shared<OpenAiCompatibleProvider>(), message))
+        {
+            std::cout << "  provider registration failed: " << message << '\n';
+            return false;
+        }
+
+        configuration.publishProviders(providerConfiguration);
+        configuration.publishSuccess();
+
+        contextManager = std::make_shared<ContextManager>(machines, nullptr, scopeName,
+                                                           sessionReadiness, &nowTracker,
+                                                           nullptr, ContextSelectionPolicy(),
+                                                           &capabilities);
+        machines.admit(contextManager);
+
+        NativeCapabilitySettings filesystemSettings;
+        filesystemSettings.baseDirectory = root;
+        filesystemSettings.workspaceResolver = &workspaceResolver;
+
+        filesystem = std::make_unique<NativeFilesystemCapability>(machines, filesystemSettings);
+
+        ProtocolError registrationError;
+
+        if (!capabilities.registerLocal("native-engine", filesystem->declaration(), filesystem.get(),
+                                        registrationError))
+        {
+            std::cout << "  filesystem registration failed: " << registrationError.describe() << '\n';
+            return false;
+        }
+
+        bashCapability = std::make_unique<NativeBashCapability>(machines, NativeBashSettings());
+
+        ProtocolError bashRegistrationError;
+
+        if (!capabilities.registerLocal("native-engine", bashCapability->declaration(),
+                                        bashCapability.get(), bashRegistrationError))
+        {
+            std::cout << "  bash registration failed: " << bashRegistrationError.describe() << '\n';
+            return false;
+        }
+
+        sourceEditCapability = std::make_unique<NativeSourceEditCapability>(machines, SourceEditSettings());
+
+        ProtocolError sourceRegistrationError;
+
+        if (!capabilities.registerLocal("native-engine", sourceEditCapability->declaration(),
+                                        sourceEditCapability.get(), sourceRegistrationError))
+        {
+            std::cout << "  source-edit registration failed: " << sourceRegistrationError.describe() << '\n';
+            return false;
+        }
+
+        protocolContext = std::make_shared<ProtocolContext>(ProtocolSessionSettings(), &capabilities);
+        protocolContext->capabilities().setProjectAuthority(&projectRegistry);
+        protocolContext->capabilities().setWorkspaceResolver(&workspaceResolver);
+
+        protocolDirectory = std::make_shared<ConnectionDirectory>();
+
+        TcpTransportSettings protocolTransport;
+        protocolTransport.port = 0;
+        protocolTransport.transferChunkBytes = 4096;
+
+        protocolListener = machines.create<TcpListener>(protocolTransport, machines, protocolDirectory,
+                                                        protocolReadiness,
+            [this](ConnectionId id, Socket socket, Endpoint local, Endpoint remote,
+                   const std::shared_ptr<ConnectionDirectory>& connections,
+                   const TcpTransportSettings& settings) -> std::shared_ptr<TcpConnection>
+            {
+                return std::make_shared<ProtocolSession>(id, std::move(socket), local, remote,
+                                                         connections, settings, protocolContext);
+            });
+
+        capabilities.setRemoteRouter([this](const InvocationRequest& request,
+                                            InvocationOutcome& output,
+                                            ProtocolError& error) {
+            std::string owner = request.targetParticipant;
+
+            if (owner.empty())
+                owner = capabilities.participantForOperation(request.operation);
+
+            if (owner.empty())
+            {
+                error.failure = ProtocolFailure::UnknownOperation;
+                error.message = "no capability provides " + request.operation;
+                error.executed = false;
+                return false;
+            }
+
+            const std::shared_ptr<ProtocolSession> ownerSession =
+                protocolContext->sessionForParticipant(owner);
+
+            if (ownerSession == nullptr)
+            {
+                error.failure = ProtocolFailure::ParticipantGone;
+                error.message = "the participant providing " + request.operation +
+                    " is no longer connected";
+                error.executed = false;
+                error.retryable = true;
+                return false;
+            }
+
+            if (!ownerSession->routeRemote(request, error))
+                return false;
+
+            output.deferred = true;
+            return true;
+        });
+
+        return true;
+    }
+
     // The agentic loop admitted for independent execution through the registry.
     // The repetition admission guard the loop hands to its dispatched tool
     // workers (the ported Twinny repeat guard). Null leaves admission
@@ -996,6 +1156,14 @@ struct AgentFixture
         workers.registerThread("provider-connection-" + sessionId, connection);
 
         return connection;
+    }
+
+    // Mission 13.3: the loop status reports the session's held setting.
+    bool statusReports(std::shared_ptr<AgentLoop> loop, std::optional<std::int64_t> expected)
+    {
+        const AgentStatus status = loop->status();
+
+        return status.reasoningBudgetTokens == expected;
     }
 
     bool createSession(const std::string& sessionId)
@@ -4661,6 +4829,239 @@ void checkToolRepetitionInterleaved()
     cleanup(root);
 }
 
+// ---------------------------------------------------------------------------
+// Mission 13.3: session-level reasoning budget regression checks.
+// ---------------------------------------------------------------------------
+
+// The session's budget setting travels with every arranged request, is
+// validated against the ladder, is applied without an engine restart, and is
+// honoured only by a provider that actually takes a count.
+
+void checkReasoningBudgetRequestParameters()
+{
+    std::cout << "agent-loop-reasoning-budget-request-parameters\n";
+
+    const std::string root = scratchRoot("reasoning-budget-parameters");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    server.pushScript(finalTextScript("First response."));
+    server.pushScript(finalTextScript("Second response."));
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "mission-13-3-budget-parameters";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    fixture.makeConnection(sessionId);
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
+
+    require(fixture.drive([&] { return loop->initialScanComplete(); }, 10000),
+            "the loop completed its initial authoritative scan");
+
+    // No budget selected: Auto. No budget is asked for.
+    require(loop->submitUserMessage("First request under Auto.", "fixture-intent", "fixture-model"),
+            "the first operator direction was submitted");
+
+    require(fixture.drive([&]
+    {
+        return server.connectionsHandled() >= 1 &&
+               static_cast<StateValue>(loop->currentState()) == loop::WAIT;
+    }, 30000), "the first request was served");
+
+    const std::vector<std::string> bodies = server.requestBodies();
+
+    require(!bodies.empty(), "the first inference request was recorded");
+
+    if (!bodies.empty())
+    {
+        json::Document document;
+        std::string parseMessage;
+
+        require(json::Document::parse(bodies[0], document, parseMessage),
+                "the first request body parses");
+
+        const json::Node* budget = document.root().member("reasoning_budget_tokens");
+
+        require(budget == nullptr,
+                "no budget is asked for under Auto: the request carries no reasoning_budget_tokens");
+    }
+
+    // Set the ladder rung Medium (4096). Applied immediately, no restart.
+    std::string refusal;
+
+    require(loop->setReasoningBudgetTokens(provider::reasoningBudgetMedium, refusal),
+            "the Medium rung was accepted");
+
+    require(loop->submitUserMessage("Second request under Medium.", "fixture-intent", "fixture-model"),
+            "the second operator direction was submitted");
+
+    require(fixture.drive([&]
+    {
+        return server.connectionsHandled() >= 2 &&
+               static_cast<StateValue>(loop->currentState()) == loop::WAIT;
+    }, 30000), "the second request was served");
+
+    const std::vector<std::string> after = server.requestBodies();
+
+    require(after.size() >= 2, "the second inference request was recorded");
+
+    if (after.size() >= 2)
+    {
+        json::Document document;
+        std::string parseMessage;
+
+        require(json::Document::parse(after[1], document, parseMessage),
+                "the second request body parses");
+
+        const json::Node* budget = document.root().member("reasoning_budget_tokens");
+
+        std::int64_t budgetTokens = 0;
+        std::string nodeMessage;
+
+        require(budget != nullptr && budget->asInteger(budgetTokens, nodeMessage)
+                && budgetTokens == provider::reasoningBudgetMedium,
+                "the request carries reasoning_budget_tokens=4096 for the Medium rung");
+    }
+
+    // The status reports the setting as held.
+    require(fixture.statusReports(loop, provider::reasoningBudgetMedium),
+            "the loop status reports the Medium rung");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
+void checkReasoningBudgetOffLadderRefused()
+{
+    std::cout << "agent-loop-reasoning-budget-off-ladder-refused\n";
+
+    const std::string root = scratchRoot("reasoning-budget-off-ladder");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    server.pushScript(finalTextScript("Response."));
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "mission-13-3-budget-off-ladder";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    fixture.makeConnection(sessionId);
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
+
+    require(fixture.drive([&] { return loop->initialScanComplete(); }, 10000),
+            "the loop completed its initial authoritative scan");
+
+    // A value off the ladder is refused with its reason, never coerced and
+    // never substituted; the setting stays Auto.
+    std::string refusal;
+
+    require(!loop->setReasoningBudgetTokens(5000, refusal),
+            "an off-ladder value is refused");
+    require(!refusal.empty(), "the refusal carries its reason");
+    require(!loop->reasoningBudgetTokens().has_value(),
+            "the refused value left the setting at Auto");
+
+    require(fixture.statusReports(loop, std::nullopt),
+            "the status reports Auto after the refusal");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
+void checkReasoningBudgetUnsupportedProvider()
+{
+    std::cout << "agent-loop-reasoning-budget-unsupported-provider\n";
+
+    const std::string root = scratchRoot("reasoning-budget-unsupported");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    server.pushScript(finalTextScript("Response."));
+
+    AgentFixture fixture;
+
+    require(fixture.assembleWith(fixtureProvidersWithoutBudget(server.port()), root),
+            "the fixture engine assembled with a provider that takes no count");
+
+    const std::string sessionId = "mission-13-3-budget-unsupported";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    fixture.makeConnection(sessionId);
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
+
+    require(fixture.drive([&] { return loop->initialScanComplete(); }, 10000),
+            "the loop completed its initial authoritative scan");
+
+    std::string refusal;
+
+    require(loop->setReasoningBudgetTokens(provider::reasoningBudgetHigh, refusal),
+            "the High rung was accepted for the session");
+
+    require(loop->submitUserMessage("Request under a provider that takes no count.",
+                                    "fixture-intent", "fixture-model"),
+            "the operator direction was submitted");
+
+    require(fixture.drive([&]
+    {
+        return server.connectionsHandled() >= 1 &&
+               static_cast<StateValue>(loop->currentState()) == loop::WAIT;
+    }, 30000), "the request was served");
+
+    const std::vector<std::string> bodies = server.requestBodies();
+
+    require(!bodies.empty(), "the inference request was recorded");
+
+    if (!bodies.empty())
+    {
+        json::Document document;
+        std::string parseMessage;
+
+        require(json::Document::parse(bodies[0], document, parseMessage),
+                "the request body parses");
+
+        const json::Node* budget = document.root().member("reasoning_budget_tokens");
+
+        require(budget == nullptr,
+                "a provider that takes no count is never sent a budget");
+    }
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
 int main(int argc, char** argv)
 {
     const std::string check = argc > 1 ? argv[1] : std::string();
@@ -4715,6 +5116,12 @@ int main(int argc, char** argv)
         checkToolRepetitionInterception();
     else if (check == "agent-loop-tool-repetition-interleaved")
         checkToolRepetitionInterleaved();
+    else if (check == "agent-loop-reasoning-budget-request-parameters")
+        checkReasoningBudgetRequestParameters();
+    else if (check == "agent-loop-reasoning-budget-off-ladder-refused")
+        checkReasoningBudgetOffLadderRefused();
+    else if (check == "agent-loop-reasoning-budget-unsupported-provider")
+        checkReasoningBudgetUnsupportedProvider();
     else
     {
         std::cerr << "unknown check: " << check << '\n';

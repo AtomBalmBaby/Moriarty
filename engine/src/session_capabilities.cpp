@@ -185,6 +185,43 @@ bool booleanArgument(const protocol::Value& arguments, const std::string& name, 
     return fallback;
 }
 
+
+// The session's reasoning budget setting value as reported: one rung of the
+// established ladder, or null for Auto. Absence stays absence and is never
+// invented as a figure.
+protocol::Value reasoningBudgetValue(std::optional<std::int64_t> tokens)
+{
+    return tokens.has_value() ? protocol::Value::integer(*tokens) : protocol::Value::null();
+}
+
+// The metadata key the session's reasoning budget setting is persisted under.
+// One owned setting per session and key: a repeated write replaces the stored
+// value, so switching sessions, reconnecting and restarting the engine all
+// restore what the operator last selected.
+constexpr const char* reasoningBudgetMetadataKey = "reasoning_budget_tokens";
+
+// A whole stored token count, or absence for any text that is not one.
+std::optional<std::int64_t> parseStoredInteger(const std::string& text)
+{
+    if (text.empty())
+        return std::nullopt;
+
+    std::int64_t value = 0;
+    std::size_t consumed = 0;
+
+    try
+    {
+        value = std::stoll(text, &consumed);
+    }
+    catch (const std::exception&)
+    {
+        return std::nullopt;
+    }
+
+    return consumed == text.size() ? std::optional<std::int64_t>(value) : std::nullopt;
+}
+
+
 protocol::Value sessionInfoValue(const session::SessionInfo& info)
 {
     protocol::Value value = protocol::Value::object();
@@ -536,6 +573,13 @@ void SessionOperationExecution::execute()
 
                 emitter_->settle(correlationId_, outcome);
             }
+
+            // An emitter-less execution still reports its coherent result: the
+            // result builder is invoked so a consumer observing the execution
+            // applies what the load actually reported. The result itself is
+            // not published anywhere; the execution owns its observation.
+            if (emitter_ == nullptr && failureMessage_.empty())
+                buildResult_();
 
             state = system::FINISHED;
         }
@@ -1084,6 +1128,28 @@ NativeSessionCapability::NativeSessionCapability(StateMachineList& machines,
 
 NativeSessionCapability::~NativeSessionCapability() = default;
 
+// Mission 13.3: commit the session's reasoning budget setting through the
+// existing persistence boundary. A repeated write replaces the stored value,
+// so the operator's last selection is what reconnecting and restarting the
+// engine restore. Returns whether the persistence submission was accepted;
+// a refusal is reported with its real reason and is never accommodated.
+bool NativeSessionCapability::persistReasoningBudget(const std::string& sessionId,
+                                                     std::int64_t tokens)
+{
+    std::shared_ptr<session::SessionStore> store = tryAcquireStore();
+
+    if (store == nullptr)
+        return false;
+
+    const std::string owner = "session-reasoning-budget-set-" + sessionId + "-"
+                            + std::to_string(++persistSubmitCount_);
+
+    const auto submitted = store->setSessionMetadata(sessionId, reasoningBudgetMetadataKey,
+                                                    std::to_string(tokens), owner);
+
+    return submitted.submitted();
+}
+
 void NativeSessionCapability::setResolvedWorkspace(protocol::Value& value,
                                                   const std::string& sessionId) const
 {
@@ -1191,6 +1257,13 @@ std::shared_ptr<agent::AgentLoop> NativeSessionCapability::ensureAgentLoop(const
         providerConnections_[sessionId] = providerConnection;
     }
 
+    // Mission 13.3: the session's persisted reasoning budget setting is
+    // restored when its loop is established — switching sessions, reconnecting
+    // and restarting the engine all reconstruct from the authoritative store.
+    // Absence stays absence (Auto); an off-ladder value is reported and not
+    // applied. The load is asynchronous through the existing persistence
+    // boundary and never blocks establishment.
+    restoreReasoningBudget(sessionId, loop);
     agentLoops_[sessionId] = loop;
     return loop;
 }
@@ -1276,6 +1349,12 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
             { parameter("sessionId", "string", "The persistent session identity.", true),
               parameter("enabled", "boolean", "Set the setting when present.", false) }));
 
+
+        declaration.operations.push_back(operation(
+            "agent.reasoning_budget", "Read or set the session's reasoning budget setting. The setting is owned by the engine session, persisted across interface reloads and engine restarts, independently configurable for each session, and applied without an engine restart on the next inference request. Its absence reports the current setting; its presence sets it.",
+            "agent_reasoning_budget",
+            { parameter("sessionId", "string", "The persistent session identity.", true),
+              parameter("tokens", "integer", "Set the setting when present.", false) }));
         declaration.operations.push_back(operation(
             "agent.continue", "Request continuation explicitly: the Mission Commander establishes the continuation obligation through the authoritative boundary without fabricating user authorship.",
             "agent_continue",
@@ -1427,6 +1506,89 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
     return declared;
 }
 
+
+// Mission 13.3: restore the session's persisted reasoning budget setting
+// onto its loop. The load goes through the existing persistence boundary and
+// never blocks establishment; the loop observes the completion on its own
+// opportunities. Absence stays absence (Auto); an off-ladder value is
+// reported and never applied. An operator setting applied while the load is
+// in flight is never overwritten by the persisted value.
+void NativeSessionCapability::restoreReasoningBudget(const std::string& sessionId,
+                                                     std::shared_ptr<agent::AgentLoop> loop)
+{
+    std::shared_ptr<session::SessionStore> store = tryAcquireStore();
+
+    if (store == nullptr)
+        return;
+
+    auto outcomeHolder = std::make_shared<std::shared_ptr<session::SessionMetadataOutcome>>();
+    const std::string owner = "session-reasoning-budget-" + sessionId + "-"
+                             + std::to_string(++restoreSubmitCount_);
+
+    // An ordinary independently registered execution over the existing
+    // persistence boundary. It submits the load once under its own owner,
+    // observes its completion and applies the persisted value; it never blocks
+    // establishment and never overwrites an operator setting applied while the
+    // load was in flight.
+    machines_.create<SessionOperationExecution>(
+        machines_, store, owner, owner, nullptr, "session_reasoning_budget",
+        [store, sessionId, owner, outcomeHolder](std::string& failureMessage) -> bool
+        {
+            const auto submitted = store->getSessionMetadata(
+                sessionId, reasoningBudgetMetadataKey, owner);
+
+            if (!submitted.submitted())
+            {
+                failureMessage = submitted.failureMessage;
+                return false;
+            }
+
+            *outcomeHolder = submitted.outcome;
+
+            return true;
+        },
+        [sessionId, loop, outcomeHolder]() -> protocol::Value
+        {
+            protocol::Value value = protocol::Value::object();
+
+            const session::SessionMetadataOutcome& outcome = **outcomeHolder;
+
+            // Absence stays absence: Auto. An off-ladder value is reported
+            // and never applied; it is never coerced or substituted.
+            if (!outcome.found)
+                return value;
+
+            const std::optional<std::int64_t> stored = parseStoredInteger(outcome.value);
+            const std::optional<std::int64_t> rung =
+                stored.has_value() ? provider::normalizeReasoningBudgetTokens(*stored)
+                                   : std::nullopt;
+
+            if (!rung.has_value())
+            {
+                value.setMember("sessionId", protocol::Value::text(sessionId));
+                value.setMember("restored", protocol::Value::boolean(false));
+                value.setMember("reason", protocol::Value::text(
+                    "the persisted reasoning budget is not one of the established ladder rungs"));
+                return value;
+            }
+
+            std::string refusalMessage;
+
+            if (!loop->setReasoningBudgetTokens(*rung, refusalMessage))
+            {
+                value.setMember("sessionId", protocol::Value::text(sessionId));
+                value.setMember("restored", protocol::Value::boolean(false));
+                value.setMember("reason", protocol::Value::text(refusalMessage));
+                return value;
+            }
+
+            value.setMember("sessionId", protocol::Value::text(sessionId));
+            value.setMember("restored", protocol::Value::boolean(true));
+            value.setMember("reasoningBudgetTokens", protocol::Value::integer(*rung));
+
+            return value;
+        });
+}
 std::shared_ptr<session::SessionStore> NativeSessionCapability::tryAcquireStore() const
 {
     return storeReadiness_.tryAcquire(scopeName_);
@@ -1512,7 +1674,9 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
         // polling its state must not start execution.
         const bool observational = suffix == "agent.status"
             || (suffix == "agent.auto_continue"
-                && request.arguments.member("enabled") == nullptr);
+                && request.arguments.member("enabled") == nullptr)
+            || (suffix == "agent.reasoning_budget"
+                && request.arguments.member("tokens") == nullptr);
 
         std::shared_ptr<agent::AgentLoop> loop = observational
             ? tryAgentLoop(sessionId)
@@ -1643,6 +1807,63 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
 
             return outcome;
         }
+        else if (suffix == "agent.reasoning_budget")
+        {
+            const protocol::Value* tokensMember = request.arguments.member("tokens");
+
+            // The setting is owned by the loop's session: applied immediately
+            // on the next arranged request, without an engine restart, and
+            // persisted for the session. The value is validated against the
+            // established ladder; an off-ladder value is refused with its
+            // reason, never coerced and never substituted. A persistence
+            // refusal is reported with its real reason.
+            protocol::InvocationOutcome outcome;
+            outcome.succeeded = true;
+            outcome.result = protocol::Value::object();
+            outcome.result.setMember("sessionId", protocol::Value::text(sessionId));
+            outcome.result.setMember("established", protocol::Value::boolean(true));
+            outcome.result.setMember("loop", protocol::Value::boolean(true));
+
+            std::optional<std::int64_t> requested;
+
+            if (tokensMember != nullptr)
+            {
+                std::int64_t tokens = 0;
+                tokensMember->asInteger(tokens);
+                requested = tokens;
+            }
+
+            if (requested.has_value())
+            {
+                std::string refusalMessage;
+
+                if (!loop->setReasoningBudgetTokens(*requested, refusalMessage))
+                {
+                    // The refusal names what is wrong. The setting is not
+                    // applied, not persisted, and never substituted.
+                    outcome.result.setMember("reasoningBudgetTokens",
+                        reasoningBudgetValue(loop->reasoningBudgetTokens()));
+                    outcome.result.setMember("reasoningBudgetPersisted",
+                        protocol::Value::boolean(false));
+                    outcome.result.setMember("refused", protocol::Value::boolean(true));
+                    outcome.result.setMember("reason", protocol::Value::text(refusalMessage));
+                    return outcome;
+                }
+
+                const bool persisted = persistReasoningBudget(sessionId, *requested);
+
+                outcome.result.setMember("reasoningBudgetTokens",
+                    protocol::Value::integer(*requested));
+                outcome.result.setMember("reasoningBudgetPersisted",
+                    protocol::Value::boolean(persisted));
+            }
+
+            // The setting as the engine now holds it, reported as-is.
+            outcome.result.setMember("reasoningBudgetTokens",
+                reasoningBudgetValue(loop->reasoningBudgetTokens()));
+
+            return outcome;
+        }
         else if (suffix == "agent.continue")
         {
             std::shared_ptr<commander::MissionCommander> commander = tryCommander(sessionId);
@@ -1685,6 +1906,11 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
             pendingInvocationIds.push(protocol::Value::text(invocationId));
         outcome.result.setMember("pendingInvocationIds", std::move(pendingInvocationIds));
         outcome.result.setMember("interventionReason", protocol::Value::text(status.interventionReason));
+
+        // Mission 13.3: the session's reasoning budget setting as the engine
+        // holds it. Null is Auto: no budget asked for. Never invented.
+        outcome.result.setMember("reasoningBudgetTokens",
+            reasoningBudgetValue(status.reasoningBudgetTokens));
 
         // The concise supervisory state, when a commander is established for
         // this session. Its absence stays absence and is never invented.
@@ -2124,6 +2350,11 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
                         entry.setMember("agentState", protocol::Value::text(loop->describeState(status.state)));
                         entry.setMember("agentPaused", protocol::Value::boolean(status.paused));
                         entry.setMember("agentStopped", protocol::Value::boolean(status.stopped));
+
+                        // Mission 13.3: the reasoning budget setting as the
+                        // engine holds it for this session.
+                        entry.setMember("reasoningBudgetTokens",
+                            reasoningBudgetValue(status.reasoningBudgetTokens));
                     }
 
                     // The committed record count this list retrieval computed for
@@ -2181,6 +2412,13 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
                     protocol::Value sessionValue = sessionInfoValue(outcome.session);
 
                     setResolvedWorkspace(sessionValue, sessionId);
+
+                    // Mission 13.3: the reasoning budget setting as the engine
+                    // holds it, when this session's loop is established.
+                    // Absence stays absence and is never invented.
+                    if (std::shared_ptr<agent::AgentLoop> loop = tryAgentLoop(sessionId))
+                        sessionValue.setMember("reasoningBudgetTokens",
+                            reasoningBudgetValue(loop->reasoningBudgetTokens()));
 
                     value.setMember("session", std::move(sessionValue));
                 }

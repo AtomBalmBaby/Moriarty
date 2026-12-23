@@ -12,6 +12,7 @@
 //
 
 #include "moriarty/engine/agent_loop.h"
+#include "moriarty/engine/provider_configuration.h"
 
 #include <chrono>
 
@@ -209,6 +210,36 @@ void AgentLoop::setToolRepetitionGuard(workers::ToolRepetitionGuard* guard)
 }
 
 
+// The session's reasoning token budget setting (Mission 13.3). The value is
+// validated against the established ladder; a value off the ladder is refused
+// with its reason, never coerced and never substituted with a different budget.
+// The setting is applied immediately: every request arranged from now on
+// carries it, and no engine restart is required.
+bool AgentLoop::setReasoningBudgetTokens(std::int64_t tokens, std::string& refusalMessage)
+{
+    refusalMessage.clear();
+
+    const std::optional<std::int64_t> rung = provider::normalizeReasoningBudgetTokens(tokens);
+
+    if (!rung.has_value())
+    {
+        refusalMessage = "the requested reasoning budget " + std::to_string(tokens) +
+            " is not one of the established ladder rungs (2048, 4096, 6144, 8192, 65536)";
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    reasoningBudgetTokens_ = *rung;
+
+    return true;
+}
+
+std::optional<std::int64_t> AgentLoop::reasoningBudgetTokens() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return reasoningBudgetTokens_;
+}
+
 void AgentLoop::requestCancellation()
 {
     // Cancellation is directed to the appropriate executing subsystem: the
@@ -383,6 +414,7 @@ AgentStatus AgentLoop::status() const
     status.interventionReason = interventionReason_;
     status.deliveredRequestCount = deliveredRequestIds_.size();
     status.lastDeliveredContextRevision = lastDeliveredContextRevision_;
+    status.reasoningBudgetTokens = reasoningBudgetTokens_;
 
     for (const std::string& invocationId : dispatchedInvocationIds_)
         if (knownResultInvocations_.count(invocationId) == 0)
@@ -878,6 +910,10 @@ void AgentLoop::arrangeDelivery()
         request.messages = std::move(messages);
         request.contextRevision = active->revision();
         request.includeTools = true;
+        // The session's reasoning budget setting travels with the request it
+        // was held when the request was arranged. The provider connection
+        // honours it only for an entry that actually takes a count.
+        request.sampling.reasoningBudgetTokens = reasoningBudgetTokens_;
         request.createdAt = std::chrono::steady_clock::now();
 
         lastDeliveredContextRevision_ = active->revision();

@@ -274,6 +274,24 @@ void ProviderConnection::resolve()
     if (entry->reasoningEffort.has_value() && !entry->reasoningEffort->empty())
         sessionConfig_.sampling.reasoningEffort = *entry->reasoningEffort;
 
+    // Mission 13.3: the session's reasoning budget setting is honoured only
+    // for an entry that actually takes a count. A provider that does not is
+    // never sent a budget, regardless of the session setting, and no different
+    // budget substitutes for it. An off-ladder value is reported as absence.
+    sessionConfig_.sampling.reasoningBudgetSupported =
+        provider::supportsReasoningTokenBudget(*entry);
+    if (sessionConfig_.sampling.reasoningBudgetSupported)
+    {
+        if (sessionConfig_.sampling.reasoningBudgetTokens.has_value())
+            sessionConfig_.sampling.reasoningBudgetTokens =
+                provider::normalizeReasoningBudgetTokens(*sessionConfig_.sampling.reasoningBudgetTokens);
+        else if (entry->reasoningBudgetTokens.has_value())
+            sessionConfig_.sampling.reasoningBudgetTokens =
+                provider::normalizeReasoningBudgetTokens(*entry->reasoningBudgetTokens);
+    }
+    else
+        sessionConfig_.sampling.reasoningBudgetTokens.reset();
+
     sessionConfig_.returnProgress = reportsProviderProgress(providerIdentity_);
 
     if (activeRequest_.includeTools && settings_.includeTools && capabilityRegistry_ != nullptr)

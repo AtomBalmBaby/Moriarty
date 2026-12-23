@@ -1502,6 +1502,7 @@ const protocol::CapabilityDeclaration& NativeInferenceCapability::declaration() 
                 parameter("provider", "string", "A configured provider entry id. Empty resolves the intent role.", false, false),
                 parameter("model", "string", "A model override. Empty uses the entry's configured model.", false, false),
                 parameter("temperature", "number", "The sampling temperature.", false, false),
+                parameter("reasoningBudgetTokens", "integer", "The reasoning token budget to ask for, when the resolved entry takes a count.", false, false),
                 parameter("maxTokens", "integer", "The output token budget.", false, false),
                 parameter("includeTools", "boolean", "Include the registered capability catalog as model tools.",
                           false, true, protocol::Value::boolean(true)),
@@ -1711,6 +1712,7 @@ protocol::InvocationOutcome NativeInferenceCapability::invoke(const protocol::In
         inference::SamplingParameters sampling;
 
         sampling.temperature = numberArgument(request.arguments, "temperature");
+        sampling.reasoningBudgetTokens = integerArgument(request.arguments, "reasoningBudgetTokens");
         sampling.maxTokens = integerArgument(request.arguments, "maxTokens");
 
         auto workerReference = std::make_shared<std::weak_ptr<InferenceRequestExecution>>();

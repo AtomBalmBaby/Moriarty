@@ -2976,6 +2976,191 @@ void checkHistoryWindowChronology()
     cleanup(root);
 }
 
+// ---------------------------------------------------------------------------
+// Mission 13.3: session-level reasoning budget persistence regression.
+// ---------------------------------------------------------------------------
+
+// The setting is owned by the engine session: committed through the existing
+// persistence boundary, restored when the session's loop is established, and
+// independent per session. Switching sessions, reconnecting and restarting the
+// engine all restore what the operator last selected; absence stays absence.
+void checkReasoningBudgetPersistence()
+{
+    std::cout << "session-reasoning-budget-persistence\n";
+
+    const std::string root = scratchRoot("reasoning-budget");
+
+    // First process lifetime: establish a session, set its budget, and let the
+    // setting be committed through the capability's persistence boundary.
+    {
+        SessionFixture fixture;
+
+        require(makeFixture(root, nullptr, fixture), "the session fixture was established");
+
+        StateMachineList machines;
+        ThreadedRegistry registry;
+        TestBoundaryProbe probe;
+        SessionReadinessStore storeReadiness;
+        NowTracker nowTracker;
+
+        storeReadiness.publishReady(engineScopeName, fixture.store);
+
+        auto managerInstance = std::make_shared<ContextManager>(machines, nullptr, engineScopeName,
+                                                                storeReadiness, &nowTracker, &probe,
+                                                                ContextSelectionPolicy());
+        machines.admit(managerInstance);
+
+        protocol::CapabilityRegistry capabilityRegistry;
+
+        capabilities::NativeSessionCapability capability(machines, storeReadiness, engineScopeName,
+                                                         &nowTracker, managerInstance.get(),
+                                                         &capabilityRegistry, &registry);
+
+        protocol::ProtocolError registrationError;
+
+        require(capabilityRegistry.registerLocal("native-engine", capability.declaration(), &capability,
+                                                registrationError),
+            "the session capability registers through the universal contract");
+
+        TestEmitter emitter;
+
+        protocol::InvocationRequest createRequest;
+        createRequest.operation = "session.create";
+        protocol::Value arguments = protocol::Value::object();
+        arguments.setMember("sessionId", protocol::Value::text("budget-session"));
+        arguments.setMember("title", protocol::Value::text("Budget session"));
+        createRequest.arguments = std::move(arguments);
+        createRequest.correlationId = "budget-create-1";
+        createRequest.emitter = &emitter;
+
+        protocol::InvocationOutcome createOutcome = capability.invoke(createRequest, registrationError);
+
+        require(createOutcome.deferred, "the creation is deferred for settlement");
+        require(driveUntil(machines, [&emitter] { return emitter.hasSettlement("budget-create-1"); }),
+            "the creation settled from its own execution");
+
+        // Establishing the session's loop restores its persisted setting; with
+        // nothing persisted, the setting stays Auto.
+        std::shared_ptr<agent::AgentLoop> loop = capability.ensureAgentLoop("budget-session");
+
+        require(loop != nullptr, "the session's agent loop was established");
+
+        require(!loop->reasoningBudgetTokens().has_value(),
+            "an unpersisted setting stays Auto: absence is never invented");
+
+        // Set the ladder rung Ultra (8192) through the capability operation.
+        protocol::InvocationRequest settingRequest;
+        settingRequest.operation = "session.agent.reasoning_budget";
+        protocol::Value settingArguments = protocol::Value::object();
+        settingArguments.setMember("sessionId", protocol::Value::text("budget-session"));
+        settingArguments.setMember("tokens", protocol::Value::integer(8192));
+        settingRequest.arguments = std::move(settingArguments);
+        settingRequest.correlationId = "budget-set-1";
+        settingRequest.emitter = &emitter;
+
+        protocol::InvocationOutcome settingOutcome = capability.invoke(settingRequest, registrationError);
+
+        require(settingOutcome.succeeded && !settingOutcome.deferred,
+            "the setting operation answered immediately");
+
+        const protocol::Value* result = settingOutcome.result.member("reasoningBudgetTokens");
+
+        require(result != nullptr && result->isInteger(),
+            "the answer carries the setting the engine holds");
+
+        std::int64_t held = 0;
+
+        require(result != nullptr && result->asInteger(held) && held == 8192,
+            "the engine holds the Ultra rung");
+        require(loop->reasoningBudgetTokens().has_value() && *loop->reasoningBudgetTokens() == 8192,
+            "the loop holds the Ultra rung");
+
+        // The setting is committed through the existing persistence boundary.
+        const protocol::Value* persisted = settingOutcome.result.member("reasoningBudgetPersisted");
+
+        bool persistedAccepted = false;
+
+        require(persisted != nullptr && persisted->isBoolean()
+                    && persisted->asBoolean(persistedAccepted) && persistedAccepted,
+            "the setting's persistence submission was accepted");
+
+        // The durable store carries the value under its own key.
+        SessionStore& store = *fixture.store;
+
+        auto stored = store.getSessionMetadata("budget-session", "reasoning_budget_tokens", "test-rb1");
+
+        require(runStoreOperation(store, stored), "the persisted setting was read");
+        require(stored.outcome != nullptr && stored.outcome->found
+                    && stored.outcome->value == "8192",
+            "the store carries the operator's last selection");
+
+        registry.requestShutdown();
+        registry.joinAndRetire();
+
+        fixture.scope->shutdown();
+    }
+
+    // Second process lifetime: the same physical database. Re-establishing the
+    // session's loop restores the persisted setting from the authoritative
+    // store; an unestablished second session stays Auto.
+    {
+        SessionFixture fixture;
+
+        require(makeFixture(root, nullptr, fixture), "the second fixture reopened the database");
+
+        StateMachineList machines;
+        ThreadedRegistry registry;
+        TestBoundaryProbe probe;
+        SessionReadinessStore storeReadiness;
+        NowTracker nowTracker;
+
+        storeReadiness.publishReady(engineScopeName, fixture.store);
+
+        auto managerInstance = std::make_shared<ContextManager>(machines, nullptr, engineScopeName,
+                                                                storeReadiness, &nowTracker, &probe,
+                                                                ContextSelectionPolicy());
+        machines.admit(managerInstance);
+
+        protocol::CapabilityRegistry capabilityRegistry;
+
+        capabilities::NativeSessionCapability capability(machines, storeReadiness, engineScopeName,
+                                                         &nowTracker, managerInstance.get(),
+                                                         &capabilityRegistry, &registry);
+
+        protocol::ProtocolError registrationError;
+
+        require(capabilityRegistry.registerLocal("native-engine", capability.declaration(), &capability,
+                                                registrationError),
+            "the session capability registers through the universal contract");
+
+        std::shared_ptr<agent::AgentLoop> loop = capability.ensureAgentLoop("budget-session");
+
+        require(loop != nullptr, "the session's agent loop was re-established");
+
+        // The restore is asynchronous through the persistence boundary: drive
+        // the machines until the loop holds the persisted value.
+        require(driveUntil(machines, [loop] { return loop->reasoningBudgetTokens().has_value(); }),
+            "the persisted setting was restored onto the re-established loop");
+
+        require(loop->reasoningBudgetTokens().has_value() && *loop->reasoningBudgetTokens() == 8192,
+            "the restored setting is the operator's last selection (Ultra)");
+
+        // A different session is independent: its setting stays Auto.
+        std::shared_ptr<agent::AgentLoop> other = capability.ensureAgentLoop("other-session");
+
+        require(other != nullptr, "the second session's loop was established");
+        require(!other->reasoningBudgetTokens().has_value(),
+            "another session's setting stays Auto: settings are independent");
+
+        registry.requestShutdown();
+        registry.joinAndRetire();
+
+        fixture.scope->shutdown();
+    }
+
+    cleanup(root);
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2)
@@ -3014,6 +3199,7 @@ int main(int argc, char** argv)
     else if (check == "session-capability-invoke") checkCapabilityInvoke();
     else if (check == "session-historical-chronology") checkHistoricalChronology();
     else if (check == "session-purpose-persistence") checkPurposePersistence();
+    else if (check == "session-reasoning-budget-persistence") checkReasoningBudgetPersistence();
     else
     {
         std::cout << "unknown check: " << check << '\n';

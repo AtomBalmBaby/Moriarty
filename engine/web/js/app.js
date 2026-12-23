@@ -60,6 +60,9 @@ const app =
         selectedProvider: "",
         models: [],
         selectedModel: "",
+        // The selected session's reasoning budget setting as the engine reports
+        // it. Null is Auto: no budget asked for. Never an interface preference.
+        reasoningBudgetTokens: null,
         sessions: [],
         projects: [],
         selectedSession: "",
@@ -334,6 +337,12 @@ async function selectSession(sessionId, quiet = false)
     await app.widgets.todo.load().catch(() => {});
     await app.widgets.context.load().catch(() => {});
     await app.widgets.source_control.load().catch(() => {});
+
+    // Mission 13.3: switching sessions restores the selected session's
+    // reasoning budget setting from the engine's authoritative report.
+    if (app.widgets.providers !== undefined &&
+        app.widgets.providers.loadReasoningBudget !== undefined)
+        await app.widgets.providers.loadReasoningBudget();
 
     if (!quiet)
         app.notice("session " + sessionId + " selected");

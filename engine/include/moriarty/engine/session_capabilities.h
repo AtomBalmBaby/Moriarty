@@ -33,6 +33,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
+#include <optional>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -379,6 +381,19 @@ public:
 
     std::shared_ptr<agent::AgentLoop> ensureAgentLoop(const std::string& sessionId);
     std::shared_ptr<agent::AgentLoop> tryAgentLoop(const std::string& sessionId) const;
+
+    // Mission 13.3: restore the session's persisted reasoning budget setting
+    // onto its established loop. Asynchronous through the existing persistence
+    // boundary; it never blocks establishment and never overwrites an operator
+    // setting applied while the load was in flight.
+    void restoreReasoningBudget(const std::string& sessionId,
+                                std::shared_ptr<agent::AgentLoop> loop);
+
+    // Mission 13.3: commit the session's reasoning budget setting through the
+    // existing persistence boundary. Returns whether the submission was
+    // accepted; a refusal is reported with its real reason.
+    bool persistReasoningBudget(const std::string& sessionId, std::int64_t tokens);
+
     // The Mission Commander established for one session, when one exists.
     // Absence is reported per invocation, never accommodated.
     std::shared_ptr<commander::MissionCommander> tryCommander(const std::string& sessionId) const;
@@ -429,6 +444,11 @@ private:
     std::size_t deferredRefusalCount_ = 0;
     std::size_t inFlight_ = 0;
     mutable std::mutex loopsMutex_;
+
+    // Stable owner identities for the reasoning budget setting's persistence
+    // submissions (Mission 13.3).
+    std::uint64_t persistSubmitCount_ = 0;
+    std::uint64_t restoreSubmitCount_ = 0;
     mutable std::unordered_map<std::string, std::weak_ptr<agent::AgentLoop>> agentLoops_;
     // One outgoing inference queue per session, associated with that session's
     // agent loop and its provider connection.
