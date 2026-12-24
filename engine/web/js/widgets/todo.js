@@ -18,6 +18,10 @@
 // - the eye icon in the TODO titlebar hides and reveals completed TODOs. The
 //   reveal state and the expanded items are interface state only: no TODO is
 //   altered by presenting or hiding one.
+// - the titlebar carries a completion counter reading "completed/total" for the
+//   selected session's TODOs (Mission 19). It counts from the committed list,
+//   so completed items stay accounted for while hidden, and it refreshes
+//   through the existing session.todos notification path.
 //
 
 function initTodo(app)
@@ -29,6 +33,7 @@ function initTodo(app)
     let listContainer = null;
     let errorContainer = null;
     let eyeButton = null;
+    let counterElement = null;
 
     // Interface state only, never authoritative: which items are expanded and
     // whether completed TODOs are revealed. Both survive renders; neither is
@@ -163,6 +168,38 @@ function initTodo(app)
         eyeButton.classList.toggle("revealed", completedRevealed);
     }
 
+    // The completion counter: "completed/total" for the selected session, in
+    // the panel titlebar beside the eye icon. It counts from the committed list
+    // held in app.state.todos, so hidden completed TODOs stay accounted for.
+    function mountCounter()
+    {
+        counterElement = document.createElement("span");
+        counterElement.className = "todo-progress";
+        counterElement.dataset.control = "todo-progress";
+
+        const panel = document.getElementById("panel-todo");
+        const titlebar = panel !== null && typeof panel.querySelector === "function"
+            ? panel.querySelector(".panel-title")
+            : null;
+
+        if (titlebar !== null)
+            titlebar.appendChild(counterElement);
+        else
+            body.appendChild(counterElement);
+    }
+
+    function applyCounter()
+    {
+        if (counterElement === null)
+            return;
+
+        const todos = app.state.todos;
+        const completed = todos.filter(isSettled).length;
+
+        counterElement.textContent = `${completed}/${todos.length}`;
+        counterElement.title = `${completed}/${todos.length} TODOs completed`;
+    }
+
     function mount()
     {
         // The pinned entry box: the title input with the "+" add icon beside
@@ -195,6 +232,7 @@ function initTodo(app)
         body.appendChild(entryBox);
 
         mountEye();
+        mountCounter();
 
         listContainer = document.createElement("div");
         listContainer.className = "todo-list";
@@ -211,6 +249,7 @@ function initTodo(app)
     function refresh()
     {
         applyEyeState();
+        applyCounter();
 
         listContainer.textContent = "";
 

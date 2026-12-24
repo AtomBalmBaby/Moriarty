@@ -63,12 +63,16 @@ function createHarness(todos = [], options = {})
 
     // The panel carries its titlebar, so the eye icon lands there; a harness
     // without a titlebar exercises the body fallback.
-    let panel = null;
+    // The panel section the widget mounts into; the titlebar exists in the
+    // real document, and the harness mirrors it so titlebar placement is
+    // exercised. Without a panel the widget falls back to the body.
+    const panel = options.withoutPanel === true ? null : dom.panel("panel-todo");
 
-    if (options.withTitlebar !== false)
+    let titlebar = null;
+
+    if (panel !== null && options.withTitlebar !== false)
     {
-        panel = dom.panel("panel-todo");
-        const titlebar = new Element("h2");
+        titlebar = new Element("h2");
         titlebar.className = "panel-title";
         panel.appendChild(titlebar);
     }
@@ -123,9 +127,9 @@ function createHarness(todos = [], options = {})
     widget = loaded.initTodo(app);
     app.widgets.todo = widget;
     widget.mount();
+    widget.refresh();
 
-    return { dom, loaded, app, calls, renders, body, widget,
-             titlebar: panel !== null ? panel.querySelector(".panel-title") : null };
+    return { dom, loaded, app, calls, renders, body, panel, widget, titlebar };
 }
 
 function itemsFor(body)
@@ -384,4 +388,107 @@ test("no selected session states its absence explicitly", () =>
 
     assert.ok(hint !== null);
     assert.equal(hint.textContent, "No session is selected.");
+});
+// ---------------------------------------------------------------------------
+// Mission 19: the titlebar completion counter, "completed/total".
+
+test("the titlebar counter shows completed over total and updates through the notification refresh", async () =>
+{
+    // Fresh records: earlier tests mutate the shared fixtures through their
+    // harness state, so this test builds its own committed list.
+    const open = { id: "counter-open", seq: 1, title: "Open work", status: "pending",
+        details: "", createdAt: "2026-12-24T10:00:00Z", updatedAt: "2026-12-24T10:00:00Z" };
+    const settled = { id: "counter-settled", seq: 2, title: "Settled work", status: "completed",
+        details: "", createdAt: "2026-12-24T11:00:00Z", updatedAt: "2026-12-24T12:00:00Z" };
+    const other = { id: "counter-other", seq: 3, title: "Unsettled", status: "pending",
+        details: "", createdAt: "2026-12-24T13:00:00Z", updatedAt: "2026-12-24T13:00:00Z" };
+
+    const harness = createHarness([open, settled, other]);
+
+    const counter = harness.titlebar.querySelector(".todo-progress");
+
+    assert.ok(counter !== null, "the counter sits in the panel titlebar");
+    assert.equal(counter.textContent, "1/3", "one completed of three committed TODOs");
+    assert.equal(counter.title, "1/3 TODOs completed");
+
+    // The existing session.todos notification path reloads the list through
+    // session.todo.list; the counter follows it with no other mechanism.
+    harness.app.state.todos[0].status = "completed";
+
+    await harness.widget.load();
+
+    assert.equal(counter.textContent, "2/3", "the counter moved after the notification-driven reload");
+
+    // Marking through the existing complete button updates the counter too.
+    harness.widget.refresh();
+    const item = itemsFor(harness.body).find((candidate) =>
+        candidate.querySelector(".todo-title").textContent === "Unsettled");
+
+    item.querySelector(".todo-complete").dispatch("click");
+    await settle();
+
+    assert.equal(counter.textContent, "3/3", "the completion moved the counter to the total");
+});
+
+test("the counter stays accurate while completed TODOs are hidden by the eye", () =>
+{
+    // Fresh records: earlier tests mutate the shared fixtures through their
+    // harness state, so this test builds its own committed list.
+    const open = { id: "counter-open", seq: 1, title: "Open work", status: "pending",
+        details: "", createdAt: "2026-12-24T10:00:00Z", updatedAt: "2026-12-24T10:00:00Z" };
+    const settled = { id: "counter-settled", seq: 2, title: "Settled work", status: "completed",
+        details: "", createdAt: "2026-12-24T11:00:00Z", updatedAt: "2026-12-24T12:00:00Z" };
+
+    const harness = createHarness([open, settled]);
+
+    const counter = harness.titlebar.querySelector(".todo-progress");
+    const eye = harness.titlebar.querySelector(".todo-eye");
+
+    // Completed TODOs are hidden by default, yet still counted: the counter
+    // reads the committed list, not the visible items.
+    assert.equal(counter.textContent, "1/2", "the hidden completion is still counted");
+
+    eye.dispatch("click");
+    harness.widget.refresh();
+
+    assert.equal(itemsFor(harness.body).length, 2, "both TODOs are revealed");
+    assert.equal(counter.textContent, "1/2", "revealing never changes the count");
+});
+
+test("the counter follows the legacy done vocabulary and an empty list reads 0/0", () =>
+{
+    // Fresh records: earlier tests mutate the shared fixtures through their
+    // harness state, so this test builds its own committed list.
+    const legacy = { id: "counter-legacy", seq: 1, title: "Legacy record", status: "done",
+        details: "", createdAt: "2026-12-24T10:00:00Z", updatedAt: "2026-12-24T10:00:00Z" };
+    const open = { id: "counter-open", seq: 2, title: "Open work", status: "pending",
+        details: "", createdAt: "2026-12-24T11:00:00Z", updatedAt: "2026-12-24T11:00:00Z" };
+
+    const harness = createHarness([legacy, open]);
+
+    const counter = harness.titlebar.querySelector(".todo-progress");
+
+    assert.equal(counter.textContent, "1/2", "the legacy done status counts as completed");
+
+    harness.app.state.todos = [];
+    harness.widget.refresh();
+
+    assert.equal(counter.textContent, "0/0", "an empty committed list reads zero of zero");
+});
+
+test("the counter falls back to the top of the body when no titlebar exists", () =>
+{
+    // Fresh records: earlier tests mutate the shared fixtures through their
+    // harness state, so this test builds its own committed list.
+    const open = { id: "counter-open", seq: 1, title: "Open work", status: "pending",
+        details: "", createdAt: "2026-12-24T10:00:00Z", updatedAt: "2026-12-24T10:00:00Z" };
+
+    // No panel-todo is registered, so the widget cannot find a titlebar and
+    // presents the counter inside the body instead.
+    const harness = createHarness([open], { withTitlebar: false, withoutPanel: true });
+
+    const counter = harness.body.querySelector(".todo-progress");
+
+    assert.ok(counter !== null, "the counter is presented even without a titlebar");
+    assert.equal(counter.textContent, "0/1", "one pending of one committed TODO");
 });

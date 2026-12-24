@@ -757,6 +757,16 @@ th
     color: var(--tool-result);
 }
 
+.todo-progress
+{
+    flex: 0 0 auto;
+    margin-left: auto;
+    color: var(--text-dim);
+    font-size: 12px;
+    font-weight: 400;
+    user-select: none;
+}
+
 .todo-item
 {
     padding: 6px 8px;
