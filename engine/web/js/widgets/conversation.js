@@ -1062,7 +1062,14 @@ function initConversation(app)
         // record. Every other kind presents its text plainly.
         if (record.kind === "tool_result")
         {
-            const parts = resultParts(record, text, invocationLabels);
+            // The preview is derived from the record's raw committed content,
+            // never from the compact line recordText already built: summarizing
+            // that line would repeat its Result prefix, operation and indicator
+            // inside the preview, duplicating the transaction head.
+            const rawContent = record.content !== undefined && record.content !== null
+                ? String(record.content) : "";
+
+            const parts = resultParts(record, rawContent, invocationLabels);
             const indicatorClass = parts.indicator === "✓" ? "result-indicator-success"
                 : parts.indicator === "✗" ? "result-indicator-failed"
                 : parts.indicator === "⊘" ? "result-indicator-refused" : "";
@@ -1070,7 +1077,7 @@ function initConversation(app)
             content.textContent = "";
 
             const sequence = record.seq !== undefined && record.seq !== null ? " #" + record.seq : "";
-            content.appendChild(document.createTextNode("Result" + sequence + "  " + parts.operation + "  "));
+            content.appendChild(document.createTextNode("Result" + sequence + "  " + parts.operation + " "));
 
             if (indicatorClass !== "")
             {
@@ -1078,14 +1085,13 @@ function initConversation(app)
                 indicator.className = indicatorClass;
                 indicator.textContent = parts.indicator;
                 content.appendChild(indicator);
-                content.appendChild(document.createTextNode("  "));
             }
 
             if (parts.intervention === "tool-repetition-refused")
-                content.appendChild(document.createTextNode("repetition refused  "));
+                content.appendChild(document.createTextNode("  repetition refused"));
 
             if (parts.preview !== "")
-                content.appendChild(document.createTextNode(parts.preview));
+                content.appendChild(document.createTextNode("  " + parts.preview));
         }
         else if (content.textContent !== text)
             content.textContent = text;
