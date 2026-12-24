@@ -44,6 +44,7 @@
 #include "moriarty/engine/database.h"
 #include "moriarty/engine/inference_provider.h"
 #include "moriarty/engine/json.h"
+#include "moriarty/engine/mission_commander.h"
 #include "moriarty/engine/native_capabilities.h"
 #include "moriarty/engine/openai_compatible_provider.h"
 #include "moriarty/engine/outgoing_inference.h"
@@ -68,6 +69,7 @@ using namespace moriarty::engine::connection;
 using namespace moriarty::engine::queue;
 using namespace moriarty::engine::protocol;
 using namespace moriarty::engine::inference;
+using namespace moriarty::engine::commander;
 using namespace moriarty::engine::capabilities;
 using namespace moriarty::engine::configuration;
 using namespace moriarty::engine::provider;
@@ -4871,6 +4873,246 @@ void checkToolRepetitionInterleaved()
 }
 
 // ---------------------------------------------------------------------------
+// Mission 15: end-to-end delivery of the corrective repetition intervention.
+//
+// The model requests one tool call four consecutive times with unchanged
+// output. The first three execute; the fourth is intercepted before execution
+// and its corrective warning is committed as the refusal result. The Mission
+// Commander responds to the intervention occurrence by committing a
+// supervisor-authored corrective mission instruction, which reaches the model
+// through the ordinary eligible-information delivery path alongside the
+// settled tool result — with the Auto-continue setting both enabled and
+// disabled. The intervention never gates on the setting, never requires an
+// operator message or a terminal assistant response, and duplicate
+// notifications never generate multiple corrective instructions.
+// ---------------------------------------------------------------------------
+
+void checkRepetitionCorrectiveInstruction(bool autoContinue)
+{
+    std::cout << (autoContinue ? "agent-loop-repetition-corrective-auto-continue\n"
+                               : "agent-loop-repetition-corrective-disabled\n");
+
+    const std::string root = scratchRoot(autoContinue ? "tool-repetition-corrective-auto"
+                                                      : "tool-repetition-corrective-disabled");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    const std::string path = root + "/note.txt";
+
+    {
+        std::ofstream file(path);
+        file << "hello from the agent";
+    }
+
+    Value readArgumentsValue = Value::object();
+    readArgumentsValue.setMember("path", Value::text(path));
+
+    const std::string readArguments = readArgumentsValue.serialize();
+
+    // Four consecutive identical calls, then the model settles. The extra
+    // terminal scripts cover the auto-continue enabled case, where the
+    // commander may establish ordinary continuation obligations after the
+    // terminal settlement; the corrective intervention itself is asserted
+    // exactly once regardless.
+    server.pushScript(toolCallFixtureScript("call-read-1", "filesystem_read", readArguments));
+    server.pushScript(toolCallFixtureScript("call-read-2", "filesystem_read", readArguments));
+    server.pushScript(toolCallFixtureScript("call-read-3", "filesystem_read", readArguments));
+    server.pushScript(toolCallFixtureScript("call-read-4", "filesystem_read", readArguments));
+    server.pushScript(finalTextScript("The redundant call was intercepted."));
+    server.pushScript(finalTextScript("Confirmed."));
+    server.pushScript(finalTextScript("Confirmed again."));
+    server.pushScript(finalTextScript("Done."));
+
+    AgentFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "mission-repetition-corrective";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    fixture.makeConnection(sessionId);
+
+    // The Mission Commander of the session and its registry: the repetition
+    // guard publishes the intervention occurrence through it.
+    MissionCommanderRegistry commanders;
+
+    std::mutex notificationMutex;
+    std::vector<Value> notifications;
+
+    auto notifier = [&](const Value& content) {
+        std::lock_guard<std::mutex> lock(notificationMutex);
+        notifications.push_back(content);
+    };
+
+    std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
+
+    require(loop != nullptr, "the agent loop was admitted for independent execution");
+
+    MissionCommanderSettings commanderSettings;
+    commanderSettings.observationInterval = std::chrono::milliseconds(20);
+
+    std::shared_ptr<MissionCommander> commander =
+        std::make_shared<MissionCommander>(sessionId, fixture.store, commanderSettings,
+                                           loop, fixture.queueFor(sessionId),
+                                           &fixture.nowTracker, nullptr, std::move(notifier));
+
+    commanders.publish(sessionId, commander);
+
+    fixture.workers.registerThread("mission-commander-" + sessionId, commander);
+
+    // The Auto-continue setting under test. The corrective intervention is
+    // independent of it: it never gates on the setting.
+    if (autoContinue)
+        require(commander->setAutoContinue(true), "auto-continue was enabled and persisted");
+
+    // The repetition guard is established with the loop, publishing the
+    // intervention occurrence to the session's commander.
+    moriarty::engine::workers::ToolRepetitionGuard guard(&commanders);
+
+    loop->setToolRepetitionGuard(&guard);
+
+    require(loop->submitUserMessage("Read the note four times and then confirm.",
+                                    "fixture-intent", "fixture-model"),
+            "the operator direction was submitted");
+
+    // The corrective instruction reaches the model through the ordinary
+    // eligible-information delivery path: some delivered inference request
+    // carries the supervisor instruction alongside the settled refusal
+    // tool result.
+    const bool correctiveDelivered = fixture.drive([&]
+    {
+        for (const std::string& body : server.requestBodies())
+        {
+            const std::vector<Value> messages = requestMessages(body);
+
+            bool warningDelivered = false;
+            bool instructionDelivered = false;
+
+            for (const Value& requestMessage : messages)
+            {
+                std::string role;
+                std::string content;
+
+                if (requestMessage.member("role") != nullptr)
+                    requestMessage.member("role")->asString(role);
+                if (requestMessage.member("content") != nullptr)
+                    requestMessage.member("content")->asString(content);
+
+                if (role == "tool" &&
+                    content.find("WARNING: You have performed the same tool call three times within the repetition lookback window")
+                        != std::string::npos)
+                    warningDelivered = true;
+
+                if (role == "system" &&
+                    content.find("You are stuck in a repetitive tool execution loop")
+                        != std::string::npos)
+                    instructionDelivered = true;
+            }
+
+            if (warningDelivered && instructionDelivered)
+                return true;
+        }
+
+        return false;
+    }, 60000);
+
+    require(correctiveDelivered,
+            "the corrective supervisor instruction reached the model alongside the settled tool result in an inference request");
+
+    if (!correctiveDelivered)
+    {
+        const AgentStatus diagnosticStatus = loop->status();
+        std::cout << "  DIAG: state=" << loop->describeState(diagnosticStatus.state)
+                  << " connections=" << server.connectionsHandled()
+                  << " delivered=" << fixture.deliveredCount(sessionId)
+                  << " intervention=" << diagnosticStatus.interventionReason << '\n';
+    }
+
+    // Three equivalent calls executed; the fourth was intercepted without execution.
+    require(fixture.filesystem->invocationCount() == 3,
+            "exactly three capability invocations were executed; the fourth was not");
+
+    require(fixture.countRecords(sessionId, recordToolInvocation) == 4,
+            "all four invocations were committed, including the refused one");
+
+    // Exactly one corrective instruction was committed for the intervention,
+    // never duplicated, and it carries the supervisor role and provenance.
+    const std::vector<SessionRecord> instructions = fixture.recordsOf(sessionId, recordMissionInstruction);
+
+    std::size_t correctiveCount = 0;
+
+    for (const SessionRecord& record : instructions)
+        if (record.payload.find("\"provenance\":\"repetition-intervention\"") != std::string::npos)
+            ++correctiveCount;
+
+    require(correctiveCount == 1, "exactly one corrective instruction was committed for the intervention, none duplicated");
+
+    for (const SessionRecord& record : instructions)
+        if (record.payload.find("\"provenance\":\"repetition-intervention\"") != std::string::npos)
+        {
+            require(record.role == supervisorRole,
+                    "the corrective instruction carries the supervisor role, never user authorship");
+            require(record.id.rfind(obligationPrefix, 0) == 0,
+                    "the corrective instruction identity carries the commander prefix");
+            require(record.content == repetitionCorrectiveInstruction,
+                    "the corrective instruction states the supervisor-authored corrective text");
+        }
+
+    // The occurrence was published through the existing notification
+    // infrastructure and the establishment is accounted exactly once.
+    std::size_t establishmentNotifications = 0;
+
+    {
+        std::lock_guard<std::mutex> lock(notificationMutex);
+        for (const Value& content : notifications)
+        {
+            std::string kind;
+            if (const Value* member = content.member("kind"))
+                member->asString(kind);
+            if (kind == "corrective-instruction-established")
+                ++establishmentNotifications;
+        }
+    }
+
+    require(establishmentNotifications == 1,
+            "exactly one corrective-instruction-established notification was published");
+
+    const CommanderStatus status = commander->status();
+
+    bool establishedRecordFound = false;
+
+    for (const CommanderRecord& record : status.records)
+        if (record.decision == "corrective instruction established" &&
+            record.provenance == "repetition-intervention")
+            establishedRecordFound = true;
+
+    require(establishedRecordFound, "the commander records the corrective establishment");
+
+    if (!autoContinue)
+    {
+        // The intervention is independent of the disabled setting: no
+        // unattended continuation obligation was established around it.
+        require(fixture.countRecords(sessionId, recordMissionInstruction) == 1,
+                "no unattended continuation obligation was established while auto-continue is disabled");
+        require(!status.autoContinue, "the setting stays disabled for this session");
+    }
+
+    require(fixture.submittedCount(sessionId) == fixture.deliveredCount(sessionId),
+            "no inference request was queued or delivered twice");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
+// ---------------------------------------------------------------------------
 // Mission 13.3: session-level reasoning budget regression checks.
 // ---------------------------------------------------------------------------
 
@@ -5165,6 +5407,10 @@ int main(int argc, char** argv)
         checkToolRepetitionInterception();
     else if (check == "agent-loop-tool-repetition-interleaved")
         checkToolRepetitionInterleaved();
+    else if (check == "agent-loop-repetition-corrective-disabled")
+        checkRepetitionCorrectiveInstruction(false);
+    else if (check == "agent-loop-repetition-corrective-auto-continue")
+        checkRepetitionCorrectiveInstruction(true);
     else if (check == "agent-loop-reasoning-budget-request-parameters")
         checkReasoningBudgetRequestParameters();
     else if (check == "agent-loop-reasoning-budget-off-ladder-refused")

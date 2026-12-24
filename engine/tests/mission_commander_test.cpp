@@ -2348,6 +2348,164 @@ void checkOriginSessionCycle()
     cleanup(root);
 }
 
+// Mission 15: the corrective repetition intervention at the commander level.
+// The occurrence is recorded, published, and a supervisor-authored corrective
+// mission instruction is committed through the existing instruction delivery
+// mechanism. Duplicate notifications are coalesced so a single intervention
+// never generates multiple corrective instructions; the intervention is
+// independent of the Auto-continue setting and establishes no continuation
+// obligation, no suspension and no separate inference request.
+void checkRepetitionCorrective()
+{
+    std::cout << "commander-repetition-corrective\n";
+
+    const std::string root = scratchRoot("repetition-corrective");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    CommanderFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "m15-repetition-corrective";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    std::shared_ptr<MissionCommander> commander = fixture.makeCommander(sessionId, nullptr);
+
+    require(commander != nullptr, "the mission commander was admitted for independent execution");
+
+    // Auto-continue stays disabled: the corrective intervention is asserted
+    // independent of the setting.
+    require(!commander->autoContinue(), "auto-continue stays disabled for this session");
+
+    const std::string reason =
+        "the same tool call was performed three times within the repetition lookback window and the output has not changed";
+
+    auto occurrenceFor = [&sessionId, &reason](const std::string& invocationId,
+                                               const std::vector<std::string>& precedingIds,
+                                               std::int64_t occurredAtMs)
+    {
+        Value occurrence = Value::object();
+        occurrence.setMember("sessionId", Value::text(sessionId));
+        occurrence.setMember("invocationId", Value::text(invocationId));
+        occurrence.setMember("operation", Value::text("filesystem_read"));
+        occurrence.setMember("capability", Value::text("filesystem"));
+        occurrence.setMember("repetitionCount", Value::integer(3));
+
+        Value preceding = Value::array(std::vector<Value>());
+        for (const std::string& id : precedingIds)
+            preceding.push(Value::text(id));
+
+        occurrence.setMember("precedingInvocationIds", std::move(preceding));
+        occurrence.setMember("reason", Value::text(reason));
+        occurrence.setMember("occurredAtMs", Value::integer(occurredAtMs));
+
+        return occurrence;
+    };
+
+    // The first intervention occurrence: a corrective supervisor instruction
+    // is committed through the existing instruction delivery mechanism.
+    commander->observeRepetitionIntervention(
+        occurrenceFor("inv-a4", { "inv-a1", "inv-a2", "inv-a3" }, 1000));
+
+    require(fixture.waitForRecordCount(sessionId, recordMissionInstruction, 1, 10000),
+            "the corrective supervisor instruction was committed for the intervention");
+
+    const std::vector<SessionRecord> instructions = fixture.recordsOf(sessionId, recordMissionInstruction);
+
+    require(instructions.size() == 1, "exactly one corrective instruction was committed, none duplicated");
+
+    if (instructions.size() == 1)
+    {
+        require(instructions.front().role == supervisorRole,
+                "the corrective instruction carries the supervisor role, never user authorship");
+        require(instructions.front().id.rfind(obligationPrefix, 0) == 0,
+                "the corrective instruction identity carries the commander prefix");
+        require(instructions.front().content == repetitionCorrectiveInstruction,
+                "the corrective instruction states the supervisor-authored corrective text");
+        require(instructions.front().payload.find("\"provenance\":\"repetition-intervention\"") != std::string::npos,
+                "the corrective instruction payload records the repetition-intervention provenance");
+    }
+
+    // Duplicate notifications of the same intervention: the occurrence is
+    // recorded and published, but no second corrective instruction is
+    // generated — even when the duplicate carries a different timestamp or a
+    // different intercepted invocation identity for the same evidence.
+    commander->observeRepetitionIntervention(
+        occurrenceFor("inv-a4", { "inv-a1", "inv-a2", "inv-a3" }, 2000));
+    commander->observeRepetitionIntervention(
+        occurrenceFor("inv-a5", { "inv-a1", "inv-a2", "inv-a3" }, 3000));
+
+    require(fixture.drive([] { return false; }, 500) || true, "a bounded wait for the duplicate notifications");
+
+    require(fixture.countRecords(sessionId, recordMissionInstruction) == 1,
+            "the duplicate notifications generated no second corrective instruction");
+
+    // A different intervention (different evidence identity) establishes its
+    // own corrective instruction.
+    commander->observeRepetitionIntervention(
+        occurrenceFor("inv-b4", { "inv-b1", "inv-b2", "inv-b3" }, 4000));
+
+    require(fixture.waitForRecordCount(sessionId, recordMissionInstruction, 2, 10000),
+            "a different intervention establishes its own corrective instruction");
+
+    // The Auto-continue setting enabled: the intervention remains independent
+    // of the setting and still establishes exactly one corrective instruction.
+    require(commander->setAutoContinue(true), "auto-continue was enabled and persisted");
+
+    commander->observeRepetitionIntervention(
+        occurrenceFor("inv-c4", { "inv-c1", "inv-c2", "inv-c3" }, 5000));
+
+    require(fixture.waitForRecordCount(sessionId, recordMissionInstruction, 3, 10000),
+            "the corrective instruction is established with auto-continue enabled");
+
+    // The occurrence notifications and the establishment notifications.
+    require(fixture.notifyCount("repetition-intervention") == 5,
+            "every occurrence was published through the existing notification infrastructure");
+    require(fixture.notifyCount("corrective-instruction-established") == 3,
+            "exactly one establishment notification per intervention");
+
+    // The diagnostic records: each distinct occurrence, each coalesced
+    // duplicate and each establishment.
+    const CommanderStatus status = commander->status();
+
+    std::size_t observedCount = 0;
+    std::size_t coalescedCount = 0;
+    std::size_t establishedCount = 0;
+
+    for (const CommanderRecord& record : status.records)
+    {
+        if (record.decision == "repetition-intervention-observed")
+            ++observedCount;
+        else if (record.decision == "repetition-intervention-coalesced")
+            ++coalescedCount;
+        else if (record.decision == "corrective instruction established")
+            ++establishedCount;
+    }
+
+    require(observedCount == 3, "each distinct intervention occurrence is recorded");
+    require(coalescedCount == 2, "each duplicate notification is recorded as coalesced");
+    require(establishedCount == 3, "each establishment is recorded");
+
+    // The intervention establishes no continuation obligation: none stands
+    // outstanding and no disposition state arises from it.
+    require(status.outstandingObligationId.empty(),
+            "no continuation obligation stands outstanding for the intervention");
+    require(!status.missionComplete && !status.awaitingOperator,
+            "the intervention establishes no disposition state");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
 int main(int argc, char** argv)
 {
     const std::string check = argc > 1 ? argv[1] : std::string();
@@ -2377,6 +2535,7 @@ int main(int argc, char** argv)
     else if (check == "commander-disposition-validation")
         checkDispositionValidation();
     else if (check == "commander-origin-session-cycle") checkOriginSessionCycle();
+    else if (check == "commander-repetition-corrective") checkRepetitionCorrective();
     else
     {
         std::cerr << "unknown check: " << check << '\n';

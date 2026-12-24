@@ -98,6 +98,17 @@ constexpr const char* supervisorRole = "supervisor";
 // The record identity prefix of commander-established obligations.
 constexpr const char* obligationPrefix = "commander-";
 
+// The corrective instruction the Mission Commander states to the model when
+// a tool-dispatch repetition intervention is observed: the model is stuck in
+// a repetitive execution loop whose results have not changed, and it must
+// proceed with a different approach. It is committed as a supervisor-authored
+// mission instruction through the existing instruction delivery mechanism.
+constexpr const char* repetitionCorrectiveInstruction =
+    "You are stuck in a repetitive tool execution loop. The results have not "
+    "changed. Stop repeating these operations. Use the information already "
+    "obtained and proceed with a different approach to completing your "
+    "assignment.";
+
 struct MissionCommanderSettings
 {
     // The commander's own observation cadence. It owns its waiting.
@@ -338,6 +349,11 @@ private:
     // Commits the pending obligation and observes its commitment. Returns
     // whether the establishment completed (successfully or truthfully failed).
     bool settleObligation();
+    // Mission 15: commits a queued corrective supervisor instruction through
+    // the existing session boundary and observes its commitment. Independent
+    // of the continuation obligation: no Auto-continue gating, no terminal
+    // observation gating and no separate inference request.
+    void settleCorrectiveInstructions();
     void applyDisposition(const std::string& disposition, const std::string& reason);
     void addRecord(const CommanderRecord& record);
     void notify(const std::string& kind, const protocol::Value& detail) const;
@@ -430,6 +446,26 @@ private:
     // instruction is never established twice.
     std::unordered_set<std::string> observedInterventionIds_;
     std::string outstandingCorrectiveObligationId_;
+
+    // The queued corrective instructions awaiting commitment, oldest first:
+    // one occurrence identity and its reason each. A single intervention
+    // never generates multiple corrective instructions.
+    struct PendingCorrective
+    {
+        std::string id;
+        std::string reason;
+    };
+    std::vector<PendingCorrective> pendingCorrectives_;
+
+    // The in-flight corrective commitment: its submission, owner identity
+    // and the committed record's facts.
+    session::Submitted<session::AppendRecordOutcome> correctiveSubmission_;
+    std::string correctiveOwner_;
+    std::uint64_t correctiveSubmitCount_ = 0;
+    bool correctiveSubmitted_ = false;
+    std::string correctiveId_;
+    std::string correctiveReason_;
+    std::int64_t correctiveSeq_ = 0;
 
     // The observed authoritative settlement of an inference request.
     bool terminalObserved_ = false;

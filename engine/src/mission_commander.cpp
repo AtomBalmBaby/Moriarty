@@ -682,6 +682,13 @@ void MissionCommander::processObservedRecords(const std::vector<session::Session
             if (!succeeded)
                 continue;
 
+            // The corrective instruction stands outstanding until a newer
+            // authoritative settlement carries it. A successful settlement
+            // retires its outstanding standing; the occurrence identities
+            // already observed keep it from ever being injected repeatedly.
+            if (!outstandingCorrectiveObligationId_.empty() && record.seq > correctiveSeq_)
+                outstandingCorrectiveObligationId_.clear();
+
             // An otherwise terminal response: a successful authoritative
             // settlement that carried no tool invocations. Particular phrases
             // in the response text never decide this; the settlement and the
@@ -1105,6 +1112,7 @@ void MissionCommander::observeRepetitionIntervention(const protocol::Value& occu
 {
     std::string reason;
     std::string invocationId;
+    std::string operation;
     std::int64_t repetitionCount = 0;
     std::int64_t occurredAtMs = 0;
 
@@ -1113,6 +1121,9 @@ void MissionCommander::observeRepetitionIntervention(const protocol::Value& occu
 
     if (const protocol::Value* member = occurrence.member("invocationId"))
         member->asString(invocationId);
+
+    if (const protocol::Value* member = occurrence.member("operation"))
+        member->asString(operation);
 
     if (const protocol::Value* member = occurrence.member("repetitionCount"))
         member->asInteger(repetitionCount);
@@ -1126,10 +1137,40 @@ void MissionCommander::observeRepetitionIntervention(const protocol::Value& occu
               std::chrono::duration_cast<std::chrono::milliseconds>(
                   std::chrono::system_clock::now().time_since_epoch()).count());
 
+    // The intervention evidence identity: the operation together with the
+    // preceding equivalent invocation identities in their committed order.
+    // A refusal never counts as an execution, so repeated intercepts of the
+    // same repetition loop carry the same evidence identity: duplicate
+    // notifications are coalesced and a single intervention never generates
+    // multiple corrective instructions. Without preceding references, the
+    // intercepted invocation identity stands as the occurrence identity.
+    std::string identity;
+
+    std::vector<std::string> precedingIds;
+
+    if (const protocol::Value* preceding = occurrence.member("precedingInvocationIds"))
+        for (const protocol::Value& element : preceding->elements())
+        {
+            std::string id;
+            element.asString(id);
+            precedingIds.push_back(id);
+        }
+
+    if (!precedingIds.empty())
+    {
+        identity = operation;
+
+        for (const std::string& id : precedingIds)
+            identity += "|" + id;
+    }
+    else
+        identity = invocationId.empty()
+            ? operation + "|" + std::to_string(occurredAtMs)
+            : invocationId;
+
     CommanderRecord record;
 
     record.atMs = atMs;
-    record.decision = "repetition-intervention-observed";
     record.provenance = "tool-dispatcher";
     record.reason = reason;
     record.obligationId = invocationId;
@@ -1138,13 +1179,178 @@ void MissionCommander::observeRepetitionIntervention(const protocol::Value& occu
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
+
+        if (observedInterventionIds_.count(identity) != 0)
+        {
+            // The occurrence identity was already observed: the duplicate
+            // notification is recorded and published, but it never generates
+            // a second corrective instruction.
+            record.decision = "repetition-intervention-coalesced";
+        }
+        else
+        {
+            observedInterventionIds_.insert(identity);
+            record.decision = "repetition-intervention-observed";
+
+            // The corrective supervisor instruction is queued for
+            // commitment through the existing session boundary on the
+            // commander's next opportunity. The obligation identity carries
+            // this instance's own tag, so an identity is never reused across
+            // commander recreations.
+            PendingCorrective corrective;
+            corrective.id = std::string(obligationPrefix) + sessionId_ + "-"
+                        + instanceTag_ + "-" + std::to_string(++obligationSeqCounter_);
+            corrective.reason = reason;
+            pendingCorrectives_.push_back(corrective);
+        }
+
         addRecord(record);
     }
 
     // The occurrence is published through the existing notification
-    // infrastructure; no supervisory decision is established in response.
-
+    // infrastructure. The intervention is independent of the Auto-continue
+    // setting, establishes no continuation obligation, no suspension and no
+    // separate inference request: the existing obligation delivery path
+    // carries the corrective instruction alongside the settled tool result.
     notify("repetition-intervention", occurrence);
+}
+
+// Commit a queued corrective supervisor instruction through the existing
+// session boundary and observe its commitment. The corrective intervention
+// is independent of the continuation obligation: it never gates on the
+// Auto-continue setting, on a terminal observation or on the loop's
+// establishment conditions, and it creates no separate inference request —
+// AgentLoop observes the committed instruction as ordinary eligible
+// information and arranges its delivery through the one outgoing queue.
+void MissionCommander::settleCorrectiveInstructions()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    // An in-flight commitment is checked for its completion first.
+    if (correctiveSubmitted_)
+    {
+        database::CompletedOperation record;
+
+        if (!store_->scope()->takeCompletedFor(correctiveOwner_, record))
+            return;
+
+        correctiveSubmitted_ = false;
+
+        const bool succeeded = record.status == database::OperationStatus::Succeeded &&
+                              correctiveSubmission_.outcome != nullptr &&
+                              correctiveSubmission_.outcome->succeeded;
+
+        if (!succeeded)
+        {
+            refusalReason_ = "the corrective instruction could not be committed: "
+                          + (correctiveSubmission_.outcome != nullptr &&
+                             !correctiveSubmission_.outcome->message.empty()
+                               ? correctiveSubmission_.outcome->message : record.message);
+
+            CommanderRecord recordEntry;
+            recordEntry.atMs = currentMillis();
+            recordEntry.decision = "corrective instruction refused";
+            recordEntry.provenance = "repetition-intervention";
+            recordEntry.reason = refusalReason_;
+            recordEntry.obligationId = correctiveId_;
+            addRecord(recordEntry);
+
+            correctiveId_.clear();
+            correctiveReason_.clear();
+
+            return;
+        }
+
+        outstandingCorrectiveObligationId_ = correctiveId_;
+        correctiveSeq_ = correctiveSubmission_.outcome->seq;
+
+        CommanderRecord recordEntry;
+        recordEntry.atMs = currentMillis();
+        recordEntry.decision = "corrective instruction established";
+        recordEntry.provenance = "repetition-intervention";
+        recordEntry.reason = correctiveReason_;
+        recordEntry.obligationId = outstandingCorrectiveObligationId_;
+        addRecord(recordEntry);
+
+        notify("corrective-instruction-established", [&] {
+            protocol::Value detail = protocol::Value::object();
+            detail.setMember("obligationId", protocol::Value::text(outstandingCorrectiveObligationId_));
+            detail.setMember("provenance", protocol::Value::text("repetition-intervention"));
+            return detail;
+        }());
+
+        correctiveId_.clear();
+        correctiveReason_.clear();
+
+        return;
+    }
+
+    if (pendingCorrectives_.empty())
+        return;
+
+    if (store_ == nullptr)
+    {
+        // Absence stays absence: the queued instructions are refused
+        // truthfully with their reason, never accommodated.
+        refusalReason_ = "the corrective instruction could not be committed: "
+                         "the session store is unavailable";
+
+        for (const PendingCorrective& corrective : pendingCorrectives_)
+        {
+            CommanderRecord recordEntry;
+            recordEntry.atMs = currentMillis();
+            recordEntry.decision = "corrective instruction refused";
+            recordEntry.provenance = "repetition-intervention";
+            recordEntry.reason = refusalReason_;
+            recordEntry.obligationId = corrective.id;
+            addRecord(recordEntry);
+        }
+
+        pendingCorrectives_.clear();
+        return;
+    }
+
+    PendingCorrective corrective = pendingCorrectives_.front();
+    pendingCorrectives_.erase(pendingCorrectives_.begin());
+
+    correctiveId_ = corrective.id;
+    correctiveReason_ = corrective.reason;
+
+    correctiveOwner_ = "commander-corrective-" + sessionId_ + "-"
+                    + std::to_string(++correctiveSubmitCount_);
+
+    // The supervisor record is an existing mission instruction whose role is
+    // "supervisor": it is distinguishable from genuine operator messages and
+    // never fabricates user authorship. AgentLoop observes it as ordinary
+    // eligible information and arranges its delivery through the one outgoing
+    // inference queue alongside the settled tool result.
+    protocol::Value payload = protocol::Value::object();
+    payload.setMember("provenance", protocol::Value::text("repetition-intervention"));
+    payload.setMember("cause", protocol::Value::text(correctiveReason_));
+    payload.setMember("obligationId", protocol::Value::text(correctiveId_));
+
+    correctiveSubmission_ = store_->appendRecord(sessionId_, correctiveId_,
+        session::recordMissionInstruction, supervisorRole, "", "",
+        repetitionCorrectiveInstruction, payload.serialize(), correctiveOwner_);
+
+    correctiveSubmitted_ = correctiveSubmission_.submitted();
+
+    if (!correctiveSubmitted_)
+    {
+        refusalReason_ = "the corrective instruction could not be committed: "
+                      + correctiveSubmission_.failureMessage;
+
+        CommanderRecord recordEntry;
+        recordEntry.atMs = currentMillis();
+        recordEntry.decision = "corrective instruction refused";
+        recordEntry.provenance = "repetition-intervention";
+        recordEntry.reason = refusalReason_;
+        recordEntry.obligationId = correctiveId_;
+        addRecord(recordEntry);
+
+        correctiveId_.clear();
+        correctiveReason_.clear();
+    }
 }
 
 void MissionCommander::reportExecutionFailure(const protocol::Value& occurrence)
@@ -1212,6 +1418,13 @@ void MissionCommander::execute()
             // the authoritative task table; the refresh never blocks.
             establishTaskSubscription();
             observeTasks();
+            // Mission 15 corrective intervention: a queued corrective
+            // supervisor instruction is committed through the existing
+            // session boundary and its commitment observed. Independent of
+            // the continuation obligation: it never gates on the
+            // Auto-continue setting and creates no separate inference
+            // request — the existing obligation delivery path carries it.
+            settleCorrectiveInstructions();
 
             const auto observation = observeHistory();
 

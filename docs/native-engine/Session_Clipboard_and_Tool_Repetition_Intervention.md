@@ -153,9 +153,30 @@ in the commander's bounded diagnostic records (decision
 `repetition-intervention-observed`, provenance `tool-dispatcher`, the invocation
 identity, the repetition count, references to the preceding equivalent results,
 the intervention reason and a timestamp) and publishes it through the existing
-notification infrastructure as kind `repetition-intervention`. No additional
-supervisory decision is implemented in response. The intervention functions
-independently of the Auto-continue setting and of the Mission Commander's
+notification infrastructure as kind `repetition-intervention`. In response to
+the occurrence the commander establishes a corrective supervisor instruction
+through the existing mission_instruction delivery mechanism (Mission 15):
+
+- the instruction is a supervisor-authored record (role `supervisor`, identity
+  carrying the commander prefix, payload provenance `repetition-intervention`)
+  stating the corrective text `repetitionCorrectiveInstruction` exactly:
+
+  > You are stuck in a repetitive tool execution loop. The results have not
+  > changed. Stop repeating these operations. Use the information already
+  > obtained and proceed with a different approach to completing your
+  > assignment.
+
+- it is committed through the existing session boundary by the commander's own
+  state machine and carried by AgentLoop as ordinary eligible information into
+  the next eligible inference request alongside the settled tool result: no
+  operator message, no terminal assistant response and no separate inference
+  request is required;
+- it is independent of the Auto-continue setting: it never gates on the setting;
+- duplicate notifications are coalesced by the intervention evidence identity
+  (operation plus the preceding equivalent invocation identities), so a single
+  intervention never generates multiple corrective instructions.
+
+The intervention functions independently of the Mission Commander's
 availability: with no registry or no commander the occurrence is not published
 anywhere, and the refusal and its delivery still proceed.
 
@@ -216,6 +237,12 @@ Complete native regression suite: `ctest --test-dir engine/build` — 304
 entries, 100% passing, exit 0. Focused suites for this revision: the
 `repetition-` checks 11/11, the `agent-loop-` checks 28/28, the `session-`
 checks 30/30 and the `commander-` checks 13/13, all passing, exit 0.
+
+Mission 15 follow-up verification (this revision): the new checks
+`commander-repetition-corrective`, `agent-loop-repetition-corrective-disabled`
+and `agent-loop-repetition-corrective-auto-continue` all pass; the
+repetition-relevant suite is 17/17 passing, exit 0; the complete native
+regression suite `ctest --test-dir engine/build` — 321 entries, exit 0.
 
 Web suite: `npm run test:web` — the focused Agent Controls checks pass,
 including the new `engine/web/tests/agent_repetition_lookback_test.mjs`

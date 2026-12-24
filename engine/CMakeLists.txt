@@ -660,6 +660,8 @@ set(AGENT_LOOP_CHECKS
     agent-loop-source-edit-cycle
     agent-loop-tool-repetition-interception
     agent-loop-tool-repetition-interleaved
+    agent-loop-repetition-corrective-disabled
+    agent-loop-repetition-corrective-auto-continue
     agent-loop-reasoning-budget-request-parameters
     agent-loop-reasoning-budget-off-ladder-refused
     agent-loop-reasoning-budget-unsupported-provider
@@ -696,6 +698,7 @@ set(MISSION_COMMANDER_CHECKS
     commander-task-observation
     commander-disposition-validation
     commander-origin-session-cycle
+    commander-repetition-corrective
 )
 
 foreach(check IN LISTS MISSION_COMMANDER_CHECKS)
