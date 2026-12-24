@@ -533,10 +533,35 @@ function initConversation(app)
             typeof record.content === "string" && record.content !== "";
     }
 
+    // A concise argument preview for the compact single-line tool-invocation
+    // transaction (Mission 17). For bash.run the command itself is presented
+    // directly rather than the surrounding JSON argument structure; any other
+    // operation presents its arguments as bounded compact JSON. A long command
+    // or large argument object is clipped to the summary bound and the ellipsis
+    // states what it hides; the committed payload stays whole in storage.
+    function argumentPreview(payload)
+    {
+        const isBashRun = typeof payload.operation === "string" && payload.operation === "bash.run"
+            || typeof payload.functionName === "string" && payload.functionName === "bash_run";
+        const arguments = payload.arguments;
+        if (arguments === undefined || arguments === null)
+            return "";
+        let preview = "";
+        if (isBashRun && typeof arguments === "object" && typeof arguments.command === "string")
+            preview = arguments.command;
+        else if (typeof arguments === "string")
+            preview = arguments;
+        else if (typeof arguments === "object")
+            preview = JSON.stringify(arguments);
+        return preview === "" ? "" : summarize(preview);
+    }
+
     // The concise description of one committed tool invocation: its operation
-    // name with the purpose it states, and a short argument summary. A long
-    // command or large argument object is clipped to the summary bound; the
-    // committed payload stays whole in storage.
+    // name and a concise argument preview inline. The sequence number and the
+    // transaction prefix are supplied by recordText so the whole entry stays on
+    // one horizontal line; the head stays empty. A long command or large
+    // argument object is never dumped into WAS: it is clipped to the summary
+    // bound and the committed payload stays whole in storage.
     function invocationDescription(record, text)
     {
         const payload = parseRecordPayload(record);
@@ -546,33 +571,14 @@ function initConversation(app)
         if (payload === null)
             return text;
 
-        const purpose = typeof payload.purpose === "string" ? payload.purpose : "";
         const name = text !== "" ? text
             : (typeof payload.functionName === "string" ? payload.functionName : "");
+        const preview = argumentPreview(payload);
 
-        let head = name !== "" ? (purpose !== "" ? name + " — " + purpose : name) : purpose;
+        if (preview === "")
+            return name;
 
-        // An incomplete call is stated as incomplete with its problem, bounded.
-        if (payload.complete === false && typeof payload.problem === "string" && payload.problem !== "")
-            head = head !== "" ? head + " — incomplete: " + summarize(payload.problem)
-                : "incomplete: " + summarize(payload.problem);
-
-        // The short argument summary: the arguments summarized to the bound,
-        // never the whole argument object or a long command dumped into WAS.
-        let summary = "";
-
-        if (payload.arguments !== undefined && payload.arguments !== null &&
-            typeof payload.arguments === "object")
-            summary = summarize(JSON.stringify(payload.arguments));
-        else if (typeof payload.arguments === "string" && payload.arguments !== "")
-            summary = summarize(payload.arguments);
-        else if (typeof payload.availableArguments === "string" && payload.availableArguments !== "")
-            summary = summarize(payload.availableArguments);
-
-        if (summary !== "")
-            return head !== "" ? head + "\narguments " + summary : "arguments " + summary;
-
-        return head;
+        return name !== "" ? name + "  " + preview : preview;
     }
 
     // The concise description of one committed tool result: the invocation it
@@ -730,7 +736,17 @@ function initConversation(app)
             return text;
 
         if (record.kind === "tool_invocation")
-            return invocationDescription(record, text);
+        {
+            // The tool-invocation transaction (Mission 17) is one horizontal
+            // line: the "Tool" prefix, its sequence number, the operation name
+            // and the concise argument preview render inline together. The
+            // timestamp and any other metadata stay out of WAS and are
+            // presented in FlexTool only; the head stays empty.
+            const sequence = record.seq !== undefined && record.seq !== null ? " #" + record.seq : "";
+            const description = invocationDescription(record, text);
+
+            return description === "" ? "" : "Tool" + sequence + "  " + description;
+        }
 
         if (record.kind === "tool_result")
             return resultDescription(record, text, invocationLabels);
@@ -964,11 +980,13 @@ function initConversation(app)
         }
 
         // The selected entry is visually distinguishable from the others. The
-        // reasoning transaction additionally carries the compact class on its
-        // whole message, so the stylesheet reduces its vertical padding and
-        // keeps the transaction on one line.
+        // compact single-line transactions (reasoning, Mission 14; tool
+        // invocation, Mission 17) carry the compact class on their whole
+        // message, so the stylesheet reduces their vertical padding and keeps
+        // each transaction on one line.
+        const compactTransaction = record.kind === "thinking" || record.kind === "tool_invocation";
         const wantedClass = "message kind-" + record.kind +
-            (record.kind === "thinking" ? " compact" : "") +
+            (compactTransaction ? " compact" : "") +
             (key === pinnedRecordKey() ? " selected" : "");
         if (message.className !== wantedClass)
             message.className = wantedClass;
@@ -976,13 +994,14 @@ function initConversation(app)
         const head = message.querySelector(".message-head");
         const label = KIND_LABELS[record.kind] !== undefined ? KIND_LABELS[record.kind] : record.kind;
 
-        if (record.kind === "thinking")
+        if (record.kind === "thinking" || record.kind === "tool_invocation")
         {
-            // The reasoning transaction: the type and the sequence number
-            // render inline beside the preview on the single horizontal line,
-            // carried in the body. The timestamp and any other metadata stay
-            // out of WAS and are presented in FlexTool only; the head stays
-            // empty so the transaction occupies one line, not two.
+            // The compact transaction (reasoning or tool invocation): its
+            // type, sequence number and preview render inline beside each other
+            // on the single horizontal line, carried in the body. The
+            // timestamp and any other metadata stay out of WAS and are
+            // presented in FlexTool only; the head stays empty so the
+            // transaction occupies one line, not two.
             const headText = "";
 
             if (head.textContent !== headText)
@@ -1006,11 +1025,13 @@ function initConversation(app)
 
         // The model's verbal reasoning and responses are presented bold;
         // the class is presentation only and never alters the committed record.
-        // Reasoning is the compact transaction of Mission 14: its whole message
-        // is one horizontal line carrying the type, the sequence number and the
+        // Reasoning is the compact transaction of Mission 14 and the tool
+        // invocation is the compact transaction of Mission 17: each whole
+        // message is one horizontal line carrying its type, sequence number and
         // preview together, with the timestamp and other metadata presented in
-        // FlexTool only. The head of a reasoning transaction stays empty.
+        // FlexTool only. The head of a compact transaction stays empty.
         const wantedBodyClass = (record.kind === "thinking" ? "message-body verbal compact"
+            : record.kind === "tool_invocation" ? "message-body compact"
             : verbalBody(record) ? "message-body verbal" : "message-body");
         if (content.className !== wantedBodyClass)
             content.className = wantedBodyClass;

@@ -563,7 +563,7 @@ test("a text-less response states its reported facts and a fact-less one is not 
     assert.equal(messageFor(dom, "rec-2"), null);
 });
 
-test("the committed purpose is presented alongside the operation name", () =>
+test("the tool invocation is a compact transaction and the subject keeps the canonical purpose", () =>
 {
     // The committed records of the live session: the deletion invocation carries
     // its stated purpose, and the listing invocation states none.
@@ -585,24 +585,31 @@ test("the committed purpose is presented alongside the operation name", () =>
 
     app.widgets.conversation.refresh();
 
-    // The purpose is presented alongside the tool's operation name, and the
-    // existing argument display is retained.
+    // The tool invocation is the compact single-line transaction (Mission 17):
+    // the "Tool" prefix, its sequence number, the operation name and a concise
+    // argument preview render inline, with no separate metadata head. A non-
+    // bash.run operation presents its arguments as bounded compact JSON; for
+    // bash.run the command itself is presented rather than the JSON wrapper.
     const stated = messageFor(dom, "rec-18");
 
     assert.ok(stated !== null);
+    assert.ok(stated.classList.contains("compact"), "the tool invocation is the compact transaction");
+    assert.equal(stated.querySelector(".message-head").textContent, "", "the metadata head stays empty");
     assert.equal(stated.querySelector(".message-body").textContent,
-        "filesystem_delete — Delete temporary lorem file\narguments {\"path\":\"/tmp/lorem_100.txt\"}");
+        "Tool #18  filesystem_delete  {\"path\":\"/tmp/lorem_100.txt\"}");
 
-    // When purpose is absent the operation name stands alone: no missing-purpose
-    // indicator, no generated replacement description, and the arguments remain.
+    // bash.run presents its command itself, not the surrounding JSON argument
+    // structure: the command text appears and no JSON wrapper.
     const absent = messageFor(dom, "rec-9");
 
     assert.ok(absent !== null);
     assert.equal(absent.querySelector(".message-body").textContent,
-        "bash_run\narguments {\"command\":\"wc -w /tmp/lorem_100.txt\"}");
+        "Tool #9  bash_run  wc -w /tmp/lorem_100.txt");
 
-    // The normalized subject carries the canonical invocation metadata for either
-    // provenance, and presents the name with the purpose it states.
+    // The normalized subject still carries the canonical invocation metadata for
+    // either provenance, and presents the name with the purpose it states: the
+    // compact WAS presentation does not alter the normalized subject that
+    // FlexTool and NOW present.
     const statedSubject = loaded.subjectFromRecord(history[0]);
 
     assert.equal(statedSubject.purpose, "Delete temporary lorem file");

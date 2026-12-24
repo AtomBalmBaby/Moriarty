@@ -583,7 +583,12 @@ test("unrelated record kinds are presented unchanged", () =>
     assert.equal(messageFor(dom, "rec-1").querySelector(".message-body").textContent, "line one\nline two");
     assert.equal(messageFor(dom, "rec-2").querySelector(".message-body").textContent, "mission body\nwith structure");
     assert.equal(messageFor(dom, "rec-3").querySelector(".message-body").textContent, "answer\nsecond line");
-    assert.match(messageFor(dom, "rec-4").querySelector(".message-body").textContent, /arguments/);
+    // The tool invocation is the compact single-line transaction (Mission 17):
+    // the "Tool" prefix, its sequence number, the operation name and a concise
+    // argument preview render inline. This record's operation is bash.execute,
+    // not bash.run, so its arguments are presented as bounded compact JSON.
+    assert.match(messageFor(dom, "rec-4").querySelector(".message-body").textContent,
+        /Tool #4  bash  \{"command":"ls"\}/);
     assert.match(messageFor(dom, "rec-5").querySelector(".message-body").textContent, /file\.txt/);
     assert.match(messageFor(dom, "rec-6").querySelector(".message-body").textContent, /settled successfully/);
 

@@ -4,15 +4,20 @@
 //
 // Each transcript entry shows a concise one-line description by default, in
 // the copied transcript's structure: kind, sequence, timestamp and a useful
-// short description. Tool calls state the operation and a short argument
-// summary; tool results state the invocation they answer, a short preview and
-// status or size. The model's verbal responses are presented complete and
-// bold; the reasoning entries are the compact single-line transaction of
-// Mission 14. Each entry carries a copy control that copies its
+// short description. Tool calls are the compact single-line transaction of
+// Mission 17: the "Tool" prefix, sequence number, operation name and a concise
+// argument preview render inline on one line, with no separate metadata head;
+// for bash.run the command itself is presented rather than the surrounding JSON
+// argument structure. Tool results state the invocation they answer, a short
+// preview and status or size. The model's verbal responses are presented
+// complete and bold; the reasoning entries are the compact single-line
+// transaction of Mission 14. Each entry carries a copy control that copies its
 // complete committed content — never the preview — and states its success or
 // failure on that entry. Committed records are never altered: this is
 // presentation only, and the complete original content stays accessible in
 // FlexTool when the entry is selected.
+//
+// Run with: npm run test:web
 //
 // Run with: npm run test:web
 //
@@ -107,8 +112,19 @@ function messageFor(dom, recordKey)
         .children.find((message) => message.dataset.recordKey === recordKey) ?? null;
 }
 
+// The complete payload element FlexTool presents for the selected record, so a
+// test can assert that the full invocation details — never the clipped preview
+// — are retained whole when the transaction is selected.
+function flextoolPayload(dom)
+{
+    const payload = dom.byId("flextool-body").querySelector(".content-subject-payload");
+
+    return payload === null ? null : payload.textContent;
+}
+
 // A committed tool call whose command is far longer than the presentation
-// bound: its long command must never be dumped into WAS.
+// bound. The compact transaction presents the command itself inline, clipped
+// to the summary bound; the whole committed record stays whole in storage.
 const longCommand = "npm test -- --grep=" + "x".repeat(300);
 
 const invocation = {
@@ -147,7 +163,7 @@ const response = {
 
 // ---------------------------------------------------------------------------
 
-test("a tool call is concise: the operation, its purpose and a bounded argument summary", () =>
+test("a tool call is a compact single-line transaction: the Tool prefix, sequence, operation and command preview", () =>
 {
     const harness = createHarness([invocation]);
 
@@ -157,32 +173,70 @@ test("a tool call is concise: the operation, its purpose and a bounded argument 
 
     assert.ok(message !== null, "the tool call is rendered");
     assert.ok(message.className.includes("kind-tool_invocation"),
-        "the context-wheel colour class is preserved");
+        "the tool-call colour class is preserved");
+    assert.ok(message.classList.contains("compact"),
+        "the whole entry carries the compact transaction class");
 
+    // No separate metadata header: the head stays empty and hidden, so the
+    // transaction occupies one line, not two.
     const head = message.querySelector(".message-head");
-
-    assert.match(head.textContent, /WAS · tool call #1/);
-    assert.ok(head.textContent.includes(harness.loaded.formatRecordTimestamp(invocation)),
-        "the entry states its own timestamp");
+    assert.equal(head.textContent, "", "the metadata head stays empty");
 
     const body = message.querySelector(".message-body");
 
-    // The operation name with its stated purpose, then the argument summary.
-    assert.ok(body.textContent.startsWith("bash_run — Run the focused regression suite\narguments "),
-        "the operation and purpose are stated");
+    assert.ok(body.classList.contains("compact"),
+        "the transaction body is marked compact");
 
-    const summary = body.textContent.split("\n")[1];
+    // The "Tool" prefix, the sequence number, the operation name and the
+    // command preview render inline on one horizontal line.
+    assert.ok(body.textContent.startsWith("Tool #1  bash_run  "),
+        "the Tool prefix, sequence and operation name render inline");
 
-    // The argument summary is bounded: the long command is never dumped whole.
+    // For bash.run the command itself is presented, not the surrounding JSON
+    // argument structure: the command text appears, and no JSON braces.
+    assert.ok(!body.textContent.includes("arguments"),
+        "the JSON argument structure is not rendered into the widget");
+    assert.ok(!body.textContent.includes("{\"command\""),
+        "the JSON argument wrapper is not rendered into the widget");
+    assert.ok(body.textContent.includes(longCommand.slice(0, 160)),
+        "the bash command itself is presented in the preview");
     assert.ok(!body.textContent.includes(longCommand),
-        "the long command is not rendered into the widget");
-    assert.ok(summary.length <= "arguments ".length + 162,
-        "the argument summary is bounded to the summary limit");
-
-    // The rendering stays bounded: nothing large is duplicated into the DOM.
-    assert.ok(body.textContent.length < 400, "the rendered description stays bounded");
+        "the whole command is clipped to the summary bound");
 
     // The committed record is unchanged: presentation only.
+    assert.equal(harness.app.state.history[0], invocation,
+        "the committed invocation record is preserved exactly");
+});
+
+test("selecting a tool call retains its complete invocation details in FlexTool", () =>
+{
+    const harness = createHarness([invocation]);
+
+    harness.app.widgets.conversation.refresh();
+
+    // The compact transaction shows only the clipped command preview.
+    const body = messageFor(harness.dom, "rec-1").querySelector(".message-body");
+    assert.ok(body.textContent.includes(longCommand.slice(0, 160) + " …"),
+        "the command preview is clipped to the summary bound");
+    assert.ok(!body.textContent.includes(longCommand),
+        "the whole command is not rendered into the widget");
+
+    // Selecting the transaction pins its complete invocation details.
+    messageFor(harness.dom, "rec-1").dispatch("click");
+    harness.app.widgets.flextool.refresh();
+
+    assert.equal(harness.app.widgets.flextool.presentedKey(), "rec-1");
+
+    const payload = flextoolPayload(harness.dom);
+    assert.ok(payload !== null, "the complete payload is presented in FlexTool");
+    assert.ok(payload.includes(longCommand),
+        "the complete command is presented whole in FlexTool");
+    assert.ok(payload.includes("bash.run"),
+        "the canonical operation is presented whole in FlexTool");
+    assert.ok(payload.includes("Run the focused regression suite"),
+        "the stated purpose is presented whole in FlexTool");
+
+    // The committed record is unchanged by selection.
     assert.equal(harness.app.state.history[0], invocation,
         "the committed invocation record is preserved exactly");
 });
@@ -258,6 +312,14 @@ test("reasoning entries are compact transactions while responses remain complete
         "the verbal bodies are styled bold");
     assert.match(stylesheet, /\.message\.kind-thinking\.compact \.message-body\s*\{[^}]*white-space: nowrap/,
         "the reasoning transaction is styled as one line");
+    assert.match(stylesheet, /\.message\.kind-tool_invocation\.compact\s*\{[^}]*padding: 3px 10px/,
+        "the tool-invocation transaction carries the compact padding");
+    assert.match(stylesheet, /\.message\.kind-tool_invocation\.compact \.message-head\s*\{[^}]*display: none/,
+        "the tool-invocation transaction's metadata head is hidden");
+    assert.match(stylesheet, /\.message\.kind-tool_invocation\.compact \.message-body\s*\{[^}]*white-space: nowrap/,
+        "the tool-invocation transaction is styled as one line");
+    assert.match(stylesheet, /\.message\.kind-tool_invocation\.compact \.message-body\s*\{[^}]*color: var\(--tool-call\)/,
+        "the tool-invocation transaction keeps the tool-call colour");
     assert.match(stylesheet, /\.message \.message-copy-button\s*\{[^}]*opacity: 0/,
         "the copy control is hidden until hover or focus");
     assert.match(stylesheet, /\.message:hover \.message-copy-button/,

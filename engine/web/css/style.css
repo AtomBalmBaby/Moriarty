@@ -1031,6 +1031,35 @@ th
 }
 
 /*
+ * The compact single-line tool-invocation transaction (Mission 17). The whole
+ * entry is one horizontal line: the "Tool" prefix, its sequence number, the
+ * operation name and a concise argument preview render inline together, and
+ * the metadata head stays empty so the transaction occupies one line, not two.
+ * The vertical padding is reduced to suit the single-line transaction, matching
+ * the reasoning transaction's compact padding. The existing tool-call colour
+ * (the amber --tool-call) and the coloured left border stay exactly as they
+ * were; clicking the entry displays its complete invocation details in
+ * FlexTool, and the hover copy control copies the complete original content.
+ */
+.message.kind-tool_invocation.compact
+{
+    padding: 3px 10px;
+}
+
+.message.kind-tool_invocation.compact .message-head
+{
+    display: none;
+}
+
+.message.kind-tool_invocation.compact .message-body
+{
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--tool-call);
+}
+
+/*
  * The reusable widget loading overlay (Mission 12). It is confined to the
  * widget that owns it: it renders inside the widget's own panel body, so the
  * rest of the dashboard stays responsive and the widget's dragging and
