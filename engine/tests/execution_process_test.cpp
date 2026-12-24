@@ -19,6 +19,14 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <cctype>
+#include <cstdint>
+#include <dirent.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 using namespace moriarty::engine::execution;
 
@@ -231,6 +239,237 @@ void checkEmptyCommandRefusal()
     require(execution.elapsedMillis() < 0, "elapsed time reports that it never started");
 }
 
+// Mission 16 regression: the persistent Bash session worker runs many commands
+// through one ProcessExecution instance; it does not reinitialize per command.
+// Each submission is a new work item, so the finished work item's accumulated
+// output, byte accounting, lifecycle facts and terminal outcome are reset at
+// submission: a subsequent distinct command must never return the previous
+// command's output with the previous command's succeeded status.
+void checkReuseResetsWorkItemState()
+{
+    std::cout << "execution-reuse-consecutive\n";
+
+    ProcessSettings settings;
+    ProcessExecution execution(settings, std::string());
+    std::string failureMessage;
+
+    require(execution.start("echo first-command", failureMessage), "the first command starts");
+    require(pumpUntilSettled(execution), "the first command settles");
+
+    const ProcessOutcome first = execution.outcome();
+    require(first.output == "first-command\n", "the first command carries its own output");
+    require(first.reaped && first.exitedNormally && first.exitStatus == 0,
+            "the first command succeeded");
+    require(!execution.running(), "the first command is no longer running");
+
+    // The second, distinct command on the same instance: its submission begins
+    // a new work item and must not inherit the settled terminal outcome of the
+    // finished one. This is the demonstrated regression: the stale settled
+    // state made every later command report the first command's output as
+    // succeeded without ever running it.
+    require(execution.start("echo second-command", failureMessage), "the second command starts");
+    require(failureMessage.empty(), "starting it reports no failure");
+    require(!execution.settled(), "the running work item is not settled");
+    require(execution.running(), "the second command is running");
+
+    require(pumpUntilSettled(execution), "the second command settles");
+
+    const ProcessOutcome second = execution.outcome();
+    require(second.output == "second-command\n",
+            "the second command carries its own output, not the first command's");
+    require(second.started && second.reaped && second.exitedNormally && second.exitStatus == 0,
+            "the second command actually ran and succeeded on its own facts");
+    require(execution.bytesRead() == second.output.size(),
+            "byte accounting counts only the running work item");
+    require(!execution.running(), "the second command is no longer running");
+    require(execution.childProcessId() == 0, "no child identity is reported once it ended");
+
+    // A third submission repeats the same boundary: the instance is reusable
+    // indefinitely and each work item reports only its own facts.
+    require(execution.start("echo third-command", failureMessage), "the third command starts");
+    require(pumpUntilSettled(execution), "the third command settles");
+
+    const ProcessOutcome third = execution.outcome();
+    require(third.output == "third-command\n",
+            "the third command carries its own output, not an earlier command's");
+    require(third.exitedNormally && third.exitStatus == 0,
+            "the third command succeeded on its own facts");
+}
+
+// Two separate agent sessions execute concurrently through their own
+// independent ProcessExecution instances: neither session's output, child
+// identity or outcome reaches the other, and reuse on one instance never
+// contaminates the independent one.
+void checkIndependentConcurrentExecutions()
+{
+    std::cout << "execution-independent-concurrent\n";
+
+    ProcessSettings settings;
+    ProcessExecution sessionA(settings, std::string());
+    ProcessExecution sessionB(settings, std::string());
+    std::string failureA;
+    std::string failureB;
+
+    require(sessionA.start("echo session-alpha", failureA), "session A's command starts");
+    require(sessionB.start("echo session-beta", failureB), "session B's command starts");
+
+    // Both children run concurrently, each with its own identity.
+    require(sessionA.running() && sessionB.running(), "both sessions run concurrently");
+    require(sessionA.childProcessId() > 0 && sessionB.childProcessId() > 0,
+            "each session has its own child identity");
+    require(sessionA.childProcessId() != sessionB.childProcessId(),
+            "the child identities are distinct");
+
+    // Pump both to settlement; neither execution obstructs the other.
+    for (int index = 0; index < 400 && !(sessionA.settled() && sessionB.settled()); ++index)
+    {
+        sessionA.pump();
+        sessionB.pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    require(sessionA.settled() && sessionB.settled(), "both sessions settle");
+
+    const ProcessOutcome outcomeA = sessionA.outcome();
+    const ProcessOutcome outcomeB = sessionB.outcome();
+
+    require(outcomeA.output == "session-alpha\n",
+            "session A carries only its own output");
+    require(outcomeB.output == "session-beta\n",
+            "session B carries only its own output");
+    require(outcomeA.exitStatus == 0 && outcomeB.exitStatus == 0,
+            "both sessions succeeded on their own facts");
+}
+
+
+// Whether any process on the host holds a descriptor whose inode is the given
+// one. Observed through /proc; a bounded scan.
+bool anyProcessHoldsInode(std::uint64_t inode)
+{
+    DIR* proc = ::opendir("/proc");
+    if (proc == nullptr)
+        return false;
+
+    bool held = false;
+    struct dirent* entry;
+    while (!held && (entry = ::readdir(proc)) != nullptr)
+    {
+        const std::string name = entry->d_name;
+        bool numeric = !name.empty();
+        for (const char character : name)
+        {
+            if (character < '0' || character > '9')
+            {
+                numeric = false;
+                break;
+            }
+        }
+        if (!numeric)
+            continue;
+
+        const std::string fdDirectory = "/proc/" + name + "/fd";
+        DIR* descriptors = ::opendir(fdDirectory.c_str());
+        if (descriptors == nullptr)
+            continue;
+
+        struct dirent* descriptor;
+        while (!held && (descriptor = ::readdir(descriptors)) != nullptr)
+        {
+            struct stat targetStat{};
+            if (::stat((fdDirectory + "/" + descriptor->d_name).c_str(), &targetStat) == 0 &&
+                targetStat.st_ino == inode)
+                held = true;
+        }
+        ::closedir(descriptors);
+    }
+    ::closedir(proc);
+    return held;
+}
+
+// Mission 17 regression: the engine's listening socket cannot remain open in a
+// spawned command, before or after engine shutdown. The listener is created
+// here without close-on-exec — modeling the descriptor an unfixed engine hands
+// to a forked child — so the check proves the execution's own child-side
+// cleanup is what excludes it. Engine shutdown then terminates and reaps the
+// outstanding owned execution, and no process on the host holds the listening
+// socket afterwards.
+void checkListeningSocketNotInherited()
+{
+    std::cout << "execution-listening-socket-not-inherited\n";
+
+    const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+    require(listener >= 0, "the listening socket is created");
+
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = 0;
+    require(::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0,
+            "the listener binds an ephemeral loopback port");
+    require(::listen(listener, 8) == 0, "the listener listens");
+
+    struct stat listenerStat{};
+    require(::fstat(listener, &listenerStat) == 0, "the listener's identity is observed");
+    const std::string socketMarker = "socket:[" + std::to_string(listenerStat.st_ino) + "]";
+
+    ProcessSettings settings;
+    ProcessExecution execution(settings, std::string());
+    std::string failureMessage;
+
+    // The spawned command reports every descriptor it holds.
+    require(execution.start("ls -l /proc/self/fd", failureMessage),
+            "the descriptor-reporting command starts");
+    require(pumpUntilSettled(execution), "the command settles");
+
+    const ProcessOutcome outcome = execution.outcome();
+    require(outcome.reaped && outcome.exitedNormally && outcome.exitStatus == 0,
+            "the command succeeded");
+    require(outcome.output.find(socketMarker) == std::string::npos,
+            "the spawned command does not inherit the listening socket");
+
+    // Engine shutdown: the outstanding owned execution is terminated and reaped.
+    require(execution.start("sleep 30", failureMessage), "the long-running command starts");
+    require(execution.running(), "the command is running before shutdown");
+    execution.terminate();
+    require(execution.outcome().reaped, "shutdown reaped the outstanding child");
+    require(!execution.running(), "no owned child is running after shutdown");
+
+    // No process on the host holds the listening socket afterwards.
+    ::close(listener);
+    require(!anyProcessHoldsInode(listenerStat.st_ino),
+            "no process holds the listening socket after shutdown");
+}
+
+// Engine shutdown terminates and reaps its outstanding owned children: an
+// execution destroyed without settling leaves no running, unreaped child
+// behind — nothing orphaned can hold a descriptor it inherited.
+void checkShutdownReapsOutstandingChild()
+{
+    std::cout << "execution-shutdown-reaps-outstanding-child\n";
+
+    ProcessSettings settings;
+    int childPid = 0;
+
+    {
+        ProcessExecution execution(settings, std::string());
+        std::string failureMessage;
+
+        require(execution.start("sleep 30", failureMessage), "the long-running command starts");
+        require(execution.running(), "the command is running before destruction");
+        childPid = execution.childProcessId();
+        require(childPid > 0, "the child's identity is observed");
+    }
+
+    // The owned child is gone: terminated and reaped, not orphaned.
+    bool gone = false;
+    for (int index = 0; index < 200 && !gone; ++index)
+    {
+        gone = ::access(("/proc/" + std::to_string(childPid)).c_str(), F_OK) != 0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    require(gone, "the owned child is terminated and reaped after destruction");
+}
 
 int main(int argc, char** argv)
 {
@@ -254,6 +493,14 @@ int main(int argc, char** argv)
         checkSurvivingDescendantIsBounded();
     else if (check == "execution-empty-command")
         checkEmptyCommandRefusal();
+    else if (check == "execution-reuse-consecutive")
+        checkReuseResetsWorkItemState();
+    else if (check == "execution-independent-concurrent")
+        checkIndependentConcurrentExecutions();
+    else if (check == "execution-listening-socket-not-inherited")
+        checkListeningSocketNotInherited();
+    else if (check == "execution-shutdown-reaps-outstanding-child")
+        checkShutdownReapsOutstandingChild();
     else
     {
         std::cout << "unknown check: " << check << '\n';

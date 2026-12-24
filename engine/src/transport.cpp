@@ -332,7 +332,10 @@ void Socket::close()
 
 Socket Socket::createStream(int domain, NetworkError& error)
 {
-    const int descriptor = ::socket(domain, SOCK_STREAM, 0);
+    // Close-on-exec: the engine's sockets — including its listening socket —
+    // never survive into a spawned command, so an orphaned descendant cannot
+    // hold or answer on an engine resource after the engine exited.
+    const int descriptor = ::socket(domain, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (descriptor < 0)
     {
         error = errorFrom(errno, "socket creation");

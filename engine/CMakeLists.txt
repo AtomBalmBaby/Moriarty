@@ -492,7 +492,11 @@ set(EXECUTION_PROCESS_CHECKS
     execution-deadline
     execution-cancellation
     execution-descendant-grace
-    execution-empty-command)
+    execution-empty-command
+    execution-reuse-consecutive
+    execution-independent-concurrent
+    execution-listening-socket-not-inherited
+    execution-shutdown-reaps-outstanding-child)
 
 foreach(check IN LISTS EXECUTION_PROCESS_CHECKS)
     add_test(NAME ${check} COMMAND engine_execution_process_test ${check})

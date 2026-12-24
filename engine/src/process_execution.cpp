@@ -14,6 +14,7 @@
 #include <signal.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <sys/syscall.h>
 
 #include <cerrno>
 #include <cstring>
@@ -62,8 +63,15 @@ ProcessExecution::ProcessExecution(ProcessSettings settings, std::string working
 
 ProcessExecution::~ProcessExecution()
 {
-    // Settlement releases the owned descriptor. The destructor only guards
-    // against a leaked descriptor should an execution never settle.
+    // Engine shutdown must not leave an owned child running or unreaped: an
+    // execution that never settled is ended here — its whole process group is
+    // terminated and it is reaped — so no orphaned descendant outlives the
+    // engine holding a descriptor it inherited, such as a listening socket.
+    if (started_.load() && !reaped_.load())
+        endChild();
+
+    // Settlement releases the owned descriptor. The guard covers an execution
+    // whose descriptor was never released.
     if (outputFd_ != -1)
     {
         ::close(outputFd_);
@@ -80,6 +88,40 @@ bool ProcessExecution::start(const std::string& command, std::string& failureMes
         failureMessage = "a non-empty command is required";
         return false;
     }
+    // One persistent session can run many commands through one instance: each
+    // submission begins a new work item, so the finished work item's accumulated
+    // output, byte accounting, lifecycle facts and terminal outcome are reset
+    // here. Nothing of the previous command is carried into the command being
+    // started: a stale settled outcome would report the previous command's
+    // output with the previous command's success without ever running it.
+    if (outputFd_ != -1)
+    {
+        ::close(outputFd_);
+        outputFd_ = -1;
+    }
+
+    childPid_ = 0;
+    childGroup_ = 0;
+    cancellationRequested_.store(false);
+    started_ = false;
+    reaped_ = false;
+    settled_ = false;
+    pipeClosed_ = false;
+    exitedNormally_ = false;
+    exitStatus_ = 0;
+    bounded_ = false;
+    cancelled_ = false;
+    signalled_ = false;
+    groupSignalled_ = false;
+    timedOut_ = false;
+    incompleteOutput_ = false;
+    startedAt_ = {};
+    reapedAt_ = {};
+    bytesRead_ = 0;
+    output_.clear();
+    failure_.clear();
+
+    compose();
 
     int descriptors[2];
 
@@ -89,6 +131,10 @@ bool ProcessExecution::start(const std::string& command, std::string& failureMes
                          + ::strerror(errno);
         return false;
     }
+    // The output pipe is close-on-exec on both ends: no descriptor of the
+    // pipe can survive into the command or into any process it spawns.
+    ::fcntl(descriptors[0], F_SETFD, FD_CLOEXEC);
+    ::fcntl(descriptors[1], F_SETFD, FD_CLOEXEC);
 
     const pid_t child = ::fork();
 
@@ -127,7 +173,11 @@ bool ProcessExecution::start(const std::string& command, std::string& failureMes
         ::dup2(descriptors[1], STDERR_FILENO);
         ::close(descriptors[0]);
         ::close(descriptors[1]);
-
+        // The child inherits only its explicitly required descriptors: every
+        // descriptor it inherited from the engine beyond the standard streams
+        // is closed before exec, so no engine resource — a listening socket,
+        // a database handle — can be held by the command or its descendants.
+        closeInheritedDescriptors();
         // The child leads its own process group, so terminating the group
         // reaches the command's descendants and never the engine's own group.
         ::setpgid(0, 0);
@@ -437,6 +487,23 @@ void ProcessExecution::compose()
 ProcessOutcome ProcessExecution::outcome() const
 {
     return outcome_;
+}
+
+// Close every descriptor the forked child inherited beyond the explicitly
+// required standard streams. The cleanup is a single bounded syscall: it
+// allocates nothing and enumerates no directory, so it never disturbs the
+// child's memory before its exec.
+void closeInheritedDescriptors()
+{
+#ifdef SYS_close_range
+    // Descriptors 0, 1 and 2 are the command's own standard input, output and
+    // error and are never closed; every descriptor above them is closed.
+    ::syscall(SYS_close_range, 3, static_cast<unsigned>(-1), 0);
+#else
+    // Bounded fallback for kernels without the close_range syscall.
+    for (int descriptor = 3; descriptor < 4096; ++descriptor)
+        ::close(descriptor);
+#endif
 }
 
 }

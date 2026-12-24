@@ -218,6 +218,14 @@ private:
     ProcessOutcome outcome_;
 };
 
+
+// Close every descriptor a forked child inherited beyond the explicitly
+// required standard streams. A spawned command must never hold the engine's
+// descriptors — a listening socket, a database handle — across its exec: a
+// surviving descendant could keep an engine resource open and reachable
+// after the engine exited.
+void closeInheritedDescriptors();
+
 }
 
 #endif // MORIARTY_ENGINE_PROCESS_EXECUTION_H

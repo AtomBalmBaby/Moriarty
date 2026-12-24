@@ -13,6 +13,7 @@
 //
 
 #include "moriarty/engine/native_capabilities.h"
+#include "moriarty/engine/process_execution.h"
 #include <fstream>
 
 #include <atomic>
@@ -3611,6 +3612,11 @@ bool runGitCapture(const std::string& workspace, const std::vector<std::string>&
     {
         ::dup2(outputPipe[1], STDOUT_FILENO); ::dup2(errorPipe[1], STDERR_FILENO);
         ::close(outputPipe[0]); ::close(outputPipe[1]); ::close(errorPipe[0]); ::close(errorPipe[1]);
+        // The child inherits only its explicitly required descriptors: every
+        // descriptor it inherited from the engine beyond the standard streams
+        // is closed before exec, so no engine resource can be held by the
+        // Git process or its descendants.
+        execution::closeInheritedDescriptors();
         // The child never inherits the engine's standard input: a Git process
         // that waits on input would hang the capture indefinitely.
         ::close(STDIN_FILENO);
