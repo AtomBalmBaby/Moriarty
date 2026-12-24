@@ -39,6 +39,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -49,6 +50,7 @@
 #include "moriarty/engine/protocol_capabilities.h"
 #include "moriarty/engine/session.h"
 #include "moriarty/engine/state_machine.h"
+#include "moriarty/engine/process_execution.h"
 
 namespace moriarty::engine::workers
 {
@@ -118,6 +120,10 @@ public:
     // Cancellation reaches the worker's own execution; it requests cancellation,
     // it does not assert it.
     void requestCancellation();
+
+    // The invocation record identity this worker was created for, so an
+    // operator can direct cancellation at one specific invocation.
+    const std::string& invocationRecordId() const;
 
     bool settled() const;
     const std::string& resultStatus() const;
@@ -210,6 +216,11 @@ struct BashWorkItem
 
     // The invocation's committed argument set, for normalized equivalence.
     protocol::Value arguments;
+
+    // The deadline this command's execution is given, taken from the one
+    // authoritative deadline policy for its operation address. Zero leaves the
+    // execution unbounded, and the policy says so when it does.
+    std::chrono::milliseconds deadline{ 0 };
 };
 
 // Implementation-specific states of one persistent Bash session worker.
@@ -233,13 +244,19 @@ enum State : StateValue
 
     // Settle and finish. Outgoing: FINISHED.
     SHUTDOWN = 0x0103,
-
     // Observe the session's last consecutive actual tool executions through the
     // repetition guard's single bounded retrieval and decide admission.
     // Outgoing: EXECUTE, or PUBLISH_RESULT with the truthful refusal. Absent
     // guard: never entered.
-    ADMIT = 0x0104
+    ADMIT = 0x0104,
+
+    // Progress one bounded, non-blocking increment of the command's execution:
+    // it reads the output now available, reaps without blocking, applies a
+    // cancellation request and enforces the execution's own deadline. Outgoing:
+    // PUBLISH_RESULT once the outcome is known.
+    RUNNING = 0x0105
 };
+
 }
 
 
@@ -256,7 +273,9 @@ public:
                       std::shared_ptr<session::SessionStore> store,
                       std::string workingDirectory,
                       std::chrono::milliseconds pollInterval = std::chrono::milliseconds(50),
-                      ToolRepetitionGuard* repetitionGuard = nullptr);
+                      ToolRepetitionGuard* repetitionGuard = nullptr,
+                      const ::moriarty::engine::execution::ProcessSettings& executionSettings =
+                      ::moriarty::engine::execution::ProcessSettings{});
 
     ~BashSessionWorker() override;
 
@@ -276,6 +295,19 @@ public:
 
     std::size_t commandsExecuted() const;
 
+    // Termination of the command this instance is currently executing. It
+    // requests termination and reports what actually happened: an invocation
+    // whose command is not executing is refused rather than reported as
+    // terminated.
+    bool cancelExecution(const std::string& invocationRecordId, std::string& report);
+
+    // The execution this instance currently runs, when one is: its invocation
+    // record identity, when it started in epoch milliseconds and how long it has
+    // been running. Absence stays absence; nothing is estimated.
+    bool runningExecution(std::string& invocationRecordId,
+                          std::int64_t& startedAtMillis,
+                          std::int64_t& elapsedMillis) const;
+
 protected:
     void execute() override;
 
@@ -286,12 +318,6 @@ private:
     std::shared_ptr<session::SessionStore> store_;
     std::string workingDirectory_;
     std::chrono::milliseconds pollInterval_;
-
-    // Runs the delivered command in the session's resolved project workspace
-    // when one resolved; an empty working directory runs the command in the
-    // engine's working directory as before. The engine's process-wide working
-    // directory is never changed.
-    void runInWorkingDirectory();
 
     std::atomic<bool> shutdownRequested_{ false };
     std::atomic<std::size_t> commandsExecuted_{ 0 };
@@ -314,6 +340,24 @@ private:
     // True when the delivered command was intercepted before execution: its
     // result is committed as the truthful refusal.
     bool repetitionIntercepted_ = false;
+
+    // The command's execution, owned by the one bounded, cancellable child
+    // execution every shell execution in the engine uses. This worker keeps its
+    // own lifecycle and settlement; the process, its output, its deadline, its
+    // cancellation and its reaping belong to the shared execution.
+    ::moriarty::engine::execution::ProcessExecution process_;
+
+    mutable std::mutex executionMutex_;
+    std::string runningInvocationId_;
+    std::atomic<std::int64_t> executionStartedAtMillis_{ 0 };
+
+    // The observed facts of the execution just finished, reported truthfully.
+    int currentExitStatus_ = 0;
+    bool currentExitedNormally_ = false;
+    bool currentCancelled_ = false;
+    bool currentTimedOut_ = false;
+    bool currentIncompleteOutput_ = false;
+    bool currentBounded_ = false;
 };
 
 }

@@ -51,6 +51,7 @@
 #include "moriarty/engine/agent_loop.h"
 #include "moriarty/engine/mission_commander.h"
 #include "moriarty/engine/tool_repetition.h"
+#include "moriarty/engine/execution_monitor.h"
 #include "moriarty/engine/outgoing_inference.h"
 #include "moriarty/engine/threaded_registry.h"
 #include "moriarty/engine/provider_connection.h"
@@ -382,6 +383,12 @@ public:
     std::shared_ptr<agent::AgentLoop> ensureAgentLoop(const std::string& sessionId);
     std::shared_ptr<agent::AgentLoop> tryAgentLoop(const std::string& sessionId) const;
 
+    // The one authoritative execution deadline policy shared by this capability's
+    // established loops and their independent deadline monitors. Established once;
+    // an unpublished policy keeps the documented defaults and no consumer derives
+    // a bound of its own.
+    void setExecutionDeadlinePolicy(const ::moriarty::engine::execution::DeadlinePolicy& policy);
+
     // Mission 13.3: restore the session's persisted reasoning budget setting
     // onto its established loop. Asynchronous through the existing persistence
     // boundary; it never blocks establishment and never overwrites an operator
@@ -467,6 +474,14 @@ private:
     commander::MissionCommanderRegistry* commanders_ = nullptr;
     std::function<void(const protocol::Value&)> missionNotifier_;
     std::unordered_map<std::string, std::weak_ptr<commander::MissionCommander>> commandersBySession_;
+
+    // The one authoritative execution deadline policy every established session's
+    // loop and deadline monitor take from it.
+    ::moriarty::engine::execution::DeadlinePolicy deadlinePolicy_;
+    // One independent deadline monitor per established session, admitted for
+    // independent execution alongside its loop.
+    std::unordered_map<std::string, std::weak_ptr<::moriarty::engine::execution::ExecutionDeadlineMonitor>>
+        deadlineMonitors_;
 
     // The tool repetition admission guard handed to each established session's
     // agent loop: one guard instance serves every session, because its

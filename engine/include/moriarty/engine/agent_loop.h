@@ -51,6 +51,7 @@
 
 #include "moriarty/engine/inference_provider.h"
 #include "moriarty/engine/outgoing_inference.h"
+#include "moriarty/engine/execution_deadlines.h"
 #include "moriarty/engine/project_registry.h"
 #include "moriarty/engine/protocol_capabilities.h"
 #include "moriarty/engine/session.h"
@@ -71,6 +72,12 @@ struct AgentLoopSettings
     std::chrono::milliseconds observationTimeout{ 60000 };
 
     bool validate(std::string& message) const;
+
+    // The one authoritative execution deadline policy. Every dispatched
+    // execution takes its deadline from it, and the independent deadline monitor
+    // measures outstanding invocations against the same policy. Neither derives
+    // a bound of its own.
+    execution::DeadlinePolicy deadlinePolicy;
 };
 
 // The operator's delivery disposition of a committed tool result. Orthogonal
@@ -81,6 +88,29 @@ enum class PendingDisposition
     Send,
     Withhold,
     Delete
+};
+
+// One dispatched tool invocation awaiting its committed result, with the
+// durable information about how long it has been awaiting it.
+struct PendingInvocation
+{
+    // The committed tool invocation record identity.
+    std::string id;
+
+    // The operation address the invocation carries.
+    std::string operation;
+
+    // The invocation's own originating time in epoch milliseconds, taken from its
+    // committed record and therefore durable across a restart. Zero when that
+    // origin was never captured.
+    std::int64_t outstandingAtMillis = 0;
+
+    // How long the invocation has been outstanding, in milliseconds. Negative
+    // when its origin was never captured: nothing is estimated in its place.
+    std::int64_t ageMillis = -1;
+
+    // The deadline this policy gives the invocation's operation, in milliseconds.
+    std::int64_t deadlineMillis = 0;
 };
 
 struct AgentStatus
@@ -97,7 +127,13 @@ struct AgentStatus
     // delivery decision.
     std::size_t pendingResultCount = 0;
 
-    // Dispatched tool invocations whose results have not yet been committed.
+    // Dispatched tool invocations whose results have not yet been committed,
+    // carried with their durable outstanding information so an operator can see
+    // how long one has been sitting outstanding and cancel it individually.
+    std::vector<PendingInvocation> pendingInvocations;
+
+    // The same identities as bare strings, kept for consumers that read only the
+    // identities.
     std::vector<std::string> pendingInvocationIds;
 
     // Committed tool results whose delivery has not yet been arranged:
@@ -193,6 +229,26 @@ public:
     bool sendPendingResult(const std::string& invocationId);
     bool withholdPendingResult(const std::string& invocationId);
     bool deletePendingResult(const std::string& invocationId);
+
+    // Terminate the execution behind one outstanding tool invocation, through
+    // the responsible execution subsystem. It reports what actually happened:
+    // an identity this engine does not hold, or an invocation whose command is
+    // not executing, is refused rather than reported as terminated.
+    bool cancelInvocation(const std::string& invocationId, std::string& report);
+
+    // Bring one unsettled tool invocation to a truthful terminal settlement
+    // through the ordinary persistence boundary. This is execution lifecycle
+    // recovery, not an exception to inference scheduling: the invocation stops
+    // gating delivery because its result is committed, and what it says is only
+    // what is actually known. The disposition distinguishes a confirmed
+    // cancellation whose result never committed from an execution whose outcome
+    // is unknown; the two are never collapsed into one. Once the invocation is
+    // settled, the existing delivery mechanism carries corrective instructions
+    // normally and no supervisory gate is bypassed.
+    bool settleOrphanedInvocation(const std::string& invocationId,
+                                  const std::string& disposition,
+                                  const std::string& content,
+                                  std::string& report);
 
     // The repetition admission guard the loop hands to the tool workers it
     // dispatches (the ported Twinny repeat guard). Null leaves admission
@@ -314,6 +370,13 @@ private:
     // Invocation record identity -> model tool-call identity, from committed
     // records. Used to give tool results their correct tool-call identity.
     std::unordered_map<std::string, std::string> invocationCallIds_;
+
+    // Invocation record identity -> the operation address it carries, and ->
+    // its own originating time in epoch milliseconds from its committed record.
+    // Both are durable information read from authoritative records; neither is
+    // estimated, and an origin that was never captured stays zero.
+    std::unordered_map<std::string, std::string> invocationOperations_;
+    std::unordered_map<std::string, std::int64_t> invocationOutstandingAtMillis_;
 
     // Committed tool invocations awaiting dispatch, in discovery order.
     std::vector<InvocationCandidate> pendingInvocations_;

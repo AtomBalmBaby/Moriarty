@@ -508,15 +508,42 @@ void MissionCommander::processObservedRecords(const std::vector<session::Session
                 continue;
 
             // A user message committed by an inference request carries the
-            // request identity; an operator direction carries none. An operator
-            // direction is demonstrated progress and ends awaiting-operator
-            // state: the operator has responded.
+            // request identity; an operator direction carries none.
+
+            // An operator direction is demonstrated progress and ends awaiting-
+            // operator state: the operator has responded. A prior mission
+            // disposition is superseded by new operator direction: completion
+            // signifies the completion of an assignment, not of the session, so
+            // the session remains reusable for further operator-directed work.
+            // Explicit pause and stop are untouched here; they remain the
+            // operator's own lifecycle controls and are never superseded.
             if (record.requestId.empty() && !record.content.empty())
             {
                 lastProgressSeq_ = record.seq;
                 unsuccessfulAttempts_ = 0;
                 suspensionReason_.clear();
+
+                const bool superseded = awaitingOperator_ || missionComplete_; 
                 awaitingOperator_ = false;
+                missionComplete_ = false;
+
+                if (superseded)
+                {
+                    lastDisposition_.clear();
+                    lastDecision_ = "operator direction supersedes the prior mission";
+                    lastProvenance_ = "operator";
+
+                    CommanderRecord recordEntry;
+                    recordEntry.atMs = currentMillis();
+                    recordEntry.decision = lastDecision_;
+                    recordEntry.provenance = "operator";
+                    recordEntry.reason =
+                        "a prior mission completion or awaiting-operator disposition was"
+                        " superseded by operator direction; the session remains reusable"
+                        " for further operator-directed work";
+                    recordEntry.unsuccessfulAttempts = unsuccessfulAttempts_;
+                    addRecord(recordEntry);
+                }
             }
 
             continue;
@@ -1118,6 +1145,54 @@ void MissionCommander::observeRepetitionIntervention(const protocol::Value& occu
     // infrastructure; no supervisory decision is established in response.
 
     notify("repetition-intervention", occurrence);
+}
+
+void MissionCommander::reportExecutionFailure(const protocol::Value& occurrence)
+{
+    std::string reason;
+    std::string invocationId;
+    std::string operation;
+    std::int64_t ageMillis = 0;
+    std::int64_t occurredAtMs = 0;
+
+    if (const protocol::Value* member = occurrence.member("reason"))
+        member->asString(reason);
+
+    if (const protocol::Value* member = occurrence.member("invocationId"))
+        member->asString(invocationId);
+
+    if (const protocol::Value* member = occurrence.member("operation"))
+        member->asString(operation);
+
+    if (const protocol::Value* member = occurrence.member("ageMillis"))
+        member->asInteger(ageMillis);
+
+    if (const protocol::Value* member = occurrence.member("occurredAtMs"))
+        member->asInteger(occurredAtMs);
+
+    std::uint64_t atMs = occurredAtMs > 0
+        ? static_cast<std::uint64_t>(occurredAtMs)
+        : static_cast<std::uint64_t>(execution::wallClockMillis());
+
+    CommanderRecord record;
+
+    record.atMs = atMs;
+    record.decision = "unresolved-execution-reported";
+    record.provenance = "deadline-monitor";
+    record.reason = reason;
+    record.obligationId = invocationId;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        addRecord(record);
+    }
+
+    // The occurrence is published through the existing notification
+    // infrastructure. Establishment stays gated by the existing obligation
+    // conditions, so no corrective instruction is fabricated while an invocation
+    // is still outstanding.
+
+    notify("execution-failure", occurrence);
 }
 
 void MissionCommander::execute()

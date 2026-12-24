@@ -42,6 +42,8 @@
 #include "moriarty/engine/project_registry.h"
 #include "moriarty/engine/protocol.h"
 #include "moriarty/engine/protocol_capabilities.h"
+#include "moriarty/engine/execution_deadlines.h"
+#include "moriarty/engine/process_execution.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
 
@@ -289,8 +291,18 @@ struct NativeBashSettings
     // Bounded number of simultaneously running bash executions.
     std::size_t maximumConcurrentWorkers = 32;
 
-    // The execution's own timeout. Each execution owns and checks it.
-    std::chrono::milliseconds operationTimeout{ 30000 };
+    // The one authoritative execution deadline policy. This capability takes
+    // every execution's deadline for its own operation address from it, so the
+    // execution subsystem and the independent deadline monitor never derive a
+    // bound of their own. A zero deadline leaves an execution unbounded only
+    // when the policy itself says so.
+    ::moriarty::engine::execution::DeadlinePolicy deadlinePolicy;
+
+    // After the command itself has ended, its surviving descendants are given
+    // this bounded grace before their process group is terminated: they hold
+    // the output pipe open, and waiting for output that never arrives is what
+    // an output read must never do.
+    std::chrono::milliseconds descendantGrace{ 5000 };
 
     // The workspace resolver used to establish a command's working directory
     // through the originating session's project association (Mission 11.7,
@@ -367,8 +379,6 @@ private:
     void start();
     void progress();
     void settle(const protocol::InvocationOutcome& settledOutcome);
-    void terminateChild();
-    bool timedOut() const;
 
     const StateMachineList& machines_;
     NativeBashSettings settings_;
@@ -378,22 +388,12 @@ private:
     std::string correlationId_;
     protocol::InvocationEmitter* emitter_;
 
-    // Owned runtime resources of this execution, released when it settles.
-    int childPid_ = -1;
-    int outputFd_ = -1;
-    bool started_ = false;
-    bool pipeClosed_ = false;
-    bool reaped_ = false;
-    bool exitedNormally_ = false;
-    int exitStatus_ = -1;
+    // The one bounded, cancellable child execution. This worker keeps its own
+    // lifecycle, validation and settlement; the process itself, its output,
+    // its deadline, its cancellation and its reaping belong to the shared
+    // execution every shell execution in the engine uses.
+    ::moriarty::engine::execution::ProcessExecution process_;
 
-    std::string output_;
-    std::size_t bytesRead_ = 0;
-    bool outputBounded_ = false;
-
-    std::chrono::steady_clock::time_point startedAt_{};
-
-    std::atomic<bool> cancellationRequested_{ false };
     bool settled_ = false;
     protocol::InvocationOutcome outcome_;
 };

@@ -1177,9 +1177,17 @@ bool NativeBashSettings::validate(std::string& message) const
         return false;
     }
 
-    if (operationTimeout.count() <= 0)
+    std::string policyMessage;
+
+    if (!deadlinePolicy.validate(policyMessage))
     {
-        message = "the bash execution timeout must be positive";
+        message = "the bash execution deadline policy is not usable: " + policyMessage;
+        return false;
+    }
+
+    if (descendantGrace.count() < 0)
+    {
+        message = "the descendant grace must not be negative";
         return false;
     }
 
@@ -1199,18 +1207,32 @@ BashExecutionWorker::BashExecutionWorker(const StateMachineList& machines,
       command_(std::move(command)),
       workingDirectory_(std::move(workingDirectory)),
       correlationId_(std::move(correlationId)),
-      emitter_(emitter)
+      emitter_(emitter),
+      // The one bounded, cancellable child execution every shell execution in
+      // the engine uses. This worker keeps its own lifecycle, validation and
+      // settlement; the process, its output, its deadline, its cancellation and
+      // its reaping belong to the shared execution.
+      process_(execution::ProcessSettings{ settings_.transferChunkBytes,
+                                           settings_.maximumOutputBytes,
+                                           // The deadline is taken from the one
+                                           // authoritative policy for this
+                                           // capability's own operation address.
+                                           settings_.deadlinePolicy.deadlineFor(
+                                               std::string(bashNamespace) + ".run"),
+                                           settings_.descendantGrace },
+               workingDirectory_)
 {
     state = bashExecution::VALIDATE;
 }
 
 BashExecutionWorker::~BashExecutionWorker()
 {
-    // Settlement releases the owned descriptor. The destructor only guards against a
-    // leaked descriptor should the execution never settle.
-    if (outputFd_ != -1)
-        ::close(outputFd_);
+    // The shared execution releases its owned descriptor on settlement. Its own
+    // destructor only guards against a leaked descriptor should an execution
+    // never settle; nothing else is owned here.
+    // Shutdown does not relieve an execution of settling its responsibilities.
 }
+
 
 std::string BashExecutionWorker::implementationName() const
 {
@@ -1249,18 +1271,23 @@ std::string BashExecutionWorker::describeState(StateValue value) const
 
 void BashExecutionWorker::requestCancellation()
 {
-    cancellationRequested_.store(true);
+    // Cancellation reaches the child's whole process group: the command's
+    // descendants hold its output open, so terminating the command alone would
+    // leave the read waiting for output that never arrives. It requests
+    // termination; it does not assert it.
+    process_.requestCancellation();
 }
 
 bool BashExecutionWorker::cancellationRequested() const
 {
-    return cancellationRequested_.load();
+    return process_.cancellationRequested();
 }
 
 std::size_t BashExecutionWorker::bytesRead() const
 {
-    return bytesRead_;
+    return process_.bytesRead();
 }
+
 
 bool BashExecutionWorker::settled() const
 {
@@ -1270,23 +1297,6 @@ bool BashExecutionWorker::settled() const
 protocol::InvocationOutcome BashExecutionWorker::outcome() const
 {
     return outcome_;
-}
-
-bool BashExecutionWorker::timedOut() const
-{
-    if (!started_ || reaped_)
-        return false;
-
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>
-        (std::chrono::steady_clock::now() - startedAt_);
-
-    return elapsed >= settings_.operationTimeout;
-}
-
-void BashExecutionWorker::terminateChild()
-{
-    if (childPid_ > 0)
-        ::kill(childPid_, SIGKILL);
 }
 
 void BashExecutionWorker::validate()
@@ -1301,168 +1311,46 @@ void BashExecutionWorker::validate()
 
 void BashExecutionWorker::start()
 {
-    int descriptors[2];
+    std::string failureMessage;
 
-    if (::pipe(descriptors) != 0)
+    // The shared execution starts the command as an independent child in its own
+    // process group with non-interactive stdin, so a command that reads stdin
+    // receives end-of-file instead of inheriting an interactive stdin that never
+    // ends. That inheritance is how a command could block an output read forever
+    // while its result was never committed.
+    if (!process_.start(command_, failureMessage))
     {
         outcome_.succeeded = false;
         outcome_.error = failure(protocol::ProtocolFailure::Internal,
-                                 "the command output pipe could not be created: " +
-                                 posixError(errno), false, false);
+                                 failureMessage, false, false);
         return;
     }
-
-    const pid_t child = ::fork();
-
-    if (child < 0)
-    {
-        ::close(descriptors[0]);
-        ::close(descriptors[1]);
-        outcome_.succeeded = false;
-        outcome_.error = failure(protocol::ProtocolFailure::Internal,
-                                 "the command could not be started: " + posixError(errno),
-                                 false, false);
-        return;
-    }
-
-    if (child == 0)
-    {
-        // The child performs only async-signal-safe work until its exec.
-        ::dup2(descriptors[1], STDOUT_FILENO);
-        ::dup2(descriptors[1], STDERR_FILENO);
-        ::close(descriptors[0]);
-        ::close(descriptors[1]);
-
-        if (!workingDirectory_.empty())
-        {
-            // chdir is async-signal-safe. The command's working directory is
-            // the child's own; the engine's process-wide working directory is
-            // never changed. A directory the operating system refuses ends
-            // the child with its own status rather than an invented result.
-            if (::chdir(workingDirectory_.c_str()) != 0)
-                ::_exit(126);
-        }
-
-        ::execlp("/bin/sh", "sh", "-c", command_.c_str());
-        ::_exit(127);
-    }
-
-    // The parent keeps only the read end, made non-blocking so bounded reads never
-    // obstruct the processing context.
-    ::close(descriptors[1]);
-
-    const int flags = ::fcntl(descriptors[0], F_GETFL, 0);
-    ::fcntl(descriptors[0], F_SETFL, flags | O_NONBLOCK);
-
-    childPid_ = static_cast<int>(child);
-    outputFd_ = descriptors[0];
-    started_ = true;
-    startedAt_ = std::chrono::steady_clock::now();
 }
 
 void BashExecutionWorker::progress()
 {
-    // A cancellation request reaches the child directly. The execution reports what
-    // actually happened rather than asserting that cancellation succeeded.
-    if (cancellationRequested_.load() && childPid_ > 0 && !reaped_)
-    {
-        terminateChild();
+    // One bounded, non-blocking pumping opportunity of the shared execution: it
+    // reads the output now available, reaps without blocking, applies a
+    // cancellation request and enforces the execution's own deadline. No
+    // blocking work occupies the processing context.
+    process_.pump();
 
-        int status = 0;
-        ::waitpid(childPid_, &status, 0);
-        reaped_ = true;
-        pipeClosed_ = true;
-    }
+    const execution::ProcessOutcome process = process_.outcome();
 
-    // Bounded non-blocking output read. Output beyond the bound is drained so the
-    // command is never obstructed, but it is not accumulated, and the settlement
-    // states that the reported output was bounded.
-    char buffer[4096];
-
-    const std::size_t chunk = settings_.transferChunkBytes < sizeof(buffer)
-                            ? settings_.transferChunkBytes : sizeof(buffer);
-
-    const ssize_t received = ::read(outputFd_, buffer, chunk);
-
-    if (received > 0)
-    {
-        bytesRead_ += static_cast<std::size_t>(received);
-
-        if (output_.size() < settings_.maximumOutputBytes)
-        {
-            const std::size_t remaining = settings_.maximumOutputBytes - output_.size();
-            const std::size_t take = static_cast<std::size_t>(received) < remaining
-                                   ? static_cast<std::size_t>(received) : remaining;
-
-            output_.append(buffer, take);
-
-            if (output_.size() >= settings_.maximumOutputBytes)
-                outputBounded_ = true;
-        }
-        else
-        {
-            outputBounded_ = true;
-        }
-    }
-    else if (received == 0)
-    {
-        pipeClosed_ = true;
-    }
-    else if (errno != EAGAIN && errno != EINTR)
+    // An infrastructure failure is reported truthfully, never accommodated with
+    // an invented result.
+    if (!process.failure.empty() && outcome_.error.isNone())
     {
         outcome_.succeeded = false;
         outcome_.error = failure(protocol::ProtocolFailure::Internal,
-                                 "the command output could not be read: " +
-                                 posixError(errno), true, false);
-        pipeClosed_ = true;
-    }
-
-    // Reap without blocking.
-    if (!reaped_ && childPid_ > 0)
-    {
-        int status = 0;
-        const pid_t reaped = ::waitpid(childPid_, &status, WNOHANG);
-
-        if (reaped == childPid_)
-        {
-            reaped_ = true;
-
-            if (WIFEXITED(status))
-            {
-                exitedNormally_ = true;
-                exitStatus_ = WEXITSTATUS(status);
-            }
-            else if (WIFSIGNALED(status))
-            {
-                exitedNormally_ = false;
-                exitStatus_ = WTERMSIG(status);
-            }
-        }
-    }
-
-    // A timeout ends the execution: the child is terminated and the timeout is
-    // reported truthfully rather than waiting indefinitely for a command that never
-    // settles.
-    if (!reaped_ && timedOut())
-    {
-        terminateChild();
-
-        int status = 0;
-        ::waitpid(childPid_, &status, 0);
-        reaped_ = true;
-        pipeClosed_ = true;
-
-        outcome_.succeeded = false;
-        outcome_.error = failure(protocol::ProtocolFailure::Internal,
-                                 "the command execution exceeded its timeout of " +
-                                 std::to_string(settings_.operationTimeout.count()) +
-                                 " milliseconds", true, false);
+                                 process.failure, true, false);
     }
 
     // The child is reaped and its output pipe is drained: the outcome is known.
-    if (reaped_ && pipeClosed_)
+    if (process_.settled())
         state = bashExecution::SETTLE;
 }
+
 
 void BashExecutionWorker::settle(const protocol::InvocationOutcome& settledOutcome)
 {
@@ -1472,13 +1360,11 @@ void BashExecutionWorker::settle(const protocol::InvocationOutcome& settledOutco
     settled_ = true;
     outcome_ = settledOutcome;
 
-    // Owned runtime resources are released before the outcome is reported, so a
-    // settled execution accounts for what it owns.
-    if (outputFd_ != -1)
-    {
-        ::close(outputFd_);
-        outputFd_ = -1;
-    }
+    // The shared execution owns the descriptor and releases it once its outcome
+    // is known. An execution reaching settlement without one is ended here, so
+    // a settled execution accounts for what it owns.
+    if (!process_.settled())
+        process_.terminate();
 
     if (emitter_ != nullptr && !correlationId_.empty())
         emitter_->settle(correlationId_, outcome_);
@@ -1527,43 +1413,81 @@ void BashExecutionWorker::execute()
 
         case bashExecution::SETTLE:
         {
-            // The outcome is composed from the known facts, never invented.
+            // The outcome is composed from the execution's observed facts,
+            // never invented.
             protocol::InvocationOutcome settledOutcome;
 
             if (!outcome_.error.isNone())
             {
                 settledOutcome = outcome_;
             }
-            else if (reaped_ && exitedNormally_ && exitStatus_ == 0)
-            {
-                settledOutcome.succeeded = true;
-                settledOutcome.resultType = "bash_run";
-
-                protocol::Value result = protocol::Value::object();
-                result.setMember("exitStatus", protocol::Value::integer(exitStatus_));
-                result.setMember("output", protocol::Value::text(output_));
-                result.setMember("bounded", protocol::Value::boolean(outputBounded_));
-
-                settledOutcome.result = std::move(result);
-            }
-            else if (reaped_)
-            {
-                settledOutcome.succeeded = false;
-
-                const std::string cause = exitedNormally_
-                    ? "the command exited with status " + std::to_string(exitStatus_)
-                    : "the command was terminated by signal " + std::to_string(exitStatus_);
-
-                settledOutcome.error =
-                    failure(protocol::ProtocolFailure::Internal, cause, true, false);
-            }
             else
             {
-                settledOutcome.succeeded = false;
-                settledOutcome.error =
-                    failure(protocol::ProtocolFailure::Internal,
-                            "the command execution ended without a settled outcome",
-                            started_, false);
+                const execution::ProcessOutcome process = process_.outcome();
+
+                // An expired deadline ends the execution and is reported
+                // truthfully rather than waiting indefinitely.
+                if (process.timedOut)
+                {
+                    settledOutcome.succeeded = false;
+                    settledOutcome.error = failure(protocol::ProtocolFailure::Internal,
+                        "the command execution exceeded its deadline of " +
+                        std::to_string(settings_.deadlinePolicy.deadlineFor(std::string(bashNamespace) + ".run").count()) +
+                        " milliseconds", true, false);
+                }
+                // Cancellation is not synonymous with an ordinary outcome.
+                else if (process.cancelled)
+                {
+                    settledOutcome.succeeded = false;
+                    settledOutcome.error = failure(protocol::ProtocolFailure::Internal,
+                        "the command execution was terminated by cancellation",
+                        true, false);
+                }
+                else if (process.reaped && process.exitedNormally && process.exitStatus == 0)
+                {
+                    settledOutcome.succeeded = true;
+                    settledOutcome.resultType = "bash_run";
+
+                    protocol::Value result = protocol::Value::object();
+                    result.setMember("exitStatus", protocol::Value::integer(process.exitStatus));
+                    result.setMember("output", protocol::Value::text(process.output));
+                    result.setMember("bounded", protocol::Value::boolean(process.bounded));
+
+                    // A descendant that survived its command held the output open
+                    // and was terminated after a bounded grace, so the reported
+                    // output may be incomplete. That is stated, not concealed.
+                    if (process.incompleteOutput)
+                        result.setMember("incompleteOutput", protocol::Value::boolean(true));
+
+                    settledOutcome.result = std::move(result);
+                }
+                else if (process.reaped)
+                {
+                    settledOutcome.succeeded = false;
+
+                    const std::string cause = process.exitedNormally
+                        ? "the command exited with status " + std::to_string(process.exitStatus)
+                        : "the command was terminated by signal " + std::to_string(process.exitStatus);
+
+                    settledOutcome.error =
+                        failure(protocol::ProtocolFailure::Internal, cause, true, false);
+                }
+                else if (!process.failure.empty())
+                {
+                    settledOutcome.succeeded = false;
+                    settledOutcome.error = failure(protocol::ProtocolFailure::Internal,
+                                                  process.failure, process.started, false);
+                }
+                // A fatal runtime loss can prevent cleanup. The absence of an
+                // outcome remains explicit rather than being fabricated.
+                else
+                {
+                    settledOutcome.succeeded = false;
+                    settledOutcome.error =
+                        failure(protocol::ProtocolFailure::Internal,
+                                "the command execution ended without a settled outcome",
+                                process.started, false);
+                }
             }
 
             settle(settledOutcome);
@@ -1575,7 +1499,8 @@ void BashExecutionWorker::execute()
 
         case moriarty::engine::system::SHUTDOWN:
         {
-            // Shutdown does not relieve an execution of settling its responsibilities.
+            // Shutdown does not relieve an execution of settling its
+            // responsibilities.
             if (!settled_)
             {
                 protocol::InvocationOutcome settledOutcome;
@@ -1584,10 +1509,11 @@ void BashExecutionWorker::execute()
                 settledOutcome.error =
                     failure(protocol::ProtocolFailure::Internal,
                             "the bash execution was shut down before it settled",
-                            started_, false);
+                            process_.outcome().started, false);
 
-                if (childPid_ > 0)
-                    terminateChild();
+                // Cleanup still receives its opportunities: the child's process
+                // group is ended so no command outlives its execution.
+                process_.terminate();
 
                 settle(settledOutcome);
             }
@@ -1607,7 +1533,7 @@ void BashExecutionWorker::execute()
                 settledOutcome.error =
                     failure(protocol::ProtocolFailure::Internal,
                             "the bash execution entered error handling",
-                            started_, false);
+                            process_.outcome().started, false);
 
                 settle(settledOutcome);
             }

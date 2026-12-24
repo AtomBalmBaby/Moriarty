@@ -82,6 +82,11 @@ std::string ToolWorker::describeState(StateValue value) const
     }
 }
 
+const std::string& ToolWorker::invocationRecordId() const
+{
+    return invocationRecordId_;
+}
+
 void ToolWorker::requestCancellation()
 {
     // Cancellation is requested, not asserted: the request reaches the
@@ -511,16 +516,31 @@ void ToolWorker::publishStep()
 // BashSessionWorker
 // ---------------------------------------------------------------------------
 
+// The wall-clock time in epoch milliseconds, when one execution started.
+// Elapsed measurement uses the monotonic clock the execution owns; this is only
+// the durable wall-clock stamp an outstanding invocation carries across a
+// restart.
+std::int64_t epochMillisNow()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>
+        (std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
 BashSessionWorker::BashSessionWorker(std::string sessionId,
                                      std::shared_ptr<session::SessionStore> store,
                                      std::string workingDirectory,
-                                      std::chrono::milliseconds pollInterval,
-                                      ToolRepetitionGuard* repetitionGuard)
+                                     std::chrono::milliseconds pollInterval,
+                                     ToolRepetitionGuard* repetitionGuard,
+                                     const ::moriarty::engine::execution::ProcessSettings&
+                                         executionSettings)
     : sessionId_(std::move(sessionId)),
       store_(std::move(store)),
       workingDirectory_(std::move(workingDirectory)),
       pollInterval_(pollInterval),
-      repetitionGuard_(repetitionGuard)
+      repetitionGuard_(repetitionGuard),
+      // The one bounded, cancellable child execution every shell execution in
+      // the engine uses. This worker keeps its own lifecycle and settlement.
+      process_(executionSettings, workingDirectory_)
 {
     state = bash::WAIT;
 }
@@ -542,6 +562,8 @@ std::string BashSessionWorker::describeState(StateValue value) const
             return "wait: awaiting the next command delivered to this session";
         case bash::EXECUTE:
             return "execute: running the delivered command";
+        case bash::RUNNING:
+            return "running: progressing one bounded increment of the delivered command";
         case bash::PUBLISH_RESULT:
             return "publish-result: committing the command's result";
         case bash::ADMIT:
@@ -588,6 +610,60 @@ bool BashSessionWorker::shutdownRequested() const
 std::size_t BashSessionWorker::commandsExecuted() const
 {
     return commandsExecuted_.load(std::memory_order_relaxed);
+}
+
+bool BashSessionWorker::cancelExecution(const std::string& invocationRecordId,
+                                         std::string& report)
+{
+    report.clear();
+
+    if (shutdownRequested_.load())
+    {
+        report = "the bash session is closing; no execution can be terminated";
+        return false;
+    }
+
+    std::string running;
+    std::int64_t startedAtMillis = 0;
+    std::int64_t elapsedMillis = 0;
+
+    // The named invocation must be the one actually executing: an identity that
+    // is not running is refused rather than reported as terminated.
+    if (!runningExecution(running, startedAtMillis, elapsedMillis) || running != invocationRecordId)
+    {
+        report = "no command of this session is executing for that invocation";
+        return false;
+    }
+
+    // The request reaches the child's whole process group: the command's
+    // descendants hold its output open, so terminating the command alone would
+    // leave its output read waiting for output that never arrives. This requests
+    // termination; it does not assert it, and the execution reports what actually
+    // happened through its own committed result.
+    process_.requestCancellation();
+
+    report = "termination requested for the execution of " + running;
+    return true;
+}
+
+bool BashSessionWorker::runningExecution(std::string& invocationRecordId,
+                                         std::int64_t& startedAtMillis,
+                                         std::int64_t& elapsedMillis) const
+{
+    invocationRecordId.clear();
+    startedAtMillis = 0;
+    elapsedMillis = 0;
+
+    if (!process_.running())
+        return false;
+
+    std::lock_guard<std::mutex> lock(executionMutex_);
+
+    invocationRecordId = runningInvocationId_;
+    startedAtMillis = executionStartedAtMillis_.load();
+    elapsedMillis = process_.elapsedMillis();
+
+    return !invocationRecordId.empty();
 }
 
 std::chrono::milliseconds BashSessionWorker::executionWait() const
@@ -704,59 +780,85 @@ void BashSessionWorker::execute()
 
         case bash::EXECUTE:
         {
-            // The command runs in this worker's own execution thread. Its
-            // output and exit status are reported truthfully.
+            // The command runs through the one bounded, cancellable child
+            // execution every shell execution in the engine uses. A resolved
+            // project workspace is its working directory (Mission 11.7 defect
+            // correction): the child chdirs before its exec, so the engine's
+            // process-wide working directory is never changed and another
+            // project's directory is never inherited.
+            //
+            // This state returns promptly after submission. The work is
+            // progressed in bounded increments across ordinary scheduling
+            // opportunities: a blocking read to end-of-file is not an acceptable
+            // representation of an operation, and inheriting an interactive
+            // stdin is how a command could block its own output read forever
+            // while its result was never committed.
+            std::string failureMessage;
 
-            // A resolved project workspace is the command's working directory
-            // (Mission 11.7 defect correction): the child chdirs before its
-            // exec — async-signal-safe — so the engine's process-wide working
-            // directory is never changed and another project's directory is
-            // never inherited. An empty working directory runs the command in
-            // the engine's working directory as before.
-            if (!workingDirectory_.empty())
+            // The deadline this command's execution is given, taken from the one
+            // authoritative deadline policy for its operation address.
+            process_.setDeadline(currentWork_.deadline);
+            if (!process_.start(currentWork_.command, failureMessage))
             {
-                std::error_code directoryError;
-
-                if (!std::filesystem::is_directory(workingDirectory_, directoryError) || directoryError)
-                {
-                    currentStatus_ = "failed";
-                    currentContent_ = "the project workspace does not name an existing directory: "
-                                      + workingDirectory_;
-                    state = bash::PUBLISH_RESULT;
-                    break;
-                }
-
-                runInWorkingDirectory();
+                currentStatus_ = "failed";
+                currentContent_ = failureMessage;
                 state = bash::PUBLISH_RESULT;
                 break;
             }
-
-            std::FILE* pipe = ::popen(currentWork_.command.c_str(), "r");
 
             commandsExecuted_.fetch_add(1, std::memory_order_relaxed);
 
-            if (pipe == nullptr)
+            // The execution this instance currently runs, so an operator can
+            // cancel it and the deadline monitor can age it.
             {
-                currentStatus_ = "failed";
-                currentContent_ = "the command could not be started";
-                state = bash::PUBLISH_RESULT;
-                break;
+                std::lock_guard<std::mutex> lock(executionMutex_);
+                runningInvocationId_ = currentWork_.invocationRecordId;
+                executionStartedAtMillis_.store(epochMillisNow());
             }
 
-            std::string output;
-            char buffer[4096];
+            state = bash::RUNNING;
+        }
 
-            std::size_t received = 0;
+        break;
 
-            while ((received = std::fread(buffer, 1, sizeof(buffer), pipe)) > 0)
-                output.append(buffer, received);
+        case bash::RUNNING:
+        {
+            // One bounded, non-blocking pumping opportunity of the shared
+            // execution: it reads the output now available, reaps without
+            // blocking, applies a cancellation request and enforces the
+            // execution's own deadline.
+            process_.pump();
 
-            const int closed = ::pclose(pipe);
+            if (!process_.settled())
+                break;
 
-            currentStatus_ = closed == 0 ? "succeeded" : "failed";
-            currentContent_ = output;
+            // The observed facts of the execution, reported truthfully.
+            const ::moriarty::engine::execution::ProcessOutcome process =
+                process_.outcome();
 
-            state = bash::PUBLISH_RESULT;
+            currentExitStatus_ = process.exitStatus;
+            currentExitedNormally_ = process.exitedNormally;
+            currentCancelled_ = process.cancelled;
+            currentTimedOut_ = process.timedOut;
+            currentIncompleteOutput_ = process.incompleteOutput;
+            currentBounded_ = process.bounded;
+
+            currentStatus_ = process.reaped && process.exitedNormally &&
+                              process.exitStatus == 0 && !process.cancelled &&
+                              !process.timedOut
+                              ? "succeeded" : "failed";
+
+            // The command's actual output. Nothing is fabricated for an
+            // execution whose outcome is unknown.
+            currentContent_ = process.output;
+
+            {
+                std::lock_guard<std::mutex> lock(executionMutex_);
+                runningInvocationId_.clear();
+                executionStartedAtMillis_.store(0);
+            }
+
+            state = shutdownRequested_.load() ? bash::SHUTDOWN : bash::PUBLISH_RESULT;
         }
 
         break;
@@ -790,6 +892,21 @@ void BashSessionWorker::execute()
                         metadata.setMember("executionProject", protocol::Value::text(projectId));
                 }
 
+                // Cancellation and an expired deadline are distinct causes and
+                // are reported as such, never collapsed into one outcome.
+                if (currentCancelled_)
+                    metadata.setMember("termination",
+                                       protocol::Value::text("operator-cancellation"));
+                else if (currentTimedOut_)
+                    metadata.setMember("termination",
+                                       protocol::Value::text("execution-deadline"));
+
+                if (currentIncompleteOutput_)
+                    metadata.setMember("incompleteOutput", protocol::Value::boolean(true));
+
+                if (currentBounded_)
+                    metadata.setMember("outputBounded", protocol::Value::boolean(true));
+
                 auto submitted = store_->recordToolResult(sessionId_, currentWork_.invocationRecordId,
                                                            currentStatus_, currentContent_, metadata.serialize(), owner);
 
@@ -821,6 +938,11 @@ void BashSessionWorker::execute()
 
         case bash::SHUTDOWN:
         {
+            // Cleanup still receives its opportunities: a command still
+            // executing is ended so nothing outlives its session.
+            if (process_.running())
+                process_.terminate();
+
             state = system::FINISHED;
         }
 
@@ -847,70 +969,6 @@ void BashSessionWorker::execute()
 
         break;
     }
-}
-
-void BashSessionWorker::runInWorkingDirectory()
-{
-    int descriptors[2];
-
-    if (::pipe(descriptors) != 0)
-    {
-        currentStatus_ = "failed";
-        currentContent_ = "the command output pipe could not be created";
-        return;
-    }
-
-    const pid_t child = ::fork();
-
-    if (child < 0)
-    {
-        ::close(descriptors[0]);
-        ::close(descriptors[1]);
-        currentStatus_ = "failed";
-        currentContent_ = "the command could not be started";
-        return;
-    }
-
-    if (child == 0)
-    {
-        // The child performs only async-signal-safe work until its exec.
-        ::dup2(descriptors[1], STDOUT_FILENO);
-        ::dup2(descriptors[1], STDERR_FILENO);
-        ::close(descriptors[0]);
-        ::close(descriptors[1]);
-
-        // chdir is async-signal-safe. The command's working directory is the
-        // child's own; the engine's process-wide working directory is never
-        // changed. A directory the operating system refuses ends the child
-        // with its own status rather than an invented result.
-        if (::chdir(workingDirectory_.c_str()) != 0)
-            ::_exit(126);
-
-        ::execlp("/bin/sh", "sh", "-c", currentWork_.command.c_str());
-        ::_exit(127);
-    }
-
-    ::close(descriptors[1]);
-
-    std::string output;
-    char buffer[4096];
-    std::size_t received = 0;
-
-    while ((received = ::read(descriptors[0], buffer, sizeof(buffer))) > 0)
-        output.append(buffer, received);
-
-    ::close(descriptors[0]);
-
-    int status = 0;
-    ::waitpid(child, &status, 0);
-
-    commandsExecuted_.fetch_add(1, std::memory_order_relaxed);
-
-    const bool exitedNormally = WIFEXITED(status);
-    const int exitStatus = exitedNormally ? WEXITSTATUS(status) : -1;
-
-    currentStatus_ = exitedNormally && exitStatus == 0 ? "succeeded" : "failed";
-    currentContent_ = output;
 }
 
 }

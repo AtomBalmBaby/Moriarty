@@ -26,6 +26,7 @@
 #include "moriarty/engine/activity_notifier.h"
 #include "moriarty/engine/change_notification.h"
 #include "moriarty/engine/configuration_loader.h"
+#include "moriarty/engine/execution_deadlines.h"
 #include "moriarty/engine/database.h"
 #include "moriarty/engine/diagnostic.h"
 #include "moriarty/engine/inference_capabilities.h"
@@ -340,6 +341,25 @@ int runProductionEngine(const ProductionEnginePaths& paths)
     // association resolves (Mission 11.7, §5).
     bashSettings.workspaceResolver = &workspaceResolver;
 
+    // The one authoritative execution deadline policy. It is loaded once through
+    // the existing configuration infrastructure and shared: the execution
+    // subsystem takes each execution's deadline from it and the independent
+    // deadline monitor measures outstanding invocations against the same policy.
+    // No consumer derives a bound of its own. An unpublished configuration keeps
+    // the documented defaults; a malformed section is reported, never accommodated.
+    execution::DeadlinePolicy deadlinePolicy;
+    std::string deadlinePolicyMessage;
+
+    const auto engineConfiguration = configurationStore.tryAcquireEngine();
+
+    if (engineConfiguration != nullptr &&
+        !deadlinePolicy.loadFromConfiguration(*engineConfiguration, deadlinePolicy,
+                                              deadlinePolicyMessage))
+        std::cout << "the execution deadline policy could not be loaded: "
+                  << deadlinePolicyMessage
+                  << "\n; the documented defaults are used.\n";
+
+    bashSettings.deadlinePolicy = deadlinePolicy;
     auto bashCapability = std::make_unique<capabilities::NativeBashCapability>(
         machines, bashSettings);
 

@@ -1817,7 +1817,7 @@ void checkBashRun()
 
     NativeBashSettings settings;
     settings.transferChunkBytes = 64;
-    settings.operationTimeout = std::chrono::milliseconds(5000);
+    settings.deadlinePolicy.defaultDeadline = std::chrono::milliseconds(5000);
 
     NativeBashCapability capability(machines, settings);
 

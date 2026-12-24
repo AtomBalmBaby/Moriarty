@@ -221,13 +221,42 @@ function initAgent(app)
             const operations = {
                 send: "session.agent.pending.send",
                 withhold: "session.agent.pending.withhold",
-                delete: "session.agent.pending.delete"
+                delete: "session.agent.pending.delete",
+                kill: "session.agent.cancel_invocation"
             };
 
             if (operations[button.dataset.action] !== undefined)
                 command(operations[button.dataset.action], { invocationId });
         });
     }
+
+// A bounded human description of a duration, stated from the reported
+// milliseconds. Nothing is estimated: a negative or non-finite value reports
+// that it was never measured.
+function formatDuration(milliseconds)
+{
+    if (!Number.isFinite(milliseconds) || milliseconds < 0)
+        return "not measured";
+
+    const seconds = Math.floor(milliseconds / 1000);
+
+    if (seconds < 60)
+        return seconds + "s";
+
+    const minutes = Math.floor(seconds / 60);
+
+    if (minutes < 60)
+        return minutes + "m " + (seconds % 60) + "s";
+
+    const hours = Math.floor(minutes / 60);
+
+    if (hours < 24)
+        return hours + "h " + (minutes % 60) + "m";
+
+    const days = Math.floor(hours / 24);
+
+    return days + "d " + (hours % 24) + "h";
+}
 
     function refresh()
     {
@@ -404,19 +433,85 @@ function initAgent(app)
                 statusContainer.appendChild(supervisor);
             }
 
-            const pendingInvocations = status.pendingInvocationIds || [];
-            if (pendingInvocations.length > 0)
+            // Each outstanding invocation with the durable information the engine
+            // reports: how long it has been sitting outstanding and the deadline the
+            // one authoritative policy gives its operation. An origin that was never
+            // captured reports no age; nothing is estimated in its place.
+            const reported = Array.isArray(status.pendingInvocations)
+                ? status.pendingInvocations
+                : (status.pendingInvocationIds || []).map((id) => ({ id: id }));
+
+            if (reported.length > 0)
             {
                 const heading = document.createElement("div");
                 heading.className = "hint";
                 heading.textContent = "Tool invocations awaiting committed results:";
                 pendingContainer.appendChild(heading);
 
-                for (const invocationId of pendingInvocations)
+                for (const invocation of reported)
                 {
                     const item = document.createElement("div");
                     item.className = "list-item";
-                    item.textContent = invocationId;
+
+                    const title = document.createElement("div");
+                    title.className = "item-title";
+                    title.textContent = invocation.id;
+
+                    // The age is stated inline and, in full, on hover.
+                    const age = document.createElement("div");
+                    age.className = "hint";
+
+                    const hasAge = typeof invocation.ageMillis === "number"
+                        && Number.isFinite(invocation.ageMillis) && invocation.ageMillis >= 0;
+
+                    if (hasAge)
+                    {
+                        const outstanding = formatDuration(invocation.ageMillis);
+
+                        age.textContent = "outstanding " + outstanding;
+
+                        const facts = [invocation.id, "outstanding for " + outstanding];
+
+                        if (typeof invocation.operation === "string" && invocation.operation !== "")
+                            facts.push(invocation.operation);
+
+                        if (typeof invocation.outstandingAtMillis === "number"
+                            && Number.isFinite(invocation.outstandingAtMillis)
+                            && invocation.outstandingAtMillis > 0)
+                            facts.push("since " + new Date(invocation.outstandingAtMillis).toISOString());
+
+                        if (typeof invocation.deadlineMillis === "number"
+                            && Number.isFinite(invocation.deadlineMillis)
+                            && invocation.deadlineMillis > 0)
+                            facts.push("deadline " + formatDuration(invocation.deadlineMillis));
+
+                        title.title = facts.join(" · ");
+                    }
+                    else
+                    {
+                        // Its originating time was never captured, so no age is
+                        // invented in its place.
+                        age.textContent = "outstanding since: not captured";
+                        title.title = invocation.id + " · its originating time was never captured";
+                    }
+
+                    const row = document.createElement("div");
+                    row.className = "row";
+
+                    // The kill control terminates the execution behind this one
+                    // invocation through the responsible execution subsystem. The
+                    // engine's own report is what is shown; termination is never
+                    // asserted where the engine reported otherwise.
+                    const kill = document.createElement("button");
+                    kill.textContent = "kill";
+                    kill.dataset.action = "kill";
+                    kill.dataset.invocationId = invocation.id;
+                    kill.title = "Terminate the execution behind this invocation";
+                    row.appendChild(kill);
+
+                    item.appendChild(title);
+                    item.appendChild(age);
+                    item.appendChild(row);
                     pendingContainer.appendChild(item);
                 }
             }

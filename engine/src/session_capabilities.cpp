@@ -1192,6 +1192,10 @@ std::shared_ptr<agent::AgentLoop> NativeSessionCapability::ensureAgentLoop(const
     agentQueues_[sessionId] = queue;
 
     agent::AgentLoopSettings settings;
+
+    // The one authoritative deadline policy this session's loop takes from. No
+    // bound is derived here.
+    settings.deadlinePolicy = deadlinePolicy_;
     std::shared_ptr<agent::AgentLoop> loop = std::make_shared<agent::AgentLoop>(
         *workers_, settings, sessionId, store, capabilityRegistry_, queue.get(), nowTracker_,
         contextManager_, workspaceResolver_);
@@ -1220,6 +1224,58 @@ std::shared_ptr<agent::AgentLoop> NativeSessionCapability::ensureAgentLoop(const
         missionNotifier_);
 
     workers_->registerThread("mission-commander-" + sessionId, commander);
+
+    // The independent execution deadline monitor for this session: it measures
+    // the dispatched invocations against the same authoritative policy, requests
+    // cancellation through the responsible execution subsystem on expiry and
+    // reports an unresolved cancellation or settlement failure to this session's
+    // commander. It is admitted for independent execution alongside the loop and
+    // never executes anything itself.
+    auto monitor = std::make_shared<execution::ExecutionDeadlineMonitor>(
+        sessionId, store, deadlinePolicy_,
+          [this, sessionId](const std::string& invocationId, std::string& report) {
+              std::shared_ptr<agent::AgentLoop> loop = tryAgentLoop(sessionId);
+
+              if (loop == nullptr)
+              {
+                  report = "the session's agent loop is unavailable";
+                  return false;
+              }
+
+              return loop->cancelInvocation(invocationId, report);
+          },
+          [this, sessionId](const protocol::Value& occurrence) {
+              std::shared_ptr<commander::MissionCommander> commander =
+                  tryCommander(sessionId);
+
+              if (commander == nullptr)
+                  return;
+
+              commander->reportExecutionFailure(occurrence);
+          },
+          // Execution lifecycle recovery: an unrecoverable invocation reaches a
+          // truthful terminal settlement through the ordinary persistence boundary,
+          // so it stops gating inference scheduling. No supervisory gate is
+          // bypassed; once the invocation is settled, the existing delivery
+          // mechanism carries corrective instructions normally.
+          [this, sessionId](const std::string& invocationId,
+                            const std::string& disposition,
+                            const std::string& content, std::string& report) {
+              std::shared_ptr<agent::AgentLoop> loop = tryAgentLoop(sessionId);
+
+              if (loop == nullptr)
+              {
+                  report = "the session's agent loop is unavailable";
+                  return false;
+              }
+
+              return loop->settleOrphanedInvocation(invocationId, disposition,
+                                                   content, report);
+          });
+
+    workers_->registerThread("execution-deadline-monitor-" + sessionId, monitor);
+
+    deadlineMonitors_[sessionId] = monitor;
 
     commandersBySession_[sessionId] = commander;
 
@@ -1287,6 +1343,11 @@ std::shared_ptr<commander::MissionCommander> NativeSessionCapability::tryCommand
     return found == commandersBySession_.end() ? nullptr : found->second.lock();
 }
 
+void NativeSessionCapability::setExecutionDeadlinePolicy(const execution::DeadlinePolicy& policy)
+{
+    deadlinePolicy_ = policy;
+}
+
 
 const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() const
 {
@@ -1348,6 +1409,11 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
         declaration.operations.push_back(operation(
             "agent.cancel", "Request cancellation of affected running work.", "agent_cancel",
             { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false) }));
+        declaration.operations.push_back(operation(
+            "agent.cancel_invocation", "Terminate the execution behind one outstanding tool invocation through the responsible execution subsystem. It reports what actually happened: an identity this engine does not hold, or an invocation whose command is not executing, is refused rather than reported as terminated.",
+            "agent_cancel_invocation",
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
+              parameter("invocationId", "string", "The outstanding tool invocation to terminate.", true) }));
         declaration.operations.push_back(operation(
             "agent.submit", "Submit a user message.", "agent_submit",
             { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
@@ -1867,6 +1933,38 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
                 idMember->asString(invocationId);
             loop->deletePendingResult(invocationId);
         }
+
+        else if (suffix == "agent.cancel_invocation")
+        {
+            std::string invocationId;
+            const protocol::Value* idMember = request.arguments.member("invocationId");
+
+            if (idMember != nullptr)
+                idMember->asString(invocationId);
+
+            if (invocationId.empty())
+                return refuse(error, protocol::ProtocolFailure::InvalidArgument,
+                              "an invocation identity is required", false, false);
+
+            std::string report;
+            const bool acted = loop->cancelInvocation(invocationId, report);
+
+            // What actually happened is reported. A refusal names its reason;
+            // termination is never asserted where the subsystem did not confirm it.
+            protocol::InvocationOutcome outcome;
+            outcome.succeeded = acted;
+            outcome.result = protocol::Value::object();
+            outcome.result.setMember("sessionId", protocol::Value::text(sessionId));
+            outcome.result.setMember("invocationId", protocol::Value::text(invocationId));
+            outcome.result.setMember("acted", protocol::Value::boolean(acted));
+            outcome.result.setMember("report", protocol::Value::text(report));
+
+            if (!acted)
+                return refuse(error, protocol::ProtocolFailure::NotFound, report,
+                              false, true);
+
+            return outcome;
+        }
         else if (suffix == "agent.auto_continue")
         {
             const protocol::Value* enabledMember = request.arguments.member("enabled");
@@ -2073,6 +2171,26 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
         for (const std::string& invocationId : status.pendingInvocationIds)
             pendingInvocationIds.push(protocol::Value::text(invocationId));
         outcome.result.setMember("pendingInvocationIds", std::move(pendingInvocationIds));
+
+        // Each outstanding invocation with its durable outstanding information:
+        // its operation, its own originating time from its committed record, how
+        // long it has been outstanding and the deadline the one authoritative
+        // policy gives its operation. An origin that was never captured reports
+        // zero and a negative age; nothing is estimated in its place.
+        protocol::Value pendingInvocations = protocol::Value::array(std::vector<protocol::Value>());
+
+        for (const agent::PendingInvocation& pending : status.pendingInvocations)
+        {
+            protocol::Value entry = protocol::Value::object();
+            entry.setMember("id", protocol::Value::text(pending.id));
+            entry.setMember("operation", protocol::Value::text(pending.operation));
+            entry.setMember("outstandingAtMillis", protocol::Value::integer(pending.outstandingAtMillis));
+            entry.setMember("ageMillis", protocol::Value::integer(pending.ageMillis));
+            entry.setMember("deadlineMillis", protocol::Value::integer(pending.deadlineMillis));
+            pendingInvocations.push(std::move(entry));
+        }
+
+        outcome.result.setMember("pendingInvocations", std::move(pendingInvocations));
         outcome.result.setMember("interventionReason", protocol::Value::text(status.interventionReason));
 
         // Mission 13.3: the session's reasoning budget setting as the engine

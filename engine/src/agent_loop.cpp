@@ -416,9 +416,40 @@ AgentStatus AgentLoop::status() const
     status.lastDeliveredContextRevision = lastDeliveredContextRevision_;
     status.reasoningBudgetTokens = reasoningBudgetTokens_;
 
+    // The wall-clock time outstanding ages are measured against: a durable
+    // comparison against a committed record's own originating time. The
+    // execution's own elapsed measurement uses the monotonic clock it owns.
+    const std::int64_t nowMillis = execution::wallClockMillis();
+
     for (const std::string& invocationId : dispatchedInvocationIds_)
-        if (knownResultInvocations_.count(invocationId) == 0)
-            status.pendingInvocationIds.push_back(invocationId);
+    {
+        if (knownResultInvocations_.count(invocationId) != 0)
+            continue;
+
+        PendingInvocation pending;
+        pending.id = invocationId;
+
+        const auto operation = invocationOperations_.find(invocationId);
+
+        if (operation != invocationOperations_.end())
+            pending.operation = operation->second;
+
+        const auto origin = invocationOutstandingAtMillis_.find(invocationId);
+
+        // The origin, the age and the policy's deadline for this operation are
+        // reported only when the origin was actually captured. Absence stays
+        // absence: nothing is estimated in its place.
+        if (origin != invocationOutstandingAtMillis_.end() && origin->second > 0)
+        {
+            pending.outstandingAtMillis = origin->second;
+            pending.ageMillis = nowMillis - origin->second;
+            pending.deadlineMillis =
+                settings_.deadlinePolicy.deadlineFor(pending.operation).count();
+        }
+
+        status.pendingInvocations.push_back(std::move(pending));
+        status.pendingInvocationIds.push_back(invocationId);
+    }
 
     for (const std::string& invocationId : knownResultInvocations_)
         if (deliveredResults_.count(invocationId) == 0)
@@ -430,6 +461,136 @@ AgentStatus AgentLoop::status() const
             ++status.pendingResultCount;
 
     return status;
+}
+
+bool AgentLoop::cancelInvocation(const std::string& invocationId, std::string& report)
+{
+    report.clear();
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+
+        // The identity must be one this engine actually dispatched, and its
+        // result must not already be committed. An unknown identity is refused
+        // rather than silently accommodated, so nothing impossible is reported as
+        // terminated.
+        if (dispatchedInvocationIds_.count(invocationId) == 0 ||
+            knownResultInvocations_.count(invocationId) != 0)
+        {
+            report = "this engine holds no outstanding tool invocation with that identity";
+            return false;
+        }
+    }
+
+    std::shared_ptr<workers::BashSessionWorker> bashWorker;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+
+        const auto found = bashWorkers_.find(sessionId_);
+
+        if (found != bashWorkers_.end())
+            bashWorker = found->second.lock();
+    }
+
+    if (bashWorker != nullptr)
+    {
+        // Cancellation is directed to the responsible execution subsystem: the
+        // persistent Bash session that owns the running command. It requests
+        // termination and reports what actually happened; this loop does not
+        // assert that termination succeeded.
+        if (bashWorker->cancelExecution(invocationId, report))
+            return true;
+    }
+
+    // The invocation's work may belong to a one-shot tool worker instead. The
+    // same request is directed there, and that subsystem reports what actually
+    // happened.
+    std::vector<std::shared_ptr<workers::ToolWorker>> live;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+
+        for (const std::weak_ptr<workers::ToolWorker>& weak : spawnedWorkers_)
+            if (std::shared_ptr<workers::ToolWorker> worker = weak.lock())
+                live.push_back(std::move(worker));
+    }
+
+    for (const std::shared_ptr<workers::ToolWorker>& worker : live)
+        if (worker->invocationRecordId() == invocationId)
+        {
+            worker->requestCancellation();
+            report = "cancellation requested for the execution of " + invocationId;
+            return true;
+        }
+
+    if (report.empty())
+        report = "no running execution answers that invocation";
+
+    return false;
+}
+
+bool AgentLoop::settleOrphanedInvocation(const std::string& invocationId,
+                                         const std::string& disposition,
+                                         const std::string& content,
+                                         std::string& report)
+{
+    report.clear();
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+
+        // The identity must be one this engine dispatched and its result must
+        // not already be committed. An identity that is not unsettled is refused
+        // rather than settled a second time, so no invented result is committed
+        // against an invocation that already settled.
+        if (dispatchedInvocationIds_.count(invocationId) == 0 ||
+            knownResultInvocations_.count(invocationId) != 0)
+        {
+            report = "this engine holds no unsettled tool invocation with that identity";
+            return false;
+        }
+    }
+
+    if (store_ == nullptr)
+    {
+        report = "the session store is unavailable; the settlement cannot be committed";
+        return false;
+    }
+
+    // The terminal settlement is committed through the ordinary persistence
+    // boundary as the tool result this invocation answers. What it states is only
+    // what is actually known, and the disposition distinguishes a confirmed
+    // cancellation whose result never committed from an execution whose outcome
+    // is unknown. Nothing about an execution the engine never saw is asserted.
+    protocol::Value metadata = protocol::Value::object();
+    metadata.setMember("executionOrigin", protocol::Value::text("native-engine"));
+    metadata.setMember("terminalSettlement", protocol::Value::text(disposition));
+
+    const auto submitted = store_->recordToolResult(sessionId_, invocationId, "failed",
+                                                   content, metadata.serialize(),
+                                                   "orphan-settlement-" + invocationId);
+
+    if (!submitted.submitted())
+    {
+        report = "the terminal settlement could not be committed: "
+                 + submitted.failureMessage;
+        return false;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+
+        // The invocation's outstanding information is retired. The loop observes
+        // the committed result and arranges its delivery through the ordinary
+        // path; no delivery gate is bypassed here.
+        invocationOperations_.erase(invocationId);
+        invocationOutstandingAtMillis_.erase(invocationId);
+    }
+
+    report = "a truthful terminal settlement was committed for " + invocationId;
+
+    return true;
 }
 
 AgentLoop::HistoryObservation AgentLoop::observeHistory()
@@ -592,6 +753,14 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
 
             dispatchedInvocationIds_.insert(record.id);
 
+            // The invocation's own operation address and its own originating time
+            // from its committed record: durable information read from authoritative
+            // records, never estimated. An origin that was never captured stays
+            // zero, so no age is invented for it.
+            invocationOperations_[record.id] = operation;
+            invocationOutstandingAtMillis_[record.id] =
+                record.originAtMs > 0 ? static_cast<std::int64_t>(record.originAtMs) : 0;
+
             // An invocation is collected here and admitted after the whole
             // observation, so one already settled is never re-executed merely
             // because its result was committed in the same batch.
@@ -600,6 +769,11 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
         else if (record.kind == session::recordToolResult && !record.parentId.empty())
         {
             knownResultInvocations_.insert(record.parentId);
+
+            // Its result is committed: the outstanding information is retired, so
+            // nothing stale is reported about an invocation that has settled.
+            invocationOperations_.erase(record.parentId);
+            invocationOutstandingAtMillis_.erase(record.parentId);
 
             PendingDisposition disposition = PendingDisposition::Undecided;
             const auto found = pendingDispositions_.find(record.parentId);
@@ -699,6 +873,9 @@ void AgentLoop::dispatchNext()
         item.command = std::move(command);
         item.operation = candidate.operation;
         item.arguments = std::move(candidate.arguments);
+        // The deadline this command's execution is given, taken from the one
+        // authoritative deadline policy for its operation address.
+        item.deadline = settings_.deadlinePolicy.deadlineFor(candidate.operation);
         worker->submitWork(item);
 
         std::lock_guard<std::mutex> lock(mutex_);

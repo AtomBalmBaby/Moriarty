@@ -122,7 +122,12 @@ enum class Provenance
     Automatic,
 
     // The operator explicitly requested continuation.
-    Operator
+    Operator,
+
+    // A tool-dispatch repetition intervention was observed: the commander
+    // established a corrective supervisor instruction through the existing
+    // mission_instruction delivery mechanism (Mission 15).
+    RepetitionIntervention
 };
 
 // One commander diagnostic record. It records a supervisory decision; it is
@@ -272,11 +277,31 @@ public:
     void requestOperatorContinuation();
 
     // Observation of a tool-dispatch repetition intervention occurrence. The
-    // commander records the occurrence in its bounded diagnostic records and
-    // publishes it through the existing notification infrastructure. It
-    // establishes no supervisory decision in response: no continuation
+    // commander records the occurrence in its bounded diagnostic records,
+    // publishes it through the existing notification infrastructure, and
+    // establishes a corrective supervisor instruction through the existing
+    // mission_instruction delivery mechanism (Mission 15). The corrective
+    // instruction is delivered alongside the ordinary tool result in the next
+    // inference request, presented to the provider as an authoritative
+    // instruction rather than ordinary tool output. Duplicate intervention
+    // notifications are coalesced and the same outstanding corrective
+    // instruction is never injected repeatedly. Corrective intervention is
+    // independent of the Auto-continue setting: it never gates on it, and it
+    // establishes no continuation obligation, no suspension and no separate
+    // inference request — the existing obligation delivery path carries it.
     void observeRepetitionIntervention(const protocol::Value& occurrence);
-    // obligation, no suspension and no inference request arise from it.
+
+    // Observation of an unresolved execution: an execution deadline expired,
+    // cancellation was requested through the responsible execution subsystem and
+    // no tool result was committed within the bounded grace. The occurrence is
+    // recorded in the commander's bounded diagnostic records and published through
+    // the existing notification infrastructure, so a failure of the execution
+    // worker itself — including a worker whose own deadline handling never
+    // executed — is reported rather than waited for indefinitely. It establishes
+    // no supervisory decision of its own: establishment remains gated by the
+    // existing obligation conditions, so a corrective instruction cannot be
+    // fabricated while an invocation is still outstanding.
+    void reportExecutionFailure(const protocol::Value& occurrence);
 
     CommanderStatus status() const;
 
@@ -397,6 +422,14 @@ private:
     // The obligation currently outstanding: its inference request has not yet
     // settled. A duplicate obligation is never established while it stands.
     std::string outstandingObligationId_;
+
+    // Mission 15 corrective intervention state. The occurrence identities of
+    // intervention notifications already observed, so duplicate notifications
+    // are coalesced and never injected repeatedly. The corrective obligation
+    // identity currently outstanding, so the same outstanding corrective
+    // instruction is never established twice.
+    std::unordered_set<std::string> observedInterventionIds_;
+    std::string outstandingCorrectiveObligationId_;
 
     // The observed authoritative settlement of an inference request.
     bool terminalObserved_ = false;

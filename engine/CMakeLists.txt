@@ -128,6 +128,9 @@ add_library(moriarty_engine_core
     src/protocol_session.cpp
     src/web_socket.cpp
     src/web_session.cpp
+    src/process_execution.cpp
+    src/execution_deadlines.cpp
+    src/execution_monitor.cpp
     src/native_capabilities.cpp
     src/engine_settings.cpp
     src/project_registry.cpp
@@ -476,6 +479,39 @@ set(NATIVE_CAPABILITY_CHECKS
 
 foreach(check IN LISTS NATIVE_CAPABILITY_CHECKS)
     add_test(NAME ${check} COMMAND engine_native_capabilities_test ${check})
+endforeach()
+
+# Focused verification of the one bounded, cancellable child process execution.
+# Each check gets its own real exit code; no production data is involved.
+add_executable(engine_execution_process_test tests/execution_process_test.cpp)
+target_link_libraries(engine_execution_process_test PRIVATE moriarty_engine_core)
+
+set(EXECUTION_PROCESS_CHECKS
+    execution-stdin-blocking-removed
+    execution-normal
+    execution-deadline
+    execution-cancellation
+    execution-descendant-grace
+    execution-empty-command)
+
+foreach(check IN LISTS EXECUTION_PROCESS_CHECKS)
+    add_test(NAME ${check} COMMAND engine_execution_process_test ${check})
+endforeach()
+
+# Focused verification of the independent execution deadline monitor and the
+# terminal settlement of an unrecoverable invocation, over the real SessionStore
+# and database harness in an isolated scratch root.
+add_executable(engine_execution_monitor_test tests/execution_monitor_test.cpp)
+target_link_libraries(engine_execution_monitor_test PRIVATE moriarty_engine_core)
+
+set(EXECUTION_MONITOR_CHECKS
+    monitor-expiry-cancel-unknown
+    monitor-cancel-unsettled
+    monitor-restart-recovery
+    monitor-uncaptured-origin)
+
+foreach(check IN LISTS EXECUTION_MONITOR_CHECKS)
+    add_test(NAME ${check} COMMAND engine_execution_monitor_test ${check})
 endforeach()
 
 # Focused native source-editing verification (Mission 11.9). Each check gets its
