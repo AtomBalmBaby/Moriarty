@@ -581,41 +581,44 @@ function initConversation(app)
         return name !== "" ? name + "  " + preview : preview;
     }
 
-    // The concise description of one committed tool result: the invocation it
-    // answers — identified from the committed records, never left with a
-    // generic name when the invocation is identifiable — its reported status,
-    // and a short preview of the output with its size when the preview is
-    // clipped. The whole output is never rendered into the widget.
-    function resultDescription(record, text, invocationLabels)
+    // The parts of one committed tool result transaction, derived only from the
+    // records as committed. The associated operation is the invocation the result
+    // answers, identified from the committed records, never left with a generic
+    // name when the invocation is identifiable. The outcome indicator is the glyph
+    // of the status the engine actually committed: a successful result is ✓, a
+    // failed result is ✗ and a refused result is ⊘. The repetition refusal is
+    // stated truthfully beside its indicator so a warning and a repetition refusal
+    // stay readily identifiable and are never conflated with an ordinary failure.
+    // The preview is a short bounded description of the output with its size when
+    // the preview is clipped; the whole output is never rendered into the widget.
+    // An absent status states nothing; no indicator is invented from absence.
+    function resultParts(record, text, invocationLabels)
     {
         const payload = parseRecordPayload(record);
         const status = payload !== null && typeof payload.status === "string" ? payload.status : "";
+        const intervention = payload !== null && typeof payload.intervention === "string" ? payload.intervention : "";
 
         const label = typeof record.parentId === "string" && record.parentId !== ""
             ? (invocationLabels.get(record.parentId) ?? "")
             : "";
 
-        const facts = [];
+        const indicator = status === "succeeded" ? "✓"
+            : status === "failed" ? "✗"
+            : status === "refused" ? "⊘"
+            : "";
 
-        facts.push((label !== "" ? "result of " + label : "result")
-            + (status !== "" ? " [" + status + "]" : ""));
-
+        const previewParts = [];
         if (text !== "")
         {
             const preview = summarize(text);
-
-            facts.push(preview);
-
-            // The size the preview hides is stated when the preview is clipped.
+            previewParts.push(preview);
             if (preview.endsWith(" …"))
-                facts.push(text.length + " characters");
+                previewParts.push(text.length + " characters");
         }
         else if (payload !== null && payload.data !== undefined && payload.data !== null)
-        {
-            facts.push(summarize(JSON.stringify(payload.data)));
-        }
+            previewParts.push(summarize(JSON.stringify(payload.data)));
 
-        return facts.join(" · ");
+        return { operation: label !== "" ? label : "result", indicator, intervention, preview: previewParts.join(" · ") };
     }
 
     // The concise description of one outcome event or error record: its
@@ -749,7 +752,21 @@ function initConversation(app)
         }
 
         if (record.kind === "tool_result")
-            return resultDescription(record, text, invocationLabels);
+        {
+            // The tool-result transaction (Mission 18) is one horizontal line:
+            // the "Result" prefix, its sequence number, the associated operation,
+            // its outcome indicator and the concise preview render inline together.
+            // The timestamp and any other metadata stay out of WAS and are
+            // presented in FlexTool only; the head stays empty.
+            const sequence = record.seq !== undefined && record.seq !== null ? " #" + record.seq : "";
+            const parts = resultParts(record, text, invocationLabels);
+            const facts = [parts.operation];
+            if (parts.indicator !== "") facts.push(parts.indicator);
+            if (parts.intervention === "tool-repetition-refused") facts.push("repetition refused");
+            if (parts.preview !== "") facts.push(parts.preview);
+
+            return "Result" + sequence + "  " + facts.join("  ");
+        }
 
         if (record.kind === "event" || record.kind === "error")
             return eventDescription(record, text);
@@ -914,7 +931,7 @@ function initConversation(app)
         return app.widgets.flextool !== undefined ? app.widgets.flextool.selectedRecordKey() : "";
     }
 
-    function reconcileRecord(record, text)
+    function reconcileRecord(record, text, invocationLabels)
     {
         const key = recordKey(record);
         let message = rendered.get(key);
@@ -980,11 +997,12 @@ function initConversation(app)
         }
 
         // The selected entry is visually distinguishable from the others. The
-        // compact single-line transactions (reasoning, Mission 14; tool
-        // invocation, Mission 17) carry the compact class on their whole
-        // message, so the stylesheet reduces their vertical padding and keeps
-        // each transaction on one line.
-        const compactTransaction = record.kind === "thinking" || record.kind === "tool_invocation";
+        // The selected entry is visually distinguishable from the others. The
+        // compact single-line transactions (reasoning Mission 14, tool invocation
+        // Mission 17, tool result Mission 18) carry the compact class on their
+        // whole message, so the stylesheet reduces their vertical padding and
+        // keeps each transaction on one line.
+        const compactTransaction = record.kind === "thinking" || record.kind === "tool_invocation" || record.kind === "tool_result";
         const wantedClass = "message kind-" + record.kind +
             (compactTransaction ? " compact" : "") +
             (key === pinnedRecordKey() ? " selected" : "");
@@ -994,14 +1012,14 @@ function initConversation(app)
         const head = message.querySelector(".message-head");
         const label = KIND_LABELS[record.kind] !== undefined ? KIND_LABELS[record.kind] : record.kind;
 
-        if (record.kind === "thinking" || record.kind === "tool_invocation")
+        if (record.kind === "thinking" || record.kind === "tool_invocation" || record.kind === "tool_result")
         {
-            // The compact transaction (reasoning or tool invocation): its
-            // type, sequence number and preview render inline beside each other
-            // on the single horizontal line, carried in the body. The
-            // timestamp and any other metadata stay out of WAS and are
-            // presented in FlexTool only; the head stays empty so the
-            // transaction occupies one line, not two.
+            // The compact transaction (reasoning, tool invocation or tool result):
+            // its type, sequence number, indicator and preview render inline beside
+            // each other on the single horizontal line, carried in the body. The
+            // timestamp and any other metadata stay out of WAS and are presented
+            // in FlexTool only; the head stays empty so the transaction occupies
+            // one line, not two.
             const headText = "";
 
             if (head.textContent !== headText)
@@ -1025,18 +1043,51 @@ function initConversation(app)
 
         // The model's verbal reasoning and responses are presented bold;
         // the class is presentation only and never alters the committed record.
-        // Reasoning is the compact transaction of Mission 14 and the tool
-        // invocation is the compact transaction of Mission 17: each whole
-        // message is one horizontal line carrying its type, sequence number and
-        // preview together, with the timestamp and other metadata presented in
-        // FlexTool only. The head of a compact transaction stays empty.
+        // Reasoning is the compact transaction of Mission 14, the tool invocation
+        // is the compact transaction of Mission 17 and the tool result is the
+        // compact transaction of Mission 18: each whole message is one horizontal
+        // line carrying its type, sequence number, indicator and preview together,
+        // with the timestamp and other metadata presented in FlexTool only. The
+        // head of a compact transaction stays empty.
         const wantedBodyClass = (record.kind === "thinking" ? "message-body verbal compact"
-            : record.kind === "tool_invocation" ? "message-body compact"
+            : record.kind === "tool_invocation" || record.kind === "tool_result" ? "message-body compact"
             : verbalBody(record) ? "message-body verbal" : "message-body");
         if (content.className !== wantedBodyClass)
             content.className = wantedBodyClass;
 
-        if (content.textContent !== text)
+        // A compact tool-result transaction renders its outcome indicator as a
+        // coloured span so a successful, failed and refused result stay visually
+        // distinct; the repetition refusal is stated truthfully beside it. The
+        // indicator colour is presentation only and never alters the committed
+        // record. Every other kind presents its text plainly.
+        if (record.kind === "tool_result")
+        {
+            const parts = resultParts(record, text, invocationLabels);
+            const indicatorClass = parts.indicator === "✓" ? "result-indicator-success"
+                : parts.indicator === "✗" ? "result-indicator-failed"
+                : parts.indicator === "⊘" ? "result-indicator-refused" : "";
+
+            content.textContent = "";
+
+            const sequence = record.seq !== undefined && record.seq !== null ? " #" + record.seq : "";
+            content.appendChild(document.createTextNode("Result" + sequence + "  " + parts.operation + "  "));
+
+            if (indicatorClass !== "")
+            {
+                const indicator = document.createElement("span");
+                indicator.className = indicatorClass;
+                indicator.textContent = parts.indicator;
+                content.appendChild(indicator);
+                content.appendChild(document.createTextNode("  "));
+            }
+
+            if (parts.intervention === "tool-repetition-refused")
+                content.appendChild(document.createTextNode("repetition refused  "));
+
+            if (parts.preview !== "")
+                content.appendChild(document.createTextNode(parts.preview));
+        }
+        else if (content.textContent !== text)
             content.textContent = text;
 
         const feedback = message.querySelector(".copy-feedback");
@@ -1185,7 +1236,7 @@ function initConversation(app)
             if (!systemEventsEnabled() && isHiddenSystemRecord(record))
                 continue;
 
-            presented.push(reconcileRecord(record, text));
+            presented.push(reconcileRecord(record, text, invocationLabels));
             wantedKeys.add(recordKey(record));
         }
 

@@ -1060,6 +1060,58 @@ th
 }
 
 /*
+ * The compact single-line tool-result transaction (Mission 18). The whole entry
+ * is one horizontal line: the "Result" prefix, its sequence number, the
+ * associated operation, its outcome indicator and a concise preview render
+ * inline together, and the metadata head stays empty so the transaction occupies
+ * one line, not two. The vertical padding is reduced to suit the single-line
+ * transaction, matching the reasoning and tool-invocation compact padding. The
+ * existing tool-result colour (the green --tool-result) and the coloured left
+ * border stay exactly as they were; clicking the entry displays its complete
+ * original content and metadata in FlexTool, and the hover copy control copies
+ * the complete original content.
+ */
+.message.kind-tool_result.compact
+{
+    padding: 3px 10px;
+}
+
+.message.kind-tool_result.compact .message-head
+{
+    display: none;
+}
+
+.message.kind-tool_result.compact .message-body
+{
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--tool-result);
+}
+
+/*
+ * The outcome indicator of a compact tool-result transaction, derived only from
+ * the status the engine committed. A successful result is ✓, a failed result is
+ * ✗ and a refused result is ⊘; a repetition refusal is stated truthfully beside
+ * its indicator so a warning and a repetition refusal stay readily identifiable.
+ * The indicator colour is presentation only and never alters the committed record.
+ */
+.message.kind-tool_result.compact .message-body .result-indicator-success
+{
+    color: var(--tool-result);
+}
+
+.message.kind-tool_result.compact .message-body .result-indicator-failed
+{
+    color: var(--error);
+}
+
+.message.kind-tool_result.compact .message-body .result-indicator-refused
+{
+    color: var(--tool-call);
+}
+
+/*
  * The reusable widget loading overlay (Mission 12). It is confined to the
  * widget that owns it: it renders inside the widget's own panel body, so the
  * rest of the dashboard stays responsive and the widget's dragging and

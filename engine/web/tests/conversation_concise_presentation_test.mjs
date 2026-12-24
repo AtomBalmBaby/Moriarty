@@ -241,18 +241,34 @@ test("selecting a tool call retains its complete invocation details in FlexTool"
         "the committed invocation record is preserved exactly");
 });
 
-test("a tool result is identified by the invocation it answers, with status, a bounded preview and its size", () =>
+test("a tool result is a compact transaction: the Result prefix, sequence, operation, outcome indicator and a bounded preview", () =>
 {
     const harness = createHarness([invocation, result]);
 
     harness.app.widgets.conversation.refresh();
 
-    const body = messageFor(harness.dom, "rec-1:result").querySelector(".message-body");
+    const message = messageFor(harness.dom, "rec-1:result");
+    const body = message.querySelector(".message-body");
 
-    // The result is identified by its invocation, never labelled with a generic
-    // name when the invocation is identifiable from the committed records.
-    assert.ok(body.textContent.startsWith("result of bash.run [succeeded] · "),
-        "the result names the invocation it answers and its reported status");
+    // The whole entry carries the compact class and its metadata head stays empty,
+    // so the transaction occupies one line, not two.
+    assert.ok(message.classList.contains("compact"),
+        "the whole entry carries the compact transaction class");
+    assert.equal(message.querySelector(".message-head").textContent, "",
+        "the metadata head stays empty");
+    assert.ok(body.classList.contains("compact"),
+        "the transaction body is marked compact");
+
+    // The Result prefix, sequence number, associated operation and outcome
+    // indicator render inline on one horizontal line.
+    assert.ok(body.textContent.startsWith("Result #2  bash.run ✓ "),
+        "the Result prefix, sequence, operation and outcome indicator render inline");
+
+    // The successful outcome indicator is the coloured span derived from the
+    // status the engine committed.
+    const indicator = body.querySelector(".result-indicator-success");
+    assert.ok(indicator !== null, "the successful indicator is a coloured span");
+    assert.equal(indicator.textContent.trim(), "✓", "the successful indicator is ✓");
 
     // The whole output is never rendered into the widget; only a short preview.
     assert.ok(!body.textContent.includes(toolOutput),
@@ -267,14 +283,14 @@ test("a tool result is identified by the invocation it answers, with status, a b
 
     // A result whose invocation is not identifiable stays concisely identifiable
     // rather than mislabelled.
-        const orphan = { ...result, id: "rec-9", seq: 9, parentId: "", payload: "{}" };
+    const orphan = { ...result, id: "rec-9", seq: 9, parentId: "", payload: "{}" };
     const orphanHarness = createHarness([orphan]);
 
     orphanHarness.app.widgets.conversation.refresh();
 
     const orphanBody = messageFor(orphanHarness.dom, "rec-9").querySelector(".message-body");
 
-    assert.ok(orphanBody.textContent.startsWith("result · "),
+    assert.ok(orphanBody.textContent.startsWith("Result #9  result "),
         "an unidentifiable result presents its preview concisely");
 
     // The committed records are unchanged.
