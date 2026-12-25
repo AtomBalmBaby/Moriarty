@@ -1107,6 +1107,108 @@ void MissionCommander::notify(const std::string& kind, const protocol::Value& de
     notifier_(content);
 }
 
+// Mission 21: observation of a provider-rejected tool invocation. The
+// provider connection preserved the rejection evidence in WAS and notified
+// this occurrence here. The commander records the occurrence in its bounded
+// diagnostic records, publishes it through the existing notification
+// infrastructure, and establishes a corrective supervisor instruction through
+// the existing mission_instruction delivery mechanism: the instruction
+// identifies the rejected tool and directs the model to retry using a valid
+// declared capability. Duplicate notifications of the same rejection event
+// are coalesced and never generate a second corrective instruction. Nothing
+// is automatically executed or translated: the rejected call is evidence and
+// a recovery direction. The recovery is independent of the Auto-continue
+// setting and establishes no continuation obligation, no suspension and no
+// separate inference request — the existing obligation delivery path carries
+// the instruction alongside the settled outcome.
+void MissionCommander::observeRejectedToolCall(const protocol::Value& occurrence)
+{
+    std::string eventId;
+    std::string callId;
+    std::string functionName;
+    std::string reason;
+    std::string arguments;
+    std::int64_t occurredAtMs = 0;
+
+    if (const protocol::Value* member = occurrence.member("eventId"))
+        member->asString(eventId);
+
+    if (const protocol::Value* member = occurrence.member("callId"))
+        member->asString(callId);
+
+    if (const protocol::Value* member = occurrence.member("functionName"))
+        member->asString(functionName);
+
+    if (const protocol::Value* member = occurrence.member("reason"))
+        member->asString(reason);
+
+    if (const protocol::Value* member = occurrence.member("arguments"))
+        member->asString(arguments);
+
+    if (const protocol::Value* member = occurrence.member("occurredAtMs"))
+        member->asInteger(occurredAtMs);
+
+    // The rejection event identity comes from the provider connection's own
+    // derivation (the provider's call identity when supplied, otherwise the
+    // function name with its reported index). Without it, the function name
+    // stands as the occurrence identity and absence is reported rather than
+    // invented.
+    std::string identity = eventId.empty()
+        ? (functionName.empty() ? "rejected|" + std::to_string(occurredAtMs) : functionName)
+        : eventId;
+
+    std::uint64_t atMs = occurredAtMs > 0
+        ? static_cast<std::uint64_t>(occurredAtMs)
+        : static_cast<std::uint64_t>(
+              std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::system_clock::now().time_since_epoch()).count());
+
+    CommanderRecord record;
+
+    record.atMs = atMs;
+    record.provenance = "provider-connection";
+    record.reason = reason;
+    record.obligationId = callId;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+
+        if (observedRejectionIds_.count(identity) != 0)
+        {
+            // The rejection event was already observed: the duplicate
+            // notification is recorded and published, but it never generates
+            // a second corrective instruction.
+            record.decision = "rejected-tool-call-coalesced";
+        }
+        else
+        {
+            observedRejectionIds_.insert(identity);
+            record.decision = "rejected-tool-call-observed";
+
+            // The corrective supervisor instruction is queued for commitment
+            // through the existing session boundary on the commander's next
+            // opportunity. The obligation identity carries this instance's
+            // own tag, so an identity is never reused across commander
+            // recreations.
+            PendingCorrective corrective;
+            corrective.id = std::string(obligationPrefix) + sessionId_ + "-"
+                        + instanceTag_ + "-" + std::to_string(++obligationSeqCounter_);
+            corrective.kind = PendingCorrective::Kind::RejectedToolCall;
+            corrective.reason = reason;
+            corrective.eventId = identity;
+            corrective.callId = callId;
+            corrective.functionName = functionName;
+            corrective.arguments = arguments;
+            pendingCorrectives_.push_back(corrective);
+        }
+
+        addRecord(record);
+    }
+
+    // The occurrence is published through the existing notification
+    // infrastructure.
+    notify("rejected-tool-call", occurrence);
+}
 void MissionCommander::observeRepetitionIntervention(const protocol::Value& occurrence)
 {
     std::string reason;
@@ -1225,6 +1327,17 @@ void MissionCommander::settleCorrectiveInstructions()
 {
     std::lock_guard<std::mutex> lock(mutex_);
 
+    // The provenance naming this corrective's own intervention (Mission 21):
+    // a provider-rejected tool invocation and a tool repetition loop are
+    // distinct occurrences, so a corrective is never reported under another's
+    // name.
+    const auto provenanceFor = [](PendingCorrective::Kind kind)
+    {
+        return kind == PendingCorrective::Kind::RejectedToolCall
+            ? "rejected-tool-call"
+            : "repetition-intervention";
+    };
+
     // An in-flight commitment is checked for its completion first.
     if (correctiveSubmitted_)
     {
@@ -1249,7 +1362,7 @@ void MissionCommander::settleCorrectiveInstructions()
             CommanderRecord recordEntry;
             recordEntry.atMs = currentMillis();
             recordEntry.decision = "corrective instruction refused";
-            recordEntry.provenance = "repetition-intervention";
+            recordEntry.provenance = provenanceFor(correctiveKind_);
             recordEntry.reason = refusalReason_;
             recordEntry.obligationId = correctiveId_;
             addRecord(recordEntry);
@@ -1266,7 +1379,7 @@ void MissionCommander::settleCorrectiveInstructions()
         CommanderRecord recordEntry;
         recordEntry.atMs = currentMillis();
         recordEntry.decision = "corrective instruction established";
-        recordEntry.provenance = "repetition-intervention";
+                recordEntry.provenance = provenanceFor(correctiveKind_);
         recordEntry.reason = correctiveReason_;
         recordEntry.obligationId = outstandingCorrectiveObligationId_;
         addRecord(recordEntry);
@@ -1274,7 +1387,7 @@ void MissionCommander::settleCorrectiveInstructions()
         notify("corrective-instruction-established", [&] {
             protocol::Value detail = protocol::Value::object();
             detail.setMember("obligationId", protocol::Value::text(outstandingCorrectiveObligationId_));
-            detail.setMember("provenance", protocol::Value::text("repetition-intervention"));
+            detail.setMember("provenance", protocol::Value::text(provenanceFor(correctiveKind_)));
             return detail;
         }());
 
@@ -1299,7 +1412,7 @@ void MissionCommander::settleCorrectiveInstructions()
             CommanderRecord recordEntry;
             recordEntry.atMs = currentMillis();
             recordEntry.decision = "corrective instruction refused";
-            recordEntry.provenance = "repetition-intervention";
+            recordEntry.provenance = provenanceFor(corrective.kind);
             recordEntry.reason = refusalReason_;
             recordEntry.obligationId = corrective.id;
             addRecord(recordEntry);
@@ -1314,6 +1427,11 @@ void MissionCommander::settleCorrectiveInstructions()
 
     correctiveId_ = corrective.id;
     correctiveReason_ = corrective.reason;
+    correctiveKind_ = corrective.kind;
+    correctiveEventId_ = corrective.eventId;
+    correctiveCallId_ = corrective.callId;
+    correctiveFunctionName_ = corrective.functionName;
+    correctiveArguments_ = corrective.arguments;
 
     correctiveOwner_ = "commander-corrective-" + sessionId_ + "-"
                     + std::to_string(++correctiveSubmitCount_);
@@ -1322,15 +1440,31 @@ void MissionCommander::settleCorrectiveInstructions()
     // "supervisor": it is distinguishable from genuine operator messages and
     // never fabricates user authorship. AgentLoop observes it as ordinary
     // eligible information and arranges its delivery through the one outgoing
-    // inference queue alongside the settled tool result.
+    // inference queue alongside the settled tool result. The rejected-tool-call
+    // corrective carries the rejected tool's own reported facts in its payload,
+    // so the instruction identifies the rejected tool to the model.
+    const bool rejectedTool = correctiveKind_ == PendingCorrective::Kind::RejectedToolCall;
+
     protocol::Value payload = protocol::Value::object();
-    payload.setMember("provenance", protocol::Value::text("repetition-intervention"));
+    payload.setMember("provenance", protocol::Value::text(
+        rejectedTool ? "rejected-tool-call" : "repetition-intervention"));
     payload.setMember("cause", protocol::Value::text(correctiveReason_));
     payload.setMember("obligationId", protocol::Value::text(correctiveId_));
 
+    if (rejectedTool)
+    {
+        payload.setMember("eventId", protocol::Value::text(correctiveEventId_));
+        payload.setMember("callId", protocol::Value::text(correctiveCallId_));
+        payload.setMember("functionName", protocol::Value::text(correctiveFunctionName_));
+
+        if (!correctiveArguments_.empty())
+            payload.setMember("arguments", protocol::Value::text(correctiveArguments_));
+    }
+
     correctiveSubmission_ = store_->appendRecord(sessionId_, correctiveId_,
         session::recordMissionInstruction, supervisorRole, "", "",
-        repetitionCorrectiveInstruction, payload.serialize(), correctiveOwner_);
+        rejectedTool ? rejectedToolCorrectiveInstruction : repetitionCorrectiveInstruction,
+        payload.serialize(), correctiveOwner_);
 
     correctiveSubmitted_ = correctiveSubmission_.submitted();
 
@@ -1342,7 +1476,7 @@ void MissionCommander::settleCorrectiveInstructions()
         CommanderRecord recordEntry;
         recordEntry.atMs = currentMillis();
         recordEntry.decision = "corrective instruction refused";
-        recordEntry.provenance = "repetition-intervention";
+                recordEntry.provenance = provenanceFor(correctiveKind_);
         recordEntry.reason = refusalReason_;
         recordEntry.obligationId = correctiveId_;
         addRecord(recordEntry);

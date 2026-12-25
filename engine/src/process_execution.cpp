@@ -9,6 +9,7 @@
 //
 
 #include "moriarty/engine/process_execution.h"
+#include "moriarty/engine/text_sanitize.h"
 
 #include <fcntl.h>
 #include <signal.h>
@@ -230,7 +231,23 @@ void ProcessExecution::readOutput()
             const std::size_t take = static_cast<std::size_t>(received) < remaining
                                      ? static_cast<std::size_t>(received) : remaining;
 
-            output_.append(buffer, take);
+            // Mission 21: byte-based truncation must not split a UTF-8
+            // character. The bound is applied to the chunk being accumulated,
+            // so the accumulated output reaches the bound at a complete
+            // character boundary and a truncated result never carries a
+            // partial multibyte sequence. The chunk itself is otherwise taken
+            // exactly as read: valid text is never altered here.
+            std::size_t accepted = take;
+
+            if (output_.size() + take > settings_.maximumOutputBytes)
+            {
+                const std::string chunk(buffer, take);
+                const std::size_t boundary =
+                    text::truncateAtCharacterBoundary(chunk, remaining);
+                accepted = boundary;
+            }
+
+            output_.append(buffer, accepted);
 
             if (output_.size() >= settings_.maximumOutputBytes)
                 bounded_ = true;

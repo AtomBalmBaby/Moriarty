@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "moriarty/engine/configuration_loader.h"
+#include "moriarty/engine/mission_commander.h"
 #include "moriarty/engine/inference_provider.h"
 #include "moriarty/engine/model_tool_adapter.h"
 #include "moriarty/engine/outgoing_inference.h"
@@ -140,7 +141,8 @@ public:
                        configuration::ConfigurationStore* configurationStore,
                        protocol::CapabilityRegistry* capabilityRegistry,
                        std::shared_ptr<session::SessionStore> sessionStore,
-                       session::NowTracker* nowTracker);
+                       session::NowTracker* nowTracker,
+                       commander::MissionCommanderRegistry* commanders = nullptr);
 
     ~ProviderConnection() override;
 
@@ -181,6 +183,18 @@ private:
     // incomplete information with their available arguments, identity and
     // the failure that settled the request.
     void preserveStreamedCallsIncomplete(const std::string& failureReason);
+    // Mission 21: a provider-reported rejected tool invocation is notified to
+    // the session's Mission Commander once its rejection evidence is committed
+    // in WAS. The occurrence carries the rejection event identity so the
+    // commander coalesces duplicate notifications and never injects the same
+    // corrective instruction twice. Absence stays absence: with no registry or
+    // no commander nothing is published, and the committed evidence stands.
+    void notifyRejectedToolCall(const inference::RejectedToolCall& rejection);
+    // The rejection occurrences of the most recently settled request, notified
+    // after its WAS commitment succeeded, together with the request identity
+    // they belong to.
+    std::vector<inference::RejectedToolCall> notifiedRejections_;
+    std::string notifiedRequestId_;
 
     ProviderConnectionSettings settings_;
     std::string sessionId_;
@@ -190,6 +204,7 @@ private:
     protocol::CapabilityRegistry* capabilityRegistry_;
     std::shared_ptr<session::SessionStore> sessionStore_;
     session::NowTracker* nowTracker_;
+    commander::MissionCommanderRegistry* commanders_;
 
     // The request currently being served.
     queue::OutgoingInferenceRequest activeRequest_;

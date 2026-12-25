@@ -1311,7 +1311,7 @@ std::shared_ptr<agent::AgentLoop> NativeSessionCapability::ensureAgentLoop(const
     {
         auto providerConnection = std::make_shared<connection::ProviderConnection>(
             connectionBounds, sessionId, queue.get(), *providers_, configurationStore_,
-            capabilityRegistry_, store, nowTracker_);
+            capabilityRegistry_, store, nowTracker_, commanders_);
 
         workers_->registerThread("provider-connection-" + sessionId, providerConnection);
         providerConnections_[sessionId] = providerConnection;

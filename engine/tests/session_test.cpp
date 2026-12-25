@@ -475,6 +475,168 @@ void checkInferenceCommitOnce()
     cleanup(root);
 }
 
+// Mission 21: provider-reported rejected tool invocations are preserved as
+// committed WAS evidence. Each rejection is one durable record carrying the
+// provider's own reported facts exactly, with a stable rejection identity, so
+// a repeated commitment of the same outcome reports the rejection as
+// already-committed rather than duplicating it. Nothing here executes or
+// translates the call: the record is evidence and the recovery direction it
+// implies. Absence stays absence and is never invented.
+void checkRejectedToolCallEvidence()
+{
+    std::cout << "session-rejected-tool-call-evidence\n";
+
+    const std::string root = scratchRoot("rejected-evidence");
+    cleanup(root);
+
+    SessionFixture fixture;
+
+    require(makeFixture(root, nullptr, fixture), "the session fixture was established");
+
+    SessionStore& store = *fixture.store;
+
+    auto created = store.createSession("session-rejected", "default", "Rejected", "", "{}",
+                                        "test-r1");
+
+    require(runStoreOperation(store, created), "the session was created");
+
+    InferenceCompletion completion;
+
+    completion.requestId = "req-rejected-1";
+    completion.prompt = "Attempt the undeclared tool";
+    completion.provider = "fixture";
+    completion.model = "fixture-model";
+    completion.succeeded = true;
+    completion.text = "I attempted an undeclared tool.";
+    completion.finishReason = "stop";
+
+    RejectedCallCommit reported;
+
+    reported.index = 0;
+    reported.callId = "call-rej";
+    reported.functionName = "undeclared_tool";
+    reported.reason = "the function is not declared";
+    reported.arguments = "{\"path\":\"notes.txt\"}";
+    reported.eventId = "call-rej";
+    reported.reportedAtMs = 1700000000000;
+
+    completion.rejectedCalls.push_back(reported);
+
+    RejectedCallCommit unreported;
+
+    unreported.index = 1;
+    unreported.functionName = "another_undeclared";
+    unreported.eventId = "another_undeclared|1";
+
+    completion.rejectedCalls.push_back(unreported);
+
+    auto committed = store.commitInferenceCompletion("session-rejected", completion, "test-r2");
+
+    require(runStoreOperation(store, committed), "the outcome with its rejections was committed");
+    require(committed.outcome != nullptr && committed.outcome->duplicateCount == 0,
+            "nothing was already committed");
+
+    auto history = store.fetchHistory("session-rejected", 0, "", 0, "test-r3");
+
+    require(runStoreOperation(store, history), "the history was retrieved");
+    require(history.outcome != nullptr, "the history was answered");
+
+    std::size_t committedRecords = history.outcome != nullptr ? history.outcome->records.size() : 0;
+
+    if (history.outcome != nullptr)
+    {
+        std::size_t rejectionRecords = 0;
+
+        for (const SessionRecord& record : history.outcome->records)
+            if (record.kind == recordRejectedToolInvocation)
+                ++rejectionRecords;
+
+        require(rejectionRecords == 2, "each reported rejection is one durable record");
+
+        for (const SessionRecord& record : history.outcome->records)
+        {
+            if (record.kind != recordRejectedToolInvocation)
+                continue;
+
+            json::Document payload;
+            std::string parseMessage;
+
+            require(json::Document::parse(record.payload, payload, parseMessage),
+                    "the rejection record carries a parseable payload");
+
+            const json::Node& root = payload.root();
+
+            std::string functionName;
+            std::string callId;
+            std::string reason;
+            std::string arguments;
+            std::string eventId;
+            std::int64_t index = -1;
+            std::int64_t reportedAtMs = -1;
+
+            if (const json::Node* node = root.member("functionName"); node != nullptr)
+                node->asString(functionName, parseMessage);
+
+            if (const json::Node* node = root.member("callId"); node != nullptr)
+                node->asString(callId, parseMessage);
+
+            if (const json::Node* node = root.member("reason"); node != nullptr)
+                node->asString(reason, parseMessage);
+
+            if (const json::Node* node = root.member("arguments"); node != nullptr)
+                node->asString(arguments, parseMessage);
+
+            if (const json::Node* node = root.member("eventId"); node != nullptr)
+                node->asString(eventId, parseMessage);
+
+            if (const json::Node* node = root.member("index"); node != nullptr)
+                node->asInteger(index, parseMessage);
+
+            if (const json::Node* node = root.member("reportedAtMs"); node != nullptr)
+                node->asInteger(reportedAtMs, parseMessage);
+
+            if (eventId == "call-rej")
+            {
+                require(functionName == "undeclared_tool",
+                        "the rejected tool is named exactly as the provider reported it");
+                require(reason == "the function is not declared",
+                        "the provider's own reported reason is preserved exactly");
+                require(callId == "call-rej", "the provider-assigned call identity is preserved");
+                require(arguments == "{\"path\":\"notes.txt\"}",
+                        "the available argument text is preserved exactly");
+                require(index == 0 && reportedAtMs == 1700000000000,
+                        "the reported index and report time are preserved");
+            }
+            else if (eventId == "another_undeclared|1")
+            {
+                require(functionName == "another_undeclared",
+                        "the second rejection names its tool exactly as reported");
+                require(reason.empty() && callId.empty() && arguments.empty(),
+                        "unreported facts stay absent and are never invented");
+                require(index == 1, "the reported index of the second rejection is preserved");
+                require(reportedAtMs == 0, "an unreported report time stays absent, never estimated");
+            }
+        }
+    }
+
+    // A repeated commitment of the same resolved outcome reports the rejections
+    // as already-committed rather than duplicating them.
+    auto repeated = store.commitInferenceCompletion("session-rejected", completion, "test-r4");
+
+    require(runStoreOperation(store, repeated), "the repeated commitment was answered");
+    require(repeated.outcome != nullptr && repeated.outcome->committedCount == 0,
+            "a completed component is not committed multiple times");
+
+    auto afterRepeated = store.fetchHistory("session-rejected", 0, "", 0, "test-r5");
+
+    require(runStoreOperation(store, afterRepeated), "the history was retrieved again");
+    require(afterRepeated.outcome != nullptr && afterRepeated.outcome->records.size() == committedRecords,
+            "no rejection record was duplicated by the repeated commitment");
+
+    fixture.scope->shutdown();
+    cleanup(root);
+}
+
 void checkTruthfulOutcomes()
 {
     std::cout << "session-truthful-outcomes\n";
@@ -3548,6 +3710,7 @@ int main(int argc, char** argv)
     if (check == "session-create-and-list") checkCreateAndList();
     else if (check == "session-record-commit-once") checkRecordCommitOnce();
     else if (check == "session-inference-commit-once") checkInferenceCommitOnce();
+    else if (check == "session-rejected-tool-call-evidence") checkRejectedToolCallEvidence();
     else if (check == "session-truthful-outcomes") checkTruthfulOutcomes();
     else if (check == "session-unresolved-tool-relationships") checkUnresolvedToolRelationships();
     else if (check == "session-history-after-filtering") checkHistoryAfterFiltering();

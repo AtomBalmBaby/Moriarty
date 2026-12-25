@@ -5,10 +5,16 @@
 // byte stream is segmented by the incremental SSE boundary (sse_parser), and
 // each data payload is interpreted here into canonical events. The request body
 // is composed with the codec-independent protocol value tree, so no provider
-// format leaks above this driver and no second serialization exists.
+// format leaks above this driver and no second serialization exists. The
+// provider-reported rejection metadata (`strata_rejected_tool_calls` and the
+// equivalent reports of other servers) is interpreted here at this adapter
+// boundary into canonical rejected-call form, and the outgoing serialization
+// is sanitized so every request carries valid UTF-8 without altering any
+// committed evidence (Mission 21).
 //
 
 #include "moriarty/engine/openai_compatible_provider.h"
+#include "moriarty/engine/text_sanitize.h"
 
 #include <curl/curl.h>
 
@@ -83,6 +89,76 @@ std::string stringMember(const protocol::Value& object, const std::string& name)
     member->asString(text);
 
     return text;
+}
+
+// The provider-facing serialization boundary (Mission 21): the serialized
+// request body is sanitized so every outgoing request carries valid UTF-8.
+// Committed evidence stays byte-exact; only this serialization is repaired,
+// so a session whose committed history carries invalid sequences becomes
+// usable again without its history being modified or deleted. The count of
+// repaired sequences is a truthful reported fact; zero when nothing was
+// invalid.
+std::string sanitizedBody(const std::string& serialized, std::size_t& repairedSequences)
+{
+// The repair is linear and reports its own count: the sanitizer's fact about
+// the sequences it actually replaced. Scanning the result instead would also
+// count replacement characters the request already carried validly.
+    return text::sanitizeUtf8(serialized, repairedSequences);
+}
+
+// Interpret the provider's reported rejected-tool-invocation metadata into
+// canonical form (Mission 21). The Strata contract reports it as the
+// `strata_rejected_tool_calls` response member; the interpretation is
+// provider-independent above this boundary: the driver names the provider's
+// own report here and produces canonical facts only. Nothing is executed or
+// translated; the rejection is evidence carrying the provider's own reported
+// reason. Each element of the reported array yields one canonical rejection:
+// its call identity, function name, reported reason, available argument text
+// and index are carried exactly as reported, absence stays absence. The event
+// identity is the provider's call identity when supplied, otherwise the
+// function name with its reported index, so duplicate notifications of the
+// same rejection coalesce on one stable identity.
+void interpretRejectedCalls(const protocol::Value& root, std::vector<RejectedToolCall>& output)
+{
+    const protocol::Value* reported = root.member("strata_rejected_tool_calls");
+
+    if (reported == nullptr || !reported->isArray())
+        return;
+
+    std::int64_t position = 0;
+
+    for (const protocol::Value& element : reported->elements())
+    {
+        if (!element.isObject())
+            continue;
+
+        RejectedToolCall rejection;
+
+        rejection.index = position;
+        rejection.callId = stringMember(element, "id");
+        rejection.functionName = stringMember(element, "name");
+        rejection.reason = stringMember(element, "reason");
+
+        const protocol::Value* arguments = element.member("arguments");
+
+        if (arguments != nullptr && arguments->isString())
+            arguments->asString(rejection.arguments);
+        else if (arguments != nullptr && !arguments->isNull())
+            rejection.arguments = arguments->serialize();
+
+        std::int64_t reportedAt = 0;
+
+        if (integerMember(element, "rejected_at_ms", reportedAt))
+            rejection.reportedAtMs = reportedAt;
+
+        rejection.eventId = rejection.callId.empty()
+            ? rejection.functionName + "|" + std::to_string(rejection.index)
+            : rejection.callId;
+
+        output.push_back(std::move(rejection));
+
+        ++position;
+    }
 }
 
 // The synchronous discovery fetch used by discoverModels. The caller isolates
@@ -283,7 +359,14 @@ OpenAiSession::OpenAiSession(const ProviderSessionConfig& config,
     http::HttpRequest request;
 
     request.url = composedUrl(config_, "/chat/completions");
-    request.body = body.serialize();
+    // The provider-facing serialization boundary (Mission 21): committed text
+    // may carry byte sequences that are not valid UTF-8 — the observed failure
+    // was a session made unusable by the provider rejecting its request with
+    // an invalid UTF-8 decoding error. The outgoing serialization is sanitized
+    // so every request carries valid UTF-8; the committed evidence itself is
+    // never altered, so a previously affected session recovers without its
+    // history being modified or deleted.
+    request.body = sanitizedBody(body.serialize(), sanitizedSequences_);
     request.headers.push_back({"Content-Type", "application/json"});
 
     if (!config_.apiKey.empty())
@@ -453,6 +536,16 @@ std::size_t OpenAiSession::malformedChunkCount() const
     return malformedChunkCount_;
 }
 
+std::vector<RejectedToolCall> OpenAiSession::rejectedToolCalls() const
+{
+    return rejectedToolCalls_;
+}
+
+std::size_t OpenAiSession::sanitizedSequenceCount() const
+{
+    return sanitizedSequences_;
+}
+
 void OpenAiSession::interpretPayload(const std::string& payload, std::vector<InferenceEvent>& events)
 {
     if (payload == "[DONE]")
@@ -529,6 +622,33 @@ void OpenAiSession::interpretPayload(const std::string& payload, std::vector<Inf
 
             progress_ = event.progress;
             events.push_back(event);
+        }
+    }
+
+    // The provider-reported rejected tool invocations (Mission 21). The
+    // Strata contract reports them through the `strata_rejected_tool_calls`
+    // response member; the driver interprets that report here at the provider
+    // adapter boundary into canonical form. The rejection is reported evidence
+    // and a recovery direction: nothing here executes or translates the call,
+    // and each reported rejection is published as its own event.
+    {
+        std::vector<RejectedToolCall> reported;
+
+        interpretRejectedCalls(root, reported);
+
+        if (!reported.empty())
+        {
+            for (RejectedToolCall& rejection : reported)
+            {
+                rejectedToolCalls_.push_back(rejection);
+
+                InferenceEvent event;
+
+                event.kind = InferenceEventKind::ToolCallRejected;
+                event.rejectedCall = rejection;
+
+                events.push_back(event);
+            }
         }
     }
 

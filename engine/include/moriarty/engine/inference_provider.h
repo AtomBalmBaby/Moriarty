@@ -204,11 +204,51 @@ enum class InferenceEventKind
     // incomplete; `complete` states which.
     ToolCallSettled,
 
+    // A tool invocation the provider itself rejected and reported through its
+    // response metadata (Mission 21). Provider-independent canonical form; the
+    // rejection is evidence and a recovery direction, never an execution.
+    ToolCallRejected,
+
     // Provider-reported usage counters.
     Usage,
 
     // The provider's finish reason.
     FinishReason
+};
+
+// A provider-rejected tool invocation (Mission 21): the provider itself
+// refused a model-generated tool call and reported that refusal through its
+// response metadata. This is provider-independent canonical form: the driver
+// interprets the provider's own report inside its boundary and names no
+// provider format above it. Nothing here executes or translates the call;
+// the rejection is reported evidence and the recovery direction it implies.
+struct RejectedToolCall
+{
+    // The provider-assigned call identity, when the provider supplied one.
+    std::string callId;
+
+    // The model-facing function name exactly as the provider reported it.
+    std::string functionName;
+
+    // The provider's own reported reason for the rejection, when supplied.
+    // Absence stays absence and is never invented.
+    std::string reason;
+
+    // The call's available argument text, exactly as the provider streamed it.
+    std::string arguments;
+
+    // The provider-reported index of the call within the streamed sequence.
+    std::int64_t index = 0;
+
+    // The stable identity of this rejection event: the provider's own call
+    // identity when it supplied one, otherwise the function name together
+    // with the provider-reported index. Duplicate notifications of the same
+    // rejection event carry the same identity and are coalesced.
+    std::string eventId;
+
+    // When the provider reported the rejection, in epoch milliseconds.
+    // Zero when the provider never reported a time; nothing is estimated.
+    std::int64_t reportedAtMs = 0;
 };
 
 struct InferenceEvent
@@ -222,6 +262,9 @@ struct InferenceEvent
     ProviderUsage usage;
 
     CanonicalToolCall toolCall;
+
+    // The provider-rejected tool invocation when this event reports one.
+    RejectedToolCall rejectedCall;
 };
 
 // The coherent completed result of one inference request. Live increments are
@@ -251,6 +294,11 @@ struct InferenceResult
     // Chunk payloads the provider sent that could not be interpreted. Counted
     // and reported, never silently discarded and never coerced into content.
     std::size_t malformedChunkCount = 0;
+
+    // Every tool invocation the provider rejected and reported through its
+    // response metadata, each with its own reported facts. Preserved as
+    // evidence and preserved in WAS; never dispatchable from anywhere.
+    std::vector<RejectedToolCall> rejectedCalls;
 
     protocol::ProtocolError error;
 };
@@ -364,6 +412,11 @@ public:
     // Every tool call the provider streamed, assembled exactly as reported.
     // Empty for a provider that reported none.
     virtual std::vector<RawToolCall> rawToolCalls() const { return {}; }
+
+    // Every tool invocation the provider rejected and reported through its
+    // response metadata, interpreted into canonical form inside the driver.
+    // Empty for a provider that reported none.
+    virtual std::vector<RejectedToolCall> rejectedToolCalls() const { return {}; }
 
     // Chunk payloads the provider sent that could not be interpreted.
     virtual std::size_t malformedChunkCount() const { return 0; }

@@ -89,8 +89,24 @@ public:
     // reported. Translation into canonical form belongs to the adapter above.
     std::vector<RawToolCall> rawToolCalls() const;
 
+    // Every tool invocation the provider rejected and reported through its
+    // response metadata (the Strata `strata_rejected_tool_calls` contract and
+    // the equivalent reports of other servers), interpreted here at the
+    // provider adapter boundary into canonical form. These are reported
+    // rejections, never executions; the consumer preserves them as evidence
+    // and arranges the recovery direction.
+    std::vector<RejectedToolCall> rejectedToolCalls() const override;
+
+    // The number of invalid UTF-8 sequences repaired at this provider-facing
+    // serialization boundary. A truthful repair fact: the committed evidence
+    // stays byte-exact and only the outgoing request serialization was
+    // repaired, so a previously affected session recovers without its
+    // committed history being modified. Zero when nothing was repaired;
+    // nothing is estimated.
+    std::size_t sanitizedSequenceCount() const;
+
     // Chunk payloads the provider sent that could not be interpreted.
-    std::size_t malformedChunkCount() const;
+    std::size_t malformedChunkCount() const override;
 
 private:
     struct ToolCallAssembly
@@ -122,6 +138,8 @@ private:
     std::string finishReason_;
 
     std::size_t malformedChunkCount_ = 0;
+    std::vector<RejectedToolCall> rejectedToolCalls_;
+    std::size_t sanitizedSequences_ = 0;
     SessionStatus status_ = SessionStatus::Submitted;
     std::string errorDescription_;
     bool finalized_ = false;

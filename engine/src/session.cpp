@@ -1130,6 +1130,36 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
                     return;
             }
 
+            // Every provider-reported rejected tool invocation is preserved as
+            // committed WAS evidence (Mission 21): the provider's own reported
+            // facts exactly, one stable record per rejection identity, so a
+            // repeated commitment of the same outcome reports the rejection as
+            // already-committed rather than duplicating it. Nothing here
+            // executes or translates the call; the record is evidence and the
+            // recovery direction it implies.
+            {
+                const auto rejectedPayload = [](const RejectedCallCommit& rejection)
+                {
+                    std::string payload = std::string("{\"index\":" + std::to_string(rejection.index) +
+                        ",\"callId\":\"" + escapeJsonString(rejection.callId) + "\"" +
+                        ",\"functionName\":\"" + escapeJsonString(rejection.functionName) + "\"" +
+                        ",\"eventId\":\"" + escapeJsonString(rejection.eventId) + "\"" +
+                        ",\"reason\":\"" + escapeJsonString(rejection.reason) + "\"" +
+                        ",\"arguments\":\"" + escapeJsonString(rejection.arguments) + "\"" +
+                        ",\"reportedAtMs\":" + std::to_string(rejection.reportedAtMs) + "}");
+
+                    return payload;
+                };
+
+                for (const RejectedCallCommit& rejection : completion.rejectedCalls)
+                {
+                    if (!commitOne(":rejected:" + std::to_string(rejection.index),
+                                   recordRejectedToolInvocation, "assistant",
+                                   rejection.functionName, rejectedPayload(rejection), 0, 0))
+                        return;
+                }
+            }
+
             // The outcome event is information created when the request resolves,
             // so its originating timestamp is captured here.
             if (!commitOne(":event", recordEvent, "", "", eventPayload,

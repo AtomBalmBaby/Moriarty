@@ -109,6 +109,22 @@ constexpr const char* repetitionCorrectiveInstruction =
     "obtained and proceed with a different approach to completing your "
     "assignment.";
 
+// The corrective instruction the Mission Commander states to the model when a
+// provider-rejected tool invocation is observed (Mission 21): the provider
+// refused the model's tool call, the model must identify it from the occurrence
+// and retry using a valid declared capability. The occurrence names the rejected
+// tool and its reported reason in the committed instruction payload; this text
+// states the direction. It is committed as a supervisor-authored mission
+// instruction through the existing instruction delivery mechanism.
+constexpr const char* rejectedToolCorrectiveInstruction =
+    "The provider rejected one of your tool invocations as malformed or "
+    "undeclared. The rejected tool is named in the rejection evidence committed "
+    "with this instruction, together with the provider's reported reason. It was "
+    "not executed and will not be retried automatically. Retry the intended "
+    "operation using a valid declared capability from the current tool list, "
+    "with well-formed arguments, or complete the assignment by a different "
+    "valid approach.";
+
 struct MissionCommanderSettings
 {
     // The commander's own observation cadence. It owns its waiting.
@@ -302,6 +318,22 @@ public:
     // inference request — the existing obligation delivery path carries it.
     void observeRepetitionIntervention(const protocol::Value& occurrence);
 
+    // Observation of a provider-rejected tool invocation (Mission 21). The
+    // provider itself rejected a model-generated tool call and reported that
+    // rejection through its response metadata; the provider connection
+    // preserved the rejection evidence in WAS and notified this occurrence.
+    // The commander records the occurrence in its bounded diagnostic records,
+    // publishes it through the existing notification infrastructure, and
+    // establishes a corrective supervisor instruction through the existing
+    // mission_instruction delivery mechanism: the instruction identifies the
+    // rejected tool and directs the model to retry using a valid declared
+    // capability. Duplicate notifications of the same rejection event are
+    // coalesced and the same outstanding corrective instruction is never
+    // injected repeatedly. Nothing is automatically executed or translated:
+    // the rejected call is evidence and a recovery direction. The recovery is
+    // independent of the Auto-continue setting and establishes no continuation
+    // obligation, no suspension and no separate inference request.
+    void observeRejectedToolCall(const protocol::Value& occurrence);
     // Observation of an unresolved execution: an execution deadline expired,
     // cancellation was requested through the responsible execution subsystem and
     // no tool result was committed within the bounded grace. The occurrence is
@@ -398,8 +430,12 @@ private:
     mutable std::mutex mutex_;
     std::atomic<bool> operatorRequestPending_{ false };
 
-    // The persisted setting.
-    bool autoContinueEnabled_ = false;
+    // The persisted setting. Mission 21: Auto-continue is enabled by default
+    // for new sessions — the documented default until an operator preference
+    // is persisted. A persisted operator setting ("true" or "false") is
+    // respected over the default; pause, stop and mission disposition
+    // semantics are untouched.
+    bool autoContinueEnabled_ = true;
     bool autoContinueSetByOperator_ = false;
     bool autoContinuePersisted_ = false;
 
@@ -447,13 +483,36 @@ private:
     std::unordered_set<std::string> observedInterventionIds_;
     std::string outstandingCorrectiveObligationId_;
 
+    // Mission 21 rejected-tool-call intervention state: the rejection event
+    // identities already observed, so duplicate notifications are coalesced
+    // and the same rejection never generates multiple corrective instructions.
+    std::unordered_set<std::string> observedRejectionIds_;
+
     // The queued corrective instructions awaiting commitment, oldest first:
     // one occurrence identity and its reason each. A single intervention
-    // never generates multiple corrective instructions.
+    // never generates multiple corrective instructions. A corrective carries
+    // its kind, so the commitment states the right corrective text; the
+    // rejected-tool-call kind additionally carries the rejected tool's own
+    // reported facts in its committed payload.
     struct PendingCorrective
     {
+        enum class Kind
+        {
+            // Mission 15: the repetition-loop corrective instruction.
+            Repetition,
+            // Mission 21: the provider-rejected tool invocation corrective.
+            RejectedToolCall
+        };
+
+        Kind kind = Kind::Repetition;
         std::string id;
         std::string reason;
+        // Mission 21 facts, carried into the committed payload for the
+        // rejected-tool-call kind. Empty for the repetition kind.
+        std::string eventId;
+        std::string callId;
+        std::string functionName;
+        std::string arguments;
     };
     std::vector<PendingCorrective> pendingCorrectives_;
 
@@ -466,6 +525,14 @@ private:
     std::string correctiveId_;
     std::string correctiveReason_;
     std::int64_t correctiveSeq_ = 0;
+    // Mission 21: the in-flight corrective's kind and, for a rejected-tool-call
+    // corrective, the rejected tool's own reported facts carried in its
+    // committed payload.
+    PendingCorrective::Kind correctiveKind_ = PendingCorrective::Kind::Repetition;
+    std::string correctiveEventId_;
+    std::string correctiveCallId_;
+    std::string correctiveFunctionName_;
+    std::string correctiveArguments_;
 
     // The observed authoritative settlement of an inference request.
     bool terminalObserved_ = false;

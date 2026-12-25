@@ -697,6 +697,12 @@ void InferenceRequestExecution::stream()
         }
 
         accumulated_.malformedChunkCount = session_->malformedChunkCount();
+
+        // The provider-reported rejected tool invocations are preserved as
+        // reported evidence of this request (Mission 21). Nothing here executes
+        // or translates them; they are reported as rejections and carry the
+        // recovery direction the provider's own report implies.
+        accumulated_.rejectedCalls = session_->rejectedToolCalls();
         accumulated_.succeeded = true;
 
         state = execution::SETTLE;
@@ -811,6 +817,23 @@ void InferenceRequestExecution::emitEvent(const inference::InferenceEvent& event
             chunk.setMember("kind", protocol::Value::text("finish"));
             chunk.setMember("reason", protocol::Value::text(event.text));
             break;
+
+        // A provider-rejected tool invocation (Mission 21): reported evidence
+        // and its recovery direction, never an execution.
+        case inference::InferenceEventKind::ToolCallRejected:
+            chunk.setMember("kind", protocol::Value::text("tool-rejected"));
+            chunk.setMember("callIndex", protocol::Value::integer(event.rejectedCall.index));
+            chunk.setMember("callId", protocol::Value::text(event.rejectedCall.callId));
+            chunk.setMember("functionName", protocol::Value::text(event.rejectedCall.functionName));
+            chunk.setMember("eventId", protocol::Value::text(event.rejectedCall.eventId));
+
+            if (!event.rejectedCall.reason.empty())
+                chunk.setMember("reason", protocol::Value::text(event.rejectedCall.reason));
+
+            if (!event.rejectedCall.arguments.empty())
+                chunk.setMember("arguments", protocol::Value::text(event.rejectedCall.arguments));
+
+            break;
     }
 
     emitter_->emit(streamId_, "inference", protocol::StreamPhase::Chunk, chunk);
@@ -880,6 +903,34 @@ protocol::Value InferenceRequestExecution::buildResultValue() const
     result.setMember("completeToolCallCount", protocol::Value::integer(static_cast<std::int64_t>(completeCount)));
     result.setMember("malformedChunkCount",
                      protocol::Value::integer(static_cast<std::int64_t>(accumulated_.malformedChunkCount)));
+
+    // Every tool invocation the provider rejected and reported through its
+    // response metadata (Mission 21): reported evidence carrying the provider's
+    // own reported facts and the recovery direction it implies. Never an
+    // execution and never dispatchable from anywhere.
+    protocol::Value rejectedCalls = protocol::Value::array(std::vector<protocol::Value>());
+
+    for (const inference::RejectedToolCall& rejection : accumulated_.rejectedCalls)
+    {
+        protocol::Value entry = protocol::Value::object();
+
+        entry.setMember("index", protocol::Value::integer(rejection.index));
+        entry.setMember("callId", protocol::Value::text(rejection.callId));
+        entry.setMember("functionName", protocol::Value::text(rejection.functionName));
+        entry.setMember("eventId", protocol::Value::text(rejection.eventId));
+
+        if (!rejection.reason.empty())
+            entry.setMember("reason", protocol::Value::text(rejection.reason));
+
+        if (!rejection.arguments.empty())
+            entry.setMember("arguments", protocol::Value::text(rejection.arguments));
+
+        rejectedCalls.push(std::move(entry));
+    }
+
+    result.setMember("rejectedToolCalls", std::move(rejectedCalls));
+    result.setMember("rejectedToolCallCount",
+                     protocol::Value::integer(static_cast<std::int64_t>(accumulated_.rejectedCalls.size())));
 
     // Information estimated locally is distinguished from information the
     // provider actually reported: elapsed time is local, and a throughput

@@ -112,6 +112,7 @@ add_library(moriarty_engine_core
     src/state_machine_list.cpp
     src/diagnostic.cpp
     src/json.cpp
+    src/text_sanitize.cpp
     src/configuration.cpp
     src/provider_configuration.cpp
     third_party/simpleson/json.cpp
@@ -454,6 +455,25 @@ foreach(check IN LISTS PROTOCOL_CHECKS)
     add_test(NAME ${check} COMMAND engine_protocol_test ${check})
 endforeach()
 
+# Focused UTF-8 validation, repair and character-boundary verification
+# (Mission 21). The observed failure was a provider rejecting a request with an
+# invalid UTF-8 decoding error, and the first repair attempt corrupted outgoing
+# requests by refusing valid ASCII. Each check gets its own real exit code; no
+# database, provider configuration, credential or production file is involved.
+add_executable(engine_text_sanitize_test tests/text_sanitize_test.cpp)
+target_link_libraries(engine_text_sanitize_test PRIVATE moriarty_engine_core)
+
+set(TEXT_SANITIZE_CHECKS
+    text-sanitize-valid-utf8-accepted
+    text-sanitize-invalid-sequences-repaired
+    text-truncate-character-boundary
+    text-sanitize-large-body-linearity
+)
+
+foreach(check IN LISTS TEXT_SANITIZE_CHECKS)
+    add_test(NAME ${check} COMMAND engine_text_sanitize_test ${check})
+endforeach()
+
 # Focused native capability verification. Each check gets its own real exit code. Filesystem
 # operations run against real temporary files created inside an isolated storage root by the
 # test itself; nothing outside it is touched and no production data is involved. The session
@@ -475,7 +495,8 @@ set(NATIVE_CAPABILITY_CHECKS
     native-filesystem-registration-and-discovery
     native-filesystem-diagnostic-visibility
     native-filesystem-session-integration
-    native-bash-run)
+    native-bash-run
+    native-filesystem-character-boundary-truncation)
 
 foreach(check IN LISTS NATIVE_CAPABILITY_CHECKS)
     add_test(NAME ${check} COMMAND engine_native_capabilities_test ${check})
@@ -578,7 +599,10 @@ set(INFERENCE_CHECKS
     inference-session-integration
     inference-common-tool-parameters
     inference-purpose-metadata
-    inference-invocation-purpose-setting)
+    inference-invocation-purpose-setting
+    inference-rejected-tool-calls-interpretation
+    inference-invalid-utf8-request-repaired
+    inference-valid-utf8-request-preserved)
 
 foreach(check IN LISTS INFERENCE_CHECKS)
     add_test(NAME ${check} COMMAND engine_inference_test ${check})
@@ -594,6 +618,7 @@ set(SESSION_CHECKS
     session-create-and-list
     session-record-commit-once
     session-inference-commit-once
+    session-rejected-tool-call-evidence
     session-truthful-outcomes
     session-unresolved-tool-relationships
     session-history-after-filtering
@@ -669,7 +694,7 @@ set(AGENT_LOOP_CHECKS
     agent-loop-reasoning-budget-request-parameters
     agent-loop-reasoning-budget-off-ladder-refused
     agent-loop-reasoning-budget-unsupported-provider
-)
+    agent-loop-rejected-tool-corrective)
 
 foreach(check IN LISTS AGENT_LOOP_CHECKS)
     add_test(NAME ${check} COMMAND engine_agent_loop_test ${check})
@@ -703,7 +728,8 @@ set(MISSION_COMMANDER_CHECKS
     commander-disposition-validation
     commander-origin-session-cycle
     commander-repetition-corrective
-)
+    commander-rejected-tool-corrective
+    commander-auto-continue-default)
 
 foreach(check IN LISTS MISSION_COMMANDER_CHECKS)
     add_test(NAME ${check} COMMAND engine_mission_commander_test ${check})

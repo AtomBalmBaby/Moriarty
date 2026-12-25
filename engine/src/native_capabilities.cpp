@@ -14,6 +14,7 @@
 
 #include "moriarty/engine/native_capabilities.h"
 #include "moriarty/engine/process_execution.h"
+#include "moriarty/engine/text_sanitize.h"
 #include <fstream>
 
 #include <atomic>
@@ -709,6 +710,12 @@ void FilesystemWorker::progress()
             ++incrementsEmitted_;
         }
 
+        // Mission 21: byte-based truncation must not split a UTF-8 character.
+        // The accumulated text reaches the bound at a complete character
+        // boundary: a bounded read never carries a partial multibyte sequence
+        // into its reported result.
+        const std::size_t boundedSize = text::truncateAtCharacterBoundary(
+            accumulated_, bound_);
         const bool boundReached = accumulated_.size() >= bound_;
         const bool exhausted = read < chunk;
         const bool failed = ferror(file_) != 0;
@@ -729,7 +736,7 @@ void FilesystemWorker::progress()
             protocol::Value result = protocol::Value::object();
             result.setMember("path", protocol::Value::text(path_));
             result.setMember("bytes", protocol::Value::integer(static_cast<std::int64_t>(transferred_)));
-            result.setMember("text", protocol::Value::text(accumulated_));
+            result.setMember("text", protocol::Value::text(accumulated_.substr(0, boundedSize)));
             result.setMember("truncated", protocol::Value::boolean(boundReached));
             result.setMember("complete", protocol::Value::boolean(exhausted && !boundReached));
             result.setMember("increments", protocol::Value::integer(static_cast<std::int64_t>(incrementsEmitted_)));

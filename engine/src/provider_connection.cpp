@@ -114,7 +114,8 @@ ProviderConnection::ProviderConnection(ProviderConnectionSettings settings,
                                        configuration::ConfigurationStore* configurationStore,
                                        protocol::CapabilityRegistry* capabilityRegistry,
                                        std::shared_ptr<session::SessionStore> sessionStore,
-                                       session::NowTracker* nowTracker)
+                                       session::NowTracker* nowTracker,
+                                       commander::MissionCommanderRegistry* commanders)
     : settings_(std::move(settings)),
       sessionId_(std::move(sessionId)),
       outgoing_(outgoing),
@@ -122,7 +123,8 @@ ProviderConnection::ProviderConnection(ProviderConnectionSettings settings,
       configurationStore_(configurationStore),
       capabilityRegistry_(capabilityRegistry),
       sessionStore_(std::move(sessionStore)),
-      nowTracker_(nowTracker)
+      nowTracker_(nowTracker),
+      commanders_(commanders)
 {
     state = conn::WAIT;
 }
@@ -472,6 +474,12 @@ void ProviderConnection::stream()
                 adapter_.translateCall(raw.index, raw.callId, raw.functionName, raw.arguments));
         }
 
+        // The provider-reported rejected tool invocations are preserved as
+        // reported evidence of this request (Mission 21). Nothing here executes
+        // or translates them; they reach WAS exactly once with the outcome and
+        // are notified to the session's Mission Commander after that commitment.
+        accumulated_.rejectedCalls = session_->rejectedToolCalls();
+
         accumulated_.malformedChunkCount = session_->malformedChunkCount();
         accumulated_.succeeded = true;
 
@@ -533,6 +541,49 @@ void ProviderConnection::preserveStreamedCallsIncomplete(const std::string& fail
     }
 }
 
+
+// Mission 21: the rejection occurrence notified to the session's Mission
+// Commander. The occurrence carries the rejection event identity so the
+// commander coalesces duplicate notifications and never injects the same
+// corrective instruction twice. Absence stays absence: with no registry or no
+// commander for this session nothing is published, and the committed evidence
+// stands on its own. Nothing here executes or translates the rejected call.
+void ProviderConnection::notifyRejectedToolCall(const inference::RejectedToolCall& rejection)
+{
+    if (commanders_ == nullptr)
+        return;
+
+    std::shared_ptr<commander::MissionCommander> commander = commanders_->tryAcquire(sessionId_);
+
+    if (commander == nullptr)
+        return;
+
+    protocol::Value occurrence = protocol::Value::object();
+
+    occurrence.setMember("sessionId", protocol::Value::text(sessionId_));
+    occurrence.setMember("requestId", protocol::Value::text(notifiedRequestId_));
+    occurrence.setMember("eventId", protocol::Value::text(rejection.eventId));
+    occurrence.setMember("callId", protocol::Value::text(rejection.callId));
+    occurrence.setMember("functionName", protocol::Value::text(rejection.functionName));
+
+    if (!rejection.reason.empty())
+        occurrence.setMember("reason", protocol::Value::text(rejection.reason));
+
+    if (!rejection.arguments.empty())
+        occurrence.setMember("arguments", protocol::Value::text(rejection.arguments));
+
+    occurrence.setMember("index", protocol::Value::integer(rejection.index));
+
+    if (rejection.reportedAtMs > 0)
+        occurrence.setMember("reportedAtMs", protocol::Value::integer(rejection.reportedAtMs));
+
+    occurrence.setMember("occurredAtMs", protocol::Value::integer(
+        static_cast<std::int64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count())));
+
+    commander->observeRejectedToolCall(occurrence);
+}
 
 void ProviderConnection::publishEvent(const inference::InferenceEvent& event)
 {
@@ -659,6 +710,24 @@ void ProviderConnection::settle()
             completion.toolCalls.push_back(std::move(commit));
         }
 
+        // Mission 21: every provider-reported rejected tool invocation reaches
+        // WAS exactly once with the outcome, carrying the provider's own
+        // reported facts. Nothing here executes or translates the call.
+        for (const inference::RejectedToolCall& rejection : accumulated_.rejectedCalls)
+        {
+            session::RejectedCallCommit commit;
+
+            commit.index = rejection.index;
+            commit.callId = rejection.callId;
+            commit.functionName = rejection.functionName;
+            commit.reason = rejection.reason;
+            commit.arguments = rejection.arguments;
+            commit.eventId = rejection.eventId;
+            commit.reportedAtMs = rejection.reportedAtMs;
+
+            completion.rejectedCalls.push_back(std::move(commit));
+        }
+
         if (nowTracker_ != nullptr)
         {
             const std::optional<session::SessionNow> now = nowTracker_->snapshot(sessionId_);
@@ -692,6 +761,14 @@ void ProviderConnection::settle()
             persistenceOutcome_ = submitted.outcome;
     }
 
+    // Mission 21: the rejection occurrences of this request are carried for
+    // notification after their WAS commitment is confirmed, together with the
+    // request identity they belong to: the active request is retired here, so
+    // the identity is captured before retirement rather than read from a
+    // cleared request afterwards.
+    notifiedRejections_ = accumulated_.rejectedCalls;
+    notifiedRequestId_ = activeRequest_.requestId;
+
     activeRequest_ = queue::OutgoingInferenceRequest();
     accumulated_ = inference::InferenceResult();
     pendingEvents_.clear();
@@ -720,9 +797,17 @@ void ProviderConnection::persist()
         persistenceConfirmed_ = true;
         if (nowTracker_ != nullptr && !sessionId_.empty() && !persistedRequestId_.empty())
             nowTracker_->retireRequest(sessionId_, persistedRequestId_);
+
+        // Mission 21: the committed rejection evidence is now authoritative,
+        // so the session's Mission Commander is notified of each rejection
+        // occurrence. Its own coalescing keeps duplicate notifications from
+        // generating duplicate corrective instructions.
+        for (const inference::RejectedToolCall& rejection : notifiedRejections_)
+            notifyRejectedToolCall(rejection);
     }
 
     persistenceOutcome_.reset();
+    notifiedRejections_.clear();
     state = conn::WAIT;
 }
 

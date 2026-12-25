@@ -48,7 +48,9 @@
 #include "moriarty/engine/provider_configuration.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
+#include "moriarty/engine/state_machine_list.h"
 #include "moriarty/engine/tcp_transport.h"
+#include "moriarty/engine/text_sanitize.h"
 
 using namespace moriarty::engine;
 using namespace moriarty::engine::protocol;
@@ -2630,6 +2632,289 @@ void checkInvocationPurposeSetting()
             "a value of the wrong kind is reported rather than coerced");
 }
 
+// Mission 21: the provider-reported rejected tool invocation is interpreted
+// at the provider adapter boundary into canonical form. The Strata contract
+// reports it through the `strata_rejected_tool_calls` response member; the
+// driver names that report here and produces canonical facts only, naming no
+// provider format above the boundary. The rejection is reported evidence and
+// the recovery direction it implies: nothing is executed or translated, absence
+// stays absence, and every reported element yields exactly one canonical
+// rejection with a stable identity.
+void checkRejectedToolCallsInterpretation()
+{
+    std::cout << "inference-rejected-tool-calls-interpretation\n";
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    server.setScript(ResponseScript{
+        200,
+        {
+            sseRecord("{\"strata_rejected_tool_calls\":["
+                      "{\"id\":\"call-rej\",\"name\":\"undeclared_tool\","
+                      "\"reason\":\"the function is not declared\","
+                      "\"arguments\":\"{\\\"path\\\":\\\"notes.txt\\\"}\","
+                      "\"rejected_at_ms\":1700000000000},"
+                      "{\"name\":\"another_undeclared\"}],"
+                      "\"choices\":[{\"delta\":{\"content\":\"I attempted an undeclared tool.\"},"
+                      "\"finish_reason\":\"stop\"}]}"),
+            sseRecord("[DONE]")
+        },
+        0
+    });
+
+    FixtureEngine engine;
+
+    require(engine.assemble(server), "the fixture engine assembled");
+
+    RecordingEmitter emitter;
+
+    InvocationRequest request;
+    request.operation = "inference.chat";
+    request.arguments = Value::object();
+    request.arguments.setMember("prompt", Value::text("attempt the undeclared tool"));
+    request.correlationId = "fixture:rejected-calls";
+    request.emitter = &emitter;
+
+    ProtocolError error;
+
+    InvocationOutcome outcome = engine.capability->invoke(request, error);
+
+    require(outcome.deferred, "the chat invocation is claimed for deferred settlement");
+
+    require(driveUntil(engine.machines, [&emitter] { return emitter.settled("fixture:rejected-calls"); }, 4000),
+            "the request settled");
+
+    const auto settled = emitter.settlements.find("fixture:rejected-calls");
+
+    require(settled != emitter.settlements.end() && settled->second.succeeded,
+            "the request settled successfully");
+
+    // Every reported rejection is published as its own canonical event.
+    const std::vector<Value> rejectionChunks = emitter.chunksOf("tool-rejected");
+
+    require(rejectionChunks.size() == 2, "each reported rejection is published as its own event");
+
+    if (rejectionChunks.size() == 2)
+    {
+        const Value& first = rejectionChunks[0];
+        const Value& second = rejectionChunks[1];
+
+        std::string name;
+        std::string reason;
+        std::string callId;
+        std::string eventId;
+        std::string arguments;
+        std::int64_t index = -1;
+
+        require(first.member("functionName") != nullptr &&
+                first.member("functionName")->asString(name) && name == "undeclared_tool",
+                "the rejected tool is named exactly as the provider reported it");
+
+        require(first.member("reason") != nullptr &&
+                first.member("reason")->asString(reason) &&
+                reason == "the function is not declared",
+                "the provider's own reported reason is preserved exactly");
+
+        require(first.member("callId") != nullptr &&
+                first.member("callId")->asString(callId) && callId == "call-rej",
+                "the provider-assigned call identity is preserved");
+
+        require(first.member("eventId") != nullptr &&
+                first.member("eventId")->asString(eventId) && eventId == "call-rej",
+                "the rejection event identity is the provider call identity");
+
+        require(first.member("arguments") != nullptr &&
+                first.member("arguments")->asString(arguments) &&
+                arguments == "{\"path\":\"notes.txt\"}",
+                "the available argument text is preserved exactly as streamed");
+
+        require(first.member("callIndex") != nullptr &&
+                first.member("callIndex")->asInteger(index) && index == 0,
+                "the reported index of the first rejection is carried");
+
+        // The second element supplies no call identity, no reason and no
+        // arguments: absence stays absence and is never invented, and the
+        // identity derives from the function name with its reported index.
+        require(second.member("functionName") != nullptr &&
+                second.member("functionName")->asString(name) &&
+                name == "another_undeclared",
+                "the second rejection names its tool exactly as reported");
+
+        require(second.member("reason") == nullptr,
+                "an unreported reason stays absent and is never invented");
+
+        require(second.member("callId") != nullptr &&
+                second.member("callId")->asString(callId) && callId.empty(),
+                "an unreported call identity stays absent and is never invented");
+
+        require(second.member("eventId") != nullptr &&
+                second.member("eventId")->asString(eventId) &&
+                eventId == "another_undeclared|1",
+                "the derived event identity carries the function name with its reported index");
+
+        require(second.member("callIndex") != nullptr &&
+                second.member("callIndex")->asInteger(index) && index == 1,
+                "the reported index of the second rejection is carried");
+    }
+
+    // The settled outcome reports the rejections as evidence, never as
+    // dispatchable invocations.
+    if (settled != emitter.settlements.end())
+    {
+        const Value* count = settled->second.result.member("rejectedToolCallCount");
+        std::int64_t rejectedCount = -1;
+
+        require(count != nullptr && count->asInteger(rejectedCount) && rejectedCount == 2,
+                "the settled outcome reports every rejection the provider reported");
+
+        const Value* rejected = settled->second.result.member("rejectedToolCalls");
+
+        require(rejected != nullptr && rejected->isArray() && rejected->size() == 2,
+                "the settled outcome carries each rejection as its own reported fact");
+
+        const Value* toolCalls = settled->second.result.member("toolCalls");
+
+        require(toolCalls != nullptr && toolCalls->isArray() && toolCalls->size() == 0,
+                "a rejected invocation is never translated into a dispatchable call");
+    }
+
+    require(server.connectionsHandled() == 1, "exactly one fixture connection was served");
+}
+
+// Mission 21: the provider-facing serialization boundary guarantees valid
+// UTF-8 in every outgoing request. Committed evidence stays byte-exact and
+// only the outgoing serialization is repaired, so a session whose committed
+// history carries invalid sequences becomes usable again without its history
+// being modified or deleted.
+void checkInvalidUtf8RequestRepaired()
+{
+    std::cout << "inference-invalid-utf8-request-repaired\n";
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    server.setScript(ResponseScript{
+        200,
+        {
+            sseRecord("{\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}"),
+            sseRecord("[DONE]")
+        },
+        0
+    });
+
+    FixtureEngine engine;
+
+    require(engine.assemble(server), "the fixture engine assembled");
+
+    RecordingEmitter emitter;
+
+    // The observed failure shape: a lead byte with an invalid continuation byte.
+    InvocationRequest request;
+    request.operation = "inference.chat";
+    request.arguments = Value::object();
+    request.arguments.setMember("prompt", Value::text(std::string("read \xc3\x41 file")));
+    request.correlationId = "fixture:invalid-utf8";
+    request.emitter = &emitter;
+
+    ProtocolError error;
+
+    engine.capability->invoke(request, error);
+
+    require(driveUntil(engine.machines, [&emitter] { return emitter.settled("fixture:invalid-utf8"); }, 4000),
+            "the request settled");
+
+    const std::string body = server.lastRequestBody();
+
+    require(!body.empty(), "the outgoing request body was received");
+
+    if (!body.empty())
+    {
+        require(text::isValidUtf8(body), "the outgoing request body carries valid UTF-8");
+        require(body.find("\xc3\x41") == std::string::npos,
+                "the invalid sequence does not reach the provider");
+        require(body.find("\xef\xbf\xbd") != std::string::npos,
+                "the invalid sequence is replaced with the Unicode replacement character");
+        require(body.find("read ") != std::string::npos && body.find(" file") != std::string::npos,
+                "the valid neighbours of the invalid sequence are preserved exactly");
+        require(body.find("\"model\"") != std::string::npos,
+                "the request remains a coherent provider request after repair");
+    }
+}
+
+// Mission 21: valid UTF-8 is preserved exactly at the serialization boundary.
+// Nothing valid is altered, replaced or counted as repaired, so a healthy
+// session's requests stay byte-exact.
+void checkValidUtf8RequestPreserved()
+{
+    std::cout << "inference-valid-utf8-request-preserved\n";
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    server.setScript(ResponseScript{
+        200,
+        {
+            sseRecord("{\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}"),
+            sseRecord("[DONE]")
+        },
+        0
+    });
+
+    FixtureEngine engine;
+
+    require(engine.assemble(server), "the fixture engine assembled");
+
+    RecordingEmitter emitter;
+
+    InvocationRequest request;
+    request.operation = "inference.chat";
+    request.arguments = Value::object();
+    request.arguments.setMember("prompt",
+                                Value::text(std::string("caf\xc3\xa9 \xe2\x9c\x93 \xf0\x9f\x8c\x8d")));
+    request.correlationId = "fixture:valid-utf8";
+    request.emitter = &emitter;
+
+    ProtocolError error;
+
+    engine.capability->invoke(request, error);
+
+    require(driveUntil(engine.machines, [&emitter] { return emitter.settled("fixture:valid-utf8"); }, 4000),
+            "the request settled");
+
+    const std::string body = server.lastRequestBody();
+
+    require(!body.empty(), "the outgoing request body was received");
+
+    if (!body.empty())
+    {
+        require(text::isValidUtf8(body), "the outgoing request body carries valid UTF-8");
+        require(body.find("caf\xc3\xa9") != std::string::npos,
+                "a two-byte character is preserved exactly, never altered");
+        require(body.find("\xe2\x9c\x93") != std::string::npos,
+                "a three-byte character is preserved exactly, never altered");
+        require(body.find("\xf0\x9f\x8c\x8d") != std::string::npos,
+                "a four-byte character is preserved exactly, never altered");
+        require(body.find("\xef\xbf\xbd") == std::string::npos,
+                "valid text introduces no replacement character");
+    }
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2)
@@ -2682,6 +2967,12 @@ int main(int argc, char** argv)
         checkPurposeMetadata();
     else if (check == "inference-invocation-purpose-setting")
         checkInvocationPurposeSetting();
+    else if (check == "inference-rejected-tool-calls-interpretation")
+        checkRejectedToolCallsInterpretation();
+    else if (check == "inference-invalid-utf8-request-repaired")
+        checkInvalidUtf8RequestRepaired();
+    else if (check == "inference-valid-utf8-request-preserved")
+        checkValidUtf8RequestPreserved();
     else
     {
         std::cerr << "unknown check: " << check << '\n';

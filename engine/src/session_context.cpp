@@ -215,6 +215,62 @@ std::vector<inference::CanonicalMessage> InferenceContext::canonicalMessages() c
                 message.toolCallId = found->second;
             messages.push_back(std::move(message));
         }
+        else if (item.kind == session::recordRejectedToolInvocation)
+        {
+            // Mission 21: a provider-rejected tool invocation is committed
+            // evidence, never an executable invocation, and it never carries a
+            // tool_call_id. The provider refused the call and it was never
+            // announced as an assistant tool call, so a tool-role message here
+            // would reference an invocation identity no provider can resolve and
+            // would be refused as an invalid request — the very failure this
+            // mission repairs. The rejection is presented as supervisor
+            // information carrying the provider's own reported facts. Nothing
+            // here executes or translates the rejected call.
+            std::string functionName;
+            std::string callId;
+            std::string reason;
+            std::string arguments;
+            json::Document payload;
+            std::string parseMessage;
+
+            if (json::Document::parse(item.payload, payload, parseMessage))
+            {
+                if (const json::Node* node = payload.root().member("functionName"); node != nullptr)
+                    node->asString(functionName, parseMessage);
+
+                if (const json::Node* node = payload.root().member("callId"); node != nullptr)
+                    node->asString(callId, parseMessage);
+
+                if (const json::Node* node = payload.root().member("reason"); node != nullptr)
+                    node->asString(reason, parseMessage);
+
+                if (const json::Node* node = payload.root().member("arguments"); node != nullptr)
+                    node->asString(arguments, parseMessage);
+            }
+
+            // The reported facts are stated exactly; absence stays absence and
+            // is never invented.
+            std::string content = "The provider rejected one of the model's tool "
+                                  "invocations and reported that rejection. It was "
+                                  "not executed and is not retried automatically.";
+
+            if (!functionName.empty())
+                content += " Rejected tool: " + functionName;
+
+            if (!callId.empty())
+                content += " Provider call id: " + callId;
+
+            if (!reason.empty())
+                content += " Reported reason: " + reason;
+
+            if (!arguments.empty())
+                content += " Available arguments: " + arguments;
+
+            inference::CanonicalMessage message;
+            message.role = inference::MessageRole::System;
+            message.content = content;
+            messages.push_back(std::move(message));
+        }
     }
     return messages;
 }
@@ -417,8 +473,12 @@ ContextBuildResult ContextBuilder::build(const std::string& sessionId,
             item.kind == session::recordToolInvocation &&
             resultForInvocation.find(item.recordId) == resultForInvocation.end();
 
+        // Mission 21: a committed provider-rejection record carries the
+        // recovery direction; it is essential information the model must see,
+        // never silently excluded by the fit pass.
         essential[position] = synthetic || inWindow || isLastUser || unresolvedInvocation ||
-                             item.kind == session::recordMissionInstruction;
+                             item.kind == session::recordMissionInstruction ||
+                             item.kind == session::recordRejectedToolInvocation;
 
         if (essential[position])
         {
@@ -676,9 +736,12 @@ ContextBuildResult ContextBuilder::extend(const std::string& sessionId,
 
     std::int64_t essentialTotal = context.consumedEstimatedTokens_;
 
+    // Mission 21: a committed provider-rejection record carries the recovery
+    // direction; it is essential appended information and must fit.
     for (const ContextItem& item : appended)
         if ((item.kind == session::recordUserMessage && item.seq == lastUserSeq) ||
-            item.kind == session::recordMissionInstruction)
+            item.kind == session::recordMissionInstruction ||
+            item.kind == session::recordRejectedToolInvocation)
             essentialTotal += item.estimatedTokens;
 
     if (ceiling > 0 && essentialTotal > ceiling)

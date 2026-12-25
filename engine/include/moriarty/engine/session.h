@@ -72,6 +72,10 @@ constexpr const char* recordThinking = "thinking";
 constexpr const char* recordToolInvocation = "tool_invocation";
 constexpr const char* recordToolResult = "tool_result";
 constexpr const char* recordEvidence = "evidence";
+// A tool invocation the provider itself rejected and reported through its
+// response metadata (Mission 21): committed WAS evidence of the rejection,
+// never an executed invocation and never dispatchable.
+constexpr const char* recordRejectedToolInvocation = "rejected_tool_invocation";
 constexpr const char* recordEvent = "event";
 
 // Handoff lifecycle states, reported truthfully.
@@ -253,6 +257,40 @@ struct ToolCallCommit
     std::string problem;
 };
 
+// One provider-rejected tool invocation, preserved as committed WAS evidence
+// (Mission 21): the provider's own reported facts exactly. Never an executed
+// invocation and never dispatchable; the durable record carries the reported
+// reason and the available argument text with a stable rejection identity, so
+// a repeated commitment of the same outcome is reported as already-committed
+// rather than duplicated.
+struct RejectedCallCommit
+{
+    // The provider-assigned call identity, when the provider supplied one.
+    std::string callId;
+
+    // The model-facing function name exactly as the provider reported it.
+    std::string functionName;
+
+    // The provider's own reported reason for the rejection. Absence stays
+    // absence and is never invented.
+    std::string reason;
+
+    // The available argument text, exactly as the provider streamed it.
+    std::string arguments;
+
+    // The provider-reported index of the call within the streamed sequence.
+    std::int64_t index = 0;
+
+    // The stable rejection-event identity the driver derived (the provider's
+    // call identity when supplied, otherwise the function name with its
+    // reported index). Duplicate notifications coalesce on it.
+    std::string eventId;
+
+    // When the provider reported the rejection, in epoch milliseconds. Zero
+    // when the provider never reported a time; nothing is estimated.
+    std::int64_t reportedAtMs = 0;
+};
+
 // One resolved inference outcome, committed as coherent WAS records. The
 // stable identity is the request identity; repeated commitment of the same
 // identity is reported as already-committed, never committed twice.
@@ -271,6 +309,12 @@ struct InferenceCompletion
     std::string errorMessage;
     bool errorExecuted = false;
     std::vector<ToolCallCommit> toolCalls;
+    // Every tool invocation the provider rejected and reported through its
+    // response metadata (Mission 21), preserved as committed WAS evidence:
+    // the provider's own reported facts exactly, never an execution, never
+    // dispatchable. The rejection identity is stable, so a repeated commitment
+    // of the same outcome is reported as already-committed, never duplicated.
+    std::vector<RejectedCallCommit> rejectedCalls;
     std::vector<TimelineCommit> timeline;
     // Invocation identities whose committed tool-result records were included
     // in the provider request that settled as this outcome.

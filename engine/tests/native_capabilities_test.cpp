@@ -1910,6 +1910,115 @@ void checkBashRun()
 
     require(capability.refusedExecutionCount() == 2, "the two refusals are accounted");
 }
+// Mission 21: byte-based truncation never splits a UTF-8 character. A bound
+// that ends inside a multibyte sequence cuts at the last complete character
+// boundary, so the truncated payload never carries a partial sequence, and the
+// truncated flag stays truthful.
+void checkCharacterBoundaryTruncation()
+{
+    std::cout << "native-filesystem-character-boundary-truncation\n";
+
+    const std::string root = isolatedRoot();
+    require(!root.empty(), "an isolated storage root was created");
+
+    if (root.empty())
+        return;
+
+    StateMachineList machines;
+
+    NativeCapabilitySettings settings;
+    settings.baseDirectory = root;
+    settings.transferChunkBytes = 16;
+
+    NativeFilesystemCapability capability(machines, settings);
+
+    CapabilityRegistry registry;
+    ProtocolError registrationError;
+
+    require(registry.registerLocal("native-engine", capability.declaration(), &capability, registrationError),
+            "the capability registers");
+
+    CollectingEmitter emitter;
+
+    // "héllo" is 6 bytes: 'h' (byte 0), é (bytes 1-2), 'l' (3), 'l' (4),
+    // 'o' (5). A bound of 2 falls inside the é sequence, so the truncated
+    // result must stop at byte 1 — before the character — never through it.
+    const std::string content = "h\xc3\xa9llo";
+    const std::string path = "boundary.txt";
+
+    InvocationOutcome outcome;
+    ProtocolError error;
+    std::string correlationId;
+
+    require(invokeAndSettle(machines, capability, emitter, "filesystem.write",
+                            argumentsWith({ { "path", Value::text(path) },
+                                           { "content", Value::text(content) } }),
+                            correlationId, outcome, error),
+            "the bounded file was written");
+
+    // Read with a limit that ends inside the multibyte character.
+    InvocationRequest request;
+    request.operation = "filesystem.read";
+    request.arguments = argumentsWith({ { "path", Value::text(path) },
+                                       { "limit", Value::integer(2) } });
+    const std::string readCorrelation = "verifier:" + std::to_string(++sequence);
+    request.correlationId = readCorrelation;
+    request.emitter = &emitter;
+
+    InvocationOutcome readOutcome = capability.invoke(request, error);
+    require(readOutcome.deferred, "the bounded read was admitted");
+
+    require(progressUntil(machines, [&emitter, &readCorrelation] {
+        for (const SettledRecord& record : emitter.settled())
+            if (record.correlationId == readCorrelation)
+                return true;
+        return false;
+    }, 2000), "the bounded read settled");
+
+    InvocationOutcome settled = settledOutcomeFor(readCorrelation, emitter);
+    require(settled.succeeded, "the bounded read succeeded");
+
+    std::string text;
+    const Value* textValue = settled.result.member("text");
+    require(textValue != nullptr && textValue->asString(text), "the result carries its text");
+    require(text == "h", "the truncation cut before the multibyte character, never through it");
+
+    bool truncated = false;
+    const Value* truncatedValue = settled.result.member("truncated");
+    require(truncatedValue != nullptr && truncatedValue->isBoolean() && truncatedValue->asBoolean(truncated),
+            "the result reports whether it was truncated");
+    require(truncated, "the bounded read reports truncation truthfully");
+
+    // A bound that ends at a complete character boundary keeps the whole
+    // prefix exactly; no partial sequence is introduced.
+    InvocationRequest wholeRequest;
+    wholeRequest.operation = "filesystem.read";
+    wholeRequest.arguments = argumentsWith({ { "path", Value::text(path) },
+                                            { "limit", Value::integer(3) } });
+    wholeRequest.correlationId = "verifier:" + std::to_string(++sequence);
+    wholeRequest.emitter = &emitter;
+
+    InvocationOutcome wholeOutcome = capability.invoke(wholeRequest, error);
+    require(wholeOutcome.deferred, "the boundary-aligned read was admitted");
+
+    require(progressUntil(machines, [&emitter, &correlationId = wholeRequest.correlationId] {
+        for (const SettledRecord& record : emitter.settled())
+            if (record.correlationId == correlationId)
+                return true;
+        return false;
+    }, 2000), "the boundary-aligned read settled");
+
+    InvocationOutcome wholeSettled = settledOutcomeFor(wholeRequest.correlationId, emitter);
+    require(wholeSettled.succeeded, "the boundary-aligned read succeeded");
+
+    std::string wholeText;
+    const Value* wholeTextValue = wholeSettled.result.member("text");
+    require(wholeTextValue != nullptr && wholeTextValue->asString(wholeText),
+            "the boundary-aligned result carries its text");
+    require(wholeText == "h\xc3\xa9", "a bound at a complete boundary keeps the whole prefix exactly");
+
+        std::filesystem::remove_all(root);
+}
 
 }
 
@@ -1949,6 +2058,8 @@ int main(int argc, char** argv)
         checkSessionIntegration();
     else if (check == "native-bash-run")
         checkBashRun();
+    else if (check == "native-filesystem-character-boundary-truncation")
+        checkCharacterBoundaryTruncation();
     else
     {
         std::cout << "unknown check: " << check << '\n';

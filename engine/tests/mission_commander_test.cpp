@@ -1318,8 +1318,11 @@ void checkSelfContinuation()
     std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
     std::shared_ptr<MissionCommander> commander = fixture.makeCommander(sessionId, loop);
 
-    // Auto-continue stays disabled: this check isolates model-requested
-    // continuation.
+    // Mission 21: Auto-continue is enabled by default for new sessions; this
+    // check persists the disabled preference explicitly so it isolates
+    // model-requested continuation.
+    require(commander->setAutoContinue(false), "the operator's disabled preference was persisted");
+
     require(loop->submitUserMessage("Continue the work and confirm.",
                                     "fixture-intent", "fixture-model"),
             "the operator direction was submitted");
@@ -1541,6 +1544,10 @@ void checkAutoContinueDisabled()
 
     std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
     std::shared_ptr<MissionCommander> commander = fixture.makeCommander(sessionId, loop);
+
+    // Mission 21: Auto-continue is enabled by default for new sessions; this
+    // check asserts the disabled preference explicitly.
+    require(commander->setAutoContinue(false), "the operator's disabled preference was persisted");
 
     require(loop->submitUserMessage("Write the file and confirm.",
                                     "fixture-intent", "fixture-model"),
@@ -1940,10 +1947,14 @@ void checkRestartRecovery()
         std::shared_ptr<AgentLoop> loop = fixture.makeLoop(sessionId);
         std::shared_ptr<MissionCommander> commander = fixture.makeCommander(sessionId, loop);
 
-        // Phase one runs with auto-continue still disabled: the mission
-        // settles terminally with work outstanding and no obligation is
-        // established. The setting is then enabled and persisted, and its
-        // persistence completion is observed before the engine is torn down.
+        // Mission 21: Auto-continue is enabled by default for new sessions, so
+        // phase one persists the disabled preference explicitly to keep its
+        // original semantics: the mission settles terminally with work
+        // outstanding and no obligation is established. The setting is then
+        // enabled and persisted, and its persistence completion is observed
+        // before the engine is torn down.
+        require(commander->setAutoContinue(false), "the operator's disabled preference was persisted");
+
         require(loop->submitUserMessage("Write the note and verify it.",
                                         "fixture-intent", "fixture-model"),
                 "the operator direction was submitted");
@@ -1987,15 +1998,18 @@ void checkRestartRecovery()
         std::shared_ptr<MissionCommander> commander = fixture.makeCommander(sessionId, loop);
 
         // The persisted setting is observed on the commanger's own opportunity.
-        const bool settingLoaded = fixture.drive(
+        // Phase one ends by enabling and persisting Auto-continue, so the
+        // persisted value is "true": it survives the restart over Mission 21's
+        // enabled default, and the outstanding work is continued.
+        const bool settingObserved = fixture.drive(
             [&]
             {
                 return commander->autoContinue();
             }, 20000);
 
-        require(settingLoaded, "the persisted auto-continue setting survived the restart");
+        require(settingObserved, "the persisted auto-continue setting survived the restart");
 
-        if (!settingLoaded)
+        if (!settingObserved)
         {
             const CommanderStatus diagnostic = commander->status();
             std::cout << "  DIAG-P2: connections=" << server.connectionsHandled()
@@ -2382,9 +2396,11 @@ void checkRepetitionCorrective()
 
     require(commander != nullptr, "the mission commander was admitted for independent execution");
 
-    // Auto-continue stays disabled: the corrective intervention is asserted
-    // independent of the setting.
-    require(!commander->autoContinue(), "auto-continue stays disabled for this session");
+    // Mission 21: Auto-continue is now enabled by default for new sessions;
+    // this check persists the disabled preference explicitly so the
+    // intervention is still asserted independent of the setting.
+    require(commander->setAutoContinue(false), "the operator's disabled preference was persisted");
+    require(!commander->autoContinue(), "the persisted disabled preference is respected");
 
     const std::string reason =
         "the same tool call was performed three times within the repetition lookback window and the output has not changed";
@@ -2506,6 +2522,265 @@ void checkRepetitionCorrective()
     cleanup(root);
 }
 
+// Mission 21: the corrective intervention for a provider-rejected tool
+// invocation at the commander level. The occurrence is recorded and published,
+// and a supervisor-authored corrective mission instruction is committed through
+// the existing instruction delivery mechanism, carrying the rejected tool's own
+// reported facts. Duplicate notifications of the same rejection event are
+// coalesced, so one rejection never generates multiple corrective
+// instructions. The recovery is independent of the Auto-continue setting and
+// establishes no continuation obligation, no suspension and no separate
+// inference request.
+void checkRejectedToolCorrective()
+{
+    std::cout << "commander-rejected-tool-corrective\n";
+
+    const std::string root = scratchRoot("rejected-tool-corrective");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    CommanderFixture fixture;
+
+    require(fixture.assemble(server, root), "the fixture engine assembled");
+
+    const std::string sessionId = "m21-rejected-tool-corrective";
+
+    require(fixture.createSession(sessionId), "the session was created");
+
+    std::shared_ptr<MissionCommander> commander = fixture.makeCommander(sessionId, nullptr);
+
+    require(commander != nullptr, "the mission commander was admitted for independent execution");
+
+    // Mission 21: Auto-continue is enabled by default for new sessions; this
+    // check persists the disabled preference explicitly so the recovery is
+    // still asserted independent of the setting.
+    require(commander->setAutoContinue(false), "the operator's disabled preference was persisted");
+    require(!commander->autoContinue(), "the persisted disabled preference is respected");
+
+    auto occurrenceFor = [&sessionId](const std::string& eventId, const std::string& functionName,
+                                      const std::string& callId, const std::string& reason,
+                                      const std::string& arguments, std::int64_t occurredAtMs)
+    {
+        Value occurrence = Value::object();
+
+        occurrence.setMember("sessionId", Value::text(sessionId));
+        occurrence.setMember("requestId", Value::text("req-rejected"));
+        occurrence.setMember("eventId", Value::text(eventId));
+        occurrence.setMember("callId", Value::text(callId));
+        occurrence.setMember("functionName", Value::text(functionName));
+
+        if (!reason.empty())
+            occurrence.setMember("reason", Value::text(reason));
+
+        if (!arguments.empty())
+            occurrence.setMember("arguments", Value::text(arguments));
+
+        occurrence.setMember("index", Value::integer(0));
+        occurrence.setMember("occurredAtMs", Value::integer(occurredAtMs));
+
+        return occurrence;
+    };
+
+    // The first rejection occurrence: a corrective supervisor instruction is
+    // committed through the existing instruction delivery mechanism.
+    commander->observeRejectedToolCall(occurrenceFor("call-rej", "undeclared_tool", "call-rej",
+                                                    "the function is not declared",
+                                                    "{\"path\":\"notes.txt\"}", 1000));
+
+    require(fixture.waitForRecordCount(sessionId, recordMissionInstruction, 1, 10000),
+            "the corrective supervisor instruction was committed for the rejection");
+
+    const std::vector<SessionRecord> instructions = fixture.recordsOf(sessionId, recordMissionInstruction);
+
+    require(instructions.size() == 1, "exactly one corrective instruction was committed, none duplicated");
+
+    if (instructions.size() == 1)
+    {
+        require(instructions.front().role == supervisorRole,
+                "the corrective instruction carries the supervisor role, never user authorship");
+        require(instructions.front().id.rfind(obligationPrefix, 0) == 0,
+                "the corrective instruction identity carries the commander prefix");
+        require(instructions.front().content == rejectedToolCorrectiveInstruction,
+                "the corrective instruction states the supervisor-authored recovery direction");
+        require(instructions.front().payload.find("\"provenance\":\"rejected-tool-call\"") != std::string::npos,
+                "the corrective instruction payload records the rejected-tool-call provenance");
+        require(instructions.front().payload.find("undeclared_tool") != std::string::npos,
+                "the corrective instruction payload names the rejected tool");
+        require(instructions.front().payload.find("the function is not declared") != std::string::npos,
+                "the corrective instruction payload carries the provider's reported reason");
+    }
+
+    // Duplicate notifications of the same rejection event: recorded and
+    // published, but never a second corrective instruction — even when the
+    // duplicate carries a different timestamp or reports no reason.
+    commander->observeRejectedToolCall(occurrenceFor("call-rej", "undeclared_tool", "call-rej",
+                                                    "the function is not declared",
+                                                    "{\"path\":\"notes.txt\"}", 2000));
+
+    commander->observeRejectedToolCall(occurrenceFor("call-rej", "undeclared_tool", "call-rej",
+                                                    "", "", 3000));
+
+    require(fixture.drive([] { return false; }, 500) || true, "a bounded wait for the duplicate notifications");
+
+    require(fixture.countRecords(sessionId, recordMissionInstruction) == 1,
+            "the duplicate notifications generated no second corrective instruction");
+
+    // A different rejection event establishes its own corrective instruction.
+    commander->observeRejectedToolCall(occurrenceFor("call-rej-2", "other_undeclared", "call-rej-2",
+                                                    "the function is not declared", "", 4000));
+
+    require(fixture.waitForRecordCount(sessionId, recordMissionInstruction, 2, 10000),
+            "a different rejection establishes its own corrective instruction");
+
+    // The recovery is independent of the Auto-continue setting: with the
+    // setting enabled the intervention still establishes exactly one
+    // corrective instruction and no continuation obligation.
+    require(commander->setAutoContinue(true), "auto-continue was enabled and persisted");
+
+    commander->observeRejectedToolCall(occurrenceFor("call-rej-3", "third_undeclared", "call-rej-3",
+                                                    "the function is not declared", "", 5000));
+
+    require(fixture.waitForRecordCount(sessionId, recordMissionInstruction, 3, 10000),
+            "the corrective instruction is established with auto-continue enabled");
+
+    require(fixture.notifyCount("rejected-tool-call") == 5,
+            "every occurrence — including each coalesced duplicate — was published");
+    require(fixture.notifyCount("corrective-instruction-established") == 3,
+            "exactly one establishment notification per rejection event");
+
+    const CommanderStatus status = commander->status();
+
+    std::size_t observedCount = 0;
+    std::size_t coalescedCount = 0;
+    std::size_t establishedCount = 0;
+    std::size_t rejectedProvenanceCount = 0;
+
+    for (const CommanderRecord& record : status.records)
+    {
+        if (record.decision == "rejected-tool-call-observed")
+            ++observedCount;
+        else if (record.decision == "rejected-tool-call-coalesced")
+            ++coalescedCount;
+        else if (record.decision == "corrective instruction established")
+        {
+            ++establishedCount;
+
+            if (record.provenance == "rejected-tool-call")
+                ++rejectedProvenanceCount;
+        }
+    }
+
+    require(observedCount == 3, "each distinct rejection occurrence is recorded");
+    require(coalescedCount == 2, "each duplicate notification is recorded as coalesced");
+    require(establishedCount == 3, "each establishment is recorded");
+    require(rejectedProvenanceCount == 3,
+            "each establishment is recorded under its own rejected-tool-call provenance");
+
+    // The intervention establishes no continuation obligation and no
+    // disposition state: nothing stands outstanding and no separate inference
+    // request is arranged by the commander.
+    require(status.outstandingObligationId.empty(),
+            "no continuation obligation stands outstanding for the rejection");
+    require(!status.missionComplete && !status.awaitingOperator,
+            "the rejection establishes no disposition state");
+
+    shutDown(fixture);
+    cleanup(root);
+}
+
+// Mission 21: Auto-continue is enabled by default for new sessions while a
+// persisted operator preference is respected over the documented default. A
+// session that never persisted a preference keeps the default across an engine
+// restart; a session whose operator disabled it stays disabled across the same
+// restart. Pause, stop and mission disposition semantics are untouched.
+void checkAutoContinueDefault()
+{
+    std::cout << "commander-auto-continue-default\n";
+
+    const std::string root = scratchRoot("auto-continue-default");
+    cleanup(root);
+
+    FixtureHttpServer server;
+    std::string message;
+
+    require(server.start(message), "the fixture server started");
+
+    if (!server.start(message))
+        return;
+
+    const std::string persistedSession = "m21-auto-continue-persisted";
+    const std::string freshSession = "m21-auto-continue-fresh";
+
+    // Phase one: a new session with no persisted preference takes the
+    // documented default, and the operator's disabled preference is persisted.
+    {
+        CommanderFixture fixture;
+
+        require(fixture.assemble(server, root), "the first fixture engine assembled");
+
+        require(fixture.createSession(persistedSession), "the session was created");
+
+        std::shared_ptr<MissionCommander> commander = fixture.makeCommander(persistedSession, nullptr);
+
+        require(commander != nullptr, "the mission commander was admitted for independent execution");
+
+        require(commander->autoContinue(),
+                "a new session takes the enabled default before any preference is persisted");
+
+        require(commander->setAutoContinue(false), "the operator's disabled preference was persisted");
+
+        require(fixture.drive([&commander] { return commander->status().autoContinuePersisted; }, 10000),
+                "the disabled preference persistence was observed");
+
+        require(!commander->autoContinue(), "the persisted disabled preference is applied");
+
+        shutDown(fixture);
+    }
+
+    // Phase two: a fresh engine instance over the same durable storage. The
+    // persisted disabled preference survives the restart over the enabled
+    // default, and a session that never persisted a preference keeps it.
+    {
+        CommanderFixture fixture;
+
+        require(fixture.assemble(server, root), "the second fixture engine assembled over the same storage");
+
+        require(fixture.createSession(persistedSession), "the session was recovered idempotently");
+        require(fixture.createSession(freshSession), "the second session was created");
+
+        std::shared_ptr<MissionCommander> recovered = fixture.makeCommander(persistedSession, nullptr);
+        std::shared_ptr<MissionCommander> fresh = fixture.makeCommander(freshSession, nullptr);
+
+        require(recovered != nullptr && fresh != nullptr,
+                "both mission commanders were admitted for independent execution");
+
+        // The persisted setting is observed on the commander's own opportunity.
+        const bool disabledObserved = fixture.drive([&recovered] { return !recovered->autoContinue(); }, 20000);
+
+        require(disabledObserved,
+                "the persisted disabled preference survived the restart over the enabled default");
+
+        // Absence stays absence: the fresh session never persisted a
+        // preference, so the documented default stands after the same
+        // observation opportunity has run.
+        require(fresh->autoContinue(), "a session without a persisted preference keeps the enabled default");
+
+        require(fresh->status().autoContinuePersisted == false,
+                "no persistence is invented for a session that never persisted a preference");
+
+        shutDown(fixture);
+    }
+
+    cleanup(root);
+}
+
 int main(int argc, char** argv)
 {
     const std::string check = argc > 1 ? argv[1] : std::string();
@@ -2536,6 +2811,8 @@ int main(int argc, char** argv)
         checkDispositionValidation();
     else if (check == "commander-origin-session-cycle") checkOriginSessionCycle();
     else if (check == "commander-repetition-corrective") checkRepetitionCorrective();
+    else if (check == "commander-rejected-tool-corrective") checkRejectedToolCorrective();
+    else if (check == "commander-auto-continue-default") checkAutoContinueDefault();
     else
     {
         std::cerr << "unknown check: " << check << '\n';
