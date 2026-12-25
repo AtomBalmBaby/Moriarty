@@ -417,9 +417,12 @@ function initConversation(app)
     }
 
     // Whether one committed record is hidden by the system-events choice:
-    // a successful inference settlement event, or an assistant response whose
-    // committed content carries nothing beyond its inference metadata. A failed
-    // settlement, a warning, an actual response and reasoning are never hidden.
+    // a successful inference settlement event, an assistant response whose
+    // committed content carries nothing beyond its inference metadata, or a
+    // supervisor mission instruction (the continuation obligation and the
+    // repetition-intervention corrective instruction). A failed settlement, a
+    // warning, an actual response, reasoning and a genuine operator message are
+    // never hidden.
     function isHiddenSystemRecord(record)
     {
         if (record.kind === "error")
@@ -444,6 +447,16 @@ function initConversation(app)
                 : "";
 
             return content === "";
+        }
+
+        if (record.kind === "mission_instruction")
+        {
+            // A supervisor mission instruction is the engine's own continuation
+            // obligation (or the repetition-intervention corrective instruction),
+            // never genuine operator authorship. It is a system message this
+            // choice hides; an operator message carries a different role and is
+            // always displayed.
+            return record.role === "supervisor";
         }
 
         return false;

@@ -29,7 +29,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
-import { createDom } from "./dom-shim.mjs";
+import { createDom, createStorage } from "./dom-shim.mjs";
 
 const widgetDirectory = path.join(fileURLToPath(new URL("..", import.meta.url)), "js", "widgets");
 const scriptDirectory = path.join(fileURLToPath(new URL("..", import.meta.url)), "js");
@@ -485,4 +485,72 @@ test("committed records are unchanged by presentation and copying", async () =>
 
     assert.equal(harness.app.widgets.flextool.presentedKey(), "rec-1:result");
     assert.ok(harness.clipboardWrites.length >= 1);
+});
+
+// A committed supervisor mission instruction: the engine's own continuation
+// obligation, committed with role "supervisor" and never genuine operator
+// authorship.
+const supervisorInstruction = {
+    id: "rec-5", seq: 5, kind: "mission_instruction", role: "supervisor",
+    content: " Continue the outstanding work, or state an explicit mission disposition"
+             + " (continue, complete, await_operator) through the mission.disposition capability.",
+    payload: JSON.stringify({ provenance: "automatic", cause: "settled-without-tools",
+                              obligationId: "obligation-session-a-1" }),
+    recordedAt: "2026-12-22T03:29:13Z"
+};
+
+// A genuine operator message: committed as a user message, always displayed.
+const operatorMessage = {
+    id: "rec-6", seq: 6, kind: "user_message", role: "user",
+    content: "the operator explicitly requested continuation",
+    payload: "{}",
+    recordedAt: "2026-12-22T03:29:14Z"
+};
+
+test("the supervisor continuation obligation is hidden when show system events is off", () =>
+{
+    // The choice is disabled by default (no stored value).
+    const harness = createHarness([supervisorInstruction, operatorMessage]);
+
+    harness.app.widgets.conversation.refresh();
+
+    assert.equal(messageFor(harness.dom, "rec-5"), null,
+        "the supervisor continuation obligation is hidden when the choice is off");
+    assert.ok(messageFor(harness.dom, "rec-6") !== null,
+        "the genuine operator message is always displayed");
+});
+
+test("the supervisor continuation obligation is shown when show system events is on", () =>
+{
+    const storage = createStorage();
+    storage.setItem("moriarty-show-system-events", "on");
+
+    const dom = createDom(storage);
+    dom.panel("conversation-body");
+    dom.panel("conversation-controls");
+    dom.panel("flextool-body");
+
+    dom.window.navigator = { clipboard: { writeText: async () => {} } };
+
+    const loaded = loadInterface(dom);
+
+    const app =
+    {
+        state: { selectedSession: "session-a", history: [supervisorInstruction, operatorMessage] },
+        widgets: {},
+        requestRender() {},
+        invoke: async () => { throw new Error("no engine authority"); }
+    };
+
+    app.widgets.conversation = loaded.initConversation(app);
+    app.widgets.flextool = loaded.initFlexTool(app);
+    app.widgets.conversation.mount();
+    app.widgets.flextool.mount();
+
+    app.widgets.conversation.refresh();
+
+    assert.ok(messageFor(dom, "rec-5") !== null,
+        "the supervisor continuation obligation is displayed when the choice is on");
+    assert.ok(messageFor(dom, "rec-6") !== null,
+        "the genuine operator message is displayed when the choice is on");
 });
