@@ -222,6 +222,7 @@ function initAgent(app)
                 send: "session.agent.pending.send",
                 withhold: "session.agent.pending.withhold",
                 delete: "session.agent.pending.delete",
+                "delete-all": "session.agent.pending.delete_all",
                 kill: "session.agent.cancel_invocation"
             };
 
@@ -523,6 +524,14 @@ function formatDuration(milliseconds)
                 heading.className = "hint";
                 heading.textContent = "Committed results awaiting the operator's delivery decision:";
                 pendingContainer.appendChild(heading);
+
+                const bulkRow = document.createElement("div");
+                bulkRow.className = "row";
+                const deleteAll = document.createElement("button");
+                deleteAll.textContent = "delete all pending";
+                deleteAll.dataset.action = "delete-all";
+                bulkRow.appendChild(deleteAll);
+                pendingContainer.appendChild(bulkRow);
 
                 for (const invocationId of pendingResults)
                 {

@@ -39,11 +39,13 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+#include <memory>
 #include "moriarty/engine/project_registry.h"
 #include "moriarty/engine/protocol.h"
 #include "moriarty/engine/protocol_capabilities.h"
 #include "moriarty/engine/execution_deadlines.h"
 #include "moriarty/engine/process_execution.h"
+#include "moriarty/engine/session.h"
 #include "moriarty/engine/state_machine.h"
 #include "moriarty/engine/state_machine_list.h"
 
@@ -440,11 +442,11 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// Native source editing capability (Mission 11.9).
+// Native source editing capability (Mission 11.9, Mission 20 ergonomics).
 //
 // Source editing over the filesystem of the machine hosting the engine: reading
 // source files with line numbers and whole-document content fingerprints,
-// creating files, replacing complete contents and applying coordinated line
+// creating files, appending content, replacing complete contents and applying coordinated line
 // edits against one original document snapshot. It extends the existing native
 // capability architecture: one registration through the same universal
 // capability contract, one independent execution state machine per invocation,
@@ -461,6 +463,19 @@ private:
 // atomic file replacement where supported, no partial modification when
 // validation fails, and truthful reporting of the changes actually applied.
 //
+// Mission 20 ergonomics: ordinary multiline strings are accepted for content
+// (an ordinary string is joined with the document's own line ending; the legacy
+// array of complete lines stays accepted); content is appended through a
+// dedicated operation; line and range argument names are standardized across
+// operations; every successful operation returns the resulting whole-document
+// fingerprint. A stale expected_hash is recovered through one SQL EXISTS query
+// against the committed WAS records: when the fingerprint was previously issued
+// by a successful native source operation for the same session and canonical
+// path, the edit proceeds against the current file with an explicit warning;
+// otherwise the existing fingerprint refusal stands. No history table, cache or
+// state machine is introduced; when the fingerprints match, no history query
+// happens at all.
+//
 // The capability identity. Hierarchical, not a flat function name.
 constexpr const char* sourceNamespace = "source";
 
@@ -470,6 +485,7 @@ enum class SourceOperation
     Unknown,
     Read,
     Create,
+    Append,
     Replace,
     Edit
 };
@@ -499,6 +515,15 @@ struct SourceEditSettings
     // the originating session's project association. Null leaves relative paths
     // resolving against baseDirectory.
     projects::WorkspaceResolver* workspaceResolver = nullptr;
+
+    // Mission 20: the session store resolver used for the stale-fingerprint
+    // recovery query. It returns the session's published store for one session
+    // identity, or null when none is published. The EXISTS query runs through
+    // the existing SQL-backed memory on the existing database execution
+    // boundary; no second history store exists. Null leaves a stale fingerprint
+    // refused exactly as before.
+    std::function<std::shared_ptr<moriarty::engine::session::SessionStore>(const std::string& sessionId)>
+        sessionStoreResolver;
 
     std::size_t maximumReadBytes = 4u * 1024u * 1024u;
     std::size_t maximumWriteBytes = 4u * 1024u * 1024u;
@@ -530,6 +555,11 @@ enum State : StateValue
     // Perform the source operation against the filesystem.
     EXECUTE = 0x0101,
 
+    // Mission 20: a stale expected_hash is verified against the committed WAS
+    // records through one SQL EXISTS query on the existing database execution
+    // boundary. The execution returns promptly while the query runs.
+    STALE_CHECK = 0x0103,
+
     // Account for the known outcome, report it and release owned resources.
     SETTLE = 0x0102
 };
@@ -555,7 +585,8 @@ public:
                       std::string path,
                       protocol::Value arguments,
                       std::string correlationId,
-                      protocol::InvocationEmitter* emitter);
+                      protocol::InvocationEmitter* emitter,
+                      std::string sessionId);
 
     ~SourceEditWorker() override;
 
@@ -582,8 +613,13 @@ private:
     void executeOperation();
     void executeRead();
     void executeCreate();
+    void executeAppend();
     void executeReplace();
     void executeEdit();
+    void resolveFingerprint(const std::string& expected, const std::string& text);
+    void performAppend(const std::string& text, const std::string& warning);
+    void performReplace(const std::string& text, const std::string& warning);
+    void performEdit(const std::string& text, const std::string& warning);
     void settle(const protocol::InvocationOutcome& settledOutcome);
     bool timedOut() const;
 
@@ -595,11 +631,22 @@ private:
     protocol::Value arguments_;
     std::string correlationId_;
     protocol::InvocationEmitter* emitter_;
+    std::string sessionId_;
 
     std::chrono::steady_clock::time_point enteredAt_{};
     std::atomic<bool> cancellationRequested_{ false };
     bool settled_ = false;
     protocol::InvocationOutcome outcome_;
+
+    // Mission 20 stale-fingerprint recovery state. The current file text is
+    // held while the committed-history EXISTS query runs; the warning text is
+    // carried into the successful result when the query establishes issuance.
+    std::string pendingText_;
+    std::string staleWarning_;
+    bool staleCheckPending_ = false;
+    std::shared_ptr<moriarty::engine::session::SessionStore> staleStore_;
+    session::Submitted<session::SourceFingerprintOutcome> staleSubmission_;
+    std::string staleOwner_;
 };
 
 //

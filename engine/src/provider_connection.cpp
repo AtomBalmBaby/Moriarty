@@ -622,6 +622,7 @@ void ProviderConnection::settle()
         completion.prompt = activeRequest_.prompt;
         completion.provider = providerLabel_;
         completion.model = sessionConfig_.model;
+        completion.deliveredToolResultIds = activeRequest_.deliveredToolResultIds;
         completion.succeeded = accumulated_.error.isNone();
         completion.text = accumulated_.text;
         completion.thinking = accumulated_.thinking;

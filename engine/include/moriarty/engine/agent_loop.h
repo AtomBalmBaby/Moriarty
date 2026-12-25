@@ -229,6 +229,7 @@ public:
     bool sendPendingResult(const std::string& invocationId);
     bool withholdPendingResult(const std::string& invocationId);
     bool deletePendingResult(const std::string& invocationId);
+    void deleteAllPendingResults();
 
     // Terminate the execution behind one outstanding tool invocation, through
     // the responsible execution subsystem. It reports what actually happened:
@@ -370,6 +371,15 @@ private:
     // Invocation record identity -> model tool-call identity, from committed
     // records. Used to give tool results their correct tool-call identity.
     std::unordered_map<std::string, std::string> invocationCallIds_;
+    // Reverse lookup: model tool-call identity -> invocation record identity.
+    // Provider requests carry canonical tool-result call IDs; this identity
+    // lets the loop persist exactly which result obligations were delivered.
+    std::unordered_map<std::string, std::string> toolCallInvocationIds_;
+
+    // Invocation identities committed by a settled request's explicit delivery
+    // evidence. This reconciles pre/post record ordering without guessing from
+    // record sequence positions.
+    std::unordered_set<std::string> settledDeliveredResultIds_;
 
     // Invocation record identity -> the operation address it carries, and ->
     // its own originating time in epoch milliseconds from its committed record.

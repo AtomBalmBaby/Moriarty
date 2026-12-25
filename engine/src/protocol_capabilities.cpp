@@ -147,10 +147,10 @@ bool validateParameter(const ParameterDeclaration& parameter, const Value& argum
     }
     else if (type == "array")
     {
-        if (!supplied->isArray())
+        if (!supplied->isArray() && !supplied->isObject())
         {
             error.failure = ProtocolFailure::InvalidArgument;
-            error.message = "parameter " + parameter.name + " must be an array";
+            error.message = "parameter " + parameter.name + " must be an array or an object";
             error.executed = false;
             error.retryable = true;
             return false;

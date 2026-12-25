@@ -186,4 +186,5 @@ export class NativeAgentChatService {
   public pendingSend(invocationId: string): Promise<void> { return this.control("session.agent.pending.send", { invocationId }) }
   public pendingWithhold(invocationId: string): Promise<void> { return this.control("session.agent.pending.withhold", { invocationId }) }
   public pendingDelete(invocationId: string): Promise<void> { return this.control("session.agent.pending.delete", { invocationId }) }
+  public pendingDeleteAll(): Promise<void> { return this.control("session.agent.pending.delete_all") }
 }

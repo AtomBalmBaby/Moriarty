@@ -918,6 +918,15 @@ struct AgentFixture
         sourceSettings.baseDirectory = root;
         sourceSettings.workspaceResolver = &workspaceResolver;
 
+        // Mission 20: the fixture's stale-fingerprint recovery resolves this
+        // fixture's own published store, exactly as production resolves the
+        // engine scope's published store.
+        sourceSettings.sessionStoreResolver = [this](const std::string& sessionId)
+        {
+            (void)sessionId;
+            return store;
+        };
+
         sourceEditCapability = std::make_unique<NativeSourceEditCapability>(machines, sourceSettings);
 
         ProtocolError sourceRegistrationError;
@@ -1122,11 +1131,15 @@ struct AgentFixture
     // workers (the ported Twinny repeat guard). Null leaves admission
     // unguarded as before.
     std::shared_ptr<AgentLoop> makeLoop(const std::string& sessionId,
-                                         moriarty::engine::workers::ToolRepetitionGuard* guard = nullptr)
+                                         moriarty::engine::workers::ToolRepetitionGuard* guard = nullptr,
+                                         const AgentLoopSettings* settingsOverride = nullptr)
     {
         AgentLoopSettings settings;
         settings.pollingInterval = std::chrono::milliseconds(20);
         settings.observationTimeout = std::chrono::milliseconds(15000);
+
+        if (settingsOverride != nullptr)
+            settings = *settingsOverride;
 
         auto loop = std::make_shared<AgentLoop>(workers, settings, sessionId, store, &capabilities,
                                                queueFor(sessionId), &nowTracker, contextManager.get(),
@@ -2080,7 +2093,8 @@ void checkPendingDispositions()
         std::string("{\\\"path\\\":\\\"") + path + "\\\",\\\"content\\\":\\\"held\\\"}";
 
     server.pushScript(toolCallScript("call-h", "filesystem_write", writeArguments));
-    server.pushScript(finalTextScript("Acknowledged."));
+    server.pushScript(toolCallScript("call-h2", "filesystem_write",
+                                   std::string("{\\\"path\\\":\\\"") + path + "\\\",\\\"content\\\":\\\"held-two\\\"}"));
 
     AgentFixture fixture;
 
@@ -2198,6 +2212,24 @@ void checkPendingDispositions()
 
     require(fixture.countRecords(sessionId, recordToolResult) == 1,
             "the result remains a truthful committed record");
+
+    loop->pause();
+
+    const bool secondResultObserved = fixture.drive(
+        [&]
+        {
+            return fixture.countRecords(sessionId, recordToolResult) >= 2 &&
+                   !loop->status().pendingResultIds.empty();
+        }, 30000);
+
+    require(secondResultObserved,
+            "a second committed result became available for bulk deletion");
+
+    loop->deleteAllPendingResults();
+
+    require(loop->status().pendingResultIds.empty() &&
+            loop->status().pendingResultCount == 0,
+            "bulk deletion settled every outstanding result delivery obligation");
 
     shutDown(fixture);
     cleanup(root);
@@ -2583,13 +2615,29 @@ void checkSettledResultsAreHistory()
             "the carried tool result was committed");
     require(fixture.commitRecord(sessionId, "infer-" + sessionId + "-1:event",
                                 recordEvent, "", "infer-" + sessionId + "-1", "", "",
-                                "{\"succeeded\":true,\"finishReason\":\"stop\"}"),
+                                "{\"succeeded\":true,\"finishReason\":\"stop\","
+                                "\"deliveredToolResultIds\":[\""
+                                + sessionId + ":tool:0\"]}"),
             "the carrying request's outcome event was committed");
+    require(fixture.commitRecord(sessionId, sessionId + ":tool:1",
+                                recordToolInvocation, "assistant", "infer-" + sessionId + "-2",
+                                "", "filesystem_read",
+                                "{\"index\":1,\"callId\":\"call-1\",\"functionName\":\"filesystem_read\","
+                                "\"operation\":\"filesystem.read\",\"operationResolved\":true,"
+                                "\"receiver\":\"native-engine\",\"arguments\":{\"path\":\""
+                                + root + "/note.txt\"},\"argumentsParsed\":true,"
+                                "\"complete\":true,\"problem\":\"\"}"),
+            "the uncarried result has a corresponding tool invocation");
     require(fixture.commitRecord(sessionId, "infer-" + sessionId + "-2:tool:1",
                                 recordToolResult, "tool", "infer-" + sessionId + "-2",
                                 sessionId + ":tool:1", "uncarried result",
                                 "{\"status\":\"succeeded\"}"),
             "the result after the settled position was committed");
+    require(fixture.commitRecord(sessionId, "infer-" + sessionId + "-2:event",
+                                recordEvent, "", "infer-" + sessionId + "-2", "", "",
+                                "{\"succeeded\":true,\"finishReason\":\"stop\","
+                                "\"deliveredToolResultIds\":[]}"),
+            "a later settled request explicitly names no tool result it carried");
 
     server.pushScript(finalTextScript("Continued over the existing conversation."));
 
@@ -2631,6 +2679,21 @@ void checkSettledResultsAreHistory()
 
     require(loop->status().pendingResultIds.empty(),
             "the delivered result's obligation is settled; nothing remains awaiting decision");
+
+    require(fixture.waitForRecordCount(sessionId, recordEvent, 3, 10000),
+            "the resumed provider request committed its outcome event");
+
+    const std::vector<SessionRecord> eventsAfterResume =
+        fixture.recordsOf(sessionId, recordEvent);
+
+    bool explicitDeliveryRecorded = false;
+    for (const SessionRecord& event : eventsAfterResume)
+        if (event.payload.find("\"deliveredToolResultIds\":[\""
+                              + sessionId + ":tool:1\"]") != std::string::npos)
+            explicitDeliveryRecorded = true;
+
+    require(explicitDeliveryRecorded,
+            "the settled provider request explicitly records the tool-result identity it carried");
 
     shutDown(fixture);
     cleanup(root);
@@ -3235,7 +3298,9 @@ void checkContextAuthority()
 
     const std::vector<std::string> allBodies = server.requestBodies();
 
-    require(allBodies.size() == 2, "exactly two inference requests were generated");
+    require(allBodies.size() == 2,
+            "exactly two inference requests were generated (observed " +
+            std::to_string(allBodies.size()) + ")");
 
     if (allBodies.size() == 2)
     {

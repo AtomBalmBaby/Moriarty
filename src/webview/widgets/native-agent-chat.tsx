@@ -107,8 +107,12 @@ export const NativeAgentChatWidget = ({ instanceId }: { instanceId: string }) =>
         <button onClick={() => post("refresh")}>Refresh</button>
       </div>
 
+
       <div className="moriarty-native-engine-controls">
-        <span>pending: {view.pendingResultCount}</span>
+        <span>pending: {view.pendingResultIds.length} (withheld: {view.pendingResultCount})</span>
+        {view.pendingResultIds.length > 0 && (
+          <button onClick={() => post("pending-delete-all")}>Delete all pending</button>
+        )}
         {view.pendingResultIds.map((invocationId) => (
           <span key={invocationId}>
             <code>{invocationId}</code>

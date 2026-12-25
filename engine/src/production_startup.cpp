@@ -384,6 +384,16 @@ int runProductionEngine(const ProductionEnginePaths& paths)
 
     sourceSettings.workspaceResolver = &workspaceResolver;
 
+    // Mission 20: the stale-fingerprint recovery query resolves the session's
+    // published store through the existing readiness publication. Absence of a
+    // published store leaves a stale fingerprint refused exactly as before; no
+    // second history mechanism exists.
+    sourceSettings.sessionStoreResolver = [&sessionStoreReadiness](const std::string& sessionId)
+    {
+        (void)sessionId;
+        return sessionStoreReadiness.tryAcquire(database::engineScopeName);
+    };
+
     auto sourceCapability = std::make_unique<capabilities::NativeSourceEditCapability>(
         machines, sourceSettings);
 

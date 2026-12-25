@@ -540,6 +540,10 @@ set(SOURCE_EDIT_CHECKS
     source-edit-project-isolation
     source-edit-authorization-boundaries
     source-edit-registration-and-catalog
+    source-edit-multiline-content
+    source-edit-append
+    source-edit-stale-fingerprint-recovery
+    source-edit-invalid-edit-requests
 )
 
 foreach(check IN LISTS SOURCE_EDIT_CHECKS)

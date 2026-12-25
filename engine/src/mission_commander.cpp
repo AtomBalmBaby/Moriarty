@@ -891,10 +891,9 @@ MissionCommander::Establishment MissionCommander::establishContinuation(Provenan
     // eligible information and arranges its delivery through the one outgoing
     // inference queue, unaware of why the obligation was established.
     pendingObligationContent_ = provenance == Provenance::Operator
-        ? "Mission Commander continuation obligation: the operator explicitly requested "
+        ? "The operator explicitly requested "
           "continuation. Continue the outstanding mission work."
-        : "Mission Commander continuation obligation: the previous inference response settled "
-          "without tool invocations while the mission remains unfinished. Continue the outstanding "
+        : " Continue the outstanding "
           "work, or state an explicit mission disposition (continue, complete, await_operator) "
           "through the mission.disposition capability.";
 

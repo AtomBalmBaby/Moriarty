@@ -272,6 +272,9 @@ struct InferenceCompletion
     bool errorExecuted = false;
     std::vector<ToolCallCommit> toolCalls;
     std::vector<TimelineCommit> timeline;
+    // Invocation identities whose committed tool-result records were included
+    // in the provider request that settled as this outcome.
+    std::vector<std::string> deliveredToolResultIds;
 };
 
 // ---------------------------------------------------------------------------
@@ -399,6 +402,21 @@ struct ExecutionRecordOutcome
     std::string message;
     std::string recordId;
     std::int64_t seq = 0;
+};
+
+// The outcome of one committed-history fingerprint lookup (Mission 20): whether
+// a whole-document fingerprint was previously issued by a successful native
+// source operation for one session and one canonical file path. A single SQL
+// EXISTS query over the committed WAS records establishes it; no history table,
+// cache or state machine is introduced.
+struct SourceFingerprintOutcome
+{
+    bool succeeded = false;
+    int sqliteCode = 0;
+    std::string message;
+    // Whether a committed record establishes the fingerprint was previously
+    // issued by a successful native source operation for this session and path.
+    bool issued = false;
 };
 
 struct RepetitionOutcome
@@ -657,6 +675,14 @@ public:
                                                       const std::string& resultFingerprint,
                                                       const std::string& outcome,
                                                       const std::string& owner);
+
+    // Mission 20: whether one whole-document fingerprint was previously issued
+    // by a successful native source operation for this session and one canonical
+    // file path. One SQL EXISTS query over the committed WAS tool_result records
+    // establishes it; no history query retrieves records and no new table exists.
+    Submitted<SourceFingerprintOutcome> fingerprintPreviouslyIssued(
+        const std::string& sessionId, const std::string& fingerprint,
+        const std::string& canonicalPath, const std::string& owner);
 
     // Identify repeated equivalent operations against unchanged recorded
     // conditions and compare their results. minRun is the minimum run length

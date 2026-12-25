@@ -960,14 +960,26 @@ Submitted<CommitCompletionOutcome> SessionStore::commitInferenceCompletion(
 
             std::string eventPayload;
 
+            std::string deliveredIdsPayload = "[";
+            for (std::size_t index = 0; index < completion.deliveredToolResultIds.size(); ++index)
+            {
+                if (index > 0)
+                    deliveredIdsPayload += ",";
+                deliveredIdsPayload += "\"" +
+                    escapeJsonString(completion.deliveredToolResultIds[index]) + "\"";
+            }
+            deliveredIdsPayload += "]";
+
             if (completion.succeeded)
                 eventPayload = "{\"succeeded\":true,\"finishReason\":\"" +
-                               escapeJsonString(completion.finishReason) + "\"}";
+                               escapeJsonString(completion.finishReason) +
+                               "\",\"deliveredToolResultIds\":" + deliveredIdsPayload + "}";
             else
                 eventPayload = "{\"succeeded\":false,\"errorCode\":\"" +
                                escapeJsonString(completion.errorCode) +
                                "\",\"errorMessage\":\"" + escapeJsonString(completion.errorMessage) +
-                               "\",\"errorExecuted\":" + (completion.errorExecuted ? "true" : "false") + "}";
+                               "\",\"errorExecuted\":" + (completion.errorExecuted ? "true" : "false") +
+                               ",\"deliveredToolResultIds\":" + deliveredIdsPayload + "}";
 
             // One committed tool invocation payload. The actual parsed argument
             // object is carried exactly as it was assembled; absence is reported
@@ -1369,6 +1381,73 @@ Submitted<HistoryWindowOutcome> SessionStore::fetchHistoryWindow(const std::stri
             outcome->offset = startOffset;
             outcome->nextOffset = startOffset + returned;
             outcome->complete = !remainder;
+            outcome->succeeded = true;
+            result.succeeded = true;
+        },
+        owner, outcome);
+}
+// Mission 20: one committed-history fingerprint lookup. A single SQL EXISTS
+// query establishes whether the fingerprint was previously issued by a
+// successful native source operation for this session and canonical path. The
+// committed tool_result records of native source operations carry the resolved
+// path and the resulting content_hash in their serialized result content, and
+// their payload reports the truthful succeeded status; the EXISTS probe
+// compares those actual JSON fields exactly through SQLite's json_extract,
+// never pattern matching: no wildcard or substring coincidence in a fingerprint
+// or path can stand as prior issuance. No history retrieval, no new table, no
+// cache and no state machine: when the fingerprints match, no history query
+// happens at all.
+Submitted<SourceFingerprintOutcome> SessionStore::fingerprintPreviouslyIssued(
+    const std::string& sessionId, const std::string& fingerprint,
+    const std::string& canonicalPath, const std::string& owner)
+{
+    auto outcome = std::make_shared<SourceFingerprintOutcome>();
+
+    return submitOperation(
+        [outcome, sessionId, fingerprint, canonicalPath]
+        (sqlite::Connection& connection, database::OperationResult& result)
+        {
+            sqlite::ErrorInfo error;
+
+            if (sessionId.empty() || fingerprint.empty() || canonicalPath.empty())
+            {
+                failOperation(result, "a session identity, fingerprint and canonical path are required");
+                outcome->message = "a session identity, fingerprint and canonical path are required";
+                return;
+            }
+
+            sqlite::Statement statement;
+
+            // One EXISTS probe over the committed tool_result records. The
+            // resolved path and the resulting content_hash are read from the
+            // serialized result content and the truthful status from the payload
+            // through SQLite's json_extract, so the actual JSON fields are
+            // compared exactly: no wildcard or substring coincidence in a
+            // fingerprint or path can stand as prior issuance.
+            if (!connection.prepare(
+                    "SELECT EXISTS (SELECT 1 FROM session_records"
+                    " WHERE session_id = ? AND kind = 'tool_result'"
+                    " AND json_extract(content, '$.content_hash') = ?"
+                    " AND json_extract(content, '$.path') = ?"
+                    " AND json_extract(payload, '$.status') = 'succeeded')",
+                    statement, error))
+            {
+                outcome->message = error.describe();
+                return;
+            }
+
+            statement.bindText(1, sessionId);
+            statement.bindText(2, fingerprint);
+            statement.bindText(3, canonicalPath);
+
+            if (!statement.step(error))
+            {
+                failOperation(result, error.describe());
+                outcome->message = error.describe();
+                return;
+            }
+
+            outcome->issued = statement.columnInteger(0) != 0;
             outcome->succeeded = true;
             result.succeeded = true;
         },

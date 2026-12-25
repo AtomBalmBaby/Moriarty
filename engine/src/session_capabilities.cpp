@@ -1432,6 +1432,9 @@ const protocol::CapabilityDeclaration& NativeSessionCapability::declaration() co
             "agent.pending.delete", "Delete the pending delivery obligation without erasing history.", "agent_pending_delete",
             { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false),
               parameter("invocationId", "string", "The pending tool invocation identity.", true) }));
+        declaration.operations.push_back(operation(
+            "agent.pending.delete_all", "Delete every pending tool-result delivery obligation without erasing history.", "agent_pending_delete_all",
+            { parameter("sessionId", "string", "The target session. Defaults to the session you are executing in; supply an explicit identity only for an intentional cross-session operation.", false, false) }));
 
         declaration.operations.push_back(operation(
             "agent.auto_continue", "Read or set the session's Auto-continue setting. The setting is owned by the engine session, persisted across interface reloads and engine restarts, independently configurable for each session, and applied without an engine restart. Its absence reports the current setting; its presence sets it.",
@@ -1932,6 +1935,10 @@ protocol::InvocationOutcome NativeSessionCapability::invoke(const protocol::Invo
             if (idMember != nullptr)
                 idMember->asString(invocationId);
             loop->deletePendingResult(invocationId);
+        }
+        else if (suffix == "agent.pending.delete_all")
+        {
+            loop->deleteAllPendingResults();
         }
 
         else if (suffix == "agent.cancel_invocation")

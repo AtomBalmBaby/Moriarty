@@ -1880,6 +1880,9 @@ SourceOperation sourceOperationFromName(std::string_view name)
     if (name == "create")
         return SourceOperation::Create;
 
+    if (name == "append")
+        return SourceOperation::Append;
+
     if (name == "replace")
         return SourceOperation::Replace;
 
@@ -2389,44 +2392,75 @@ std::vector<SourceEditPatch> planSourceEdits(const SourceDocument& document,
 
         if (operation != "delete")
         {
+            // Mission 20: content accepts an ordinary multiline string — the
+            // preferred shape — or the legacy array of complete lines. A string's
+            // newlines are preserved as line separators and its lines are rejoined
+            // with the document's own line ending, so indentation, blank lines and
+            // intended source formatting survive exactly. A trailing newline is not
+            // an extra line. The array shape stays accepted unchanged.
             const protocol::Value* contentValue = edit.member("content");
 
-            if (contentValue == nullptr || contentValue->isNull() || !contentValue->isArray() ||
-                contentValue->size() == 0)
+            if (contentValue == nullptr || contentValue->isNull())
             {
-                invalid("content must be a nonempty array of complete lines without newline"
-                        " characters; use delete to remove lines.");
+                invalid(name + "content is mandatory for " + operation + "; supply an ordinary"
+                          " multiline string, for example \"content\": \"first line\nsecond line\n\","
+                          " or the legacy array of complete lines. Use delete to remove lines.");
                 return patches;
             }
 
-            for (const protocol::Value& line : contentValue->elements())
+            std::vector<std::string> contentLines;
+
+            if (contentValue->isString())
             {
-                if (!line.isString())
+                std::string contentText;
+                contentValue->asString(contentText);
+
+                if (contentText.empty())
                 {
-                    invalid("content must be a nonempty array of complete lines without newline"
-                            " characters; use delete to remove lines.");
+                    invalid(name + "content must not be empty; use delete to remove lines.");
                     return patches;
                 }
 
-                std::string lineText;
-                line.asString(lineText);
-
-                if (lineText.find('\r') != std::string::npos || lineText.find('\n') != std::string::npos)
+                contentLines = splitSourceDocument(contentText).lines;
+            }
+            else if (contentValue->isArray() && contentValue->size() > 0)
+            {
+                for (const protocol::Value& line : contentValue->elements())
                 {
-                    invalid("content lines cannot hold a carriage return or a newline; send complete"
-                            " lines and use delete to remove lines.");
-                    return patches;
+                    if (!line.isString())
+                    {
+                        invalid("content must be a nonempty array of complete lines without newline"
+                                " characters; use delete to remove lines.");
+                        return patches;
+                    }
+
+                    std::string lineText;
+                    line.asString(lineText);
+
+                    if (lineText.find('\r') != std::string::npos || lineText.find('\n') != std::string::npos)
+                    {
+                        invalid("content lines cannot hold a carriage return or a newline; send complete"
+                                " lines and use delete to remove lines.");
+                        return patches;
+                    }
+
+                    contentLines.push_back(lineText);
                 }
             }
+            else
+            {
+                invalid(name + "content must be a string or a nonempty array of complete lines."
+                        " An ordinary multiline string is preferred, for example"
+                        " \"content\": \"first line\nsecond line\n\"; use delete to remove lines.");
+                return patches;
+            }
 
-            for (std::size_t position = 0; position < contentValue->size(); ++position)
+            for (std::size_t position = 0; position < contentLines.size(); ++position)
             {
                 if (position != 0)
                     content += eol;
 
-                std::string lineText;
-                contentValue->element(position)->asString(lineText);
-                content += lineText;
+                content += contentLines[position];
             }
         }
 
@@ -2614,33 +2648,79 @@ std::string applySourcePatches(const std::string& text, const std::vector<Source
     return result;
 }
 
-// The expected_hash precondition: absent, unusable and stale are each reported
-// as they are, with the current fingerprint for recovery.
-protocol::ProtocolError checkExpectedHash(const std::string& fingerprint, const std::string& text)
+// The expected_hash precondition (Mission 20): absent and unusable are each
+// reported as they are; a stale fingerprint is distinguished from an unusable
+// one so the committed-history EXISTS recovery can run for it. The stale
+// report still names the current fingerprint for recovery.
+enum class FingerprintVerdict
 {
+    // The supplied fingerprint matches the current document bytes.
+    Match,
+
+    // No fingerprint was supplied.
+    Missing,
+
+    // The fingerprint is unusable: an unsupported algorithm or malformed digest.
+    Unusable,
+
+    // The fingerprint is well formed but does not match the current document.
+    Stale
+};
+
+FingerprintVerdict resolveExpectedFingerprint(const std::string& fingerprint, const std::string& text,
+                                              std::string& detail)
+{
+    detail.clear();
+
     if (fingerprint.empty())
-        return failure(protocol::ProtocolFailure::InvalidArgument,
-                        "expected_hash is mandatory; supply the whole-document fingerprint"
-                        " from source.read.", false, true);
+        return FingerprintVerdict::Missing;
 
     std::string message;
 
     if (!verifyContentFingerprint(text, fingerprint, message))
     {
         if (!message.empty())
-            return failure(protocol::ProtocolFailure::InvalidArgument,
-                            "the expected_hash is not a usable content fingerprint: " + message,
-                            false, true);
+        {
+            detail = message;
+            return FingerprintVerdict::Unusable;
+        }
 
-        return failure(protocol::ProtocolFailure::InvalidArgument,
-                        "the file changed since the fingerprint was taken: expected " + fingerprint +
-                        ", current " + contentFingerprint(text) +
-                        ". Reread the file and use the current fingerprint; no changes were applied.",
-                        false, true);
+        return FingerprintVerdict::Stale;
     }
 
-    return failure(protocol::ProtocolFailure::None, std::string(), false, false);
+    return FingerprintVerdict::Match;
 }
+
+// The refusal of an unusable or missing expected_hash, exactly as before.
+protocol::ProtocolError expectedHashRefusal(FingerprintVerdict verdict, const std::string& detail)
+{
+    if (verdict == FingerprintVerdict::Missing)
+        return failure(protocol::ProtocolFailure::InvalidArgument,
+                        "expected_hash is mandatory; supply the whole-document fingerprint"
+                        " from source.read.", false, true);
+
+    return failure(protocol::ProtocolFailure::InvalidArgument,
+                    "the expected_hash is not a usable content fingerprint: " + detail,
+                    false, true);
+}
+
+// The stale refusal retained when no committed-history match exists: it names
+// the current fingerprint for recovery.
+protocol::ProtocolError staleFingerprintRefusal(const std::string& fingerprint, const std::string& text)
+{
+    return failure(protocol::ProtocolFailure::InvalidArgument,
+                    "the file changed since the fingerprint was taken: expected " + fingerprint +
+                    ", current " + contentFingerprint(text) +
+                    ". Reread the file and use the current fingerprint; no changes were applied.",
+                    false, true);
+}
+
+// The warning carried in the result when a stale fingerprint is recovered
+// through the committed WAS records (Mission 20).
+const char* staleFingerprintWarning =
+    "WARNING: Your supplied file fingerprint was stale.\n"
+    "Reading the file before further edits is recommended\n"
+    "to prevent errors.";
 
 // The atomic replacement: the complete content is written to a temporary file
 // in the target's own directory, synchronised, and renamed over the target.
@@ -2762,7 +2842,8 @@ SourceEditWorker::SourceEditWorker(const StateMachineList& machines,
                                    std::string path,
                                    protocol::Value arguments,
                                    std::string correlationId,
-                                   protocol::InvocationEmitter* emitter)
+                                   protocol::InvocationEmitter* emitter,
+                                   std::string sessionId)
     : machines_(machines),
       settings_(std::move(settings)),
       owner_(owner),
@@ -2770,7 +2851,8 @@ SourceEditWorker::SourceEditWorker(const StateMachineList& machines,
       path_(std::move(path)),
       arguments_(std::move(arguments)),
       correlationId_(std::move(correlationId)),
-      emitter_(emitter)
+      emitter_(emitter),
+      sessionId_(std::move(sessionId))
 {
     state = sourceEdit::VALIDATE;
 }
@@ -2791,6 +2873,9 @@ std::string SourceEditWorker::describeState(StateValue value) const
 
         case sourceEdit::EXECUTE:
             return "source:EXECUTE";
+
+        case sourceEdit::STALE_CHECK:
+            return "source:STALE_CHECK";
 
         case sourceEdit::SETTLE:
             return "source:SETTLE";
@@ -3009,10 +3094,138 @@ void SourceEditWorker::executeCreate()
     outcome_.result = std::move(result);
 }
 
-void SourceEditWorker::executeReplace()
+// Mission 20: the shared stale-fingerprint resolution for the mutating
+// operations. When the supplied fingerprint matches, the operation proceeds
+// normally and no history query happens. When it is stale, one SQL EXISTS query
+// against the committed WAS records establishes whether the fingerprint was
+// previously issued by a successful native source operation for the same
+// session, project and canonical file path. A match proceeds against the
+// current file with the warning; no match retains the existing refusal.
+void SourceEditWorker::resolveFingerprint(const std::string& expected, const std::string& text)
 {
-    const std::string expected = stringArgument(arguments_, "expected_hash", std::string());
+    std::string detail;
+    const FingerprintVerdict verdict = resolveExpectedFingerprint(expected, text, detail);
 
+    if (verdict == FingerprintVerdict::Match)
+    {
+        staleCheckPending_ = false;
+        staleWarning_.clear();
+        return;
+    }
+
+    if (verdict == FingerprintVerdict::Missing || verdict == FingerprintVerdict::Unusable)
+    {
+        outcome_.succeeded = false;
+        outcome_.error = expectedHashRefusal(verdict, detail);
+        return;
+    }
+
+    // Stale: the committed-history EXISTS recovery runs when a store and a
+    // session identity are available; otherwise the existing refusal stands.
+    std::shared_ptr<session::SessionStore> store;
+
+    if (settings_.sessionStoreResolver != nullptr && !sessionId_.empty())
+        store = settings_.sessionStoreResolver(sessionId_);
+
+    if (store == nullptr)
+    {
+        outcome_.succeeded = false;
+        outcome_.error = staleFingerprintRefusal(expected, text);
+        return;
+    }
+
+    pendingText_ = text;
+    staleStore_ = std::move(store);
+    staleOwner_ = "source-stale-" + correlationId_;
+
+    staleSubmission_ = staleStore_->fingerprintPreviouslyIssued(
+        sessionId_, expected, path_, staleOwner_);
+
+    if (!staleSubmission_.submitted())
+    {
+        outcome_.succeeded = false;
+        outcome_.error = staleFingerprintRefusal(expected, text);
+        return;
+    }
+
+    staleCheckPending_ = true;
+}
+
+// The append performed against the current text, with the warning carried when
+// the fingerprint was stale but recovered through the committed records.
+void SourceEditWorker::performAppend(const std::string& text, const std::string& warning)
+{
+    const std::string content = stringArgument(arguments_, "content", std::string());
+
+    if (content.size() > settings_.maximumWriteBytes)
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::CapacityExhausted,
+                                 "the content exceeds the configured write bound of " +
+                                 std::to_string(settings_.maximumWriteBytes) + " bytes",
+                                 false, false);
+        return;
+    }
+
+    // The appended content stays distinct from the existing lines: an existing
+    // document without a terminal newline is terminated first, and appended
+    // content is itself terminated so the next append starts on its own line.
+    std::string appended = content;
+
+    if (!text.empty())
+    {
+        const SourceDocument existing = splitSourceDocument(text);
+
+        if (!existing.terminated)
+            appended = documentEol(text) + appended;
+
+        if (!appended.empty() && appended.back() != '\n' && appended.back() != '\r')
+            appended += documentEol(text);
+    }
+
+    const std::string resultText = text + appended;
+
+    if (resultText.size() > settings_.maximumWriteBytes)
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::CapacityExhausted,
+                                 "the appended content exceeds the configured write bound of " +
+                                 std::to_string(settings_.maximumWriteBytes) + " bytes",
+                                 false, false);
+        return;
+    }
+
+    std::string message;
+
+    if (!writeAtomically(path_, resultText, message))
+    {
+        outcome_.succeeded = false;
+        outcome_.error = failure(protocol::ProtocolFailure::Internal,
+                                 "the append could not be committed: " + message, false, true);
+        return;
+    }
+
+    const SourceDocument document = splitSourceDocument(resultText);
+
+    protocol::Value result = protocol::Value::object();
+    result.setMember("path", protocol::Value::text(path_));
+    result.setMember("previous_hash", protocol::Value::text(contentFingerprint(text)));
+    result.setMember("content_hash", protocol::Value::text(contentFingerprint(resultText)));
+    result.setMember("bytes", protocol::Value::integer(static_cast<std::int64_t>(resultText.size())));
+    result.setMember("total_lines", protocol::Value::integer(static_cast<std::int64_t>(document.lines.size())));
+    result.setMember("appended", protocol::Value::boolean(true));
+    result.setMember("atomic", protocol::Value::boolean(true));
+
+    if (!warning.empty())
+        result.setMember("warning", protocol::Value::text(warning));
+
+    outcome_.succeeded = true;
+    outcome_.resultType = "source_append";
+    outcome_.result = std::move(result);
+}
+
+void SourceEditWorker::executeAppend()
+{
     std::string text;
     protocol::ProtocolError error = readWholeSourceFile(path_, settings_.maximumReadBytes, text);
 
@@ -3026,15 +3239,26 @@ void SourceEditWorker::executeReplace()
         return;
     }
 
-    const protocol::ProtocolError hashError = checkExpectedHash(expected, text);
+    // expected_hash is optional for append: an absent fingerprint appends
+    // directly; a supplied one follows the same match/stale semantics.
+    const std::string expected = stringArgument(arguments_, "expected_hash", std::string());
 
-    if (!hashError.isNone())
+    if (expected.empty())
     {
-        outcome_.succeeded = false;
-        outcome_.error = std::move(hashError);
+        performAppend(text, std::string());
         return;
     }
 
+    resolveFingerprint(expected, text);
+
+    if (outcome_.error.isNone() && !staleCheckPending_)
+        performAppend(text, std::string());
+}
+
+// The whole-content replacement performed against the current text, with the
+// warning carried when the fingerprint was stale but recovered.
+void SourceEditWorker::performReplace(const std::string& text, const std::string& warning)
+{
     const std::string content = stringArgument(arguments_, "content", std::string());
 
     if (content.size() > settings_.maximumWriteBytes)
@@ -3068,15 +3292,16 @@ void SourceEditWorker::executeReplace()
     result.setMember("total_lines", protocol::Value::integer(static_cast<std::int64_t>(document.lines.size())));
     result.setMember("atomic", protocol::Value::boolean(true));
 
+    if (!warning.empty())
+        result.setMember("warning", protocol::Value::text(warning));
+
     outcome_.succeeded = true;
     outcome_.resultType = "source_replace";
     outcome_.result = std::move(result);
 }
 
-void SourceEditWorker::executeEdit()
+void SourceEditWorker::executeReplace()
 {
-    const std::string expected = stringArgument(arguments_, "expected_hash", std::string());
-
     std::string text;
     protocol::ProtocolError error = readWholeSourceFile(path_, settings_.maximumReadBytes, text);
 
@@ -3090,15 +3315,17 @@ void SourceEditWorker::executeEdit()
         return;
     }
 
-    const protocol::ProtocolError hashError = checkExpectedHash(expected, text);
+    resolveFingerprint(stringArgument(arguments_, "expected_hash", std::string()), text);
 
-    if (!hashError.isNone())
-    {
-        outcome_.succeeded = false;
-        outcome_.error = std::move(hashError);
-        return;
-    }
+    // A matching fingerprint proceeds normally; no history query happens.
+    if (outcome_.error.isNone() && !staleCheckPending_)
+        performReplace(text, std::string());
+}
 
+// The coordinated edit performed against the current text, with the warning
+// carried when the fingerprint was stale but recovered.
+void SourceEditWorker::performEdit(const std::string& text, const std::string& warning)
+{
     const protocol::Value* editsValue = arguments_.member("edits");
 
     if (editsValue == nullptr || editsValue->isNull())
@@ -3197,11 +3424,35 @@ void SourceEditWorker::executeEdit()
     result.setMember("changes", std::move(changes));
     result.setMember("atomic", protocol::Value::boolean(true));
 
+    if (!warning.empty())
+        result.setMember("warning", protocol::Value::text(warning));
+
     outcome_.succeeded = true;
     outcome_.resultType = "source_edit";
     outcome_.result = std::move(result);
 }
 
+void SourceEditWorker::executeEdit()
+{
+    std::string text;
+    protocol::ProtocolError error = readWholeSourceFile(path_, settings_.maximumReadBytes, text);
+
+    if (!error.isNone())
+    {
+        if (error.failure == protocol::ProtocolFailure::NotFound)
+            error.message = "no such file: " + path_ + "; use source.create to create it";
+
+        outcome_.succeeded = false;
+        outcome_.error = std::move(error);
+        return;
+    }
+
+    resolveFingerprint(stringArgument(arguments_, "expected_hash", std::string()), text);
+
+    // A matching fingerprint proceeds normally; no history query happens.
+    if (outcome_.error.isNone() && !staleCheckPending_)
+        performEdit(text, std::string());
+}
 void SourceEditWorker::executeOperation()
 {
     switch (operation_)
@@ -3212,6 +3463,10 @@ void SourceEditWorker::executeOperation()
 
         case SourceOperation::Create:
             executeCreate();
+            break;
+
+        case SourceOperation::Append:
+            executeAppend();
             break;
 
         case SourceOperation::Replace:
@@ -3293,6 +3548,109 @@ void SourceEditWorker::execute()
 
             executeOperation();
 
+            // A stale fingerprint whose committed-history EXISTS query is
+            // outstanding moves to its own state; the execution returns
+            // promptly while the query runs on the database boundary.
+            if (outcome_.error.isNone() && staleCheckPending_)
+                state = sourceEdit::STALE_CHECK;
+            else
+                state = sourceEdit::SETTLE;
+        }
+
+        break;
+
+        case sourceEdit::STALE_CHECK:
+        {
+            if (cancellationRequested_.load())
+            {
+                outcome_.succeeded = false;
+                outcome_.error = failure(protocol::ProtocolFailure::Cancelled,
+                                        "the source-editing execution was cancelled"
+                                        " while its stale fingerprint was verified",
+                                        false, false);
+
+                state = sourceEdit::SETTLE;
+
+                break;
+            }
+
+            if (timedOut())
+            {
+                outcome_.succeeded = false;
+                outcome_.error = failure(protocol::ProtocolFailure::Internal,
+                                        "the source-editing execution exceeded its own timeout of " +
+                                        std::to_string(settings_.operationTimeout.count()) + " ms"
+                                        " while its stale fingerprint was verified",
+                                        false, true);
+
+                state = sourceEdit::SETTLE;
+
+                break;
+            }
+
+            // Observe the EXISTS query completion. Return promptly while it
+            // runs; the machine owns its own waiting.
+            database::CompletedOperation record;
+
+            if (!staleStore_->scope()->takeCompletedFor(staleOwner_, record))
+                return;
+
+            // The query could not be performed: the existing refusal stands
+            // and is reported by its real reason.
+            if (record.status != database::OperationStatus::Succeeded ||
+                staleSubmission_.outcome == nullptr || !staleSubmission_.outcome->succeeded)
+            {
+                outcome_.succeeded = false;
+                outcome_.error = staleFingerprintRefusal(
+                    stringArgument(arguments_, "expected_hash", std::string()), pendingText_);
+
+                state = sourceEdit::SETTLE;
+
+                break;
+            }
+
+            const bool issued = staleSubmission_.outcome->issued;
+
+            staleSubmission_ = session::Submitted<session::SourceFingerprintOutcome>{};
+            staleCheckPending_ = false;
+
+            if (!issued)
+            {
+                // No committed record establishes prior issuance: the existing
+                // fingerprint refusal is retained.
+                outcome_.succeeded = false;
+                outcome_.error = staleFingerprintRefusal(
+                    stringArgument(arguments_, "expected_hash", std::string()), pendingText_);
+
+                state = sourceEdit::SETTLE;
+
+                break;
+            }
+
+            // A match exists: the operation proceeds against the current file
+            // contents, subject to normal edit validation, with the warning.
+            switch (operation_)
+            {
+                case SourceOperation::Append:
+                    performAppend(pendingText_, staleFingerprintWarning);
+                    break;
+
+                case SourceOperation::Replace:
+                    performReplace(pendingText_, staleFingerprintWarning);
+                    break;
+
+                case SourceOperation::Edit:
+                    performEdit(pendingText_, staleFingerprintWarning);
+                    break;
+
+                default:
+                    outcome_.succeeded = false;
+                    outcome_.error = failure(protocol::ProtocolFailure::UnknownOperation,
+                                            "the source capability does not provide this operation",
+                                            false, false);
+                    break;
+            }
+
             state = sourceEdit::SETTLE;
         }
 
@@ -3367,9 +3725,14 @@ const protocol::CapabilityDeclaration& NativeSourceEditCapability::declaration()
         declaration.description =
             "Native source editing performed by the C++ engine against the filesystem of the"
             " machine hosting the engine. Source files are read with line numbers and whole-"
-            " document fingerprints; files are created, replaced and edited with fingerprint-"
-            " verified, atomically committed changes. No editor file-operation restriction is"
-            " applied.";
+            " document fingerprints; files are created, appended, replaced and edited with"
+            " fingerprint-verified, atomically committed changes. Content accepts an ordinary"
+            " multiline string whose newlines, indentation and blank lines are preserved exactly"
+            " (the legacy array of complete lines stays accepted). expected_hash is the"
+            " whole-document fingerprint from source.read; a stale fingerprint is recovered"
+            " through the session's committed history when it was previously issued by a"
+            " successful source operation for the same file, with an explicit warning, and is"
+            " otherwise refused. Every successful operation returns the resulting fingerprint.";
         declaration.origin = nativeHostingOrigin;
 
         declaration.operations.push_back(operation(
@@ -3390,41 +3753,79 @@ const protocol::CapabilityDeclaration& NativeSourceEditCapability::declaration()
         declaration.operations.push_back(operation(
             "create",
             "Create a new file with exact content. An existing file is refused: replace its"
-            " contents with source.replace or edit it with source.edit; deletion is not required.",
+            " contents with source.replace or edit it with source.edit; deletion is not required."
+            " Example: {\"path\":\"src/app.py\",\"content\":\"def main():\\n    print(\\\"hi\\\")\\n\"}."
+            " The result reports the whole-document content_hash of the created file.",
             "source_create",
             {
                 parameter("path", "string", "The file to create. Absolute, or relative to the"
                           " session's project workspace.", true),
-                parameter("content", "string", "The complete content to write. Unicode and trailing"
+                parameter("content", "string", "The complete content to write as an ordinary"
+                          " multiline string. Unicode, indentation, blank lines and trailing"
                           " newline semantics are preserved exactly.", true)
+            },
+            false));
+
+        declaration.operations.push_back(operation(
+            "append",
+            "Append content to the end of an existing file, atomically. expected_hash is"
+            " optional: omit it to append directly, or supply the whole-document fingerprint"
+            " from source.read to verify the file is unchanged. Example:"
+            " {\"path\":\"src/app.py\",\"content\":\"# notes\\n\"}. The result reports"
+            " previous_hash and the resulting content_hash.",
+            "source_append",
+            {
+                parameter("path", "string", "The file to append to. Absolute, or relative to the"
+                          " session's project workspace.", true),
+                parameter("expected_hash", "string", "The whole-document fingerprint from"
+                          " source.read. Optional: append proceeds when it matches or when the"
+                          " committed history establishes it was previously issued for this file.",
+                          false),
+                parameter("content", "string", "The content appended as an ordinary multiline"
+                          " string, preserved exactly; the appended content is terminated so the"
+                          " next append starts on its own line.", true)
             },
             false));
 
         declaration.operations.push_back(operation(
             "replace",
             "Replace a file's complete contents atomically. expected_hash is the whole-document"
-            " fingerprint from source.read; a changed document is reported stale and nothing is"
-            " modified.",
+            " fingerprint from source.read. Example: {\"path\":\"src/app.py\","
+            "\"expected_hash\":\"sha256:...\",\"content\":\"new contents\\n\"}. A stale"
+            " fingerprint is recovered through the committed history with a warning when it was"
+            " previously issued for this file, and otherwise refused. The result reports"
+            " previous_hash and the resulting content_hash.",
             "source_replace",
             {
                 parameter("path", "string", "The file to replace.", true),
                 parameter("expected_hash", "string", "The whole-document fingerprint from source.read.", true),
-                parameter("content", "string", "The complete replacement content.", true)
+                parameter("content", "string", "The complete replacement content as an ordinary"
+                          " multiline string, preserved exactly.", true)
             },
             false));
 
         declaration.operations.push_back(operation(
             "edit",
-            "Apply coordinated line edits against the snapshot expected_hash names: replace,"
-            " delete, insert_before, insert_after, replace_text. All edits are validated before"
-            " the file is modified; overlapping, ambiguous or stale requests are refused without"
-            " partial modification.",
+            "Apply coordinated line edits against the snapshot expected_hash names. Each edit"
+            " object names its operation: replace (one line via \"line\", a range via"
+            " \"start_line\" and \"end_line\"), delete (line or range), insert_before /"
+            " insert_after (\"line\"), replace_text (\"line\" + \"old_text\", or"
+            " \"match_scope\":\"unique\" for document-wide matching). content is an ordinary"
+            " multiline string — newlines, indentation and blank lines are preserved exactly —"
+            " or the legacy array of complete lines. Example:"
+            " {\"path\":\"src/app.py\",\"expected_hash\":\"sha256:...\",\"edits\":["
+            "{\"operation\":\"replace\",\"start_line\":2,\"end_line\":3,"
+            "\"content\":\"new definition\\n\\tindented body\\n\"}]}. All edits are"
+            " validated before the file is modified; overlapping, ambiguous or stale requests are"
+            " refused without partial modification. The result reports every applied change and"
+            " the resulting content_hash.",
             "source_edit",
             {
                 parameter("path", "string", "The file to edit.", true),
                 parameter("expected_hash", "string", "The whole-document fingerprint from source.read.", true),
-                parameter("edits", "array", "The edit operations. Each names its own fields; "
-                          "operation-dependent rules are validated by the operation.", true)
+                parameter("edits", "array", "The edit operations. Each names its own fields;"
+                          " operation-dependent rules are validated by the operation, and the"
+                          " validation names the accepted shape with an example.", true)
             },
             false));
 
@@ -3570,7 +3971,7 @@ protocol::InvocationOutcome NativeSourceEditCapability::invoke(const protocol::I
     const std::shared_ptr<SourceEditWorker> worker = machines_.create<SourceEditWorker>(
         machines_, workerSettings, this, operation,
         stringArgument(request.arguments, "path", std::string()),
-        request.arguments, request.correlationId, request.emitter);
+        request.arguments, request.correlationId, request.emitter, request.sessionId);
 
     *workerReference = worker;
 

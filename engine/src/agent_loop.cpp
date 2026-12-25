@@ -132,6 +132,12 @@ AgentLoop::AgentLoop(ThreadedRegistry& workers,
     state = loop::WAIT;
     lastObserveAt_ = std::chrono::steady_clock::now();
 
+    // Keep only the existing polling and observation normalization.
+    if (settings_.pollingInterval.count() <= 0)
+        settings_.pollingInterval = std::chrono::milliseconds(100);
+    if (settings_.observationTimeout.count() <= 0)
+        settings_.observationTimeout = std::chrono::milliseconds(60000);
+
     // This instance's own identity tag: when it was created, plus a
     // process-wide discriminator. Every operator record identity carries it,
     // so a recreated loop never emits an identity the authoritative history
@@ -399,7 +405,45 @@ bool AgentLoop::deletePendingResult(const std::string& invocationId)
     if (callId != invocationCallIds_.end() && !callId->second.empty())
         excludedCallIds_.insert(callId->second);
 
+    bool remainingEligibleResult = false;
+    for (const std::string& resultId : knownResultInvocations_)
+    {
+        if (deliveredResults_.count(resultId) != 0)
+            continue;
+
+        const auto disposition = pendingDispositions_.find(resultId);
+        if (disposition == pendingDispositions_.end() ||
+            disposition->second == PendingDisposition::Send)
+        {
+            remainingEligibleResult = true;
+            break;
+        }
+    }
+
+    if (!remainingEligibleResult)
+        deliveryNeeded_ = false;
+
     return true;
+}
+
+void AgentLoop::deleteAllPendingResults()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    for (const std::string& invocationId : knownResultInvocations_)
+    {
+        if (deliveredResults_.count(invocationId) != 0)
+            continue;
+
+        pendingDispositions_[invocationId] = PendingDisposition::Delete;
+        deliveredResults_.insert(invocationId);
+
+        const auto callId = invocationCallIds_.find(invocationId);
+        if (callId != invocationCallIds_.end() && !callId->second.empty())
+            excludedCallIds_.insert(callId->second);
+    }
+
+    deliveryNeeded_ = false;
 }
 
 AgentStatus AgentLoop::status() const
@@ -664,8 +708,6 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
     // admitted after the whole observation: an invocation whose result is not
     // committed, and a result that no settled request has carried yet.
     std::vector<InvocationCandidate> outstandingInvocations;
-    std::vector<std::pair<std::int64_t, std::string>> unsettledResults;
-    std::int64_t lastSettledSeq = 0;
 
     for (const session::SessionRecord& record : records)
     {
@@ -731,7 +773,10 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
                 readNodeBoolean(*completeNode, complete);
 
             if (!callId.empty())
+            {
                 invocationCallIds_[record.id] = callId;
+                toolCallInvocationIds_[callId] = record.id;
+            }
 
             // An incomplete call is recorded as incomplete with its problem
             // and is never an executable invocation. Only complete, coherent
@@ -787,6 +832,8 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
             std::string status = "succeeded";
             if (record.payload.find("\"status\":\"failed\"") != std::string::npos)
                 status = "failed";
+            else if (record.payload.find("\"status\":\"refused\"") != std::string::npos)
+                status = "refused";
 
             if (nowTracker_ != nullptr)
                 nowTracker_->toolResult(sessionId_, toolCallId, status, record.content);
@@ -806,17 +853,50 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
                 continue;
             }
 
-            // Whether this result is an outstanding delivery obligation is
-            // settled after the observation, by the position of the last
-            // settled request; earlier results are history whose obligation
-            // is settled and is never re-reported as awaiting a decision.
-            unsettledResults.emplace_back(record.seq, record.parentId);
-        }
+            if (settledDeliveredResultIds_.count(record.parentId) != 0 ||
+                deliveredResults_.count(record.parentId) != 0)
+            {
+                deliveredResults_.insert(record.parentId);
+                continue;
+            }
 
-        // Thinking is not model input. A settled request marks the position up to
-        // which committed information has been carried by an inference request.
-        if (record.kind == session::recordEvent && record.seq > lastSettledSeq)
-            lastSettledSeq = record.seq;
+            // This result was not named by any settled request that carried it.
+            deliveryNeeded_ = true;
+        }
+        else if (record.kind == session::recordEvent)
+        {
+            json::Document payloadDocument;
+            std::string parseMessage;
+
+            if (json::Document::parse(record.payload, payloadDocument, parseMessage))
+            {
+                const json::Node* delivered = payloadDocument.root().member("deliveredToolResultIds");
+
+                if (delivered != nullptr && delivered->isArray())
+                {
+                    for (const json::Node& entry : delivered->children())
+                    {
+                        std::string invocationId;
+                        if (!entry.asString(invocationId, parseMessage))
+                            continue;
+
+                        settledDeliveredResultIds_.insert(invocationId);
+
+                        if (knownResultInvocations_.count(invocationId) == 0)
+                            continue;
+
+                        const auto disposition = pendingDispositions_.find(invocationId);
+                        if (disposition != pendingDispositions_.end() &&
+                            (disposition->second == PendingDisposition::Withhold ||
+                             disposition->second == PendingDisposition::Delete))
+                            continue;
+
+                        deliveredResults_.insert(invocationId);
+                    }
+                }
+            }
+
+        }
     }
 
     // An invocation whose result is not committed is outstanding work and is
@@ -831,16 +911,6 @@ void AgentLoop::processObservedRecords(const std::vector<session::SessionRecord>
             ++recoveredCount;
         }
 
-    // The position of the last settled request decides each result's
-    // standing: a result it has already carried is history, so its delivery
-    // obligation is settled here and it is never re-reported as awaiting the
-    // operator's decision after a recreation; a result after that position is
-    // an outstanding delivery obligation, so progression continues.
-    for (const std::pair<std::int64_t, std::string>& entry : unsettledResults)
-        if (entry.first > lastSettledSeq)
-            deliveryNeeded_ = true;
-        else
-            deliveredResults_.insert(entry.second);
 
     if (recoveredCount > 0)
         interventionReason_ = std::to_string(recoveredCount) +
@@ -1061,6 +1131,7 @@ void AgentLoop::arrangeDelivery()
         std::lock_guard<std::mutex> lock(mutex_);
 
         std::vector<inference::CanonicalMessage> messages;
+        request.deliveredToolResultIds.clear();
 
         for (const inference::CanonicalMessage& message : active->canonicalMessages())
         {
@@ -1070,6 +1141,14 @@ void AgentLoop::arrangeDelivery()
                 continue;
 
             messages.push_back(message);
+
+            if (message.role == inference::MessageRole::Tool &&
+                !message.toolCallId.empty())
+            {
+                const auto found = toolCallInvocationIds_.find(message.toolCallId);
+                if (found != toolCallInvocationIds_.end())
+                    request.deliveredToolResultIds.push_back(found->second);
+            }
         }
 
         // Request identities continue from the session's committed position. A
@@ -1096,6 +1175,7 @@ void AgentLoop::arrangeDelivery()
         lastDeliveredContextRevision_ = active->revision();
     }
 
+    std::vector<std::string> deliveredResultIds = request.deliveredToolResultIds;
     const queue::QueueSubmission submission = outgoing_->submit(std::move(request));
 
     if (submission == queue::QueueSubmission::Accepted)
@@ -1106,22 +1186,21 @@ void AgentLoop::arrangeDelivery()
         std::lock_guard<std::mutex> lock(mutex_);
 
         deliveredRequestIds_.insert(requestId);
-        // Every eligible committed result observed so far is carried by this
-        // request, so its delivery obligation is settled here.
-        for (const std::string& invocationId : knownResultInvocations_)
-            if (deliveredResults_.count(invocationId) == 0)
-            {
-                PendingDisposition disposition = PendingDisposition::Undecided;
-                const auto found = pendingDispositions_.find(invocationId);
-                if (found != pendingDispositions_.end())
-                    disposition = found->second;
 
-                if (disposition == PendingDisposition::Withhold ||
-                    disposition == PendingDisposition::Delete)
-                    continue;
+        // Only the tool-result identities actually present in this request are
+        // settled. A result omitted by context projection or operator withhold
+        // remains an outstanding or withheld obligation.
+        for (const std::string& invocationId : deliveredResultIds)
+        {
+            settledDeliveredResultIds_.insert(invocationId);
 
+            const auto disposition = pendingDispositions_.find(invocationId);
+            if (disposition == pendingDispositions_.end() ||
+                disposition->second == PendingDisposition::Send ||
+                disposition->second == PendingDisposition::Undecided)
                 deliveredResults_.insert(invocationId);
-            }
+        }
+
     }
     else if (submission == queue::QueueSubmission::Refused)
     {

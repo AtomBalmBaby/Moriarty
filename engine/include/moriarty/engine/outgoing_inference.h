@@ -65,6 +65,12 @@ struct OutgoingInferenceRequest
     // no context revision was established for the request.
 
     std::int64_t contextRevision = 0;
+
+    // Invocation identities whose committed tool-result records were included
+    // in this provider request. Delivery accounting uses these identities, not
+    // a guessed committed-sequence position.
+    std::vector<std::string> deliveredToolResultIds;
+
     // Whether model tool descriptors are encoded for the request.
     bool includeTools = true;
 

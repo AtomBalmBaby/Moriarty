@@ -457,6 +457,7 @@ export class MoriartyCanvasProvider implements vscode.WebviewViewProvider {
       case "pending-send": await service.pendingSend(typeof options.invocationId === "string" ? options.invocationId : ""); break
       case "pending-withhold": await service.pendingWithhold(typeof options.invocationId === "string" ? options.invocationId : ""); break
       case "pending-delete": await service.pendingDelete(typeof options.invocationId === "string" ? options.invocationId : ""); break
+      case "pending-delete-all": await service.pendingDeleteAll(); break
       case "provider": await service.setProvider(typeof options.provider === "string" ? options.provider : "", typeof options.model === "string" ? options.model : ""); break
       case "refresh": await service.refresh(); break
     }
