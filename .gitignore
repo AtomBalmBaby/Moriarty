@@ -7,7 +7,7 @@ node_modules
 *.vsix
 *.vsix.sha256
 /test-results/
-out-test/
+
 
 # local Claude Code settings and worktrees
 .claude/
