@@ -837,7 +837,11 @@ export class NativeProtocolClient extends EventEmitter {
     const outcome = new Promise<InvocationSettlement>((resolve) => {
       this.outstanding.set(id, { operation, resolve })
 
-      const sent = this.send({ kind: "invoke", id, participant: this.participant, operation, receiver, content: suppliedValues })
+      // A receiver is transmitted only when one is actually supplied, so an absent
+      // receiver stays absent and an explicitly transmitted one survives serialization
+      // intact under hasReceiver, matching the native originate path exactly
+      // (Week52 Assignment 4, D1).
+      const sent = this.send({ kind: "invoke", id, participant: this.participant, operation, ...(receiver.length > 0 ? { hasReceiver: true, receiver } : {}), content: suppliedValues })
 
       if (sent !== null) {
         this.outstanding.delete(id)

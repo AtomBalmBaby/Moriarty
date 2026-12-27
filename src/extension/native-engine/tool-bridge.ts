@@ -182,30 +182,129 @@ const parameterFor = (
   return declaration
 }
 
+/**
+ * The fully qualified identity of a resource relative to its namespace: the complete
+ * ancestor chain, not just the leaf name. Resources with identical leaf names under
+ * different ancestors therefore keep distinct operation addresses, so every variant
+ * stays reachable (Week52 Assignment 4, D3).
+ */
+const resourceIdentity = (
+  namespace: MoriartyNamespaceContract,
+  resource: MoriartyResourceContract
+): string => {
+  if (resource.parent === namespace.name) return resource.name
+  const prefix = `${namespace.name}.`
+  return resource.parent.startsWith(prefix)
+    ? `${resource.parent.slice(prefix.length)}.${resource.name}`
+    : resource.name
+}
+
+/** The ancestor resources above one resource, ordered from the namespace's direct
+ *  children down to the resource's own parent. */
+const ancestorResources = (
+  namespace: MoriartyNamespaceContract,
+  resource: MoriartyResourceContract
+): MoriartyResourceContract[] => {
+  const byIdentity = new Map<string, MoriartyResourceContract>()
+  for (const entry of namespace.resources ?? [])
+    byIdentity.set(`${entry.parent}.${entry.name}`, entry)
+
+  const chain: MoriartyResourceContract[] = []
+  let parent = resource.parent
+  while (parent !== namespace.name) {
+    const ancestor = byIdentity.get(parent)
+    if (!ancestor) break
+    chain.unshift(ancestor)
+    parent = ancestor.parent
+  }
+  return chain
+}
+
+/** The parameter that discriminates a receiver instance: the resource's own selector
+ *  where it declares one, else the nearest ancestor's selector, else the namespace's
+ *  own selector. Selectors declared on ancestors are inherited rather than lost
+ *  (Week52 Assignment 4, D2). A resource with no discriminator anywhere in its
+ *  ancestry has none, and nothing is forced onto it. */
+const selectorParameterFor = (
+  namespace: MoriartyNamespaceContract,
+  resource: MoriartyResourceContract,
+  chain: readonly MoriartyResourceContract[]
+): string => {
+  if (resource.selector?.parameter) return resource.selector.parameter
+  for (let index = chain.length - 1; index >= 0; --index) {
+    const parameter = chain[index].selector?.parameter
+    if (parameter) return parameter
+  }
+  return (namespace.selectors ?? []).find((entry) => entry.segment === namespace.name)?.parameter ?? ""
+}
+
+/** Every discriminator parameter declared along the resource's ancestry, so the
+ *  advertised argument contract accepts the arguments its execution handler reads
+ *  instead of refusing them as unknown (Week52 Assignment 4, D4). */
+const inheritedDiscriminatorParameters = (
+  tools: MoriartyHierarchyRegistry,
+  namespace: MoriartyNamespaceContract,
+  resource: MoriartyResourceContract,
+  chain: readonly MoriartyResourceContract[]
+): ParameterDeclaration[] => {
+  const names = new Set<string>()
+  if (resource.selector?.parameter) names.add(resource.selector.parameter)
+  for (const ancestor of chain)
+    if (ancestor.selector?.parameter) names.add(ancestor.selector.parameter)
+  const namespaceSelector = (namespace.selectors ?? []).find((entry) => entry.segment === namespace.name)
+  if (namespaceSelector?.parameter) names.add(namespaceSelector.parameter)
+
+  const declarations: ParameterDeclaration[] = []
+  for (const name of names)
+    declarations.push({
+      name,
+      type: (tools.getParameter(name)?.type ?? "string") as ParameterType,
+      description: tools.getParameter(name)?.description ?? "The receiver instance discriminator of the resource hierarchy.",
+      required: false
+    })
+  return declarations
+}
+
 const operationFor = (
   tools: MoriartyHierarchyRegistry,
   method: MoriartyMethodContract,
-  receiverDependent: boolean
-): OperationDeclaration => ({
-  name: method.name,
-  description: method.purpose,
-  resultType: method.resultType,
-  parameters: method.parameters.map((parameter) => parameterFor(tools, parameter)),
-  streamed: false,
-  receiverDependent
-})
+  receiverDependent: boolean,
+  inherited: readonly ParameterDeclaration[] = []
+): OperationDeclaration => {
+  const parameters = method.parameters.map((parameter) => parameterFor(tools, parameter))
+  const declared = new Set(parameters.map((parameter) => parameter.name))
+  for (const candidate of inherited)
+    if (!declared.has(candidate.name)) parameters.push(candidate)
+  return {
+    name: method.name,
+    description: method.purpose,
+    resultType: method.resultType,
+    parameters,
+    streamed: false,
+    receiverDependent
+  }
+}
 
 const resourceFor = (
   tools: MoriartyHierarchyRegistry,
+  namespace: MoriartyNamespaceContract,
   resource: MoriartyResourceContract
-): ResourceDeclaration => ({
-  name: resource.name,
-  description: resource.purpose,
-  // The parameter that discriminates a receiver instance. A resource without one is not
-  // receiver-dependent, so nothing is forced onto it.
-  selectorParameter: resource.selector?.parameter ?? "",
-  operations: resource.methods.map((method) => operationFor(tools, method, true))
-})
+): ResourceDeclaration => {
+  const chain = ancestorResources(namespace, resource)
+  const selectorParameter = selectorParameterFor(namespace, resource, chain)
+  const inherited = inheritedDiscriminatorParameters(tools, namespace, resource, chain)
+  return {
+    // The complete resource identity, not the flattened leaf name.
+    name: resourceIdentity(namespace, resource),
+    description: resource.purpose,
+    selectorParameter,
+    // A resource operation is receiver-dependent exactly when a discriminator parameter
+    // exists to carry its receiver; a resource with no discriminator anywhere in its
+    // ancestry is not receiver-dependent.
+    operations: resource.methods.map((method) => operationFor(tools, method, Boolean(selectorParameter), inherited))
+  }
+}
+
 
 /**
  * Derive one capability declaration from an already registered hierarchical namespace.
@@ -237,7 +336,7 @@ export const declarationForNamespace = (
     declaration.operations.push(operationFor(tools, method, false))
 
   for (const resource of namespace.resources ?? [])
-    declaration.resources.push(resourceFor(tools, resource))
+    declaration.resources.push(resourceFor(tools, namespace, resource))
 
   return declaration
 }
@@ -422,9 +521,10 @@ export class ExtensionToolBridge {
 
     const supplied: Record<string, unknown> = { ...request.arguments }
 
-    // A receiver discriminates a resource instance, so its selector parameter carries it.
+    // The resource identity is the complete ancestor chain, so the resolved resource
+    // carries selectors inherited from its ancestry rather than only the leaf's own.
     const resource = resourceSegments.length > 0
-      ? declaration.resources.find((entry) => entry.name === resourceSegments[resourceSegments.length - 1])
+      ? declaration.resources.find((entry) => entry.name === resourceSegments.join("."))
       : undefined
 
     if (request.receiver.length > 0 && resource?.selectorParameter)
