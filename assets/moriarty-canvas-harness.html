@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Moriarty Canvas Initialization Harness</title>
+  <link href="codicon.css" rel="stylesheet">
+  <style>
+    html, body, #moriarty-canvas { width: 100%; height: 100%; margin: 0; }
+    .moriarty-canvas { height: 100%; display: flex; flex-direction: column; background: #1e1e1e; color: #cccccc; }
+    .moriarty-canvas-controls { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid #3c3c3c; }
+    .moriarty-canvas-menu-root { position: relative; display: flex; }
+    .moriarty-canvas-menu-gear { display: inline-flex; justify-content: center; align-items: center; background: transparent; border: 0; color: #cccccc; opacity: 0.6; cursor: pointer; padding: 4px 6px; }
+    .moriarty-canvas-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 30; width: max-content; min-width: 200px; max-height: 60vh; overflow-y: auto; margin: 0; padding: 4px 0; list-style: none; background: #252526; border: 1px solid #3c3c3c; }
+    .moriarty-canvas-menu-group { margin: 0; padding: 0; list-style: none; }
+    .moriarty-canvas-menu-item { margin: 0; }
+    .moriarty-canvas-menu-row { display: flex; align-items: center; gap: 6px; width: 100%; background: transparent; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; padding: 4px 8px; white-space: nowrap; }
+    .moriarty-canvas-menu-depth-1 { padding-inline-start: 20px; }
+    .moriarty-canvas-menu-depth-2 { padding-inline-start: 32px; }
+    .moriarty-canvas-menu-chevron { width: 14px; flex: none; opacity: 0.7; }
+    .moriarty-canvas-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .moriarty-canvas-menu-category { padding: 4px 8px 4px 20px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #8a8a8a; }
+    .moriarty-canvas-menu-separator { height: 1px; background: #3c3c3c; }
+    .moriarty-canvas-grid { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; align-content: start; padding: 12px; overflow: auto; }
+    .moriarty-canvas-empty { grid-column: 1 / -1; min-height: 180px; display: grid; place-items: center; border: 1px dashed #3c3c3c; color: #8a8a8a; }
+    .moriarty-canvas-widget { min-height: 120px; border: 1px solid #3c3c3c; background: #252526; padding: 12px; display: flex; flex-direction: column; }
+    .moriarty-canvas-widget-placeholder { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+    .moriarty-canvas-widget-remove { align-self: flex-end; margin-top: auto; background: #2d2d30; border: 0; color: #cccccc; padding: 4px 8px; cursor: pointer; }
+    .moriarty-clock { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; overflow: hidden; }
+    .moriarty-clock-time { font-variant-numeric: tabular-nums; font-weight: 600; font-size: clamp(1.25rem, 22cqi, 3rem); letter-spacing: 0.02em; }
+  </style>
+</head>
+<body>
+  <div id="moriarty-canvas"></div>
+  <script>
+    // The extension half of the canvas protocol, stubbed so the real bundle can be
+    // exercised without a VS Code host. Widget types and layouts mirror the
+    // extension's registry and manager.
+    const STATE = {
+      canvasLocation: "primary-sidebar",
+      types: [
+        { id: "widget-one", title: "Widget One", category: "Core" },
+        { id: "widget-flex", title: "Widget Flex", category: "Core" },
+        { id: "clock", title: "Clock", category: "Utilities" }
+      ],
+      layouts: [
+        { instanceId: "canvas-widget-primary-1", canvas: "primary-sidebar", visible: true, typeId: "clock" },
+        { instanceId: "canvas-widget-primary-2", canvas: "primary-sidebar", visible: true, typeId: "widget-one" }
+      ]
+    }
+    const received = []
+    window.acquireVsCodeApi = () => ({
+      postMessage(message) {
+        received.push(message)
+        if (message && message.type === "moriarty-canvas-ready") {
+          window.postMessage({ type: "moriarty-canvas-state", data: STATE }, "*")
+        }
+      }
+    })
+    window.addEventListener("message", (event) => {
+      if (event.data && event.data.type === "moriarty-canvas-harness-log") {
+        document.title = event.data.text
+      }
+    })
+  </script>
+  <script src="../out/canvas.js"></script>
+</body>
+</html>
