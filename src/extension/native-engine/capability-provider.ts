@@ -34,6 +34,40 @@ import { ManagedExecutionEngine } from "../command/managed-execution"
 import { WorkspaceView } from "../tools/view"
 import { createHierarchicalGitExecutionService } from "../git/hierarchical-service"
 import type { AuthorizationSnapshot, ManagedCommandScope } from "../../common/managed-command-contract"
+import type { InvocationRequest, ProtocolFailure } from "../../native-protocol"
+
+/**
+ * Week52 Assignment 3 capability safety.
+ *
+ * The chat-independent bash binding below builds an authorization snapshot with
+ * mode "allow" unconditionally: until appropriate operator authorization
+ * handling exists, that path must not silently expose bridged execution to the
+ * engine. These namespaces are therefore refused for engine-originated
+ * invocations by the tool bridge's authorization gate, without executing, and
+ * the refusal states that nothing ran. The legacy chat path binds its own
+ * authorization and is unaffected; nothing here repairs the legacy capability
+ * hierarchy.
+ */
+export const REFUSED_ENGINE_ORIGIN_NAMESPACES: readonly string[] = ["bash"]
+
+/**
+ * The bridge authorization gate: refuses engine-originated invocations of the
+ * guarded namespaces with an honest structured failure. The refusal is reported
+ * before execution, so `executed` stays false and no cause is invented.
+ */
+export const engineOriginAuthorizationGate = (request: InvocationRequest): ProtocolFailure | null =>
+{
+  const namespace = request.operation.split(".")[0] ?? ""
+
+  if (!REFUSED_ENGINE_ORIGIN_NAMESPACES.includes(namespace)) return null
+
+  return {
+    code: "UNAUTHORIZED",
+    message: `engine-originated ${request.operation} is refused: no operator authorization handling exists for bridged ${namespace} execution`,
+    retryable: false,
+    executed: false
+  }
+}
 
 export interface ProductionCapabilityProviderOptions {
   /**
@@ -71,9 +105,9 @@ export const initializeProductionCapabilityProvider = (
 ): string[] => {
   const declared: string[] = []
 
-  // Bash: declared unconditionally; its implementation binds lazily upon
-  // invocation through a chat-independent managed execution engine confined to
-  // the participant's own workspace.
+  // Bash: declared unconditionally for the shared inventory; engine-originated
+  // execution through the bridge is refused by the authorization gate above
+  // until operator authorization handling exists (Week52 Assignment 3).
   declareBashCapabilities(hierarchy)
   hierarchy.registerImplementationInitializer("bash", async () => {
     bindChatIndependentBash(options, hierarchy)

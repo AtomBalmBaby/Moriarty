@@ -49,6 +49,8 @@ import { NativeInferenceService } from "./inference-service"
 import { NativeSessionContextService } from "./session-context-service"
 import { NativeAgentChatService } from "./agent-chat-service"
 import { type ManagedEngineProviderCatalogEntry } from "./provider-configuration"
+import { WorkspaceProjectRegistrar, type WorkspaceAssociation } from "./workspace-registration"
+import { logger } from "../../common/logger"
 
 
 /** The sustained protocol demonstration argument of the native engine. */
@@ -174,6 +176,8 @@ export class NativeEngineDiagnosticHost {
   private nativeCapabilityCount = 0
   private toolBridge: ExtensionToolBridge | null
   private bridgedCapabilities = 0
+  /** Week52 Assignment 3: the workspace project association resolver. */
+  private readonly workspaceRegistration = new WorkspaceProjectRegistrar()
 
   private reconnectTimer: NodeJS.Timeout | null = null
   private reconnectDeadlineAt = 0
@@ -220,6 +224,12 @@ export class NativeEngineDiagnosticHost {
     this.inferenceService.attach(client)
     this.sessionContextService.attach(client)
     this.agentChatService.attach(client)
+    this.workspaceRegistration.attach(client)
+    // Week52 Assignment 3 correction: the registration declares the same
+    // workspace root the connection carries, so the resolver acts against the
+    // open workspace instead of an undeclared scope. Without this the
+    // registration always reports that no workspace root is declared.
+    this.workspaceRegistration.setWorkspaceRoot(this.options.workspaceRoot ?? "")
     this.client = client
 
     return client
@@ -394,6 +404,7 @@ export class NativeEngineDiagnosticHost {
     this.inferenceService.detach()
     this.sessionContextService.detach()
     this.agentChatService.detach()
+    this.workspaceRegistration.detach()
     this.client?.dispose()
     this.client = null
     this.subscribed = false
@@ -424,6 +435,7 @@ export class NativeEngineDiagnosticHost {
     this.intentActive = false
     this.unsubscribeInventoryChanges()
     this.cancelReconnection()
+    this.workspaceRegistration.detach()
     this.client?.dispose()
     this.subscribed = false
     this.client = null
@@ -574,6 +586,11 @@ export class NativeEngineDiagnosticHost {
           this.nativeCapabilityCount = outcome.declarations.length
           this.model.publish()
       })
+      // Week52 Assignment 3: the workspace project association is established
+      // through the existing projects capability on every connection
+      // establishment. The engine's registration is idempotent, so a
+      // reconnection resolves the existing project instead of duplicating it.
+      void this.registerWorkspaceProject()
       return
     }
 
@@ -598,6 +615,63 @@ export class NativeEngineDiagnosticHost {
     // explicitly rather than silently retried forever.
     if (this.intentActive && !this.disposed && this.previouslyConnected)
       this.scheduleReconnection()
+  }
+
+  /**
+   * Week52 Assignment 3: resolve or register the Alice project associated with
+   * the open workspace through the existing projects capability. The outcome is
+   * reported truthfully: success retains the authoritative project identifier
+   * the engine returned or resolved; failure reports the engine's own cause and
+   * invents no identifier.
+   */
+  private async registerWorkspaceProject(): Promise<void>
+  {
+    const association = await this.workspaceRegistration.register()
+
+    if (association.state === "resolved" || association.state === "registered")
+      logger.info(`Workspace project association ${association.state}: ${association.projectId} for ${association.workspaceRoot}`)
+    else if (association.state === "failed")
+      logger.warn(`Workspace project registration failed: ${association.failure?.message ?? "the cause was not reported"}; no association is invented`)
+  }
+
+  /** The current workspace project association snapshot. */
+  public workspaceAssociation(): WorkspaceAssociation
+  {
+    return this.workspaceRegistration.associationSnapshot()
+  }
+
+  /**
+   * Handle a workspace change through the existing connection lifecycle: the
+   * declared root is updated, the association for the previous root is retired
+   * rather than reused for another workspace, and while connected the scope is
+   * re-announced so the engine resolves the current root, and the new
+   * association is established. Registration remains idempotent: an
+   * already-registered workspace is reported, never duplicated.
+   */
+  public updateWorkspaceRoot(workspaceRoot: string): void
+  {
+    if (this.options.workspaceRoot === workspaceRoot) return
+
+    this.options.workspaceRoot = workspaceRoot
+
+    this.workspaceRegistration.setWorkspaceRoot(workspaceRoot)
+
+    const client = this.client
+    if (!client) return
+
+    client.setWorkspaceRoot(workspaceRoot)
+
+    if (!client.isConnected()) return
+
+    // The registration re-announces the declared scope so the engine resolves
+    // the current root at selection time. An emptied inventory retracts instead
+    // of announcing a registration without declarations.
+    if (client.capabilities().capabilityCount() > 0)
+      client.announceCapabilities()
+    else
+      client.retractCapabilities()
+
+    void this.registerWorkspaceProject()
   }
 
   private scheduleReconnection(): void {

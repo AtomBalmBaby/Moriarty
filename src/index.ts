@@ -91,7 +91,7 @@ import { bindBootstrapHandlers } from "./extension/bootstrap/tool"
 import { bindBrowserHandlers } from "./extension/browser/tool"
 import { hostHasBrowserCapability, vscodeBrowserHost } from "./extension/browser/host-vscode"
 import { NativeBrowserAdapter } from "./extension/browser/adapter"
-import { initializeProductionCapabilityProvider } from "./extension/native-engine/capability-provider"
+import { engineOriginAuthorizationGate, initializeProductionCapabilityProvider } from "./extension/native-engine/capability-provider"
 import { moriartyHierarchy } from "./extension/hierarchical/registry"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
@@ -460,7 +460,13 @@ async function activateInner(context: ExtensionContext)
       ? () => resolveManagedEngineProviderConfiguration(context, nativeEngineStorageRoot)
       : undefined,
     providerCatalog: () => readManagedEngineProviderCatalog(context, nativeEngineStorageRoot),
-    toolBridge: exposeExtensionTools ? new ExtensionToolBridge(moriartyHierarchy) : undefined
+    // Week52 Assignment 3 capability safety: the bridge consults the engine-origin
+    // authorization gate before dispatch, so bridged Bash execution is never
+    // silently exposed through the unconditional authorization path until
+    // appropriate authorization handling exists.
+    toolBridge: exposeExtensionTools
+      ? new ExtensionToolBridge(moriartyHierarchy, { authorizationGate: engineOriginAuthorizationGate })
+      : undefined
   })
   context.subscriptions.push(nativeEngineHost)
 
@@ -557,6 +563,14 @@ async function activateInner(context: ExtensionContext)
     }
   })
   context.subscriptions.push({ dispose: () => nativeEngineConfigurationRelease.dispose() })
+  // Week52 Assignment 3: workspace changes ride the existing connection lifecycle:
+  // the declared root is updated and the workspace project association is
+  // re-established for the current workspace. Registration remains idempotent,
+  // so an already-registered workspace is reported, never duplicated.
+  const workspaceFolderRelease = vscode.workspace.onDidChangeWorkspaceFolders(() => {
+    nativeEngineHost.updateWorkspaceRoot(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "")
+  })
+  context.subscriptions.push({ dispose: () => workspaceFolderRelease.dispose() })
   // The synthetic diagnostics demonstration is separate from the operational host:
   // it is launched on demand through its own host instance with the demonstration
   // arguments, so synthetic demonstration mode is never conflated with the

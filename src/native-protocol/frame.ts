@@ -67,6 +67,10 @@ export type ProtocolFailureCode =
   | "CANCELLED"
   | "NOT_FOUND"
   | "PARTICIPANT_GONE"
+  // An invocation refused before execution because no authorization handling
+  // exists for it. Additive to the vocabulary: the wire carries the code as a
+  // string, so an existing peer is unaffected.
+  | "UNAUTHORIZED"
   | "INTERNAL"
 
 export interface ProtocolFailure {

@@ -60,6 +60,14 @@ export const EXTENSION_TOOL_ORIGIN = "typescript-extension-host"
 export interface ExtensionToolBridgeOptions {
   /** Where the capability is implemented. Defaults to the extension host. */
   origin?: string
+  /**
+   * Consulted before every engine-originated invocation is dispatched (Week52
+   * Assignment 3 capability safety). Returns null to allow the invocation or a
+   * structured refusal. A refused invocation is never executed: the bridge does
+   * not silently expose execution through an unconditional authorization path.
+   * Legacy chat invocations do not pass through this bridge, so they are unaffected.
+   */
+  authorizationGate?: (request: InvocationRequest) => ProtocolFailure | null
 }
 /**
  * The registration-state change of one synchronization: the namespaces added,
@@ -245,9 +253,12 @@ export class ExtensionToolBridge {
   private readonly registeredNamespaces = new Set<string>()
   private refusedRegistrations = 0
 
+  private readonly authorizationGate: ExtensionToolBridgeOptions["authorizationGate"]
+
   public constructor(tools: MoriartyHierarchyRegistry, options: ExtensionToolBridgeOptions = {}) {
     this.tools = tools
     this.origin = options.origin ?? EXTENSION_TOOL_ORIGIN
+    this.authorizationGate = options.authorizationGate
   }
 
   /** The declarations derived from the registry's current contracts. */
@@ -392,6 +403,17 @@ export class ExtensionToolBridge {
 
   /** Translate one canonical logical invocation into the registry's own invocation. */
   private async dispatch(declaration: CapabilityDeclaration, request: InvocationRequest): Promise<InvocationOutcome> {
+    // Week52 Assignment 3 capability safety: the gate is consulted before any
+    // dispatch. A refused invocation is never executed, and the refusal states
+    // that nothing ran. The gate never sees a legacy chat invocation: it is
+    // consulted only for invocations that arrived over the protocol, so the
+    // existing tool behavior is unchanged.
+    const refusal = this.authorizationGate?.(request)
+    // An absent gate allows the invocation: undefined is not a refusal, and
+    // only an actual structured refusal stops the dispatch before execution.
+    if (refusal !== null && refusal !== undefined)
+      return { succeeded: false, resultType: "", result: null, error: refusal }
+
     const segments = request.operation.split(".")
 
     const namespace = segments[0] ?? ""

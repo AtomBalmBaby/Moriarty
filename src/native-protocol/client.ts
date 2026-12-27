@@ -130,7 +130,12 @@ export class NativeProtocolClient extends EventEmitter {
   private readonly host: string
   private readonly port: number
   private readonly participant: string
-  private readonly workspaceRoot: string
+  /**
+   * The canonical workspace root this participant declares. Mutable so a workspace
+   * change rides the existing connection lifecycle: the next hello and registration
+   * announce the current root. Absence stays absence and is never inferred.
+   */
+  private workspaceRoot: string
 
   private socket: Socket | null = null
   private readonly decoder: FrameDecoder
@@ -230,6 +235,14 @@ export class NativeProtocolClient extends EventEmitter {
     return this.participant
   }
 
+  /**
+   * Declare the current canonical workspace root. The next hello and capability
+   * registration announce it; the engine resolves it against its project registry.
+   * An empty root declares no workspace, and that absence stays absence.
+   */
+  public setWorkspaceRoot(workspaceRoot: string): void {
+    this.workspaceRoot = workspaceRoot
+  }
   public peerParticipantId(): string {
     return this.peerParticipant
   }
