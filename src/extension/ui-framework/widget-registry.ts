@@ -1,7 +1,7 @@
 export interface UiFrameworkWidgetTypeRegistration {
   id: string
   title: string
-  /** Menu grouping metadata; the canvas never hardcodes category names. */
+  /** Grouping metadata for the surfaces that present these types; no surface hardcodes names. */
   category: string
   kind: "widget-one" | "widget-flex" | "custom"
   readOnly: true
@@ -23,15 +23,6 @@ export class UiFrameworkWidgetRegistry {
     this.registerType({ id: "widget-flex", title: "Widget Flex", category: "Core", kind: "widget-flex", readOnly: true })
     this.registerType({ id: "resource-monitor", title: "Resource Monitor", category: "Diagnostics", kind: "custom", readOnly: true })
     this.registerType({ id: "pipeline-monitor", title: "Pipeline Monitor", category: "Diagnostics", kind: "custom", readOnly: true })
-    this.registerType({ id: "native-engine-diagnostics", title: "Native Engine Diagnostics", category: "Diagnostics", kind: "custom", readOnly: true })
-    this.registerType({ id: "native-engine-inference", title: "Native Engine Inference", category: "Diagnostics", kind: "custom", readOnly: true })
-    this.registerType({ id: "native-session-context", title: "Native Session & Context", category: "Diagnostics", kind: "custom", readOnly: true })
-    this.registerType({ id: "native-agent-chat", title: "Native Agent Chat", category: "Agent", kind: "custom", readOnly: true })
-    this.registerType({ id: "classic-conversation", title: "Classic Conversation", category: "Classic", kind: "custom", readOnly: true })
-    this.registerType({ id: "classic-composer", title: "Classic Composer", category: "Classic", kind: "custom", readOnly: true })
-    this.registerType({ id: "classic-live-status", title: "Classic Live Status", category: "Classic", kind: "custom", readOnly: true })
-    this.registerType({ id: "classic-todo", title: "Classic TODO", category: "Classic", kind: "custom", readOnly: true })
-    this.registerType({ id: "clock", title: "Clock", category: "Utilities", kind: "custom", readOnly: true })
   }
 
   public registerType(registration: UiFrameworkWidgetTypeRegistration): void {

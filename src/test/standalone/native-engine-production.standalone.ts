@@ -24,8 +24,7 @@ import { NativeProtocolClient, type ProtocolFailure } from "../../native-protoco
 import { NativeEngineDiagnosticHost } from "../../extension/native-engine/native-engine-host"
 import { EXTENSION_TOOL_ORIGIN } from "../../extension/native-engine/tool-bridge"
 import { discoverEngineExecutable } from "../../common/native-engine-settings"
-import { isNativeEngineOperationalView } from "../../webview/widgets/native-engine-diagnostics"
-import type { NativeEngineOperationalView } from "../../common/native-engine-diagnostics"
+import { isNativeEngineOperationalView, type NativeEngineOperationalView } from "../../common/native-engine-diagnostics"
 
 const scratch = (prefix: string): string => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 
@@ -387,7 +386,7 @@ test("unexpected engine termination is reported, not silently accommodated", asy
   fs.rmSync(storageRoot, { recursive: true, force: true })
 })
 
-test("the operational view is validated and the widget renders real operational facts", async () => {
+test("the operational view is validated as observed facts", () => {
   const operational: NativeEngineOperationalView = {
     hostingMode: "managed",
     endpoint: "127.0.0.1:1701",
@@ -408,88 +407,6 @@ test("the operational view is validated and the widget renders real operational 
     "an invalid hosting mode is rejected")
   assert.equal(isNativeEngineOperationalView(null), false, "an absent view is rejected")
 
-  // Rendering through the widget with JSDOM, as the existing widget tests do.
-  const { JSDOM } = await import("jsdom")
-  const dom = new JSDOM("<!doctype html><html><body></body></html>", {
-    url: "http://localhost/",
-    pretendToBeVisual: true
-  })
-  const { window } = dom
-  Object.defineProperty(globalThis, "window", { value: window, configurable: true, writable: true })
-  for (const name of Object.getOwnPropertyNames(window)) {
-    if (!(name in globalThis)) {
-      Object.defineProperty(globalThis, name, { value: Reflect.get(window, name), configurable: true, writable: true })
-    }
-  }
-  const { createElement } = await import("react")
-  const { createRoot } = await import("react-dom/client")
-  const { NativeEngineDiagnosticsWidget } = await import("../../webview/widgets/native-engine-diagnostics")
-
-  const messages: unknown[] = []
-  ;(window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => ({
-    postMessage: (message: unknown) => messages.push(message)
-  })
-
-  const container = window.document.createElement("div")
-  window.document.body.append(container)
-  const root = createRoot(container)
-
-  root.render(createElement(NativeEngineDiagnosticsWidget, { instanceId: "operational-1" }))
-  await settle()
-
-  window.dispatchEvent(new window.MessageEvent("message", {
-    data: { type: "moriarty-native-engine-operational", data: operational }
-  }))
-  await settle()
-
-  assert.equal(container.querySelector('[data-role="hosting-mode"]')?.textContent, "Managed engine",
-    "the hosting mode is displayed")
-  assert.equal(container.querySelector('[data-role="endpoint"]')?.textContent, "127.0.0.1:1701",
-    "the connection endpoint is displayed")
-  assert.ok(container.querySelector('[data-role="process-status"]'), "the process status is displayed")
-  assert.equal(container.querySelector('[data-role="native-capability-count"]')?.textContent, "Native capabilities 1",
-    "the native capability count is displayed")
-  assert.equal(container.querySelector('[data-role="bridged-capability-count"]')?.textContent, "Extension capabilities 3",
-    "the extension capability count is displayed")
-
-  assert.ok(container.querySelector('[data-role="engine-start"]'), "managed mode offers start")
-  assert.ok(container.querySelector('[data-role="engine-stop"]'), "managed mode offers stop")
-  assert.ok(container.querySelector('[data-role="engine-restart"]'), "managed mode offers restart")
-  assert.equal(container.querySelector('[data-role="engine-connect"]'), null, "managed mode does not offer connect")
-
-  // The button reference is bound to a name first: a statement ending in a closing
-  // parenthesis followed by a line starting with an opening parenthesis would parse
-  // as a call on the previous statement's result.
-  const startButton = container.querySelector('[data-role="engine-start"]') as HTMLElement
-  startButton.click()
-  await settle()
-  const postedControl = messages.some((message) =>
-    !!message && typeof message === "object" && (message as { type?: string }).type === "moriarty-native-engine-control")
-  assert.ok(postedControl, "the start control posts a control request to the extension")
-
-  const settingsButton = container.querySelector('[data-role="engine-settings"]') as HTMLElement
-  settingsButton.click()
-  await settle()
-  const postedSettings = messages.some((message) =>
-    !!message && typeof message === "object" && (message as { type?: string }).type === "moriarty-native-engine-settings")
-  assert.ok(postedSettings, "the settings control requests the corresponding settings")
-
-  // External mode offers connect and disconnect instead.
-  root.render(createElement(NativeEngineDiagnosticsWidget, { instanceId: "operational-1" }))
-  await settle()
-  window.dispatchEvent(new window.MessageEvent("message", {
-    data: { type: "moriarty-native-engine-operational", data: { ...operational, hostingMode: "external", processRunning: false, processPid: null } }
-  }))
-  await settle()
-  assert.equal(container.querySelector('[data-role="hosting-mode"]')?.textContent, "External engine",
-    "external hosting mode is displayed")
-  assert.ok(container.querySelector('[data-role="engine-connect"]'), "external mode offers connect")
-  assert.ok(container.querySelector('[data-role="engine-disconnect"]'), "external mode offers disconnect")
-  assert.equal(container.querySelector('[data-role="engine-start"]'), null, "external mode does not offer start")
-
-  root.unmount()
-  await settle()
-  window.close()
 })
 
 test("executable discovery finds the development build and reports absence honestly", () => {

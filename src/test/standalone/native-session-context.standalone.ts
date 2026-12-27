@@ -1,9 +1,11 @@
 /**
  * Focused verification for the operator session and context management
- * interface: widget registration and rendering, the view contract's
- * validation, the service over a real protocol connection, reconstruction,
- * promotion, optimization and handoff operations, and the widget's watch and
- * action plumbing.
+ * interface: the view contract's validation, the service over a real protocol
+ * connection, reconstruction, promotion, optimization and handoff operations,
+ * and the managed engine launch path.
+ *
+ * The canvas widget that rendered this view was removed with the canvas widget
+ * framework; the service, its contract and its protocol transport are unchanged.
  *
  * The executable fixtures below are synthetic test fixtures that speak the
  * protocol's framing and message contract; they are not capability
@@ -15,14 +17,11 @@ import assert from "node:assert/strict"
 import net from "node:net"
 import { test } from "node:test"
 
-import { JSDOM } from "jsdom"
-
 import {
   type NativeSessionContextView,
   isNativeSessionContextView
 } from "../../common/native-session-context"
 import { NativeSessionContextService } from "../../extension/native-engine/session-context-service"
-import { UiFrameworkWidgetRegistry } from "../../extension/ui-framework/widget-registry"
 import {
   type Message,
   FrameDecoder,
@@ -31,8 +30,6 @@ import {
   decodeMessage,
   encodeMessage
 } from "../../native-protocol"
-import { widgetRendererFor } from "../../webview/widget-renderers"
-import { NativeSessionContextWidget } from "../../webview/widgets/native-session-context"
 import { nativeEngineProductionArguments } from "../../extension/native-engine/native-engine-host"
 
 const settle = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -235,47 +232,12 @@ const sampleView = (overrides: Partial<NativeSessionContextView> = {}): NativeSe
   ...overrides
 })
 
-const startDom = async () =>
-{
-  const dom = new JSDOM("<!doctype html><html><body></body></html>", {
-    url: "http://localhost/",
-    pretendToBeVisual: true
-  })
-  const { window } = dom
-  Object.defineProperty(globalThis, "window", { value: window, configurable: true, writable: true })
-  for (const name of Object.getOwnPropertyNames(window))
-  {
-    if (!(name in globalThis))
-      Object.defineProperty(globalThis, name, { value: Reflect.get(window, name), configurable: true, writable: true })
-  }
-  const { createElement } = await import("react")
-  const { createRoot } = await import("react-dom/client")
-  return { window, createElement, createRoot }
-}
-
-test("the session widget type is registered through the existing widget registry", () =>
-{
-  const type = new UiFrameworkWidgetRegistry().type("native-session-context")
-  assert.ok(type, "the session widget type should be registered")
-  assert.equal(type.title, "Native Session & Context")
-  assert.equal(type.category, "Diagnostics")
-  assert.equal(type.kind, "custom")
-  assert.equal(type.readOnly, true)
-})
-
-test("widget renderers dispatch the session type id and leave other types to the placeholder", () =>
-{
-  assert.ok(widgetRendererFor("native-session-context"), "the session type should have a canvas renderer")
-  assert.equal(widgetRendererFor("widget-one"), undefined)
-  assert.equal(widgetRendererFor("unregistered"), undefined)
-})
-
 test("the view contract validates observed facts and rejects malformed views", () =>
 {
   assert.equal(isNativeSessionContextView(sampleView()), true)
 
   // A malformed context summary, a malformed decision factor and a malformed
-  // handoff entry are rejected instead of reaching React rendering.
+  // handoff entry are rejected instead of reaching presentation.
   assert.equal(isNativeSessionContextView(sampleView({
     active: { sessionId: "s", revision: "three" } as unknown as NativeSessionContextView["active"]
   })), false)
@@ -392,107 +354,6 @@ test("reconstruction, promotion, optimization and handoff operations travel over
   client.dispose()
   service.dispose()
   await fixture.close()
-})
-
-test("the session widget renders identity, contexts, decisions, handoffs and NOW information", async () =>
-{
-  const { window, createElement, createRoot } = await startDom()
-  const container = window.document.createElement("div")
-  window.document.body.append(container)
-  const root = createRoot(container)
-
-  const dispatch = (view: NativeSessionContextView) =>
-    window.dispatchEvent(new window.MessageEvent("message", { data: { type: "moriarty-native-session-state", data: view } }))
-
-  root.render(createElement(NativeSessionContextWidget, { instanceId: "session-1" }))
-  await settle()
-
-  assert.ok(container.textContent?.includes("Awaiting the session view"), "the widget awaits the session view")
-  assert.equal(container.querySelector('[data-role="session-identity"]'), null, "no identity renders before data arrives")
-
-  dispatch(sampleView())
-  await settle()
-
-  assert.ok(container.querySelector('[data-role="session-identity"]'), "the session identity renders")
-  assert.ok(container.textContent?.includes("session-alpha"))
-  assert.ok(container.textContent?.includes("records 42"))
-  assert.ok(container.querySelector('[data-role="context-summary"]'), "context projections render")
-  assert.ok(container.textContent?.includes("active rev 3"))
-  assert.ok(container.textContent?.includes("9000 tokens (estimated)"), "estimated consumption is labelled as an estimate")
-  assert.ok(container.textContent?.includes("headroom 6000"))
-  assert.ok(container.textContent?.includes("settled_reasoning, budget_ceiling"), "excluded categories render")
-  assert.ok(container.querySelector('[data-role="optimization-decision"]'), "the optimization decision renders")
-  assert.ok(container.textContent?.includes("retain active"))
-  assert.ok(container.textContent?.includes("headroomTokens: 6000 (estimate/unavailable)"))
-  assert.ok(container.querySelector('[data-role="handoff-history"]'), "handoff history renders")
-  assert.ok(container.textContent?.includes("handoff-1 — activated"))
-  assert.ok(container.querySelector('[data-role="now-information"]'), "NOW information renders")
-  assert.ok(container.textContent?.includes("req-1 — thinking 12, response 30"))
-  assert.ok(container.textContent?.includes("filesystem_read (incomplete)"), "an incomplete tool call renders as incomplete")
-
-  // A reported construction failure is shown truthfully.
-  dispatch(sampleView({ lastConstructionFailure: "essential information alone exceeds the ceiling" }))
-  await settle()
-
-  assert.equal(container.querySelector('[data-role="construction-failure"]')?.textContent,
-    "construction: essential information alone exceeds the ceiling")
-
-  root.unmount()
-  await settle()
-  window.close()
-})
-
-test("the widget establishes its watch and posts reconstruction, promotion and handoff actions", async () =>
-{
-  const { window, createElement, createRoot } = await startDom()
-  const messages: Array<Record<string, unknown>> = []
-
-  ;(window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => ({
-    postMessage: (message: unknown) => messages.push(message as Record<string, unknown>)
-  })
-
-  const container = window.document.createElement("div")
-  window.document.body.append(container)
-  const root = createRoot(container)
-
-  root.render(createElement(NativeSessionContextWidget, { instanceId: "session-2" }))
-  await settle()
-
-  const watches = messages.filter((message) => message.type === "moriarty-native-session-watch")
-  assert.equal(watches.length, 1, "the widget establishes its subscription")
-  assert.equal(watches[0].instanceId, "session-2")
-
-  const rebuildButton = container.querySelector('[data-role="session-rebuild"]') as HTMLElement
-  rebuildButton.click()
-  await settle()
-
-  const rebuilds = messages.filter((message) =>
-    message.type === "moriarty-native-session-action" && message.action === "rebuild")
-  assert.equal(rebuilds.length, 1, "reconstruction posts one action")
-
-  const promoteButton = container.querySelector('[data-role="session-promote"]') as HTMLElement
-  promoteButton.click()
-  await settle()
-
-  const promotions = messages.filter((message) =>
-    message.type === "moriarty-native-session-action" && message.action === "promote")
-  assert.equal(promotions.length, 1, "promotion posts one action")
-
-  const prepareButton = container.querySelector('[data-role="handoff-prepare"]') as HTMLElement
-  prepareButton.click()
-  await settle()
-
-  const preparations = messages.filter((message) =>
-    message.type === "moriarty-native-session-action" && message.action === "prepare-handoff")
-  assert.equal(preparations.length, 1, "handoff preparation posts one action")
-
-  root.unmount()
-  await settle()
-
-  const unwatches = messages.filter((message) => message.type === "moriarty-native-session-unwatch")
-  assert.equal(unwatches.length, 1, "removal releases the subscription")
-
-  window.close()
 })
 
 test("the managed engine launch hands the provider configuration through the documented path", () =>

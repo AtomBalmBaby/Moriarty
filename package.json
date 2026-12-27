@@ -658,6 +658,13 @@
           },
           "markdownDescription": "Native VS Code locations that host independent Moriarty Canvas instances. Use an empty array to disable all Canvas hosts. Changes apply without extension reload."
         },
+        "moriarty.interface.alice.url": {
+          "order": 2,
+          "type": "string",
+          "default": "http://localhost:1701",
+          "scope": "window",
+          "markdownDescription": "Address of the Alice web interface the Moriarty Canvas hosts. A local instance (http://localhost:1701) and a remote instance (https://alice.example.com) are both accepted. Alice owns its interface, so changes to the served page need no Moriarty rebuild."
+        },
         "moriarty.sessionJournal.directory": {
           "order": 2,
           "type": "string",

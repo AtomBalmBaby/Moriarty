@@ -75,12 +75,11 @@ import { ContentHashAlgorithm, isContentHashAlgorithm, setContentHashAlgorithmPr
 import { UiFrameworkAgentBench } from "./extension/ui-framework/agent-bench"
 import { uiFrameworkPipeline } from "./extension/ui-framework/pipeline-hub"
 import { defaultSessionJournalDirectory, WidgetZeroSessionJournal } from "./extension/ui-framework/session-journal"
-import { UiFrameworkWidgetManager } from "./extension/ui-framework/widget-manager"
 import { UiFrameworkWidgetRegistry } from "./extension/ui-framework/widget-registry"
 import { UiFrameworkWidgetRuntime } from "./extension/ui-framework/widget-runtime"
 import { delayExecution } from "./extension/utils"
 import { shouldAutoloadMoriartyUiLab, UiLabProvider } from "./extension/webview/lab"
-import { applyMoriartyCanvasLocations, MoriartyCanvasProvider } from "./extension/webview/canvas"
+import { applyMoriartyCanvasLocations, MORIARTY_ALICE_URL_SETTING, MoriartyCanvasProvider, refreshAliceInterface } from "./extension/webview/canvas"
 import { NativeEngineDiagnosticHost } from "./extension/native-engine/native-engine-host"
 import {
   readManagedEngineProviderCatalog,
@@ -288,13 +287,6 @@ async function activateInner(context: ExtensionContext)
   agentBenchRegistry.registerInstance({ id: "moriarty-agent-bench", typeId: "widget-one", workSessionId: "moriarty-live-session", parameters: {} })
   const agentBenchRuntime = new UiFrameworkWidgetRuntime(widgetZeroJournal, agentBenchRegistry)
   const agentBench = new UiFrameworkAgentBench(widgetZeroJournal, agentBenchRuntime)
-  const agentBenchManager = new UiFrameworkWidgetManager(agentBenchRuntime, agentBenchRegistry, {}, {
-    read: () => context.globalState.get("moriarty.uiLab.layout"),
-    write: (layout) =>
-    {
-      void context.globalState.update("moriarty.uiLab.layout", layout)
-    }
-  })
   context.subscriptions.push(widgetZeroJournal)
 
   // Bootstrap: the extension-lifecycle runtime for this host. The running hash is
@@ -407,7 +399,7 @@ async function activateInner(context: ExtensionContext)
     teamPlugins,
     workspaceSearchIndex
   )
-  const uiLabProvider = new UiLabProvider(context, agentBench, agentBenchManager)
+  const uiLabProvider = new UiLabProvider(context, agentBench)
   if (shouldAutoloadMoriartyUiLab()) 
 {
     void Promise.resolve().then(() => uiLabProvider.createOrShow())
@@ -570,10 +562,10 @@ async function activateInner(context: ExtensionContext)
   // arguments, so synthetic demonstration mode is never conflated with the
   // production startup.
   let nativeEngineDemoHost: NativeEngineDiagnosticHost | null = null
-  const canvasPrimaryProvider = new MoriartyCanvasProvider(context, agentBenchManager, "primary-sidebar", nativeEngineHost)
-  const canvasSecondaryProvider = new MoriartyCanvasProvider(context, agentBenchManager, "secondary-sidebar", nativeEngineHost)
-  const canvasEditorProvider = new MoriartyCanvasProvider(context, agentBenchManager, "editor-area", nativeEngineHost)
-  const canvasPanelProvider = new MoriartyCanvasProvider(context, agentBenchManager, "lower-panel", nativeEngineHost)
+  const canvasPrimaryProvider = new MoriartyCanvasProvider(context, "primary-sidebar")
+  const canvasSecondaryProvider = new MoriartyCanvasProvider(context, "secondary-sidebar")
+  const canvasEditorProvider = new MoriartyCanvasProvider(context, "editor-area")
+  const canvasPanelProvider = new MoriartyCanvasProvider(context, "lower-panel")
   const canvasHosts = {
     primary: canvasPrimaryProvider,
     secondary: canvasSecondaryProvider,
@@ -1121,6 +1113,10 @@ async function activateInner(context: ExtensionContext)
       if (event.affectsConfiguration("moriarty")) statusBar.refresh()
       if (event.affectsConfiguration("moriarty.interface.canvas.locations"))
         applyMoriartyCanvasLocations(canvasHosts)
+      // The configured Alice interface address changes without any rebuild: every
+      // open canvas re-observes it and loads the page it now serves.
+      if (event.affectsConfiguration(MORIARTY_ALICE_URL_SETTING))
+        refreshAliceInterface(canvasHosts)
     })
   )
 

@@ -105,6 +105,66 @@ export interface NativeEngineOperationalView {
 export type NativeEngineControlAction = "start" | "stop" | "restart" | "connect" | "disconnect" | "settings"
 
 
+/** Validation of the diagnostic view: every field must carry the record shape. */
+export const isNativeEngineDiagnosticView = (value: unknown): value is NativeEngineDiagnosticView => 
+{
+  if (!value || typeof value !== "object") return false
+  const view = value as Partial<NativeEngineDiagnosticView>
+  if (!["not-started", "connected", "disconnected", "spawn-failed"].includes(view.connection ?? "")) return false
+  if (view.lastRecord !== null && view.lastRecord !== undefined) 
+  {
+    const record = view.lastRecord as Partial<NativeDiagnosticRecord>
+    if (
+      record.type !== "moriarty-diagnostic" ||
+      typeof record.version !== "number" ||
+      typeof record.sequence !== "number" ||
+      !Array.isArray(record.instances) ||
+      !record.engine || typeof record.engine !== "object" ||
+      typeof record.engine.id !== "string" ||
+      typeof record.engine.build !== "string" ||
+      typeof record.engine.pid !== "number" ||
+      typeof record.engine.uptimeMs !== "number" ||
+      typeof record.engine.syntheticWorkload !== "boolean" ||
+      !record.counts || typeof record.counts !== "object" ||
+      typeof record.counts.registered !== "number" ||
+      typeof record.counts.active !== "number" ||
+      typeof record.counts.retired !== "number"
+    ) return false
+    if (!record.instances.every((instance) =>
+      !!instance && typeof instance === "object" &&
+      typeof instance.id === "number" &&
+      typeof instance.implementation === "string" &&
+      typeof instance.state === "number" &&
+      typeof instance.stateName === "string" &&
+      typeof instance.elapsedMs === "number" &&
+      typeof instance.finished === "boolean"
+    )) return false
+  }
+  return typeof view.receivedAtMs === "number" &&
+    typeof view.disconnectedAtMs === "number" &&
+    typeof view.parsedRecordCount === "number" &&
+    typeof view.malformedRecordCount === "number" &&
+    typeof view.oversizedLineCount === "number" &&
+    Array.isArray(view.recentOutput)
+}
+
+/** Validation of the operational view: every field must be an observed fact shape. */
+export const isNativeEngineOperationalView = (value: unknown): value is NativeEngineOperationalView => 
+{
+  if (!value || typeof value !== "object") return false
+  const view = value as Partial<NativeEngineOperationalView>
+  if (!["managed", "external"].includes(view.hostingMode ?? "")) return false
+  if (typeof view.endpoint !== "string" || typeof view.participant !== "string") return false
+  if (typeof view.processRunning !== "boolean") return false
+  if (view.processPid !== null && typeof view.processPid !== "number") return false
+  if (typeof view.processStartedAtMs !== "number") return false
+  if (!["stopped", "starting", "connecting", "connected", "failure", "disconnected"].includes(view.lifecycle ?? "")) return false
+  if (!["not-started", "connected", "disconnected", "spawn-failed"].includes(view.connection ?? "")) return false
+  if (typeof view.lastError !== "string") return false
+  if (typeof view.bridgedCapabilityCount !== "number" || typeof view.nativeCapabilityCount !== "number") return false
+  return typeof view.diagnosticSubscribed === "boolean"
+}
+
 export interface NativeDiagnosticParserOptions {
   maxPartialLineBytes?: number
   maxRecentOutput?: number

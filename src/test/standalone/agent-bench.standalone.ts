@@ -4,7 +4,6 @@ import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 
-import { UiFrameworkWidgetManager } from "../../extension/ui-framework/widget-manager"
 import { UiFrameworkAgentBench } from "../../extension/ui-framework/agent-bench"
 import { UiFrameworkPipeline } from "../../extension/ui-framework/pipeline"
 import { WidgetZeroSessionJournal } from "../../extension/ui-framework/session-journal"
@@ -158,22 +157,5 @@ test("two surfaces hold one Bench widget and only the last one releases it", asy
   second()
   assert.equal(bench.hostMetrics().hostCount, 0)
   assert.equal(runtime.state(instanceId).lifecycle, "unmounted", "the last release unmounts the widget")
-  cleanup(root, journal)
-})
-
-test("a layout change notifies observers so an open canvas re-reads its widgets", () => {
-  const { root, journal, registry, runtime } = fixture("stage8-layouts")
-  const manager = new UiFrameworkWidgetManager(runtime, registry)
-  let notifications = 0
-  const release = manager.onDidChange(() => {
-    notifications++
-  })
-  manager.create("canvas-widget-clock", "clock", "primary-sidebar")
-  assert.equal(notifications, 1)
-  manager.hide("canvas-widget-clock")
-  assert.equal(notifications, 2)
-  release()
-  manager.remove("canvas-widget-clock")
-  assert.equal(notifications, 2, "a released observer is not notified")
   cleanup(root, journal)
 })

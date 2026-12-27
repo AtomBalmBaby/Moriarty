@@ -1,8 +1,11 @@
 /**
- * Focused verification for the operator inference test interface: widget
- * registration and rendering, the view contract's validation, the service over
- * a real protocol connection, incremental accumulation, coherent settlement,
- * cancellation reporting, bounded history and explicit refusals.
+ * Focused verification for the operator inference interface: the view contract's
+ * validation, the service over a real protocol connection, incremental
+ * accumulation, coherent settlement, cancellation reporting, bounded history and
+ * explicit refusals.
+ *
+ * The canvas widget that rendered this view was removed with the canvas widget
+ * framework; the service, its contract and its protocol transport are unchanged.
  *
  * The executable fixtures below are synthetic test fixtures that speak the
  * protocol's framing and message contract; they are not capability
@@ -14,8 +17,6 @@ import assert from "node:assert/strict"
 import net from "node:net"
 import { test } from "node:test"
 
-import { JSDOM } from "jsdom"
-
 import {
   type NativeInferenceHistoryEntry,
   type NativeInferencePhase,
@@ -25,7 +26,6 @@ import {
   isNativeInferenceView
 } from "../../common/native-engine-inference"
 import { NativeInferenceService } from "../../extension/native-engine/inference-service"
-import { UiFrameworkWidgetRegistry } from "../../extension/ui-framework/widget-registry"
 import {
   type Message,
   FrameDecoder,
@@ -34,13 +34,6 @@ import {
   decodeMessage,
   encodeMessage
 } from "../../native-protocol"
-import { widgetRendererFor } from "../../webview/widget-renderers"
-import {
-  NativeEngineInferenceWidget,
-  inferenceStatistics,
-  nativeInferencePhaseLabel,
-  prefillPercentage
-} from "../../webview/widgets/native-engine-inference"
 
 const settle = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -222,40 +215,6 @@ const sampleView = (
   providers: [],
   lastSubmissionError
 })
-const startDom = async () =>
-{
-  const dom = new JSDOM("<!doctype html><html><body></body></html>", {
-    url: "http://localhost/",
-    pretendToBeVisual: true
-  })
-  const { window } = dom
-  Object.defineProperty(globalThis, "window", { value: window, configurable: true, writable: true })
-  for (const name of Object.getOwnPropertyNames(window))
-  {
-    if (!(name in globalThis))
-      Object.defineProperty(globalThis, name, { value: Reflect.get(window, name), configurable: true, writable: true })
-  }
-  const { createElement } = await import("react")
-  const { createRoot } = await import("react-dom/client")
-  return { window, createElement, createRoot }
-}
-
-test("the inference widget type is registered through the existing widget registry", () =>
-{
-  const type = new UiFrameworkWidgetRegistry().type("native-engine-inference")
-  assert.ok(type, "the inference widget type should be registered")
-  assert.equal(type.title, "Native Engine Inference")
-  assert.equal(type.category, "Diagnostics")
-  assert.equal(type.kind, "custom")
-  assert.equal(type.readOnly, true)
-})
-
-test("widget renderers dispatch the inference type id and leave other types to the placeholder", () =>
-{
-  assert.ok(widgetRendererFor("native-engine-inference"), "the inference type should have a canvas renderer")
-  assert.equal(widgetRendererFor("widget-one"), undefined)
-  assert.equal(widgetRendererFor("unregistered"), undefined)
-})
 
 test("the view contract validates observed facts and rejects malformed views", () =>
 {
@@ -263,31 +222,12 @@ test("the view contract validates observed facts and rejects malformed views", (
   assert.equal(isNativeInferenceRequestView(sampleRequest("settled")), true)
 
   // A malformed phase, a missing counter shape and a malformed history entry
-  // are rejected instead of reaching React rendering.
+  // are rejected instead of reaching presentation.
   assert.equal(isNativeInferenceRequestView({ ...sampleRequest("streaming"), phase: "unknown" }), false)
   assert.equal(isNativeInferenceRequestView({ ...sampleRequest("streaming"), usage: { reported: true } }), false)
   assert.equal(isNativeInferenceRequestView({ ...sampleRequest("streaming"), toolCalls: [{ index: 0 }] }), false)
   assert.equal(isNativeInferenceView({ connected: true, active: null, history: [{ requestId: "x" }], lastSubmissionError: "" }), false)
   assert.equal(isNativeInferenceView({ connected: "yes" }), false)
-
-  // Provider-reported statistics, local estimates and unavailable fields stay
-  // distinct; absence is never presented as zero.
-  const unavailable = sampleRequest("streaming", {
-    usage: { reported: false, promptTokens: 0, completionTokens: 0, totalTokens: 0 },
-    prefill: { reported: false, total: 0, cache: 0, processed: 0, timeMs: 0, contextLimitTokens: null },
-    estimatedTokensPerSecond: null
-  })
-  assert.equal(prefillPercentage(unavailable), null)
-  assert.ok(inferenceStatistics(unavailable).includes("usage not reported"))
-  assert.ok(inferenceStatistics(unavailable).includes("prefill not reported"))
-  assert.ok(inferenceStatistics(unavailable).includes("throughput unavailable"))
-  assert.ok(inferenceStatistics(unavailable).includes("context limit unknown"))
-
-  const reported = sampleRequest("settled", { estimatedTokensPerSecond: 3.3 })
-  assert.equal(prefillPercentage(reported), 50)
-  assert.ok(inferenceStatistics(reported).includes("3.3 tok/s (local estimate)"))
-  assert.equal(nativeInferencePhaseLabel("settled"), "Completed")
-  assert.equal(nativeInferencePhaseLabel("cancelled"), "Cancelled")
 })
 
 test("a submission without an engine connection or without a prompt is refused explicitly", () =>
@@ -455,136 +395,4 @@ test("cancellation is requested and reported without asserting the outcome", asy
   client.dispose()
   service.dispose()
   await fixture.close()
-})
-
-test("the inference widget renders identity, phase, incremental content, tool calls, statistics, terminal status and history", async () =>
-{
-  const { window, createElement, createRoot } = await startDom()
-  const container = window.document.createElement("div")
-  window.document.body.append(container)
-  const root = createRoot(container)
-
-  const dispatch = (view: NativeInferenceView) =>
-    window.dispatchEvent(new window.MessageEvent("message", { data: { type: "moriarty-native-engine-inference-state", data: view } }))
-
-  root.render(createElement(NativeEngineInferenceWidget, { instanceId: "infer-1" }))
-  await settle()
-
-  assert.ok(container.textContent?.includes("Awaiting the inference view"), "the widget awaits the inference view")
-  assert.equal(container.querySelector('[data-role="active-request"]'), null, "no request is rendered before data arrives")
-
-  dispatch(sampleView(sampleRequest("streaming")))
-  await settle()
-
-  assert.equal(container.querySelector('[data-role="request-identity"]')?.textContent, "operator:7")
-  assert.equal(container.querySelector('[data-role="request-phase"]')?.textContent, "Streaming")
-  assert.ok(container.querySelector('[data-role="prefill-progress"]'), "provider-reported prefill progress renders")
-  assert.equal(container.querySelector('[data-role="prefill-progress"]')?.getAttribute("aria-valuenow"), "50")
-  assert.ok(container.textContent?.includes("prefill 60 / 100 (cache 20)"))
-  assert.ok(container.textContent?.includes("usage not reported"))
-  assert.ok(container.textContent?.includes("context limit 4096"))
-  assert.ok(container.textContent?.includes("throughput unavailable"))
-  assert.ok(container.querySelector('[data-role="inference-cancel"]'), "a running request offers cancellation")
-  assert.ok(container.querySelector('[data-role="thinking-content"]'), "incremental thinking is displayed")
-
-  // A settled request shows its coherent response, generated tool calls and terminal status.
-  dispatch(sampleView(sampleRequest("settled", {
-    response: "Over the wire",
-    finishReason: "stop",
-    succeeded: true,
-    finishedAtMs: Date.now(),
-    estimatedTokensPerSecond: 3.3,
-    toolCalls: [{
-      index: 0, callId: "call-1", functionName: "read_file",
-      operation: "filesystem.read", operationResolved: true, receiver: "",
-      arguments: "{\"path\":\"README.md\"}", argumentsParsed: true, complete: true, problem: ""
-    }]
-  })))
-  await settle()
-
-  assert.equal(container.querySelector('[data-role="request-phase"]')?.textContent, "Completed")
-  assert.ok(container.textContent?.includes("Over the wire"))
-  assert.ok(container.textContent?.includes("filesystem.read"))
-  assert.ok(container.textContent?.includes("never executed here"))
-  assert.ok(container.textContent?.includes("3.3 tok/s (local estimate)"))
-  assert.ok(container.textContent?.includes("finish reason stop"))
-  assert.equal(container.querySelector('[data-role="inference-cancel"]'), null, "a settled request offers no cancellation")
-
-  // An earlier failed request is history, not current status.
-  dispatch(sampleView(null, [{
-    requestId: "operator:6",
-    succeeded: false,
-    cancelled: false,
-    errorMessage: "the provider was unavailable",
-    elapsedMs: 250,
-    finishedAtMs: Date.now()
-  }], "the engine connection is not established"))
-  await settle()
-
-  assert.equal(container.querySelectorAll("[data-role='history-entry']").length, 1)
-  assert.equal(container.querySelector('[data-role="history-status"]')?.textContent, "failed")
-  assert.ok(container.textContent?.includes("the provider was unavailable"))
-  assert.equal(container.querySelector('[data-role="submission-error"]')?.textContent, "the engine connection is not established")
-  assert.equal(container.querySelector('[data-role="active-request"]'), null)
-
-  root.unmount()
-  await settle()
-  window.close()
-})
-
-test("the widget establishes its watch and posts submission and cancellation actions", async () =>
-{
-  const { window, createElement, createRoot } = await startDom()
-  const messages: Array<Record<string, unknown>> = []
-
-  ;(window as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => ({
-    postMessage: (message: unknown) => messages.push(message as Record<string, unknown>)
-  })
-
-  const container = window.document.createElement("div")
-  window.document.body.append(container)
-  const root = createRoot(container)
-
-  root.render(createElement(NativeEngineInferenceWidget, { instanceId: "infer-2" }))
-  await settle()
-
-  const watches = messages.filter((message) => message.type === "moriarty-native-engine-inference-watch")
-  assert.equal(watches.length, 1, "the widget establishes its subscription")
-  assert.equal(watches[0].instanceId, "infer-2")
-
-  // Submission posts the form's current options.
-  const submitButton = container.querySelector('[data-role="inference-submit"]') as HTMLElement
-  submitButton.click()
-  await settle()
-
-  const submissions = messages.filter((message) =>
-    message.type === "moriarty-native-engine-inference-action" && message.action === "submit")
-  assert.equal(submissions.length, 1, "submission posts one action")
-  const options = submissions[0].options as Record<string, unknown>
-  assert.equal(options.prompt, "")
-  assert.equal(options.includeTools, true)
-
-  // A running request's cancel button posts that request's own identity.
-  window.dispatchEvent(new window.MessageEvent("message", {
-    data: { type: "moriarty-native-engine-inference-state", data: sampleView(sampleRequest("streaming")) }
-  }))
-  await settle()
-
-  const cancelButton = container.querySelector('[data-role="inference-cancel"]') as HTMLElement
-  assert.ok(cancelButton, "a running request offers cancellation")
-  cancelButton.click()
-  await settle()
-
-  const cancellations = messages.filter((message) =>
-    message.type === "moriarty-native-engine-inference-action" && message.action === "cancel")
-  assert.equal(cancellations.length, 1, "cancellation posts one action")
-  assert.equal(cancellations[0].requestId, "operator:7")
-
-  root.unmount()
-  await settle()
-
-  const unwatches = messages.filter((message) => message.type === "moriarty-native-engine-inference-unwatch")
-  assert.equal(unwatches.length, 1, "removal releases the subscription")
-
-  window.close()
 })

@@ -12,7 +12,6 @@ import {
   type AgentBenchInitializationStatus,
   UiFrameworkAgentBench
 } from "../ui-framework/agent-bench"
-import type { UiFrameworkWidgetManager } from "../ui-framework/widget-manager"
 import { redactLiveObservationPayload } from "../live-observation"
 import { liveObservationHub } from "../live-observation-hub"
 import { ExtensionBridge } from "../messaging/bridge"
@@ -37,10 +36,8 @@ export class UiLabProvider
   private readonly _benchHosts = new Map<string, () => void>()
   private readonly _benchInstanceId = "moriarty-agent-bench"
   private readonly _bench?: UiFrameworkAgentBench
-  private readonly _manager?: UiFrameworkWidgetManager
-  public constructor(private readonly _context: vscode.ExtensionContext, bench?: UiFrameworkAgentBench, manager?: UiFrameworkWidgetManager) {
+  public constructor(private readonly _context: vscode.ExtensionContext, bench?: UiFrameworkAgentBench) {
     this._bench = bench
-    this._manager = manager
     liveObservationHub.configureReplayStorage(_context)
   }
 
@@ -94,10 +91,8 @@ export class UiLabProvider
       const normalized = position === "editor" ? "editor" : "panel"
       void vscode.workspace.getConfiguration("moriarty").update(
         "playground.position", normalized, vscode.ConfigurationTarget.Global).then(() => {
-          this._manager?.move(
-            this._benchInstanceId,
-            normalized === "editor" ? "editor-area" : "lower-panel"
-          )
+          // The bench surface's placement is native to this host: the canvas layout
+          // it used to move a widget between no longer exists.
           if (normalized === "panel" && this._panel) {
             this._panel.dispose()
             void vscode.commands.executeCommand("moriarty.agentBench.focus")
