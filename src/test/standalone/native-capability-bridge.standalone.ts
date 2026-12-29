@@ -44,6 +44,8 @@ import { MoriartyHierarchyRegistry, moriartyHierarchy, type MoriartyInventoryCha
 import { registerBashHierarchy } from "../../extension/bash/tool"
 import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
 import { initializeProductionCapabilityProvider } from "../../extension/native-engine/capability-provider"
+import { RemoteExecutionAuthorizationStore } from "../../extension/native-engine/execution-authorization"
+import { DEFAULT_REMOTE_EXECUTION_AUTHORIZATION } from "../../common/native-engine-settings"
 import type {
   AuthorizationSnapshot,
   ManagedCommandConfig,
@@ -862,7 +864,14 @@ test("Mission 11.8 completion: production capability-provider initialization rea
   const hierarchy = new MoriartyHierarchyRegistry()
   const declared = initializeProductionCapabilityProvider({
     workspaceRoot: workspace,
-    participant: "bridge-production-extension"
+    participant: "bridge-production-extension",
+    // Week52 Assignment 5 (D8): the configured authorization policy. The default
+    // authorizes nothing, so no ticket is invented for the bridged binding.
+    executionAuthorization: new RemoteExecutionAuthorizationStore({
+      policy: () => DEFAULT_REMOTE_EXECUTION_AUTHORIZATION,
+      workspaceRoot: workspace,
+      participant: "bridge-production-extension"
+    })
   }, hierarchy)
 
   assert.ok(declared.includes("bash"), "the bash capability is declared independently of the legacy chat lifecycle")

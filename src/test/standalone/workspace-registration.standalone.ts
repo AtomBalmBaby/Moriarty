@@ -37,9 +37,10 @@ import {
 } from "../../extension/native-engine/workspace-registration"
 import { ExtensionToolBridge } from "../../extension/native-engine/tool-bridge"
 import {
-  REFUSED_ENGINE_ORIGIN_NAMESPACES,
-  engineOriginAuthorizationGate
-} from "../../extension/native-engine/capability-provider"
+  EXECUTION_AUTHORIZED_NAMESPACES,
+  RemoteExecutionAuthorizationStore
+} from "../../extension/native-engine/execution-authorization"
+import { DEFAULT_REMOTE_EXECUTION_AUTHORIZATION } from "../../common/native-engine-settings"
 import { MoriartyHierarchyRegistry } from "../../extension/hierarchical/registry"
 
 const settle = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -579,9 +580,14 @@ test("Assignment 3: engine-originated bridged Bash is refused without executing 
     }
   })
 
-  // The gated bridge refuses the engine-originated invocation before dispatch:
-  // nothing executes, and the refusal states that nothing ran.
-  const gated = new ExtensionToolBridge(hierarchy, { authorizationGate: engineOriginAuthorizationGate })
+  // The configured authorization policy refuses the engine-originated invocation before
+  // dispatch: nothing executes, and the refusal states that nothing ran.
+  const authorization = new RemoteExecutionAuthorizationStore({
+    policy: () => DEFAULT_REMOTE_EXECUTION_AUTHORIZATION,
+    workspaceRoot: "/synthetic/workspace",
+    participant: "gate-originator"
+  })
+  const gated = new ExtensionToolBridge(hierarchy, { authorizationGate: (request) => authorization.gate(request) })
   const gatedTarget = new CapabilityRegistry()
   gated.register(gatedTarget)
 
@@ -614,9 +620,9 @@ test("Assignment 3: engine-originated bridged Bash is refused without executing 
   assert.equal(served.outcome.succeeded, true, "the ungated invocation succeeds")
   assert.equal(executed, 1, "the ungated invocation reached the tool exactly once")
 
-  // The gate guards the documented namespace and leaves every other namespace
-  // to its own dispatch.
-  assert.deepEqual(REFUSED_ENGINE_ORIGIN_NAMESPACES, ["bash"], "the guarded namespace is the bridged Bash one")
-  assert.equal(engineOriginAuthorizationGate({ operation: "git.status", receiver: "", arguments: {}, id: "gate-git-1" }), null,
+  // The configured policy guards the documented namespace and leaves every other
+  // namespace to its own dispatch.
+  assert.deepEqual([...EXECUTION_AUTHORIZED_NAMESPACES], ["bash"], "the guarded namespace is the bridged Bash one")
+  assert.equal(authorization.gate({ operation: "git.status", receiver: "", arguments: {}, id: "gate-git-1" }), null,
     "an ungated namespace passes through the gate")
 })

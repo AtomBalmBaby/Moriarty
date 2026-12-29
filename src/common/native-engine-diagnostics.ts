@@ -100,6 +100,27 @@ export interface NativeEngineOperationalView {
   nativeCapabilityCount: number
   /** True when this participant established the diagnostic subscription. */
   diagnosticSubscribed: boolean
+  /**
+   * The capability registration outcome of this participant, distinct from the connection
+   * state: an established connection is not a registered capability inventory. A rejected
+   * registration carries the reason actually reported and its capabilities are not
+   * presented as available. Absent when nothing has been reported.
+   */
+  capabilityRegistration?: {
+    state: string
+    failure: { code: string; message: string } | null
+  }
+  /**
+   * The explicitly configured remote execution authorization state: the policy, whether it
+   * authorizes engine-originated bridged execution, and the recorded ticket identity when
+   * one exists. Capability availability is distinct from execution authorization.
+   */
+  remoteExecutionAuthorization?: {
+    policy: string
+    authorized: boolean
+    ticketId: string | null
+    grantedAt: string | null
+  }
 }
 
 export type NativeEngineControlAction = "start" | "stop" | "restart" | "connect" | "disconnect" | "settings"

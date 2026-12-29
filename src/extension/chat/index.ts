@@ -950,6 +950,8 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
 {
     this._managedLifecycleState = "closed"
     this.clearManagedWaitRegistrations("conversation_closed")
+    // Shells owned by the conversation being left are retired: their active executions are settled explicitly before the sessions close.
+    this.retireRetiredConversationSessions("conversation_closed")
     if (!this.replying) return
     if (this._activeConversationId) void this._hostDelivery?.lifecycle(this._managedCommandScope(), "closed")
     this._steps.discard()
@@ -1054,6 +1056,19 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
       logger.debug(`[ManagedWait] removed wait registration reason=${reason} operation=${registration.operationId} executions=${registration.executionIds.join(",")}`)
       this._managedWaitRegistrations.delete(key)
     }
+  }
+
+  /** Retire the shells of conversations no longer in progress. Active executions are settled explicitly before their sessions close; nothing ends silently. */
+  private retireRetiredConversationSessions(reason: "conversation_closed" | "host_shutdown"): void 
+  {
+    const engine = this._managedEngine
+    if (!engine) return
+    const active = this._activeConversationId ?? "conversation"
+    void engine.closeRetiredSessions(active, reason).then(report => 
+    {
+      if (report.closed.length || report.cancelled.length || report.failures.length) 
+        logger.info(`[Managed sessions] retired reason=${reason} closed=${report.closed.length} cancelledExecutions=${report.cancelled.length} failures=${report.failures.length}`)
+    }).catch(error => logger.warn(`[Managed sessions] retirement failed: ${(error as Error).message}`))
   }
 
   private async resumeManagedWaits(executionId: ExecutionId, scope: ManagedCommandScope): Promise<void> 
@@ -1191,6 +1206,13 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     this.clearManagedWaitRegistrations("disposal")
     this.abortAll()
     this._managedEngineWaitSubscription?.()
+    const engine = this._managedEngine
+    if (engine) 
+      void engine.shutdown().then(report => 
+      {
+        if (report.closed.length || report.cancelled.length || report.failures.length) 
+          logger.info(`[Managed sessions] shutdown closed=${report.closed.length} cancelledExecutions=${report.cancelled.length} failures=${report.failures.length}`)
+      }).catch(error => logger.warn(`[Managed sessions] shutdown failed: ${(error as Error).message}`))
     if (this._editOwnerHeartbeat) clearInterval(this._editOwnerHeartbeat)
     if (this._reasoningInterruptionHeartbeat) clearInterval(this._reasoningInterruptionHeartbeat)
     super.dispose()
@@ -1260,6 +1282,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
     this._conversation = []
     this._managedLifecycleState = "idle"
     this.clearManagedWaitRegistrations("conversation_closed")
+    this.retireRetiredConversationSessions("conversation_closed")
 
 
   }
@@ -2074,6 +2097,8 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
 {
     const config = await this._managedCommandConfig()
     if (!this._managedEngine) this._managedEngine = new ManagedExecutionEngine({ config })
+    // An existing engine adopts the resolved configuration: the limits named in .moriarty/config.json are consumed at run time.
+    else this._managedEngine.applyConfig(config)
     if (!this._managedEngineWaitSubscription) 
 {
       this._managedEngineWaitSubscription = this._managedEngine.subscribe((event) => 
@@ -3804,7 +3829,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
           ),
       managedCommands: this._managedEngine
         ? {
-            engine: this._managedEngine,
+            engine: await this._managedCommandEngine(),
             config: managedConfig,
             scope: () => this._managedCommandScope(),
             authorization: () => this._managedAuthorization(),
@@ -4159,7 +4184,7 @@ this._bridge.handle(EVENT_NAME.moriartyToolInventory, async () =>
             ),
       managedCommands: this._managedEngine
         ? {
-            engine: this._managedEngine,
+            engine: await this._managedCommandEngine(),
             config: managedConfig,
             scope: () => this._managedCommandScope(),
             authorization: () => this._managedAuthorization(),

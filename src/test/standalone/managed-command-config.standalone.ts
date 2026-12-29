@@ -23,7 +23,7 @@ const write = (file: string, document: unknown): void =>
   fs.writeFileSync(file, JSON.stringify(document))
 }
 
-test("a missing file uses the documented defaults with one session in force", async () => 
+test("a missing file uses the documented defaults with unlimited sessions", async () => 
 {
   const { root } = scratch()
   const reading = await readCommandConfig(root)
@@ -31,7 +31,7 @@ test("a missing file uses the documented defaults with one session in force", as
   if (reading.state !== "effective") return
   assert.equal(reading.reading.source, "defaults")
   assert.deepEqual(reading.reading.config, DEFAULT_COMMAND_CONFIG)
-  assert.equal(effectiveSessionLimits(reading.reading).concurrentSessions, 1)
+  assert.equal(effectiveSessionLimits(reading.reading).concurrentSessions, 0, "the defaults impose no arbitrary session-count restriction; zero means unlimited")
 })
 
 test("the three timeouts stay independent: setting one does not move the others", async () => 
@@ -70,14 +70,14 @@ test("an invalid value is reported as the problem it is and never silently falle
   assert.equal(onDisk.commands.maxConcurrentSessions, 40, "the reader left the user's file exactly as it was")
 })
 
-test("experimental concurrency is off by default and brings four sessions when enabled", async () => 
+test("configured concurrent-session counts are consumed as they stand and zero means unlimited", async () => 
 {
   const { root, file } = scratch()
   write(file, { commands: { experimentalConcurrency: true } })
   const reading = await readCommandConfig(root)
   assert.equal(reading.state, "effective")
   if (reading.state !== "effective") return
-  assert.equal(effectiveSessionLimits(reading.reading).concurrentSessions, 4)
+  assert.equal(effectiveSessionLimits(reading.reading).concurrentSessions, 0, "no count is configured; sessions are unlimited")
 
   write(file, { commands: { experimentalConcurrency: true, maxConcurrentSessions: 2 } })
   const narrowed = await readCommandConfig(root)
@@ -88,8 +88,20 @@ test("experimental concurrency is off by default and brings four sessions when e
   const off = await readCommandConfig(root)
   if (off.state !== "effective") return
   const limits = effectiveSessionLimits(off.reading)
-  assert.equal(limits.concurrentSessions, 1, "a configured count does not open sessions while experimental concurrency is off")
-  assert.equal(limits.ineffective.length, 1)
+  assert.equal(limits.concurrentSessions, 6, "a configured count applies whether or not experimental concurrency is on")
+  assert.deepEqual(limits.ineffective, [], "a consumable configured count is never reported as ineffective")
+})
+
+test("zero is an accepted configured limit meaning unlimited", async () => 
+{
+  const { root, file } = scratch()
+  write(file, { commands: { maxSessionsPerProject: 0, maxSessionsPerConversation: 0, maxConcurrentSessions: 0 } })
+  const reading = await readCommandConfig(root)
+  assert.equal(reading.state, "effective")
+  if (reading.state !== "effective") return
+  const limits = effectiveSessionLimits(reading.reading)
+  assert.equal(limits.concurrentSessions, 0)
+  assert.match(limits.basis, /unlimited/)
 })
 
 test("keys outside the section this reader uses are reported, not dropped", async () => 

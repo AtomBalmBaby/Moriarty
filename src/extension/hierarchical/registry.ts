@@ -74,6 +74,28 @@ export interface MoriartyInvocation {
   selectors?: Record<string, string>
 }
 
+/**
+ * The per-invocation context an implementation may consume. It carries cancellation for
+ * this invocation only, propagated from the protocol when one is requested, so an
+ * execution that honours it reports the outcome it actually produced rather than being
+ * answered with an invented cancellation. It is optional: a caller that supplies no
+ * context leaves an existing handler working exactly as before.
+ */
+export interface MoriartyInvocationContext {
+  /** Aborted when cancellation is requested for this invocation only. */
+  signal?: AbortSignal
+
+  /** Whether cancellation was already requested before this invocation was dispatched. */
+  cancelled?: boolean
+}
+
+/**
+ * One registered implementation. The context is an optional second argument, so an
+ * existing handler that declares only its arguments remains assignable and unchanged.
+ */
+export type MoriartyMethodHandler =
+  (args: Record<string, unknown>, context?: MoriartyInvocationContext) => Promise<unknown>
+
 export interface MoriartyInvocationChain {
   invocations: MoriartyInvocation[]
   composition: Array<{ method: "query" | "grep" | "man"; arguments: Record<string, unknown> }>
@@ -131,7 +153,7 @@ export class MoriartyHierarchyRegistry {
   private readonly namespaces = new Map<string, MoriartyNamespaceContract>()
   private readonly vocabulary = new Map<string, MoriartyParameterConcept>()
   private readonly resources = new Map<string, MoriartyResourceContract>()
-  private readonly methodHandlers = new Map<string, (args: Record<string, unknown>) => Promise<unknown>>()
+  private readonly methodHandlers = new Map<string, MoriartyMethodHandler>()
   private readonly resultContracts = new Map<string, MoriartyResultContract>()
   private readonly inventoryListeners = new Set<(change: MoriartyInventoryChange) => void>()
   private readonly implementationInitializers = new Map<string, ImplementationInitializer>()
@@ -149,7 +171,7 @@ export class MoriartyHierarchyRegistry {
     this.vocabulary.set(concept.name, concept)
   }
 
-  registerNamespace(contract: MoriartyNamespaceContract, handlers: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = {}): void {
+  registerNamespace(contract: MoriartyNamespaceContract, handlers: Record<string, MoriartyMethodHandler> = {}): void {
     const existing = this.namespaces.get(contract.name)
     if (existing) {
       const addedMethods: string[] = []
@@ -201,7 +223,7 @@ export class MoriartyHierarchyRegistry {
     }
   }
 
-  registerMethod(namespace: string, method: MoriartyMethodContract, handler: (args: Record<string, unknown>) => Promise<unknown>): void {
+  registerMethod(namespace: string, method: MoriartyMethodContract, handler: MoriartyMethodHandler): void {
     const contract = this.namespaces.get(namespace)
     if (!contract) throw new Error(`Moriarty namespace is not registered: ${namespace}`)
     if (contract.methods.some((entry) => entry.name === method.name)) throw new Error(`Moriarty method already registered: ${namespace}.${method.name}`)
@@ -221,7 +243,7 @@ export class MoriartyHierarchyRegistry {
     this.resources.set(key, resource)
   }
 
-  registerReceiverHandler(namespace: string, receiverAddress: string, handler: (args: Record<string, unknown>) => Promise<unknown>): void {
+  registerReceiverHandler(namespace: string, receiverAddress: string, handler: MoriartyMethodHandler): void {
     this.methodHandlers.set(`${namespace}.${receiverAddress}`, handler)
   }
 
@@ -890,10 +912,15 @@ export class MoriartyHierarchyRegistry {
     return invocations.length || composition.length ? { invocations, composition } : undefined
   }
 
-  async invoke(invocation: MoriartyInvocation): Promise<unknown>
+  /**
+   * Invoke one registered implementation. The optional context carries cancellation for
+   * this invocation, so a cancellable implementation receives it through the same common
+   * contract rather than through any transport-specific channel.
+   */
+  async invoke(invocation: MoriartyInvocation, context?: MoriartyInvocationContext): Promise<unknown>
   {
     const receiverAddress = invocation.address?.slice(1).join(".")
-    const lookup = (): ((args: Record<string, unknown>) => Promise<unknown>) | undefined =>
+    const lookup = (): MoriartyMethodHandler | undefined =>
       (receiverAddress ? this.methodHandlers.get(`${invocation.namespace}.${receiverAddress}.${invocation.method}`) : undefined) ??
       this.methodHandlers.get(`${invocation.namespace}.${invocation.method}`)
 
@@ -915,10 +942,10 @@ export class MoriartyHierarchyRegistry {
     if (!handler) throw new Error(`Unknown method ${invocation.namespace}.${invocation.method}`)
     const validation = this.validate(invocation.namespace, invocation.method, invocation.arguments, invocation.address)
     if (!validation.ok) return { ok: false, error: validation.error }
-    return handler(invocation.arguments)
+    return handler(invocation.arguments, context)
   }
 
-  async invokeChain(chain: MoriartyInvocationChain | MoriartyInvocationParseFailure): Promise<unknown> {
+  async invokeChain(chain: MoriartyInvocationChain | MoriartyInvocationParseFailure, context?: MoriartyInvocationContext): Promise<unknown> {
     if (!chain) return { ok: false, error: { code: "INVALID_INVOCATION", message: "the invocation could not be read", recovery: "Send one registered hierarchical invocation, or call man() to inspect the catalog.", retryable: true } }
     if (MoriartyHierarchyRegistry.isFailure(chain)) return { ok: false, error: chain.error }
     if (!chain.invocations.length && chain.composition.length) {
@@ -934,7 +961,7 @@ export class MoriartyHierarchyRegistry {
       const validation = this.validate(invocation.namespace, invocation.method, invocation.arguments, invocation.address)
       if (!validation.ok) return { ok: false, error: validation.error }
       const receiverAddress = invocation.address?.slice(1).join(".")
-      const lookup = (): ((args: Record<string, unknown>) => Promise<unknown>) | undefined =>
+      const lookup = (): MoriartyMethodHandler | undefined =>
         (receiverAddress ? this.methodHandlers.get(`${invocation.namespace}.${receiverAddress}.${invocation.method}`) : undefined) ??
         this.methodHandlers.get(`${invocation.namespace}.${invocation.method}`)
       let handler = lookup()
@@ -946,7 +973,7 @@ export class MoriartyHierarchyRegistry {
           return { ok: false, error: { code: failure ? "IMPLEMENTATION_UNAVAILABLE" : "UNKNOWN_METHOD", message: failure ?? `Unknown method ${invocation.namespace}.${invocation.method}`, retryable: false } }
       }
       if (!handler) return { ok: false, error: { code: "UNKNOWN_METHOD", message: `Unknown method ${invocation.namespace}.${invocation.method}`, retryable: false } }
-      receiver = await handler(invocation.arguments)
+      receiver = await handler(invocation.arguments, context)
       // A stage that failed stops the chain, so no dependent stage runs on a failure it cannot see through.
       if (failed(receiver)) return receiver
     }

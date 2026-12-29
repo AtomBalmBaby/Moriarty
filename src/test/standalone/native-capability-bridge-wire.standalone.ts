@@ -20,8 +20,9 @@
  *        its execution handlers actually read (Bash sessionId/executionId and
  *        Git push commitSha among them).
  *
- * Corrections are generic: nothing here is a Bash- or Git-specific exception in
- * the protocol layer. The temporary engine-originated Bash authorization gate
+ * the protocol layer. Engine-originated Bash execution is governed by the explicitly
+ * configured authorization policy (Week52 Assignment 5, D8) rather than a blanket refusal,
+, " * and the default policy is re-checked over the wire here.
  * is preserved and re-checked over the wire.
  *
  * Every hierarchy used here is a fresh synthetic instance registered for this
@@ -48,7 +49,8 @@ import {
 import { ExtensionToolBridge } from "../../extension/native-engine/tool-bridge"
 import { MoriartyHierarchyRegistry } from "../../extension/hierarchical/registry"
 import { declareGitCapabilities, gitNamespaceContract } from "../../extension/git/v2"
-import { engineOriginAuthorizationGate } from "../../extension/native-engine/capability-provider"
+import { RemoteExecutionAuthorizationStore } from "../../extension/native-engine/execution-authorization"
+import { DEFAULT_REMOTE_EXECUTION_AUTHORIZATION } from "../../common/native-engine-settings"
 
 const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms))
 /** Waits a bounded window for a condition to hold and reports it explicitly. */
@@ -766,17 +768,17 @@ test("Assignment 4: existing non-hierarchical capability invocations remain func
 })
 
 // ---------------------------------------------------------------------------
-// The temporary engine-originated Bash authorization gate is preserved
+// Engine-originated Bash execution is governed by the configured policy (D8)
 // ---------------------------------------------------------------------------
 
-test("Assignment 4: the engine-originated Bash authorization gate still refuses over the wire", async () => {
+test("Assignment 5 (D8): the default authorization policy refuses engine-originated Bash before execution", async () => {
   const hierarchy = new MoriartyHierarchyRegistry()
 
   let executed = 0
 
   hierarchy.registerNamespace({
     name: "bash",
-    purpose: "SYNTHETIC verification bash namespace for the preserved gate.",
+    purpose: "SYNTHETIC verification bash namespace for the authorization gate.",
     manual: "bash.run(command) runs one command.",
     methods: [
       {
@@ -794,7 +796,16 @@ test("Assignment 4: the engine-originated Bash authorization gate still refuses 
     }
   })
 
-  const peer = await startPeer(registerBridge(hierarchy, engineOriginAuthorizationGate))
+  // The configured default authorizes nothing, so no grant is recorded and no ticket is
+  // invented to fill the absence.
+  const authorization = new RemoteExecutionAuthorizationStore({
+    policy: () => DEFAULT_REMOTE_EXECUTION_AUTHORIZATION,
+    workspaceRoot: "/synthetic/workspace",
+    participant: "gate-originator"
+  })
+
+  const registry = registerBridge(hierarchy, (request) => authorization.gate(request))
+  const peer = await startPeer(registry)
 
   try {
     const client = await connectClient(peer, "gate-originator")
@@ -804,9 +815,24 @@ test("Assignment 4: the engine-originated Bash authorization gate still refuses 
     assert.equal(refused.succeeded, false, "the engine-originated Bash invocation is refused")
     assert.equal(refused.error?.code, "UNAUTHORIZED", "the refusal is reported as an authorization refusal")
     assert.equal(refused.error?.executed, false, "the refusal states that nothing was executed")
+    assert.ok(refused.error?.message.includes("\"refuse\""), "the refusal names the configured policy")
     assert.equal(executed, 0, "the underlying tool never ran")
 
-    // Every other namespace keeps its own dispatch through the gated bridge.
+    // Capability availability is distinct from execution authorization: the namespace stays
+    // declared and answerable through the serving registry whether or not its execution is
+    // authorized.
+    assert.ok(registry.catalog().some((entry) => entry.namespace === "bash"),
+      "the namespace stays declared regardless of authorization")
+
+    assert.equal(authorization.state().authorized, false, "no grant is recorded under the default policy")
+    assert.equal(authorization.snapshot({
+      projectId: "synthetic",
+      conversationId: "gate-originator",
+      ownerId: "gate-originator",
+      securityContextId: "gate-originator",
+      workspaceRoots: ["/synthetic/workspace"]
+    }), null, "no authorization ticket is fabricated to fill the absence")
+
     client.dispose()
   } finally {
     await peer.close()

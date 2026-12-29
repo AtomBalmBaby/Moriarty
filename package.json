@@ -1513,6 +1513,17 @@
           "default": true,
           "markdownDescription": "Expose the existing Moriarty tool inventory to the native engine through the universal capability bridge. The declarations are derived from the existing hierarchical tool registry, so no second catalog is maintained. Capabilities are registered while the participant is connected and retired when the connection ends."
         },
+        "moriarty.nativeEngine.remoteExecutionAuthorization": {
+          "order": 20,
+          "type": "string",
+          "enum": [
+            "refuse",
+            "allow"
+          ],
+          "default": "refuse",
+          "markdownDescription": "Authorization policy for engine-originated execution of bridged capabilities. Declaring a capability does not authorize executing it: with `refuse` (the default) an engine-originated execution is refused before it runs and the refusal states that nothing executed; with `allow` the operator has explicitly authorized bridged execution against this instance's own workspace, recorded persistently under its own ticket identity. The legacy chat path authorizes its own execution and is unaffected.",
+          "scope": "machine"
+        },
         "moriarty.nativeEngine.enabled": {
           "order": 20,
           "type": "boolean",

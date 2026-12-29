@@ -24,13 +24,13 @@ export { PROJECT_CONFIG_NAME } from "../todos/project-config"
 /** The section this reader owns. */
 export const COMMANDS_KEY = "commands"
 
-/** The documented defaults, used only when the file names no value of its own. Four sessions apply when experimental concurrency is enabled; a single session is the default in force. */
+/** The documented defaults, used only when the file names no value of its own. Session-count limits are optional: zero means unlimited, and the defaults impose no arbitrary session-count restriction. */
 export const DEFAULT_COMMAND_CONFIG: ManagedCommandConfig = {
   defaultSessionMode: "single",
   experimentalConcurrency: false,
-  maxSessionsPerProject: 8,
-  maxSessionsPerConversation: 4,
-  maxConcurrentSessions: 4,
+  maxSessionsPerProject: 0,
+  maxSessionsPerConversation: 0,
+  maxConcurrentSessions: 0,
   maxConcurrentExecutionsPerProject: 4,
   maxForegroundExecutionsPerSession: 1,
   maxOutputCaptureBytesPerExecution: 2_000_000,
@@ -58,10 +58,10 @@ const NUMERIC_KEYS = ["maxSessionsPerProject", "maxSessionsPerConversation", "ma
 const ENUM_KEYS = ["mutationConcurrency", "nativeToolPreference", "terminalPresentation", "recovery"] as const
 
 const BOUNDS: Record<(typeof NUMERIC_KEYS)[number], { min: number; max: number }> = {
-  maxSessionsPerProject: { min: 1, max: 64 },
-  maxSessionsPerConversation: { min: 1, max: 32 },
-  maxConcurrentSessions: { min: 1, max: 16 },
-  maxConcurrentExecutionsPerProject: { min: 1, max: 64 },
+  maxSessionsPerProject: { min: 0, max: 64 },
+  maxSessionsPerConversation: { min: 0, max: 32 },
+  maxConcurrentSessions: { min: 0, max: 16 },
+  maxConcurrentExecutionsPerProject: { min: 0, max: 64 },
   maxOutputCaptureBytesPerExecution: { min: 1, max: 1_000_000_000 },
   maxOutputPreviewChars: { min: 1, max: 100_000 },
   executionTimeoutMs: { min: 1, max: 3_600_000 },
@@ -259,18 +259,17 @@ export const createCommandConfigSource = (projectHome: string): CommandConfigSou
 }
 
 /**
- * What concurrency is actually in force for one project. A configured session count above one does not
- * open more sessions while experimental concurrency is off: the documented default is one session, and
- * four when experimental concurrency is enabled. This reports the reading as it stands, never a value
- * the file did not give.
+ * What concurrency is actually in force for one project. The configured concurrent-session count is
+ * consumed as it stands: zero means unlimited, and no experimental-concurrency flag narrows it. This
+ * reports the reading as it stands, never a value the file did not give.
  */
 export interface EffectiveSessionLimits {
   experimentalConcurrency: boolean
-  /** How many sessions this configuration may run at once, as the plan freezes it. */
+  /** How many sessions this configuration may run at once; zero means unlimited. */
   concurrentSessions: number
   defaultSessionCount: number
   experimentalMaxConcurrentSessions: number
-  /** A configured value that the reading cannot act on, reported rather than applied. */
+  /** A configured value that the reading cannot act on. Configured counts are consumable, so this stays empty. */
   ineffective: string[]
   basis: string
 }
@@ -278,27 +277,15 @@ export interface EffectiveSessionLimits {
 export const effectiveSessionLimits = (reading: EffectiveCommandConfig): EffectiveSessionLimits => 
 {
   const config = reading.config
-  if (!config.experimentalConcurrency) 
-{
-    const ineffective = config.maxConcurrentSessions > MANAGED_COMMAND_DEFAULTS.defaultSessionCount
-      ? [`commands.maxConcurrentSessions ${config.maxConcurrentSessions} cannot open more than one session while experimentalConcurrency is false`]
-      : []
-    return {
-      experimentalConcurrency: false,
-      concurrentSessions: MANAGED_COMMAND_DEFAULTS.defaultSessionCount,
-      defaultSessionCount: MANAGED_COMMAND_DEFAULTS.defaultSessionCount,
-      experimentalMaxConcurrentSessions: MANAGED_COMMAND_DEFAULTS.experimentalMaxConcurrentSessions,
-      ineffective,
-      basis: "single session; experimental concurrency is off"
-    }
-  }
   return {
-    experimentalConcurrency: true,
+    experimentalConcurrency: config.experimentalConcurrency,
     concurrentSessions: config.maxConcurrentSessions,
     defaultSessionCount: MANAGED_COMMAND_DEFAULTS.defaultSessionCount,
     experimentalMaxConcurrentSessions: MANAGED_COMMAND_DEFAULTS.experimentalMaxConcurrentSessions,
     ineffective: [],
-    basis: `experimental concurrency is on; ${config.maxConcurrentSessions} sessions at once (documented default ${MANAGED_COMMAND_DEFAULTS.experimentalMaxConcurrentSessions})`
+    basis: config.maxConcurrentSessions === 0
+      ? "no concurrent-session limit configured; sessions are unlimited"
+      : `${config.maxConcurrentSessions} sessions at once (configured limit; 0 means unlimited)`
   }
 }
 
@@ -316,7 +303,7 @@ export const describeCommandConfig = (reading: CommandReading): string =>
   const config = reading.reading.config
   const lines = [
     `${reading.reading.path} (${reading.reading.source}):`,
-    `sessions=${effectiveSessionLimits(reading.reading).concurrentSessions}`,
+    `sessions=${config.maxConcurrentSessions === 0 ? "unlimited" : config.maxConcurrentSessions}`,
     `maxSessionsPerProject=${config.maxSessionsPerProject}`,
     `maxSessionsPerConversation=${config.maxSessionsPerConversation}`,
     `executionsPerProject=${config.maxConcurrentExecutionsPerProject}`,

@@ -692,3 +692,18 @@ Static verification:
 - VS Code residual baseline retained without new failures.
 - ESLint passed.
 - Git diff check passed.
+
+## 2026-12-29 managed shell session hotfix — recorded regressions, not investigated
+
+The hotfix corrects managed shell session exhaustion: optional session-count limits with zero meaning unlimited, resolved `.moriarty/config.json` consumption by the running engine, conversation completion/cancellation/switch/shutdown lifecycle reconciliation with explicit settlement before termination, operator capacity visibility over all retained sessions, and limit admissions that name the exact limit, consumption and occupying sessions. Its own verification passed: `managed-command-sessions` 18/18, `managed-command-config` 8/8, `managed-command-engine` 37/37 (all exit 0); ESLint on the changed files exit 0.
+
+Outstanding regression failures, recorded as they stand and deliberately not investigated or corrected in this assignment:
+
+- Standalone `chat-tools` (run `moriarty-2026-12-29T14-05-42-220Z-2daecd62`): 65 passing / 5 failing, exit 1. `edit_file plans against the open buffer and hands the change to the sink`, `create_file creates and replaces untracked and existing files inside the workspace`, and `the reply's notes keep each call and what it returned for the next turn` are documented pre-existing at earlier revisions. `native managed status wait read cancel session and batch operations use the engine` fails on its `/session-/` assertion, which never matched `sess-` identifiers — reproduced identically with the pre-hotfix envelope restored (run `moriarty-2026-12-29T14-10-38-865Z-068c2817`), so it is independent of the hotfix. `a command result keeps the stream references its sink named and invents no stream for them` uses a fake engine and untouched paths.
+- Standalone `tool-loop` (run `moriarty-2026-12-29T14-11-16-380Z-a43a24c9`): 110 passing / 1 failing, exit 1 — `bash exposes trusted output and exit-code provenance to the completed-tool callback`, a fake-engine path untouched by the hotfix.
+- Standalone enhancements + batches + tool-safety batch (run `moriarty-2026-12-29T14-11-54-381Z-10ea4123`): 56 passing / 2 failing, exit 1 — `grep shows a few matches per file so one noisy file does not hide the rest` and `a git command through bash is not intercepted, and the native tool's own reads stay allowed`, both fake-engine/grep paths untouched by the hotfix.
+- Standalone native-capability-bridge + hierarchical-invocation batch (run `moriarty-2026-12-29T14-12-31-104Z-e1a1d8db`): 18 passing / 1 failing, exit 1 — `the production registry and the instruction catalog agree on the concise syntax`, a catalog-guidance literal on an untouched path.
+- VS Code `managed-command.test.ts` (run `moriarty-2026-12-29T14-13-43-751Z-74d77fa6`): 3 passing / 1 failing, exit 1 — `production Chat native tools background wait and completion continuation` fails on ENOENT `resources/prompts/chat-base.default.md` inside the test scratch, a resource-copy infrastructure failure; the file exists in the workspace. The three engine integration tests pass.
+- Full standalone suite (run `moriarty-2026-12-29T14-02-01-099Z-2f2a742f`): cancelled at 120 s by the managed execution timeout, exit 143, zero tests executed — recorded as not run, not a pass.
+
+No assertion was weakened to obtain a pass. These failures remain a material limitation of the current tree and are left for a later assignment.

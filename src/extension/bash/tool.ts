@@ -7,9 +7,10 @@ import type {
   ManagedCommandConfig,
   ManagedCommandScope
 } from "../../common/managed-command-contract"
-import { ManagedSessionBusyError, type ManagedExecutionEngine } from "../command/managed-execution"
+import { ManagedExecutionLimitError, ManagedSessionBusyError, type ManagedExecutionEngine } from "../command/managed-execution"
+import { ManagedSessionLimitError } from "../command/session-manager"
 import { parseSimpleCommands } from "../command/command-policy"
-import { moriartyHierarchy, type MoriartyHierarchyRegistry, type MoriartyNamespaceContract } from "../hierarchical/registry"
+import { moriartyHierarchy, type MoriartyHierarchyRegistry, type MoriartyMethodHandler, type MoriartyNamespaceContract } from "../hierarchical/registry"
 import { registerUniversalParameterVocabulary } from "../hierarchical/vocabulary"
 import { hierarchicalToolActivity, type HierarchicalExecutionActivity } from "../../common/tool-activity"
 
@@ -26,8 +27,13 @@ export interface BashToolManagedOptions {
   onCancel?: (executionIds: readonly ExecutionId[]) => void
 }
 
-const handlersFor = (options: BashToolManagedOptions): Record<string, (args: Record<string, unknown>) => Promise<unknown>> => ({
-  run: async (args) => {
+const handlersFor = (options: BashToolManagedOptions): Record<string, MoriartyMethodHandler> => ({
+  /**
+   * One command. The optional context carries cancellation for this invocation only,
+   * propagated from the protocol when it was requested; a caller that supplies none —
+   * including the legacy chat path — behaves exactly as before.
+   */
+  run: async (args, context) => {
     const command = text(args, ["command"])
     if (!command) return failure("MISSING_ARGUMENT", "bash.run needs command", "Send one command string.")
     const blocked = prohibited(command)
@@ -52,11 +58,19 @@ const handlersFor = (options: BashToolManagedOptions): Record<string, (args: Rec
         mode: text(args, ["mode"]) === "background" ? "background" : "foreground",
         toolCallWaitMs: options.config.toolCallWaitMs,
         executionTimeoutMs: options.config.executionTimeoutMs,
-        authorization: options.authorization()
+        authorization: options.authorization(),
+        // Cancellation for this invocation only. The managed execution honours it through
+        // its own cancellation mechanism: an execution cancelled before it was dispatched
+        // is recorded as cancelled with no exit code, and one cancelled in flight is
+        // cancelled by the engine itself. The handler reports the outcome that actually
+        // happened rather than claiming an execution stopped on request alone.
+        ...(context?.signal ? { signal: context.signal } : {})
       })
     } catch (error) {
       if (error instanceof ManagedSessionBusyError)
         return failure("MORIARTY_SESSION_BUSY", `Session ${error.sessionId} already has active execution ${error.executionId}`, "Wait or cancel the active execution, or use an independent session.")
+      const limit = limitFailure(error)
+      if (limit) return limit
       throw error
     }
     if ("executionId" in outcome && !("state" in outcome))
@@ -92,27 +106,43 @@ const handlersFor = (options: BashToolManagedOptions): Record<string, (args: Rec
     const record = await options.engine.cancel(executionId as ExecutionId)
     return envelope("bash_status", sparseExecution(record))
   },
-  sessions: async (args) => {
+  sessions: async (args) => 
+{
     const action = text(args, ["action"]) ?? "list"
-    if (action === "list") return envelope("bash_sessions", await options.engine.sessions.list(options.scope()))
-    if (action === "create") {
+    if (action === "list") 
+{
+      const sessions = await options.engine.sessions.list(options.scope())
+      return envelope("bash_sessions", { sessions, capacity: options.engine.sessions.capacity(options.scope()) })
+    }
+    if (action === "capacity") return envelope("bash_sessions", options.engine.sessions.capacity(options.scope()))
+    if (action === "create") 
+    {
       const temporary = booleanArgument(args, "temporary")
       if (temporary === "invalid") return failure("INVALID_ARGUMENT", "bash.sessions temporary must be a boolean", "Send temporary:true or temporary:false.")
-      const session = await options.engine.sessions.create({
-        scope: options.scope(),
-        cwd: text(args, ["cwd"]),
-        temporary,
-        allowExperimentalConcurrency: temporary || options.config.experimentalConcurrency
-      })
-      return envelope("bash_session", session)
+      try 
+      {
+        const session = await options.engine.sessions.create({
+          scope: options.scope(),
+          cwd: text(args, ["cwd"]),
+          temporary,
+          allowExperimentalConcurrency: temporary || options.config.experimentalConcurrency
+        })
+        return envelope("bash_session", session)
+      } 
+catch (error) 
+{
+        const limit = limitFailure(error)
+        if (limit) return limit
+        throw error
+      }
     }
-    return failure("INVALID_ARGUMENT", "bash.sessions action must be list or create", "Use list or create.")
+    return failure("INVALID_ARGUMENT", "bash.sessions action must be list, capacity or create", "Use list, capacity or create.")
   },
   close: async (args) => {
     const sessionId = text(args, ["sessionId", "session_id"])
     if (!sessionId) return failure("MISSING_ARGUMENT", "bash.close needs sessionId", "Send a sessionId.")
-    await options.engine.sessions.close(sessionId as never, "requested")
-    return envelope("bash_session", await options.engine.sessions.get(sessionId as never))
+    const closed = await options.engine.closeSession(sessionId as never, "requested")
+    return envelope("bash_session", closed)
   },
   man: async (args) => moriartyHierarchy.man(text(args, ["address"]) ?? "bash")
 })
@@ -279,6 +309,16 @@ const failure = (code: string, message: string, recovery: string, executed = fal
   error: { code: string; message: string; recovery: string; executed: boolean }
 } => ({ ok: false, error: { code, message, recovery, executed } })
 
+/** An explicit configured limit that refused admission, reported with the exact limit, consumption and occupants. */
+const limitFailure = (error: unknown): { ok: false; error: { code: string; message: string; recovery: string; executed: boolean } } | undefined => 
+{
+  if (error instanceof ManagedSessionLimitError)
+    return failure("MORIARTY_SESSION_LIMIT", error.message, `commands.${error.limitKey} is an explicit limit of ${error.limit} with ${error.live} live sessions occupying it (${error.occupyingSessionIds.join(", ")}); set commands.${error.limitKey} to 0 for unlimited sessions in .moriarty/config.json, or close the occupying sessions with bash.close(...)`)
+  if (error instanceof ManagedExecutionLimitError)
+    return failure("MORIARTY_EXECUTION_LIMIT", error.message, `commands.${error.limitKey} is an explicit limit of ${error.limit} with ${error.active} active executions occupying it (${error.occupyingExecutionIds.join(", ")}); set commands.${error.limitKey} to 0 for unlimited executions in .moriarty/config.json, or cancel one with bash.cancel(...)`)
+  return undefined
+}
+
 const envelope = (resultType: string, result: unknown): { ok: true; resultType: string; result: unknown } =>
   ({ ok: true, resultType, result })
 
@@ -411,9 +451,9 @@ export const bashNamespaceContract = (): MoriartyNamespaceContract => ({
       { name: "status", purpose: "Inspect authoritative execution state.", parameters: [{ name: "executionId", optional: false, type: "string", shorthandIndex: 0 }], resultType: "bash_status", manual: "bash.status(\"execution-id\") never reruns the command." },
       { name: "wait", purpose: "Wait asynchronously for executions.", parameters: [{ name: "executionIds", optional: false, type: "array", shorthandIndex: 0, positional: true, variadic: true }, { name: "condition", optional: true, type: "string", default: "one" }], resultType: "bash_wait", manual: "bash.wait(\"execution-id\"), bash.wait(id1,id2), or bash.wait(\"execution-id\",condition=\"all\") waits for managed completion." },
       { name: "cancel", purpose: "Cancel one execution.", parameters: [{ name: "executionId", optional: false, type: "string", shorthandIndex: 0 }], resultType: "bash_status", manual: "bash.cancel(\"execution-id\") cancels the execution." },
-      { name: "sessions", purpose: "List or create persistent sessions.", parameters: [{ name: "action", optional: true, type: "string", shorthandIndex: 0, default: "list" }, { name: "cwd", optional: true, type: "string" }, { name: "temporary", optional: true, type: "boolean" }], resultType: "bash_sessions", manual: "bash.sessions() lists sessions; bash.sessions(\"create\",cwd=\"/tmp\") creates one." },
-      { name: "close", purpose: "Close a persistent session.", parameters: [{ name: "sessionId", optional: false, type: "string", shorthandIndex: 0 }], resultType: "bash_session", manual: "bash(sessId).close() closes the selected session; bash.close(\"session-id\") remains accepted for compatibility." },
-      { name: "man", purpose: "Retrieve scoped Bash usage instructions.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "moriarty_manual", manual: "bash.man()." }
+    { name: "sessions", purpose: "List retained sessions with capacity, or create one.", parameters: [{ name: "action", optional: true, type: "string", shorthandIndex: 0, default: "list" }, { name: "cwd", optional: true, type: "string" }, { name: "temporary", optional: true, type: "boolean" }], resultType: "bash_sessions", manual: "bash.sessions() lists retained sessions with their capacity view; bash.sessions(\"capacity\") reports the configured limits, live consumption and occupying sessions; bash.sessions(\"create\",cwd=\"/tmp\") creates one." },
+    { name: "close", purpose: "Close a persistent session, settling its active execution first.", parameters: [{ name: "sessionId", optional: false, type: "string", shorthandIndex: 0 }], resultType: "bash_session", manual: "bash(sessId).close() closes the selected session after settling its active execution; bash.close(\"session-id\") remains accepted for compatibility." },
+    { name: "man", purpose: "Retrieve scoped Bash usage instructions.", parameters: [{ name: "address", optional: true, type: "string", shorthandIndex: 0 }], resultType: "moriarty_manual", manual: "bash.man()." }
     ]
 })
 

@@ -43,8 +43,9 @@
 import { spawn, type ChildProcess } from "node:child_process"
 
 import { NativeEngineDiagnosticModel, NATIVE_DIAGNOSTIC_LINE_PREFIX, type NativeEngineConnection, type NativeEngineDiagnosticView, type NativeEngineOperationalView } from "../../common/native-engine-diagnostics"
-import { DEFAULT_ENDPOINT_HOST, DEFAULT_ENDPOINT_PORT, NativeProtocolClient, type StreamEvent } from "../../native-protocol"
+import { DEFAULT_ENDPOINT_HOST, DEFAULT_ENDPOINT_PORT, NativeProtocolClient, type CapabilityRegistration, type CapabilityRegistrationState, type StreamEvent } from "../../native-protocol"
 import { capabilitySyncChanged, type ExtensionToolBridge } from "./tool-bridge"
+import { type RemoteExecutionAuthorizationState, type RemoteExecutionAuthorizationStore } from "./execution-authorization"
 import { NativeInferenceService } from "./inference-service"
 import { NativeSessionContextService } from "./session-context-service"
 import { NativeAgentChatService } from "./agent-chat-service"
@@ -141,6 +142,12 @@ export interface NativeEngineHostOptions {
    */
   toolBridge?: ExtensionToolBridge
   /**
+   * The configured remote execution authorization store, reported as an observed fact
+   * about what the operator authorized (Week52 Assignment 5, D8). Nothing is inferred from
+   * the connection or from any legacy chat session.
+   */
+  executionAuthorization?: RemoteExecutionAuthorizationStore
+  /**
    * The provider configuration handed to a managed engine at launch.
    * The existing provider configuration remains the authority.
    */
@@ -178,6 +185,15 @@ export class NativeEngineDiagnosticHost {
   private bridgedCapabilities = 0
   /** Week52 Assignment 3: the workspace project association resolver. */
   private readonly workspaceRegistration = new WorkspaceProjectRegistrar()
+  private readonly executionAuthorization: RemoteExecutionAuthorizationStore | null
+
+  /**
+   * The most recent capability registration outcome. Distinct from the connection state:
+   * an established connection is not a registered capability inventory (Week52
+   * Assignment 5, D7).
+   */
+  private registrationState: CapabilityRegistrationState = "not-announced"
+  private registrationFailure: { code: string; message: string } | null = null
 
   private reconnectTimer: NodeJS.Timeout | null = null
   private reconnectDeadlineAt = 0
@@ -190,6 +206,7 @@ export class NativeEngineDiagnosticHost {
     this.participant = `moriarty-extension-${process.pid}-${++hostInstanceCount}`
 
     this.toolBridge = options.toolBridge ?? null
+    this.executionAuthorization = options.executionAuthorization ?? null
 
     // The existing tool inventory is registered through the universal capability contract.
     // Registration happens before establishment, so the participant declares its
@@ -219,6 +236,27 @@ export class NativeEngineDiagnosticHost {
     // is ready.
     client.on("state", () => this.observeConnection())
 
+    // Capability registration is observed distinctly from connection establishment: an
+    // established connection says nothing about whether the peer accepted the declared
+    // inventory, and a rejection reports its actual reason instead of arriving as an
+    // unrecognized response (Week52 Assignment 5, D7).
+    client.on("registration", (registration: CapabilityRegistration) => {
+      this.registrationState = registration.state
+      this.registrationFailure =
+        registration.failure === null ? null : { code: registration.failure.code, message: registration.failure.message }
+
+      if (registration.state === "rejected") {
+        // A rejected registration is never reported as available: the capabilities the peer
+        // refused cannot be served through it, so the reported count is zero while the
+        // reason that actually occurred is retained.
+        this.bridgedCapabilities = 0
+
+        logger.warn(
+          `Capability registration rejected: ${registration.failure?.message ?? "the cause was not reported"}; the declared capabilities are not reported as available`
+        )
+      } else if (this.toolBridge) this.bridgedCapabilities = this.toolBridge.capabilityCount()
+      this.model.publish()
+    })
 
     // The operator interfaces consume this same connection; no second transport exists.
     this.inferenceService.attach(client)
@@ -543,8 +581,34 @@ export class NativeEngineDiagnosticHost {
       lastError: this.lastError,
       bridgedCapabilityCount: this.bridgedCapabilities,
       nativeCapabilityCount: this.nativeCapabilityCount,
-      diagnosticSubscribed: this.subscribed
+      diagnosticSubscribed: this.subscribed,
+      // The capability registration outcome, distinct from the connection state. A
+      // rejected registration carries its actual reported reason and is never presented
+      // as available capabilities.
+      capabilityRegistration: {
+        state: this.registrationState,
+        failure: this.registrationFailure
+      },
+      // The configured remote execution authorization state, as configured.
+      ...(this.executionAuthorization
+        ? { remoteExecutionAuthorization: this.executionAuthorization.state() }
+        : {})
     }
+  }
+
+  /** The most recent capability registration outcome, distinct from the connection state. */
+  public capabilityRegistrationState(): CapabilityRegistrationState {
+    return this.registrationState
+  }
+
+  /** The reported reason when the last capability registration was rejected; null otherwise. */
+  public capabilityRegistrationFailure(): { code: string; message: string } | null {
+    return this.registrationFailure
+  }
+
+  /** The configured remote execution authorization state; null when none is configured. */
+  public remoteExecutionAuthorization(): RemoteExecutionAuthorizationState | null {
+    return this.executionAuthorization?.state() ?? null
   }
 
   /**

@@ -15,7 +15,8 @@ import type {
   ManagedCommandScope,
   OutputChunk,
   PollingBackoffState,
-  SessionId} from "../../common/managed-command-contract"
+  SessionId,
+  ShellSessionRecord} from "../../common/managed-command-contract"
 import type { ExecutionState, TerminationReason } from "../../common/types"
 
 import { CommandPolicy } from "./command-policy"
@@ -45,16 +46,36 @@ export class ManagedSessionBusyError extends Error
   }
 }
 
+export class ManagedExecutionLimitError extends Error 
+{
+  constructor(
+    readonly limitKey: string,
+    readonly limit: number,
+    readonly active: number,
+    readonly occupyingExecutionIds: readonly ExecutionId[]
+  ) 
+{
+    super(`Project concurrent execution limit reached: ${limitKey}=${limit}; ${active} active executions occupy capacity (${occupyingExecutionIds.join(", ") || "none"})`)
+    this.name = "ManagedExecutionLimitError"
+  }
+}
+
 export interface ManagedExecutionOptions {
   config: ManagedCommandConfig
   sessions?: ManagedSessionManager
+}
+
+export interface SessionRetirementReport {
+  closed: SessionId[]
+  cancelled: readonly ExecutionId[]
+  failures: Array<{ sessionId: SessionId; reason: string }>
 }
 
 export class ManagedExecutionEngine implements ExecutionEngine 
 {
   readonly registry = new ExecutionRegistry
   readonly sessions: ManagedSessionManager
-  private readonly config: ManagedCommandConfig
+  private config: ManagedCommandConfig
   private readonly settledExecutions = new Set<ExecutionId>()
   private readonly pollingBackoff = new Map<ExecutionId, PollingBackoffState>()
   private readonly sessionPositions = new Map<string, number>()
@@ -71,6 +92,13 @@ export class ManagedExecutionEngine implements ExecutionEngine
     this.config = options.config
     this.sessions = options.sessions ?? new ManagedSessionManager({ config: options.config })
     this.sessions.setEngineCancelCoordinator(sessionId => this.cancelSession(sessionId))
+  }
+
+  /** The running engine consumes the resolved operator configuration; every later admission decision reads it. */
+  applyConfig(config: ManagedCommandConfig): void 
+{
+    this.config = config
+    this.sessions.applyConfig(config)
   }
 
   async start(request: ExecutionRequest): Promise<EngineExecutionRecord | ClaimTicketDelivery> 
@@ -121,10 +149,12 @@ export class ManagedExecutionEngine implements ExecutionEngine
     }
     const activeProjectExecutions = this.registryRecords().filter(record =>
       record.scope.projectId === request.scope.projectId &&
-      !this.isTerminal(record.state)).length
-    if (activeProjectExecutions >= this.config.maxConcurrentExecutionsPerProject) 
+      !this.isTerminal(record.state))
+    // Zero means unlimited: only an explicitly configured positive limit can refuse admission.
+    if (this.config.maxConcurrentExecutionsPerProject > 0 &&
+        activeProjectExecutions.length >= this.config.maxConcurrentExecutionsPerProject) 
 {
-      throw new Error("Project concurrent execution limit reached")
+      throw new ManagedExecutionLimitError("maxConcurrentExecutionsPerProject", this.config.maxConcurrentExecutionsPerProject, activeProjectExecutions.length, activeProjectExecutions.map(record => record.executionId))
     }
     const executionId = `exec-${cryptoId()}` as ExecutionId
     const cwd = request.cwd ? path.resolve(request.cwd) : session.cwd
@@ -781,6 +811,69 @@ readOutputPosition(executionId: ExecutionId, stream: "stdout" | "stderr" | "term
       this.sessions.update(sessionId, { activeExecutionId: undefined, state: "idle" })
     }
     return records.map(record => this.registry.get(record.executionId)!)
+  }
+
+  /** Close one session, settling its active execution explicitly so the termination is recorded with evidence rather than dropped silently. */
+  async closeSession(sessionId: SessionId, reason: "requested" | "conversation_closed" | "host_shutdown"): Promise<ShellSessionRecord | undefined> 
+{
+    const record = await this.sessions.get(sessionId)
+    if (!record) return undefined
+    await this.settleActiveExecution(sessionId)
+    await this.sessions.close(sessionId, reason)
+    return this.sessions.get(sessionId)
+  }
+
+  /** Close every session that no longer belongs to the conversation in progress, settling its active executions first. */
+  async closeRetiredSessions(activeConversationId: string, reason: "conversation_closed" | "host_shutdown"): Promise<SessionRetirementReport> 
+{
+    return this.retireSessions(this.sessions.listLive().filter(session => session.scope.conversationId !== activeConversationId), reason)
+  }
+
+  /** Extension shutdown: settle every active execution and close every retained session. */
+  async shutdown(): Promise<SessionRetirementReport> 
+{
+    return this.retireSessions(this.sessions.listLive(), "host_shutdown")
+  }
+
+  private async settleActiveExecution(sessionId: SessionId): Promise<readonly ExecutionId[]> 
+{
+    const record = await this.sessions.get(sessionId)
+    const active = record?.activeExecutionId
+    if (!active || this.isTerminal(this.registry.get(active)?.state)) return []
+    try 
+{
+      const settled = await this.cancelSession(sessionId)
+      return settled.map(settlement => settlement.executionId)
+    } 
+catch 
+{
+      // The transport's own settlement records the termination through its completion promise; a cancellation
+      // failure here must not block retirement, and nothing ends without a recorded settlement.
+      return []
+    }
+  }
+
+  private async retireSessions(sessions: readonly ShellSessionRecord[], reason: "conversation_closed" | "host_shutdown"): Promise<SessionRetirementReport> 
+{
+    const closed: SessionId[] = []
+    const cancelled: ExecutionId[] = []
+    const failures: SessionRetirementReport["failures"] = []
+    for (const session of sessions) 
+{
+      const current = await this.sessions.get(session.sessionId)
+      if (!current || current.state === "closed") continue
+      try 
+{
+        cancelled.push(...await this.settleActiveExecution(session.sessionId))
+        await this.sessions.close(session.sessionId, reason)
+        closed.push(session.sessionId)
+      } 
+catch (error) 
+{
+        failures.push({ sessionId: session.sessionId, reason: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    return { closed, cancelled, failures }
   }
 
   subscribe(listener: (event: ExecutionLifecycleEvent) => void): () => void 

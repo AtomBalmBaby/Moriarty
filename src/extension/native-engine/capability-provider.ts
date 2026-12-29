@@ -34,40 +34,25 @@ import { ManagedExecutionEngine } from "../command/managed-execution"
 import { WorkspaceView } from "../tools/view"
 import { createHierarchicalGitExecutionService } from "../git/hierarchical-service"
 import type { AuthorizationSnapshot, ManagedCommandScope } from "../../common/managed-command-contract"
-import type { InvocationRequest, ProtocolFailure } from "../../native-protocol"
+import { RemoteExecutionAuthorizationStore } from "./execution-authorization"
 
 /**
- * Week52 Assignment 3 capability safety.
+ * Week52 Assignment 5 (D8) remote execution authorization.
  *
- * The chat-independent bash binding below builds an authorization snapshot with
- * mode "allow" unconditionally: until appropriate operator authorization
- * handling exists, that path must not silently expose bridged execution to the
- * engine. These namespaces are therefore refused for engine-originated
- * invocations by the tool bridge's authorization gate, without executing, and
- * the refusal states that nothing ran. The legacy chat path binds its own
- * authorization and is unaffected; nothing here repairs the legacy capability
- * hierarchy.
+ * Engine-originated Bash invocations were originally unconditionally authorized: the
+ * chat-independent binding built an authorization snapshot with mode "allow" and a ticket
+ * invented per invocation, silently exposing bridged execution to the engine. Assignment 3
+ * replaced that with a blanket refusal of every engine-originated Bash invocation, which
+ * refused even an invocation the operator had explicitly authorized.
+ *
+ * The blanket refusal is replaced by the explicitly configured persistent authorization
+ * policy in `RemoteExecutionAuthorizationStore`. Capability availability stays distinct
+ * from execution authorization: Bash is declared and answerable whether or not its
+ * execution is authorized, and the configured policy governs execution alone. The refusal
+ * is reported before execution, so nothing is claimed to have run. Nothing here depends on
+ * an active legacy chat session: the scope names the connected participant, never a
+ * conversation, and the legacy chat path binds its own authorization and is unaffected.
  */
-export const REFUSED_ENGINE_ORIGIN_NAMESPACES: readonly string[] = ["bash"]
-
-/**
- * The bridge authorization gate: refuses engine-originated invocations of the
- * guarded namespaces with an honest structured failure. The refusal is reported
- * before execution, so `executed` stays false and no cause is invented.
- */
-export const engineOriginAuthorizationGate = (request: InvocationRequest): ProtocolFailure | null =>
-{
-  const namespace = request.operation.split(".")[0] ?? ""
-
-  if (!REFUSED_ENGINE_ORIGIN_NAMESPACES.includes(namespace)) return null
-
-  return {
-    code: "UNAUTHORIZED",
-    message: `engine-originated ${request.operation} is refused: no operator authorization handling exists for bridged ${namespace} execution`,
-    retryable: false,
-    executed: false
-  }
-}
 
 export interface ProductionCapabilityProviderOptions {
   /**
@@ -92,6 +77,14 @@ export interface ProductionCapabilityProviderOptions {
    * refused truthfully; reads need none.
    */
   bindBrowser?: () => Promise<void>
+  /**
+   * The configured remote execution authorization store. The bridged Bash binding consumes
+   * its recorded grant as the authorization snapshot, so the ticket is traceable to an
+   * actual authorization decision and is never fabricated. When the configured policy
+   * authorizes nothing the bridge gate refuses before execution and this binding is never
+   * reached for execution.
+   */
+  executionAuthorization: RemoteExecutionAuthorizationStore
 }
 
 /**
@@ -105,9 +98,9 @@ export const initializeProductionCapabilityProvider = (
 ): string[] => {
   const declared: string[] = []
 
-  // Bash: declared unconditionally for the shared inventory; engine-originated
-  // execution through the bridge is refused by the authorization gate above
-  // until operator authorization handling exists (Week52 Assignment 3).
+  // Bash: declared unconditionally for the shared inventory. Availability is distinct from
+  // execution authorization: the namespace is declared whether or not its execution is
+  // authorized, and the configured policy governs execution alone (Week52 Assignment 5, D8).
   declareBashCapabilities(hierarchy)
   hierarchy.registerImplementationInitializer("bash", async () => {
     bindChatIndependentBash(options, hierarchy)
@@ -153,7 +146,8 @@ export const initializeProductionCapabilityProvider = (
  * the documented defaults, scoped and authorized to the participant's own
  * workspace roots. The scope's conversation identity is the connected
  * participant, so execution provenance is observable and never fabricated as
- * a chat conversation.
+ * a chat conversation. Its authorization is the recorded grant the configured
+ * policy produced, so the ticket names an actual authorization decision.
  */
 const bindChatIndependentBash = (
   options: ProductionCapabilityProviderOptions,
@@ -170,13 +164,16 @@ const bindChatIndependentBash = (
     workspaceRoots: [options.workspaceRoot]
   })
 
-  const authorization = (): AuthorizationSnapshot => ({
-    ticketId: `participant-${options.participant}`,
-    scope: scope(),
-    mode: "allow",
-    workspaceRoots: [options.workspaceRoot],
-    grantedAt: new Date().toISOString()
-  })
+  const authorization = (): AuthorizationSnapshot => {
+    const snapshot = options.executionAuthorization.snapshot(scope())
+
+    // No ticket is invented to fill an absence. The bridge gate refuses before execution
+    // whenever the configured policy authorizes nothing, so this path is only reached
+    // under an authorized policy; a missing grant here is reported rather than fabricated.
+    if (snapshot === null) throw new Error("no recorded remote execution authorization for bridged bash execution")
+
+    return snapshot
+  }
 
   const managed: BashToolManagedOptions = { engine, config, scope, authorization }
 

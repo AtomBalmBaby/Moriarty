@@ -20,6 +20,23 @@ import path from "node:path"
 export const DEFAULT_NATIVE_ENGINE_HOST = "127.0.0.1"
 export const DEFAULT_NATIVE_ENGINE_PORT = 1701
 
+/**
+ * The explicitly configured remote execution authorization policy for engine-originated
+ * bridged execution (Week52 Assignment 5, D8). "refuse" authorizes nothing and is the
+ * default; "allow" authorizes bridged execution against the participant's own workspace.
+ * An unrecognized value is reported as the default rather than guessed into a policy.
+ */
+export type RemoteExecutionAuthorizationPolicy = "refuse" | "allow"
+
+export const DEFAULT_REMOTE_EXECUTION_AUTHORIZATION: RemoteExecutionAuthorizationPolicy = "refuse"
+
+export const REMOTE_EXECUTION_AUTHORIZATION_POLICIES: readonly RemoteExecutionAuthorizationPolicy[] =
+  ["refuse", "allow"]
+
+/** Whether a configured value names an actual remote execution authorization policy. */
+export const isRemoteExecutionAuthorizationPolicy = (value: unknown): value is RemoteExecutionAuthorizationPolicy =>
+  typeof value === "string" && (REMOTE_EXECUTION_AUTHORIZATION_POLICIES as readonly string[]).includes(value)
+
 export interface NativeEngineSettings {
   /** Master enable/disable. Opt-in during development: defaults to false. */
   enabled: boolean
@@ -39,6 +56,12 @@ export interface NativeEngineSettings {
   configFile: string
   /** Expose the existing extension tool inventory to the engine. */
   exposeExtensionTools: boolean
+  /**
+   * The explicitly configured persistent authorization policy for engine-originated
+   * bridged execution. Availability of a capability is distinct from authorization to
+   * execute it; this setting is the authority for the latter and nothing else infers it.
+   */
+  remoteExecutionAuthorization: RemoteExecutionAuthorizationPolicy
 }
 
 /** The reading surface resolveNativeEngineSettings consumes. */
@@ -99,6 +122,12 @@ export const resolveNativeEngineSettings = (
     executablePath: executableConfigured ? configuredPath : discoverEngineExecutable(extensionPath),
     executableConfigured,
     configFile: configuration.get<string>("configFile", "")?.trim() ?? "",
-    exposeExtensionTools: configuration.get<boolean>("exposeExtensionTools", true)
+    exposeExtensionTools: configuration.get<boolean>("exposeExtensionTools", true),
+    // The configured policy is read so an unrecognized value is reported as the default
+    // rather than coerced into an authorization that was never configured.
+    remoteExecutionAuthorization: (() => {
+      const configured = configuration.get<string>("remoteExecutionAuthorization", DEFAULT_REMOTE_EXECUTION_AUTHORIZATION)
+      return isRemoteExecutionAuthorizationPolicy(configured) ? configured : DEFAULT_REMOTE_EXECUTION_AUTHORIZATION
+    })()
   }
 }

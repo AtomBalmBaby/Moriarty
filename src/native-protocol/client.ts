@@ -94,6 +94,21 @@ export interface NativeProtocolStatus {
   unmatchedSettlementCount: number
   /** Cancellation requests received for invocations being served. */
   cancelledServedCount: number
+  /** Cancellations received for identities this participant already settled. */
+  cancelledSettledCount: number
+  /** Cancellations that arrived before the invocation was dispatched. */
+  cancelledBeforeDispatchCount: number
+  /**
+   * The most recent capability registration outcome. Distinct from the connection state:
+   * an established connection is not a registered capability inventory (D7).
+   */
+  registrationState: CapabilityRegistrationState
+  /** The actual reported reason when the last registration was rejected; null otherwise. */
+  registrationFailure: ProtocolFailure | null
+  /** Declared capabilities the peer actually reported as registered. A rejected
+   *  registration is never reported as available. */
+  registeredCapabilityCount: number
+  rejectedRegistrationCount: number
 
   lastError: string
 }
@@ -112,6 +127,40 @@ export interface InvocationSettlement {
   result: unknown
   error?: ProtocolFailure
 }
+
+/**
+ * The outcome state of one capability registration announcement.
+ *
+ * Connection establishment and capability registration are distinct facts. An established
+ * connection says nothing about whether the peer accepted the declared inventory, and a
+ * rejected registration is never reported as available.
+ */
+export type CapabilityRegistrationState =
+  | "not-announced"
+  | "announced"
+  | "accepted"
+  | "rejected"
+  | "unconfirmed"
+
+/** One capability registration announcement and the outcome actually reported for it. */
+export interface CapabilityRegistration {
+  /** Correlation identity of the announcement, so a rejection is correlated to it. */
+  id: string
+  state: CapabilityRegistrationState
+  /** The actual reported reason when the registration was rejected. Null otherwise. */
+  failure: ProtocolFailure | null
+  /** How many capability declarations the announcement carried. */
+  declaredCount: number
+}
+
+/** One inbound invocation this participant is serving, with its own cancellation. */
+interface ServedInvocation {
+  id: string
+  /** Aborted when a cancellation is requested for this invocation only. */
+  controller: AbortController
+  cancelRequested: boolean
+}
+
 
 interface OutstandingRequest {
   operation: string
@@ -157,13 +206,10 @@ export class NativeProtocolClient extends EventEmitter {
   private readonly servedIds: string[] = []
   /**
    * Correlation identities of inbound invocations this participant is serving, claimed for
-   * later settlement. Bounded, so a capability that settles later cannot accumulate storage
-   * without bound. The value records whether cancellation was requested.
+   * later settlement, each carrying its own cancellation. Bounded, so a capability that
+   * settles later cannot accumulate storage without bound.
    */
-  private readonly claimedServed = new Map<string, boolean>()
-
-  /** Inbound invocations whose cancellation was requested while they were being served. */
-  private readonly cancelledServed = new Set<string>()
+  private readonly serving = new Map<string, ServedInvocation>()
 
   private readonly registry: CapabilityRegistry
 
@@ -180,7 +226,14 @@ export class NativeProtocolClient extends EventEmitter {
   private servedInvocationCount = 0
   private unmatchedSettlementCount = 0
   private cancelledServedCount = 0
+  private cancelledBeforeDispatchCount = 0
+  private cancelledSettledCount = 0
   private droppedServedClaimCount = 0
+
+  private rejectedRegistrationCount = 0
+  private registration: CapabilityRegistration | null = null
+  /** Bounded memory of registration announcements awaiting a reported outcome. */
+  private readonly registrations = new Map<string, CapabilityRegistration>()
 
   private correlationSequence = 0
 
@@ -264,9 +317,15 @@ export class NativeProtocolClient extends EventEmitter {
       outboundQueued: this.outbound.length,
       droppedOutbound: this.droppedOutbound,
       servedInvocationCount: this.servedInvocationCount,
-      servingInvocationCount: this.claimedServed.size,
+      servingInvocationCount: this.serving.size,
       unmatchedSettlementCount: this.unmatchedSettlementCount,
       cancelledServedCount: this.cancelledServedCount,
+      cancelledBeforeDispatchCount: this.cancelledBeforeDispatchCount,
+      cancelledSettledCount: this.cancelledSettledCount,
+      registrationState: this.registration?.state ?? "not-announced",
+      registrationFailure: this.registration?.failure ?? null,
+      registeredCapabilityCount: this.registration?.state === "accepted" ? this.registration.declaredCount : 0,
+      rejectedRegistrationCount: this.rejectedRegistrationCount,
       lastError: this.lastError
     }
   }
@@ -338,6 +397,9 @@ export class NativeProtocolClient extends EventEmitter {
 
       this.state = this.disposed ? "disconnected" : "failed"
       this.settleOutstanding("the connection failed; no outcome is known")
+      // A registration announcement that received no reported outcome stays unconfirmed:
+      // nothing is invented about whether the peer accepted it.
+      this.retireRegistrations()
       this.emit("state", this.state)
     })
 
@@ -349,6 +411,8 @@ export class NativeProtocolClient extends EventEmitter {
       this.state = "disconnected"
 
       this.settleOutstanding("the connection closed; no outcome is known")
+      // An announcement with no reported outcome is not presented as accepted.
+      this.retireRegistrations()
       this.streams.clear()
       this.emit("state", this.state)
     })
@@ -551,6 +615,32 @@ export class NativeProtocolClient extends EventEmitter {
   private async serve(message: Message, emitter: InvocationEmitter): Promise<void> {
     const id = message.id ?? ""
 
+    // The dispatch opportunity yields once, so a cancellation that arrived with the request
+    // in the same read batch is honoured before anything is dispatched rather than after
+    // execution has begun. Existing asynchronous capabilities keep their own progression:
+    // the yield does not block the dispatch opportunity or any other invocation.
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    const served = this.serving.get(id)
+
+    // Cancellation that arrived before dispatch: this invocation is never dispatched, so
+    // nothing ran, and the settlement states exactly that. Nothing is claimed about an
+    // execution that was never started.
+    if (served !== undefined && served.cancelRequested) {
+      this.serving.delete(id)
+      this.cancelledBeforeDispatchCount += 1
+
+      this.send({
+        kind: "result",
+        id,
+        hasSettlement: true,
+        succeeded: false,
+        error: { code: "CANCELLED", message: "the invocation was cancelled before it was dispatched", retryable: false, executed: false }
+      })
+
+      return
+    }
+
     const result = await this.registry.invoke({
       operation: message.operation ?? "",
       receiver: message.receiver ?? "",
@@ -558,26 +648,16 @@ export class NativeProtocolClient extends EventEmitter {
         ? message.content
         : {}) as Record<string, unknown>,
       id,
-      emitter
+      emitter,
+      // Cancellation is carried into the implementation through the common invocation
+      // contract, so an execution that honours it reports the outcome it actually
+      // produced instead of being answered with an invented cancellation.
+      ...(served !== undefined ? { cancellation: { signal: served.controller.signal, requested: served.cancelRequested } } : {})
     })
 
-    // A cancellation request does not establish that cancellation succeeded. The
-    // implementation may still have run, so only the request is reported.
-    if (this.cancelledServed.delete(id)) {
-      this.cancelledServedCount += 1
-
-      this.send({
-        kind: "result",
-        id,
-        hasSettlement: true,
-        succeeded: false,
-        error: { code: "CANCELLED", message: "the request was cancelled", retryable: false, executed: false }
-      })
-
-      return
-    }
-
     if (result.failure !== null) {
+      this.serving.delete(id)
+
       this.send({
         kind: "result",
         id,
@@ -589,30 +669,31 @@ export class NativeProtocolClient extends EventEmitter {
       return
     }
 
-    // A deferred invocation is not answered here. Its terminal response arrives later
-    // through the emitter, correlated to the identity that produced it.
+    // A cancellation requested while this invocation was in flight does not establish that
+    // the execution stopped. The outcome the execution actually produced is reported; the
+    // request itself is never presented as proof that execution ended.
     if (result.outcome.deferred) return
 
     this.settleServed(id, result.outcome)
   }
 
-  /** Claim one served correlation identity for later settlement. Bounded. */
+  /** Claim one served correlation identity, with its own cancellation. Bounded. */
   private claimServed(id: string): void {
     if (id.length === 0) return
 
-    if (this.claimedServed.has(id)) return
+    if (this.serving.has(id)) return
 
-    if (this.claimedServed.size >= this.maximumServedIdentities) {
+    if (this.serving.size >= this.maximumServedIdentities) {
       this.droppedServedClaimCount += 1
       return
     }
 
-    this.claimedServed.set(id, false)
+    this.serving.set(id, { id, controller: new AbortController(), cancelRequested: false })
   }
 
   /** Settle one served invocation. Callable once it has actually produced an outcome. */
   private settleServed(id: string, outcome: InvocationOutcome): void {
-    if (!this.claimedServed.has(id)) {
+    if (!this.serving.has(id)) {
       // A settlement for an identity this participant never claimed is counted and
       // dropped. It is never mistaken for the response to another execution.
       this.unmatchedSettlementCount += 1
@@ -620,7 +701,7 @@ export class NativeProtocolClient extends EventEmitter {
     }
 
     // Terminal response semantics: the identity is retired, so a repeat is unmatched.
-    this.claimedServed.delete(id)
+    this.serving.delete(id)
 
     this.send({
       kind: "result",
@@ -636,6 +717,31 @@ export class NativeProtocolClient extends EventEmitter {
 
   private handleResult(message: Message): void {
     const pending = this.outstanding.get(message.id ?? "")
+
+    const registration = this.registrations.get(message.id ?? "")
+
+    if (registration !== undefined) {
+      // A registration outcome is correlated to the announcement that produced it, so a
+      // rejection reports its actual reason instead of arriving unrecognized (D7). The
+      // identity is retired, so a repeat is unrecognized rather than a second settlement
+      // of the same registration.
+      this.registrations.delete(message.id ?? "")
+
+      if (message.succeeded === true) this.registration = { ...registration, state: "accepted", failure: null }
+      else {
+        this.registration = {
+          ...registration,
+          state: "rejected",
+          failure: message.error ?? { code: "INTERNAL", message: "the registration was rejected without a reported cause", retryable: false, executed: false }
+        }
+
+        this.rejectedRegistrationCount += 1
+      }
+
+      this.emit("registration", this.registration)
+
+      return
+    }
 
     if (pending === undefined) {
       // An unrecognized or late response is counted and dropped. It is never mistaken for
@@ -709,12 +815,27 @@ export class NativeProtocolClient extends EventEmitter {
 
       return
     }
-    // A cancellation request for an inbound invocation this participant is serving.
-    // It does not establish that cancellation succeeded: the capability may still run.
-    // The request is recorded and reported when the invocation settles.
-    if (this.claimedServed.has(message.id ?? "")) {
-      this.claimedServed.set(message.id ?? "", true)
-      this.cancelledServed.add(message.id ?? "")
+    const id = message.id ?? ""
+
+    // A cancellation request for an inbound invocation this participant is serving. It is
+    // propagated into the execution handler through this invocation's own cancellation and
+    // reaches no other invocation. No response is sent here: a cancellation request does
+    // not establish that the execution stopped, so the execution's own outcome settles it.
+    const served = this.serving.get(id)
+
+    if (served !== undefined) {
+      served.cancelRequested = true
+      served.controller.abort()
+
+      this.cancelledServedCount += 1
+
+      return
+    }
+
+    // A cancellation for an identity this participant already settled is not answerable:
+    // the invocation is retired, so nothing is cancelled and no second settlement is sent.
+    if (this.servedIds.includes(id)) {
+      this.cancelledSettledCount += 1
 
       return
     }
@@ -778,11 +899,52 @@ export class NativeProtocolClient extends EventEmitter {
    * Mission 11.8 live-acceptance correction: the editor tool inventory populates
    * lazily as the toolset is built, after the connection, so registration must be
    * re-announced when the inventory changes in either direction — growth, removal
+   *
+   * Week52 Assignment 5 (D7): the announcement carries a correlation identity, so its
+   * outcome is observable and a rejection reports the peer's actual reason. An
+   * established connection is not a registered inventory, and a rejected registration is
+   * never reported as available.
    */
   public announceCapabilities(): ProtocolFailure | null
   {
-    return this.send(this.registry.registrationMessage(this.participant,
-      this.workspaceRoot.length > 0 ? this.workspaceRoot : undefined))
+    const declarations = this.registry.catalog()
+
+    // A registration without declarations is not announced: the contract refuses it, so
+    // nothing is transmitted and the refusal states its own reason.
+    if (declarations.length === 0) {
+      const refusal: ProtocolFailure = { code: "INVALID_MESSAGE", message: "a capability registration requires at least one declaration", retryable: false, executed: false }
+
+      this.registration = { id: "", state: "not-announced", failure: refusal, declaredCount: 0 }
+      this.rejectedRegistrationCount += 1
+
+      this.emit("registration", this.registration)
+
+      return refusal
+    }
+
+    const id = `${this.participant}:register:${++this.correlationSequence}`
+    const announced: CapabilityRegistration = { id, state: "announced", failure: null, declaredCount: declarations.length }
+
+    const sent = this.send(this.registry.registrationMessage(this.participant,
+      this.workspaceRoot.length > 0 ? this.workspaceRoot : undefined, id))
+
+    if (sent !== null) {
+      // The announcement could not even be transmitted, so it is reported as rejected
+      // with the fault that actually occurred rather than presented as available.
+      this.registration = { ...announced, state: "rejected", failure: sent }
+      this.rejectedRegistrationCount += 1
+
+      this.emit("registration", this.registration)
+
+      return sent
+    }
+
+    this.registrations.set(id, announced)
+    this.registration = announced
+
+    this.emit("registration", announced)
+
+    return null
   }
 
   /**
@@ -794,6 +956,26 @@ export class NativeProtocolClient extends EventEmitter {
   public retractCapabilities(): ProtocolFailure | null
   {
     return this.send({ kind: "unregister", participant: this.participant })
+  }
+
+  /**
+   * The most recent capability registration outcome. Distinct from the connection state:
+   * an established connection says nothing about whether the peer accepted the inventory.
+   */
+  public capabilityRegistration(): CapabilityRegistration | null {
+    return this.registration
+  }
+
+  /**
+   * Retire registration announcements that received no reported outcome. They stay
+   * unconfirmed: nothing is invented about whether the peer accepted them, and no
+   * announcement is left waiting for a response that will never arrive.
+   */
+  private retireRegistrations(): void {
+    for (const announced of this.registrations.values())
+      this.registration = { ...announced, state: "unconfirmed", failure: null }
+
+    this.registrations.clear()
   }
 
   /**
@@ -912,10 +1094,11 @@ export class NativeProtocolClient extends EventEmitter {
 
     // Only the facts that are known are reported here too.
     this.settleOutstanding("the client was disposed; no outcome is known")
-    // Invocations being served are released. Nothing is invented about their outcome and
-    // no potentially mutating invocation is replayed.
-    this.claimedServed.clear()
-    this.cancelledServed.clear()
+    // Invocations being served are released with their own cancellations. Nothing is invented
+    // about their outcome and no potentially mutating invocation is replayed.
+    this.serving.clear()
+    // A registration announcement with no reported outcome is not presented as accepted.
+    this.retireRegistrations()
 
     if (socket) {
       this.state = "disconnected"

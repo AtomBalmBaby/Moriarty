@@ -6,7 +6,8 @@ import { test } from "node:test"
 
 import type { ManagedCommandConfig, ManagedCommandScope } from "../../common/managed-command-contract"
 import type { ChildProcessTransport } from "../../extension/command/child-process-transport"
-import { ManagedSessionManager } from "../../extension/command/session-manager"
+import { ManagedExecutionEngine } from "../../extension/command/managed-execution"
+import { ManagedSessionLimitError, ManagedSessionManager } from "../../extension/command/session-manager"
 import type { TransportCompletion, TransportDispatchRequest } from "../../extension/command/transport-protocol"
 
 const config: ManagedCommandConfig = {
@@ -308,45 +309,38 @@ test("failed creation releases session capacity", async () =>
   }
 })
 
-test("experimental concurrency is disabled by flag and project limits are not conversation-only", async () => 
+test("session limits are enforced regardless of the experimental flag", async () => 
 {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-session-limits-"))
   const disabled = { ...config, experimentalConcurrency: false }
   const manager = new ManagedSessionManager({ config: disabled })
-  let limited: ManagedSessionManager | undefined
+  const c1 = { projectId: "p", conversationId: "c1", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
+  const c2 = { projectId: "p", conversationId: "c2", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
   try 
 {
-    await assert.rejects(() => manager.create({
-      scope: { projectId: "p", conversationId: "c1", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] },
-      cwd,
-      allowExperimentalConcurrency: true
-    }), /disabled/)
-
-    const fixtureManager = new ManagedSessionManager({ config: { ...config, maxSessionsPerProject: 1, maxSessionsPerConversation: 2, maxConcurrentSessions: 2 } })
-    limited = fixtureManager
-    const c1 = { projectId: "p", conversationId: "c1", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
-    const c2 = { projectId: "p", conversationId: "c2", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
-    await fixtureManager.create({ scope: c1, cwd, allowExperimentalConcurrency: true })
-    await assert.rejects(() => fixtureManager.create({ scope: c2, cwd, allowExperimentalConcurrency: true }), /limit/)
-  }
- finally 
+    const created = await manager.create({ scope: c1, cwd, allowExperimentalConcurrency: true })
+    assert.ok(created.sessionId, "the experimental flag no longer refuses admission on its own")
+  } 
+finally 
 {
-    for (const session of await manager.list({ projectId: "p", conversationId: "c1", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] })) 
-{
+    for (const session of await manager.list(c1)) 
+    {
       await manager.close(session.sessionId, "host_shutdown")
     }
-    if (limited) 
+  }
+  const fixtureManager = new ManagedSessionManager({ config: { ...config, maxSessionsPerProject: 1, maxSessionsPerConversation: 2, maxConcurrentSessions: 2 } })
+  try 
 {
-      const fixtureManager = limited
-      for (const scope of [
-        { projectId: "p", conversationId: "c1", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] },
-        { projectId: "p", conversationId: "c2", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
-      ]) 
+    await fixtureManager.create({ scope: c1, cwd, allowExperimentalConcurrency: true })
+    await assert.rejects(() => fixtureManager.create({ scope: c2, cwd, allowExperimentalConcurrency: true }), /limit/)
+  } 
+finally 
 {
-        for (const session of await fixtureManager.list(scope)) 
-{
-          await fixtureManager.close(session.sessionId, "host_shutdown")
-        }
+    for (const scope of [c1, c2]) 
+    {
+      for (const session of await fixtureManager.list(scope)) 
+      {
+        await fixtureManager.close(session.sessionId, "host_shutdown")
       }
     }
     fs.rmSync(cwd, { recursive: true, force: true })
@@ -512,6 +506,128 @@ test("reset replaces transport and close marks terminal state", async () =>
   }
  finally 
 {
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("zero configured limits mean unlimited admission", async () => 
+{
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-unlimited-"))
+  const unlimited = { ...config, maxSessionsPerProject: 0, maxSessionsPerConversation: 0, maxConcurrentSessions: 0 }
+  const manager = new ManagedSessionManager({ config: unlimited, transportFactory: () => new StubTransport() })
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
+  try 
+{
+    for (let index = 0; index < 5; index += 1) 
+{
+      const session = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+      assert.ok(session.sessionId)
+    }
+    assert.equal(manager.capacity(scope).liveSessions, 5)
+  } 
+finally 
+{
+    for (const session of manager.listLive()) await manager.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("closed sessions never count against live capacity", async () => 
+{
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-closed-capacity-"))
+  const limited = { ...config, maxSessionsPerProject: 1, maxSessionsPerConversation: 1, maxConcurrentSessions: 1 }
+  const manager = new ManagedSessionManager({ config: limited, transportFactory: () => new StubTransport() })
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
+  try 
+{
+    const first = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    await manager.close(first.sessionId, "requested")
+    const second = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    assert.ok(second.sessionId, "a historically closed session does not occupy live capacity")
+    assert.equal(manager.capacity(scope).liveSessions, 1)
+  } 
+finally 
+{
+    for (const session of manager.listLive()) await manager.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("limit refusal names the exact limit, consumption and occupying sessions", async () => 
+{
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-limit-error-"))
+  const limited = { ...config, maxSessionsPerProject: 8, maxSessionsPerConversation: 8, maxConcurrentSessions: 2 }
+  const manager = new ManagedSessionManager({ config: limited, transportFactory: () => new StubTransport() })
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
+  try 
+{
+    const first = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    const second = await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    await assert.rejects(() => manager.create({ scope, cwd, allowExperimentalConcurrency: true }), (error: unknown) => 
+{
+      assert.ok(error instanceof ManagedSessionLimitError)
+      assert.equal(error.limitKey, "maxConcurrentSessions")
+      assert.equal(error.limit, 2)
+      assert.equal(error.live, 2)
+      assert.ok(error.occupyingSessionIds.includes(first.sessionId))
+      assert.ok(error.occupyingSessionIds.includes(second.sessionId))
+      return true
+    })
+    const report = manager.capacity(scope)
+    assert.equal(report.limits.maxConcurrentSessions, 2)
+    assert.equal(report.liveSessions, 2)
+  } 
+finally 
+{
+    for (const session of manager.listLive()) await manager.close(session.sessionId, "host_shutdown")
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("retired conversation sessions and shutdown close shells after explicit settlement", async () => 
+{
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-retirement-"))
+  const manager = new ManagedSessionManager({ config, transportFactory: () => new StubTransport() })
+  const engine = new ManagedExecutionEngine({ config, sessions: manager })
+  const base = { projectId: "p", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
+  const scopeA = { ...base, conversationId: "c1" }
+  const scopeB = { ...base, conversationId: "c2" }
+  try 
+{
+    const a = await manager.create({ scope: scopeA, cwd, allowExperimentalConcurrency: true })
+    const b = await manager.create({ scope: scopeB, cwd, allowExperimentalConcurrency: true })
+    const retired = await engine.closeRetiredSessions("c1", "conversation_closed")
+    assert.deepEqual(retired.closed, [b.sessionId])
+    assert.deepEqual(retired.cancelled, [], "no execution was running, so nothing was terminated")
+    assert.equal((await manager.get(b.sessionId))?.state, "closed")
+    assert.equal((await manager.get(a.sessionId))?.state, "idle")
+    const shutdown = await engine.shutdown()
+    assert.deepEqual(shutdown.closed, [a.sessionId])
+    assert.equal((await manager.get(a.sessionId))?.state, "closed")
+    assert.equal(manager.capacity(scopeA).liveSessions, 0)
+  } 
+finally 
+{
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test("applyConfig moves the resolved limits into admission", async () => 
+{
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "moriarty-managed-apply-config-"))
+  const manager = new ManagedSessionManager({ config: { ...config, maxConcurrentSessions: 0 }, transportFactory: () => new StubTransport() })
+  const engine = new ManagedExecutionEngine({ config: { ...config, maxConcurrentSessions: 0 }, sessions: manager })
+  const scope: ManagedCommandScope = { projectId: "p", conversationId: "c", ownerId: "o", securityContextId: "s", workspaceRoots: [cwd] }
+  try 
+{
+    engine.applyConfig({ ...config, maxSessionsPerProject: 1, maxSessionsPerConversation: 1, maxConcurrentSessions: 1 })
+    assert.equal(manager.capacity(scope).limits.maxConcurrentSessions, 1)
+    await manager.create({ scope, cwd, allowExperimentalConcurrency: true })
+    await assert.rejects(() => manager.create({ scope, cwd, allowExperimentalConcurrency: true }), /limit/)
+  } 
+finally 
+{
+    for (const session of manager.listLive()) await manager.close(session.sessionId, "host_shutdown")
     fs.rmSync(cwd, { recursive: true, force: true })
   }
 })

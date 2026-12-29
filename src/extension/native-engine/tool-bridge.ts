@@ -61,11 +61,14 @@ export interface ExtensionToolBridgeOptions {
   /** Where the capability is implemented. Defaults to the extension host. */
   origin?: string
   /**
-   * Consulted before every engine-originated invocation is dispatched (Week52
-   * Assignment 3 capability safety). Returns null to allow the invocation or a
-   * structured refusal. A refused invocation is never executed: the bridge does
-   * not silently expose execution through an unconditional authorization path.
-   * Legacy chat invocations do not pass through this bridge, so they are unaffected.
+   * Consulted before every engine-originated invocation is dispatched. Returns null to
+   * allow the invocation or a structured refusal. A refused invocation is never executed:
+   * the refusal is reported before execution, so nothing is claimed to have run.
+   *
+   * Week52 Assignment 5 (D8): this gate is the authorization point. Capability availability
+   * is not consulted here, so an unauthorized namespace stays declared and answerable
+   * exactly as before; only its execution is governed. Legacy chat invocations do not pass
+   * through this bridge, so they are unaffected.
    */
   authorizationGate?: (request: InvocationRequest) => ProtocolFailure | null
 }
@@ -502,11 +505,10 @@ export class ExtensionToolBridge {
 
   /** Translate one canonical logical invocation into the registry's own invocation. */
   private async dispatch(declaration: CapabilityDeclaration, request: InvocationRequest): Promise<InvocationOutcome> {
-    // Week52 Assignment 3 capability safety: the gate is consulted before any
-    // dispatch. A refused invocation is never executed, and the refusal states
-    // that nothing ran. The gate never sees a legacy chat invocation: it is
-    // consulted only for invocations that arrived over the protocol, so the
-    // existing tool behavior is unchanged.
+    // The authorization gate is consulted before any dispatch, so an unauthorized
+    // invocation is refused before execution and the refusal states that nothing ran.
+    // The gate never sees a legacy chat invocation: it is consulted only for invocations
+    // that arrived over the protocol, so existing tool behaviour is unchanged.
     const refusal = this.authorizationGate?.(request)
     // An absent gate allows the invocation: undefined is not a refusal, and
     // only an actual structured refusal stops the dispatch before execution.
@@ -539,7 +541,16 @@ export class ExtensionToolBridge {
     }
 
     try {
-      return translateToolResult(await this.tools.invoke(invocation))
+      // Cancellation for this invocation is carried into the registry's own invocation
+      // context, so a cancellable execution handler receives it through the same common
+      // contract rather than through any transport-specific channel. An invocation with
+      // no cancellation supplies no context, and existing handlers are unchanged.
+      return translateToolResult(await this.tools.invoke(
+        invocation,
+        request.cancellation
+          ? { signal: request.cancellation.signal, cancelled: request.cancellation.requested }
+          : undefined
+      ))
     } catch (error) {
       // A thrown capability error is reported as a structured failure. Nothing is invented
       // about whether the operation ran.

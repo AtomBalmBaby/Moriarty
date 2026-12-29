@@ -40,6 +40,26 @@ export interface InvocationEmitter {
 }
 
 /**
+ * Cancellation for one invocation, provided by the serving connection.
+ *
+ * A cancellation request does not establish that the execution stopped, so the signal is
+ * a request only: an implementation that observes it reports the outcome its execution
+ * actually produced. It is scoped to one invocation, so cancelling one never reaches
+ * another.
+ */
+export interface InvocationCancellation {
+  /** Aborted when cancellation is requested for this invocation only. */
+  signal: AbortSignal
+
+  /** Whether cancellation was already requested before this invocation was dispatched. */
+  requested: boolean
+}
+
+/** Whether cancellation is already requested for this invocation. */
+export const cancellationRequested = (cancellation: InvocationCancellation | undefined): boolean =>
+  cancellation !== undefined && cancellation.requested
+
+/**
  * The canonical logical invocation representation. It is independent of the syntax through
  * which a model requests it: an adapter translates a model-facing expression into this, and
  * an implementation receives only this.
@@ -62,9 +82,17 @@ export interface InvocationRequest {
    */
   id: string
 
-  /** Provided when incremental information is expected. Absent when there is none.
-   */
+  /** Provided when incremental information is expected. Absent when there is none. */
   emitter?: InvocationEmitter
+
+  /**
+   * Cancellation for this invocation, when the serving connection provides one. An
+   * implementation that performs cancellable work receives it here rather than through
+   * any transport-specific channel, so the same capability serves a local invocation and
+   * a remotely originated one identically. Absent when no cancellation exists.
+   */
+  cancellation?: InvocationCancellation
+
 }
 
 export interface InvocationOutcome {
@@ -358,11 +386,17 @@ export class CapabilityRegistry {
    * participant's scope against it. The engine resolves the declared workspace against
    * the established project registry; an unregistered or ambiguous identity is reported
    * explicitly and never implicitly associated with another project.
+   *
+   * Week52 Assignment 5 (D7): an optional correlation identity makes the registration
+   * outcome observable, so a rejection is correlated to the announcement that produced it
+   * and reports its actual reason instead of arriving unrecognized. Absent when the
+   * caller allocates none, and absence stays absence.
    */
-  public registrationMessage(participant: string, workspace?: string): Message {
+  public registrationMessage(participant: string, workspace?: string, id?: string): Message {
     return {
       kind: "register",
       participant,
+      ...(id !== undefined && id.length > 0 ? { id } : {}),
       ...(workspace !== undefined && workspace.length > 0 ? { workspace } : {}),
       declarations: this.catalog()
     }

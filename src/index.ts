@@ -91,7 +91,8 @@ import { bindBootstrapHandlers } from "./extension/bootstrap/tool"
 import { bindBrowserHandlers } from "./extension/browser/tool"
 import { hostHasBrowserCapability, vscodeBrowserHost } from "./extension/browser/host-vscode"
 import { NativeBrowserAdapter } from "./extension/browser/adapter"
-import { engineOriginAuthorizationGate, initializeProductionCapabilityProvider } from "./extension/native-engine/capability-provider"
+import { initializeProductionCapabilityProvider } from "./extension/native-engine/capability-provider"
+import { RemoteExecutionAuthorizationStore } from "./extension/native-engine/execution-authorization"
 import { moriartyHierarchy } from "./extension/hierarchical/registry"
 import { FullScreenProvider } from "./extension/webview/panel"
 import { SidebarProvider } from "./extension/webview/sidebar"
@@ -439,6 +440,21 @@ async function activateInner(context: ExtensionContext)
   const nativeEngineStorageRoot = path.join(context.globalStorageUri.fsPath, "native-engine")
   mkdirSync(nativeEngineStorageRoot, { recursive: true })
 
+  // Week52 Assignment 5 (D8) remote execution authorization. The explicitly configured
+  // policy is read through the single configuration authority, and the grant it produces
+  // is recorded through the established persistence mechanism, so the authorization is
+  // persistent and observable rather than fabricated per invocation. Nothing here depends
+  // on an active legacy chat session.
+  const executionAuthorization = new RemoteExecutionAuthorizationStore({
+    policy: () => readNativeEngineSettings(context.extensionPath).remoteExecutionAuthorization,
+    workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "",
+    participant: `moriarty-extension-${process.pid}`,
+    memento: {
+      get: <T>(key: string): T | undefined => context.globalState.get<T>(key),
+      update: async (key: string, value: unknown): Promise<void> => { await context.globalState.update(key, value) }
+    }
+  })
+
   const nativeEngineHost = new NativeEngineDiagnosticHost({
     executablePath: nativeEngineSettings.executablePath ?? undefined,
     host: nativeEngineSettings.host,
@@ -460,12 +476,15 @@ async function activateInner(context: ExtensionContext)
       ? () => resolveManagedEngineProviderConfiguration(context, nativeEngineStorageRoot)
       : undefined,
     providerCatalog: () => readManagedEngineProviderCatalog(context, nativeEngineStorageRoot),
-    // Week52 Assignment 3 capability safety: the bridge consults the engine-origin
-    // authorization gate before dispatch, so bridged Bash execution is never
-    // silently exposed through the unconditional authorization path until
-    // appropriate authorization handling exists.
+    // Week52 Assignment 5 (D8): the configured authorization state is reported as an
+    // observed fact about what the operator authorized.
+    executionAuthorization,
+    // Week52 Assignment 5 (D8): the bridge consults the configured remote execution
+    // authorization before dispatch, so an unauthorized engine-originated invocation is
+    // refused before execution with its actual reason and nothing is claimed to have run.
+    // Capability availability is not weakened by this: the namespace stays declared.
     toolBridge: exposeExtensionTools
-      ? new ExtensionToolBridge(moriartyHierarchy, { authorizationGate: engineOriginAuthorizationGate })
+      ? new ExtensionToolBridge(moriartyHierarchy, { authorizationGate: (request) => executionAuthorization.gate(request) })
       : undefined
   })
   context.subscriptions.push(nativeEngineHost)
@@ -490,6 +509,7 @@ async function activateInner(context: ExtensionContext)
     const declared = initializeProductionCapabilityProvider({
       workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "",
       participant: nativeEngineHost.participantIdentity(),
+      executionAuthorization,
       ...(bootstrapAvailable
         ? {
             bindBootstrap: async () => {

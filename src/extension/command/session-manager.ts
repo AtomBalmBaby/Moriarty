@@ -3,7 +3,9 @@ import * as path from "node:path"
 
 import type {
   EngineExecutionRecord,
+  ExecutionId,
 ManagedCommandConfig,  ManagedCommandScope,
+  ManagedSessionState,
   SessionId,
   ShellSessionRecord,
   ShellSessionSpec } from "../../common/managed-command-contract"
@@ -26,7 +28,7 @@ export class ManagedSessionManager
   private readonly sessions = new Map<SessionId, ShellSessionRecord>()
   private readonly transports = new Map<SessionId, ChildProcessTransport>()
   private readonly experimentalSessionIds = new Set<SessionId>()
-  private readonly config: ManagedCommandConfig
+  private config: ManagedCommandConfig
   private readonly transportFactory: ManagedSessionManagerOptions["transportFactory"]
   private engineCancelCoordinator?: ManagedSessionManagerOptions["engineCancelCoordinator"]
   private creationQueue: Promise<void> = Promise.resolve()
@@ -44,6 +46,12 @@ export class ManagedSessionManager
     this.engineCancelCoordinator = coordinator
   }
 
+  /** Apply the resolved operator configuration; later admission decisions consume it. */
+  applyConfig(config: ManagedCommandConfig): void 
+{
+    this.config = config
+  }
+
   async create(spec: ShellSessionSpec): Promise<ShellSessionRecord> 
 {
     let release!: () => void
@@ -56,26 +64,19 @@ export class ManagedSessionManager
     try 
 {
     const matching = await this.list(spec.scope)
-    if (!this.config.experimentalConcurrency && spec.allowExperimentalConcurrency && !spec.temporary) 
-{
-      throw new Error("Experimental session concurrency is disabled")
-    }
     const implicit = matching.find(session =>
       (session.state === "idle" || session.state === "running") &&
       !this.experimentalSessionIds.has(session.sessionId))
     if (!spec.allowExperimentalConcurrency && implicit) return implicit
-    const projectSessions = [...this.sessions.values()].filter(session =>
-      session.scope.projectId === spec.scope.projectId && this.isActiveSession(session))
+    const liveSessions = [...this.sessions.values()].filter(session => this.isActiveSession(session))
+    const projectSessions = liveSessions.filter(session => session.scope.projectId === spec.scope.projectId)
     const conversationSessions = projectSessions.filter(session =>
       session.scope.conversationId === spec.scope.conversationId &&
       session.scope.ownerId === spec.scope.ownerId &&
       session.scope.securityContextId === spec.scope.securityContextId)
-    if (projectSessions.length >= this.config.maxSessionsPerProject ||
-        conversationSessions.length >= this.config.maxSessionsPerConversation ||
-        [...this.sessions.values()].filter(session => this.isActiveSession(session)).length >= this.config.maxConcurrentSessions) 
-{
-      throw new Error("Managed shell session limit reached")
-    }
+    this.assertCapacity("maxSessionsPerProject", projectSessions)
+    this.assertCapacity("maxSessionsPerConversation", conversationSessions)
+    this.assertCapacity("maxConcurrentSessions", liveSessions)
     const id = `sess-${cryptoRandomId()}` as SessionId
     const now = new Date().toISOString()
     const cwd = spec.cwd ?? spec.scope.workspaceRoots[0] ?? os.tmpdir()
@@ -127,6 +128,47 @@ export class ManagedSessionManager
       session.scope.ownerId === scope.ownerId &&
       session.scope.securityContextId === scope.securityContextId &&
       (session.state === "idle" || session.state === "running"))
+  }
+
+  /** Every live retained session, optionally narrowed to one conversation. Closed sessions are never live. */
+  listLive(conversationId?: string): ShellSessionRecord[] 
+{
+    return [...this.sessions.values()].filter(session =>
+      this.isActiveSession(session) &&
+      (conversationId === undefined || session.scope.conversationId === conversationId))
+  }
+
+  /** Operator view: the configured limits, live consumption against each, and every retained session occupying capacity. */
+  capacity(scope?: ManagedCommandScope): SessionCapacityReport 
+{
+    const liveSessions = [...this.sessions.values()].filter(session => this.isActiveSession(session))
+    const projectSessions = scope ? liveSessions.filter(session => session.scope.projectId === scope.projectId) : liveSessions
+    const conversationSessions = scope
+      ? projectSessions.filter(session =>
+          session.scope.conversationId === scope.conversationId &&
+          session.scope.ownerId === scope.ownerId &&
+          session.scope.securityContextId === scope.securityContextId)
+      : liveSessions
+    return {
+      limits: {
+        maxSessionsPerProject: this.config.maxSessionsPerProject,
+        maxSessionsPerConversation: this.config.maxSessionsPerConversation,
+        maxConcurrentSessions: this.config.maxConcurrentSessions
+      },
+      liveSessions: liveSessions.length,
+      projectSessions: projectSessions.length,
+      conversationSessions: conversationSessions.length,
+      sessions: liveSessions.map(session => ({
+        sessionId: session.sessionId,
+        state: session.state,
+        conversationId: session.scope.conversationId,
+        cwd: session.cwd,
+        temporary: session.temporary,
+        activeExecutionId: session.activeExecutionId,
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt
+      }))
+    }
   }
 
   async reset(sessionId: SessionId): Promise<ShellSessionRecord> 
@@ -274,6 +316,14 @@ export class ManagedSessionManager
     if (session.state === "failed") return this.failedLifecycleSessionIds.has(session.sessionId)
     return true
   }
+
+  private assertCapacity(limitKey: SessionLimitKey, occupying: readonly ShellSessionRecord[]): void 
+{
+    const limit = this.config[limitKey]
+    // Zero means unlimited: only an explicitly configured positive limit can refuse admission.
+    if (limit > 0 && occupying.length >= limit) 
+      throw new ManagedSessionLimitError(limitKey, limit, occupying.length, occupying.map(session => session.sessionId))
+  }
 }
 
 function cryptoRandomId(): string 
@@ -286,3 +336,37 @@ export const managedSessionKey = (scope: ManagedCommandScope, sessionId: Session
 
 export const managedSessionCaptureDir = (sessionId: SessionId): string =>
   path.join(os.tmpdir(), "moriarty-managed-command", sessionId)
+
+export type SessionLimitKey = "maxSessionsPerProject" | "maxSessionsPerConversation" | "maxConcurrentSessions"
+
+export interface SessionCapacityReport {
+  limits: Record<SessionLimitKey, number>
+  liveSessions: number
+  projectSessions: number
+  conversationSessions: number
+  sessions: Array<{
+    sessionId: SessionId
+    state: ManagedSessionState
+    conversationId: string
+    cwd: string
+    temporary?: boolean
+    activeExecutionId?: ExecutionId
+    createdAt: string
+    updatedAt: string
+  }>
+}
+
+/** Admission was refused by an explicit configured limit. It names the exact limit, the live consumption and every occupying session. */
+export class ManagedSessionLimitError extends Error 
+{
+  constructor(
+    readonly limitKey: SessionLimitKey,
+    readonly limit: number,
+    readonly live: number,
+    readonly occupyingSessionIds: readonly SessionId[]
+  ) 
+{
+    super(`Managed shell session limit reached: ${limitKey}=${limit}; ${live} live sessions occupy capacity (${occupyingSessionIds.join(", ") || "none"})`)
+    this.name = "ManagedSessionLimitError"
+  }
+}
